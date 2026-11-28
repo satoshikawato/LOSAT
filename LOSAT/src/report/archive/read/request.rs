@@ -290,6 +290,14 @@ impl Queries {
         }
     }
 
+    /// The Bioseq-set of `bioseq-set` queries.
+    pub(crate) fn bioseq_set(&self) -> Option<V<'_>> {
+        match self {
+            Queries::BioseqSet(set) => Some(V::new(named::BIOSEQ_SET, set)),
+            _ => None,
+        }
+    }
+
     /// The PSSM of a `pssm` query.
     pub(crate) fn pssm(&self) -> Option<V<'_>> {
         match self {
@@ -400,7 +408,7 @@ pub(crate) struct Bioseq<'a>(V<'a>);
 
 impl<'a> Bioseq<'a> {
     /// The Bioseq of a value of type `Bioseq` (a subject of a request).
-    pub(super) fn of(value: V<'a>) -> Self {
+    pub(crate) fn of(value: V<'a>) -> Self {
         Bioseq(value)
     }
 
@@ -430,6 +438,13 @@ impl<'a> Bioseq<'a> {
             .into_iter()
             .flat_map(|descr| descr.items())
             .map(|desc| desc.choice())
+    }
+
+    /// The `title` descriptors in order, as stored.
+    pub(crate) fn titles(self) -> impl Iterator<Item = &'a [u8]> {
+        self.descriptors()
+            .filter(|(variant, _)| *variant == "title")
+            .map(|(_, title)| title.str())
     }
 
     /// The first `title` descriptor, as stored.

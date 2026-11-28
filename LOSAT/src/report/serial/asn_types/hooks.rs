@@ -38,6 +38,10 @@ pub(super) fn pre_read_member(ty: u16, member: usize, read: &[(u16, Value)]) -> 
 #[inline(never)]
 fn dense_seg_pre_read_member(position: usize, read: &[(u16, Value)]) -> R<()> {
     use member::dense_seg::{DIM, LENS, NUMSEG, STARTS, STRANDS};
+    // The hook reserves only these three (the other members are read without it).
+    if position != STARTS.index() && position != LENS.index() && position != STRANDS.index() {
+        return Ok(());
+    }
     let get = |m: M| {
         read.iter()
             .find(|(position, _)| *position == m.at)
@@ -49,11 +53,13 @@ fn dense_seg_pre_read_member(position: usize, read: &[(u16, Value)]) -> R<()> {
     // `max_size()` of a vector of 4-byte and of 1-byte elements.
     const MAX_SIZE_4: u64 = (i64::MAX as u64) / 4;
     const MAX_SIZE_1: u64 = i64::MAX as u64;
-    let (size, max_size) = match position {
-        p if p == STARTS.index() => (dim.wrapping_mul(numseg), MAX_SIZE_4),
-        p if p == LENS.index() => (numseg, MAX_SIZE_4),
-        p if p == STRANDS.index() => (dim.wrapping_mul(numseg), MAX_SIZE_1),
-        _ => return Ok(()),
+    let (size, max_size) = if position == STARTS.index() {
+        (dim.wrapping_mul(numseg), MAX_SIZE_4)
+    } else if position == LENS.index() {
+        (numseg, MAX_SIZE_4)
+    } else {
+        // STRANDS
+        (dim.wrapping_mul(numseg), MAX_SIZE_1)
     };
     if size > max_size {
         return Err(Fail::Std(&VECTOR_RESERVE_LENGTH_ERROR));

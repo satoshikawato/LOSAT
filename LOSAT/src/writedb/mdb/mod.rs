@@ -211,9 +211,16 @@ impl LmdbError {
         if code == ENOMEM {
             return "Cannot allocate memory".to_string();
         }
+        // On Unix this is the system's `strerror`; on WASI `ncbi_strerror` maps WASI errno codes
+        // (such as ENAMETOOLONG = 37 -> "File name too long") to the Linux oracle text instead of
+        // wasi-libc's wording ("Filename too long").
+        let err = std::io::Error::from_raw_os_error(code);
+        if let Some(strerror) = crate::utils::os_error_text::ncbi_strerror(&err) {
+            return strerror.into_owned();
+        }
         // `std::io::Error` prints a system error as the system's text (`strerror` on Unix) and
         // ` (os error N)`; `mdb_strerror` gives the text alone.
-        let text = std::io::Error::from_raw_os_error(code).to_string();
+        let text = err.to_string();
         match text.strip_suffix(&format!(" (os error {code})")) {
             Some(strerror) => strerror.to_string(),
             None => text,

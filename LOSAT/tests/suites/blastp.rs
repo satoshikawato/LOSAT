@@ -68,6 +68,8 @@ mod blastp_sw_tback;
 mod blastp_ungap_sent;
 #[path = "../deltablast_refusals.rs"]
 mod deltablast_refusals;
+#[path = "../psiblast_phi_long.rs"]
+mod psiblast_phi_long;
 #[path = "../psiblast_pssm_files.rs"]
 mod psiblast_pssm_files;
 #[path = "../psiblast_pssm_read_order.rs"]

@@ -253,17 +253,22 @@ fn apply_list(
 
 /// A warning of `SeqDb::restrict` as NCBI posts it, with its line feed: after the diagnostic
 /// prefix `[prefix] ` of the application, or none where it sets none (blast_formatter's `Run`).
-/// The lines keep the bytes of a seqid list's words (probe R3 of line LIB-B).
+/// The lines keep the bytes of a seqid list's words (probe R3 of line LIB-B). Each is a post of
+/// NCBI's main thread (`LOG_POST`, whose header is empty, or `ERR_POST`), in the state of its
+/// diagnostic stream (`ncbi_exception::post_text`).
 pub(crate) fn list_warning_line(
     warning: crate::seqdb::ListWarning,
     prefix: Option<&str>,
 ) -> Vec<u8> {
+    use crate::ncbi_exception::post_text;
     let tag = prefix.map(|p| format!("[{p}] ")).unwrap_or_default();
     let mut line = match warning {
-        crate::seqdb::ListWarning::Log(text) => text,
-        crate::seqdb::ListWarning::Posted(text) => format!("Warning: {tag}{text}").into_bytes(),
+        crate::seqdb::ListWarning::Log(text) => post_text(b"", &text),
+        crate::seqdb::ListWarning::Posted(text) => {
+            post_text(format!("Warning: {tag}").as_bytes(), text.as_bytes())
+        }
         crate::seqdb::ListWarning::Error(text) => {
-            [format!("Error: {tag}").as_bytes(), &text].concat()
+            post_text(format!("Error: {tag}").as_bytes(), &text)
         }
         crate::seqdb::ListWarning::SeqId(warning) => {
             crate::writedb::fasta_source::defline_ids::seq_id_warning_line(prefix, warning)
@@ -10116,17 +10121,23 @@ fn unknown_utf8_load(
 /// NCBI's warning where the prefetch of a query batch fails ([`batch_prefetch`], and BLASTX's and
 /// RPSTBLASTN's Seq-align of a subject row whose range it cannot take,
 /// `blastx::empty_rows::prefetch_reads_unranged_row`): the one producer of its text.
-pub(crate) fn prefetch_warning(app: &str) -> Vec<u8> {
-    // A post of NCBI's main thread (`ncbi_exception::post_line`: the header alone after the run's diagnostic
-    // stream failed).
+/// NCBI's `Warning: [<app>] Error pre-fetching sequence data` (no prefix when `app` is `None`,
+/// as in blast_formatter, which sets no diagnostic prefix).
+pub(crate) fn prefetch_warning_of(app: Option<&str>) -> Vec<u8> {
+    let prefix = app.map(str::to_ascii_lowercase);
     crate::ncbi_exception::post_line(
         crate::ncbi_exception::Severity::Warning,
         None,
-        Some(&app.to_ascii_lowercase()),
+        prefix.as_deref(),
         b"Error pre-fetching sequence data",
     )
 }
 
+pub(crate) fn prefetch_warning(app: &str) -> Vec<u8> {
+    // A post of NCBI's main thread (`ncbi_exception::post_line`: the header alone after the run's diagnostic
+    // stream failed).
+    prefetch_warning_of(Some(app))
+}
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3346-3366
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:2014-2026
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:389-396

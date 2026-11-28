@@ -195,7 +195,7 @@ pub(crate) enum Kind {
         /// empty when it is read, so each element takes NCBI's pointer forms.
         refs: bool,
     },
-    /// A named type that is another named type under its name (`Ref-ext ::= Seq-loc`).
+    /// A named type that is another named type under its name (Ref-ext, defined as a Seq-loc).
     Alias(u16),
     /// INTEGER read as the C++ storage of its member.
     Integer(Storage),
@@ -241,6 +241,42 @@ impl Member {
     /// Whether NCBI's class holds the member by `CRef<>` (`REF`).
     pub(crate) fn is_ref(&self) -> bool {
         self.flags & REF != 0
+    }
+}
+
+/// A member of a SEQUENCE or a variant of a CHOICE as the generator names it
+/// (`table::member::seq_feat::LOCATION`): what NCBI's generated getter (`GetLocation()`) reads,
+/// fixed at compile time, so that a reader looks no name up while it reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct M {
+    /// The SEQUENCE or CHOICE that has it (its index in `table::TYPES`).
+    pub(crate) of: u16,
+    /// Its position there (`members`).
+    pub(crate) at: u16,
+    /// Its type.
+    pub(crate) ty: u16,
+}
+
+impl M {
+    /// The position, as `member` and `take_member` of `Value` take it.
+    #[inline]
+    pub(crate) fn index(self) -> usize {
+        usize::from(self.at)
+    }
+
+    /// Whether a value of the type `ty` has the member: `ty` is the type that has it, or a named
+    /// alias of that type (Ref-ext, defined as a Seq-loc).
+    #[inline]
+    pub(crate) fn is_of(self, mut ty: u16) -> bool {
+        loop {
+            if ty == self.of {
+                return true;
+            }
+            match type_info(ty).kind {
+                Kind::Alias(target) => ty = target,
+                _ => return false,
+            }
+        }
     }
 }
 
@@ -341,11 +377,13 @@ pub(crate) fn members(ty: u16) -> &'static [Member] {
     }
 }
 
-/// The position of the member or variant `name` of `ty` (a name the table must hold).
+/// The position of the member or variant `name` of `ty` (a name the table must hold), each
+/// candidate compared in place (`Name::is`: no slice of the names, no call of the C library's
+/// compare per candidate of the same length).
 pub(crate) fn member_index(ty: u16, name: &str) -> usize {
     members(ty)
         .iter()
-        .position(|member| member.name() == name)
+        .position(|member| member.name.is(name.as_bytes()))
         .unwrap_or_else(|| panic!("{} has no member {name}", type_info(ty).name()))
 }
 
@@ -361,7 +399,7 @@ pub enum Value {
     Bool(bool),
     /// NULL; or, as an element of a list of `CRef<>`s, the empty reference that an element stated
     /// as `NULL` leaves (`read::TypedReader::next_element`): the program that uses the list
-    /// dereferences it where NCBI's does (`blastinput::pssm_text`, `pssm_search::annot_index`),
+    /// dereferences it where NCBI's does (`blastinput::pssm_text`, `objmgr::annot_index`),
     /// and the writers throw where they reach it (`Encoder::null_element`).
     Null,
     Real(f64),
@@ -707,9 +745,20 @@ impl Value {
         }
     }
 
-    /// Whether the value holds values (that may hold more).
+    /// Whether dropping the value walks the values in it (`drop_nested`): a SEQUENCE or a list
+    /// that holds values, or a CHOICE whose variant is such a value or a CHOICE. A CHOICE of a
+    /// value that holds none (a number, a string) is dropped as it is, two levels deep.
     #[inline]
     fn holds_values(&self) -> bool {
+        match self {
+            Value::Choice(_, value) => value.is_nest(),
+            value => value.is_nest(),
+        }
+    }
+
+    /// Whether the value is a SEQUENCE or a list that holds values, or a CHOICE.
+    #[inline]
+    fn is_nest(&self) -> bool {
         match self {
             Value::Sequence(members) => !members.is_empty(),
             Value::Choice(..) => true,
@@ -719,13 +768,20 @@ impl Value {
     }
 
     /// `Drop` of a value that holds values: each one that holds more is taken out (`take_nested`)
-    /// to a list on the heap, which is emptied the same way.
+    /// to a list on the heap, which is emptied the same way. A SEQUENCE or list taken out holds
+    /// none that do once its own are taken: its list is dropped as it is, not walked again by its
+    /// `Drop`.
     #[inline(never)]
     fn drop_nested(&mut self) {
         let mut nested = Vec::new();
         self.take_nested(&mut nested);
         while let Some(mut value) = nested.pop() {
             value.take_nested(&mut nested);
+            match &mut value {
+                Value::Sequence(members) => drop(std::mem::take(members)),
+                Value::List(items) => drop(std::mem::take(items)),
+                _ => {}
+            }
         }
     }
 

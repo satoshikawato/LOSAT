@@ -937,6 +937,52 @@ fn a_write_that_fails_is_the_last_write_of_the_report() {
     }
 }
 
+#[test]
+fn an_object_on_standard_output_is_written_a_block_at_a_time_as_ncbis_pieces_are() {
+    use std::io::Write;
+    // NCBI BLAST+ 2.17.0 writes an object of its object streams on standard output in writes of
+    // one block (blastn outfmt 8 and 11, `T/t8e/out/ncbi/bnbig.8` and `bnbig.11`: 1,532 and 1,705
+    // writes of 4,096 bytes): its buffer's pieces are never longer, so C's buffer writes each of
+    // its blocks when it fills. LOSAT inserts the object whole; the device sees NCBI's writes, also
+    // where the object is the first insertion (C's buffer not made yet).
+    let (object, pieces) = asn_object(20_000);
+    for prolog in [0, 100] {
+        let mut writes = Vec::new();
+        for whole in [true, false] {
+            let (mut stream, calls, _) = standard_output_over(&[]);
+            let mut ostream = NcbiOstream::report(stream_of(&mut stream));
+            ostream.write_all(&vec![b'p'; prolog]).unwrap();
+            ostream.site(Site::Serial).unwrap();
+            if whole {
+                ostream.write_all(&object).unwrap();
+            } else {
+                // NCBI's insertions: the pieces.
+                let mut at = 0;
+                for piece in &pieces {
+                    ostream.write_all(&object[at..at + piece.size]).unwrap();
+                    at += piece.size;
+                }
+            }
+            ostream.ncbi_flush().unwrap();
+            ostream.site(Site::Report).unwrap();
+            drop(ostream);
+            stream.finish(Ok(())).unwrap();
+            writes.push(sizes(&calls));
+        }
+        let rest = (prolog + 20_000) % 4096;
+        let mut expected = vec![4096; (prolog + 20_000) / 4096];
+        expected.push(rest);
+        assert_eq!(writes, [expected.clone(), expected], "prolog {prolog}");
+    }
+    // Outside an object a longer insertion is NCBI's too: C's buffer is filled and written, then
+    // the insertion's whole blocks in one write.
+    let (mut stream, calls, _) = standard_output_over(&[]);
+    stream.write_all(&[b'p'; 100]).unwrap();
+    stream.write_all(&[b'x'; 20_000]).unwrap();
+    stream.finish(Ok(())).unwrap();
+    assert_eq!(sizes(&calls), [4096, 12_288, 3716]);
+}
+
 /// An object of `len` bytes whose bytes differ (so that a write's bytes show where they come
 /// from), and NCBI's pieces of it for an object stream of ASN.1 text (writes of 4,016 bytes that
 /// leave 80 in the buffer, `COStreamBuffer::FlushBuffer`'s `back_limit`).

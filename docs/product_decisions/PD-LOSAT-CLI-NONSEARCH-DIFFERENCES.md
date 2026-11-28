@@ -194,15 +194,21 @@ BLAST+.
    pipe fails only when it comes after the reader has closed, in LOSAT as in NCBI, and LOSAT makes
    each of NCBI's writes of the report where NCBI's stream makes it, as one write of the same
    bytes (standard output's buffer of `st_blksize` bytes, 4,096 on a pipe, written when it fills
-   and at each flush; the `-out` file's buffer of 8,191 bytes), so the first write that meets
-   the closed pipe is the one that ends NCBI's run, and LOSAT ends there as described above. A
-   report whose writes all land before the reader closes ends with code 0 in LOSAT as in NCBI.
+   and at each flush; the `-out` file's buffer of 8,191 bytes; an object of outfmt 8, 9, 11, 12,
+   15 and 16, which NCBI's object stream inserts in pieces of at most 4,096 bytes, is written a
+   block at a time on standard output, as NCBI's pieces write it; tabular rows and SAM lines are
+   inserted one by one, as NCBI's formatters insert them). Where LOSAT inserts at once more than
+   4,096 bytes that NCBI's stream inserts in parts (a tabular row whose letters or titles are that
+   long, which NCBI inserts field by field), NCBI's writes of the full buffer inside them are one
+   write of the same bytes, whole 4,096-byte blocks, which a pipe takes as it takes NCBI's writes
+   and a socket can take in another number. So the first write that meets the closed pipe is the
+   one that ends NCBI's run, and LOSAT ends there as described above. A report whose writes all
+   land before the reader closes ends with code 0 in LOSAT as in NCBI.
    When the reader closes while the run goes on, which write comes first after the close depends
-   on how the two processes run, as it does between two runs of NCBI (`head -c 0` on a one-query
-   BLASTN outfmt 0 report: LOSAT @HEAD@; NCBI 2.17.0 141 in 40 of 40). Until version 1.39 LOSAT
-   kept up to 8,192 bytes of NCBI's writes before it made them together, so a short report
-   reached the pipe in one write at the end of the run, and the same case exited with code 0 in
-   2 of 40 runs (line RG item T6a, review 2 N1, 2026-11-18).
+   on how the two processes run (`head -c 0` on a one-query BLASTN outfmt 0 report, 40 runs each:
+   LOSAT 0 in 3 and code 6 in 37, before version 1.39 0 in 2 and code 6 in 38; NCBI 2.17.0 141 in
+   40 of 40; line RG items T6a, review 2 N1, 2026-11-18, and T8e, 2026-11-28). Until version 1.39
+   LOSAT kept up to 8,192 bytes of NCBI's writes before it made them together.
    A closed pipe on standard error (version 1.30) is a failed write of standard error, which
    NCBI's run survives: NCBI's `cerr` that cannot write (`2>/dev/full`) takes no later message,
    and the run goes on to the end of its report and its exit code (0 for a search that ends

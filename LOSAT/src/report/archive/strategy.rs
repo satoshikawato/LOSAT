@@ -1020,8 +1020,14 @@ pub fn end_run(strategy: Option<&StrategyExport>, result: Result<()>) -> Result<
 fn end_export(strategy: &StrategyExport, result: Result<()>) -> Result<()> {
     // NCBI's error (`cli::NativeError::caught`, which the command line's exit reads too): a
     // `NativeError`, a strategy write fault, or an exception of NCBI's that a report's writer
-    // carries (the `-html` links' registry, which NCBI's prolog reads before its first request).
-    let native = matches!(&result, Err(error) if crate::cli::NativeError::caught(error).is_some());
+    // carries (the `-html` links' registry, which NCBI's prolog reads before its first request);
+    // or the report stream's failure, which ends the run at the write that failed, where NCBI's
+    // exception unwinds (`ostream::ends_run_at_report_failure`; the stream's `finish` makes it
+    // NCBI's end after this).
+    let native = matches!(&result, Err(error) if crate::cli::NativeError::caught(error).is_some()
+        || error.chain().any(|cause| cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(crate::report::ostream::ends_run_at_report_failure)));
     let ended = if native {
         hook_lock(&strategy.0.held).requests.clear();
         Ok(())

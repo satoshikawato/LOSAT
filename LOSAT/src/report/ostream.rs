@@ -182,6 +182,14 @@ pub fn is_caught_report_write_failure(error: &std::io::Error) -> bool {
     failure_kind(error) == Some(FailureKind::Caught)
 }
 
+/// Whether `error` is the report stream's failure whose exception NCBI's formatter does not catch
+/// (`ReportWriteFailure` but `caught`): NCBI's run ends there, at the write being made, and
+/// `ReportStream::finish` makes it NCBI's end; what the run would write after it (the search
+/// strategy's requests of later batches, `strategy::end_run`) NCBI never writes.
+pub fn ends_run_at_report_failure(error: &std::io::Error) -> bool {
+    is_report_write_failure(error) && !is_caught_report_write_failure(error)
+}
+
 /// Whether `error` is the failed device write of an object of NCBI's object streams
 /// (`Site::Serial`, `Site::Xml2Report`): the writer hands NCBI's pieces of the object and its bytes
 /// to `ReportWrite::resolve_object`, which ends it as NCBI's does.
@@ -568,22 +576,63 @@ impl Core {
 
     /// NCBI's write `write` of the bytes held and `bytes`, the first `fill` of which complete
     /// standard output's buffer (`fill_of`): one write of the device, or two where `fill` is
-    /// short of `bytes` (the buffer's, then the insertion's whole blocks).
+    /// short of `bytes` (the buffer's, then the insertion's whole blocks). In an object of NCBI's
+    /// object streams on standard output (`object_block`) each whole block is a write of its own.
     fn write_through(
         &mut self,
         write: NcbiWrite,
         fill: usize,
         bytes: &[u8],
     ) -> std::io::Result<()> {
+        let block = self.object_block(write);
         if fill < bytes.len() {
             self.emit(write, &bytes[..fill])?;
             if self.bad {
                 return Ok(());
             }
-            self.emit(write, &bytes[fill..])
+            match block {
+                Some(block) => self.emit_blocks(write, &bytes[fill..], block),
+                None => self.emit(write, &bytes[fill..]),
+            }
         } else {
-            self.emit(write, bytes)
+            match block {
+                // The buffer is not made yet: the insertion's whole blocks.
+                Some(block) if self.held.is_empty() && bytes.len() > block => {
+                    self.emit_blocks(write, bytes, block)
+                }
+                _ => self.emit(write, bytes),
+            }
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:880-918 (`FlushBuffer`, `Write`)
+    // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:330-339 (`PutString`)
+    /// The size of standard output's buffer (C's `stdout`, not line-buffered) where `write` is a
+    /// write inside an object of NCBI's object streams (`NcbiWrite::object`); `None` elsewhere.
+    /// The object stream's buffer (`COStreamBuffer`, 4,096 bytes, which never grows: a string of
+    /// 1,024 bytes or more is copied in parts, `Write`) inserts the object in pieces of at most
+    /// that size, so C's buffer writes each of its blocks when it fills and never writes past it at
+    /// once (`_IO_new_file_xsputn` writes whole blocks directly only for a longer insertion); LOSAT
+    /// inserts the object whole or in parts of its own.
+    fn object_block(&self, write: NcbiWrite) -> Option<usize> {
+        match self.buffer.as_ref().map(NcbiBuffer::stream) {
+            Some(NcbiStdio::Cout {
+                block,
+                lines: false,
+            }) if write.object.is_some() => Some(block),
+            _ => None,
+        }
+    }
+
+    /// The writes of `bytes`, whole blocks of `block` bytes, one write each (`object_block`).
+    fn emit_blocks(&mut self, write: NcbiWrite, bytes: &[u8], block: usize) -> std::io::Result<()> {
+        for chunk in bytes.chunks(block) {
+            self.emit(write, chunk)?;
+            if self.bad {
+                break;
+            }
+        }
+        Ok(())
     }
 
     /// An insertion into the bad stream.

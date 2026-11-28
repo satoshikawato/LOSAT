@@ -570,7 +570,7 @@ pub(crate) fn query_pssm(
         ));
     }
     let pssm =
-        psi::create_pssm_with_diagnostics(&msa, request.pseudocount, &sbp, request.diagnostics())
+        psi::create_pssm_with_diagnostics(msa, request.pseudocount, &sbp, request.diagnostics())
             .map_err(|error| crate::blastinput::app::engine_error(error_code_to_string(error)))?;
     let object = (request.asn_path.is_some() || archive).then(|| {
         std::sync::Arc::new(pssm_with_parameters(

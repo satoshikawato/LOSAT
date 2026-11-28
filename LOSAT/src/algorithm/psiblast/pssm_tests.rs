@@ -722,9 +722,8 @@ fn an_o_in_the_query_prints_as_x() {
     )
     .unwrap();
     let sbp = score_block(ScoringMatrix::Blosum62, BLOSUM62_11_1).unwrap();
-    let pssm =
-        psi::create_pssm_with_diagnostics(&msa, 0, &sbp, PsiDiagnosticsRequest::new_ex(true))
-            .unwrap();
+    let pssm = psi::create_pssm_with_diagnostics(msa, 0, &sbp, PsiDiagnosticsRequest::new_ex(true))
+        .unwrap();
     assert!(pssm.diagnostics.num_matching_seqs.as_ref().unwrap()[29] > 1);
     let text = String::from_utf8(
         run_query_pssm(&pssm_request(0), 0.002, &record, &alignments, &subject)

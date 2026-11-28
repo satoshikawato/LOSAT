@@ -215,8 +215,9 @@ pub(crate) struct PsiOptions {
 // `kbp_psi[0]` is the block of the scaling's last `_PSIUpdateLambdaK` (`stages::scale_matrix`),
 // and `kbp_gap_psi[0]` the score block's (`PsiScoreBlk::gap_psi`) with the K that the same call
 // sets (`stages::gapped_psi_k`).
+/// The engine takes the multiple alignment `msa` (its rows become the packed alignment's).
 pub(crate) fn create_pssm_with_diagnostics(
-    msa: &PsiMsa,
+    msa: PsiMsa,
     pseudo_count: i32,
     sbp: &PsiScoreBlk,
     request: PsiDiagnosticsRequest,
@@ -226,17 +227,21 @@ pub(crate) fn create_pssm_with_diagnostics(
 
 /// `PSICreatePssmWithDiagnostics` with the options `options`; `sbp` is `None` for a matrix
 /// without frequency data (the engine then stops at the stage of the frequency ratios with
-/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes).
+/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The packed alignment takes the rows of
+/// `msa` (no copy) and is dropped once the alignment with extents is made from it, before the
+/// stages that follow allocate theirs: the engine holds one copy of the rows less at its peak.
 pub(crate) fn create_pssm_with_options(
-    msa: &PsiMsa,
+    msa: PsiMsa,
     pseudo_count: i32,
     options: PsiOptions,
     sbp: Option<&PsiScoreBlk>,
     request: PsiDiagnosticsRequest,
 ) -> Result<PsiPssm, PsiError> {
-    let mut packed = stages::PackedMsa::new(msa);
-    stages::purge_biased_segments(&mut packed);
-    let mut msa = stages::Msa::new(&packed);
+    let mut msa = {
+        let mut packed = stages::PackedMsa::new(msa);
+        stages::purge_biased_segments(&mut packed);
+        stages::Msa::new(&packed)
+    };
     let query_length = msa.query_length;
     let mut aligned_block = stages::AlignedBlock::new(query_length);
     let mut seq_weights = stages::SequenceWeights::new(msa.num_seqs, query_length);

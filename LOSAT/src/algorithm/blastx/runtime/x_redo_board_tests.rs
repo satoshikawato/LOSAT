@@ -13,9 +13,13 @@ fn test_pool(threads: usize) -> rayon::ThreadPool {
         .unwrap()
 }
 
+fn new_board() -> Arc<XRedoBoard> {
+    Arc::new(XRedoBoard::new())
+}
+
 #[test]
 fn run_one_prefers_set_with_most_remaining_matches() {
-    let board = Arc::new(XRedoBoard::new());
+    let board = new_board();
     let small = Arc::new(Ahead::<usize>::x_new_napping(8));
     let large = Arc::new(Ahead::<usize>::x_new_napping(16));
     small.announce(0, 4, |_| true);
@@ -65,7 +69,7 @@ fn run_one_prefers_set_with_most_remaining_matches() {
 #[test]
 fn starting_batches_suppresses_and_resumes_helpers() {
     let pool = test_pool(3);
-    let board = Arc::new(XRedoBoard::new());
+    let board = new_board();
     let ahead = Arc::new(Ahead::<usize>::x_new_napping(16));
     ahead.announce(0, 16, |_| true);
 
@@ -76,7 +80,7 @@ fn starting_batches_suppresses_and_resumes_helpers() {
         ahead.evaluate(i, &mut (), &|idx, _| idx * 3);
         true
     };
-    let guard = board.register(Arc::clone(&ahead) as _, &step);
+    let g_start = board.register(Arc::clone(&ahead) as _, &step);
 
     pool.install(|| {
         let starting = board.begin_starting_batch();
@@ -95,13 +99,13 @@ fn starting_batches_suppresses_and_resumes_helpers() {
         }
         assert_eq!(results, (0..16).map(|i| i * 3).collect::<Vec<_>>());
     });
-    assert!(guard.finish().is_none());
+    assert!(g_start.finish().is_none());
 }
 
 #[test]
 fn waiting_owner_helps_other_batch_in_take_or() {
     let pool = test_pool(2);
-    let board = Arc::new(XRedoBoard::new());
+    let board = new_board();
     let a = Arc::new(Ahead::<usize>::x_new_napping(2));
     let b = Arc::new(Ahead::<usize>::x_new_napping(8));
     a.announce(0, 1, |_| true);
@@ -160,7 +164,7 @@ fn waiting_owner_helps_other_batch_in_take_or() {
 #[test]
 fn helper_panic_is_propagated_by_finish() {
     let pool = test_pool(2);
-    let board = Arc::new(XRedoBoard::new());
+    let board = new_board();
     let ahead = Arc::new(Ahead::<usize>::x_new_napping(4));
     ahead.announce(0, 4, |_| true);
     let calls = AtomicUsize::new(0);

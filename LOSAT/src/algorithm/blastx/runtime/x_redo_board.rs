@@ -226,16 +226,6 @@ impl XRedoBoard {
         }
     }
 
-    /// Whether any registered batch currently has an open match to claim.
-    #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
-    fn any_open(&self) -> bool {
-        self.sets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open())
-    }
-
     /// Claims and evaluates one match from the active batch (excluding `exclude`) with the most
     /// remaining unclaimed matches. Returns `true` if a match ran.
     pub(crate) fn run_one(&self, exclude: Option<&Arc<XRedoSet>>) -> bool {
@@ -262,29 +252,37 @@ impl XRedoBoard {
 
     /// Ensures one helper job is queued on the current Rayon pool while open matches exist and no
     /// spawned batch is waiting to start.
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
     pub(crate) fn spawn_helper(self: &Arc<Self>) {
-        #[cfg(any(not(target_arch = "wasm32"), feature = "wasm-threads"))]
+        let any_open = self
+            .sets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open());
+        if rayon::current_thread_index().is_none()
+            || self.starting_batches.load(Ordering::SeqCst) > 0
+            || !any_open
+            || self.queued.swap(true, Ordering::SeqCst)
         {
-            if rayon::current_thread_index().is_none()
-                || self.starting_batches.load(Ordering::SeqCst) > 0
-                || !self.any_open()
-                || self.queued.swap(true, Ordering::SeqCst)
-            {
+            return;
+        }
+        let board = Arc::clone(self);
+        rayon::spawn(move || {
+            board.queued.store(false, Ordering::SeqCst);
+            if board.starting_batches.load(Ordering::SeqCst) > 0 {
                 return;
             }
-            let board = Arc::clone(self);
-            rayon::spawn(move || {
-                board.queued.store(false, Ordering::SeqCst);
-                if board.starting_batches.load(Ordering::SeqCst) > 0 {
-                    return;
-                }
+            board.spawn_helper();
+            if board.run_one(None) && board.starting_batches.load(Ordering::SeqCst) == 0 {
                 board.spawn_helper();
-                if board.run_one(None) && board.starting_batches.load(Ordering::SeqCst) == 0 {
-                    board.spawn_helper();
-                }
-            });
-        }
+            }
+        });
     }
+
+    /// No-op on single-threaded `wasm32` targets without `wasm-threads`.
+    #[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
+    pub(crate) fn spawn_helper(self: &Arc<Self>) {}
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

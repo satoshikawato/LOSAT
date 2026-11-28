@@ -240,19 +240,13 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): whether an announced index has not been claimed yet.
-    #[cfg_attr(
-        not(feature = "parallel"),
-        expect(dead_code, reason = "used only with the parallel feature")
-    )]
+    #[cfg(feature = "parallel")]
     pub(crate) fn has_open(&self) -> bool {
         self.cursor.0.load(Ordering::SeqCst) < self.announced.0.load(Ordering::SeqCst)
     }
 
     // No NCBI counterpart (scheduling only): indexes of the loop not yet claimed.
-    #[cfg_attr(
-        not(feature = "parallel"),
-        expect(dead_code, reason = "used only with the parallel feature")
-    )]
+    #[cfg(feature = "parallel")]
     pub(crate) fn remaining(&self) -> usize {
         self.total
             .0

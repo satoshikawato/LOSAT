@@ -3458,10 +3458,22 @@ impl ParsedSubject {
     }
 
     /// Whether `sequence` is this subject as NCBI's load gives it: the subject itself or the
-    /// sequence that its lookup gives first (a copy of its record, or another one whose refusal
-    /// is the lookup's, `FoundInstead::Sequence`).
+    /// sequence that its lookup gives first where that is a copy of its record, or another one
+    /// whose Bioseq's build throws (`ScopeResolution::gives_throws`: NCBI stops, the subject's
+    /// refusal names it). Another sequence that the lookup gives and whose record holds the id
+    /// (`FoundInstead::Sequence`) is a holder, as one that `m_Ids` keeps: the writers write its
+    /// record (line DBID hr-2, review 3 M2).
     fn mine(&self, sequence: DbSequence) -> bool {
-        self.sequence == Some(sequence) || self.resolution.gives == Some(sequence)
+        self.sequence == Some(sequence)
+            || (self.resolution.gives == Some(sequence) && !self.lookup_gives_holder())
+    }
+
+    /// Whether the lookup of the Seq-align id gives another database sequence whose record
+    /// holds the id and whose Bioseq builds (`FoundInstead::Sequence` without
+    /// `ScopeResolution::gives_throws`): a holder ([`ParsedSubject::mine`]).
+    fn lookup_gives_holder(&self) -> bool {
+        matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
+            && !self.resolution.gives_throws
     }
 
     /// Non-allocating reference to the blob that a load of this subject by its own Seq-align id

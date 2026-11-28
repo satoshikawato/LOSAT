@@ -64,16 +64,16 @@ use crate::seqid::ParsedSeqId;
 pub(super) trait ReportSink {
     /// Writes `bytes` to the stream.
     fn write(&mut self, bytes: &[u8]) -> Result<()>;
-    /// `flush()` of the stream (the destructor of each `CBlastTabularInfo`).
+    /// `flush()` of the stream (the destructor of each `CBlastTabularInfo`, the alignments'
+    /// `endl` and end).
     fn flush(&mut self) -> Result<()>;
+    /// Declares NCBI's report region `site` (`report::ostream::ReportWrite::site`).
+    fn site(&mut self, site: crate::report::ostream::Site) -> Result<()>;
     /// Posts the diagnostic lines `lines` (none when empty) after the stream's bytes before them.
     fn post(&mut self, lines: &[u8]);
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
-    /// matrix name, `report::ostream::ReportWrite::badbit`), which throws: the run's error.
-    fn badbit(&mut self) -> anyhow::Error;
-    /// The run's error of a write that failed in the alignments of outfmt 0-4
-    /// (`report::ostream::Site::Alignments`; `flushing`: at a flush), after NCBI's posts there.
-    fn alignments_failed(&mut self, error: anyhow::Error, flushing: bool) -> anyhow::Error;
+    /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
+    fn badbit(&mut self) -> Result<()>;
 }
 
 /// What the object's report reads besides the archive's search.

@@ -16,7 +16,7 @@
 //! now or as the request's Bioseqs. What LOSAT does not show as NCBI does is refused by name before
 //! the object's first byte (`Refusal::NotCovered`).
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::ops::Range;
@@ -595,7 +595,6 @@ pub(super) fn print_object(
     let cell = SinkCell {
         sink: RefCell::new(sink),
         failed: RefCell::new(None),
-        alignments: Cell::new(false),
     };
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
@@ -1501,8 +1500,6 @@ fn stored_gap_columns(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
 struct SinkCell<'s> {
     sink: RefCell<&'s mut dyn ReportSink>,
     failed: RefCell<Option<anyhow::Error>>,
-    /// The writer is in the alignments (`Site::Alignments`, declared by the writer).
-    alignments: Cell<bool>,
 }
 
 /// The error of a write that the sink's stream refused.
@@ -1511,22 +1508,12 @@ const STREAM_FAILED: &str = "blast_formatter's output stream failed";
 impl SinkCell<'_> {
     fn keep(&self, result: Result<()>) -> io::Result<()> {
         result.map_err(|error| {
-            *self.failed.borrow_mut() = Some(error);
+            let mut failed = self.failed.borrow_mut();
+            if failed.is_none() {
+                *failed = Some(error);
+            }
             io::Error::other(STREAM_FAILED)
         })
-    }
-
-    /// `keep` of an insertion or (`flushing`) a flush, which in the alignments ends as there.
-    /// Only the run's first failure is NCBI's (its exception ends the run there); a writer that
-    /// writes on after it posts nothing more.
-    fn keep_written(&self, result: Result<()>, flushing: bool) -> io::Result<()> {
-        match result {
-            Err(error) if self.alignments.get() && self.failed.borrow().is_none() => {
-                let error = self.sink.borrow_mut().alignments_failed(error, flushing);
-                self.keep(Err(error))
-            }
-            result => self.keep(result),
-        }
     }
 
     /// The run's error of a writer's `error`: the stream's where it failed.
@@ -1538,14 +1525,14 @@ impl SinkCell<'_> {
     }
 }
 
-/// The `-out` stream as the writers' `ReportWrite`: the bytes inserted, NCBI's flushes, the
-/// stream's `badbit`, each failure the stream's error (`BLAST failed to write output`).
+/// The `-out` stream as the writers' `ReportWrite`: the bytes inserted, NCBI's regions (`Site`),
+/// NCBI's flushes and the stream's `badbit`, each failure the stream's error (`Output::end_object`).
 struct StreamOut<'c, 's>(&'c SinkCell<'s>);
 
 impl Write for StreamOut<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let result = self.0.sink.borrow_mut().write(buf);
-        self.0.keep_written(result, false)?;
+        self.0.keep(result)?;
         Ok(buf.len())
     }
 
@@ -1556,18 +1543,18 @@ impl Write for StreamOut<'_, '_> {
 
 impl ReportWrite for StreamOut<'_, '_> {
     fn site(&mut self, site: Site) -> io::Result<()> {
-        self.0.alignments.set(site == Site::Alignments);
-        Ok(())
+        let result = self.0.sink.borrow_mut().site(site);
+        self.0.keep(result)
     }
 
     fn ncbi_flush(&mut self) -> io::Result<()> {
         let result = self.0.sink.borrow_mut().flush();
-        self.0.keep_written(result, true)
+        self.0.keep(result)
     }
 
     fn badbit(&mut self) -> io::Result<()> {
-        let error = self.0.sink.borrow_mut().badbit();
-        self.0.keep(Err(error))
+        let result = self.0.sink.borrow_mut().badbit();
+        self.0.keep(result)
     }
 }
 

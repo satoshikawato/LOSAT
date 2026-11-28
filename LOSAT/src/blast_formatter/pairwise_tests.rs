@@ -29,17 +29,18 @@ fn subject_range_spans_row_one() {
     assert_eq!(subject_range(&ds), Some((20, 26)));
 }
 
-/// A sink whose writes fail from the `fail_at`th on, recording each failure the adapter routes to
-/// `alignments_failed` (`flushing`).
+/// A sink whose writes fail from the `fail_at`th on, recording the regions (`Site`) and flushes
+/// that `StreamOut` declares before the failure.
 struct FailingSink {
     writes: usize,
     fail_at: usize,
-    routed: Vec<bool>,
+    events: Vec<&'static str>,
 }
 
 impl ReportSink for FailingSink {
     fn write(&mut self, _bytes: &[u8]) -> Result<()> {
         self.writes += 1;
+        self.events.push("write");
         if self.writes >= self.fail_at {
             return Err(anyhow::anyhow!("write failed"));
         }
@@ -47,64 +48,82 @@ impl ReportSink for FailingSink {
     }
 
     fn flush(&mut self) -> Result<()> {
-        self.write(b"")
+        self.writes += 1;
+        self.events.push("flush");
+        if self.writes >= self.fail_at {
+            return Err(anyhow::anyhow!("flush failed"));
+        }
+        Ok(())
+    }
+
+    fn site(&mut self, site: Site) -> Result<()> {
+        self.events.push(match site {
+            Site::Alignments => "site:alignments",
+            Site::Report => "site:report",
+            _ => "site:other",
+        });
+        Ok(())
     }
 
     fn post(&mut self, _lines: &[u8]) {}
 
-    fn badbit(&mut self) -> anyhow::Error {
-        anyhow::anyhow!("badbit")
-    }
-
-    fn alignments_failed(&mut self, error: anyhow::Error, flushing: bool) -> anyhow::Error {
-        self.routed.push(flushing);
-        error
+    fn badbit(&mut self) -> Result<()> {
+        self.events.push("badbit");
+        Err(anyhow::anyhow!("badbit"))
     }
 }
 
 #[test]
-fn a_failure_in_the_alignments_ends_as_there_and_elsewhere_as_the_report() {
+fn stream_out_forwards_regions_flushes_and_badbit_to_the_sink() {
     use crate::report::ostream::DisplaySeqalign;
-    // Before the alignments (the description table): the report's end, nothing routed.
+    // Entering and leaving `DisplaySeqalign` declares `Site::Alignments` around the alignment
+    // writes and flush, then returns to `Site::Report`; a failure stops in that region.
     let mut sink = FailingSink {
         writes: 0,
-        fail_at: 1,
-        routed: Vec::new(),
+        fail_at: 3,
+        events: Vec::new(),
     };
     {
         let cell = SinkCell {
             sink: RefCell::new(&mut sink),
             failed: RefCell::new(None),
-            alignments: Cell::new(false),
         };
-        assert!(StreamOut(&cell).write_all(b"descriptions\n").is_err());
+        let mut out = StreamOut(&cell);
+        let mut display = DisplaySeqalign::default();
+        out.write_all(b"heading\n").unwrap();
+        display.enter(&mut out).unwrap();
+        let written = out
+            .write_all(b"alignment\n")
+            .and_then(|()| display.leave(&mut out));
+        assert!(written.is_err());
         assert!(cell.failed.borrow().is_some());
     }
-    assert!(sink.routed.is_empty());
-    // An insertion of an alignment, then (another run) the flush at the alignments' end.
-    for (fail_at, routed) in [(2, vec![false]), (3, vec![true])] {
-        let mut sink = FailingSink {
-            writes: 0,
-            fail_at,
-            routed: Vec::new(),
+    assert_eq!(
+        sink.events,
+        vec!["write", "site:alignments", "write", "flush"]
+    );
+
+    // A full pass leaves the alignments region and forwards `badbit`.
+    let mut sink = FailingSink {
+        writes: 0,
+        fail_at: usize::MAX,
+        events: Vec::new(),
+    };
+    {
+        let cell = SinkCell {
+            sink: RefCell::new(&mut sink),
+            failed: RefCell::new(None),
         };
-        {
-            let cell = SinkCell {
-                sink: RefCell::new(&mut sink),
-                failed: RefCell::new(None),
-                alignments: Cell::new(false),
-            };
-            let mut out = StreamOut(&cell);
-            let mut display = DisplaySeqalign::default();
-            out.write_all(b"heading\n").unwrap();
-            display.enter(&mut out).unwrap();
-            let written = out
-                .write_all(b"alignment\n")
-                .and_then(|()| display.leave(&mut out));
-            assert!(written.is_err());
-            // The failure ends the run in the region.
-            assert!(cell.alignments.get());
-        }
-        assert_eq!(sink.routed, routed);
+        let mut out = StreamOut(&cell);
+        let mut display = DisplaySeqalign::default();
+        display.enter(&mut out).unwrap();
+        out.write_all(b"alignment\n").unwrap();
+        display.leave(&mut out).unwrap();
+        assert!(out.badbit().is_err());
+        assert!(cell.failed.borrow().is_some());
     }
+    assert_eq!(
+        sink.events,
+        vec!["site:alignments", "write", "flush", "site:report", "badbit"]
+    );
 }

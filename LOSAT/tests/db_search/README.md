@@ -2920,6 +2920,12 @@ three records of `ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag who
 looks the packed handles up first: it fails at the text tag (`Error pre-fetching sequence data`) before the dual record's
 lookup, and the reports read the dual record one by one, exit 0, as with `PRE_FETCH_SEQS_LIMIT=0`. The rows are outfmt 5,
 15, 16 and 18: the tables' and outfmt 0's rows of the text tag's sequence end NCBI with a null pointer (exit 255).
+`pdbchain/pdbtagdualx` (line DBID pf9b, review pf9br, M1; rows `db.pdbchain.tagdualx.*`) holds `pdbtagdual`'s records
+with `pdbdualx`'s X; `pdbchain/pdbntagdualx` is its nucleotide database, `q_tagdualx.faa` and `q_tagdualx.fna` the queries
+`qad` (the letters of `qa` of `ids/nordtag_q.faa`, then the dual record's) and `qx` (X's letters). With `BATCH_SIZE=1`
+(psiblast: one query per batch) the first batch's prefetch fails at the text tag and its reports load the dual record,
+whose throwing load registers the handle of `pdb|1AB1|A` with it in NCBI's data loader; the second batch's prefetch stops
+at X with the same throw (exit 2), the data loader giving the dual record without the lookup.
 `pdbchain/q_pdb1ab1.faa` (decision KB-12-1 of line RG-KB item 12; rows `db.pdbchain.seen.*`) is the query `pdb|1AB1|A`
 of the duplicated record's letters: read with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321
 (chain 65), so NCBI's scope finds the query for that sequence of `pdbonly` and `pdbtwo`: the tables show the query's ids,

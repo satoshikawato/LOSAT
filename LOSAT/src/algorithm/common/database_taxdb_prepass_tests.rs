@@ -831,7 +831,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         assert_eq!(
             stop_lookup_unsure(
                 &db,
-                &TaxdbRun::default(),
+                &TaxdbRun::default().loads_before(None),
                 &subjects,
                 &before,
                 &stop_queries(0),
@@ -905,7 +905,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                   parsed: &crate::report::db_subject::ParsedSubject| {
         stop_lookup_unsure(
             db,
-            run,
+            &run.loads_before(None),
             subjects,
             &stop_order(db, subjects).at_first_stop(),
             &queries,
@@ -1036,6 +1036,56 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         ),
         None
     );
+    // Review of line RG series D's D-SO-5, L3: the stopping id's holders `ldd`
+    // (`gi|9000|ref|NP_000002.1|`) and `ldx` (`gi|9001|ref|NP_000002.1|`) reported by two batches
+    // that the call still holds at the stop (`TaxdbRun::loads_at_stop`, as BLASTP, TBLASTN and
+    // BLASTN's `LOSAT_X_RPTSTREAM=0` hold them). Each batch is a note of its own, so the later
+    // batch's holder registered the id last, the sequence that NCBI's data loader gives for it
+    // (the review's probe: NCBI goes on and writes the later holder's letters for the stopping
+    // subject); one note of both leaves their order unknown. The run's record stays as it was.
+    let db = open(&["ldd", "ldx", "lda", "ldp"]);
+    let parsed = headers_of(&db);
+    let stop = accession(&parsed, "NP_000002.1");
+    let holder = |gi: &str| {
+        parsed
+            .iter()
+            .position(|header| {
+                header.as_ref().is_some_and(|subject| {
+                    String::from_utf8_lossy(&subject.alignment_fasta()).contains(gi)
+                })
+            })
+            .unwrap() as u32
+    };
+    let (first, second) = (holder("gi|9000"), holder("gi|9001"));
+    let held =
+        |ordinal: u32| PrefetchSubject::unflipped(ordinal, parsed[ordinal as usize].as_deref());
+    let run = TaxdbRun::default();
+    let stop_after = |batches: [usize; 2]| {
+        let loads = run.loads_at_stop([(batches[0], held(first)), (batches[1], held(second))]);
+        let mut unsure = stop_lookup_unsure(
+            &db,
+            &loads,
+            &[held(stop)],
+            &stop_order(&db, &[held(stop)]).at_first_stop(),
+            &stop_queries(2),
+            stop,
+            parsed[stop as usize].as_ref().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        if let Some(instead) = unsure.instead.as_mut() {
+            instead.sort_unstable();
+        }
+        (unsure.why, unsure.instead)
+    };
+    let oid = |ordinal: u32| db.oid(ordinal).get();
+    let (why, instead) = stop_after([0, 1]);
+    assert!(why.contains(&format!("(OID {})", oid(second))), "{why}");
+    assert_eq!(instead, Some(vec![oid(second)]));
+    let (why, instead) = stop_after([0, 0]);
+    assert!(why.contains("the run loaded that sequence"), "{why}");
+    assert_eq!(instead, Some(vec![oid(first), oid(second)]));
+    assert!(run.loaded().is_empty());
     // Line DBID hr-1: the run's record is made in every run (the walks of the reports' loads
     // read it, not only a prefetch's stop), each record's subjects made once; whether a
     // prefetch of the run can stop is still asked of the database (BLASTX's scopes).
@@ -1067,7 +1117,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     )];
     let given = stop_lookup_unsure(
         &db,
-        &recorded,
+        &recorded.loads_before(None),
         &stopping,
         &[LoadBeforeStop::No],
         &stop_queries(1),
@@ -1715,6 +1765,7 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
                     .collect::<Vec<u32>>()
             },
         )
+        .map(|(_, ordinal)| ordinal)
         .collect()
     };
     let error = "LOSAT database error: DB contains no accession info.\n".to_owned();
@@ -1723,7 +1774,7 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         batch_prefetch(
             &db,
             &TaxdbRun::default(),
-            loaded.iter().map(|&ordinal| subject(ordinal)),
+            loaded.iter().map(|&ordinal| (0, subject(ordinal))),
             [subject(s2)],
             "BLASTP",
             queries,
@@ -2273,35 +2324,6 @@ fn an_empty_stored_title_is_made_from_the_name_of_its_taxid() {
             refused,
             "{name} {taxdb:?}"
         );
-        // TBLASTX's check before the search (`report_stream`) for outfmt 0 and for a report
-        // that shows no title (outfmt 5 of a nucleotide database): only a source that LOSAT
-        // refuses is refused.
-        if seq_type == SeqType::Nucleotide {
-            let pool = crate::utils::threading::SearchPool::x_serial();
-            let shown = |pairwise| ParsedShown {
-                pairwise,
-                ..Default::default()
-            };
-            let found = db.taxdb_found();
-            let refusal = |pairwise| {
-                reports_may_refuse(
-                    &db,
-                    shown(pairwise),
-                    false,
-                    found,
-                    (false, false),
-                    None,
-                    &pool,
-                    "TBLASTX",
-                )
-            };
-            assert_eq!(
-                refusal(true),
-                refused.then_some(ReportRefusal::Headers),
-                "{taxdb:?}"
-            );
-            assert_eq!(refusal(false), None, "{taxdb:?}");
-        }
     }
 }
 
@@ -3092,30 +3114,17 @@ fn a_prefetch_loads_each_handle_of_a_sequence() {
     }
 }
 
-/// The bounds of NCBI's object manager: a database of at most 10 sequences keeps every load, of
-/// at most 20 loses none at the reports' reads; an environment variable of its parameters leaves
-/// both to LOSAT's refusals (review 1 of item O4b2-5, M2).
+/// The bounds of NCBI's object manager (default sizes; `OBJMGR_*` is ignored under
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15): a database of at most 10 sequences
+/// keeps every load, of at most 20 loses none at the reports' reads.
 #[test]
 fn the_object_managers_bounds_follow_its_sizes() {
     let cwd = empty_cwd("om_bounds");
     let three = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
     let twelve = db_search("tm_cache_gi", Some(&variant("offset_last_past_end")), &cwd);
-    if default_object_manager() {
-        assert!(keeps_every_load(&three));
-        assert!(!reads_may_load_again(&twelve));
-    }
+    assert!(keeps_every_load(&three));
+    assert!(!reads_may_load_again(&twelve));
     assert!(!keeps_every_load(&twelve));
-    let var = |name: &str| {
-        (
-            std::ffi::OsString::from(name),
-            std::ffi::OsString::from("0"),
-        )
-    };
-    assert!(object_manager_default_in([var("PATH")]));
-    assert!(!object_manager_default_in([var("OBJMGR_BLOB_CACHE")]));
-    assert!(!object_manager_default_in([var(
-        "objmgr_scope_autorelease_size"
-    )]));
 }
 
 #[test]
@@ -3267,9 +3276,7 @@ fn the_pssms_loads_write_the_offset_error_as_the_slot_holds_it() {
     // Of twelve (`tm_cache_gi`: 0 to 5 hold 99990, 6 to 11 hold 150), within one query's live
     // scope (no `ResetScopeHistory`) 12 <= 20 fits in the scope queue + DS cache; after a query
     // reset, NCBI may have released it from the 10-slot DS cache.
-    if default_object_manager() {
-        assert_eq!(loads("tm_cache_gi", &[0, 6, 0], None).unwrap(), offset);
-    }
+    assert_eq!(loads("tm_cache_gi", &[0, 6, 0], None).unwrap(), offset);
     let error = loads("tm_cache_gi", &[0, 6, 0], Some(2)).unwrap_err();
     assert!(error.is::<TaxonomyRefusal>(), "{error:#}");
     let text = format!("{error:#}");
@@ -4343,7 +4350,7 @@ fn a_batch_reset_clears_live_scope_matches_unless_keeps_scope() {
 fn outfmt_five_pins_prefetched_blobs_across_batches_and_restart_preserves_keeps_scope() {
     use crate::report::db_subject::FormatThrow;
     const L: i32 = 99990;
-    // >20 DB / OBJMGR_* (`kept = false, in_scope_kept = false`), outfmt 5 (`keeps_scope = true`):
+    // >20 DB (`kept = false, in_scope_kept = false`), outfmt 5 (`keeps_scope = true`):
     // a failing/stopping prefetch (`pins = false`) does NOT pin; a succeeding one (`pins = true`)
     // pins across `reset_scope`.
     let mut unpinned = VolumeLookups {

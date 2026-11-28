@@ -941,7 +941,7 @@ fn a_lookup_of_a_null_mapped_record_fails_its_batch_after_the_reports_before() {
     assert_eq!(failure.query, Some(3));
     assert!(failure.error.is::<TaxonomyRefusal>());
     assert_eq!(format!("{failed:#}"), words);
-    // NCBI's mapping of a file that is not empty: refused before the run's first byte.
+    // NCBI's mapping of a file that is not empty: a refusal, not a failure of the batch.
     let past = batch_loads_error(3, unsupported);
     assert!(past.is::<TaxonomyRefusal>(), "{past:#}");
     let throws = batch_loads_error(
@@ -983,8 +983,8 @@ fn a_lookup_of_a_null_mapped_record_fails_its_batch_after_the_reports_before() {
     let (span, failure) = batch_loads_failure(2..4, title).expect("the failure of the batch");
     assert_eq!(span, 2..4);
     assert!(TaxonomyRefusal::fails_its_batch(&failure));
-    // A title made from a record past NCBI's mapping of a file that is not empty: refused before
-    // the run's first byte.
+    // A title made from a record past NCBI's mapping of a file that is not empty: a refusal, not a
+    // failure of the batch.
     let past = source_name(&SourceTaxname::Refused("a record"), || oid, "TBLASTN").unwrap_err();
     let past = batch_loads_failure(2..4, past).expect_err("not a failure of the batch");
     assert!(!past.is::<TaxonomyRefusal>(), "{past:#}");

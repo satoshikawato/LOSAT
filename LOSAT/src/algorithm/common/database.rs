@@ -7395,7 +7395,9 @@ impl TaxonomyRefusal {
     /// ([`TaxonomyRefusal::ncbi_crashes`]), which fails the query batch whose loads make it after
     /// the reports of the batches before ([`batch_loads_error`]); a run that holds its BLAST XML,
     /// XML2 or JSON document writes what it holds of those batches (BLASTX,
-    /// `blast_xml::drops_held_document`). Any other refusal comes before the run's first byte.
+    /// `blast_xml::drops_held_document`). Any other refusal is returned as it is: each program's
+    /// loop places it, after the reports of the batches before in BLASTN's and TBLASTX's streams
+    /// (TBLASTX: D-SO-5), before the run's first byte where the program models every batch first.
     pub(crate) fn fails_its_batch(error: &anyhow::Error) -> bool {
         error
             .downcast_ref::<TaxonomyRefusal>()

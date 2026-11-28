@@ -52,7 +52,6 @@ fn links(file: Option<&[u8]>, db: &[u8]) -> HtmlLinks {
         registry: InitConfig::of(
             "blastp",
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
-            false,
         )
         .unwrap(),
         db_name: db.to_vec(),
@@ -400,7 +399,6 @@ fn a_registry_that_throws_skips_the_heading() {
         registry: InitConfig::of(
             "blastp",
             Some((".ncbirc".into(), b"this line has no equals sign\n".to_vec())),
-            false,
         )
         .unwrap(),
         db_name: Vec::new(),

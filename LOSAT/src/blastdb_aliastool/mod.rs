@@ -26,7 +26,7 @@ const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdb_aliastool.cpp:56-68
 /// blastdb_aliastool as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's
-/// states BLAST's (`CBlastVersion`), BLAST's usage report, the arguments of its XML
+/// states BLAST's (`CBlastVersion`), the arguments of its XML
 /// (`ncbi_xmlhelp/blastdb_aliastool.xml`, whose `-gi_file_out` is opened as it is read: `fPreOpen`)
 /// and no prefix on its diagnostics.
 static TOOL: Tool = Tool {

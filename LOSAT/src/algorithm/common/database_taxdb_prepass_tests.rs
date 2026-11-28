@@ -3114,30 +3114,17 @@ fn a_prefetch_loads_each_handle_of_a_sequence() {
     }
 }
 
-/// The bounds of NCBI's object manager: a database of at most 10 sequences keeps every load, of
-/// at most 20 loses none at the reports' reads; an environment variable of its parameters leaves
-/// both to LOSAT's refusals (review 1 of item O4b2-5, M2).
+/// The bounds of NCBI's object manager (default sizes; `OBJMGR_*` is ignored under
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15): a database of at most 10 sequences
+/// keeps every load, of at most 20 loses none at the reports' reads.
 #[test]
 fn the_object_managers_bounds_follow_its_sizes() {
     let cwd = empty_cwd("om_bounds");
     let three = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
     let twelve = db_search("tm_cache_gi", Some(&variant("offset_last_past_end")), &cwd);
-    if default_object_manager() {
-        assert!(keeps_every_load(&three));
-        assert!(!reads_may_load_again(&twelve));
-    }
+    assert!(keeps_every_load(&three));
+    assert!(!reads_may_load_again(&twelve));
     assert!(!keeps_every_load(&twelve));
-    let var = |name: &str| {
-        (
-            std::ffi::OsString::from(name),
-            std::ffi::OsString::from("0"),
-        )
-    };
-    assert!(object_manager_default_in([var("PATH")]));
-    assert!(!object_manager_default_in([var("OBJMGR_BLOB_CACHE")]));
-    assert!(!object_manager_default_in([var(
-        "objmgr_scope_autorelease_size"
-    )]));
 }
 
 #[test]
@@ -3289,9 +3276,7 @@ fn the_pssms_loads_write_the_offset_error_as_the_slot_holds_it() {
     // Of twelve (`tm_cache_gi`: 0 to 5 hold 99990, 6 to 11 hold 150), within one query's live
     // scope (no `ResetScopeHistory`) 12 <= 20 fits in the scope queue + DS cache; after a query
     // reset, NCBI may have released it from the 10-slot DS cache.
-    if default_object_manager() {
-        assert_eq!(loads("tm_cache_gi", &[0, 6, 0], None).unwrap(), offset);
-    }
+    assert_eq!(loads("tm_cache_gi", &[0, 6, 0], None).unwrap(), offset);
     let error = loads("tm_cache_gi", &[0, 6, 0], Some(2)).unwrap_err();
     assert!(error.is::<TaxonomyRefusal>(), "{error:#}");
     let text = format!("{error:#}");
@@ -4365,7 +4350,7 @@ fn a_batch_reset_clears_live_scope_matches_unless_keeps_scope() {
 fn outfmt_five_pins_prefetched_blobs_across_batches_and_restart_preserves_keeps_scope() {
     use crate::report::db_subject::FormatThrow;
     const L: i32 = 99990;
-    // >20 DB / OBJMGR_* (`kept = false, in_scope_kept = false`), outfmt 5 (`keeps_scope = true`):
+    // >20 DB (`kept = false, in_scope_kept = false`), outfmt 5 (`keeps_scope = true`):
     // a failing/stopping prefetch (`pins = false`) does NOT pin; a succeeding one (`pins = true`)
     // pins across `reset_scope`.
     let mut unpinned = VolumeLookups {

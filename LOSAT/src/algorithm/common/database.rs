@@ -5164,46 +5164,26 @@ fn tax_cache_slot(taxid: i32) -> i32 {
 // nothing.
 /// The sequences that NCBI's scope keeps in its queue of released sequences, and the data source
 /// in its cache, each (cited above): a released sequence is dropped only after this many others
-/// were released after it twice over.
+/// were released after it twice over. LOSAT assumes NCBI's default object manager cache sizes and
+/// ignores `OBJMGR_*` environment variables (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved
+/// exception 15).
 const RELEASED_KEPT: usize = 10;
-
-// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:93-100
-// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:66-97
-/// Whether NCBI's object manager keeps the sizes of its defaults ([`RELEASED_KEPT`]): no
-/// environment variable of its parameters is set (`OBJMGR_BLOB_CACHE`,
-/// `OBJMGR_SCOPE_AUTORELEASE`, `OBJMGR_SCOPE_AUTORELEASE_SIZE`, `OBJMGR_SCOPE_POSTPONE_DELETE`,
-/// any `OBJMGR_` one), whose values LOSAT does not read; their registry entries are refused as
-/// every entry LOSAT does not know is (`blastinput::ncbi_environment`).
-fn default_object_manager() -> bool {
-    object_manager_default_in(std::env::vars_os())
-}
-
-/// [`default_object_manager`] of the environment `vars`.
-fn object_manager_default_in(
-    vars: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
-) -> bool {
-    !vars.into_iter().any(|(name, _)| {
-        name.to_str()
-            .is_some_and(|name| name.to_ascii_uppercase().starts_with("OBJMGR_"))
-    })
-}
 
 /// Whether NCBI keeps every sequence of `db` that a run loads, so that a read again of one by the
 /// same Seq-align id loads nothing: the data source's cache is dropped from only where it holds
 /// more than [`RELEASED_KEPT`] sequences, so a database of no more sequences than that never loses
-/// one, where the object manager keeps its sizes ([`default_object_manager`]).
+/// one.
 fn keeps_every_load(db: &SeqDb) -> bool {
-    db.num_oids() as usize <= RELEASED_KEPT && default_object_manager()
+    db.num_oids() as usize <= RELEASED_KEPT
 }
 
 /// Whether a report's read of a sequence of `db` with the prefetch off may come after NCBI dropped
 /// a sequence that the run read before, so that a later read loads it again where LOSAT does not
 /// model it (a report's second read of a subject): each read releases what it read, and a
 /// released sequence is dropped only after more than the scope's queue and the data source's cache
-/// hold together ([`RELEASED_KEPT`]), so a database of no more sequences than that loses none
-/// where the object manager keeps its sizes ([`default_object_manager`]).
+/// hold together ([`RELEASED_KEPT`]), so a database of no more sequences than that loses none.
 fn reads_may_load_again(db: &SeqDb) -> bool {
-    db.num_oids() as usize > 2 * RELEASED_KEPT || !default_object_manager()
+    db.num_oids() as usize > 2 * RELEASED_KEPT
 }
 
 /// The volume lookups of a run ([`TaxdbRun`]), in the order in which LOSAT records them
@@ -5228,8 +5208,8 @@ struct VolumeLookups {
     /// nothing.
     kept: bool,
     /// NCBI keeps every sequence released in the current live scope until `ResetScopeHistory`
-    /// (`!reads_may_load_again` of the run's database: at most `2 * RELEASED_KEPT` sequences with
-    /// default `OBJMGR_*`, set at each use, [`TaxdbRun::volume_lookups`]).
+    /// (`!reads_may_load_again` of the run's database: at most `2 * RELEASED_KEPT` sequences,
+    /// set at each use, [`TaxdbRun::volume_lookups`]).
     in_scope_kept: bool,
     /// Whether NCBI's formatter keeps its scope across query batches (`RunThrow::keeps_scope`:
     /// BLAST XML, outfmt 5), so [`Self::reset_scope`] leaves the scope intact.
@@ -5904,8 +5884,7 @@ impl VolumeLookups {
     /// the batch ([`SlotBlob::cached`]); any other, and every load that NCBI may not make or whose
     /// id its scope may resolve, is a load or none at a read again (not `sure`). None of them is in
     /// the scope. A blob that a failed prefetch before left in the cache may be dropped by this one
-    /// (no longer `cached`). A run with sizes of the object manager that LOSAT does not read
-    /// ([`default_object_manager`]) keeps none of them for certain.
+    /// (no longer `cached`).
     fn release_failed(
         &mut self,
         loads: &[SlotLoad],
@@ -5920,7 +5899,6 @@ impl VolumeLookups {
                 blob.cached = false;
             }
         }
-        let sizes = default_object_manager();
         for load in loads {
             let Some(at) = made.iter().position(|made| made.ordinal == load.ordinal) else {
                 continue;
@@ -5941,14 +5919,14 @@ impl VolumeLookups {
             };
             // Released, or not made of a blob that NCBI held nowhere: dropped either way.
             let unheld = matches!(release, FailedRelease::Released | FailedRelease::Unheld);
-            if sizes && unheld && surely >= RELEASED_KEPT {
+            if unheld && surely >= RELEASED_KEPT {
                 blobs.remove(index);
                 continue;
             }
             let blob = &mut blobs[index];
             blob.in_scope = false;
             blob.pinned = false;
-            blob.cached = sizes && release == FailedRelease::Released && most < RELEASED_KEPT;
+            blob.cached = release == FailedRelease::Released && most < RELEASED_KEPT;
             if !blob.cached {
                 blob.sure = false;
             }
@@ -8478,8 +8456,7 @@ fn slot_load_checks(
     if reads && reads_may_load_again(db) {
         return Err(taxdb_error(
             fetch(&format!(
-                "a report reads, of a database of more than {} sequences or with an environment \
-                 variable of NCBI BLAST+'s object manager set (OBJMGR_*): NCBI BLAST+ may release \
+                "a report reads, of a database of more than {} sequences: NCBI BLAST+ may release \
                  a sequence that the run read and load it again at a later read, which looks the \
                  slot up again and can write \"{message}\" again, as the reads come; LOSAT does \
                  not reproduce that",

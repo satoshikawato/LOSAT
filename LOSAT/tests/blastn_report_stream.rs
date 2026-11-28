@@ -1659,9 +1659,8 @@ fn custom_tabular_reports_give_the_off_bytes() {
 /// `common::database::prefetch_slot_plan`; the manifest's `db.nz.cq.bn.c150.b1.x2.*` rows) or
 /// where `PRE_FETCH_SEQS_LIMIT=0` has its report read them one by one (line NP item O4b2-5: the
 /// reads follow the slot in their order, `db.nz.cq.bn.c150.off0.b1.x2.6`; refused at the first
-/// read until then), also with an environment variable of NCBI's object manager
-/// (`OBJMGR_BLOB_CACHE`, which leaves the reads of that slot to LOSAT's refusal,
-/// `common::database::default_object_manager`: none here).
+/// read until then), also with `OBJMGR_BLOB_CACHE` set (ignored under
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[test]
 fn a_taxonomy_cache_collision_ends_as_ncbis_where_no_read_takes_its_slot() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

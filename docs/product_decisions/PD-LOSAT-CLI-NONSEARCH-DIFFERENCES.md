@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.36 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.37 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -86,7 +86,10 @@
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
   1.36 2026-11-27 (exception 10: the tools end at NCBI's write that meets the closed pipe, through
   NCBI's stream of their output, so the lines NCBI wrote before that write are written; line RG
-  item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction)
+  item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction);
+  1.37 2026-11-28 (exception 15, unused NCBI C++ Toolkit telemetry, diagnostic, error-handling,
+  thread-stack, formatter-debug and object-manager environment variables ignored; Owner instruction
+  of 2026-11-28)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -582,6 +585,33 @@ BLAST+.
    byte for byte; the fixture comparisons leave out this tag only (`strip_sam_cl` of
    `LOSAT/tests/db_search_fixtures.py`, `LOSAT/tests/outfmt17_blastn.rs`).
 
+15. **Unused NCBI C++ Toolkit environment variables** (version 1.37, 2026-11-28, Owner instruction
+   of 2026-11-28, `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT ignores four
+   groups of NCBI C++ Toolkit environment variables that correspond to telemetry, C++ diagnostic
+   logging/stack traces, formatter debug prints, or C++ object-manager cache tuning with no
+   functional counterpart in LOSAT:
+   - **`BLAST_USAGE_REPORT`**, **`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`**, and **`[BLAST]
+     BLAST_USAGE_REPORT`** in `.ncbirc` / `.ini` (any value): LOSAT sends no usage telemetry and
+     does not emulate NCBI's `CBlastUsageReport` pre-`AppMain` `.ncbirc` read. Every LOSAT program
+     reads `.ncbirc` once at configuration load with the post-argument registry search path,
+     matching NCBI BLAST+ 2.17.0 with `BLAST_USAGE_REPORT=false` (so a malformed `.ncbirc` posts
+     once rather than twice, and non-Boolean values are ignored rather than refused).
+   - **`DIAG_*`** and **`ABORT_ON_THROW`**, **`DEBUG_STACK_TRACE_LEVEL`**,
+     **`EXCEPTION_STACK_TRACE_LEVEL`**, **`NCBI_ABORT_ON_COBJECT_THROW`**,
+     **`NCBI_ABORT_ON_NULL`**, **`LOG_TRUNCATE`**, **`LOG_NOCREATE`**, **`LOG_PERFLOGGING`**,
+     **`THREAD_STACK_SIZE`**: ignored rather than refused at startup. Unsupported entries inside
+     registry files (such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` / `.ini`), unknown
+     `NCBI_CONFIG_*` variables (such as `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL`), and
+     `OBJECTS_PACK_TEXTID` / `OBJECTS_PACK_GENERAL` remain refused.
+   - **`GETURL_DEBUG`**: ignored; HTML runs do not print `REGISTRY: <path>` on standard error.
+   - **`OBJMGR_*`**: ignored; LOSAT unconditionally uses NCBI's default object-manager cache
+     bounds (`10` unlocked blobs / `10` autoreleased sequences).
+   Release-notes sentence: LOSAT ignores unused NCBI C++ Toolkit environment variables for usage
+   reporting (`BLAST_USAGE_REPORT`), C++ diagnostic/error-handling/thread-stack settings
+   (`DIAG_*`, `ABORT_ON_THROW`, `THREAD_STACK_SIZE`, etc.), HTML URL-debug tracing
+   (`GETURL_DEBUG`), and C++ object-manager cache tuning (`OBJMGR_*`); `.ncbirc` is read once at
+   configuration load, matching NCBI BLAST+ with `BLAST_USAGE_REPORT=false`.
+
 ## Decided handling that is not an exception
 
 - **File names that are not UTF-8** (`-query`, `-subject`, `-out`): LOSAT rejects them
@@ -617,8 +647,9 @@ BLAST+.
   of a value that is not UTF-8, come after NCBI's reader and after the dry run's end, so a dry run
   of such a command line ends with exit status 0 as NCBI's does (line RG DECISIONS K4i-2b-2 (1));
   `losat rpsbproc`, whose dry run reads its arguments, refuses them first. The refusals of registry
-  and environment settings stay (some, such as
-  `DIAG_POST_LEVEL`, make NCBI write `DryRun`'s message; DECISIONS E1b-6). The library API
+  and environment settings stay (for example `[DEBUG] DIAG_POST_LEVEL` in a registry file makes
+  NCBI write `DryRun`'s message; DECISIONS E1b-6; the `DIAG_*` environment variables themselves are
+  ignored since version 1.37, exception 15). The library API
   refused it until version 1.21, and the Web engine until line RG item E1w-3a. Since line RG item
   E1w-3a the Web engine (ABI v2: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX) runs `-logfile`,
   `-conffile` and `-dryrun` as the command line does: every `validate` and `run` makes NCBI's

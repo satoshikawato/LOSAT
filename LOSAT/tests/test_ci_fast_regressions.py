@@ -291,7 +291,7 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.is_env_token("NCBI_CONFIG_PATH=/x"))
         self.assertFalse(db_fixtures.is_env_token("NCBI"))  # a name without `=` is a word of the argv
         # the variables of the `-html` formatter's configuration and of NCBI's registry files
-        for token in ("FMTCFG=fmt.cfg", "NCBI=tests/db_search/html/ncbi", "GETURL_DEBUG=1", "NCBI_DONT_USE_NCBIRC=1"):
+        for token in ("FMTCFG=fmt.cfg", "NCBI=tests/db_search/html/ncbi", "NCBI_DONT_USE_NCBIRC=1"):
             self.assertTrue(db_fixtures.is_env_token(token), token)
         # the run directory: neither an environment variable nor an argument
         row = {"extra_args": "cwd=tests/x FMTCFG=fmt.cfg -html", "db": "d", "query": "q", "outfmt": "0"}
@@ -344,12 +344,12 @@ class DbSearchFixtureTests(unittest.TestCase):
 
     def test_the_library_skips_the_rows_that_set_the_process_settings(self):
         # The formatter's settings of the process (the run directory's .ncbirc and FMTCFG file, $NCBI,
-        # GETURL_DEBUG, NCBI_DONT_USE_NCBIRC) are not what a library call reads (LOSAT/src/api/mod.rs:78-86):
+        # NCBI_DONT_USE_NCBIRC) are not what a library call reads (LOSAT/src/api/mod.rs:78-86):
         # `check --library` skips such a row before it runs anything (the LOSAT path does not exist).
         row = {"row_id": "db.html.x", "program": "blastp", "kind": "ncbi", "db": "tests/d", "query": "tests/q.faa",
                "outfmt": "0", "covers": "", "rc": "0", "stdout_sha256": "", "stdout_bytes": "", "stderr_sha256": ""}
         missing = Path("/nonexistent/library_command_line")
-        for extra in ("cwd=tests/db_search -html", "FMTCFG=fmt.cfg -html", "NCBI=tests/n -html", "GETURL_DEBUG=1 -html",
+        for extra in ("cwd=tests/db_search -html", "FMTCFG=fmt.cfg -html", "NCBI=tests/n -html",
                       "NCBI_DONT_USE_NCBIRC=1 -html"):
             self.assertTrue(db_fixtures.process_settings({**row, "extra_args": extra}), extra)
             self.assertEqual(db_fixtures.check_row({**row, "extra_args": extra}, missing, 1, {}, library=True),
@@ -419,10 +419,10 @@ class DbSearchFixtureTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "the stand-in LOSAT is a shell script")
     def test_check_runs_losat_in_the_environment_of_the_freeze(self):
-        # The variable decides what the programs read (without it, a second read of a malformed `.ncbirc` for
-        # the usage report posts its Critical a second time: db.html.bp.di.f0.rc_bad.use, cfg.ncbibad.D.h/.p),
-        # so `check` runs LOSAT, for every row, in the environment the row was frozen in (`ncbi_env`). The
-        # stand-in prints the variable; the frozen file says `false`.
+        # `check` runs LOSAT, for every row, in the same clean environment the row was frozen in (`ncbi_env`:
+        # `BLAST_USAGE_REPORT=false`, which keeps NCBI BLAST+ from reading `.ncbirc` a second time for usage
+        # reporting; LOSAT ignores `BLAST_USAGE_REPORT` and always reads `.ncbirc` once). The stand-in prints
+        # the variable; the frozen file says `false`.
         rows = db_fixtures.read_manifest()[1]
         row = dict(next(r for r in rows if r["kind"] == "ncbi" and not xinclude.wants_files(r)
                         and not xinclude.wants_pssm(r) and db_fixtures.rps_cell(r["db"]) is None

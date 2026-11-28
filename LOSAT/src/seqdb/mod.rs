@@ -3557,8 +3557,7 @@ impl SeqDb {
 
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported
     /// sequence's, `algorithm::common::database::HeaderReader`; a failed read's,
-    /// `ErrorAfterBatchReports::title_posts`; any sequence's in the check before a search,
-    /// `reports_may_refuse`): the reads of NCBI's cache of header records are modelled from here
+    /// `ErrorAfterBatchReports::title_posts`): the reads of NCBI's cache of header records are modelled from here
     /// on (`read_header_record`).
     #[cold]
     #[inline(never)]
@@ -4038,39 +4037,6 @@ impl SeqDb {
             header_piece_bytes(),
             &mut |oid, taxids| match self.range_ordinal(range, oid) {
                 Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
-
-    /// `visit(ordinal, self.read_header(ordinal))` for the sequences of `range` in order until
-    /// `visit` returns false; returns whether every call returned true. The headers of the range
-    /// are read as [`SeqDb::visit_deflines`] reads them (one read of the index file and one read
-    /// of the header file per MiB).
-    pub fn visit_sequence_headers(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<SequenceHeader, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_sequence_headers(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, header| match self.range_ordinal(range, oid) {
-                Some(ordinal) => {
-                    let oid = self.volume_starts[range.volume] + oid;
-                    visit(ordinal, self.sequence_header(range.volume, oid, header))
-                }
                 None => true,
             },
         )

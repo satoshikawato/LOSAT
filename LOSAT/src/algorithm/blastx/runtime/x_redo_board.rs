@@ -45,25 +45,16 @@ use std::sync::{Arc, Condvar, Mutex};
 /// Lock-free progress queries of a look-ahead ring registered on `XRedoBoard`.
 pub(crate) trait XRedoQueue: Send + Sync {
     /// Whether an announced match has not yet been claimed.
-    fn has_open(&self) -> bool;
+    fn has_open(&self) -> bool {
+        self.open_count() > 0
+    }
     /// Number of announced matches not yet claimed.
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "wasm-threads")),
-        expect(
-            dead_code,
-            reason = "helper jobs spawn only on native and wasm-threads"
-        )
-    )]
     fn open_count(&self) -> usize;
     /// Total matches of the batch not yet claimed.
     fn remaining(&self) -> usize;
 }
 
 impl<R: Send> XRedoQueue for Ahead<R> {
-    fn has_open(&self) -> bool {
-        Ahead::has_open(self)
-    }
-
     fn open_count(&self) -> usize {
         Ahead::open_count(self)
     }
@@ -228,22 +219,7 @@ pub(crate) struct XRedoBoard {
     sets: Mutex<Vec<Arc<XRedoSet>>>,
     workers: Mutex<Vec<super::XKappaWorker>>,
     registered: AtomicUsize,
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "wasm-threads")),
-        expect(
-            dead_code,
-            reason = "helper jobs spawn only on native and wasm-threads"
-        )
-    )]
-    queued: AtomicUsize,
-    #[cfg_attr(
-        all(target_arch = "wasm32", not(feature = "wasm-threads")),
-        expect(
-            dead_code,
-            reason = "helper jobs spawn only on native and wasm-threads"
-        )
-    )]
-    running: AtomicUsize,
+    helpers: helper_spawn::XHelperCounts,
     starting_batches: AtomicUsize,
 }
 
@@ -332,87 +308,112 @@ impl XRedoBoard {
             }
         }
     }
+}
 
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
-    fn has_any_open(&self) -> bool {
-        self.sets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open())
+#[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
+mod helper_spawn {
+    use super::XRedoBoard;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    pub(super) struct XHelperCounts {
+        pub(super) queued: AtomicUsize,
+        pub(super) running: AtomicUsize,
     }
 
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
-    fn run_helper(self: &Arc<Self>) {
-        struct RunningGuard<'a>(&'a XRedoBoard);
-        impl Drop for RunningGuard<'_> {
-            fn drop(&mut self) {
-                self.0.running.fetch_sub(1, Ordering::SeqCst);
+    impl XRedoBoard {
+        fn has_any_open(&self) -> bool {
+            self.sets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open())
+        }
+
+        fn run_helper(self: &Arc<Self>) {
+            struct RunningGuard<'a>(&'a XRedoBoard);
+            impl Drop for RunningGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.helpers.running.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            self.helpers.running.fetch_add(1, Ordering::SeqCst);
+            let guard = RunningGuard(self);
+            self.helpers.queued.fetch_sub(1, Ordering::SeqCst);
+            if self.starting_batches.load(Ordering::SeqCst) == 0 {
+                self.run_one(None);
+            }
+            drop(guard);
+            if self.starting_batches.load(Ordering::SeqCst) == 0 && self.has_any_open() {
+                self.spawn_helper();
             }
         }
-        self.running.fetch_add(1, Ordering::SeqCst);
-        let guard = RunningGuard(self);
-        self.queued.fetch_sub(1, Ordering::SeqCst);
-        if self.starting_batches.load(Ordering::SeqCst) == 0 {
-            self.run_one(None);
-        }
-        drop(guard);
-        if self.starting_batches.load(Ordering::SeqCst) == 0 && self.has_any_open() {
-            self.spawn_helper();
-        }
-    }
 
-    /// Ensures helper jobs are queued on the current Rayon pool (up to the lesser of open matches
-    /// and `threads - 1`) while open matches exist and no spawned batch is waiting to start.
-    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
-    pub(crate) fn spawn_helper(self: &Arc<Self>) {
-        if rayon::current_thread_index().is_none()
-            || self.starting_batches.load(Ordering::SeqCst) > 0
-        {
-            return;
-        }
-        let max_helpers = rayon::current_num_threads().saturating_sub(1);
-        if max_helpers == 0
-            || self.queued.load(Ordering::SeqCst) + self.running.load(Ordering::SeqCst)
-                >= max_helpers
-        {
-            return;
-        }
-        let total_open: usize = self
-            .sets
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|set| !set.closing.load(Ordering::Acquire))
-            .map(|set| set.queue.open_count())
-            .sum();
-        let want = total_open.min(max_helpers);
-        if want == 0 {
-            return;
-        }
-        loop {
-            let queued = self.queued.load(Ordering::SeqCst);
-            let running = self.running.load(Ordering::SeqCst);
-            if queued + running >= want || self.starting_batches.load(Ordering::SeqCst) > 0 {
+        /// Ensures helper jobs are queued on the current Rayon pool (up to the lesser of open
+        /// matches and `threads - 1`) while open matches exist and no spawned batch is waiting to
+        /// start.
+        pub(crate) fn spawn_helper(self: &Arc<Self>) {
+            if rayon::current_thread_index().is_none()
+                || self.starting_batches.load(Ordering::SeqCst) > 0
+            {
                 return;
             }
-            if self
-                .queued
-                .compare_exchange(queued, queued + 1, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
+            let max_helpers = rayon::current_num_threads().saturating_sub(1);
+            if max_helpers == 0
+                || self.helpers.queued.load(Ordering::SeqCst)
+                    + self.helpers.running.load(Ordering::SeqCst)
+                    >= max_helpers
             {
-                continue;
+                return;
             }
-            let board = Arc::clone(self);
-            rayon::spawn(move || {
-                board.run_helper();
-            });
+            let total_open: usize = self
+                .sets
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|set| !set.closing.load(Ordering::Acquire))
+                .map(|set| set.queue.open_count())
+                .sum();
+            let want = total_open.min(max_helpers);
+            if want == 0 {
+                return;
+            }
+            loop {
+                let queued = self.helpers.queued.load(Ordering::SeqCst);
+                let running = self.helpers.running.load(Ordering::SeqCst);
+                if queued + running >= want || self.starting_batches.load(Ordering::SeqCst) > 0 {
+                    return;
+                }
+                if self
+                    .helpers
+                    .queued
+                    .compare_exchange(queued, queued + 1, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_err()
+                {
+                    continue;
+                }
+                let board = Arc::clone(self);
+                rayon::spawn(move || {
+                    board.run_helper();
+                });
+            }
         }
     }
+}
 
-    /// No-op on single-threaded `wasm32` targets without `wasm-threads`.
-    #[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
-    pub(crate) fn spawn_helper(self: &Arc<Self>) {}
+#[cfg(all(target_arch = "wasm32", not(feature = "wasm-threads")))]
+mod helper_spawn {
+    use super::XRedoBoard;
+    use std::sync::Arc;
+
+    #[derive(Default)]
+    pub(super) struct XHelperCounts;
+
+    impl XRedoBoard {
+        /// No-op on single-threaded `wasm32` targets without `wasm-threads`.
+        pub(crate) fn spawn_helper(self: &Arc<Self>) {}
+    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

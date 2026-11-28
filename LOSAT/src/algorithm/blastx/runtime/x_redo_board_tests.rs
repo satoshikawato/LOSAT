@@ -17,6 +17,17 @@ fn new_board() -> Arc<XRedoBoard> {
     Arc::new(XRedoBoard::new())
 }
 
+fn wait_until(cond: impl Fn() -> bool, what: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !cond() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::yield_now();
+    }
+}
+
 #[test]
 fn run_one_prefers_set_with_most_remaining_matches() {
     let board = new_board();
@@ -86,19 +97,14 @@ fn starting_batches_suppresses_and_resumes_helpers() {
         let starting = board.begin_starting_batch();
         board.spawn_helper();
         // Helpers must not be queued or claim while a batch is marked as starting.
-        assert_eq!(board.queued.load(Ordering::SeqCst), 0);
+        assert_eq!(board.helpers.queued.load(Ordering::SeqCst), 0);
         assert_eq!(ahead.counts().0, 0);
         // Dropping the starting guard wakes helpers, which must drain all 16 items themselves.
         drop(starting);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while ahead.counts().0 < 16 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for resumed helpers to evaluate all 16 items (evaluated={})",
-                ahead.counts().0
-            );
-            std::thread::yield_now();
-        }
+        wait_until(
+            || ahead.counts().0 == 16,
+            "resumed helpers to evaluate all 16 items",
+        );
         let mut results = Vec::new();
         for i in 0..16 {
             let v = ahead
@@ -225,19 +231,11 @@ fn spawn_helper_wakes_multiple_helpers_in_parallel() {
         });
         true
     };
-    let guard = board.register(Arc::clone(&ahead) as _, &step);
+    let g_par = board.register(Arc::clone(&ahead) as _, &step);
     pool.install(|| {
         board.spawn_helper();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while done.load(Ordering::Relaxed) < 3 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for 3 parallel helpers (done={})",
-                done.load(Ordering::Relaxed)
-            );
-            std::thread::yield_now();
-        }
+        wait_until(|| done.load(Ordering::Relaxed) == 3, "3 parallel helpers");
     });
-    assert!(guard.finish().is_none());
+    assert!(g_par.finish().is_none());
     assert_eq!(ahead.counts().0, 3);
 }

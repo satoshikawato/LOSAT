@@ -1823,7 +1823,7 @@ refuses depths that NCBI reads at every start and reads depths at which NCBI cra
     `a_nest_of_any_depth_is_read_without_recursion` (`LOSAT/src/report/serial/asn_types/read_tests.rs`),
     `a_nest_of_any_depth_is_written_without_recursion` (`write_tests.rs`),
     `nests_of_any_depth_are_walked_without_recursion` and `nested_multi_data_are_read_without_recursion`
-    (`LOSAT/src/algorithm/pssm_search/annot_index/tests.rs`, `table_tests.rs`).
+    (`LOSAT/src/objmgr/annot_index/tests.rs`, `table_tests.rs`).
 
 ## Approved exception 28 (makeblastdb `-mask_data`, Seq-locs nested deeper than NCBI's stack holds, version 1.107)
 
@@ -2627,7 +2627,7 @@ file would differ, and NCBI's programs still could not open the database).
   made of the longer preliminary hit list, so its cut comes after: they take none there). Versions
   1.6 and 1.29 made this an explicit rejection; version 1.32 reproduces it in the six search
   programs, each of which drops such hit lists where NCBI makes the Seq-aligns
-  (`SeqDb::keeps_line`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
+  (`SeqDb::line_read`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
   1,375 runs: 6 programs, 15 lists of the five kinds, 20 formats, `-max_target_seqs` 1 and 3, a
   query without hits). A read of such a sequence's lines still refuses, and no report reaches it.
 

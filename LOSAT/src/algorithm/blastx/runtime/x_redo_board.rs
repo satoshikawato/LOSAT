@@ -30,7 +30,12 @@
 //! - When a batch owner waits in `Ahead::take_or` with nothing left to claim in its own ring, it
 //!   calls `XRedoBoard::run_one(Some(&my_set))` to evaluate one match of another active batch
 //!   instead of sleeping (and never calls `rayon::yield_now`, avoiding nested batch execution).
+//! - Per-thread `KappaState` scratch workers are pooled on the run-scoped board (`take_worker`)
+//!   and rebound to whichever batch a thread evaluates next (`KappaState::x_rebind`), bounding
+//!   grown `GapAlignScratch` and `SwMatchScratch` instances across all concurrent batches to at
+//!   most the pool's thread count.
 
+use crate::algorithm::blastx::kappa::{KappaState, XKappaTemplate};
 use crate::utils::xahead::Ahead;
 use std::any::Any;
 use std::marker::PhantomData;
@@ -41,6 +46,15 @@ use std::sync::{Arc, Condvar, Mutex};
 pub(crate) trait XRedoQueue: Send + Sync {
     /// Whether an announced match has not yet been claimed.
     fn has_open(&self) -> bool;
+    /// Number of announced matches not yet claimed.
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "wasm-threads")),
+        expect(
+            dead_code,
+            reason = "helper jobs spawn only on native and wasm-threads"
+        )
+    )]
+    fn open_count(&self) -> usize;
     /// Total matches of the batch not yet claimed.
     fn remaining(&self) -> usize;
 }
@@ -48,6 +62,10 @@ pub(crate) trait XRedoQueue: Send + Sync {
 impl<R: Send> XRedoQueue for Ahead<R> {
     fn has_open(&self) -> bool {
         Ahead::has_open(self)
+    }
+
+    fn open_count(&self) -> usize {
+        Ahead::open_count(self)
     }
 
     fn remaining(&self) -> usize {
@@ -148,6 +166,7 @@ impl Drop for XRedoGuard<'_> {
             let mut sets = self.board.sets.lock().unwrap_or_else(|e| e.into_inner());
             sets.retain(|entry| !Arc::ptr_eq(entry, &self.set));
         }
+        self.board.registered.fetch_sub(1, Ordering::Release);
         let mut active = self.set.active.lock().unwrap_or_else(|e| e.into_inner());
         self.set.closing.store(true, Ordering::Release);
         while *active > 0 {
@@ -156,6 +175,37 @@ impl Drop for XRedoGuard<'_> {
                 .all_done
                 .wait(active)
                 .unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+/// RAII guard borrowing a run-scoped `XKappaWorker` from `XRedoBoard` for one match evaluation.
+pub(super) struct XBoardWorker<'a> {
+    board: &'a XRedoBoard,
+    worker: Option<super::XKappaWorker>,
+}
+
+impl XBoardWorker<'_> {
+    pub(super) fn as_mut(&mut self) -> &mut KappaState {
+        &mut self
+            .worker
+            .as_mut()
+            .expect("pooled redo worker present until drop")
+            .0
+    }
+}
+
+impl Drop for XBoardWorker<'_> {
+    fn drop(&mut self) {
+        if let Some(mut worker) = self.worker.take() {
+            if !std::thread::panicking() {
+                worker.0.x_set_matrix(None);
+                self.board
+                    .workers
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(worker);
+            }
         }
     }
 }
@@ -176,6 +226,8 @@ impl Drop for XStartingBatch {
 #[derive(Default)]
 pub(crate) struct XRedoBoard {
     sets: Mutex<Vec<Arc<XRedoSet>>>,
+    workers: Mutex<Vec<super::XKappaWorker>>,
+    registered: AtomicUsize,
     #[cfg_attr(
         all(target_arch = "wasm32", not(feature = "wasm-threads")),
         expect(
@@ -183,13 +235,37 @@ pub(crate) struct XRedoBoard {
             reason = "helper jobs spawn only on native and wasm-threads"
         )
     )]
-    queued: AtomicBool,
+    queued: AtomicUsize,
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "wasm-threads")),
+        expect(
+            dead_code,
+            reason = "helper jobs spawn only on native and wasm-threads"
+        )
+    )]
+    running: AtomicUsize,
     starting_batches: AtomicUsize,
 }
 
 impl XRedoBoard {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Borrows a pooled `XKappaWorker` from the run-scoped board, rebinding it to `template` (or
+    /// building one on first use), and returns it on drop.
+    pub(super) fn take_worker(&self, template: &XKappaTemplate) -> XBoardWorker<'_> {
+        let worker = match self.workers.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+            Some(mut worker) => {
+                worker.0.x_rebind(template);
+                worker
+            }
+            None => super::XKappaWorker(Box::new(template.build())),
+        };
+        XBoardWorker {
+            board: self,
+            worker: Some(worker),
+        }
     }
 
     /// Marks one spawned query batch as waiting to start on the pool (`x_flow::spawn_search`).
@@ -199,6 +275,9 @@ impl XRedoBoard {
     }
 
     /// Registers an active redo flow on the board until the returned `XRedoGuard` drops.
+    ///
+    /// Callers must let the returned `XRedoGuard` drop (never `mem::forget` it), just as with
+    /// `utils::xitems::XSet`, so `step` is never invoked after its stack frame exits.
     pub(crate) fn register<'a>(
         self: &Arc<Self>,
         queue: Arc<dyn XRedoQueue>,
@@ -219,6 +298,7 @@ impl XRedoBoard {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .push(Arc::clone(&set));
+        self.registered.fetch_add(1, Ordering::Release);
         XRedoGuard {
             board: Arc::clone(self),
             set,
@@ -229,6 +309,9 @@ impl XRedoBoard {
     /// Claims and evaluates one match from the active batch (excluding `exclude`) with the most
     /// remaining unclaimed matches. Returns `true` if a match ran.
     pub(crate) fn run_one(&self, exclude: Option<&Arc<XRedoSet>>) -> bool {
+        if exclude.is_some() && self.registered.load(Ordering::Acquire) <= 1 {
+            return false;
+        }
         loop {
             let best = {
                 let sets = self.sets.lock().unwrap_or_else(|e| e.into_inner());
@@ -250,34 +333,81 @@ impl XRedoBoard {
         }
     }
 
-    /// Ensures one helper job is queued on the current Rayon pool while open matches exist and no
-    /// spawned batch is waiting to start.
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
+    fn has_any_open(&self) -> bool {
+        self.sets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open())
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
+    fn run_helper(self: &Arc<Self>) {
+        struct RunningGuard<'a>(&'a XRedoBoard);
+        impl Drop for RunningGuard<'_> {
+            fn drop(&mut self) {
+                self.0.running.fetch_sub(1, Ordering::SeqCst);
+            }
+        }
+        self.running.fetch_add(1, Ordering::SeqCst);
+        let guard = RunningGuard(self);
+        self.queued.fetch_sub(1, Ordering::SeqCst);
+        if self.starting_batches.load(Ordering::SeqCst) == 0 {
+            self.run_one(None);
+        }
+        drop(guard);
+        if self.starting_batches.load(Ordering::SeqCst) == 0 && self.has_any_open() {
+            self.spawn_helper();
+        }
+    }
+
+    /// Ensures helper jobs are queued on the current Rayon pool (up to the lesser of open matches
+    /// and `threads - 1`) while open matches exist and no spawned batch is waiting to start.
     #[cfg(not(all(target_arch = "wasm32", not(feature = "wasm-threads"))))]
     pub(crate) fn spawn_helper(self: &Arc<Self>) {
-        let any_open = self
+        if rayon::current_thread_index().is_none()
+            || self.starting_batches.load(Ordering::SeqCst) > 0
+        {
+            return;
+        }
+        let max_helpers = rayon::current_num_threads().saturating_sub(1);
+        if max_helpers == 0
+            || self.queued.load(Ordering::SeqCst) + self.running.load(Ordering::SeqCst)
+                >= max_helpers
+        {
+            return;
+        }
+        let total_open: usize = self
             .sets
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .any(|set| !set.closing.load(Ordering::Acquire) && set.queue.has_open());
-        if rayon::current_thread_index().is_none()
-            || self.starting_batches.load(Ordering::SeqCst) > 0
-            || !any_open
-            || self.queued.swap(true, Ordering::SeqCst)
-        {
+            .filter(|set| !set.closing.load(Ordering::Acquire))
+            .map(|set| set.queue.open_count())
+            .sum();
+        let want = total_open.min(max_helpers);
+        if want == 0 {
             return;
         }
-        let board = Arc::clone(self);
-        rayon::spawn(move || {
-            board.queued.store(false, Ordering::SeqCst);
-            if board.starting_batches.load(Ordering::SeqCst) > 0 {
+        loop {
+            let queued = self.queued.load(Ordering::SeqCst);
+            let running = self.running.load(Ordering::SeqCst);
+            if queued + running >= want || self.starting_batches.load(Ordering::SeqCst) > 0 {
                 return;
             }
-            board.spawn_helper();
-            if board.run_one(None) && board.starting_batches.load(Ordering::SeqCst) == 0 {
-                board.spawn_helper();
+            if self
+                .queued
+                .compare_exchange(queued, queued + 1, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+            {
+                continue;
             }
-        });
+            let board = Arc::clone(self);
+            rayon::spawn(move || {
+                board.run_helper();
+            });
+        }
     }
 
     /// No-op on single-threaded `wasm32` targets without `wasm-threads`.

@@ -85,18 +85,33 @@ fn starting_batches_suppresses_and_resumes_helpers() {
     pool.install(|| {
         let starting = board.begin_starting_batch();
         board.spawn_helper();
-        // Helpers must not claim while a batch is marked as starting.
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        // Helpers must not be queued or claim while a batch is marked as starting.
+        assert_eq!(board.queued.load(Ordering::SeqCst), 0);
         assert_eq!(ahead.counts().0, 0);
-        // Dropping the starting guard wakes helpers, which drain all 16 items.
+        // Dropping the starting guard wakes helpers, which must drain all 16 items themselves.
         drop(starting);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while ahead.counts().0 < 16 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for resumed helpers to evaluate all 16 items (evaluated={})",
+                ahead.counts().0
+            );
+            std::thread::yield_now();
+        }
         let mut results = Vec::new();
         for i in 0..16 {
             let v = ahead
-                .take_or(i, &mut (), &|idx, _| idx * 3, || false)
-                .unwrap_or(i * 3);
+                .take_or(
+                    i,
+                    &mut (),
+                    &|idx, _| panic!("owner should not compute item {idx} after helpers resumed"),
+                    || false,
+                )
+                .expect("resumed helpers must have evaluated every item");
             results.push(v);
         }
+        assert_eq!(ahead.counts(), (16, 16));
         assert_eq!(results, (0..16).map(|i| i * 3).collect::<Vec<_>>());
     });
     assert!(g_start.finish().is_none());
@@ -187,4 +202,42 @@ fn helper_panic_is_propagated_by_finish() {
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("");
     assert_eq!(msg, "redo helper boom");
+}
+
+#[test]
+fn spawn_helper_wakes_multiple_helpers_in_parallel() {
+    let pool = test_pool(4);
+    let board = new_board();
+    let ahead = Arc::new(Ahead::<usize>::x_new_napping(8));
+    ahead.announce(0, 3, |_| true);
+    let entered = Arc::new(Barrier::new(3));
+    let done = AtomicUsize::new(0);
+
+    let step = || {
+        let Some(i) = ahead.claim() else {
+            return false;
+        };
+        ahead.evaluate(i, &mut (), &|idx, _| {
+            // All 3 helpers must be running concurrently for this barrier to release.
+            entered.wait();
+            done.fetch_add(1, Ordering::Relaxed);
+            idx
+        });
+        true
+    };
+    let guard = board.register(Arc::clone(&ahead) as _, &step);
+    pool.install(|| {
+        board.spawn_helper();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while done.load(Ordering::Relaxed) < 3 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for 3 parallel helpers (done={})",
+                done.load(Ordering::Relaxed)
+            );
+            std::thread::yield_now();
+        }
+    });
+    assert!(guard.finish().is_none());
+    assert_eq!(ahead.counts().0, 3);
 }

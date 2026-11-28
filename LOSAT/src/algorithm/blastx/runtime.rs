@@ -235,7 +235,7 @@ pub(crate) fn x_bx_par_rule(rule: impl FnOnce() -> bool) -> bool {
 // before returning; the state is only reached through its mutex, or (`LOSAT_X_BXREDOFLOW`,
 // `kappa_batch.rs`) owned by the one thread that runs the flow's loop or one of its helpers.
 #[cfg(feature = "parallel")]
-struct XKappaWorker(KappaState);
+pub(super) struct XKappaWorker(pub(super) Box<KappaState>);
 #[cfg(feature = "parallel")]
 unsafe impl Send for XKappaWorker {}
 

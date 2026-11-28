@@ -568,8 +568,8 @@ impl LoaderIds {
     /// (`!registrant.sure`): that registrant, in an order LOSAT does not know, as every check of
     /// the holder takes it; where it is the subject's own sequence, with another sequence that may
     /// have registered the handle last (`ambiguous`; one note of a batch registers its loads as a
-    /// set, `ScopeRecord::note`) for the words of LOSAT's refusal alone (review of line RG D-SO-5,
-    /// L6; re-review M1, D-SO-10).
+    /// set, `ScopeRecord::note_with`) for the words of LOSAT's refusal alone (review of line RG
+    /// D-SO-5, L6; re-review M1, D-SO-10).
     fn unsure(
         &self,
         handle: HandleKey,
@@ -887,7 +887,7 @@ pub struct ShownInstead {
     pub by: ShownBy,
     /// Where `holder` is `None` because the sequence that may have registered the id's handle
     /// last is the subject's own, though one note of a batch registered it with others
-    /// ([`ScopeRecord::note`]): one of those others, which the words of LOSAT's refusal name
+    /// ([`ScopeRecord::note_with`]): one of those others, which the words of LOSAT's refusal name
     /// ([`ParsedSubject::shown_reason`]). The checks that decide by the holder never read it
     /// (review of line RG D-SO-5, L6; re-review M1, D-SO-10).
     pub named: Option<DbSequence>,

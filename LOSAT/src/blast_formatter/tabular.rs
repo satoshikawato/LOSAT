@@ -644,7 +644,7 @@ const SCOPE_ELSEWHERE: &str =
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
 /// search programs' Seq-align id). Not found is NCBI's ask of its servers (`Refusal::Database`);
 /// a lookup that throws, a header with a UTF8String, and a parsed header whose id NCBI's lookup
-/// or loader may not give as it is (`ParsedSubject::found`, `unfetchable`, `load_throws`,
+/// or loader may not give as it is (`ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
 /// `scope_finds_none`, or an id that NCBI's scope does not find for `id`,
 /// `id_scope::scope_finds`) are refused. The scope's places ([`ScopeWalk::load`]) are asked at
 /// the load, by the caller.
@@ -677,7 +677,7 @@ fn database_sequence(
     if let ReportedHeader::Parsed(subject) = &header {
         if subject.found().is_some()
             || subject.unfetchable()
-            || subject.load_throws()
+            || subject.bioseq_load_throws()
             || subject.scope_finds_none()
             || !scope_finds(subject.alignment_id(), id)
         {

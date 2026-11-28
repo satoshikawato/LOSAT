@@ -2268,11 +2268,10 @@ impl BlastpReport {
         )
     }
 
-    /// The report as the first format of a run of `app` that NCBI's prefetch of each query batch
+    /// The report as the first format of a run that NCBI's prefetch of each query batch
     /// asks (`shared::PrefetchFormat`, the one owner of whether a batch prefetches).
     fn prefetch_format(
         self,
-        app: BlastpApp,
         archive_after_prefetch: bool,
     ) -> crate::algorithm::common::database::PrefetchFormat {
         use crate::blastinput::app::output_format::{
@@ -2300,9 +2299,8 @@ impl BlastpReport {
                 },
                 BlastpReport::Archive => ARCHIVE_FORMAT,
             },
-            app.request_kind(),
+            archive_after_prefetch,
         )
-        .with_archive_after_prefetch(archive_after_prefetch)
     }
 
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
@@ -2312,9 +2310,9 @@ impl BlastpReport {
     /// report, the posts of that prefetch go with the query warnings. The archive of the other
     /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
     /// lookups (`database::RowLookups::Taxids`).
-    fn prefetches_subjects(self, app: BlastpApp, archive_after_prefetch: bool) -> bool {
+    fn prefetches_subjects(self, archive_after_prefetch: bool) -> bool {
         crate::algorithm::common::database::prefetches_subjects(Some(
-            self.prefetch_format(app, archive_after_prefetch),
+            self.prefetch_format(archive_after_prefetch),
         ))
     }
 
@@ -2355,9 +2353,9 @@ impl BlastpReport {
             || formats.iter().any(|format| format.reads_subjects())
             || (formats
                 .first()
-                .is_some_and(|format| format.prefetches_subjects(app, archive_after_prefetch))
+                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch))
                 && !crate::algorithm::common::database::prefetch_always_off(
-                    report_prep::prefetch_format(app, archive_after_prefetch, formats),
+                    report_prep::prefetch_format(archive_after_prefetch, formats),
                 ))
     }
 
@@ -7081,9 +7079,8 @@ fn search(
                                 .map(|choice| {
                                     crate::algorithm::common::database::PrefetchFormat::of(
                                         choice.number,
-                                        args.app.request_kind(),
+                                        args.archive_after_prefetch(),
                                     )
-                                    .with_archive_after_prefetch(args.archive_after_prefetch())
                                 }),
                         )
                     })

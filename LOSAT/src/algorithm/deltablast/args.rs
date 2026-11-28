@@ -248,13 +248,13 @@ impl DeltablastArgs {
             BlastpApp::Deltablast,
             false,
         )?;
-        let request_inputs = self.option_inputs();
+        let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
         let delta = DeltaOptions {
-            domain_inclusion_ethresh: self.domain_inclusion_ethresh,
+            domain_inclusion_ethresh,
             show_domain_hits: self.show_domain_hits,
             domain: Box::new(Self::domain_search_args(
                 &self.rpsdb,
-                self.domain_inclusion_ethresh,
+                domain_inclusion_ethresh,
                 self.lcase_masking,
             )?),
         };
@@ -322,7 +322,18 @@ impl DeltablastArgs {
         let mut args = psi.into_blastp_args()?;
         args.app = BlastpApp::Deltablast;
         args.delta = Some(delta);
-        args.request_inputs = Some(Box::new(request_inputs));
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297
+        // Reuse psiblast's `request_inputs` and adjust only deltablast's four differing fields
+        // (`kind`, `task`, `domain_inclusion_ethresh`, and no `Web_StepNumber` in
+        // `SaveSearchStrategy`; round archives set `Web_StepNumber` from `ArchiveRound` when
+        // `-num_iterations != 1`).
+        if let Some(inputs) = args.request_inputs.as_deref_mut() {
+            inputs.kind = crate::report::archive::options::RequestKind::Deltablast;
+            inputs.task = "deltablast".to_string();
+            inputs.domain_inclusion_ethresh = domain_inclusion_ethresh;
+            inputs.num_iterations = None;
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-580
         // Every run goes through the round driver: round 1 is the search of the PSSM of the
         // conserved domains, also with `-num_iterations 1`.
@@ -330,59 +341,6 @@ impl DeltablastArgs {
             pssm.rounds = Some(u32::try_from(num_iterations).unwrap_or(0));
         }
         Ok(args)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297
-    /// The options that deltablast's search strategy and archive requests record
-    /// (`options::algorithm_options` of `RequestKind::Deltablast`). Unlike psiblast, deltablast's
-    /// `SaveSearchStrategy` sets no `Web_StepNumber` (`num_iterations` is `None`); round archives
-    /// set `Web_StepNumber` from `ArchiveRound` when `-num_iterations != 1`.
-    pub(crate) fn option_inputs(&self) -> crate::report::archive::options::OptionInputs {
-        use crate::report::archive::options::{seg_filter, OptionInputs, RequestKind};
-        let mut inputs = OptionInputs::new(RequestKind::Deltablast, "deltablast");
-        inputs.dbsize = self.dbsize;
-        inputs.searchsp = self.searchsp;
-        inputs.sum_stats = self.sum_stats;
-        inputs.evalue = self.evalue;
-        inputs.gapopen = self.gap_open;
-        inputs.gapextend = self.gap_extend;
-        inputs.matrix = self
-            .matrix
-            .as_deref()
-            .map(|name| os_str_bytes(name).into_owned());
-        inputs.xdrop_gap = self.xdrop_gap;
-        inputs.xdrop_gap_final = self.xdrop_gap_final;
-        inputs.word_size = self.word_size;
-        inputs.qcov_hsp_perc = self.qcov_hsp_perc;
-        inputs.max_hsps = self.max_hsps_per_subject.map(|count| count as i32);
-        inputs.culling_limit = self.culling_limit;
-        inputs.best_hit_overhang = self.best_hit_overhang;
-        inputs.best_hit_score_edge = self.best_hit_score_edge;
-        inputs.subject_besthit = self.subject_besthit;
-        inputs.threshold = self
-            .threshold
-            .map(crate::core::blast_util::ncbi_int4_from_double);
-        inputs.window_size = self.window_size;
-        inputs.soft_masking = self.soft_masking;
-        inputs.seg = self
-            .seg
-            .as_deref()
-            .and_then(|seg| seg_filter(os_str_bytes(seg)));
-        let cbs = Self::comp_based_stats_as_psiblast(&self.comp_based_stats);
-        if let Ok((mode, unified_p)) =
-            crate::blastinput::app::parse_comp_based_stats(os_str_bytes(&cbs), true, false)
-        {
-            inputs.comp_based_stats = mode as i32;
-            inputs.unified_p = unified_p;
-        }
-        inputs.use_sw_tback = self.use_sw_tback;
-        inputs.gap_trigger = self.gap_trigger;
-        inputs.pseudocount = self.pseudocount;
-        inputs.inclusion_ethresh = self.inclusion_ethresh;
-        inputs.domain_inclusion_ethresh = self.domain_inclusion_ethresh;
-        inputs.num_iterations = None;
-        inputs
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
@@ -453,3 +411,7 @@ impl DeltablastArgs {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod tests;

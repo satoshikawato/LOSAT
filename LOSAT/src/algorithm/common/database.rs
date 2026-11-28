@@ -2155,20 +2155,16 @@ pub(crate) struct PrefetchFormat {
 }
 
 impl PrefetchFormat {
-    /// The first format `outfmt` of a run of the application `app`.
-    pub(crate) fn of(outfmt: i32, app: crate::report::archive::options::RequestKind) -> Self {
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496,538-544
+    /// The first format `outfmt` of a run (`archive_after_prefetch`: whether the application calls
+    /// `BlastFormatter_PreFetchSequenceData` before `WriteArchive`, true for `psiblast` and for
+    /// `deltablast` when `-num_iterations != 1`; `ResolvedBlastpArgs::archive_after_prefetch`).
+    pub(crate) fn of(outfmt: i32, archive_after_prefetch: bool) -> Self {
         Self {
             outfmt,
-            archive_after_prefetch: app == crate::report::archive::options::RequestKind::Psiblast,
+            archive_after_prefetch,
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496,538-544
-    /// Overrides whether the application calls `BlastFormatter_PreFetchSequenceData` before
-    /// `WriteArchive` (true for `psiblast`, and for `deltablast` when `-num_iterations != 1`).
-    pub(crate) fn with_archive_after_prefetch(mut self, archive_after_prefetch: bool) -> Self {
-        self.archive_after_prefetch = archive_after_prefetch;
-        self
     }
 
     /// The format's number (`PrefetchFormat::of`).
@@ -4675,7 +4671,10 @@ impl TitleReads {
                     .is_some_and(crate::blastinput::app::ReportFormat::writes_seqaligns)
             });
         // The Seq-annots and the archive are formats that the prefetch takes as they are.
-        if seq_aligns && !prefetches_subjects(first.map(|outfmt| PrefetchFormat::of(outfmt, app))) {
+        // Only non-iterative apps reach here (Psiblast/Deltablast returned `TitleReads::Reports`
+        // above), so none of them prefetch before writing an archive.
+        if seq_aligns && !prefetches_subjects(first.map(|outfmt| PrefetchFormat::of(outfmt, false)))
+        {
             TitleReads::SeqAligns
         } else {
             TitleReads::Reports

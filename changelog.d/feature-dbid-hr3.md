@@ -21,5 +21,5 @@
   the other's (a later round of the earlier query finds the ids in its scope and leaves the
   registry as it was).
 - psiblast makes its PSSM with one copy fewer of the multiple alignment in memory: with 5,000
-  alignments a query (`-max_target_seqs 5000`, 20 swissprot queries) the run's peak memory is 3 %
+  alignments a query (`-max_target_seqs 5000`, 20 swissprot queries) the run's peak memory is 2 %
   lower. Outputs do not change.

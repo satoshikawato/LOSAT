@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.37 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.38 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -89,7 +89,13 @@
   item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction);
   1.37 2026-11-28 (exception 15, unused NCBI C++ Toolkit telemetry, diagnostic, error-handling,
   thread-stack, formatter-debug and object-manager environment variables ignored; Owner instruction
-  of 2026-11-28)
+  of 2026-11-28);
+  1.38 2026-11-29 (exception 9 withdrawn: a failed write of rpsbproc's report or standard error
+  is NCBI's, the later writes dropped and the run going on to its exit status; rpsbproc's closed
+  pipe, of its report, its standard error, its version and its help, in exception 10; makeblastdb's
+  volume files at a closed pipe of its log as NCBI's, exception 10; line RG item T8b;
+  Owner-delegated, the same standing instruction; exception 5's closed standard error also for
+  blast_formatter, the Owner's answer Q-T8b-N2=A of 2026-11-28)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -174,7 +180,10 @@ BLAST+.
    NCBI's run ends when that format's write to its standard output fails, where NCBI is ended by
    SIGPIPE (141, no text): outfmt 0 to 4 and 18 with `BLAST failed to write output`, exit code 6
    (outfmt 0 to 4 abort, exit status 134, where the flush at the end of the alignments fails:
-   its 802.4 post's `cerr` flushes the failed `cout`); outfmt 5, 8, 9, 11, 12, 15 and 16 (whose
+   its 802.4 post's `cerr` flushes the failed `cout`, when `cerr` itself has not failed; after a
+   standard error that could not be written, the post flushes nothing, is not written, and the
+   next write to the failed `cout` ends the run with exit code 6, as in NCBI 2.17.0's outfmt 0
+   and 3 on a size-limited standard output, line RG item T8b fix 1); outfmt 5, 8, 9, 11, 12, 15 and 16 (whose
    failures post, and each post's `cerr` flushes the failed `cout`) and outfmt 6, 7 and 10 with
    libstdc++'s `terminate` text and an abort (exit status 134); SAM (17) with exit code 0. A pipe
    that only the writes after the formatter reach (`~CBlastFormat`'s flush and the exit's) is not
@@ -192,6 +201,26 @@ BLAST+.
    well; NCBI 2.17.0 observed, line RG item T6a, review 2 D2). LOSAT does the same where NCBI
    is ended by SIGPIPE at its first message (exit status 141 from the shell): the report is
    whole and the messages are lost.
+   Version 1.38: `losat blast_formatter` too (the Owner, 2026-11-28 13:36 JST, verbatim:
+   「Q-T8b-N2=A」, line RG's question Q-T8b-N2, option A: add blast_formatter to this sentence, no
+   code change). Its report goes through the search programs' stream (line RG item T8b). NCBI
+   2.17.0's blast_formatter keeps SIGPIPE's default action only until it sets up the subjects of
+   the archive's first object, before formatting it: `s_InitializeSubject`
+   (blast_formatter.cpp:398) makes the GenBank loader's `CId2Reader` (blast_formatter.cpp:317),
+   whose connection set-up sets SIGPIPE to `SIG_IGN` (ncbi_socket.c:866-873; seen in gdb). On a
+   closed standard error NCBI is therefore ended by SIGPIPE (exit status 141 from the shell, no
+   report) only at a message posted before that: a message of the archive's first object, posted
+   as the object is read (the archive's `messages`, `CRemoteBlast::LoadFromArchive`,
+   remote_blast.cpp:1667-1699, or the reader's message on a bad character of the text; no `-out`
+   file is made), or a warning on the formatting options, posted as that object's formatting
+   starts (`-max_target_seqs` below 5, `-sorthits` with `-outfmt` above 4,
+   blast_args.cpp:2970-2977; the `-out` file is made, empty). A later object's messages find
+   SIGPIPE ignored: NCBI writes the whole report and ends as LOSAT does. Where NCBI is ended,
+   LOSAT writes the whole report and ends as NCBI's run ends with a full standard error: exit
+   code 0, or 6 where a failed write ends the run (a one-object archive whose report fails only
+   at the stream's close posts 802.4, which is dropped, and exits 0, also on a full standard
+   output); in the tabular formats (6, 7, 10, 20) a failed write aborts, exit status 134, as
+   NCBI's does with a full standard error (line RG item T8b merge 3). NCBI 2.17.0 observed, line RG item T8b, review 2 N1 and N2, fix 3.
 6. **Standard output closed at the start** (version 1.3, accepted by the maintainer on
    2026-10-03 in Session S08b, plan DW-17). When a program starts with its standard output
    closed (`>&-`), NCBI's first write to `cout` fails: outfmt 0 reports `BLAST failed to
@@ -293,15 +322,23 @@ BLAST+.
    (`LOSAT/src/rpsbproc/mod.rs`, `Report`). Release-notes sentence: If `losat rpsbproc` cannot
    write its report, it stops with `rpsbproc failed to write output` (exit status 4), where
    NCBI's rpsbproc 0.5.1 drops the writes and continues with exit status 0.
+   Version 1.38: withdrawn. rpsbproc's report goes through NCBI's stream
+   (`report::ostream::ReportStream` in the tools' mode, line RG item T8b): a failed write that is
+   not a closed pipe (`-o /dev/full`, standard output on `/dev/full`, a file at its size limit)
+   leaves the stream bad, the later writes are dropped, the progress lines go on and the run ends
+   with its own exit status (0 for a run that reads its input to the end), as NCBI's; a full
+   standard error drops its texts, as NCBI's `cerr` does (NCBI rpsbproc 0.5.1, both builds, 82 runs
+   on ws, 2026-11-27, the same bytes and exit status in each). A closed pipe is exception 10.
 10. **Closed pipe in blastdbcmd's, dustmasker's, segmasker's, windowmasker's and convert2blastmask's output,
    in makeblastdb's log, in makembindex's `-show_filters`, `-stat` and index outputs that are named pipes, in makeprofiledb's log and
-   standard output, and in every program's version and help**
+   standard output, in rpsbproc's report and standard error, and in every program's version and help**
    (version 1.13, 2026-11-13, Owner-delegated; line RG, item K1, RG DECISIONS K1-8; version 1.14
    the same day, item K1b, K1b-3 and K1b-5; version 1.16 the same day, segmasker, item K2, K2-5;
    version 1.18 the same day, convert2blastmask, item K3; version 1.24, 2026-11-21, windowmasker,
    line NP item M5a; version 1.31, 2026-11-24, makeblastdb's log, the Owner's choice, line
    RG item KD; version 1.32, 2026-11-25, makembindex, Owner-delegated, line RG item KD; version 1.35, 2026-11-26,
-   makeprofiledb, Owner-delegated, line RG item KD). A write of NCBI's blastdbcmd 2.17.0,
+   makeprofiledb, Owner-delegated, line RG item KD; version 1.38, 2026-11-29, rpsbproc, Owner-delegated, line RG
+   item T8b). A write of NCBI's blastdbcmd 2.17.0,
    dustmasker 1.0.0, segmasker 1.0.0, windowmasker 1.0.0 or convert2blastmask 2.17.0 to a pipe whose
    reader has closed ends the program by SIGPIPE outside Windows (exit status 141 from the
    shell, no message; exception 5). LOSAT's runtime ignores SIGPIPE (exception 5), so LOSAT
@@ -315,7 +352,7 @@ BLAST+.
    the output's writes where NCBI's do); before, LOSAT flushed its output before each line and
    ended there, without the lines NCBI wrote before its fatal write.
    Since version 1.19 (line RG item E3, RG DECISIONS E3-3) the same holds for the version, help
-   and argument-error texts of every other program but rpsbproc (exception 9): a closed pipe
+   and argument-error texts of every other program (rpsbproc's since version 1.38): a closed pipe
    drops the text and the program ends with its exit status (0 for a version or a help), where
    NCBI's is ended by SIGPIPE (`cli::main_entry::write_dropping_errors`); a full disk is dropped
    as NCBI drops it.
@@ -354,13 +391,15 @@ BLAST+.
    NCBI's ended process leaves its own. At a line of `EndBuild`, after the close (the reader
    closed at the line "Adding sequences from FASTA"), both leave the volume files without the
    metadata file, the same bytes. At the line "Adding sequences from FASTA" itself, before the
-   close, both leave the files of the volume that is still open and LMDB's data files, but not
-   the same: LOSAT's volume files hold what its writer has passed on (every sequence but the
-   last), where NCBI's file streams still hold part of it (NCBI 2.17.0: empty files for three
-   short sequences; for 400 sequences of 100,000 bases the same sequence file and 24,656 of
-   LOSAT's 29,976 header bytes), and NCBI's ended process also leaves LMDB's lock files
-   (`.ndb-lock`, `.ntf-lock`), which LOSAT's writer removes as it does after an error
-   (PD-LOSAT-DATABASE-SEARCH). A build that LOSAT
+   close, both leave the files of the volume that is still open and LMDB's data files. Since
+   version 1.38 (line RG item T8b) they hold the same bytes: the database's file buffers drop
+   what they still hold when the closed pipe ends the build (`writedb::ofstream::end_at_closed_pipe`),
+   as NCBI's ended process loses what its file streams hold (NCBI 2.17.0, 2026-11-27: empty
+   files for a few short sequences, nucleotide and protein, versions 4 and 5; for a volume cut by
+   `-max_file_sz` the same 32,976 header bytes and sequence file). Before, LOSAT's volume files
+   held what its writer had passed on (every sequence but the last). NCBI's ended process also
+   leaves LMDB's lock files (`.ndb-lock`, `.ntf-lock`), which LOSAT's writer removes as it does
+   after an error (PD-LOSAT-DATABASE-SEARCH). A build that LOSAT
    refuses at its end (mask data whose order NCBI takes from memory addresses) removes its files
    when the closed pipe meets the first line of `EndBuild`, so that LOSAT leaves no database it
    refuses. With `-logfile` naming a file nothing goes to the standard output, and the build runs
@@ -416,6 +455,25 @@ BLAST+.
    no message, and unflushed `-logfile` bytes discarded (`OfStream::discard_unflushed`). Non-pipe
    write failures (`/dev/full`) and `-logfile` naming a regular file complete with exit status 0
    in both.
+   Since version 1.38 the same holds for `losat rpsbproc` (line RG item T8b; NCBI's rpsbproc
+   0.5.1, both builds, on ws, 2026-11-27). NCBI writes its report through an `ostream` with no
+   exception mask (`RpsbProc/src/rpsbproc_main.cpp:727-917`), each line ending with `endl`, and
+   writes its banner, progress lines and `End processing Query` lines to `cerr`, which is tied to
+   `cout`. A write of the report (to standard output, or to `-o /dev/stdout`) that meets a closed
+   pipe ends NCBI by SIGPIPE, and so does a write to a standard error whose reader has closed it
+   (at the banner, before `-o` is opened). LOSAT's report goes through NCBI's stream
+   (`report::ostream::ReportStream` in the tools' mode: one write for each of NCBI's, the tie
+   before a text on standard error, NCBI's writes made before a post to the `-logfile` file), and
+   LOSAT ends at that write with exit status 0 and no message: the texts NCBI wrote before it are
+   written, and nothing after (a reader closed before the start gets nothing, the banner is on
+   standard error; no `-o` file is made when standard error is the closed pipe). With `-q` the
+   banner is still written. A post to the `-logfile` file (`-logfile /dev/stdout` or a named
+   pipe) whose reader has closed it ends NCBI by SIGPIPE at that post as well, and LOSAT ends
+   there with exit status 0 and no message (the post's write is NCBI's, which ignores its result
+   on any other failure: a full disk runs on); the search programs' `-logfile` is unchanged
+   (line RG item T8b fix 1, NCBI's rpsbproc 0.5.1 on ws, 2026-11-27). The version, `-help` and
+   `-xmlhelp` texts end with exit status 0 on a closed pipe or a full disk, an argument error
+   with exit status 1, as in the other programs.
    Functions: `ncbi_app::files::OutputFile` (one stream of `-out` for each program, the searches'
    `report::ostream::ReportStream` without an exception mask; `ends_like_sigpipe`), `ncbi_app::Diag`
    (the tie before a text), `report::run_files::OpenFiles::finish_streams` (the end of the
@@ -425,16 +483,20 @@ BLAST+.
    (`Failure::ClosedPipe`), `blastdbcmd::retrieve::process` (`Stop::ClosedPipe`, `Run::post`),
    `blastdbcmd/metadata.rs` (`writedb::metadata::write_metadata`, `writedb::cout`),
    `taxonomy.rs`, `list.rs` and `mod.rs`; `writedb::build_db::endl` (`WriteDbError::ClosedPipe`)
-   and `writedb::makeblastdb::CoutLog` for makeblastdb's log; `makembindex::work::run`
+   and `writedb::makeblastdb::CoutLog` for makeblastdb's log (`writedb::ofstream::end_at_closed_pipe`
+   for its volume files); `makembindex::work::run`
    (`Failure::ClosedPipe`), `dbindex::factory::make_index` (`Stop::ClosedPipe`) and
    `dbindex::format::SuperHeader::save` for makembindex; `makeprofiledb::work::run`
    (`RunError::ClosedPipe`, `post_diag`, `ncbi_app::Diag::is_cerr`, `writedb::cout::cout`,
    `writedb::ofstream::Stream::discard_unflushed`,
    `writedb::writer::WriteDb::add_sequence_with_cout`,
-   `writedb::writer::WriteDb::close_with_cout`, `post_writer`) for makeprofiledb. Tests:
+   `writedb::writer::WriteDb::close_with_cout`, `post_writer`) for makeprofiledb;
+   `rpsbproc::Report`, `rpsbproc::write_stderr_bytes` and `rpsbproc::closed_end` for rpsbproc.
+   Tests:
    `tests/makeblastdb_closed_pipe.rs` (`a_closed_pipe_at_the_first_line_makes_no_file`,
    `an_old_database_of_the_name_is_left_as_it_was`, `logfile_builds_with_the_pipe_closed`,
-   `a_logfile_that_is_the_closed_pipe_makes_no_file`), `writedb/tests.rs`
+   `a_logfile_that_is_the_closed_pipe_makes_no_file`,
+   `a_reader_gone_before_the_sequences_leaves_the_volume_empty`), `writedb/tests.rs`
    (`a_closed_pipe_ends_the_build_at_its_line`), `tests/makembindex_closed_pipe.rs`
    (`normal_index_builds_complete_with_a_closed_stdout_pipe`,
    `show_filters_help_and_version_on_a_closed_pipe_end_silently`,
@@ -458,8 +520,11 @@ BLAST+.
    `delta_regular_logfile_has_no_cerr_tie_and_matches_ncbi`), `makeprofiledb/work_tests.rs`
    (`cout_log_buffers_exclusion_lines_until_flush_or_overflow`,
    `post_diag_flushes_cout_only_for_cerr_and_respects_empty_and_suppressed_posts`) and
-   `writedb/ofstream_fixture_tests.rs` (`discard_unflushed_drops_held_bytes_without_writing_them`). Release-notes sentence: When the reader of `losat
-   blastdbcmd`'s, `losat dustmasker`'s, `losat segmasker`'s, `losat windowmasker`'s or `losat convert2blastmask`'s output, of `losat makeblastdb`'s log, of `losat makembindex`'s `-show_filters`, `-stat`, or index outputs that are named pipes, or of `losat makeprofiledb`'s log or writer output closes the pipe early, LOSAT stops at once with
+   `writedb/ofstream_fixture_tests.rs` (`discard_unflushed_drops_held_bytes_without_writing_them`),
+   `tests/rpsbproc_fixtures.rs` (`rpsbproc_gives_ncbis_bytes_on_failed_and_closed_streams`, the
+   `device` rows of `tests/fixtures/rpsbproc/CASES.tsv`, and
+   `rpsbproc_drops_an_argument_error_it_cannot_write`). Release-notes sentence: When the reader of `losat
+   blastdbcmd`'s, `losat dustmasker`'s, `losat segmasker`'s, `losat windowmasker`'s or `losat convert2blastmask`'s output, of `losat makeblastdb`'s log, of `losat makembindex`'s `-show_filters`, `-stat`, or index outputs that are named pipes, of `losat makeprofiledb`'s log or writer output, or of `losat rpsbproc`'s report or standard error closes the pipe early, LOSAT stops at once with
    exit status 0, where NCBI's programs are ended by SIGPIPE (141).
 11. **BLASTN's progress bar on a terminal** (version 1.22, 2026-11-20, recorded for the v0.2.0
    release on the Owner's choice of 2026-11-20; the Owner approved this text the same day, with no
@@ -699,7 +764,8 @@ BLAST+.
   to its output (line RG DECISIONS E1w2-6). A failed write of a program's
   version, help or argument error (`-version > /dev/full`) is dropped, as NCBI's `cout` drops it
   (exit status 0 for a version or a help), where LOSAT's earlier write panicked (exit status
-  134); a closed pipe there is exception 10; rpsbproc keeps exception 9 (E3-3).
+  134); a closed pipe there is exception 10 (rpsbproc's since version 1.38, which withdraws
+  exception 9; E3-3).
 - **FASTA input that NCBI's `CFastaReader` reads differently**: the explicit rejections
   stay (TD-12) until a dedicated session before S17 ports the `CFastaReader` functions
   on the path, together with the adapter's index scan (plan §10).

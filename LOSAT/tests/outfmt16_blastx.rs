@@ -615,7 +615,7 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
 /// Outfmt 15 and 16 keep their prologs (the first 20 or 275 bytes without the taxonomy database, up
 /// to the first report), which NCBI's `PrintProlog` writes before its first batch: the refusal
 /// comes at the batch whose loads make the lookup, after the prologs (line DBID item rf-1,
-/// PD-LOSAT-NCBI-DEFECTS 1.128). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
+/// PD-LOSAT-NCBI-DEFECTS 1.130). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
 /// with the prolog still in its buffer; with `BLASTDB=tests/seqdb/taxdb/good` its output begins
 /// with the same 20 (outfmt 15) or 275 (outfmt 16) bytes.
 #[test]

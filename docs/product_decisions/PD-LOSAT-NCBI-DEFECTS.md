@@ -1054,10 +1054,10 @@
   lookup, also where its report shows a title made from the taxid, after the reports of the query
   batches before, without the epilog (for the first batch, the prologs; in outfmt 13 and 14, the
   files of the batches before and an empty master), as NCBI's own error of a batch; before, BLASTP,
-  TBLASTN, TBLASTX, RPSBLAST and PSIBLAST with one round made it before the report of the first
-  query batch (in outfmt 0 to 4 after the prolog, version 1.126 and TBLASTX's), BLASTN, BLASTX and
-  RPSTBLASTN lost the reports before in outfmt 5, 15 and 16, every program but PSIBLAST lost the
-  files of the batches before in outfmt 13 and 14, and BLASTP, BLASTN, BLASTX,
+  TBLASTN, RPSBLAST and PSIBLAST with one round made it before the report of the first query batch
+  (in outfmt 0 to 4 after the prolog, version 1.126), BLASTN, BLASTX, TBLASTX and RPSTBLASTN lost
+  the reports before in outfmt 5, 15 and 16 (TBLASTX in outfmt 18 too), every program but PSIBLAST
+  lost the files of the batches before in outfmt 13 and 14, and BLASTP, BLASTN, BLASTX,
   TBLASTN, TBLASTX, RPSBLAST and RPSTBLASTN lost the prologs of outfmt 15 and 16 (which PSIBLAST
   rejects) where the first batch failed; Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07; numbered after 1.127, line DBID item pfoff-9, which lands first; first

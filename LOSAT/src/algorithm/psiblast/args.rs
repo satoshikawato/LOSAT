@@ -458,8 +458,8 @@ impl PsiblastArgs {
     /// (`blastp::tabular`), without a custom delimiter, which psiblast's formatter does not get
     /// (psiblast_app.cpp:482-505, `report::tabular::TabularSpec::of_app`). `strategy`: the run
     /// writes a search strategy file (`-export_search_strategy`), before which NCBI reads no
-    /// `-outfmt`. `app`: psiblast, or deltablast (`deltablast::args`), which writes outfmt 0, 6 and
-    /// 7 only (item PS15b-3); the refusal names it (`BlastpApp::name`). `phi`: the run has
+    /// `-outfmt`. `app`: psiblast or deltablast (`deltablast::args`), both of which write
+    /// `writes_outfmt` (0..=12, 18, 20; the refusal names `BlastpApp::name`). `phi`: the run has
     /// `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's engine error
     /// (`blast_engine/phi_hooks.rs`); its refusal of formats 5 and 11 comes after NCBI's errors of
     /// the pattern's search (`phi_hooks::phi_limits`).
@@ -484,12 +484,11 @@ impl PsiblastArgs {
         if ReportFormat::from_number(choice.number).is_some() {
             // With a pattern: PHI-BLAST's reports (`report_write::write_phi_report`), formats
             // 8, 9 and 12 (which reach NCBI's engine error), and 5 and 11 (`phi_limits`).
-            // Without a pattern: deltablast writes 0, 6 and 7 only (item PS15b-3); psiblast writes
-            // `writes_outfmt` (0..=12, 18, 20).
-            let allowed = match app {
-                BlastpApp::Deltablast => matches!(choice.number, 0 | 6 | 7),
-                _ if phi => matches!(choice.number, 0 | 5..=12 | 20),
-                _ => writes_outfmt(choice.number),
+            // Without a pattern: psiblast and deltablast write `writes_outfmt` (0..=12, 18, 20).
+            let allowed = if phi {
+                matches!(choice.number, 0 | 5..=12 | 20)
+            } else {
+                writes_outfmt(choice.number)
             };
             if !allowed {
                 bail!(

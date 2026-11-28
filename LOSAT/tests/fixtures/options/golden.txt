@@ -1624,6 +1624,7 @@ db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
 dbsize = None
 show_gis = false
+html = false
 parse_deflines = false
 searchsp = None
 sum_stats = None
@@ -1677,6 +1678,9 @@ pssm_check = Call
 domain_inclusion_ethresh = 0.05
 rpsdb = "cdd_delta"
 show_domain_hits = false
+[deltablast -export_search_strategy x]
+- export_search_strategy = None
++ export_search_strategy = "x"
 [deltablast -db x]
 - db = None
 + db = "x"
@@ -1803,6 +1807,9 @@ show_domain_hits = false
 [deltablast -line_length 2]
 - formatting.line_length = None
 + formatting.line_length = 2
+[deltablast -html]
+- html = false
++ html = true
 [deltablast -sorthits 2]
 - formatting.sort_hits = None
 + formatting.sort_hits = 2

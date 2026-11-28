@@ -1531,14 +1531,16 @@ pub(super) struct ReportValues {
 /// (`database::CallTitles::new`). A call writes at least one format; outfmt 0 stands for none.
 pub(super) fn prefetch_format(
     app: BlastpApp,
+    archive_after_prefetch: bool,
     requested_formats: &[BlastpReport],
 ) -> crate::algorithm::common::database::PrefetchFormat {
     requested_formats.first().map_or(
         crate::algorithm::common::database::PrefetchFormat::of(
             crate::blastinput::app::output_format::PAIRWISE,
             app.request_kind(),
-        ),
-        |outfmt| outfmt.prefetch_format(app),
+        )
+        .with_archive_after_prefetch(archive_after_prefetch),
+        |outfmt| outfmt.prefetch_format(app, archive_after_prefetch),
     )
 }
 
@@ -1598,13 +1600,14 @@ pub(super) fn report_values(
         }
         _ => None,
     };
-    let prefetch_format = prefetch_format(args.app, requested_formats);
+    let archive_after_prefetch = args.archive_after_prefetch();
+    let prefetch_format = prefetch_format(args.app, archive_after_prefetch, requested_formats);
     // Whether the batches prefetch the subjects of a database, and whether that looks their
     // taxids up (`prefetch_reported_subjects`'s `prefetch_messages`).
     let batches_prefetch = listed_titles.is_some()
         && requested_formats
             .first()
-            .is_some_and(|outfmt| outfmt.prefetches_subjects(args.app));
+            .is_some_and(|outfmt| outfmt.prefetches_subjects(args.app, archive_after_prefetch));
     let prefetch_taxids =
         batches_prefetch && database.is_some_and(|database| database.taxdb_found());
     // Whether that prefetch reads the subjects though the first format reads nothing of them

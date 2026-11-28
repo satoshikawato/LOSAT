@@ -2163,6 +2163,14 @@ impl PrefetchFormat {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496,538-544
+    /// Overrides whether the application calls `BlastFormatter_PreFetchSequenceData` before
+    /// `WriteArchive` (true for `psiblast`, and for `deltablast` when `-num_iterations != 1`).
+    pub(crate) fn with_archive_after_prefetch(mut self, archive_after_prefetch: bool) -> Self {
+        self.archive_after_prefetch = archive_after_prefetch;
+        self
+    }
+
     /// The format's number (`PrefetchFormat::of`).
     pub(crate) fn outfmt(self) -> i32 {
         self.outfmt
@@ -4615,8 +4623,8 @@ impl TitleReads {
     /// What the reports of the formats `outfmts` (NCBI's numbers, the first format first) of a
     /// run of the application `app` read.
     ///
-    /// `RequestKind::Psiblast`, `RequestKind::Rpsblast`, and `RequestKind::Rpstblastn` always
-    /// return [`TitleReads::Reports`]:
+    /// `RequestKind::Psiblast`, `RequestKind::Deltablast`, `RequestKind::Rpsblast`, and
+    /// `RequestKind::Rpstblastn` always return [`TitleReads::Reports`]:
     /// - `psiblast` reads subject definition lines when `CPsiBlastInputData` loads each included
     ///   subject through `CScope` to compute a PSSM (`-num_iterations` != 1, including 0, or
     ///   `-save_pssm_after_last_round` with `-out_pssm` or `-out_ascii_pssm`), and its traceback
@@ -4635,6 +4643,7 @@ impl TitleReads {
         if matches!(
             app,
             crate::report::archive::options::RequestKind::Psiblast
+                | crate::report::archive::options::RequestKind::Deltablast
                 | crate::report::archive::options::RequestKind::Rpsblast
                 | crate::report::archive::options::RequestKind::Rpstblastn
         ) {

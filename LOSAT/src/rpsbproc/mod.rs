@@ -57,7 +57,7 @@ use sites::{MotifError, MotifState};
 const E_OK: i32 = 0;
 const E_DATA_LOAD_ERROR: i32 = 2;
 const E_INPUT_FILE_OPEN_ERROR: i32 = 3;
-pub(crate) const E_OUTPUT_FILE_OPEN_ERROR: i32 = 4;
+const E_OUTPUT_FILE_OPEN_ERROR: i32 = 4;
 const E_INPUT_DATA_ERROR: i32 = 5;
 
 /// `CRpsbProcApp::COORDSBASE`: the printed coordinates count from 1.
@@ -98,149 +98,97 @@ fn format_g(value: f64) -> String {
     crate::report::pairwise::cpp_default_double(value)
 }
 
-/// The writer of the report (`m_ostream`): standard output or the `-o` file, with the run's
-/// diagnostics (`diag`). LOSAT writes the report in blocks; before each line it writes to
-/// standard error or the diagnostics, the report's file holds what NCBI's stream has written by
-/// then (`cli::NcbiBuffer`): every line, which NCBI ends with `endl`, and of the line being written
-/// what the stream's buffer did not keep. `cerr` is tied to `cout`, so before a write to `cerr`
-/// a report on standard output is written whole. The streams then interleave as NCBI's do, also
-/// in one file (`-o F -logfile F`, `-logfile /dev/stdout`, `2>&1`): NCBI rpsbproc 0.5.1 with an
-/// exception in the middle of the `SESSION` line keeps that part in its stream, writes the
-/// report of the exception at the end of the `-logfile` file and then the rest at the stream's
-/// offset, over the start of the report (line RG E1c review 1, `m_subj_same`). The buffers are
-/// those of NCBI's builds of rpsbproc, which are Linux builds (glibc, GCC 13's libstdc++): LOSAT
-/// keeps their counts on every platform (NCBI's rpsbproc on macOS or Windows is not measured).
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:366-369
+// NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:484-490
+/// The writer of the report (`m_ostream`): NCBI's stream of standard output (`cout`) or of the
+/// `-o` file (its `ofstream`), the tools' stream (`report::ostream::ReportStream::tool_file`,
+/// `tool_standard_output`: NCBI's buffer of the stream, `cli::NcbiBuffer`, and its state), with
+/// the run's diagnostics (`diag`). Each `insert` is one insertion of NCBI's (a string or a number;
+/// `put`, a `char`); a line ends with `endl`, its line feed put and the stream flushed, where
+/// NCBI's buffer writes what it holds. `cerr` is tied to `cout`: before a text on standard error
+/// the report on standard output writes what NCBI's buffer holds, a report in the `-o` file makes
+/// NCBI's writes so far (`write_stderr_bytes`); before a post to the file of `-logfile`, NCBI's
+/// writes so far are made (`report::ostream::sync_report`). The streams then interleave as
+/// NCBI's do, also in one file (`-o F -logfile F`, `-logfile /dev/stdout`, `2>&1`): NCBI
+/// rpsbproc 0.5.1 with an exception in the middle of the `SESSION` line keeps that part in its
+/// stream, writes the report of the exception at the end of the `-logfile` file and then the rest
+/// at the stream's offset, over the start of the report (line RG E1c review 1, `m_subj_same`). The
+/// buffers are those of NCBI's builds of rpsbproc, which are Linux builds (glibc, GCC 13's
+/// libstdc++): LOSAT keeps their counts on every platform (NCBI's rpsbproc on macOS or Windows is
+/// not measured).
 ///
-/// A failed write stops LOSAT (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 9): NCBI's
-/// `ostream` sets its bad bit and the run goes on to exit 0 (a closed pipe ends it by SIGPIPE).
+/// NCBI's rpsbproc sets no exception mask on its stream and never reads its state
+/// (rpsbproc_main.cpp:727-917): a failed write (a full device, a file at its size limit) sets the
+/// stream's bad bit, the later insertions are dropped, the progress lines go on and the run ends
+/// with its own exit status, as LOSAT's stream does (NCBI rpsbproc 0.5.1, both builds, line RG
+/// item T8b, `T/t8b/out`). A write that meets a pipe whose reader has closed ends NCBI's process by
+/// SIGPIPE outside Windows; LOSAT's stream returns that error from NCBI's write that meets it, and
+/// the run ends there at once with exit status 0 and no text (`closed_end`;
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
 struct Report {
-    out: Box<dyn Write>,
-    /// The report's bytes not yet written to `out`.
-    pending: Vec<u8>,
-    /// NCBI's buffer of the stream, which keeps the last bytes of `pending`
-    /// (`cli::NcbiBuffer::held`): what of a line that is being written has reached the file.
-    buffer: crate::cli::NcbiBuffer,
+    stream: crate::report::ostream::ReportStream,
     quiet: bool,
-    /// The first write error; nothing is written after it.
-    failed: Option<std::io::Error>,
     diag: Diagnostics,
 }
 
-/// The size of the blocks in which LOSAT writes the report.
-const REPORT_BLOCK: usize = 1 << 16;
-
 impl Report {
-    /// A report written to `out` through NCBI's `stream`.
-    fn new(
-        out: Box<dyn Write>,
-        stream: crate::cli::NcbiStdio,
-        quiet: bool,
-        diag: Diagnostics,
-    ) -> Self {
+    /// The report written to `stream`, the command line's (tied to `cerr`).
+    fn new(stream: crate::report::ostream::ReportStream, quiet: bool, diag: Diagnostics) -> Self {
+        stream.tie_to_process();
         Report {
-            out,
-            pending: Vec::with_capacity(REPORT_BLOCK),
-            buffer: crate::cli::NcbiBuffer::new(stream),
+            stream,
             quiet,
-            failed: None,
             diag,
         }
     }
 
-    /// An insertion of a string or a number (`sputn`).
-    fn write(&mut self, bytes: &[u8]) {
-        if self.failed.is_some() {
-            return;
+    /// One insertion of `bytes` (none when empty), a string or a number (`sputn`), without a
+    /// flush: a string of the archive or of the data is inserted as it is, also where it ends with
+    /// a line feed (a line ends with `endl`); also the report's header (`m_init_msg.str()`,
+    /// inserted whole before the `DATA` line, rpsbproc_main.cpp:732). LOSAT writes the report in
+    /// the pieces of NCBI's insertions where a piece can reach a buffer's limit: the strings of
+    /// the archive and the data. NCBI rpsbproc 0.5.1, both builds, on a `SESSION` line cut by an
+    /// exception after a database name of 1,100, 5,000 and 9,000 bytes, with `-o F -logfile F`
+    /// and with `-logfile /dev/stdout` on a pipe: line RG `E/e1c/bufprobe`.
+    fn insert(&mut self, bytes: &[u8]) {
+        if !bytes.is_empty() {
+            ended(std::io::Write::write_all(&mut self.stream, bytes));
         }
-        self.pending.extend_from_slice(bytes);
-        self.buffer.sputn(bytes.len(), &self.pending);
-        // An insertion that ends a line is `endl`, which flushes the stream. LOSAT writes the
-        // report in the pieces of NCBI's insertions where a piece can reach a buffer's limit: the
-        // strings of the archive and the data. NCBI rpsbproc 0.5.1, both builds, on a `SESSION`
-        // line cut by an exception after a database name of 1,100, 5,000 and 9,000 bytes, with
-        // `-o F -logfile F` and with `-logfile /dev/stdout` on a pipe: line RG `E/e1c/bufprobe`.
-        if bytes.last() == Some(&b'\n') {
-            self.buffer.flush();
-        }
-        self.write_blocks();
     }
 
-    /// An insertion of a `char` (a stream insertion of `DELIMIT`: `put`), where a line can be cut
-    /// by an exception (the `SESSION` line; in the other lines it holds what `write` would).
+    /// An insertion of a `char` (`put`: `DELIMIT` and the other characters NCBI inserts).
     fn put(&mut self, byte: u8) {
-        if self.failed.is_some() {
-            return;
-        }
-        self.pending.push(byte);
-        self.buffer.sputc(&self.pending);
-        self.write_blocks();
+        ended(self.stream.put(byte));
     }
 
-    /// Writes the report's full blocks that NCBI's stream has written.
-    fn write_blocks(&mut self) {
-        if self.pending.len() - self.buffer.held() >= REPORT_BLOCK {
-            self.write_out(self.pending.len() - self.buffer.held());
-        }
-    }
-
-    /// Writes the first `n` bytes of `pending` to the file.
-    fn write_out(&mut self, n: usize) {
-        if self.failed.is_none() && n > 0 {
-            if let Err(error) = self
-                .out
-                .write_all(&self.pending[..n])
-                .and_then(|()| self.out.flush())
-            {
-                self.failed = Some(error);
-            }
-        }
-        self.pending.drain(..n);
-    }
-
-    /// The file holds what NCBI's stream has written by now.
-    fn sync(&mut self) {
-        self.write_out(self.pending.len() - self.buffer.held());
-    }
-
-    /// Before a write to `cerr`, which is tied to `cout`: a report on standard output is written
-    /// whole (its stream flushed), one in the `-o` file as far as NCBI's stream has written it.
-    fn before_cerr(&mut self) {
-        match self.buffer.stream() {
-            crate::cli::NcbiStdio::Cout { .. } => self.flush(),
-            crate::cli::NcbiStdio::File => self.sync(),
-        }
-    }
-
-    /// Before a post of the diagnostics: as before a write to `cerr` when they go there, else
-    /// as far as NCBI's stream has written the report (the `-logfile` file is not tied to it).
-    fn before_post(&mut self) {
-        if self.diag.is_cerr() {
-            self.before_cerr();
-        } else {
-            self.sync();
-        }
+    /// `endl`: the line feed put, then the stream flushed.
+    fn endl(&mut self) {
+        self.put(b'\n');
+        ended(crate::report::ostream::ReportWrite::ncbi_flush(
+            &mut self.stream,
+        ));
     }
 
     fn line(&mut self, parts: &[&[u8]]) {
         for part in parts {
-            self.write(part);
+            self.insert(part);
         }
-        self.write(b"\n");
+        self.endl();
     }
 
-    /// Writes the whole report (NCBI's stream flushed, as at the end of the program).
-    fn flush(&mut self) {
-        self.write_out(self.pending.len());
-        self.buffer.flush();
-    }
-
-    /// A progress line on standard error (`cerr`; not with `-q`, nor after a failed write).
+    /// A progress line on standard error (`cerr`; not with `-q`).
     fn progress(&mut self, text: &str) {
         if !self.quiet {
-            self.before_cerr();
-            if self.failed.is_none() {
-                cerr_line(text);
-            }
+            cerr_line(text);
+        }
+    }
+
+    /// Before a post of the diagnostics to the file of `-logfile`, which is not tied to the
+    /// report: NCBI's writes of the report so far are made (a post on `cerr` makes them in
+    /// `write_stderr_bytes`).
+    fn before_post(&mut self) {
+        if !self.diag.is_cerr() {
+            ended(crate::report::ostream::sync_report());
         }
     }
 
@@ -250,11 +198,10 @@ impl Report {
         self.diag.post(text);
     }
 
-    /// Whether a write failed: the run stops (`run` reports it). What NCBI's stream has written
-    /// by now is written first.
-    fn stopped(&mut self) -> bool {
-        self.sync();
-        self.failed.is_some()
+    /// The end of the stream after the run: the `-o` file's buffer written as the file closes,
+    /// standard output's at the exit.
+    fn finish(&mut self) {
+        ended(self.stream.finish_tool());
     }
 }
 
@@ -266,6 +213,28 @@ impl PostSink for Report {
         self.before_post();
         self.diag.post_bytes(&post.line(None));
     }
+}
+
+/// Ends the run where an operation of the report's stream met a pipe whose reader has closed
+/// (`closed_end`); a failed write of another kind left the stream bad, and the run goes on.
+fn ended(result: std::io::Result<()>) {
+    if let Err(error) = result {
+        if crate::report::ostream::ends_like_sigpipe(&error) {
+            closed_end();
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// The end of the run at NCBI's write that meets a pipe whose reader has closed (the report's,
+/// or one to standard error), where NCBI's process is ended by SIGPIPE (exit status 141 from the
+/// shell, no text): LOSAT's runtime ignores the signal, and LOSAT ends there at once with exit
+/// status 0 and no text; nothing more is read, written or reported, and what NCBI's buffers
+/// still hold is not written, as in NCBI's ended process (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+/// exception 10).
+fn closed_end() -> ! {
+    std::process::exit(E_OK)
 }
 
 /// A line that rpsbproc writes to `cerr` (`text` streamed to `cerr`, then `endl`): standard error,
@@ -312,10 +281,23 @@ impl Diagnostics {
         self.post_bytes(&line);
     }
 
-    /// Writes `bytes` where the diagnostics go; on standard error as `write_stderr_bytes`
-    /// writes (a closed one ends LOSAT, exception 9).
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6685-6699 (the file's handler
+    // writes each post at once and ignores what the write returns)
+    // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+    // `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+    /// Writes `bytes` where the diagnostics go: on standard error as `write_stderr_bytes`
+    /// writes (after `cerr`'s tie), or to the file of `-logfile`, whose failed write is dropped.
+    /// A write that meets a pipe whose reader has closed ends the run there (`closed_end`), as
+    /// NCBI's process is ended by SIGPIPE at that post (NCBI rpsbproc 0.5.1 with `-logfile
+    /// /dev/stdout` on a standard output closed before the start, line RG item T8b fix round 1,
+    /// rows `closed.*.logstdout`).
     fn post_bytes(&mut self, bytes: &[u8]) {
-        self.0.write_text(bytes, &mut Cerr);
+        match self.0.place() {
+            crate::blastinput::ncbi_environment::TextPlace::LogFile => {
+                ended(self.0.try_write_to_file(bytes))
+            }
+            _ => self.0.write_text(bytes, &mut Cerr),
+        }
     }
 }
 
@@ -333,34 +315,44 @@ impl Write for Cerr {
     }
 }
 
-/// Writes `text` to standard error. A failed write (a reader that has closed its pipe) ends
-/// LOSAT at once with exit status 4 and no message, where NCBI's rpsbproc dies of SIGPIPE
-/// (exit status 141 from the shell; PS16a review oracle M1): PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 9. The report is flushed before every line that rpsbproc writes to standard error
-/// (`Report::progress`, `Report::stopped`), so it holds no bytes then.
+/// Whether a write to `cerr` failed (its bad bit): a bad `cerr` takes no later text, and its tie
+/// no longer makes standard output write first.
+static CERR_BAD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Writes `text` to standard error (`write_stderr_bytes`).
 pub(crate) fn write_stderr(text: &str) {
     write_stderr_bytes(text.as_bytes());
 }
 
-/// `write_stderr` of bytes (a message that quotes data bytes as NCBI writes them).
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696 (cited at
+// `report::ostream::Cerr`: `cerr` is tied to `cout`)
+/// `bytes` on rpsbproc's `cerr` (a line it writes there, or a post of the diagnostics on
+/// standard error): the report's stream first makes NCBI's writes (`cout` writes what NCBI's
+/// buffer holds, the `-o` file the writes made so far: `report::ostream::tie_standard_output`).
+/// A failed write makes `cerr` bad and the run goes on (NCBI rpsbproc 0.5.1 with standard error
+/// on `/dev/full`, line RG item T8b); a write, or the tie's write, that meets a pipe whose reader
+/// has closed ends the run there (`closed_end`).
 pub(crate) fn write_stderr_bytes(bytes: &[u8]) {
+    use std::sync::atomic::Ordering;
+    if bytes.is_empty() || CERR_BAD.load(Ordering::Relaxed) {
+        return;
+    }
+    ended(crate::report::ostream::tie_standard_output());
     let mut stderr = std::io::stderr().lock();
-    if stderr.write_all(bytes).is_err() {
-        std::process::exit(E_OUTPUT_FILE_OPEN_ERROR);
+    if let Err(error) = stderr.write_all(bytes) {
+        if crate::report::ostream::ends_like_sigpipe(&error) {
+            closed_end();
+        }
+        CERR_BAD.store(true, Ordering::Relaxed);
     }
 }
 
-/// Writes `text` (help or version) to standard output; a failed write ends LOSAT as a failed
-/// write of the report does (exception 9).
-pub(crate) fn write_stdout(text: &str) {
-    let mut stdout = crate::cli::standard_output();
-    if let Err(error) = stdout
-        .write_all(text.as_bytes())
-        .and_then(|()| stdout.flush())
-    {
-        write_stderr(&format!("rpsbproc failed to write output: {error}\n"));
-        std::process::exit(E_OUTPUT_FILE_OPEN_ERROR);
-    }
+/// LOSAT's refusal `line` on standard error, after `cerr`'s tie (`write_stderr_bytes`): the run
+/// ends with exit status 1 whatever the writes do, so that a refusal never reads as a run that
+/// ended well.
+pub(crate) fn write_refusal(line: &[u8]) {
+    let _ = crate::report::ostream::tie_standard_output();
+    let _ = std::io::stderr().lock().write_all(line);
 }
 
 /// `NCBI_USE_ERRCODE_X` of ncbiapp.cpp (`Corelib_App`), the error code of the application's
@@ -638,7 +630,8 @@ struct Ready {
     input: BufReader<Box<dyn Read>>,
     /// The first byte of the input that is not white space, read by `Init`.
     first: u8,
-    out: Box<dyn Write>,
+    /// The `-o` file; `None`: standard output.
+    out: Option<std::fs::File>,
     data: CddData,
     /// Whether the input is XML (`first` is `<`): `Run` reads BlastOutput documents.
     xml: bool,
@@ -741,12 +734,14 @@ fn init(
         }
     };
     header.extend_from_slice(b"\n#Output data file:");
-    let mut out: Box<dyn Write> = Box::new(crate::cli::standard_output());
+    // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:484-498
+    // (`m_ostream` is `cout` until the `-o` file opens.)
+    let mut out: Option<std::fs::File> = None;
     if let Some(outfile) = &args.outfile {
         let name = crate::utils::os_bytes::os_str_bytes(outfile);
         match std::fs::File::create(outfile) {
             Ok(file) => {
-                out = Box::new(file);
+                out = Some(file);
                 header.push(b'\t');
                 header.extend_from_slice(&name);
             }
@@ -877,12 +872,11 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
         return Outcome::refused(reason);
     }
     // `Ready` has the `-o` file when the run names one (`init` failed otherwise).
-    let stream = if args.outfile.is_some() {
-        crate::cli::NcbiStdio::File
-    } else {
-        crate::cli::NcbiStdio::cout()
+    let stream = match out {
+        Some(file) => crate::report::ostream::ReportStream::tool_file(Box::new(file), "rpsbproc"),
+        None => crate::report::ostream::ReportStream::tool_standard_output("rpsbproc"),
     };
-    let mut report = Report::new(out, stream, args.quiet, diag);
+    let mut report = Report::new(stream, args.quiet, diag);
     let outcome = if xml {
         run_xml_sessions(
             &mut report,
@@ -905,14 +899,9 @@ fn run_ready(args: &RpsbprocArgs, ready: Ready, diag: Diagnostics) -> Outcome {
             seq_id_rank_variable,
         )
     };
-    // PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 9 (version 1.10): the first failed write of
-    // the report stops LOSAT with this message and exit 4, rpsbproc's code of the output file
-    // (`e_OutputFileOpenError`); NCBI prints nothing for it.
-    report.flush();
-    if let Some(error) = report.failed {
-        write_stderr(&format!("rpsbproc failed to write output: {error}\n"));
-        return Outcome::Exit(E_OUTPUT_FILE_OPEN_ERROR);
-    }
+    // The `-o` file's buffer is written as the file closes (after the run's texts, also before a
+    // refusal's).
+    report.finish();
     outcome
 }
 
@@ -945,14 +934,11 @@ fn run_sessions<R: Read>(
     // The report is where the stream's posts go (`PostSink for Report`): the stream writes them
     // while it reads an object, rpsbproc between the objects.
     let report: &mut Report = stream.posts();
-    report.write(header);
+    report.insert(header);
     report.line(&[b"DATA"]);
     let mut session = 0usize;
     let mut queries_done = 0usize;
     loop {
-        if stream.posts().stopped() {
-            return Outcome::Exit(E_OK);
-        }
         let archive = stream.next_archive();
         let report: &mut Report = stream.posts();
         let archive = match archive {
@@ -984,13 +970,13 @@ fn run_sessions<R: Read>(
         };
         session += 1;
         let session_text = session.to_string();
-        report.write(b"SESSION\t");
-        report.write(session_text.as_bytes());
+        report.insert(b"SESSION\t");
+        report.insert(session_text.as_bytes());
         report.put(b'\t');
-        report.write(&search.program);
+        report.insert(&search.program);
         if let Some(ident) = &archive.ident {
             report.put(b'\t');
-            report.write(ident);
+            report.insert(ident);
         }
         // Each choice's tab is written before its getter, which may throw (C++17: the left
         // operand of `<<` is evaluated first; NCBI rpsbproc 0.5.1 on an archive whose subject is
@@ -998,7 +984,7 @@ fn run_sessions<R: Read>(
         report.put(b'\t');
         match &search.subject {
             Subject::Database(database) => {
-                report.write(database);
+                report.insert(database);
             }
             Subject::Other(name) => {
                 return process_failure(
@@ -1014,7 +1000,7 @@ fn run_sessions<R: Read>(
             match &search.matrix_name {
                 None => {}
                 Some(ParamValue::String(name)) => {
-                    report.write(name);
+                    report.insert(name);
                 }
                 Some(other) => {
                     return process_failure(
@@ -1034,7 +1020,7 @@ fn run_sessions<R: Read>(
             match &search.evalue_threshold {
                 None => {}
                 Some(ParamValue::Cutoff(archive::Cutoff::EValue(evalue))) => {
-                    report.write(format_g(*evalue).as_bytes());
+                    report.insert(format_g(*evalue).as_bytes());
                 }
                 Some(ParamValue::Cutoff(archive::Cutoff::RawScore)) => {
                     return process_failure(
@@ -1055,11 +1041,8 @@ fn run_sessions<R: Read>(
                 }
             }
         }
-        report.write(b"\n");
+        report.endl();
         let Queries::BioseqSet(entries) = &search.queries else {
-            if report.stopped() {
-                return Outcome::Exit(E_OK);
-            }
             report.post("Wrong type of request data: CBlast4_queries::e_Bioseq_set expected");
             return Outcome::Exit(E_INPUT_DATA_ERROR);
         };
@@ -1070,9 +1053,6 @@ fn run_sessions<R: Read>(
         }
         match &archive.results.alignments {
             None => {
-                if report.stopped() {
-                    return Outcome::Exit(E_OK);
-                }
                 report.post(
                     "Wrong type of results data: CBlast4_get_search_results_reply::e_alignments expected",
                 );
@@ -1097,9 +1077,6 @@ fn run_sessions<R: Read>(
                         return print_failure(report, error);
                     }
                     queries_done += 1;
-                    if report.stopped() {
-                        return Outcome::Exit(E_OK);
-                    }
                 }
             }
         }
@@ -1134,14 +1111,11 @@ fn run_xml_sessions<R: Read>(
     evcut: f64,
 ) -> Outcome {
     let mut motif_state = MotifState::default();
-    report.write(header);
+    report.insert(header);
     report.line(&[b"DATA"]);
     let mut session = 0usize;
     let mut queries_done = 0usize;
     loop {
-        if report.stopped() {
-            return Outcome::Exit(E_OK);
-        }
         let document = match stream.next_document(evcut, data) {
             Ok(Some(document)) => document,
             Ok(None) => break,
@@ -1150,13 +1124,13 @@ fn run_xml_sessions<R: Read>(
         report.progress(&format!("RPSBlast session {session} start..."));
         session += 1;
         let session_text = session.to_string();
-        report.write(b"SESSION");
+        report.insert(b"SESSION");
         report.put(b'\t');
-        report.write(session_text.as_bytes());
+        report.insert(session_text.as_bytes());
         report.put(b'\t');
-        report.write(&document.version);
+        report.insert(&document.version);
         report.put(b'\t');
-        report.write(&document.db);
+        report.insert(&document.db);
         report.put(b'\t');
         let Some(matrix) = &document.matrix else {
             return process_failure(
@@ -1164,10 +1138,10 @@ fn run_xml_sessions<R: Read>(
                 unassigned_member("NCBI-BlastOutput", "Parameters", "matrix"),
             );
         };
-        report.write(matrix);
+        report.insert(matrix);
         report.put(b'\t');
-        report.write(format_g(document.expect).as_bytes());
-        report.write(b"\n");
+        report.insert(format_g(document.expect).as_bytes());
+        report.endl();
         report.progress(&format!("RPSBlast session {session} start..."));
         for query in document.queries {
             report.progress("Calculating....");
@@ -1188,9 +1162,6 @@ fn run_xml_sessions<R: Read>(
                 return print_failure(report, error);
             }
             queries_done += 1;
-            if report.stopped() {
-                return Outcome::Exit(E_OK);
-            }
         }
         report.line(&[b"ENDSESSION\t", session_text.as_bytes()]);
         report.progress(&format!("RPSBlast session {session} done..."));
@@ -1207,34 +1178,21 @@ fn run_xml_sessions<R: Read>(
 fn print_failure(report: &mut Report, error: PrintError) -> Outcome {
     match error {
         PrintError::Exception(what) => std_exception(report, &what),
-        PrintError::Unsupported(message) => {
-            if report.stopped() {
-                return Outcome::Exit(E_OK);
-            }
-            Outcome::refused(message)
-        }
+        PrintError::Unsupported(message) => Outcome::refused(message),
     }
 }
 
 /// How the run ends at an exception of a session (`ProcessError`): NCBI's report of a
 /// `CException` or of a `std::exception` that leaves `Run`, or LOSAT's refusal (after what the
-/// report has written; nothing more after a failed write).
+/// report has written).
 fn process_failure(report: &mut Report, error: ProcessError) -> Outcome {
     match error {
         ProcessError::Exception(exception) => {
             report.before_post();
-            if report.failed.is_some() {
-                return Outcome::Exit(E_OK);
-            }
             Outcome::Exit(report_exception(&mut report.diag, &exception, false))
         }
         ProcessError::Std(what) => std_exception(report, what.as_bytes()),
-        ProcessError::Unsupported(message) => {
-            if report.stopped() {
-                return Outcome::Exit(E_OK);
-            }
-            Outcome::refused(message)
-        }
+        ProcessError::Unsupported(message) => Outcome::refused(message),
     }
 }
 
@@ -1243,9 +1201,6 @@ fn process_failure(report: &mut Report, error: ProcessError) -> Outcome {
 /// bytes, exit 3, the report ends where the exception was thrown).
 fn std_exception(report: &mut Report, what: &[u8]) -> Outcome {
     report.before_post();
-    if report.failed.is_some() {
-        return Outcome::Exit(E_OK);
-    }
     let mut message = b"Application's execution failed: ".to_vec();
     message.extend_from_slice(what);
     report
@@ -1310,17 +1265,9 @@ fn print_dom_query(
         )?;
     }
     report.line(&[b"ENDQUERY"]);
-    if report.quiet {
-        return Ok(());
+    if !report.quiet {
+        write_stderr_bytes(&[&b"End processing Query "[..], &query.title, b"\n"].concat());
     }
-    report.before_cerr();
-    if report.failed.is_some() {
-        return Ok(());
-    }
-    let mut stderr = std::io::stderr().lock();
-    let _ = stderr.write_all(b"End processing Query ");
-    let _ = stderr.write_all(&query.title);
-    let _ = stderr.write_all(b"\n");
     Ok(())
 }
 
@@ -1346,10 +1293,10 @@ fn print_protein(
         report.line(&[b"DOMAINS"]);
         for record in &records {
             let align = &query.aligns[record.align];
-            report.write(session.as_bytes());
-            report.write(b"\t");
-            report.write(&query.accession);
-            report.write(b"\t");
+            report.insert(session.as_bytes());
+            report.insert(b"\t");
+            report.insert(&query.accession);
+            report.insert(b"\t");
             let key = (align.region as u32).wrapping_mul(OVERLAPLEADING);
             match mode {
                 DataMode::Rep => {
@@ -1376,18 +1323,18 @@ fn print_protein(
                     }
                 }
             }
-            report.write(b"\n");
+            report.endl();
         }
         report.line(&[b"ENDDOMAINS"]);
         if show_families {
             report.line(&[b"SUPERFAMILIES"]);
             for record in families.values() {
-                report.write(session.as_bytes());
-                report.write(b"\t");
-                report.write(&query.accession);
-                report.write(b"\t");
+                report.insert(session.as_bytes());
+                report.insert(b"\t");
+                report.insert(&query.accession);
+                report.insert(b"\t");
                 print_cluster_line(report, record, query, data);
-                report.write(b"\n");
+                report.endl();
             }
             report.line(&[b"ENDSUPERFAMILIES"]);
         }
@@ -1478,11 +1425,11 @@ struct MotifRecord<'a> {
 /// `INVALIDPSSMID` or more that the data has.
 fn write_source(report: &mut Report, data: &CddData, source: u32) {
     if source < data::INVALID_PSSM_ID {
-        report.write(source.to_string().as_bytes());
+        report.insert(source.to_string().as_bytes());
     } else if let Some(domain) = data.find_domain(source) {
-        report.write(data.text(data.domains[domain].accession));
+        report.insert(data.text(data.domains[domain].accession));
     } else {
-        report.write(source.to_string().as_bytes());
+        report.insert(source.to_string().as_bytes());
     }
 }
 
@@ -1606,20 +1553,20 @@ fn print_features(
                 let (res0, res1) = (featsegs.left(), featsegs.right());
                 // The residues first: a refusal leaves no part of the line.
                 let (letter0, letter1) = (upper_residue(query, res0)?, upper_residue(query, res1)?);
-                report.write(session.as_bytes());
-                report.write(b"\t");
-                report.write(&query.accession);
-                report.write(b"\t");
-                report.write(data.text(motif.site.title));
-                report.write(b"\t");
-                report.write(&[letter0]);
-                report.write(printed_position(res0).to_string().as_bytes());
-                report.write(b"\t");
-                report.write(printed_position(res1).to_string().as_bytes());
-                report.write(&[letter1]);
-                report.write(b"\t");
+                report.insert(session.as_bytes());
+                report.insert(b"\t");
+                report.insert(&query.accession);
+                report.insert(b"\t");
+                report.insert(data.text(motif.site.title));
+                report.insert(b"\t");
+                report.insert(&[letter0]);
+                report.insert(printed_position(res0).to_string().as_bytes());
+                report.insert(b"\t");
+                report.insert(printed_position(res1).to_string().as_bytes());
+                report.insert(&[letter1]);
+                report.insert(b"\t");
                 write_source(report, data, motif.source);
-                report.write(b"\n");
+                report.endl();
             }
         }
         report.line(&[b"ENDMOTIFS"]);
@@ -1662,20 +1609,20 @@ fn print_site(
             residues.push((upper_residue(query, res)?, res));
         }
     }
-    report.write(session.as_bytes());
-    report.write(b"\t");
-    report.write(&query.accession);
-    report.write(b"\t");
-    report.write(kind);
-    report.write(b"\t");
-    report.write(data.text(site.title));
-    report.write(b"\t");
+    report.insert(session.as_bytes());
+    report.insert(b"\t");
+    report.insert(&query.accession);
+    report.insert(b"\t");
+    report.insert(kind);
+    report.insert(b"\t");
+    report.insert(data.text(site.title));
+    report.insert(b"\t");
     let mapped = residues.len();
     let mut delimit: &[u8] = b"";
     for (letter, res) in residues {
-        report.write(delimit);
-        report.write(&[letter]);
-        report.write(printed_position(res).to_string().as_bytes());
+        report.insert(delimit);
+        report.insert(&[letter]);
+        report.insert(printed_position(res).to_string().as_bytes());
         delimit = b",";
     }
     let complete: i64 = data
@@ -1683,12 +1630,12 @@ fn print_site(
         .iter()
         .map(|seg| i64::from(seg[1]) - i64::from(seg[0]) + 1)
         .sum();
-    report.write(format!("\t{complete}\t{mapped}\t").as_bytes());
+    report.insert(format!("\t{complete}\t{mapped}\t").as_bytes());
     match source {
         Some(source) => write_source(report, data, source),
-        None => report.write(b"0"),
+        None => report.insert(b"0"),
     }
-    report.write(b"\n");
+    report.endl();
     Ok(())
 }
 
@@ -1696,15 +1643,15 @@ fn print_site(
 fn print_incomplete(report: &mut Report, n_missing: f64, c_missing: f64) {
     let mut missing = false;
     if n_missing > 0.2 {
-        report.write(b"N");
+        report.insert(b"N");
         missing = true;
     }
     if c_missing > 0.2 {
-        report.write(b"C");
+        report.insert(b"C");
         missing = true;
     }
     if !missing {
-        report.write(b"-");
+        report.insert(b"-");
     }
 }
 
@@ -1733,22 +1680,22 @@ fn print_dom_line(
         format_g(align.e_value),
         format_g(align.bit_score)
     );
-    report.write(kind);
-    report.write(numbers.as_bytes());
-    report.write(data.text(domain.accession));
-    report.write(b"\t");
-    report.write(data.text(domain.short_name));
-    report.write(b"\t");
+    report.insert(kind);
+    report.insert(numbers.as_bytes());
+    report.insert(data.text(domain.accession));
+    report.insert(b"\t");
+    report.insert(data.text(domain.short_name));
+    report.insert(b"\t");
     print_incomplete(report, align.n_missing, align.c_missing);
-    report.write(b"\t");
+    report.insert(b"\t");
     match record.cluster {
-        None => report.write(b"-"),
+        None => report.insert(b"-"),
         Some(cluster) => {
             let cluster = &data.clusters[cluster];
             if cluster.pssm_id >= data::INVALID_PSSM_ID {
-                report.write(data.text(cluster.accession));
+                report.insert(data.text(cluster.accession));
             } else {
-                report.write(cluster.pssm_id.to_string().as_bytes());
+                report.insert(cluster.pssm_id.to_string().as_bytes());
             }
         }
     }
@@ -1767,13 +1714,13 @@ fn print_cluster_line(report: &mut Report, record: &Record, query: &DomQuery, da
         format_g(align.e_value),
         format_g(align.bit_score)
     );
-    report.write(numbers.as_bytes());
-    report.write(data.text(cluster.accession));
-    report.write(b"\t");
-    report.write(data.text(cluster.short_name));
-    report.write(b"\t");
+    report.insert(numbers.as_bytes());
+    report.insert(data.text(cluster.accession));
+    report.insert(b"\t");
+    report.insert(data.text(cluster.short_name));
+    report.insert(b"\t");
     print_incomplete(report, align.n_missing, align.c_missing);
-    report.write(b"\t-");
+    report.insert(b"\t-");
 }
 
 #[cfg(test)]

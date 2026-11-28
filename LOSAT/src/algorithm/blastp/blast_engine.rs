@@ -150,7 +150,7 @@ mod report_write;
 // exception (`run_call`).
 mod empty_alignments;
 
-use super::alignment::build_alignment_view_with_matrix;
+use super::alignment::{build_alignment_view_with_matrix, build_phi_alignment_view_with_matrix};
 use super::args::{
     BlastpApp, BlastpArgs, BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
 };
@@ -1565,6 +1565,7 @@ pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f
         num_positives: 0,
         // Blast_HSPInit callocs the HSP: no composition adjustment yet.
         comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
     }
 }
 
@@ -2857,13 +2858,19 @@ fn write_blastp_tabular_hit_lists(
                 let subject_id =
                     SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize);
                 // The columns inside the query row's range (a Smith-Waterman alignment's end gaps
-                // in the query's row are left out), as every table counts them.
+                // in the query's row, and any trailing all-gap segment of a remapped `-subject`
+                // PHI-BLAST HSP, are left out), as every table counts them.
                 let counts = crate::report::serial::seqalign::AlignLengths {
                     length: hsp.length,
                     gaps: hsp.gap_letters(),
                     gap_opens: hsp.gapopen,
                 }
-                .within_query_range(hsp.gap_info.as_deref().unwrap_or_default());
+                .within_query_range_for_score(
+                    hsp.gap_info.as_deref().unwrap_or_default(),
+                    hsp.raw_score,
+                );
+                // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
+                let (q_end, s_end) = hsp.seqalign_ends();
                 crate::report::outfmt6::write_hit_fields_bytes(
                     writer,
                     query_id,
@@ -2875,9 +2882,9 @@ fn write_blastp_tabular_hit_lists(
                     hsp.mismatch,
                     counts.gap_opens,
                     hsp.q_start,
-                    hsp.q_end,
+                    q_end,
                     hsp.s_start,
-                    hsp.s_end,
+                    s_end,
                     hsp.e_value,
                     hsp.bit_score,
                     &config,
@@ -3596,7 +3603,11 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// report reads that `num_ident` back for `-sorthits` and `-sorthsps`
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
 /// kept in `engine_counts` first.
-fn recount_shown_identities(
+///
+/// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
+/// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
+/// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
+fn recount_shown_identities<const PHI: bool>(
     hit_lists: &mut [Option<BlastpHitList>],
     queries: ShownQueries<'_>,
     subjects: ShownSubjects<'_>,
@@ -3661,12 +3672,12 @@ fn recount_shown_identities(
                 };
                 for _ in 0..op.num() as usize {
                     let q = if in_query {
-                        query.get(q_index)
+                        query.get(q_index).or_else(phi_gap_past_the_end::<PHI>)
                     } else {
                         Some(b'-')
                     };
                     let s = if in_subject {
-                        subject.get(s_index)
+                        subject.get(s_index).or_else(phi_gap_past_the_end::<PHI>)
                     } else {
                         Some(b'-')
                     };
@@ -3682,6 +3693,23 @@ fn recount_shown_identities(
             }
             if !complete || query_row.len() != hsp.length {
                 continue;
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+            // End gaps of a PHI-BLAST alignment compare as spaces, not `-`.
+            if PHI && crate::report::serial::seqalign::has_any_end_gaps(ops) {
+                use crate::report::serial::seqalign::{ops_span_len, row_end_gaps, AlignRow};
+                let q_span =
+                    row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, query_row.len()));
+                let s_span =
+                    row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, subject_row.len()));
+                let mask_end_gaps = |row: &mut String, span: (usize, usize)| {
+                    // SAFETY: `query_row` and `subject_row` contain only ASCII characters.
+                    let bytes = unsafe { row.as_bytes_mut() };
+                    bytes[..span.0].fill(b' ');
+                    bytes[span.1..].fill(b' ');
+                };
+                mask_end_gaps(&mut query_row, q_span);
+                mask_end_gaps(&mut subject_row, s_span);
             }
             let num_ident = query_row
                 .bytes()
@@ -3718,6 +3746,17 @@ fn recount_shown_identities(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
+/// The letter that the recount of a PHI-BLAST call (`PHI`) reads past the end of a sequence's
+/// letters: the row's gap character, which NCBI's alignment vector fills in where the Seq-align of
+/// a long subject's merged HSP runs past the end of its query or subject
+/// (`BlastpHsp::seqalign_ends`, `alignment::sequence_letter`). No other HSP runs past its letters,
+/// so the recount of another call reads none (and leaves an HSP whose letters are not all there).
+#[inline(always)]
+fn phi_gap_past_the_end<const PHI: bool>() -> Option<u8> {
+    PHI.then_some(b'-')
+}
+
 /// The columns (0-based) of the rows of `hit` whose letter on `side` is a gap character, a
 /// residue `gap` of `sequence` (`row_letters::stored_gap_columns`): the subject's stored residues
 /// and `STORED_GAP`, or the query record's letters and `-` (a PSSM query's gap residue).
@@ -3736,6 +3775,7 @@ fn build_pairwise_hits(
     subjects: &[EncodedProtein],
     matrix: ScoringMatrix,
     render_alignment: bool,
+    is_phi: bool,
     queries: ShownQueries<'_>,
     shown_subjects: ShownSubjects<'_>,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
@@ -3754,7 +3794,11 @@ fn build_pairwise_hits(
 
         let (query_seq, subject_seq) = if render_alignment {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-824
-            let rendered = build_alignment_view_with_matrix(query, subject, &hit, matrix);
+            let rendered = if is_phi {
+                build_phi_alignment_view_with_matrix(query, subject, &hit, matrix)
+            } else {
+                build_alignment_view_with_matrix(query, subject, &hit, matrix)
+            };
             if let Some(view) = rendered {
                 (Some(view.query_aln), Some(view.subject_aln))
             } else {
@@ -3793,9 +3837,10 @@ fn build_pairwise_hits(
             let (Some(query), Some(subject)) = (&query_seq, &subject_seq) else {
                 anyhow::bail!("unimplemented BLASTP report alignment for final HSP");
             };
-            crate::report::row_letters::display_positives(
+            crate::report::row_letters::display_positives_with_ops(
                 query.as_bytes(),
                 subject.as_bytes(),
+                hit.gap_info.as_deref().unwrap_or_default(),
                 matrix,
                 query_letters.case(),
             )
@@ -5851,8 +5896,8 @@ impl<'a> BlastpSubjectSource<'a> {
 
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:53-54
     /// A subject longer than `MAX_DBSEQ_LEN`, which NCBI searches in overlapping parts: the first
-    /// such record of a subject set, or a database's longest sequence, described as the refusals
-    /// name it (`too_long_subject_refusal`, `too_long_phi_subject_refusal`) with its length.
+    /// such record of a subject set, or a database's longest sequence, described as the refusal
+    /// names it (`too_long_subject_refusal`) with its length.
     fn longest_split(self) -> Option<(String, usize)> {
         match self {
             Self::Fasta(records) => records
@@ -10051,9 +10096,8 @@ fn ungapped_setup_failure(
         }
     }
     // An ungapped search over a subject longer than NCBI's part length: LOSAT's refusal
-    // (hard-masked databases split and merge long subjects via `db_masked::hard_chunks`).
-    // PHI-BLAST refuses such a subject too, after NCBI's errors of its setup
-    // (`phi_hooks::phi_limits`).
+    // (hard-masked databases split and merge long subjects via `db_masked::hard_chunks`; PHI-BLAST
+    // searches NCBI's parts, `phi_hooks::long_subject_prelim`).
     if args.ungapped
         && !args
             .db_mask_resolved
@@ -11341,7 +11385,16 @@ fn prefetch_call<'a>(
     // does not.
     let format_plans: &[BlastpReport] = &requested_formats;
     // Final hits in record coordinates (`shift_hsp_to_records`) and PHI-BLAST per-occurrence split.
-    shift_and_split_hit_lists(&mut hit_lists, ranges, phi_call.as_mut());
+    shift_and_split_hit_lists(
+        &mut hit_lists,
+        ranges,
+        phi_call.as_mut(),
+        database.is_none(),
+        query_records,
+        &args,
+        shown_subjects,
+        subjects,
+    );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:271-327
     // The rendered rows of the HSPs of the queries `window` (`PairwiseHit`, in the order of the
     // lists): each row is read from the searched letters, so its hit moves back from the records
@@ -11360,6 +11413,7 @@ fn prefetch_call<'a>(
         report_contexts: &report_contexts,
         subjects,
         matrix: args.scoring.matrix,
+        is_phi: phi_call.is_some(),
         shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
@@ -11745,6 +11799,7 @@ fn report_call(
         report_contexts,
         subjects,
         matrix: args.scoring.matrix,
+        is_phi: phi_call.is_some(),
         shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
@@ -12249,7 +12304,7 @@ fn start_phi_call(
         call_in.args,
         query_frames,
         query_batches,
-        phi_hooks::PhiLimits::new(requested_formats, subject_source),
+        phi_hooks::PhiLimits::new(requested_formats),
         db_length,
         db_num_seqs,
         |query, text| {
@@ -12272,24 +12327,42 @@ fn start_phi_call(
 }
 
 /// Shifts final hit coordinates into record coordinates (`shift_hsp_to_records`) and, for
-/// PHI-BLAST, splits each query's final hit list by pattern occurrence (`PHIBlast_HSPResultsSplit`).
+/// PHI-BLAST, splits each query's final hit list by pattern occurrence (`PHIBlast_HSPResultsSplit`)
+/// and remaps any `-subject` HSP whose Seq-align runs past the searched subject's length
+/// (`s_RemapToSubjectLoc`).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-986
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1970-1973
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
+#[allow(clippy::too_many_arguments)]
 fn shift_and_split_hit_lists(
     hit_lists: &mut [Option<BlastpHitList>],
     ranges: &BlastpRanges<'_>,
     phi_call: Option<&mut phi_hooks::PhiCall>,
+    is_subject_input: bool,
+    query_records: &[FastaRecord],
+    args: &ResolvedBlastpArgs,
+    shown_subjects: ShownSubjects<'_>,
+    subjects: &[EncodedProtein],
 ) {
-    for hit_list in hit_lists.iter_mut().flatten() {
-        for hsp_list in &mut hit_list.hsplist_array {
-            for hsp in &mut hsp_list.hsps {
-                shift_hsp_to_records(hsp, ranges);
+    let shift = |lists: &mut [Option<BlastpHitList>]| {
+        for hit_list in lists.iter_mut().flatten() {
+            for hsp_list in &mut hit_list.hsplist_array {
+                for hsp in &mut hsp_list.hsps {
+                    shift_hsp_to_records(hsp, ranges);
+                }
             }
         }
-    }
+    };
     if let Some(phi) = phi_call {
         phi.split_occurrences(hit_lists);
+        if is_subject_input {
+            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
+        }
+        for occ_lists in phi.occurrence_lists_mut() {
+            shift(occ_lists);
+        }
     }
+    shift(hit_lists);
 }
 
 /// Shared inputs for rendering pairwise alignment rows (`PairwiseHit`) from final hit lists: the
@@ -12301,6 +12374,7 @@ struct RowBuildInputs<'a> {
     report_contexts: &'a [QueryContext],
     subjects: &'a [EncodedProtein],
     matrix: ScoringMatrix,
+    is_phi: bool,
     shown_queries: ShownQueries<'a>,
     shown_subjects: ShownSubjects<'a>,
     x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
@@ -12341,6 +12415,7 @@ impl RowBuildInputs<'_> {
             self.subjects,
             self.matrix,
             true,
+            self.is_phi,
             self.shown_queries,
             self.shown_subjects,
             self.x_rows_pool,
@@ -12354,19 +12429,6 @@ impl RowBuildInputs<'_> {
         }
         Ok(rows)
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-250
-/// The refusal of PHI-BLAST's search (`-phi_pattern`) of a subject longer than `MAX_DBSEQ_LEN`
-/// (`phi_hooks::phi_limits`): NCBI's parts keep the occurrences and the alignments that each part
-/// holds (an alignment past a part's end stops there unless the next part holds its occurrence),
-/// which LOSAT does not port yet. NCBI's output is the same at 1 and 8 threads (probe
-/// `PS/ncbi8/long`, 11-23); the parts and their merge are item PS8a-2's port.
-fn too_long_phi_subject_refusal(what: &str, length: usize) -> anyhow::Error {
-    anyhow::anyhow!(
-        "{what} has {length} residues; -phi_pattern with a subject longer than {} residues, which NCBI BLAST+ searches in overlapping parts, is not supported by LOSAT's PSIBLAST yet",
-        crate::core::subject_split::MAX_DBSEQ_LEN
-    )
 }
 
 #[cfg(test)]

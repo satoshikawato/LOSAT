@@ -90,7 +90,7 @@
   1.37 2026-11-28 (exception 15, unused NCBI C++ Toolkit telemetry, diagnostic, error-handling,
   thread-stack, formatter-debug and object-manager environment variables ignored; Owner instruction
   of 2026-11-28);
-  1.38 2026-11-27 (exception 9 withdrawn: a failed write of rpsbproc's report or standard error
+  1.38 2026-11-29 (exception 9 withdrawn: a failed write of rpsbproc's report or standard error
   is NCBI's, the later writes dropped and the run going on to its exit status; rpsbproc's closed
   pipe, of its report, its standard error, its version and its help, in exception 10; makeblastdb's
   volume files at a closed pipe of its log as NCBI's, exception 10; line RG item T8b;
@@ -337,7 +337,7 @@ BLAST+.
    version 1.18 the same day, convert2blastmask, item K3; version 1.24, 2026-11-21, windowmasker,
    line NP item M5a; version 1.31, 2026-11-24, makeblastdb's log, the Owner's choice, line
    RG item KD; version 1.32, 2026-11-25, makembindex, Owner-delegated, line RG item KD; version 1.35, 2026-11-26,
-   makeprofiledb, Owner-delegated, line RG item KD; version 1.38, 2026-11-27, rpsbproc, Owner-delegated, line RG
+   makeprofiledb, Owner-delegated, line RG item KD; version 1.38, 2026-11-29, rpsbproc, Owner-delegated, line RG
    item T8b). A write of NCBI's blastdbcmd 2.17.0,
    dustmasker 1.0.0, segmasker 1.0.0, windowmasker 1.0.0 or convert2blastmask 2.17.0 to a pipe whose
    reader has closed ends the program by SIGPIPE outside Windows (exit status 141 from the

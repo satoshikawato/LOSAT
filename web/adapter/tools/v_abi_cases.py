@@ -1481,9 +1481,12 @@ def makeblastdb() -> list[dict]:
     # its names, with its log and GI masks there; a name through a folder that the run's folder does not have
     # (`nodir/..`) or through a file (`pq.faa/..`) and root's folders (`/proc`, `/work`) fail as on the command line.
     gi = "-in gi/nucl.fa -dbtype nucl -parse_seqids -title t -mask_data gi/dust.asnb -gi_mask"
+    long_name = "A" * 252
     for case_id, words, expect, published, threaded in (
             ("parent", "-in pq.faa -dbtype prot -out ../db", None, None, True),
             ("parent.nucl.v4", "-in ns.fna -dbtype nucl -blastdb_version 4 -out ../db", None, None, False),
+            ("parent.long_name.v4", f"-in ns.fna -dbtype nucl -blastdb_version 4 -out ../{long_name}", "failure", None, False),
+            ("parent.long_name.v5", f"-in ns.fna -dbtype nucl -blastdb_version 5 -out ../{long_name}", "failure", None, False),
             ("parent.volumes", "-in ns.fna -dbtype nucl -parse_seqids -max_file_sz 4000 -out ../db", None, None, False),
             ("parent.nosub", "-in pq.faa -dbtype prot -out ../nosub/db", None, None, False),
             ("parent.through_folder", "-in pq.faa -dbtype prot -out sub/../../db", None, with_folder, False),

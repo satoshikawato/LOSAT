@@ -1940,4 +1940,24 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
             "/tmp/ww4i-x/v/x @0 x"
         ]
     );
+
+    // A file placed outside whose typed path does not yield `OutputName::File` (here exceeding
+    // `PATH_MAX` when the filename is appended) must return an error rather than dropping the file
+    // silently, while still cleaning up the host's folder.
+    let receiver = PlacesOutside(Streamed::default(), host.clone());
+    let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
+    let deep = format!("/tmp/{}db", format!("{}/", "a".repeat(200)).repeat(20));
+    assert!(deep.len() < 4096);
+    let placed_deep = files.place(deep.as_bytes()).unwrap().unwrap();
+    let placed_dir = std::path::Path::new(std::str::from_utf8(&placed_deep).unwrap())
+        .parent()
+        .unwrap();
+    std::fs::write(placed_dir.join("x".repeat(100)), b"overflow").unwrap();
+    let err = files.hand_back().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        std::fs::read_dir(&host).unwrap().count(),
+        0,
+        "the host's folder is empty even after hand_back error"
+    );
 }

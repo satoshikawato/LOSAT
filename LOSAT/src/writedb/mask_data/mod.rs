@@ -117,9 +117,9 @@ impl MaskWriter {
     // With `-gi_mask` (`m_UseGiMask`) a registration makes no entry of the mask column: the id
     // maps to a new GI mask of the algorithm (`CWriteDB_GiMask`). Its description, in the header
     // of the algorithm's index files, is the value the column would have stored, `name` the name
-    // of its files (made under `path`, where the run's files place them), and `max_file_size` (`m_MaxFileSize`, `-max_file_sz`) the limit of its data
-    // volumes. The two index files read the clock (`clock`) in their constructors, the `.gmi`
-    // file first.
+    // of its files (made under `path`, where the run's files place them), and `max_file_size`
+    // (`m_MaxFileSize`, `-max_file_sz`) the limit of its data volumes. The two index files read
+    // the clock (`clock`) in their constructors, the `.gmi` file first.
     /// `RegisterMaskAlgorithm` of a program, its options and a name.
     pub(crate) fn register_program(
         &mut self,

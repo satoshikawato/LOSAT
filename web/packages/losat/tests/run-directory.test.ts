@@ -980,4 +980,42 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
     expect(w.wasi.path_create_directory!(OUTSIDE_FD, ...w.path('x'))).toBe(ERRNO.ROFS);
     expect(outsideOpen('x', OFLAGS_CREAT, RIGHT_FD_WRITE).errno).toBe(ERRNO.ROFS);
   });
+
+  it('enforces Linux NAME_MAX (255 UTF-8 bytes per component) on both /work and /outside', () => {
+    const w = writableOf({});
+    const OUT = 2048;
+    const openAt = (dirfd: number, name: string, oflags: number, rights: bigint) => {
+      const errno = w.wasi.path_open!(dirfd, 0, ...w.path(name), oflags, rights, 0n, 0, OUT);
+      return { errno, fd: w.view().getUint32(OUT, true) };
+    };
+    const ascii255 = 'A'.repeat(255);
+    const ascii256 = 'A'.repeat(256);
+    // 85 * 3 = 255 UTF-8 bytes (fits); 86 * 3 = 258 UTF-8 bytes (exceeds NAME_MAX even though .length is 86).
+    const utf8_255 = '\u3042'.repeat(85);
+    const utf8_258 = '\u3042'.repeat(86);
+    // 128 * 2 = 256 UTF-8 bytes (exceeds NAME_MAX even though .length is 128).
+    const utf8_256 = '\u00e9'.repeat(128);
+
+    for (const dirfd of [PREOPEN_FD, OUTSIDE_FD]) {
+      const okAscii = openAt(dirfd, ascii255, OFLAGS_CREAT | OFLAGS_TRUNC, RIGHT_FD_WRITE | RIGHT_FD_READ);
+      expect(okAscii.errno, `fd=${dirfd} ascii255`).toBe(ERRNO.SUCCESS);
+      w.wasi.fd_close!(okAscii.fd);
+
+      const okUtf8 = openAt(dirfd, utf8_255, OFLAGS_CREAT | OFLAGS_TRUNC, RIGHT_FD_WRITE | RIGHT_FD_READ);
+      expect(okUtf8.errno, `fd=${dirfd} utf8_255`).toBe(ERRNO.SUCCESS);
+      w.wasi.fd_close!(okUtf8.fd);
+
+      for (const tooLong of [ascii256, utf8_256, utf8_258, `${ascii256}/x`]) {
+        expect(openAt(dirfd, tooLong, OFLAGS_CREAT, RIGHT_FD_WRITE).errno, `open fd=${dirfd}`).toBe(ERRNO.NAMETOOLONG);
+        expect(w.wasi.path_create_directory!(dirfd, ...w.path(tooLong)), `mkdir fd=${dirfd}`).toBe(ERRNO.NAMETOOLONG);
+        expect(w.wasi.path_filestat_get!(dirfd, 0, ...w.path(tooLong), OUT), `stat fd=${dirfd}`).toBe(ERRNO.NAMETOOLONG);
+      }
+
+      const [fromAt, fromLength] = w.path(ascii255);
+      const targetBytes = new TextEncoder().encode(ascii256);
+      new Uint8Array(w.view().buffer).set(targetBytes, 1536);
+      expect(w.wasi.path_rename!(dirfd, fromAt, fromLength, dirfd, 1536, targetBytes.length)).toBe(ERRNO.NAMETOOLONG);
+    }
+    expect(writtenOf(w.directory).map(([name]) => name)).toEqual([ascii255, utf8_255]);
+  });
 });

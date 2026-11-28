@@ -2069,6 +2069,72 @@ fn a_makeblastdb_database_outside_the_run_s_directory_comes_on_stream_12() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A relocated makeblastdb whose 252-byte name exceeds Linux `NAME_MAX` when its extension is
+/// added fails as the command line: v4 reports NCBI's `m_OutputDbName` rather than the host's
+/// `/outside` folder, and v5 reports LMDB's `File name too long` (PR #1737 R2).
+#[test]
+fn a_relocated_makeblastdb_long_name_names_output_dbname_not_host_outside() {
+    emitted();
+    let nucl = fixture("seqdb/nucl.fna");
+    let cwd = std::env::current_dir().unwrap();
+    let above = cwd.parent().unwrap().to_str().unwrap().to_string();
+    let long = "A".repeat(252);
+    let out = format!("../{long}");
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "4",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    let stderr_v4 = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+    assert!(
+        stderr_v4.contains(&format!(
+            "No alias or index file found for nucleotide database [{above}/{long}]"
+        )),
+        "v4 stderr should name output_dbname, got: {stderr_v4}"
+    );
+    assert!(
+        !stderr_v4.contains("losat-web-outside") && !stderr_v4.contains("/outside/"),
+        "v4 stderr leaked host outside path: {stderr_v4}"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "5",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":1}".to_vec())
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+        "LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+}
+
 /// A makeblastdb tool run whose database's folder the system does not reach or the user cannot
 /// write fails as the command line (line NP WW4i, 2026-11-28; the model's Linux, abi_v2.md §4): a
 /// name through a folder that the run's directory does not have (`nodir/../db`) or through a

@@ -1335,14 +1335,16 @@ fn open_new_database(
     registry_blastdb: Option<&[u8]>,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
-    // The database's files where the run made them (`BuildDatabase::database_path`).
+    // The database's files where the run made them (`BuildDatabase::database_path`), while any
+    // not-found diagnostic names NCBI's `m_OutputDbName` (`BuildDatabase::output_dbname`).
     let new_db = db.database_path();
+    let output_dbname = db.output_dbname();
     let seqtype = seq_type(is_protein);
     // `CSeqDB` names its search path in the message of a database that is not there: the
     // current directory, `BLASTDB` and the registry entry `[BLAST] BLASTDB` (`registry_blastdb`,
     // of the application settings that the callers of `run_with` read before the build).
     let search = SearchPath::from_environment(registry_blastdb);
-    let located = match SeqDb::locate_one_name_metadata(new_db, seqtype, &search) {
+    let located = match SeqDb::locate_one_name_metadata(new_db, output_dbname, seqtype, &search) {
         Ok(located) => located,
         Err(error) => return Err(MakedbError::Database(error)),
     };
@@ -1357,12 +1359,12 @@ fn open_new_database(
     // Without `-taxid` and `-taxid_map` every OID has tax id 0, so
     // `number-of-taxids` is not set. `GetDBTaxIds` reads the taxids of the tax id files,
     // which are the ones the writer gave them (`WriteDb::db_tax_ids`).
-    let dbname = match new_db
+    let dbname = match output_dbname
         .iter()
         .rposition(|&byte| byte == std::path::MAIN_SEPARATOR as u8)
     {
-        Some(off) => &new_db[off + 1..],
-        None => new_db,
+        Some(off) => &output_dbname[off + 1..],
+        None => output_dbname,
     };
     let version5 = located.version5;
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1730-1732

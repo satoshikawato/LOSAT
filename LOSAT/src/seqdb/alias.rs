@@ -1189,6 +1189,19 @@ pub(super) fn resolve_one_name(
     local_copy: LocalCopy<'_>,
     search: &SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
+    resolve_one_name_as(db_base, db_base, seqtype, local_copy, search)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
+/// Same as [`resolve_one_name`], but reports `report_name` in NCBI's not-found diagnostic when
+/// files are located at a host-placed path (`db_base`) different from NCBI's database name.
+pub(super) fn resolve_one_name_as(
+    db_base: &[u8],
+    report_name: &[u8],
+    seqtype: SeqType,
+    local_copy: LocalCopy<'_>,
+    search: &SearchPath,
+) -> Result<AliasTree, SeqDbError> {
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
@@ -1204,7 +1217,8 @@ pub(super) fn resolve_one_name(
     };
     let db_base = fix_delimiters(db_base);
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
-        return Err(not_found(seqtype, &db_base, search));
+        let shown = fix_delimiters(report_name);
+        return Err(not_found(seqtype, &shown, search));
     }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).

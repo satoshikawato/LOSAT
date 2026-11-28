@@ -67,9 +67,11 @@ pub struct BuildDatabase<'a> {
     /// writes `ib=...,n4sz=...` directly to `cout`, not to the log file).
     cout: Option<&'a mut dyn Write>,
     output_db: WriteDb,
-    /// The path of the database's files: NCBI's name of the database (`m_OutputDbName`, the
-    /// absolute name), or where the run's files place them (`OpenFiles::place`: LOSAT Web's
-    /// database outside the run's directory).
+    /// NCBI's name of the database (`m_OutputDbName`, the absolute name): reported in logs,
+    /// deletion lines, and post-build lookup errors.
+    output_dbname: Vec<u8>,
+    /// The path of the database's files: `output_dbname`, or where the run's files place them
+    /// (`OpenFiles::place`: LOSAT Web's database outside the run's directory).
     database_path: Vec<u8>,
     /// The run's files (`new`), which place the files of the GI masks too.
     files: OpenFiles,
@@ -656,6 +658,7 @@ impl<'a> BuildDatabase<'a> {
             log,
             cout: None,
             output_db,
+            output_dbname,
             database_path,
             files,
             parse_ids: indices.full,
@@ -786,6 +789,11 @@ impl<'a> BuildDatabase<'a> {
     #[cfg(test)]
     pub(crate) fn set_column_date(&mut self, index: usize, date: &[u8]) {
         self.output_db.set_column_date(index, date);
+    }
+
+    /// NCBI's name of the database (`m_OutputDbName`, `GetOutputDbName`).
+    pub(crate) fn output_dbname(&self) -> &[u8] {
+        &self.output_dbname
     }
 
     /// The path of the database's files (`new`): NCBI's name of the database

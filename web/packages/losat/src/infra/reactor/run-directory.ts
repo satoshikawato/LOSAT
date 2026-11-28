@@ -81,6 +81,10 @@ const READ_LIMIT = 16 * 1024 * 1024;
 export const CHUNK_BYTES = 1024 * 1024;
 /** The smallest chunk: a small file does not take a whole chunk. */
 const MIN_CHUNK_BYTES = 4096;
+/** Linux's limit on a single path component's UTF-8 byte length (NAME_MAX = 255). */
+const NAME_MAX = 255;
+/** Shared UTF-8 encoder for path-component length checks and directory listings. */
+const UTF8_ENCODER = new TextEncoder();
 /** The most bytes that a read of a file in order takes beyond what it asks for (`readBase`); the first time, 64 KiB. */
 export const AHEAD_BYTES = 1024 * 1024;
 const FIRST_AHEAD_BYTES = 64 * 1024;
@@ -666,6 +670,9 @@ export class RunDirectory {
           node = node.parent;
           name = part;
           continue;
+        }
+        if (part.length > NAME_MAX || (part.length > 85 && UTF8_ENCODER.encode(part).byteLength > NAME_MAX)) {
+          return { errno: ERRNO_NAMETOOLONG };
         }
         parent = node;
         name = part;

@@ -998,11 +998,20 @@ fn hand_back_folder(table: &FileTable, typed: &[u8], folder: &std::path::Path) -
     let mut result = Ok(());
     for (name, path, _) in entries.iter().filter(|(_, _, folder)| !folder) {
         let typed = [typed, name.as_slice()].concat();
-        if let OutputName::File { name, key } =
-            receiver_output_name(table.receiver.as_ref(), &typed)
-        {
-            let mut opening = table.open(&name, key, Opening::Create);
-            result = result.and(copy_file(path, &mut opening));
+        match receiver_output_name(table.receiver.as_ref(), &typed) {
+            OutputName::File { name, key } => {
+                let mut opening = table.open(&name, key, Opening::Create);
+                result = result.and(copy_file(path, &mut opening));
+            }
+            _ => {
+                result = result.and(Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "cannot hand back file outside the run directory: {}",
+                        String::from_utf8_lossy(&typed)
+                    ),
+                )));
+            }
         }
         let _ = std::fs::remove_file(path);
     }

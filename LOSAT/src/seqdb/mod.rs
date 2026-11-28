@@ -1832,13 +1832,21 @@ impl SeqDb {
     /// files' `TITLE`, else the volumes' titles), the date, the volume paths with their totals
     /// and the paths of the alias files (`FindVolumePaths` with `paths`, `alias` and true).
     /// `search` is the search path that the message of a database which is not there names; only
-    /// `name` itself is looked for.
+    /// `name` itself is looked for, while `report_name` is the database name named in NCBI's
+    /// not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host folder).
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
+        report_name: &[u8],
         seqtype: SeqType,
         search: &SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
-        let tree = alias::resolve_one_name(name, seqtype, alias::LocalCopy::CurrentDir, search)?;
+        let tree = alias::resolve_one_name_as(
+            name,
+            report_name,
+            seqtype,
+            alias::LocalCopy::CurrentDir,
+            search,
+        )?;
         let mut headers = Vec::with_capacity(tree.volumes.len());
         for volume_name in &tree.volumes {
             let index_path = volume::with_extension(&path_of_bytes(volume_name), seqtype, "in");

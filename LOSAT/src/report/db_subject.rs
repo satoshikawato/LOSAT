@@ -3540,6 +3540,26 @@ impl ParsedSubject {
             .flatten()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1355
+    /// Whether a load by this subject's Seq-align id throws as the load that NCBI's lookup makes
+    /// where the data loader's `m_Ids` gives `sequence` for the id's handle without the lookup (a
+    /// sequence whose load registered it, `RegisterIds`, or a load by the id whose build threw,
+    /// `throwing_blob`): the lookup's load is one whose Bioseq's build throws
+    /// (`bioseq_load_throws`), and `sequence` is the sequence that the lookup gives
+    /// (`throwing_blob`: this record, a copy of it that the lookup gives first, or another
+    /// sequence, `FoundInstead::Sequence`), or this record where its own build throws
+    /// (`load_throws`). `x_GetOid` then gives that OID, whose build throws the same exception at
+    /// the same place, so the batch's prefetch stops the same way without the lookup
+    /// (`common::database::stop_lookup_unsure`; review of line DBID pf9b, M1). Never where the
+    /// lookup itself fails on a file (`FoundInstead::Failed`): a sequence that `m_Ids` holds for
+    /// the handle spares that lookup.
+    pub fn throws_alike_from(&self, sequence: DbSequence) -> bool {
+        self.bioseq_load_throws()
+            && (self.throwing_blob() == Some(sequence)
+                || (self.load_throws && self.sequence == Some(sequence)))
+    }
+
     /// Whether NCBI's load of the Seq-align id by the loader throws, whatever the cause and
     /// whether LOSAT knows the exception (`lookup_throws`): the lookup fails on a file or throws
     /// on the id (`FoundInstead::Failed`, `FoundInstead::ThrowsOnId`), or it gives a sequence
@@ -3837,8 +3857,15 @@ impl ParsedSubject {
         refused: Option<ThrowRefusal>,
         seen_by_scope: bool,
     ) -> Result<(), String> {
-        if !seen_by_scope && self.bioseq_load_throws() {
-            return Err(self.bioseq_load_throws_reason(refused));
+        // Where a query of the scope takes the place of a load whose Bioseq's build throws, NCBI
+        // makes no lookup of the id: X7's refusal speaks for this record and for one whose lookup
+        // gives such a sequence alike (review of line DBID pf9b, L1).
+        if self.bioseq_load_throws() {
+            return if seen_by_scope {
+                Ok(())
+            } else {
+                Err(self.bioseq_load_throws_reason(refused))
+            };
         }
         if self.unfetchable {
             return Err(format!(

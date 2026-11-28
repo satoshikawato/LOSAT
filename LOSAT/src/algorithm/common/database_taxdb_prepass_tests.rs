@@ -835,7 +835,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                 &subjects,
                 &before,
                 &stop_queries(0),
-                stop,
                 parsed[stop as usize].as_ref().unwrap()
             )
             .unwrap(),
@@ -901,7 +900,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                   run: &TaxdbRun,
                   subjects: &[PrefetchSubject<'_>],
                   queries: PrefetchQueries<'_>,
-                  stop: u32,
                   parsed: &crate::report::db_subject::ParsedSubject| {
         stop_lookup_unsure(
             db,
@@ -909,7 +907,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             subjects,
             &stop_order(db, subjects).at_first_stop(),
             &queries,
-            stop,
             parsed,
         )
         .unwrap()
@@ -936,7 +933,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         &TaxdbRun::default(),
         &[held, stopping],
         stop_queries(0),
-        stop,
         stop_parsed,
     )
     .unwrap();
@@ -947,7 +943,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             &TaxdbRun::default(),
             &[stopping],
             stop_queries(0),
-            stop,
             stop_parsed
         ),
         None
@@ -957,15 +952,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     let loaded = TaxdbRun::default();
     loaded.note_loaded(0, || [unparsed, held]);
     assert_eq!(loaded.loaded(), [holder]);
-    let why = unsure(
-        &db,
-        &loaded,
-        &[stopping],
-        stop_queries(1),
-        stop,
-        stop_parsed,
-    )
-    .unwrap();
+    let why = unsure(&db, &loaded, &[stopping], stop_queries(1), stop_parsed).unwrap();
     assert!(why.contains("the run loaded that sequence"), "{why}");
     // A run that reported only sequences without parsed Seq-ids: nothing recorded, NCBI looks
     // the stopping id up (M1).
@@ -973,7 +960,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     never.note_loaded(0, || [unparsed]);
     assert!(never.loaded().is_empty());
     assert_eq!(
-        unsure(&db, &never, &[stopping], stop_queries(1), stop, stop_parsed),
+        unsure(&db, &never, &[stopping], stop_queries(1), stop_parsed),
         None
     );
     // A call of the library's batches after others, whose reports nothing recorded: its
@@ -991,7 +978,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         &after_calls,
         &[stopping_after],
         stop_queries(1),
-        stop,
         &unrecorded_stop,
     )
     .unwrap();
@@ -1031,7 +1017,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             &copied,
             &[stopping],
             stop_queries(1),
-            stop,
             parsed[stop as usize].as_ref().unwrap()
         ),
         None
@@ -1068,7 +1053,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             &[held(stop)],
             &stop_order(&db, &[held(stop)]).at_first_stop(),
             &stop_queries(2),
-            stop,
             parsed[stop as usize].as_ref().unwrap(),
         )
         .unwrap()
@@ -1121,7 +1105,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         &stopping,
         &[LoadBeforeStop::No],
         &stop_queries(1),
-        stop,
         parsed[stop as usize].as_ref().unwrap(),
     )
     .unwrap()
@@ -1148,7 +1131,6 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             &TaxdbRun::default(),
             &[stopping],
             PrefetchQueries::new(0, scope),
-            stop,
             stop_parsed,
         )
         .inspect(|why| assert!(why.contains("NCBI's scope holds a query"), "{why}"))
@@ -4226,6 +4208,65 @@ fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
         refused.contains("another of its subjects has an id whose lookup throws, which the prefetch catches and which ends its loads, and which may come before it"),
         "{refused}"
     );
+}
+
+/// Review of line DBID pf9b, M1 (`pdbchain/pdbdualx`: `first`, the dual record, whose Bioseq's build throws, and X,
+/// whose Seq-align id `pdb|1AB1|A` the lookup gives the dual record for): a batch before whose load of the dual record
+/// threw registered the id's handle with the dual record in NCBI's data loader (`x_GetOid` adds it before the build).
+/// `x_GetOid` then gives X's load the dual record from `m_Ids` as its lookup would, whose build throws the same
+/// exception: the prefetch's stop at X is sure, not refused as one that NCBI may not look up.
+#[test]
+fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike() {
+    let cwd = empty_cwd("pfwdualx");
+    let search = SearchPath::new(&cwd, None, None);
+    let path = root().join("db_search/pdbchain/pdbdualx");
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let parsed: Vec<std::sync::Arc<crate::report::db_subject::ParsedSubject>> = (0..db.num_seqs())
+        .map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => subject,
+                _ => panic!("{ordinal}: a sequence with parsed Seq-ids"),
+            },
+        )
+        .collect();
+    let find = |test: fn(&crate::report::db_subject::ParsedSubject) -> bool| {
+        let ordinal = parsed.iter().position(|subject| test(subject)).unwrap();
+        PrefetchSubject::unflipped(ordinal as u32, Some(&*parsed[ordinal]))
+    };
+    let dual = find(|subject| subject.bioseq_load_throws() && subject.found().is_none());
+    let x = find(|subject| {
+        matches!(
+            subject.found(),
+            Some(crate::report::db_subject::FoundInstead::Sequence(_))
+        )
+    });
+    let x_parsed = x.parsed.unwrap();
+    assert!(dual.stops() && x.stops());
+    let run = TaxdbRun::default();
+    run.note_loaded(0, || [dual]);
+    assert_eq!(run.loaded(), [dual.ordinal]);
+    assert_eq!(
+        run.loads_before(None)
+            .registrants_of(x_parsed)
+            .iter()
+            .map(|sequence| sequence.ordinal())
+            .collect::<Vec<_>>(),
+        [dual.ordinal]
+    );
+    let unsure = stop_lookup_unsure(
+        &db,
+        &run.loads_before(None),
+        &[x],
+        &[LoadBeforeStop::No],
+        &stop_queries(1),
+        x_parsed,
+    )
+    .unwrap();
+    assert_eq!(unsure, None);
+    // X itself, which the run never loaded, is not the sequence that the lookup gives.
+    assert!(x_parsed.throws_alike_from(db.sequence(dual.ordinal)));
+    assert!(!x_parsed.throws_alike_from(db.sequence(x.ordinal)));
 }
 
 /// Line NP item O4b2-10, review F4 and F6: NCBI posts its warning of a UTF8String header (803.10) once

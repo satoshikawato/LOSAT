@@ -1052,10 +1052,12 @@
   Bioseq's build throws, of 1.127: where the prefetch is off it is written as that sequence, with that
   sequence's length where NCBI reads it, no longer refused; outfmt 11 is never prefetched; the
   refusal of a batch whose prefetch may not look the id up named; a batch whose prefetch fails
-  first at a lookup that throws on its id written as NCBI writes it, no longer refused; line DBID
-  item pf9b, review 2 of item pfoff-9 and review of its merge, Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered after 1.128, line DBID item rf-1, and
-  1.129, line DBID item rf-2, which land before it)
+  first at a lookup that throws on its id written as NCBI writes it, no longer refused; a stop
+  whose id NCBI's data loader gives from a load before as the sequence that its lookup gives
+  written as NCBI writes it, no longer refused; line DBID item pf9b, review 2 of item pfoff-9,
+  review of its merge and review pf9br, Owner-delegated, standing instruction 2026-09-29, restated
+  2026-10-07; numbered after 1.128, line DBID item rf-1, and 1.129, line DBID item rf-2, which
+  land before it)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3092,7 +3094,9 @@ file would differ, and NCBI's programs still could not open the database).
   Seq-align id gives it first
   (the loader loads the first sequence that the lookup gives: of two holders of one gi, the
   first; review 4 of item loadord), or the first sequence that a lookup of an id of such a
-  sequence gives; not a sequence that no batch loaded (NCBI then stops), nor a copy with
+  sequence gives, the stopping sequence itself included where such a load registered its id
+  (version 1.130, review pf9br of item pf9b: the record of the batches before left it out); not a
+  sequence that no batch loaded (NCBI then stops), nor a copy with
   the same Seq-align id, whose load is the same lookup; and, in a call of the library's query
   batches after the first, which has no record of the calls before, any such sequence. Or a query that NCBI's scope holds at the prefetch has the stopping id, or one
   that it matches weakly: the records that NCBI's reader read for the batch, a record that
@@ -3682,9 +3686,17 @@ file would differ, and NCBI's programs still could not open the database).
   whose order to it LOSAT does not know (psiblast's map counts every id of its traceback hit lists,
   as NCBI's `GetBioseqHandles` does, also those that its prefetch reads nothing of: version 1.130,
   review of the merge of item pfoff-9, L1), and a batch whose prefetch may not look the id up
-  ("... but which NCBI's prefetch may not look up ...": a load of the prefetch before it can give
-  another sequence that holds the id's handle, and NCBI then goes on and shows that sequence,
-  which LOSAT does not write for it yet; named in version 1.130, review 2 of item pfoff-9, L3).
+  ("... but which NCBI's prefetch may not look up ...": a query of the batch's scope that NCBI's
+  scope takes for the id or that the id matches weakly, or a load before the lookup, of the
+  prefetch, of a batch, query or round before, or of a call of the library before, of another
+  sequence that holds an id of the id's handle, which NCBI's data loader then gives for it without
+  the lookup, and NCBI goes on and shows the query or that sequence, which LOSAT does not write for
+  it yet; named in version 1.130, review 2 of item pfoff-9, L3). A load before it of the sequence
+  whose Bioseq's build throws for the id (the sequence that the id's lookup gives, as a batch
+  before loads the dual record, whose throw registers the id's handle) is no such load: NCBI's
+  data loader gives that sequence as the lookup does, and the prefetch stops the same way, which
+  LOSAT writes (`ParsedSubject::throws_alike_from`; version 1.130, review pf9br of item pf9b, M1:
+  refused before).
   A lookup that throws on its id (line DBID item pfoff-7) and that surely comes first in NCBI's
   order of the batch's Seq-id handles ends the prefetch's loads before this one: NCBI writes
   `Error pre-fetching sequence data`, never loads the sequence at the prefetch, and its reports

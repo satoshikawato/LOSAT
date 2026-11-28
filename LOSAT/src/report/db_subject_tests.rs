@@ -4426,3 +4426,65 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         })
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// Review of line DBID pf9b, M1: where NCBI's data loader gives a stopping id's handle from `m_Ids`, the load
+// throws as the lookup's only where the sequence it gives is the one whose Bioseq's build throws for the id
+// (`x_GetOid` gives the same OID either way); another sequence that holds the id (set HB of the review) is shown,
+// and a lookup that fails on a file is spared. L1: a query of the scope that takes the place of a sequence whose
+// lookup gives a throwing build leaves the refusal to X7 (`found_fetched`), as for the throwing record itself.
+#[test]
+fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
+    let (own, given, holder) = (
+        DbSequence::of_unrestricted(2),
+        DbSequence::of_unrestricted(1),
+        DbSequence::of_unrestricted(0),
+    );
+    let x = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]])
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(given)),
+            gives: Some(given),
+            gives_throws: Some(220),
+            ..ScopeResolution::default()
+        })
+        .in_database(own);
+    assert!(x.throws_alike_from(given));
+    assert!(!x.throws_alike_from(own) && !x.throws_alike_from(holder));
+    // The dual record itself, and a copy of it with other taxids that its lookup gives first.
+    let dual = || {
+        lines(vec![vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ]])
+        .in_database(given)
+    };
+    assert!(dual().throws_alike_from(given) && !dual().throws_alike_from(holder));
+    let copy = dual().resolved(ScopeResolution {
+        found: Some(FoundInstead::OtherTaxids(holder)),
+        gives: Some(holder),
+        ..ScopeResolution::default()
+    });
+    assert!(copy.throws_alike_from(holder) && copy.throws_alike_from(given));
+    assert!(!copy.throws_alike_from(own));
+    // A lookup that fails on a file: any sequence that `m_Ids` holds spares it.
+    let failed = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]])
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Failed(LookupFailure::ncbi(
+                crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
+            ))),
+            ..ScopeResolution::default()
+        })
+        .in_database(own);
+    assert!(failed.prefetch_stops().is_some());
+    assert!(!failed.throws_alike_from(own));
+    // L1: hidden by a query of the scope, X is not refused here (X7's refusal speaks), as the dual record.
+    assert_eq!(x.fetched_with_scope(false, HitLoad::Loaded, true), Ok(()));
+    assert_eq!(
+        dual().fetched_with_scope(false, HitLoad::Loaded, true),
+        Ok(())
+    );
+    assert!(x
+        .fetched_with_scope(false, HitLoad::Loaded, false)
+        .unwrap_err()
+        .contains("whose Bioseq load in the database throws"));
+}

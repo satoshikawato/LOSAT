@@ -10125,7 +10125,7 @@ impl LoadOrder {
 // find a query (`refuse_id_of_a_query`'s keys, `QueryScopeKeys::own` and `weak`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
 /// Why NCBI's prefetch may never make the lookup of the Seq-align id of the stopping subject
-/// `ordinal` (`parsed`) of the batch of `queries` that fails with its exception (reviews 1 to 3 of
+/// `parsed` of the batch of `queries` that fails with its exception (reviews 1 to 3 of
 /// line DBID loadord, line DBID DECISIONS 60 (5) to (10)), and what NCBI then loads instead:
 /// NCBI's scope finds a query by its id before it asks the BLAST database's data loader, and that
 /// loader keeps every Seq-id of each sequence that the run has loaded (`RegisterIds`) and gives
@@ -10148,6 +10148,13 @@ impl LoadOrder {
 ///   any such sequence whose own lookup does not fail (found in the LMDB files that have the
 ///   accession table, [`crate::seqdb::lookup::SeqidLookup::in_indexed_files`]).
 ///
+/// None of these sequences is a reason where its load by the id throws as the lookup's does
+/// (`ParsedSubject::throws_alike_from`): the sequence that the lookup gives, whose Bioseq's build
+/// throws (`ParsedSubject::bioseq_load_throws`), which `x_GetOid` gives from `m_Ids` as from the
+/// lookup, so the prefetch stops there the same way (review of line DBID pf9b, M1: the dual
+/// record that a batch before loaded, whose throwing load registered the id, for a subject whose
+/// lookup gives it). A sequence that `m_Ids` holds spares a lookup that fails on a file.
+///
 /// The sequences that may then be given instead are each of those that hold such an id
 /// ([`StopUnsure::instead`]), loaded by the stopping id where the batch's loads go on to a later
 /// stop ([`prefetch_stop`]). `None`: NCBI looks it up.
@@ -10157,7 +10164,6 @@ fn stop_lookup_unsure(
     subjects: &[PrefetchSubject<'_>],
     before: &[LoadBeforeStop],
     queries: &PrefetchQueries<'_>,
-    ordinal: u32,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
     let keys = parsed.query_scope_keys();
@@ -10177,6 +10183,13 @@ fn stop_lookup_unsure(
             instead.push(oid);
         }
     };
+    // A sequence that the data loader gives for the id without the lookup is a reason only where
+    // its load by the id does not throw as the stop does (`ParsedSubject::throws_alike_from`: the
+    // sequence that the lookup gives, whose Bioseq's build throws the same exception at the same
+    // place; review of line DBID pf9b, M1); its OID.
+    let other_load = |sequence: crate::seqdb::DbSequence| {
+        (!parsed.throws_alike_from(sequence)).then(|| db.oid(sequence.ordinal()).get())
+    };
     // A load of the batch that may come before the stop registers the blob that its lookup
     // gives (`ParsedSubject::registered_by`; an id without a handle that a function can know
     // may be any of them).
@@ -10186,12 +10199,10 @@ fn stop_lookup_unsure(
             continue;
         }
         let given = match subject.parsed {
-            Some(other) => parsed
-                .registered_by(other)
-                .map(|given| db.oid(given.ordinal()).get()),
-            None => unknown_handle.then(|| db.oid(subject.ordinal).get()),
+            Some(other) => parsed.registered_by(other),
+            None => unknown_handle.then(|| db.sequence(subject.ordinal)),
         };
-        if let Some(oid) = given {
+        if let Some(oid) = given.and_then(other_load) {
             give(oid, &|| {
                 format!(
                 "a load of the batch's prefetch that may come before it gives a sequence of the database (OID {oid}) that holds an id that NCBI's Seq-id handles take for it, which registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup"
@@ -10199,17 +10210,14 @@ fn stop_lookup_unsure(
             });
         }
     }
-    let own = db.oid(ordinal).get();
     // The data loader's record of the run's loads before the batch (`ScopeRecord`): the
     // sequences that registered the id's handle there, the last one (each where a note of
     // several registered it).
-    for sequence in record.registrants_of(parsed) {
-        let oid = db.oid(sequence.ordinal()).get();
-        if oid != own {
-            give(oid, &|| {
-                format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and the run loaded that sequence before the batch: its load there registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
-            });
-        }
+    let registrants = record.registrants_of(parsed);
+    for oid in registrants.into_iter().filter_map(other_load) {
+        give(oid, &|| {
+            format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and the run loaded that sequence before the batch: its load there registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
+        });
     }
     // After calls whose loads nothing recorded, every other holder whose own lookup does not
     // fail (`HeaderReader::unrecorded_holders`, found in the LMDB files that have the accession
@@ -10217,7 +10225,7 @@ fn stop_lookup_unsure(
     if record.after_unrecorded_calls() {
         match parsed.unrecorded_loader() {
             Ok(holders) => {
-                for oid in holders.iter().map(|holder| db.oid(holder.ordinal()).get()) {
+                for oid in holders.iter().copied().filter_map(other_load) {
                     give(oid, &|| {
                         format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and a load of that sequence by its own Seq-align id in a call of the run before this one, whose reports LOSAT has no record of here, registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
                     });
@@ -10331,14 +10339,13 @@ fn prefetch_stop(
         if sure.is_some_and(|(last, _)| key > last) {
             break;
         }
-        let (ordinal, parsed, _) = stopping(index);
+        let (_, parsed, _) = stopping(index);
         match stop_lookup_unsure(
             db,
             record,
             subjects,
             &order.before(first, key),
             queries,
-            ordinal,
             parsed,
         ) {
             Ok(None) => {

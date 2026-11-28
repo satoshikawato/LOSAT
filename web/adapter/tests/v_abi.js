@@ -1180,8 +1180,8 @@ function checkFiles(reactor) {
 // -logfile names (abi_v2.md §4 *start*; line WQA's sweep, D11, 2026-11-20): a name is read as the CLI on Linux reads it
 // in a working directory where the name's directories exist. BLASTN and TBLASTX with -max_target_seqs 1 (TBLASTX
 // writes the warning where -logfile sends the diagnostics) on the outfmt11 inputs, without and with a `.ncbirc` that
-// NCBI cannot read (the one byte 0xEF: the usage report's error, which the CLI writes to its standard error at once and
-// to a -logfile file when it opens it), each against the CLI run in a new directory that has the name's directories, one
+// NCBI cannot read (the one byte 0xEF: the configuration-load error posted once to the diagnostic target,
+// standard error or a -logfile file), each against the CLI run in a new directory that has the name's directories, one
 // run per format with -out: outfmt 0, 6 and 7; stream 3 is the CLI's standard error of outfmt 6; stream 8 holds the file
 // that the name makes, under the name, or, for the names of the standard output, what the CLI writes there (its whole
 // standard output, the reports being in -out); stream 10 says where the warning went. `<dir>` is the run's directory.
@@ -1535,8 +1535,8 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     { id: "s2-abs-query", program: "tblastx", query: [absQuery, Q], subject: ["s.fa", S], work: {}, logfile: absQuery, expect: "refusal", cliRefuses: absQuery },
     { id: "s2-subject", program: "tblastx", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, logfile: "s.fa", expect: "refusal", cliRefuses: "s.fa" },
     { id: "s2-other", program: "tblastx", query: ["q.fa", Q], subject: ["s.fa", S], work: { "db/keep": Buffer.from("k\n") }, logfile: "db/keep", expect: "refusal", cliAppends: "db/keep" },
-    { id: "s2-query-ncbirc", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, registry: { ".ncbirc": EF }, logfile: "q.fa", expect: "refusal", cliRefuses: "q.fa", cliHasUsageNotice: true },
-    { id: "s2-ncbirc-self", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, registry: { ".ncbirc": EF }, logfile: ".ncbirc", expect: "refusal", cliRefuses: ".ncbirc", cliHasUsageNotice: true },
+    { id: "s2-query-ncbirc", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, registry: { ".ncbirc": EF }, logfile: "q.fa", expect: "refusal", cliRefuses: "q.fa" },
+    { id: "s2-ncbirc-self", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, registry: { ".ncbirc": EF }, logfile: ".ncbirc", expect: "refusal", cliRefuses: ".ncbirc" },
     { id: "s2-batches-query", program: "tblastx", query: ["q.fa", B], subject: ["s.fa", S], work: {}, logfile: "q.fa", expect: "refusal", cliRefuses: "q.fa" },
     // (3) /dev/stdout in a search: stream 8 file named /dev/stdout (with and without -out on CLI)
     { id: "s3-stdout", program: "tblastx", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, logfile: "/dev/stdout", stdoutSearch: true },
@@ -1614,12 +1614,7 @@ async function checkLogfileRunFiles(engine, native, scratch) {
           if (c.cliRefuses) {
             const cliRefusalLine = `Error: a -logfile file '${c.logfile}' that is also an input file read by this run (appending diagnostics to an input file corrupts it and can cause an endless read loop) is not supported by LOSAT's ${c.program.toUpperCase()}\n`;
             assert.equal(cli.status, 1, `${label}: native CLI refuses: ${cli.stderr}`);
-            const cliStderr = cli.stderr.toString();
-            if (c.cliHasUsageNotice) {
-              assert.ok(cliStderr.endsWith(cliRefusalLine), `${label}: native CLI stderr ends with D23 refusal: ${cliStderr}`);
-            } else {
-              assert.equal(cliStderr, cliRefusalLine, `${label}: native CLI stderr`);
-            }
+            assert.equal(cli.stderr.toString(), cliRefusalLine, `${label}: native CLI stderr`);
             assert.ok(fs.readFileSync(targetPath).equals(beforeBytes), `${label}: ${targetRel} bytes unchanged`);
             assert.equal(fs.statSync(targetPath, { bigint: true }).mtimeNs, beforeMtime, `${label}: ${targetRel} mtime unchanged`);
             assert.ok(!fs.existsSync(outPath), `${label}: o.txt not created`);

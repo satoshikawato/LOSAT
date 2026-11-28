@@ -1127,7 +1127,7 @@ pub(crate) struct ScopeRefusal {
     /// NCBI's `SetupQueries_OMF` failure (`CSeqVector_CI: cannot locate segment at ...` and
     /// `Sequence contains no data` in batch order, exit 3) where every searched record of the
     /// batch lacks a valid initial context after `SetupQueries_OMF` and at least one posted a
-    /// message (`setup_queries_error`; `None` for PSIBLAST, which crashes there in NCBI 2.17.0).
+    /// message (`setup_queries_error`; `None` for PSIBLAST and DELTABLAST).
     setup_failure: Option<crate::cli::NativeError>,
     /// Whether NCBI's run formats the batch before its XML failure for the run's matrix name, or
     /// fails in it (`QueryScopes::with_xml_matrix_failure`, `HeldIds::reaches`): where the batch's
@@ -1446,18 +1446,6 @@ impl QueryScopes {
         believed.then(|| Self::new(QueryScopeSpan::of(subject, xml), program))
     }
 
-    /// The scopes of `records`, the input records of one call of a search whose queries
-    /// (searched from the first, `-query_loc` cuts included) they all are: one batch.
-    pub(crate) fn of_records(
-        span: QueryScopeSpan,
-        program: &'static str,
-        records: &[FastaRecord],
-    ) -> anyhow::Result<Self> {
-        let mut scopes = Self::new(span, program);
-        scopes.add_batch(records, &vec![false; records.len()], 0)?;
-        Ok(scopes)
-    }
-
     /// Adds the batch of the input records `records`, whose first searched query is
     /// `first_searched` (a new scope, or with `Run` the one scope), or LOSAT's refusal of a
     /// record with the id of another of the scope (`ScopeRefusal`). The batch is NCBI's
@@ -1635,10 +1623,12 @@ impl QueryScopes {
             batch_reads.extend(reading.of_new_records(batch_records));
         }
         // NCBI crashes (SIGSEGV) where PSIBLAST's set-up of such a batch fails (NCBI BLAST+
-        // 2.17.0, probe 1 of line RG-KB item 7b): its refusal stays.
+        // 2.17.0, probe 1 of line RG-KB item 7b), and DELTABLAST fails in its domain search rather
+        // than with `SetupQueries_OMF`'s message (NCBI BLAST+ 2.17.0, `-num_iterations 1` and `2`
+        // probes of PR #1664 dev merge): both stay refused.
         let setup_failure = reads
             .as_deref()
-            .filter(|_| self.program != "PSIBLAST")
+            .filter(|_| !matches!(self.program, "PSIBLAST" | "DELTABLAST"))
             .and_then(|batch_reads| setup_queries_failure(batch_reads, self.query_masks));
         let xml_takes = setup_failure.is_none()
             && self
@@ -2030,6 +2020,35 @@ pub(crate) fn read_psiblast_query_batches(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-91
+/// deltablast's query batches (`read_query_batches` with deltablast's batch size: NCBI's 10000
+/// letters or `BATCH_SIZE`, 1 with `-num_iterations` above 1). The domain search, an RPS-BLAST
+/// search of the whole batch, comes first: its query splitter, then its set-up, which fails where
+/// a query of the batch has no letters (`deltablast_batch_error`).
+pub(crate) fn read_deltablast_query_batches(
+    input_records: &[FastaRecord],
+    searched: &[FastaRecord],
+    input: &crate::blastinput::seq_range::QueryInput,
+    reading: QueryReading,
+    batch_size: u32,
+    query_scopes: Option<QueryScopes>,
+) -> QueryBatches {
+    read_batches(
+        input_records,
+        searched,
+        input,
+        reading,
+        batch_size,
+        &|batch| {
+            crate::blastinput::app::check_query_split_environment(false, true)
+                .err()
+                .or_else(|| deltablast_batch_error(batch))
+        },
+        query_scopes,
+    )
+}
+
 /// `read_query_batches`, where the batch errors after those of NCBI's batch reader (a reader
 /// error, `Empty CBlastQueryVector`) are `batch_error` of the batch's searched queries.
 fn read_batches(
@@ -2166,6 +2185,21 @@ fn no_data_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
         crate::report::query_warnings::each_query_error(NO_DATA_MESSAGE.as_bytes(), batch.len())
             .into(),
     )
+}
+
+/// The error of a deltablast batch with a query without letters (`read_deltablast_query_batches`):
+/// where every query has none, blastp's (`no_data_batch_error`); where others have letters, the
+/// domain search's set-up fails with `Bad argument to function detected` (exit 3; NCBI 2.17.0,
+/// probes `e1s`, `e2_0`, `ees`, `see` of line PS item PS13a's fix round 1).
+fn deltablast_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
+    if !batch.iter().any(|record| record.seq().is_empty()) {
+        return None;
+    }
+    no_data_batch_error(batch).or_else(|| {
+        Some(crate::blastinput::app::engine_error(
+            "Bad argument to function detected",
+        ))
+    })
 }
 
 /// The error of a psiblast batch that `CPsiBlast` does not take (`read_psiblast_query_batches`).

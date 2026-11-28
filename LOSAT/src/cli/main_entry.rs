@@ -82,13 +82,6 @@ fn run_main_entry() -> Result<()> {
     {
         std::process::exit(crate::cleanup_blastdb_volumes::run(&argv[2..]));
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:84-86
-    // Every NCBI BLAST+ program's application but the maskers' (dustmasker, segmasker,
-    // windowmasker) has a usage
-    // report, made with the application before `AppMain` runs; it reads `.ncbirc`
-    // (`ncbi_environment::ApplicationStart`), and its messages go to stderr at once, before
-    // `-version` and before blastdbcmd's `-logfile` is read. The start of the others (dustmasker,
-    // segmasker, windowmasker, rpsbproc) writes nothing here.
     // The program's application start, made once here and given to what reads after it.
     let start = argv
         .get(1)
@@ -99,16 +92,6 @@ fn run_main_entry() -> Result<()> {
         });
     // The start of the program `name`, which the entry made above when `argv` names it.
     let started = |name: &str| start.as_ref().filter(|start| start.program() == name);
-    if let Some(start) = &start {
-        match start.usage_report() {
-            Ok(text) => {
-                let mut stderr = std::io::stderr();
-                let _ = stderr.write_all(text.as_bytes());
-                let _ = stderr.flush();
-            }
-            Err(reason) => return Err(anyhow::Error::msg(reason.to_string())),
-        }
-    }
     if let Some(start) = started("blastdbcmd") {
         std::process::exit(crate::blastdbcmd::run(&argv[2..], start));
     }
@@ -191,7 +174,7 @@ fn run_main_entry() -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:868-871
     // The diagnostics go to the file of `-logfile`, which NCBI reads anywhere before `--`
     // (`ncbi_environment::log_file`), opened before `-version`: `blastn -version -logfile F`
-    // makes F, with the usage report's messages.
+    // makes F.
     // Line WQA D23 (`Q-D23=A`): refuse a `-logfile` pointing to any input file read by this run
     // before opening or creating it, preventing input corruption and endless read loops.
     let argv_is_rpsbproc = argv.get(1).is_some_and(|word| word == "rpsbproc");
@@ -217,18 +200,11 @@ fn run_main_entry() -> Result<()> {
         }
         None => crate::blastinput::ncbi_environment::DiagTarget::Stderr,
     };
-    if let Some(start) = &start {
-        start.write_log_setup(&mut target, &mut std::io::stderr());
-    }
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001 (`-version` and the full
     // versions are read before the program's arguments and before the configuration load,
     // `cli::ncbi_version_request`).
     if let Some(text) = crate::cli::ncbi_version_request(argv.iter().cloned()) {
-        if argv_is_rpsbproc {
-            crate::rpsbproc::write_stdout(&text);
-        } else {
-            write_dropping_errors(&mut crate::cli::standard_output(), &text);
-        }
+        write_dropping_errors(&mut crate::cli::standard_output(), &text);
         return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit`: the
@@ -289,10 +265,9 @@ fn run_main_entry() -> Result<()> {
     // reader above), and NCBI's BLAST programs and makeblastdb keep the default `DryRun`: nothing
     // else runs, exit status 0 (NCBI BLAST+ 2.17.0: a missing `-query` or `-db` file, no
     // `-query`, `-out FILE` not made; line RG item E1b), before LOSAT's refusals (line RG
-    // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the diagnostics' settings, applied
-    // before it (`DIAG_POST_LEVEL`, the registry's `[DEBUG]`, `[Diag]`, `[LOG]`), let it through:
-    // LOSAT refuses the settings it refuses in a run, which include those, with the same check
-    // (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
+    // DECISIONS K4i-2b-2 (1)). Its `Info` post is written when the registry's `[DEBUG]`, `[Diag]`,
+    // or `[LOG]` settings let it through: LOSAT refuses the settings it refuses in a run with the
+    // same check (line RG DECISIONS E1b-6). rpsbproc has its own `DryRun`, after its `Init`
     // (`rpsbproc::dry_run`, which makes the same check; item E1c), which reads its arguments.
     if dryrun && start.program() != "rpsbproc" {
         start.settings().map_err(anyhow::Error::msg)?;
@@ -468,6 +443,17 @@ fn run_main_entry() -> Result<()> {
                 return Err(error);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:586-588
+        Commands::Deltablast(args) => {
+            // deltablast is an NCBI application as psiblast: its application layer reads its
+            // environment and registry files (`deltablast.ini`, then `.ncbirc`) before its own
+            // code runs; LOSAT rejects the settings that change the output.
+            let settings = start.settings().map_err(anyhow::Error::msg)?;
+            if let Err(error) = crate::algorithm::deltablast::run(args, settings) {
+                crate::cli::exit_on_native_error(&error);
+                return Err(error);
+            }
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:324-328
         Commands::Rpsblast(args) => {
             // rpsblast is an NCBI application as blastp: its application layer reads its
@@ -551,11 +537,6 @@ fn import_strategy(
     crate::report::archive::read::import::apply(command, None, &mut std::io::stderr()).map_err(end)
 }
 
-/// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s
-/// `m_app_status`, or the application layer's for an exception; exit status 0 returns), or
-/// LOSAT's refusal, an error (exit 1) written as `main` writes an error, through
-/// `rpsbproc::write_stderr_bytes` (a closed standard error: exit 4; the message may quote data
-/// bytes).
 /// The `-outfmt` value of a search program's command line; `None` for the other programs.
 fn search_outfmt(command: &Commands) -> Option<&std::ffi::OsStr> {
     match command {
@@ -565,12 +546,17 @@ fn search_outfmt(command: &Commands) -> Option<&std::ffi::OsStr> {
         Commands::Tblastx(args) => Some(&args.outfmt),
         Commands::Tblastn(args) => Some(&args.outfmt),
         Commands::Psiblast(args) => Some(&args.outfmt),
+        Commands::Deltablast(args) => Some(&args.outfmt),
         Commands::Rpsblast(args) => Some(&args.outfmt),
         Commands::Rpstblastn(args) => Some(&args.outfmt),
         Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
     }
 }
 
+/// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s
+/// `m_app_status`, or the application layer's for an exception; exit status 0 returns), or
+/// LOSAT's refusal, an error (exit 1) written as `main` writes an error, through
+/// `rpsbproc::write_refusal` (the message may quote data bytes).
 fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
     match outcome {
         crate::rpsbproc::Outcome::Exit(0) => {}
@@ -579,7 +565,7 @@ fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
             let mut line = b"Error: ".to_vec();
             line.extend_from_slice(&message);
             line.push(b'\n');
-            crate::rpsbproc::write_stderr_bytes(&line);
+            crate::rpsbproc::write_refusal(&line);
             std::process::exit(1);
         }
     }

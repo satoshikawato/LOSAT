@@ -27,7 +27,7 @@ tokens `NAME=VALUE` of `ENV_NAMES` are not arguments but environment variables o
 directory of a `taxdb.bti`, relative to LOSAT/; an RPS row's search path is its inflated
 database's directory, then DIR, `rps_env`; `NCBI=DIR`, relative to LOSAT/, the directory of NCBI's `$NCBI/.ncbirc`
 and of the formatter's `$NCBI/<name>`; `FMTCFG=NAME`, the name of the formatter's configuration file in the run
-directory; `GETURL_DEBUG`, `NCBI_DONT_USE_NCBIRC`) and its token `cwd=DIR` (lower case: neither an argument nor a
+directory; `NCBI_DONT_USE_NCBIRC`) and its token `cwd=DIR` (lower case: neither an argument nor a
 variable) is the run directory, below; `outfmt` is one argument, so a custom
 `7 qseqid sseqid ...` spec stays whole). The databases are under LOSAT/tests/seqdb/db and
 LOSAT/tests/db_search (README.md there says how they were built).
@@ -160,7 +160,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   row, or has empty stdout cells where LOSAT writes nothing before it refuses. A rejection row whose `covers`
   cell has a part ` | ncbi-first: N bytes` expects the first N bytes of NCBI's run of its own command, the
   bytes before a value that NCBI's run leaves undetermined (line RG-KB item 18b: the uninitialised `staxid`
-  of a query's first row, a different number in each run, which LOSAT refuses after the bytes before it);
+  of a query's first row, a different number in each run, which LOSAT refuses after the bytes before it), or
+  the reports of the query batches before the batch that LOSAT refuses where NCBI's run goes on (line RG series D,
+  D-SO-5: tblastx's reports of a sequence that NCBI writes with other names or whose count NCBI's heap moves);
   `freeze` keeps only those N bytes (`own_cut`), and stops where NCBI wrote fewer. A rejection row whose
   `covers` cell has a part ` | ncbi-stderr` checks its whole stderr too: LOSAT's minus its last line (the
   refusal) must be NCBI's stderr of the row's own command up to its exception report
@@ -174,10 +176,9 @@ that row's files or the manifest (`refuse_signal`). It runs NCBI in a cleaned en
 variable and file that is cleaned changes NCBI's result: BLASTDB, NCBI*, BLAST*, BATCH_SIZE, CHUNK_SIZE,
 ARCHIVE_FORMAT, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_CBS, CTOOLKIT_COMPATIBLE, FMTCFG, GETURL_DEBUG, and `~/.ncbirc`
 (HOME is an empty directory); every NCBI run then gets BLAST_USAGE_REPORT=false (`ncbi_env`: NCBI BLAST+
-sends no usage report with the run's parameters to NCBI). LOSAT's runs (`check`) get the same environment:
-the variable also decides what the program reads (with a false value NCBI BLAST+ does not read `.ncbirc` a
-second time for the usage report, so a malformed one is reported once, not twice), and a row compares the runs
-of one environment.
+sends no usage report with the run's parameters to NCBI and reads `.ncbirc` once at configuration load).
+LOSAT's runs (`check`) get the same clean environment (LOSAT ignores `BLAST_USAGE_REPORT` and reads `.ncbirc`
+once at configuration load under `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 
 `check --losat BIN [--threads N] [--program NAME] [--only PREFIX] [--outfmts N,...] [--out TSV]` runs LOSAT with `-num_threads N`
 (default 1) in the environment of `freeze` (`ncbi_env`: BLAST_USAGE_REPORT=false and no other NCBI*, BLAST*, LOSAT_*,
@@ -206,11 +207,11 @@ alignment, `Inputs::msa`), those that write the search strategy file (`-export_s
 library refuses), those with a PHI-BLAST pattern (`-phi_pattern`, which the library refuses until line PS item
 PS8b), those that read the query from
 standard input (the library's query is records), and those that set NCBI's settings of the process for its
-formatter, a `cwd=` token or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, GETURL_DEBUG, NCBI_DONT_USE_NCBIRC;
+formatter, a `cwd=` token or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC;
 `process_settings`), are `library-skip`. The library API's contract names what a call reads of its process
 (LOSAT/src/api/mod.rs:78-86: the variables of the command line's switches and diagnostics, and for a database search
 what finds a database, `BLASTDB` and `.ncbirc`, and the batch and archive variables); the formatter's files and
-variables of `-html` (the run directory's `.ncbirc` and FMTCFG file, `$NCBI/<name>`, GETURL_DEBUG) are not among
+variables of `-html` (the run directory's `.ncbirc` and FMTCFG file, `$NCBI/<name>`) are not among
 them, and the library's host, LOSAT Web, runs `-html` (outfmt 0 to 4 and 18) with an empty environment and a run
 directory of the files that the argv names (docs/web/abi_v2.md §3), so no Web run has them.
 psiblast's alignment queries
@@ -244,7 +245,7 @@ MANIFEST = TESTS / "db_search_manifest"  # the directory: <program>.tsv for each
 FROZEN = TESTS / "fixtures" / "db_search"
 COLUMNS = ["row_id", "program", "kind", "db", "query", "extra_args", "outfmt", "rc", "stdout_sha256", "stdout_bytes",
            "stderr_sha256", "covers"]
-PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "rpsblast", "rpstblastn")
+PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "deltablast", "rpsblast", "rpstblastn")
 # The caller's variables that `clean_env` drops besides NCBI*, BLAST* and LOSAT_* (each changes NCBI's result).
 NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ_LEGACY", "ARCHIVE_FORMAT",
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
@@ -260,12 +261,12 @@ TIMEOUT = 600
 # the XML report's unset iterations; `ncbi_environment::WriteVerification`), and those of `PROCESS_SETTINGS`.
 # The variables of the `-html` formatter's configuration and of NCBI's registry files: FMTCFG (the name of the
 # formatter's configuration file in the run directory, default `.ncbirc`), NCBI (the directory of `$NCBI/<name>`
-# when the run directory has no such file, and of `$NCBI/.ncbirc`), GETURL_DEBUG (a `REGISTRY: <file>` line on
-# stderr when the file is read) and NCBI_DONT_USE_NCBIRC (no `.ncbirc` in the application's registry).
+# when the run directory has no such file, and of `$NCBI/.ncbirc`) and NCBI_DONT_USE_NCBIRC (no `.ncbirc` in
+# the application's registry).
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3383-3415
-# (InitConfig reads GETURL_DEBUG, NCBI and FMTCFG from the environment and, with GETURL_DEBUG, writes the path
-# of the file it reads to standard error.)
-PROCESS_SETTINGS = ("FMTCFG", "NCBI", "GETURL_DEBUG", "NCBI_DONT_USE_NCBIRC")
+# (InitConfig reads NCBI and FMTCFG from the environment; GETURL_DEBUG is ignored by LOSAT under
+# PD-LOSAT-CLI-NONSEARCH-DIFFERENCES approved exception 15.)
+PROCESS_SETTINGS = ("FMTCFG", "NCBI", "NCBI_DONT_USE_NCBIRC")
 ENV_NAMES = ("BLASTDB", "BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "ARCHIVE_FORMAT", "PRE_FETCH_SEQS_LIMIT",
              "BL2SEQ_LEGACY", "OLD_FSC", "ADAPTIVE_CBS", "SERIAL_VERIFY_DATA_WRITE", *PROCESS_SETTINGS)
 # The tokens whose value is a path relative to LOSAT/, given to the programs relative to the run directory of a
@@ -509,6 +510,11 @@ def rps_dir_token(row: dict[str, str]) -> bool:
     return "path: {db_dir}" in row["covers"]
 
 
+def cwd_dir_token(row: dict[str, str]) -> bool:
+    """Whether the row's outputs name its run directory (`row_cwd`), frozen as the token `{cwd}`."""
+    return "path: {cwd}" in row["covers"]
+
+
 def rps_env(row: dict[str, str], env: dict[str, str], db_dir: Path) -> dict[str, str]:
     """`row_env` of an RPS row whose database is inflated in `db_dir` (`inflate_rps`): BLASTDB is that
     directory, then the row's own `BLASTDB=DIR` (the directory of a `taxdb.bti`) after it in the search
@@ -722,7 +728,8 @@ def near_row(row: dict[str, str]) -> tuple[str, int | None] | None:
 
 def own_cut(row: dict[str, str]) -> int | None:
     """The N of a ` | ncbi-first: N bytes` part of the covers cell: a rejection row whose stdout is the first N bytes
-    of NCBI's run of its own command (the bytes before a value that NCBI leaves undetermined); None without it."""
+    of NCBI's run of its own command (the bytes before a value that NCBI leaves undetermined, or the reports of the
+    query batches before the one that LOSAT refuses); None without it."""
     for part in row["covers"].split(" | ")[1:]:
         words = part.split()
         if words[:1] != ["ncbi-first:"]:
@@ -1354,19 +1361,24 @@ def freeze(args: argparse.Namespace) -> int:
             refuse_valgrind_messages(row, run.stderr)
             refuse_signal(row, run.returncode)
             out = frozen_stdout(row, run.stdout)
+            if cwd_dir_token(row):
+                out = out.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
             (FROZEN / f"{row['row_id']}.out").write_bytes(out)
+        stderr = run.stderr
+        if cwd_dir_token(row):
+            stderr = stderr.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
         err = FROZEN / f"{row['row_id']}.err"
-        if run.stderr:
-            err.write_bytes(run.stderr)
+        if stderr:
+            err.write_bytes(stderr)
         else:
             err.unlink(missing_ok=True)
         row.update(rc=str(run.returncode), stdout_sha256=sha256(out), stdout_bytes=str(len(out)),
-                   stderr_sha256=sha256(run.stderr) if run.stderr else "")
+                   stderr_sha256=sha256(stderr) if stderr else "")
         if files:
             row.update(xinclude.observed(written))
         if pssm:
             row.update(xinclude.observed_pssm(pssms, row["row_id"], xinclude.files_kind(row)))
-        print(f"{row['row_id']}\trc={run.returncode}\tstdout={len(out)}\tstderr={len(run.stderr)}"
+        print(f"{row['row_id']}\trc={run.returncode}\tstdout={len(out)}\tstderr={len(stderr)}"
               + (f"\tsides={len(written.sides)}" if files else "")
               + (f"\tpssm_files={len(pssms.files)}" if pssm else ""))
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is
@@ -1454,7 +1466,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     byte."""
     files = xinclude.wants_files(row)
     pssm = xinclude.wants_pssm(row)
-    # The library API refuses rpsblast and rpstblastn (`api::Program::parse`, line PS items PS11a, PS12a).
+    # The library API refuses rpsblast, rpstblastn and deltablast (`api::Program::parse`, line PS items PS11a,
+    # PS12a, PS13a).
     # Its query is records or a PSSM file (`Inputs::new`, `Inputs::pssm`), never both: a row that gives
     # the command line `-query` and `-in_pssm` (the parser's exclusion) has no library call, nor has
     # a row that gives `-in_msa` with either of them, or the alignment's master options
@@ -1464,12 +1477,12 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     # line RG item F1b-1), nor a row with a PHI-BLAST pattern (`-phi_pattern`: the library refuses its
     # `phi_pattern`, `api::search`, until line PS item PS8b).
     # A row that sets NCBI's settings of the process for its formatter (`process_settings`: the run directory's
-    # `.ncbirc` and FMTCFG file, `$NCBI`, GETURL_DEBUG) is not a library call either: the API's contract
+    # `.ncbirc` and FMTCFG file, `$NCBI`) is not a library call either: the API's contract
     # (LOSAT/src/api/mod.rs:78-86) does not name them among what a call reads of its process, and the library's
     # host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that the argv names
     # (docs/web/abi_v2.md §3), so no Web run has them.
     argv = search_argv(row)
-    if library and (row["program"] in ("rpsblast", "rpstblastn")
+    if library and (row["program"] in ("rpsblast", "rpstblastn", "deltablast")
                     or ("-query" in argv and "-in_pssm" in argv)
                     or ("-in_msa" in argv and ("-query" in argv or "-in_pssm" in argv))
                     or ("-in_msa" not in argv
@@ -1495,10 +1508,13 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         run's directory in the token's place, as NCBI's run wrote it: the mapping re-wraps an ASN.1 text string
         by its length."""
         words = losat_wording.losat_output_bytes
-        if db_dir is None or not rps_dir_token(row):
-            return words(ncbi)
-        path = str(db_dir).encode()
-        return words(ncbi.replace(b"{db_dir}", path)).replace(path, b"{db_dir}")
+        if db_dir is not None and rps_dir_token(row):
+            path = str(db_dir).encode()
+            return words(ncbi.replace(b"{db_dir}", path)).replace(path, b"{db_dir}")
+        if cwd_dir_token(row):
+            path = str(row_cwd(row).resolve()).encode()
+            return words(ncbi.replace(b"{cwd}", path)).replace(path, b"{cwd}")
+        return words(ncbi)
 
     run_env = row_env(row, env) if db_dir is None else rps_env(row, env, db_dir)
     try:
@@ -1521,6 +1537,10 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     if db_dir is not None and rps_dir_token(row):
         run.stdout = run.stdout.replace(str(db_dir).encode(), b"{db_dir}")
         run.stderr = run.stderr.replace(str(db_dir).encode(), b"{db_dir}")
+    if cwd_dir_token(row):
+        cwd_bytes = str(row_cwd(row).resolve()).encode()
+        run.stdout = run.stdout.replace(cwd_bytes, b"{cwd}")
+        run.stderr = run.stderr.replace(cwd_bytes, b"{cwd}")
     if row["kind"] == "losat-rejection":
         # The library reads the whole query before it searches: a reader error ends the call before
         # the batch that the command line refuses, with the reader's message.

@@ -1845,7 +1845,10 @@ pub fn write_hsp_info<W: Write>(
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     let expect = expect_label(hit.sum_n);
     // psiblast's first round has blastp's methods; rpsblast's redo marks its HSPs likewise.
-    if matches!(config.program.as_str(), "blastp" | "psiblast" | "rpsblast") {
+    if matches!(
+        config.program.as_str(),
+        "blastp" | "psiblast" | "deltablast" | "rpsblast"
+    ) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
         let method = match hit.comp_adjust_method {
             Some(1) => ", Method: Composition-based stats.",
@@ -2818,13 +2821,8 @@ fn write_prolog_endl(writer: &mut (impl ReportWrite + ?Sized)) -> io::Result<()>
 /// writes its prolog before its search, for every sink. `NcbiEndl` is `std::endl`, which flushes
 /// in every NCBI program: each is a flush of NCBI's here, in every program and also in an `-html`
 /// prolog (line RG item T6a: the flush is where these bytes reach the device and where a failed
-/// write shows; line RG T4a2 review B4: blastp's `-html -out /dev/full` with `GETURL_DEBUG` wrote
-/// `REGISTRY: .ncbirc` before NCBI's write error). The references and the database lines after
-/// the pair stay in NCBI's buffer (`ReportStream`) until a post on `cerr` (tied to `cout`) or its
-/// buffer writes them, so `GETURL_DEBUG`'s `REGISTRY:` line, which is not a post
-/// (`QueryWarnings::html_stderr_line`), comes before them where both streams go to one pipe
-/// (line RG T4a2 fix round 2, review c C4: NCBI BLAST+ 2.17.0 after the version line's 159 bytes
-/// in every program, probes `T/t4/fix2/out/c4.*`).
+/// write shows). The references and the database lines after the pair stay in NCBI's buffer
+/// (`ReportStream`) until a post on `cerr` (tied to `cout`) or its buffer writes them.
 /// `html`: the run's `-html` data (`html_ids::HtmlLinks`; `None`: the plain report) and the run's
 /// diagnostics: the HTML head and `<PRE>` (`HTML_PREFIX`) first, the version line in bold, and the
 /// references with their links, each with its own read of `./.ncbirc`, whose posts go to the
@@ -2880,14 +2878,14 @@ const HTML_PREFIX: &[u8] = b"<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292
 const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>\n";
 
-/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `rpsblast`, `phiblastp`
-/// (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or `blastp` for any
-/// other name (its tasks).
+/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `deltablast`, `rpsblast`,
+/// `phiblastp` (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or
+/// `blastp` for any other name (its tasks).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
 pub(crate) fn blastp_family_program(program: &str) -> &str {
     match program {
-        "psiblast" | "rpsblast" | "phiblastp" => program,
+        "psiblast" | "deltablast" | "rpsblast" | "phiblastp" => program,
         _ => "blastp",
     }
 }
@@ -5685,13 +5683,6 @@ fn write_tblastx_epilog<W: crate::report::ostream::ReportWrite>(
 /// A `double` written to a C++ stream with the default flags: `%g` with precision 6
 /// (`1e+06` for 1000000, `1.23457e+06` for 1234567).
 pub(crate) fn cpp_default_double(value: f64) -> String {
-    fn trim(text: &str) -> &str {
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            text
-        }
-    }
     // glibc's `%g` keeps the sign of a zero (segmasker's `-locut -0` in `algo-options`).
     if value == 0.0 {
         return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
@@ -5707,6 +5698,141 @@ pub(crate) fn cpp_default_double(value: f64) -> String {
             "nan"
         }
         .to_string();
+    }
+    match g_of_shortest(value) {
+        Some(text) => text,
+        None => g_exact(value),
+    }
+}
+
+/// `%g` with precision 6 of a normal `value`, from the shortest decimal `S` that reads back as
+/// `value` (`{:e}`), where `S` decides it; `None` where it may not (`g_exact` decides). `S` and
+/// `value` lie in an interval of the decimals that read back as `value`, a few units of
+/// `value`'s 16th significant digit wide, in which no decimal has fewer digits than `S`. With at
+/// most 6 significant digits, `S` is the 6-digit decimal nearest `value`: `%g`'s. With 8 or more,
+/// no decimal of 7 digits or fewer lies between `value` and `S` (it would lie in the interval), so
+/// rounding either at its 6th digit gives the same digits, and neither is a midpoint of 6-digit
+/// decimals (a midpoint has 7 digits). With 7, `S` may be such a midpoint, which `value` itself
+/// lies above, on or below.
+fn g_of_shortest(value: f64) -> Option<String> {
+    if !value.is_normal() {
+        return None;
+    }
+    let mut shortest = Bytes32::default();
+    std::fmt::Write::write_fmt(&mut shortest, format_args!("{:e}", value.abs())).ok()?;
+    let text = shortest.bytes();
+    let e = text.iter().position(|&c| c == b'e')?;
+    let mut exponent: i32 = std::str::from_utf8(&text[e + 1..]).ok()?.parse().ok()?;
+    // The first 6 significant digits (0 past the last), the 7th, and how many there are.
+    let mut kept = [0u8; 6];
+    let mut seventh = 0;
+    let mut count = 0;
+    for &c in text[..e].iter().filter(|&&c| c != b'.') {
+        match count {
+            0..=5 => kept[count] = c - b'0',
+            6 => seventh = c - b'0',
+            _ => {}
+        }
+        count += 1;
+    }
+    if count == 7 {
+        return None;
+    }
+    // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
+    if count > 7 && seventh >= 5 {
+        let mut i = 5;
+        loop {
+            if kept[i] < 9 {
+                kept[i] += 1;
+                break;
+            }
+            kept[i] = 0;
+            if i == 0 {
+                kept[0] = 1;
+                exponent += 1;
+                break;
+            }
+            i -= 1;
+        }
+    }
+    let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
+    let mut out = Bytes32::default();
+    let digit = |i: usize| b'0' + kept[i];
+    if value < 0.0 {
+        out.push(b'-');
+    }
+    if !(-4..6).contains(&exponent) {
+        out.push(digit(0));
+        if digits > 1 {
+            out.push(b'.');
+            (1..digits).for_each(|i| out.push(digit(i)));
+        }
+        out.push(b'e');
+        out.push(if exponent < 0 { b'-' } else { b'+' });
+        // At least two digits (at most 308).
+        let magnitude = exponent.unsigned_abs();
+        let decimal = |d: u32| b'0' + (d % 10) as u8;
+        if magnitude >= 100 {
+            out.push(decimal(magnitude / 100));
+        }
+        out.push(decimal(magnitude / 10));
+        out.push(decimal(magnitude));
+    } else if exponent >= 0 {
+        let whole = exponent as usize + 1;
+        (0..whole).for_each(|i| out.push(digit(i)));
+        if digits > whole {
+            out.push(b'.');
+            (whole..digits).for_each(|i| out.push(digit(i)));
+        }
+    } else {
+        out.push(b'0');
+        out.push(b'.');
+        (1..-exponent).for_each(|_| out.push(b'0'));
+        (0..digits).for_each(|i| out.push(digit(i)));
+    }
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+#[derive(Default)]
+struct Bytes32 {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl Bytes32 {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Appends `byte` (`%g` of a double has at most 13 bytes).
+    fn push(&mut self, byte: u8) {
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+}
+
+impl std::fmt::Write for Bytes32 {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(std::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// `%g` with precision 6 of a finite `value` other than 0, by the exact conversions of `{:.5e}`
+/// and `{:.N}`.
+fn g_exact(value: f64) -> String {
+    fn trim(text: &str) -> &str {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            text
+        }
     }
     let scientific = format!("{value:.5e}");
     let (mantissa, exponent) = scientific.split_once('e').expect("exponent");

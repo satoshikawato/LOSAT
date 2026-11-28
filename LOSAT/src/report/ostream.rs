@@ -19,7 +19,8 @@ pub enum Site {
     /// `CObjectOStream` on the report's stream (`showalign.cpp:1931`), flushes the stream again
     /// in its destructor and posts 802.4 (`objostr.cpp:317-324`), then as `Report`. On standard
     /// output the post's `cerr` flushes the failed `cout` first (the tie, `ncbidiag.cpp:6476-6493`)
-    /// and that throws inside `~CNcbiDiag`: `std::terminate`.
+    /// and that throws inside `~CNcbiDiag`: `std::terminate`; a `cerr` that failed before flushes
+    /// no tie (`Core::tied_posts`), so the post is dropped and the run ends as on a file.
     Alignments,
     /// A `CBlastTabularInfo` lives (outfmt 6, 7, 10; `blast_format.cpp:773-782`, `:2234-2235`):
     /// its destructor flushes the failed stream again (`tabular.cpp:160-163`), the exception
@@ -49,7 +50,8 @@ pub enum Site {
     /// (whose buffer keeps the bytes it could not write, as NCBI BLAST+ 2.17.0's `-out` runs show)
     /// and posts 802.4, and the exception ends the run at `CATCH_ALL`. Where only `Close`'s flush
     /// fails, its destructor's catch posts 802.4 and the run goes on with a bad stream, whose next
-    /// insertion throws. On standard output each post's tie throws (`std::terminate`). `whole`:
+    /// insertion throws. On standard output each post's tie throws (`std::terminate`; where the posts
+    /// flush it, `Core::tied_posts`, else as on a file). `whole`:
     /// LOSAT inserts the object in one insertion, and a failure of its device write is decided by
     /// NCBI's pieces (`ReportWrite::resolve_object`, which the writer calls after an
     /// `is_undecided_report_write_failure`); else it inserts NCBI's pieces.
@@ -99,12 +101,24 @@ enum Failure {
 pub const TERMINATE_TEXT: &str = "terminate called after throwing an instance of \
 'std::__ios_failure'\n  what():  basic_ios::clear: iostream error\n";
 
+/// The prefix of the posts of `program`'s report stream: `[program] `, the application's name in
+/// NCBI's posts, or nothing where the application sets no prefix (`program` empty:
+/// blast_formatter's, `ReportStream::formatter_output`).
+fn post_tag(program: &str) -> String {
+    if program.is_empty() {
+        String::new()
+    } else {
+        format!("[{program}] ")
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
 /// The post of `~CObjectOStream` whose `Close` flushed the failed report stream of `program`
-/// (`[program]` is the application's name in NCBI's posts).
+/// (`post_tag`).
 pub fn cannot_close_post(program: &str) -> String {
+    let tag = post_tag(program);
     format!(
-        "Error: (802.4) [{program}] [Cannot close serializing output stream] Exception: \
+        "Error: (802.4) {tag}[Cannot close serializing output stream] Exception: \
          basic_ios::clear: iostream error\n"
     )
 }
@@ -258,7 +272,8 @@ fn strategy_write_fault() -> std::io::Error {
 /// `program` (`std::ios_base::failure` is no `CException`: no `what()` follows the label, which
 /// NCBI writes without its `)`; each call formats one query, `Q(0/1`).
 fn iteration_post(program: &str) -> String {
-    format!("Error: [{program}] Failed s_BlastXMLAddIteration Q(0/1\n")
+    let tag = post_tag(program);
+    format!("Error: {tag}Failed s_BlastXMLAddIteration Q(0/1\n")
 }
 
 /// The command line's report stream (`-out` or standard output) as NCBI's writes it: NCBI's
@@ -337,6 +352,9 @@ struct Core {
     /// NCBI's do whatever write fails (`EAGAIN` of the k-th write on a non-blocking standard
     /// output, line RG KD-11b2), and the tests' reference of `pending`.
     immediate: bool,
+    /// NCBI's posts go to the file of `-logfile`, not to `cerr` (`ReportStream::formatter_output`):
+    /// no post flushes standard output (`tied_posts`).
+    untied_posts: bool,
 }
 
 /// One write of NCBI's buffer that LOSAT has not made yet (`Core::pending`): where it ends in the
@@ -871,7 +889,7 @@ impl Core {
         if !write.throws {
             return self.closed_by(&error);
         }
-        if let (Some(object), false) = (write.object, self.standard_output) {
+        if let (Some(object), false) = (write.object, self.tied_posts()) {
             self.undecided = Some(object);
             return Err(undecided_failure());
         }
@@ -927,10 +945,10 @@ impl Core {
         if self.undecided.take().is_none() {
             return Ok(());
         }
-        let program = self.program;
+        let tag = post_tag(self.program);
         self.post(&format!(
-            "Error: (802.5) [{program}] CObjectOStream: error at byte {position}: stack is \
-             empty: write fault\n"
+            "Error: (802.5) {tag}CObjectOStream: error at byte {position}: stack is empty: \
+             write fault\n"
         ))
     }
 
@@ -980,12 +998,16 @@ impl Core {
             // 802.4 there, line RG survey T6 D3), so `out2`'s flush during the unwinding of an
             // insertion's exception, which clears the stream's state first, writes nothing and
             // succeeds: no post. Its own flush at the end of the alignments fails and posts, and
-            // the post's tie throws. A file keeps the bytes it could not write: the second flush
+            // the post's tie throws, where the post flushes the stream (`tied_posts`): a `cerr`
+            // that failed before drops the post without its tie, and the run ends at `CATCH_ALL`
+            // as on a file (NCBI BLAST+ 2.17.0 blastn outfmt 0 and 3 with standard error on
+            // `/dev/full` and standard output a file at its size limit: exit status 6, line RG
+            // item T8b review S1). A file keeps the bytes it could not write: the second flush
             // fails too (the 802.4 of NCBI's `-out` runs).
             Site::Alignments if self.standard_output && !flushing => Failure::Thrown {
                 posts: String::new(),
             },
-            Site::Alignments if self.standard_output => Failure::Terminate,
+            Site::Alignments if self.tied_posts() => Failure::Terminate,
             Site::Alignments => Failure::Thrown {
                 posts: cannot_close_post(self.program),
             },
@@ -1001,7 +1023,7 @@ impl Core {
                 }
                 return Err(caught_failure());
             }
-            Site::Serial { .. } if self.standard_output => Failure::Terminate,
+            Site::Serial { .. } if self.tied_posts() => Failure::Terminate,
             // `Close`'s flush alone failed: its destructor posts and the run goes on.
             Site::Serial { .. } if flushing => {
                 self.post(&cannot_close_post(self.program))?;
@@ -1010,7 +1032,7 @@ impl Core {
             Site::Serial { .. } => Failure::Thrown {
                 posts: cannot_close_post(self.program),
             },
-            Site::Xml2Report { .. } if self.standard_output => Failure::Terminate,
+            Site::Xml2Report { .. } if self.tied_posts() => Failure::Terminate,
             Site::Xml2Report { .. } if flushing => {
                 self.post(&cannot_close_post(self.program))?;
                 return Ok(());
@@ -1030,9 +1052,9 @@ impl Core {
     fn xml2_caught(&mut self, json: bool) -> std::io::Result<()> {
         let format = if json { "JSON" } else { "XML" };
         self.post(&format!(
-            "{}Error: [{}] {format} format failed\n",
+            "{}Error: {}{format} format failed\n",
             cannot_close_post(self.program),
-            self.program
+            post_tag(self.program)
         ))?;
         Err(caught_failure())
     }
@@ -1059,14 +1081,10 @@ impl Core {
     /// without the post.
     /// A failed `cerr` takes no text and flushes no tie (`Cerr`).
     fn post(&mut self, text: &str) -> std::io::Result<()> {
-        let cerr = match &self.diagnostics {
-            Some((_, cerr)) => cerr,
-            None => &PROCESS_CERR,
-        };
-        if text.is_empty() || cerr.failed() {
+        if text.is_empty() || self.cerr().failed() {
             return Ok(());
         }
-        if self.standard_output {
+        if self.tied_posts() {
             self.tie()?;
         } else {
             self.sync()?;
@@ -1076,6 +1094,25 @@ impl Core {
             None => PROCESS_CERR.write_process(text.as_bytes()),
         }
         Ok(())
+    }
+
+    /// Where NCBI's posts go (`post`): the process's `cerr`, or the diagnostics' own.
+    fn cerr(&self) -> &Cerr {
+        match &self.diagnostics {
+            Some((_, cerr)) => cerr,
+            None => &PROCESS_CERR,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696 (cited at `Cerr`)
+    /// Whether a post flushes the stream first: standard output, tied to a good `cerr` that takes
+    /// NCBI's posts (a bad `cerr`'s sentry fails before its tie: NCBI BLAST+ 2.17.0
+    /// blast_formatter with both streams on `/dev/full` after a warning exits with status 6,
+    /// line RG item T8b, probe `bfx.warn.8.ff`; the file of `-logfile` is written without the
+    /// tie, `bfx.batch.8.lf`). Where the stream failed while the formatter lives, that flush
+    /// throws inside the post's destructor (`std::terminate`).
+    fn tied_posts(&self) -> bool {
+        self.standard_output && !self.untied_posts && !self.cerr().failed()
     }
 
     /// The region of the insertions from here on (`ReportWrite::site`): each declaration starts a
@@ -1251,6 +1288,7 @@ impl ReportStream {
             sigpipe: false,
             closed: false,
             immediate: false,
+            untied_posts: false,
         })))
     }
 
@@ -1391,6 +1429,69 @@ impl ReportStream {
         core.immediate = true;
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:335
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
+    /// blast_formatter's `-out` stream (`blast_formatter::archive`): the `-out` file `file`
+    /// (NCBI's file buffer) or, with `None`, the command line's standard output (`cout`), the
+    /// stream of an `eOutputFile` argument (no exception mask, `AsOutputFile`) that each archive
+    /// object's formatter sets to throw while it lives (`begin_formatter`, `finish`), as the
+    /// search programs' formatter does. Its own posts (`Core::post`: 802.4) go to `posts`, which
+    /// the caller writes where its diagnostics go; `untied_posts`: they go to the file of
+    /// `-logfile`, so that none flushes standard output (`Core::tied_posts`). NCBI's blast_formatter
+    /// ignores SIGPIPE (the connection library's start, ncbi_socket.c:865-873): a write to a pipe
+    /// whose reader closed it is a failed write like the others (NCBI BLAST+ 2.17.0: a closed
+    /// standard output aborts as `/dev/full` does, line RG item T8b, probe `bf.*.closed`).
+    pub(crate) fn formatter_output(
+        file: Option<Box<dyn std::io::Write + Send>>,
+        posts: Box<dyn std::io::Write + Send>,
+        untied_posts: bool,
+    ) -> Self {
+        let standard_output = file.is_none();
+        let (device, stdio) = match file {
+            Some(file) => (file, NcbiStdio::File),
+            None => (standard_output_device(), NcbiStdio::cout()),
+        };
+        let stream = Self::new(
+            device,
+            Some(NcbiBuffer::new(stdio)),
+            standard_output,
+            "",
+            Site::Report,
+        );
+        {
+            let mut core = lock(&stream.0);
+            core.throws = false;
+            core.diagnostics = Some((posts, Cerr::new()));
+            core.untied_posts = untied_posts;
+        }
+        stream
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
+    /// The constructor of a formatter (`CBlastFormat`) whose report starts in `site`: the stream
+    /// set to throw on `badbit` (`exceptions`), which throws at once on a stream that failed before
+    /// (the application's `CATCH_ALL`: "BLAST failed to write output", exit status 6, at `finish`).
+    pub(crate) fn begin_formatter(&self, site: Site) -> std::io::Result<()> {
+        let mut core = lock(&self.0);
+        core.change_site(site);
+        core.throws = true;
+        if core.bad {
+            core.failure.get_or_insert(Failure::Thrown {
+                posts: String::new(),
+            });
+            return Err(write_failure());
+        }
+        Ok(())
+    }
+
+    /// The `cerr` that takes the stream's posts failed (`formatter_output`'s caller saw a write of
+    /// its diagnostics fail): it takes no later post, and no post flushes the stream any more.
+    pub(crate) fn note_cerr_failed(&self) {
+        if let Some((_, cerr)) = &lock(&self.0).diagnostics {
+            cerr.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Makes this the stream that a text on standard error makes NCBI's writes of first
     /// (`tie_standard_output`, `sync_report`): a tool's stream of the command line's process
     /// (`ncbi_app::run`, `OpenFiles::of_command_line`), as `of_cli` registers the searches'. A library run's stream
@@ -1416,6 +1517,11 @@ impl ReportStream {
     /// Whether a write met a closed pipe (`tool_file`).
     pub(crate) fn closed(&self) -> bool {
         lock(&self.0).closed
+    }
+
+    /// One `put` of `byte` (`NcbiBuffer::sputc`: an inserted `char`, rpsbproc's).
+    pub(crate) fn put(&mut self, byte: u8) -> std::io::Result<()> {
+        lock(&self.0).put(&[byte])
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1124-1131 (the arguments, with the
@@ -3078,44 +3184,14 @@ fn tied_report() -> Option<std::sync::Arc<std::sync::Mutex<Core>>> {
         .and_then(std::sync::Weak::upgrade)
 }
 
-/// Before a text that NCBI writes outside `cerr`, where no tie flushes `cout`: with C's `stderr`
-/// (`c_stderr_write`), through the handler of the `-logfile` file (`cerr_post`) or to a side file
-/// (`write_side_file`). NCBI's writes of the report so far are made (`Core::sync`); what NCBI's
-/// buffer holds stays there.
+/// Before a text that NCBI writes outside `cerr`, where no tie flushes `cout`: through the
+/// handler of the `-logfile` file (`cerr_post`) or to a side file (`write_side_file`). NCBI's
+/// writes of the report so far are made (`Core::sync`); what NCBI's buffer holds stays there.
 pub fn sync_report() -> std::io::Result<()> {
     match tied_report() {
         Some(report) => lock(&report).sync(),
         None => Ok(()),
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3410-3412
-/// `text` on the command line's NCBI C `stderr`, which NCBI's formatter writes with `fprintf`
-/// (`InitConfig`'s `REGISTRY:` line of `GETURL_DEBUG`), apart from its `cerr` (`CliStderr`) and
-/// from the run's diagnostics: no tie flushes `cout`, NCBI's writes of the report so far are made
-/// first (`sync_report`), so the line comes before the bytes that NCBI's buffer holds where both
-/// streams go to one pipe (line RG T4a2 fix round 2, review c C4: after the prolog's last
-/// `NcbiEndl`; review e S1: after a first query's footer `NcbiEndl` where that query has no hits,
-/// probes `T/t4/review_t4a2_e/out/nh1.*`, `nhx.*`). The text goes to the terminal where the run's
-/// messages follow `-logfile` (`ncbi_environment::terminal_stderr`: C's `stderr` stays the
-/// terminal), and a failed write is dropped, also on a bad `cerr` (NCBI reads nothing that
-/// `fprintf` returns). The one writer of that stream, for the command line's process only
-/// (`query_warnings::QueryWarnings::html_stderr_line`): a library call has no C `stderr` of its
-/// own, its line goes to the call's diagnostics.
-pub(crate) fn c_stderr_write(text: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if text.is_empty() {
-        return Ok(());
-    }
-    sync_report()?;
-    let _ = match crate::blastinput::ncbi_environment::terminal_stderr() {
-        Some(mut terminal) => terminal.write_all(text).and_then(|()| terminal.flush()),
-        None => {
-            let mut stderr = std::io::stderr();
-            stderr.write_all(text).and_then(|()| stderr.flush())
-        }
-    };
-    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
@@ -3179,10 +3255,7 @@ impl Cerr {
 /// error of `CATCH_ALL`, `cli::exit_on_native_error`) are written so too. Where the run's
 /// messages follow `-logfile` (`ncbi_environment::terminal_stderr`), NCBI's handler of that file
 /// writes them, not `cerr`, so no tie flushes `cout`: NCBI's writes so far are made alone
-/// (`sync_report`; NCBI BLAST+ 2.17.0, line RG T4a2 review e S1, `tblastx -html -logfile` with
-/// both streams in one pipe, probes `T/t4/review_t4a2_e/out/txlog.rep.*`: `GETURL_DEBUG`'s
-/// `REGISTRY:` line after the version line's flush, 166 bytes, where a flush at each post put it
-/// after the first description table's head, 1,037).
+/// (`sync_report`).
 pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     if text.is_empty() || PROCESS_CERR.failed() {
         return Ok(());

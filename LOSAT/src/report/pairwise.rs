@@ -2818,13 +2818,8 @@ fn write_prolog_endl(writer: &mut (impl ReportWrite + ?Sized)) -> io::Result<()>
 /// writes its prolog before its search, for every sink. `NcbiEndl` is `std::endl`, which flushes
 /// in every NCBI program: each is a flush of NCBI's here, in every program and also in an `-html`
 /// prolog (line RG item T6a: the flush is where these bytes reach the device and where a failed
-/// write shows; line RG T4a2 review B4: blastp's `-html -out /dev/full` with `GETURL_DEBUG` wrote
-/// `REGISTRY: .ncbirc` before NCBI's write error). The references and the database lines after
-/// the pair stay in NCBI's buffer (`ReportStream`) until a post on `cerr` (tied to `cout`) or its
-/// buffer writes them, so `GETURL_DEBUG`'s `REGISTRY:` line, which is not a post
-/// (`QueryWarnings::html_stderr_line`), comes before them where both streams go to one pipe
-/// (line RG T4a2 fix round 2, review c C4: NCBI BLAST+ 2.17.0 after the version line's 159 bytes
-/// in every program, probes `T/t4/fix2/out/c4.*`).
+/// write shows). The references and the database lines after the pair stay in NCBI's buffer
+/// (`ReportStream`) until a post on `cerr` (tied to `cout`) or its buffer writes them.
 /// `html`: the run's `-html` data (`html_ids::HtmlLinks`; `None`: the plain report) and the run's
 /// diagnostics: the HTML head and `<PRE>` (`HTML_PREFIX`) first, the version line in bold, and the
 /// references with their links, each with its own read of `./.ncbirc`, whose posts go to the

@@ -925,7 +925,7 @@ pub(super) fn prefetch_reported_subjects(
             titles.note_loaded(
                 database,
                 ranges.x_ordinal_base,
-                || loaded(hit_lists.len()),
+                || loaded(hit_lists.len()).map(|(_, rank)| rank),
                 &hit_loads.held_loads(0..hit_lists.len()),
             );
         }

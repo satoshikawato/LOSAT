@@ -120,7 +120,8 @@
 //! a PV array where the spare has none); for exact blastp when block i's table is ready
 //! (`XAaSpares::x_make_room`, the same rule for the overflow entries, with the zero hits that a
 //! table of 16-bit hits keeps after them, `XCell::PAD_HITS`; each block's table is given back at the
-//! end of its search). The task's build takes them all (`XFlatArgs::x_ahead`,
+//! end of its search, unless a searched batch of the block is split: then it is freed before the
+//! chunks). The task's build takes them all (`XFlatArgs::x_ahead`,
 //! `XAaSpares::x_build_ahead`). A build whose `hits` (overflow) would not fit gives no values and the
 //! block builds its table itself, on its own thread (for blastp-fast on the vectors the second
 //! spare got, moved to the block spare: `XFlatSpare::x_give_to`). Untouched capacity is not resident. The exact build's neighbour lists (about

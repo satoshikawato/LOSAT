@@ -419,9 +419,11 @@ pub(super) fn write_archive(
     if let Some(what) = algo_opts.undecided() {
         return Err(Refusal::Undecided(what).into());
     }
-    output.write_object(diag, |sink, diagnostics| {
-        write_archive_streamed(encoding, &doc, buf, sink, diagnostics)
-    })
+    output.write_object(
+        diag,
+        |sink, diagnostics| write_archive_streamed(encoding, &doc, buf, sink, diagnostics),
+        || archive_pieces(encoding, &doc),
+    )
 }
 
 /// Builds the `queries`, `subject`, and `service` of the emitted request, validating `results.pssm`
@@ -501,6 +503,25 @@ fn encode_archive<E: Encoder>(
     };
     let written = write_archive_document(enc, &mut flush, &doc.request, &mut &doc.results, &[]);
     written.expect("the read Seq-aligns are written without an error");
+}
+
+/// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
+/// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
+/// buffer, from a second encoding of it, whose bytes are dropped.
+#[cold]
+#[inline(never)]
+fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> Vec<usize> {
+    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<usize> {
+        encode_archive(&mut enc, doc, None);
+        enc.piece_sizes()
+    }
+    let mut bytes = Vec::new();
+    match encoding {
+        ArchiveEncoding::Text => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc),
+        ArchiveEncoding::Binary => pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc),
+        ArchiveEncoding::Xml => pieces(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc),
+        ArchiveEncoding::Nothing => Vec::new(),
+    }
 }
 
 /// Streams `doc` in `encoding` through the plain encoder with `Spill`; on

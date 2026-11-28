@@ -328,3 +328,54 @@ fn a_translated_row_past_its_sequence_leaves_a_segment_without_whole_codons() {
         .expect("TranslateNAToAA's exception");
     assert_eq!(exception.site().line, 898);
 }
+
+#[test]
+fn a_minus_translated_row_past_its_sequence_reads_no_letters_without_throwing() {
+    // A BLASTX minus-strand query row whose `to` (8) is at or past the Bioseq's length (7 or 8):
+    // `CAlnVec::GetSeqString` wraps `size - to - 1` past `size` and gets empty NA (divisible by
+    // 3), so `TranslateNAToAA` does not throw and `GetWholeAlnSeqString` pads with `-`.
+    let align = std_seg(
+        "int { from 0, to 8, strand minus, id local str \"q1\" }",
+        "int { from 0, to 2, id local str \"s1\" }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    let spec = spec("qstart qend qframe frames qseq sseq");
+    let codes = GeneticCodes::new(1, 0);
+    for (query_len, expected_frame) in [(7_i64, 1_i32), (8_i64, 0_i32)] {
+        let mut ctx = translated_context(&spec, 3, [true, false], &codes);
+        ctx.query_length = query_len;
+        let scores = row_scores(&read[0], &spec).unwrap();
+        let plan = row_plan(&read[0], scores, &ctx).unwrap();
+        assert!(plan.translation_stop(&ctx, 0).unwrap().is_none());
+        let letters = RowLetters {
+            query: RowSequence {
+                letters: RowSource::Held(&b"ATGGCCTTT"[..query_len as usize], 0),
+                size: query_len as u32,
+                minus: true,
+            },
+            subject: RowSequence {
+                letters: RowSource::Held(b"MAF", 0),
+                size: 3,
+                minus: false,
+            },
+            codes: &codes,
+        };
+        let mut buffers = RowBuffers::default();
+        let row = row_hsp(&plan, &ctx, &letters, &mut buffers).unwrap();
+        assert_eq!(row.q_frame, expected_frame);
+        assert_eq!(row.rows.expect("the rows' letters").0, b"---");
+    }
+
+    // The subject row of a TBLASTN minus-strand alignment past its subject's length takes the
+    // same path without throwing.
+    let tblastn = std_seg(
+        "int { from 0, to 2, id local str \"q1\" }",
+        "int { from 0, to 8, strand minus, id local str \"s1\" }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &tblastn)], false);
+    let codes = GeneticCodes::new(1, 1);
+    let ctx = translated_context(&spec, 7, [false, true], &codes);
+    let scores = row_scores(&read[0], &spec).unwrap();
+    let plan = row_plan(&read[0], scores, &ctx).unwrap();
+    assert!(plan.translation_stop(&ctx, 1).unwrap().is_none());
+}

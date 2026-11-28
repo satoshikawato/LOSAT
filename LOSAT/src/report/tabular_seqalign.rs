@@ -279,18 +279,12 @@ impl RowPlan {
         if !risky {
             return Ok(None);
         }
-        let denseg = Denseg::pair(
-            [SeqKey::Query, SeqKey::Subject(0)],
-            &ds.starts,
-            &ds.lens,
-            ds.strands,
-            ds.widths,
-            false,
-        );
+        let denseg = pair_denseg(ds);
         let mut buffers = MapBuffers::default();
         let aln = AlnMap::new_in(&denseg, &mut buffers).map_err(ReadStop::Unsupported)?;
         let counted = LengthsOnly {
-            lengths,
+            sizes: lengths.map(|length| length.clamp(0, i64::from(u32::MAX)) as u32),
+            minus: [0, 1].map(|r| !aln.is_positive_strand(r)),
             codes: ctx.codes,
         };
         match aln.whole_aln_seq_string(row, 0, &counted) {
@@ -337,23 +331,36 @@ fn translation_exception(
     }
 }
 
-/// The letters of a row's sequences as many as their lengths hold (each an `A`), with the
-/// formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
+// NCBI reference (598d8ae6): c++/include/objmgr/seq_vector_ci.hpp:517-525
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
+/// The plus-strand letter range `from..end` that `CAlnVec::GetSeqString` reads from a sequence
+/// vector of `size` letters on `minus`: on the plus strand `GetSeqData(from, to + 1)` up to
+/// `size`; on the minus strand `GetSeqData(size - to - 1, size - from)` in unsigned `TSeqPos`,
+/// which wraps past `size` and returns none whenever `to >= size`.
+fn seq_string_range(size: u32, minus: bool, from: u32, to: u32) -> Option<(u32, u32)> {
+    if minus && to >= size {
+        return None;
+    }
+    let end = to.saturating_add(1).min(size);
+    (from < end).then_some((from, end))
+}
+
+/// The letters of a row's sequences as many as their lengths and strands hold (each an `A`), with
+/// the formatter's genetic codes: the translation of a row reads what `RowLetters` would give it
 /// without its letters (`RowPlan::translation_stop`).
 struct LengthsOnly<'c> {
-    lengths: [i64; 2],
+    sizes: [u32; 2],
+    minus: [bool; 2],
     codes: &'c GeneticCodes,
 }
 
 impl Sequences for LengthsOnly<'_> {
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
-        let length = match seq {
-            SeqKey::Query => self.lengths[0],
-            SeqKey::Subject(_) => self.lengths[1],
-        };
-        let end = (i64::from(to) + 1).min(length.max(0));
-        let count = (end - i64::from(from)).max(0) as usize;
-        out.resize(out.len() + count, b'A');
+        let row = usize::from(!matches!(seq, SeqKey::Query));
+        if let Some((from, end)) = seq_string_range(self.sizes[row], self.minus[row], from, to) {
+            out.resize(out.len() + (end - from) as usize, b'A');
+        }
     }
 
     fn genetic_code(&self, master: bool) -> Option<DisplayCode> {
@@ -849,18 +856,15 @@ impl RowSequence<'_> {
 
 impl Sequences for RowLetters<'_> {
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
-    /// `GetSeqString`'s letters: on the plus strand `GetSeqData(from, to + 1)` up to the size;
-    /// on the minus strand `GetSeqData(size - to - 1, size - from)` in the unsigned `TSeqPos`,
-    /// none where `to` is past the size.
+    /// `GetSeqString`'s letters (`seq_string_range`).
     fn letters(&self, seq: SeqKey, from: u32, to: u32, out: &mut Vec<u8>) {
         let sequence = match seq {
             SeqKey::Query => &self.query,
             SeqKey::Subject(_) => &self.subject,
         };
-        if sequence.minus && to >= sequence.size {
+        let Some((from, end)) = seq_string_range(sequence.size, sequence.minus, from, to) else {
             return;
-        }
-        let end = to.saturating_add(1).min(sequence.size);
+        };
         match sequence.letters {
             RowSource::Held(letters, offset) => {
                 let (Some(from), Some(end)) = (from.checked_sub(offset), end.checked_sub(offset))

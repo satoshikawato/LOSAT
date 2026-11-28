@@ -2536,6 +2536,7 @@ fn a_record_without_its_seqid_reports_expected_member() {
             other => panic!("{other:?}"),
         }
     }
+    assert!(db.read_header(1).is_ok());
     assert!(matches!(visited[0], (0, Err(_))));
     assert!(visited[1..].iter().all(|(_, lines)| matches!(lines, Ok(1))));
     assert_eq!(db.deflines(1).unwrap().len(), 1);

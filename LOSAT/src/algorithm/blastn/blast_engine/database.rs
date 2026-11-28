@@ -784,19 +784,20 @@ impl BlastnDatabase {
                     },
                     gapped,
                 )
+                .map(|(_, subject)| subject)
             });
         }
     }
 
-    /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`
-    /// (`shared::LoadedBefore::subjects`: the subjects of each batch's Seq-aligns where its
-    /// prefetch is on, else those that the rows of the reports NCBI writes read,
-    /// `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
+    /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
+    /// with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each batch's
+    /// Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI writes
+    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
     fn loaded_subjects<'s>(
         titles: &'s DatabaseTitles,
         before: LoadedBefore<'s>,
         gapped: bool,
-    ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
+    ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
         before.subjects(
             |hit_lists, span| hit_lists.get(span),
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
@@ -1842,17 +1843,6 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
         tabular: output_formats
             .iter()
             .any(|format| format.tabular_reads_subject()),
-        stops_at_failed_lookup: output_formats.iter().any(|format| {
-            format.is_tabular()
-                && crate::report::tabular::stops_at_lookup_failure_for(
-                    format.tabular_spec(),
-                    crate::blastinput::app::Program::Blastn,
-                )
-        }),
-        stops_at_lineless: output_formats.iter().any(|format| {
-            format.is_tabular()
-                && crate::report::tabular::stops_at_lineless_accession(format.tabular_spec())
-        }),
         pairwise,
         structured: output_formats
             .iter()

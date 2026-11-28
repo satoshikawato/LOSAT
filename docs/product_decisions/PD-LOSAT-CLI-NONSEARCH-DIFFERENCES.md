@@ -87,9 +87,11 @@
   1.36 2026-11-27 (exception 10: the tools end at NCBI's write that meets the closed pipe, through
   NCBI's stream of their output, so the lines NCBI wrote before that write are written; line RG
   item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction);
+  1.37 2026-11-28 (exception 15, unused NCBI C++ Toolkit telemetry, diagnostic, error-handling,
+  thread-stack, formatter-debug and object-manager environment variables ignored; Owner instruction
+  of 2026-11-28);
   1.38 2026-11-28 (exception 16, `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and
-  `SERIAL_VERIFY_DATA_WRITE` ignored; numbered after the Group 1 PR's 1.37 / exception 15; Owner
-  instruction of 2026-11-28)
+  `SERIAL_VERIFY_DATA_WRITE` ignored; Owner instruction of 2026-11-28)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -585,15 +587,42 @@ BLAST+.
    byte for byte; the fixture comparisons leave out this tag only (`strip_sam_cl` of
    `LOSAT/tests/db_search_fixtures.py`, `LOSAT/tests/outfmt17_blastn.rs`).
 
-16. **Ignored `SERIAL_VERIFY_DATA_*` environment variables** (version 1.38, 2026-11-28, numbered
-   after the Group 1 PR's version 1.37 / exception 15; Owner instruction of 2026-11-28,
-   `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT ignores the NCBI C++ Toolkit
-   serial data-check environment variables **`SERIAL_VERIFY_DATA_READ`**,
-   **`SERIAL_VERIFY_DATA_GET`**, and **`SERIAL_VERIFY_DATA_WRITE`** at any value (`NO`, `NEVER`,
-   `DEFVALUE`, `DEFVALUE_ALWAYS`, `ALWAYS`, `YES`, etc.) rather than refusing runs when those
-   variables would alter NCBI BLAST+ 2.17.0's handling of missing mandatory ASN.1/XML members,
-   unassigned member access, NULL list elements, or BLAST XML (`-outfmt 5`) output. Every LOSAT
-   program always applies NCBI BLAST+ 2.17.0's default serial data checks.
+15. **Unused NCBI C++ Toolkit environment variables** (version 1.37, 2026-11-28, Owner instruction
+   of 2026-11-28, `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT ignores four
+   groups of NCBI C++ Toolkit environment variables that correspond to telemetry, C++ diagnostic
+   logging/stack traces, formatter debug prints, or C++ object-manager cache tuning with no
+   functional counterpart in LOSAT:
+   - **`BLAST_USAGE_REPORT`**, **`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`**, and **`[BLAST]
+     BLAST_USAGE_REPORT`** in `.ncbirc` / `.ini` (any value): LOSAT sends no usage telemetry and
+     does not emulate NCBI's `CBlastUsageReport` pre-`AppMain` `.ncbirc` read. Every LOSAT program
+     reads `.ncbirc` once at configuration load with the post-argument registry search path,
+     matching NCBI BLAST+ 2.17.0 with `BLAST_USAGE_REPORT=false` (so a malformed `.ncbirc` posts
+     once rather than twice, and non-Boolean values are ignored rather than refused).
+   - **`DIAG_*`** and **`ABORT_ON_THROW`**, **`DEBUG_STACK_TRACE_LEVEL`**,
+     **`EXCEPTION_STACK_TRACE_LEVEL`**, **`NCBI_ABORT_ON_COBJECT_THROW`**,
+     **`NCBI_ABORT_ON_NULL`**, **`LOG_TRUNCATE`**, **`LOG_NOCREATE`**, **`LOG_PERFLOGGING`**,
+     **`THREAD_STACK_SIZE`**: ignored rather than refused at startup. Unsupported entries inside
+     registry files (such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` / `.ini`), unknown
+     `NCBI_CONFIG_*` variables (such as `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL`), and
+     `OBJECTS_PACK_TEXTID` / `OBJECTS_PACK_GENERAL` remain refused.
+   - **`GETURL_DEBUG`**: ignored; HTML runs do not print `REGISTRY: <path>` on standard error.
+   - **`OBJMGR_*`**: ignored; LOSAT unconditionally uses NCBI's default object-manager cache
+     bounds (`10` unlocked blobs / `10` autoreleased sequences).
+   Release-notes sentence: LOSAT ignores unused NCBI C++ Toolkit environment variables for usage
+   reporting (`BLAST_USAGE_REPORT`), C++ diagnostic/error-handling/thread-stack settings
+   (`DIAG_*`, `ABORT_ON_THROW`, `THREAD_STACK_SIZE`, etc.), HTML URL-debug tracing
+   (`GETURL_DEBUG`), and C++ object-manager cache tuning (`OBJMGR_*`); `.ncbirc` is read once at
+   configuration load, matching NCBI BLAST+ with `BLAST_USAGE_REPORT=false`.
+
+16. **Ignored `SERIAL_VERIFY_DATA_*` environment variables** (version 1.38, 2026-11-28, Owner
+   instruction of 2026-11-28, `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT
+   ignores the NCBI C++ Toolkit serial data-check environment variables
+   **`SERIAL_VERIFY_DATA_READ`**, **`SERIAL_VERIFY_DATA_GET`**, and
+   **`SERIAL_VERIFY_DATA_WRITE`** at any value (`NO`, `NEVER`, `DEFVALUE`, `DEFVALUE_ALWAYS`,
+   `ALWAYS`, `YES`, etc.) rather than refusing runs when those variables would alter NCBI BLAST+
+   2.17.0's handling of missing mandatory ASN.1/XML members, unassigned member access, NULL list
+   elements, or BLAST XML (`-outfmt 5`) output. Every LOSAT program always applies NCBI BLAST+
+   2.17.0's default serial data checks.
    Release-notes sentence: LOSAT ignores the NCBI C++ Toolkit serial data-check environment
    variables (`SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET`, and `SERIAL_VERIFY_DATA_WRITE`)
    at any value and always applies NCBI BLAST+'s default ASN.1/XML checks.
@@ -633,8 +662,9 @@ BLAST+.
   of a value that is not UTF-8, come after NCBI's reader and after the dry run's end, so a dry run
   of such a command line ends with exit status 0 as NCBI's does (line RG DECISIONS K4i-2b-2 (1));
   `losat rpsbproc`, whose dry run reads its arguments, refuses them first. The refusals of registry
-  and environment settings stay (some, such as
-  `DIAG_POST_LEVEL`, make NCBI write `DryRun`'s message; DECISIONS E1b-6). The library API
+  and environment settings stay (for example `[DEBUG] DIAG_POST_LEVEL` in a registry file makes
+  NCBI write `DryRun`'s message; DECISIONS E1b-6; the `DIAG_*` environment variables themselves are
+  ignored since version 1.37, exception 15). The library API
   refused it until version 1.21, and the Web engine until line RG item E1w-3a. Since line RG item
   E1w-3a the Web engine (ABI v2: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX) runs `-logfile`,
   `-conffile` and `-dryrun` as the command line does: every `validate` and `run` makes NCBI's

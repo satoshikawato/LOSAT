@@ -1150,32 +1150,6 @@ impl<'a> QueryWarnings<'a> {
         write_html_post(report, self.html_posts_sink(), text)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3410-3412
-    /// Writes `line`, what NCBI's formatter writes to the process's standard error itself in a
-    /// `-html` report (`InitConfig`'s `REGISTRY:` line, not a post), after the report written so
-    /// far (`report`, LOSAT's flush: it reaches its stream): with C's `fprintf` to `stderr`, which
-    /// does not flush `cout`, so in a pipe of both streams the line comes before the bytes that
-    /// NCBI's buffer holds since its last flush (`ostream::c_stderr_write`: the prolog's last
-    /// `NcbiEndl`, line RG T4a2 fix round 2, review c C4, probes `T/t4/fix2/out/c4.*`; the footer's
-    /// `NcbiEndl` of a first query without hits, review e S1, probes
-    /// `T/t4/review_t4a2_e/out/nh1.*`, `nhx.*`). On the command line it is the process's C
-    /// `stderr` (`c_stderr_write`; the terminal where the run's messages follow `-logfile`, tblastx:
-    /// NCBI's posts go to the file, its own line to the terminal), apart from the run's
-    /// diagnostics; a library call has no C `stderr` of its own: the sink of the report's posts
-    /// (`html_posts_sink`).
-    pub fn html_stderr_line(&mut self, line: &[u8], report: &mut dyn Write) -> io::Result<()> {
-        if line.is_empty() {
-            return Ok(());
-        }
-        report.flush()?;
-        if crate::cli::is_command_line_run() {
-            return crate::report::ostream::c_stderr_write(line);
-        }
-        let sink = self.html_posts_sink();
-        sink.write_all(line)?;
-        sink.flush()
-    }
-
     /// The report of query `query` reads subject `subject` here (`ReadCursor::subject_read`),
     /// after the report written so far (`report`).
     pub fn subject_read(
@@ -1211,16 +1185,15 @@ impl<'a> QueryWarnings<'a> {
     /// These warnings for the report of the search's `report`th format (from 0), whose `-html`
     /// id links call `InitConfig` as a run of that format alone calls it
     /// (`formatter_registry::InitConfig::call_posts`): the first call of each report writes the
-    /// call's posts and its `GETURL_DEBUG` line (NCBI's `m_Reg` is a static of the process, which
-    /// a run of one format has; line RG T4a2 fix round 2, review c C3 = review d D5, a library
-    /// call of formats 0 and 0).
+    /// call's posts (NCBI's `m_Reg` is a static of the process, which a run of one format has;
+    /// line RG T4a2 fix round 2, review c C3 = review d D5, a library call of formats 0 and 0).
     pub fn for_report(mut self, report: usize) -> Self {
         self.report = report;
         self
     }
 
     /// These warnings with `posts` (`Some`) as the sink of the posts of a `-html` report's reads
-    /// of NCBI's formatter registries (`html_post`, `html_stderr_line`; the prologs' references
+    /// of NCBI's formatter registries (`html_post`; the prologs' references
     /// post through `html_posts_sink`), where `sink` takes texts that the call writes elsewhere:
     /// the repeats of a later search of a library call (`ReportOutputs::html_posts`) and the
     /// standard error of a later format of BLASTX (`algorithm::blastx::local`), so that each

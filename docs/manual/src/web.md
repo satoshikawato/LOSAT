@@ -23,7 +23,7 @@ LOSAT Web is an in-browser graphical interface for local sequence searches built
 - **Not available in LOSAT Web:**
   - Remote NCBI options (`-remote`, `-entrez_query`, `blast_formatter -rid`);
   - `psiblast -phi_pattern`;
-  - RPS programs (`rpsblast`, `rpstblastn`), `rpsbproc`, and database tools other than `windowmasker`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` and `blast_formatter` (`blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`).
+  - DELTA-BLAST (`deltablast`), RPS programs (`rpsblast`, `rpstblastn`), `rpsbproc`, and database tools other than `windowmasker`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` and `blast_formatter` (`blastdbcmd`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck`).
 
 ## Threads in the browser
 

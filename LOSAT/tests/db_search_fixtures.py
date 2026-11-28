@@ -65,7 +65,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   overlapping masks after which NCBI's word hits reach diagonal entries of another subject, with the near database
   that holds a spacer of `X` between the two subjects under an alias with the database's statistics; exception 31:
   a PSSM file's gapped Lambda for which NCBI's search for the hit-saving cutoff never ends, with the near Lambda
-  8e-9 whose search stays inside Int4, in outfmt 7, which prints neither Lambda). The row has no
+  8e-9 whose search stays inside Int4, in outfmt 7, which prints neither Lambda; exception 8: a cutoff quotient
+  past the range of a double, with the near `-evalue 1e-200` whose quotient stays finite). The row has no
   frozen files of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns (`near_row`). ROW_ID is
   an `ncbi` row of the same outfmt without a near row of its own, and an `ncbi` row takes all of its bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
@@ -249,16 +250,15 @@ PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "del
 # The caller's variables that `clean_env` drops besides NCBI*, BLAST* and LOSAT_* (each changes NCBI's result).
 NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ_LEGACY", "ARCHIVE_FORMAT",
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
-            "SERIAL_VERIFY_DATA_WRITE")
+            "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
 TIMEOUT = 600
 # The `NAME=VALUE` tokens of `extra_args` that are environment variables of both programs: BLASTDB
 # (the directory of a `taxdb.bti`), the three that cut a query file into batches and chunks, and
 # ARCHIVE_FORMAT (how outfmt 11 writes its archive: unset text, `bin...` binary), PRE_FETCH_SEQS_LIMIT
 # (the number of Seq-aligns above which NCBI's formatter reads the reported sequences one by one), and
-# BL2SEQ_LEGACY (read for -subject only; a -db search ignores it), OLD_FSC (no Gumbel block, any value), and
+# BL2SEQ_LEGACY (read for -subject only; a -db search ignores it), OLD_FSC (no Gumbel block, any value),
 # ADAPTIVE_CBS (the larger preliminary hit list and its trim with composition-based statistics, any value),
-# SERIAL_VERIFY_DATA_WRITE (whether NCBI's object streams check what they write: a list element stated as NULL,
-# the XML report's unset iterations; `ncbi_environment::WriteVerification`), and those of `PROCESS_SETTINGS`.
+# and those of `PROCESS_SETTINGS`.
 # The variables of the `-html` formatter's configuration and of NCBI's registry files: FMTCFG (the name of the
 # formatter's configuration file in the run directory, default `.ncbirc`), NCBI (the directory of `$NCBI/<name>`
 # when the run directory has no such file, and of `$NCBI/.ncbirc`) and NCBI_DONT_USE_NCBIRC (no `.ncbirc` in
@@ -268,7 +268,7 @@ TIMEOUT = 600
 # PD-LOSAT-CLI-NONSEARCH-DIFFERENCES approved exception 15.)
 PROCESS_SETTINGS = ("FMTCFG", "NCBI", "NCBI_DONT_USE_NCBIRC")
 ENV_NAMES = ("BLASTDB", "BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "ARCHIVE_FORMAT", "PRE_FETCH_SEQS_LIMIT",
-             "BL2SEQ_LEGACY", "OLD_FSC", "ADAPTIVE_CBS", "SERIAL_VERIFY_DATA_WRITE", *PROCESS_SETTINGS)
+             "BL2SEQ_LEGACY", "OLD_FSC", "ADAPTIVE_CBS", *PROCESS_SETTINGS)
 # The tokens whose value is a path relative to LOSAT/, given to the programs relative to the run directory of a
 # `cwd=` row (`rebased`). FMTCFG's value is a name in the run directory, as NCBI reads it, and stays as it is.
 PATH_ENV_NAMES = ("BLASTDB", "NCBI")

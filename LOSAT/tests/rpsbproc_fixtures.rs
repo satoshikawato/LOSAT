@@ -905,8 +905,6 @@ fn rpsbproc_refuses_reader_variables() {
     };
     for (name, value, input) in [
         ("OBJECTS_SEQ_DESCR_ALLOW_EMPTY", "1", "arch/one.asn"),
-        ("SERIAL_VERIFY_DATA_READ", "no", "arch/one.asn"),
-        ("SERIAL_VERIFY_DATA_GET", "DefValue", "arch/one.asn"),
         ("SEQ_ID_AVOID_GI", "1", "gi.asn"),
         ("SEQ_ID_PREFER_ACCESSION_OVER_GI", "true", "gi.asn"),
     ] {
@@ -917,7 +915,11 @@ fn rpsbproc_refuses_reader_variables() {
             "{name}: {err}"
         );
     }
+    // `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` are ignored at any value
+    // (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 16).
     for (name, value, input) in [
+        ("SERIAL_VERIFY_DATA_READ", "no", "arch/one.asn"),
+        ("SERIAL_VERIFY_DATA_GET", "DefValue", "arch/one.asn"),
         ("SERIAL_VERIFY_DATA_READ", "yes", "arch/one.asn"),
         ("SERIAL_VERIFY_DATA_GET", "maybe", "arch/one.asn"),
         ("SEQ_ID_AVOID_GI", "1", "arch/one.asn"),

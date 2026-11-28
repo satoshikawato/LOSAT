@@ -830,14 +830,14 @@ fn receiver_output_name(receiver: &dyn FileReceiver, bytes: &[u8]) -> OutputName
 // at `writedb::build_db::create_directories_in`)
 // No NCBI counterpart for the reading: LOSAT Web has no file system (line NP WW4i, 2026-11-28).
 // makeblastdb asks three questions of the folder `d` of its database (`CreateDirectories`):
-// whether it is a directory (`d.Exists()`), else whether `CreatePath` makes it, then whether the
-// user may write in it (`CheckAccess(fWrite)`). A `Receiver`'s run answers them as the command line
+// whether it is a directory (`CDir::Exists`), else whether `CreatePath` makes it, then whether the
+// user may write in it (`CheckAccess` for write access). A `Receiver`'s run answers them as the command line
 // of a user on Linux answers them in the run's working directory, on the model that reads the
 // names of the other tools' outputs (`output_name`): the folders of the run's directory are the
 // file system's, and those outside it the model's (`directory_at`, `user_makes`), so that the
 // database goes where `-out` of another tool would put a file (`../db`, `/tmp/db`, abi_v2.md §4).
 impl OpenFiles {
-    /// Whether the folder `d` of makeblastdb's database is a directory (`d.Exists()` of
+    /// Whether the folder `d` of makeblastdb's database is a directory (`CDir::Exists` of
     /// `CreateDirectories`), for a `Receiver`: the name walked in the run's working directory as
     /// the system walks it (`walked_folder`). `None` on `Disk`, where the file system tells.
     pub(crate) fn folder_is_directory(&self, d: &[u8]) -> Option<bool> {
@@ -845,7 +845,7 @@ impl OpenFiles {
         Some(walked_folder(&RunView::new(table.receiver.as_ref(), &[]), d).is_some())
     }
 
-    /// Whether the user may write in the folder `d` (`CheckAccess(fWrite)` of
+    /// Whether the user may write in the folder `d` (`CheckAccess` for write access in
     /// `CreateDirectories`), for a `Receiver`: a directory (`walked_folder`) where the user makes
     /// entries (`user_makes`: the working directory's tree, a home, `USER_DIRECTORIES`; not `/`,
     /// `/proc`, `/etc`). `None` on `Disk`.

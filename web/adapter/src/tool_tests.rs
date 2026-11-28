@@ -2124,13 +2124,14 @@ fn a_relocated_makeblastdb_long_name_names_output_dbname_not_host_outside() {
     ])
     .unwrap();
     let calls = emitted();
+    // Multi-sequence input opens LMDB when publishing the first sequence (exit 2, database error).
     assert_eq!(
         calls.last().unwrap(),
-        &(STREAM_RESPONSE, b"{\"status\":1}".to_vec())
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
     );
     assert_eq!(
         String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
-        "LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n"
+        "LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n"
     );
     assert!(files(&frames(&calls)).is_empty());
 }

@@ -341,18 +341,25 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
   it('rejects a 252-byte makeblastdb -out inside /work and in ../ as the CLI does for v4 and v5 (PR #1737 R2)', async () => {
     const worker = runtime();
     const longName = 'A'.repeat(252);
-    const input = memoryFile('ns.fna', corpus('ns.fna'));
+    const multiSeq = memoryFile('ns.fna', corpus('ns.fna'));
+    const oneSeq = memoryFile('one.fa', '>s1\nACGTACGTACGTACGTACGTAAACCCGGGTTT\n');
 
-    for (const [version, out, expectedStatus, expectedStderr] of [
-      ['5', longName, 1, 'LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n'],
-      ['5', `../${longName}`, 1, 'LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n'],
+    for (const [inputName, inputFile, version, out, expectedStatus, expectedStderr] of [
+      ['one.fa', oneSeq, '5', longName, 1, 'LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n'],
+      ['one.fa', oneSeq, '5', `../${longName}`, 1, 'LOSAT database creation error: LMDB runtime error: mdb_env_open: File name too long\n'],
+      ['ns.fna', multiSeq, '5', longName, 2, 'LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n'],
+      ['ns.fna', multiSeq, '5', `../${longName}`, 2, 'LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n'],
       [
+        'ns.fna',
+        multiSeq,
         '4',
         longName,
         2,
         `LOSAT database error: No alias or index file found for nucleotide database [/work/${longName}] in search path [/work::]. Please verify the spelling of the BLAST database and its molecule type.\n`,
       ],
       [
+        'ns.fna',
+        multiSeq,
         '4',
         `../${longName}`,
         2,
@@ -361,12 +368,12 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     ] as const) {
       const run = posts();
       const done = await worker.tool(
-        toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-out', out], [input]),
+        toolOf(['makeblastdb', '-in', inputName, '-dbtype', 'nucl', '-blastdb_version', version, '-out', out], [inputFile]),
         run,
       );
-      expect(done.status, `v${version} -out ${out.slice(0, 6)}`).toBe(expectedStatus);
-      expect(joined(run.stderr).toString(), `v${version} -out ${out.slice(0, 6)}`).toBe(expectedStderr);
-      expect(filesOf(run.frames), `v${version} -out ${out.slice(0, 6)}`).toEqual([]);
+      expect(done.status, `${inputName} v${version} -out ${out.slice(0, 6)}`).toBe(expectedStatus);
+      expect(joined(run.stderr).toString(), `${inputName} v${version} -out ${out.slice(0, 6)}`).toBe(expectedStderr);
+      expect(filesOf(run.frames), `${inputName} v${version} -out ${out.slice(0, 6)}`).toEqual([]);
     }
   });
 });

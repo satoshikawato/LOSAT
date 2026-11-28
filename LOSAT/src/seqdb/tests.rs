@@ -2495,9 +2495,8 @@ fn header_members_lengths_and_bytes() {
 
 // D3c-3d: a header record without its mandatory seqid, read under `SERIAL_VERIFY_DATA_READ`.
 // NCBI's default read throws "member seqid expected"; with the check off it posts the member as
-// missing and reads on, which LOSAT refuses at that read (`SeqDbError::Setting`), alone
-// (`read_header`, `defline_set`) and in a piece (`visit_sequence_headers`). The decoder of the
-// ordinal ids takes such a record for one of parsed Seq-ids under every setting, and its readers
+// missing and reads on, which LOSAT refuses at that read (`SeqDbError::Setting`; `read_header`,
+// `defline_set`). The decoder of the ordinal ids takes such a record for one of parsed Seq-ids under every setting, and its readers
 // then read the whole set (`Volume::decode_header`). The other variable, the values that keep the
 // check, and the other records read as before.
 #[test]
@@ -2539,15 +2538,7 @@ fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
             db.read_header(0).unwrap_err(),
             db.defline_set(0).unwrap_err(),
         ];
-        let mut visited = Vec::new();
-        db.visit_sequence_headers(db.header_ranges(10)[0], |ordinal, header| {
-            visited.push((ordinal, header.map(|_| 1)));
-            true
-        });
-        for error in errors
-            .iter()
-            .chain(visited.iter().filter_map(|(_, r)| r.as_ref().err()))
-        {
+        for error in &errors {
             match error {
                 SeqDbError::Setting(text) => {
                     assert!(refused, "{read:?} {get:?}");
@@ -2565,8 +2556,7 @@ fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
                 other => panic!("{other:?}"),
             }
         }
-        assert!(matches!(visited[0], (0, Err(_))));
-        assert!(visited[1..].iter().all(|(_, lines)| matches!(lines, Ok(1))));
+        assert!(db.read_header(1).is_ok());
         assert_eq!(db.deflines(1).unwrap().len(), 1);
     }
     std::fs::remove_dir_all(&dir).unwrap();

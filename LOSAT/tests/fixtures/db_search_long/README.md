@@ -106,5 +106,18 @@ psiblast -query pz_q3.faa -subject pz_r.faa $P -outfmt "$F" -sum_stats true > ph
 psiblast -query pz_q3.faa -subject pz_r.faa $P -outfmt 0 > phi_merge.q3.sub.0.out
 ```
 
+`pz_r_end` is `pz_r` truncated one residue after `pz_q3` (5,000,013 residues), so the merged HSP's edit script runs
+past the subject's end as well: `-subject` triggers NCBI's `s_RemapToSubjectLoc` (`send` 5,000,013, invalidated score
+`-1` / `-1.0` / `0.0`, trailing subject end gaps shown as spaces, `qcovhsp` from the Seq-align span), while `-db`
+keeps the un-remapped Seq-align (`send` 5,000,024):
+
+```
+makeblastdb -in pz_r_end.faa -dbtype prot -out pr_end
+psiblast -query pz_q3.faa -subject pz_r_end.faa $P -outfmt "$F" > phi_merge.q3.end.sub.6.out
+psiblast -query pz_q3.faa -subject pz_r_end.faa $P -outfmt 0 > phi_merge.q3.end.sub.0.out
+psiblast -query pz_q3.faa -db pr_end $P -outfmt "$F" > phi_merge.q3.end.db.6.out
+psiblast -query pz_q3.faa -db pr_end $P -outfmt 0 > phi_merge.q3.end.db.0.out
+```
+
 The test compares outfmt 0 in LOSAT's words (`wording::losat_output_bytes`) and without the line of the database's
 `Posted date:`.

@@ -2481,18 +2481,26 @@ impl<'a> TabularWriter<'a> {
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
             Some((qrow, srow)) => {
-                let (mut ident, mut positive) = (0usize, 0usize);
-                for (&q, &s) in qrow.iter().zip(srow) {
-                    if q == s {
-                        ident += 1;
-                        positive += 1;
-                    } else if self.matrix.is_some_and(|matrix| {
-                        crate::utils::matrix::protein_display_score(matrix, q, s) > 0
-                    }) {
-                        positive += 1;
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+                let q_span = row_end_gaps(hsp.ops, AlignRow::Query).span(qrow.len());
+                let s_span = row_end_gaps(hsp.ops, AlignRow::Subject).span(srow.len());
+                if q_span == (0, qrow.len()) && s_span == (0, srow.len()) {
+                    let (mut ident, mut positive) = (0usize, 0usize);
+                    for (&q, &s) in qrow.iter().zip(srow) {
+                        if q == s {
+                            ident += 1;
+                            positive += 1;
+                        } else if self.matrix.is_some_and(|matrix| {
+                            crate::utils::matrix::protein_display_score(matrix, q, s) > 0
+                        }) {
+                            positive += 1;
+                        }
                     }
+                    (ident, positive)
+                } else {
+                    count_row_ident_and_positives_end_gaps(qrow, srow, q_span, s_span, self.matrix)
                 }
-                (ident, positive)
             }
             None => (hsp.num_ident, hsp.num_ident),
         };
@@ -2875,6 +2883,33 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
     } else {
         letter
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Identities and positives of tabular rows that carry leading or trailing end gaps (rendered as
+/// spaces rather than `-`).
+#[cold]
+#[inline(never)]
+fn count_row_ident_and_positives_end_gaps(
+    qrow: &[u8],
+    srow: &[u8],
+    q_span: (usize, usize),
+    s_span: (usize, usize),
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    let (mut ident, mut positive) = (0usize, 0usize);
+    for (col, (&q, &s)) in qrow.iter().zip(srow).enumerate() {
+        let q = end_char(q, col, q_span);
+        let s = end_char(s, col, s_span);
+        if q == s {
+            ident += 1;
+            positive += 1;
+        } else if matrix.is_some_and(|m| crate::utils::matrix::protein_display_score(m, q, s) > 0) {
+            positive += 1;
+        }
+    }
+    (ident, positive)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986

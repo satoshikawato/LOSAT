@@ -3723,9 +3723,10 @@ fn build_pairwise_hits(
             let (Some(query), Some(subject)) = (&query_seq, &subject_seq) else {
                 anyhow::bail!("unimplemented BLASTP report alignment for final HSP");
             };
-            crate::report::row_letters::display_positives(
+            crate::report::row_letters::display_positives_with_ops(
                 query.as_bytes(),
                 subject.as_bytes(),
+                hit.gap_info.as_deref().unwrap_or_default(),
                 matrix,
                 query_letters.case(),
             )
@@ -10801,7 +10802,16 @@ fn run_call(
     // does not.
     let format_plans: &[BlastpReport] = &requested_formats;
     // Final hits in record coordinates (`shift_hsp_to_records`) and PHI-BLAST per-occurrence split.
-    shift_and_split_hit_lists(&mut hit_lists, ranges, phi_call.as_mut());
+    shift_and_split_hit_lists(
+        &mut hit_lists,
+        ranges,
+        phi_call.as_mut(),
+        database.is_none(),
+        query_records,
+        &args,
+        shown_subjects,
+        subjects,
+    )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:271-327
     // The rendered rows of the HSPs of the queries `window` (`PairwiseHit`, in the order of the
     // lists): each row is read from the searched letters, so its hit moves back from the records
@@ -11542,24 +11552,43 @@ fn start_phi_call<'s, 'a>(
 }
 
 /// Shifts final hit coordinates into record coordinates (`shift_hsp_to_records`) and, for
-/// PHI-BLAST, splits each query's final hit list by pattern occurrence (`PHIBlast_HSPResultsSplit`).
+/// PHI-BLAST, splits each query's final hit list by pattern occurrence (`PHIBlast_HSPResultsSplit`)
+/// and remaps any `-subject` HSP whose Seq-align runs past the searched subject's length
+/// (`s_RemapToSubjectLoc`).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-986
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1970-1973
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
+#[allow(clippy::too_many_arguments)]
 fn shift_and_split_hit_lists(
     hit_lists: &mut [Option<BlastpHitList>],
     ranges: &BlastpRanges<'_>,
     phi_call: Option<&mut phi_hooks::PhiCall<'_>>,
-) {
-    for hit_list in hit_lists.iter_mut().flatten() {
-        for hsp_list in &mut hit_list.hsplist_array {
-            for hsp in &mut hsp_list.hsps {
-                shift_hsp_to_records(hsp, ranges);
+    is_subject_input: bool,
+    query_records: &[FastaRecord],
+    args: &ResolvedBlastpArgs,
+    shown_subjects: ShownSubjects<'_>,
+    subjects: &[EncodedProtein],
+) -> Result<()> {
+    let shift = |lists: &mut [Option<BlastpHitList>]| {
+        for hit_list in lists.iter_mut().flatten() {
+            for hsp_list in &mut hit_list.hsplist_array {
+                for hsp in &mut hsp_list.hsps {
+                    shift_hsp_to_records(hsp, ranges);
+                }
             }
         }
-    }
+    };
     if let Some(phi) = phi_call {
         phi.split_occurrences(hit_lists);
+        if is_subject_input {
+            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects)?;
+        }
+        for occ_lists in phi.occurrence_lists_mut() {
+            shift(occ_lists);
+        }
     }
+    shift(hit_lists);
+    Ok(())
 }
 
 /// Shared inputs for rendering pairwise alignment rows (`PairwiseHit`) from final hit lists.

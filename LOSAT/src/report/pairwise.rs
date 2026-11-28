@@ -2086,18 +2086,31 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     let [query_span, subject_span] = row_spans(ops, [q_chars.len(), s_chars.len()]);
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
     // The rows may carry lowercase masking, which NCBI applies only when it prints a
     // row (showalign.cpp:2495-2521), so they are compared without case, and the protein
     // middle line shows the uppercase residue; a PSSM query's Bioseq letters compare as they are
-    // (`row_letters::QueryCase`).
+    // (`row_letters::QueryCase`), and a row's end gaps are spaces (`query_span`, `subject_span`).
     let compared = query_case.compared_letters();
+    let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
     let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
+        let start = columns.start;
         let middle = q_chars[columns.clone()]
             .iter()
             .zip(s_chars[columns].iter())
-            .map(|(&q, s)| {
-                let q = char::from(compared[usize::from(q as u8)]);
-                let s = s.to_ascii_uppercase();
+            .enumerate()
+            .map(|(offset, (&q, &s))| {
+                let col = start + offset;
+                let q = if has_end_gaps && (col < query_span.0 || col >= query_span.1) {
+                    ' '
+                } else {
+                    char::from(compared[usize::from(q as u8)])
+                };
+                let s = if has_end_gaps && (col < subject_span.0 || col >= subject_span.1) {
+                    ' '
+                } else {
+                    s.to_ascii_uppercase()
+                };
                 if nucleotide {
                     if q == s {
                         '|'

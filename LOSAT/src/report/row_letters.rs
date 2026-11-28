@@ -195,6 +195,59 @@ pub(crate) fn display_positives(
         .count()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2154
+/// [`display_positives`] with any leading or trailing end gaps of `ops` (`serial::seqalign::row_end_gaps`)
+/// read as NCBI's end character, a space (`b' '`), rather than `-`: where a row's letters end in
+/// `-` (a PHI-BLAST HSP past the end of its query) facing an end gap on the other row (a `-subject`
+/// alignment truncated by `s_RemapToSubjectLoc`), `-` and ` ` are neither identical nor positive.
+pub(crate) fn display_positives_with_ops(
+    query: &[u8],
+    subject: &[u8],
+    ops: &[GapEditOp],
+    matrix: ScoringMatrix,
+    case: QueryCase,
+) -> usize {
+    use super::serial::seqalign::{row_end_gaps, AlignRow};
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(query.len());
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(subject.len());
+    if q_span == (0, query.len()) && s_span == (0, subject.len()) {
+        return display_positives(query, subject, matrix, case);
+    }
+    display_positives_end_gaps(query, subject, q_span, s_span, matrix, case)
+}
+
+#[cold]
+#[inline(never)]
+fn display_positives_end_gaps(
+    query: &[u8],
+    subject: &[u8],
+    q_span: (usize, usize),
+    s_span: (usize, usize),
+    matrix: ScoringMatrix,
+    case: QueryCase,
+) -> usize {
+    let compared = case.compared_letters();
+    query
+        .iter()
+        .zip(subject)
+        .enumerate()
+        .filter(|&(col, (&q, &s))| {
+            let q = if col < q_span.0 || col >= q_span.1 {
+                b' '
+            } else {
+                compared[usize::from(q)]
+            };
+            let s = if col < s_span.0 || col >= s_span.1 {
+                b' '
+            } else {
+                s.to_ascii_uppercase()
+            };
+            q == s || crate::utils::matrix::protein_display_score(matrix, q, s) > 0
+        })
+        .count()
+}
+
 #[cfg(test)]
 #[path = "row_letters_tests.rs"]
 mod tests;

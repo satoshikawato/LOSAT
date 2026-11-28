@@ -326,6 +326,16 @@ fn write_merge_inputs(dir: &Path) {
         let mut subject = letters_of(MERGE_BACKGROUND, 31, 5_000_300);
         subject[at..at + copy.len()].copy_from_slice(copy);
         write_fasta(&dir.join(format!("{name}.faa")), &[(name, &subject[..])]);
+        if name == "pz_r" {
+            // One residue past `pz_q3` at the end of the subject (`5,000,013`): the merged HSP's
+            // edit script runs past the subject's end, so `-subject` triggers NCBI's
+            // `s_RemapToSubjectLoc` while `-db` keeps the un-remapped Seq-align.
+            let end_len = at + copy.len() + 1;
+            write_fasta(
+                &dir.join("pz_r_end.faa"),
+                &[("pz_r_end", &subject[..end_len])],
+            );
+        }
     }
     std::fs::write(dir.join("zf.pat"), ZINC_FINGER).unwrap();
 }
@@ -361,7 +371,11 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     std::fs::create_dir_all(dir).unwrap();
     write_merge_inputs(dir);
     // The reports name the inputs as given (outfmt 0's database title): relative names in `dir`.
-    for (input, db) in [("pz_s.faa", "pz"), ("pz_r.faa", "pr")] {
+    for (input, db) in [
+        ("pz_s.faa", "pz"),
+        ("pz_r.faa", "pr"),
+        ("pz_r_end.faa", "pr_end"),
+    ] {
         let made = losat()
             .current_dir(dir)
             .args(["makeblastdb", "-in", input, "-dbtype", "prot", "-out", db])
@@ -402,11 +416,16 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     // The third query's merged HSP aligns its pattern region two letters past the query's end:
     // NCBI reads the zero bytes after the query's letters there.
     let (sub, db) = (["-subject", "pz_r.faa"], ["-db", "pr"]);
+    let (sub_end, db_end) = (["-subject", "pz_r_end.faa"], ["-db", "pr_end"]);
     for (label, target, outfmt, extra) in [
         ("sub.6", sub, MERGE_OUTFMT, NONE),
         ("db.6", db, MERGE_OUTFMT, NONE),
         ("ss.sub.6", sub, MERGE_OUTFMT, SUM_STATS),
         ("sub.0", sub, "0", NONE),
+        ("end.sub.6", sub_end, MERGE_OUTFMT, NONE),
+        ("end.sub.0", sub_end, "0", NONE),
+        ("end.db.6", db_end, MERGE_OUTFMT, NONE),
+        ("end.db.0", db_end, "0", NONE),
     ] {
         cases.push((
             format!("q3.{label}"),

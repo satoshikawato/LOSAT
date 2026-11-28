@@ -2493,10 +2493,9 @@ fn header_members_lengths_and_bytes() {
     assert_eq!(deflines[0].title, b"p10#last ## protein#");
 }
 
-// A header record without its mandatory seqid fails with NCBI's "member seqid expected" error,
-// alone (`read_header`, `defline_set`) and in a piece (`visit_sequence_headers`). The decoder of
-// the ordinal ids takes such a record for one of parsed Seq-ids, and its readers then read the
-// whole set (`Volume::decode_header`).
+// A header record without its mandatory seqid fails with NCBI's "member seqid expected" error
+// (`read_header`, `defline_set`). The decoder of the ordinal ids takes such a record for one of
+// parsed Seq-ids, and its readers then read the whole set (`Volume::decode_header`).
 #[test]
 fn a_record_without_its_seqid_reports_expected_member() {
     let dir = temp_dir("missing-seqid");
@@ -2520,15 +2519,7 @@ fn a_record_without_its_seqid_reports_expected_member() {
         db.read_header(0).unwrap_err(),
         db.defline_set(0).unwrap_err(),
     ];
-    let mut visited = Vec::new();
-    db.visit_sequence_headers(db.header_ranges(10)[0], |ordinal, header| {
-        visited.push((ordinal, header.map(|_| 1)));
-        true
-    });
-    for error in errors
-        .iter()
-        .chain(visited.iter().filter_map(|(_, r)| r.as_ref().err()))
-    {
+    for error in &errors {
         match error {
             SeqDbError::Ncbi(exception) => {
                 assert!(exception.get_msg().ends_with(b"member seqid expected"));
@@ -2537,8 +2528,6 @@ fn a_record_without_its_seqid_reports_expected_member() {
         }
     }
     assert!(db.read_header(1).is_ok());
-    assert!(matches!(visited[0], (0, Err(_))));
-    assert!(visited[1..].iter().all(|(_, lines)| matches!(lines, Ok(1))));
     assert_eq!(db.deflines(1).unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }

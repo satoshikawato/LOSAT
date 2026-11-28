@@ -30,9 +30,9 @@ use std::io::Read;
 
 use super::bioseq::{Bioseq, DeltaFix, ParsedIds, SeqData};
 use pack::Ncbi4naBuilder;
+pub(crate) use reader::ResidueStore;
 use reader::{
-    DeltaSeq, FastaReader, Ncbi4naResidues, ReadError, ReaderFlags, ReaderWarning, ResidueStore,
-    SeqInst,
+    DeltaSeq, FastaReader, Letters, Ncbi4naResidues, ReadError, ReaderFlags, ReaderWarning, SeqInst,
 };
 
 /// An error that ends the reading: its message and how makeblastdb reports it.
@@ -77,23 +77,143 @@ impl SourceError {
 /// A warning line of the reader (without the final newline).
 pub type Warn<'a> = &'a mut dyn FnMut(&[u8]);
 
-/// `CFastaBioseqSource`: the sequences of one FASTA input, one at a time.
-pub struct FastaBioseqSource<R: Read> {
+/// How a [`TypedBioseqSource`] runs `s_FixBioseqDeltas` on the reader's `SeqInst`.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:290-398
+pub(crate) trait FixDelta<D> {
+    /// Applies `s_FixBioseqDeltas` to `inst`.
+    fn fix(inst: SeqInst<D>) -> Result<Fixed, std::collections::TryReserveError>;
+}
+
+/// `s_FixBioseqDeltas` for nucleotide records stored as NCBI4na codes.
+pub(crate) struct FixNucleotide;
+
+impl FixDelta<Ncbi4naBuilder> for FixNucleotide {
+    #[inline]
+    fn fix(inst: SeqInst<Ncbi4naBuilder>) -> Result<Fixed, std::collections::TryReserveError> {
+        fix_bioseq_deltas(inst)
+    }
+}
+
+/// `s_FixBioseqDeltas` for protein records stored as NCBIeaa letters.
+pub(crate) struct FixProtein;
+
+impl FixDelta<Vec<u8>> for FixProtein {
+    #[inline]
+    fn fix(inst: SeqInst<Vec<u8>>) -> Result<Fixed, std::collections::TryReserveError> {
+        Ok(fix_protein(inst))
+    }
+}
+
+/// `s_FixBioseqDeltas` for test-only nucleotide records stored as IUPACna letters.
+#[cfg(test)]
+struct FixNucleotideLetters;
+
+#[cfg(test)]
+impl FixDelta<Vec<u8>> for FixNucleotideLetters {
+    #[inline]
+    fn fix(inst: SeqInst<Vec<u8>>) -> Result<Fixed, std::collections::TryReserveError> {
+        tests::fix_bioseq_deltas_of_letters(inst)
+    }
+}
+
+/// `CFastaBioseqSource` specialized to one residue store `S` and its delta fix `F`, so
+/// `BuildDatabase::add_fasta` chooses the molecule type once before its loop instead of
+/// matching on `SourceReader` for every sequence.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:701-734,755-792
+pub(crate) struct TypedBioseqSource<R: Read, S: ResidueStore, F: FixDelta<S::Delta>> {
     /// `m_FastaReader` with its `m_LineReader`; `None` once `GetNext` has reset the line
     /// reader (the end of the input) or thrown.
-    reader: Option<SourceReader<R>>,
+    reader: Option<FastaReader<R, S>>,
+    _fix: std::marker::PhantomData<F>,
+}
+
+impl<R: Read> TypedBioseqSource<R, Ncbi4naResidues, FixNucleotide> {
+    /// Nucleotide `CFastaBioseqSource` keeping residues as NCBI4na codes.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:701-734
+    pub(crate) fn nucleotide(input: R, parse_ids: bool) -> Self {
+        Self {
+            reader: Some(FastaReader::nucleotide_db(input, parse_ids)),
+            _fix: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<R: Read> TypedBioseqSource<R, Letters, FixProtein> {
+    /// Protein `CFastaBioseqSource` keeping residues as NCBIeaa letters.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:701-734
+    pub(crate) fn protein(input: R, parse_ids: bool) -> Self {
+        Self {
+            reader: Some(FastaReader::new(
+                input,
+                ReaderFlags::fasta_bioseq_source(true, parse_ids),
+            )),
+            _fix: std::marker::PhantomData,
+        }
+    }
+}
+
+#[cfg(test)]
+impl<R: Read> TypedBioseqSource<R, Letters, FixNucleotideLetters> {
+    /// Test-only nucleotide `CFastaBioseqSource` keeping residues as IUPACna letters.
+    fn nucleotide_letters(input: R, parse_ids: bool) -> Self {
+        Self {
+            reader: Some(FastaReader::new(
+                input,
+                ReaderFlags::fasta_bioseq_source(false, parse_ids),
+            )),
+            _fix: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<R: Read, S: ResidueStore, F: FixDelta<S::Delta>> TypedBioseqSource<R, S, F> {
+    /// The source with its reader's positions counted modulo `modulus`
+    /// (`FastaReader::with_seq_pos_modulus`).
+    #[cfg(test)]
+    fn with_seq_pos_modulus(mut self, modulus: u64) -> Self {
+        self.reader = self
+            .reader
+            .map(|reader| reader.with_seq_pos_modulus(modulus));
+        self
+    }
+
+    /// `CFastaBioseqSource::GetNext`, then `CWriteDB::ExtractBioseqDeflines` and
+    /// `s_FixBioseqDeltas`: the next sequence, or `None` at the end of the input.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:755-792
+    pub(crate) fn next_bioseq(&mut self, warn: Warn<'_>) -> Result<Option<Bioseq>, SourceError> {
+        let Some(reader) = self.reader.as_mut() else {
+            return Ok(None);
+        };
+        let next = next_of(reader, warn, F::fix);
+        // The reader ends with the input and at an error.
+        if !matches!(next, Ok(Some(_))) {
+            self.reader = None;
+        }
+        next
+    }
+}
+
+/// `CFastaBioseqSource`: the sequences of one FASTA input, one at a time.
+pub struct FastaBioseqSource<R: Read> {
+    /// `m_FastaReader` with its `m_LineReader`, chosen for the molecule type.
+    reader: SourceReader<R>,
 }
 
 /// The reader of a source, with the store of residues that its sequences' data is made from.
 enum SourceReader<R: Read> {
     /// Nucleotide input: NCBI4na codes (`reader::Ncbi4naResidues`).
-    Nucleotide(FastaReader<R, Ncbi4naResidues>),
+    Nucleotide(TypedBioseqSource<R, Ncbi4naResidues, FixNucleotide>),
     /// Protein input: NCBIeaa letters, which are the sequence data.
-    Protein(FastaReader<R>),
+    Protein(TypedBioseqSource<R, Letters, FixProtein>),
     /// Nucleotide input read into letters and fixed from them
     /// (`tests::fix_bioseq_deltas_of_letters`): the tests' reference for `Nucleotide`.
     #[cfg(test)]
-    NucleotideLetters(FastaReader<R>),
+    NucleotideLetters(TypedBioseqSource<R, Letters, FixNucleotideLetters>),
 }
 
 /// The length (`Seq-inst.length`), the sequence data and what the fix made of a delta
@@ -109,16 +229,11 @@ impl<R: Read> FastaBioseqSource<R> {
     /// The flags are cited at `reader::ReaderFlags::fasta_bioseq_source`.
     pub fn with_parse_ids(input: R, is_protein: bool, parse_ids: bool) -> Self {
         let reader = if is_protein {
-            SourceReader::Protein(FastaReader::new(
-                input,
-                ReaderFlags::fasta_bioseq_source(true, parse_ids),
-            ))
+            SourceReader::Protein(TypedBioseqSource::protein(input, parse_ids))
         } else {
-            SourceReader::Nucleotide(FastaReader::nucleotide_db(input, parse_ids))
+            SourceReader::Nucleotide(TypedBioseqSource::nucleotide(input, parse_ids))
         };
-        Self {
-            reader: Some(reader),
-        }
+        Self { reader }
     }
 
     /// The nucleotide source of `with_parse_ids` whose reader keeps the residues as letters,
@@ -126,10 +241,9 @@ impl<R: Read> FastaBioseqSource<R> {
     #[cfg(test)]
     pub(crate) fn nucleotide_letters(input: R, parse_ids: bool) -> Self {
         Self {
-            reader: Some(SourceReader::NucleotideLetters(FastaReader::new(
-                input,
-                ReaderFlags::fasta_bioseq_source(false, parse_ids),
-            ))),
+            reader: SourceReader::NucleotideLetters(TypedBioseqSource::nucleotide_letters(
+                input, parse_ids,
+            )),
         }
     }
 
@@ -137,17 +251,17 @@ impl<R: Read> FastaBioseqSource<R> {
     /// (`FastaReader::with_seq_pos_modulus`).
     #[cfg(test)]
     pub(crate) fn with_seq_pos_modulus(mut self, modulus: u64) -> Self {
-        self.reader = self.reader.map(|reader| match reader {
-            SourceReader::Nucleotide(reader) => {
-                SourceReader::Nucleotide(reader.with_seq_pos_modulus(modulus))
+        self.reader = match self.reader {
+            SourceReader::Nucleotide(source) => {
+                SourceReader::Nucleotide(source.with_seq_pos_modulus(modulus))
             }
-            SourceReader::Protein(reader) => {
-                SourceReader::Protein(reader.with_seq_pos_modulus(modulus))
+            SourceReader::Protein(source) => {
+                SourceReader::Protein(source.with_seq_pos_modulus(modulus))
             }
-            SourceReader::NucleotideLetters(reader) => {
-                SourceReader::NucleotideLetters(reader.with_seq_pos_modulus(modulus))
+            SourceReader::NucleotideLetters(source) => {
+                SourceReader::NucleotideLetters(source.with_seq_pos_modulus(modulus))
             }
-        });
+        };
         self
     }
 
@@ -171,22 +285,12 @@ impl<R: Read> FastaBioseqSource<R> {
     /// message (LOSAT's text: NCBI's line reader throws a `CIOException` "Read error").
     /// After an error the source returns `None`.
     pub fn next_bioseq(&mut self, warn: Warn<'_>) -> Result<Option<Bioseq>, SourceError> {
-        let next = match &mut self.reader {
-            None => return Ok(None),
-            Some(SourceReader::Nucleotide(reader)) => next_of(reader, warn, fix_bioseq_deltas),
-            Some(SourceReader::Protein(reader)) => {
-                next_of(reader, warn, |inst| Ok(fix_protein(inst)))
-            }
+        match &mut self.reader {
+            SourceReader::Nucleotide(source) => source.next_bioseq(warn),
+            SourceReader::Protein(source) => source.next_bioseq(warn),
             #[cfg(test)]
-            Some(SourceReader::NucleotideLetters(reader)) => {
-                next_of(reader, warn, tests::fix_bioseq_deltas_of_letters)
-            }
-        };
-        // The reader ends with the input and at an error.
-        if !matches!(next, Ok(Some(_))) {
-            self.reader = None;
+            SourceReader::NucleotideLetters(source) => source.next_bioseq(warn),
         }
-        next
     }
 }
 

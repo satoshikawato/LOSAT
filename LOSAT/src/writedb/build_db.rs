@@ -17,7 +17,7 @@ use super::bioseq::{Bioseq, DeltaFix, ParsedIds};
 use super::convert::{short_nucleotide_data, ShortNucleotideData};
 use super::deflines;
 use super::dir_entry;
-use super::fasta_source::{FastaBioseqSource, SourceErrorKind, Warn};
+use super::fasta_source::{FixDelta, ResidueStore, SourceErrorKind, TypedBioseqSource, Warn};
 use super::mask_data::range_set::address_order_refusal;
 use super::mask_data::{ranges_are_empty, MaskedRangeSet};
 use super::platform::Platform;
@@ -753,9 +753,9 @@ impl<'a> BuildDatabase<'a> {
     // sequence over; its errors arrive as errors of the source. What it makes of a delta
     // that `Seq-inst.length` does not describe meets the sequence here (`delta_fix`).
     /// `AddSequences` of an `IBioseqSource`: `true` when a sequence was added.
-    fn add_sequences<R: Read>(
+    fn add_sequences<R: Read, S: ResidueStore, F: FixDelta<S::Delta>>(
         &mut self,
-        source: &mut FastaBioseqSource<R>,
+        source: &mut TypedBioseqSource<R, S, F>,
         warn: Warn<'_>,
     ) -> Result<bool, WriteDbError> {
         let mut found = false;
@@ -919,9 +919,14 @@ impl<'a> BuildDatabase<'a> {
         fasta_file: R,
         warn: Warn<'_>,
     ) -> Result<(), WriteDbError> {
-        let mut source =
-            FastaBioseqSource::with_parse_ids(fasta_file, self.is_protein, self.parse_ids);
-        let result = match self.add_sequences(&mut source, &mut *warn) {
+        let added = if self.is_protein {
+            let mut source = TypedBioseqSource::protein(fasta_file, self.parse_ids);
+            self.add_sequences(&mut source, &mut *warn)
+        } else {
+            let mut source = TypedBioseqSource::nucleotide(fasta_file, self.parse_ids);
+            self.add_sequences(&mut source, &mut *warn)
+        };
+        let result = match added {
             Ok(true) => Ok(()),
             Ok(false) => Err(WriteDbError::Creation("No sequences added".to_string())),
             Err(error) => Err(error),

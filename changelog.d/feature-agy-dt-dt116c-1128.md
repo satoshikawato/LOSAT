@@ -1,7 +1,5 @@
-- BLASTN: preliminary score-only greedy alignment (`x_greedy_fused`) cuts inner-loop register
-  pressure and cold-cell call overhead by using branchless `select_unpredictable` for the diagonal
-  recurrence, packing `(curr_extent, curr_diag)` into one `i64` key, moving `longest_match_run` to
-  the cold state so `x_cell_cold` takes six register arguments without `sret`, outlining the
-  non-unit `xdrop_score` floating-point division, and giving each `(REVERSE, WIDE)` instance its own
-  stack frame. On 1-core timed runs (megablast), cycles drop 8.7% on QIIME 2, 8.3% on rBLAST, and
-  4.5% on ECTyper with identical output bytes and max RSS.
+- BLASTN megablast is faster: the score-only greedy extension that starts each gapped alignment runs
+  fewer instructions. At one thread the search takes 8.7 % fewer CPU cycles on a QIIME 2 mock-community
+  search, 8.3 % fewer on rBLAST's 16S rRNA example and 4.5 % fewer on an ECTyper search (instructions
+  10.4 %, 10.5 % and 5.7 % fewer); with `-reward 4 -penalty -5` the QIIME 2 and rBLAST searches run
+  11.7 % and 12.3 % fewer instructions. Reports and peak memory do not change.

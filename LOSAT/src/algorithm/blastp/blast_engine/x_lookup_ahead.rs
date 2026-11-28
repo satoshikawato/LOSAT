@@ -1015,9 +1015,8 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
             let (result, built) = x_run_with_build_ahead(
                 move || x_build_ahead(args, next, batch_size, pool),
                 |spawn| {
-                    // On this thread, when the block's last table is ready (its own, or its last
-                    // query chunk's): the next table's vectors are made ready here, then its build
-                    // is spawned.
+                    // On this thread, when the block's own table is ready: the next table's vectors
+                    // are made ready here, then its build is spawned.
                     let start_next = |lookup: &BlastpRuntimeLookup| {
                         if x_make_room(pool, lookup, largest_hits, next_words) {
                             spawn();

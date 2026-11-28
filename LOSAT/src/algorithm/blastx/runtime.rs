@@ -24,6 +24,8 @@ use anyhow::Result;
 // The redo of a batch's matches with composition-based statistics (a child module, so that it uses
 // the private types of this file).
 mod kappa_batch;
+#[cfg(feature = "parallel")]
+pub(crate) mod x_redo_board;
 use kappa_batch::KappaBatch;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1777
 /// The query offset, query end and context length of an HSP (`Blast_HSPQueryCoverageTest`):
@@ -432,6 +434,8 @@ pub(crate) fn x_search_unit_in_pool<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: super::search::x_bx_mem::redo_board(pool).cloned(),
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -466,6 +470,8 @@ pub(crate) fn search_internal_observed<'a>(
         subjects,
         x_cursor: subjects.x_cursor(),
         x_residues: subjects.x_residue_pass(),
+        #[cfg(feature = "parallel")]
+        x_redo_board: None,
         // The Gumbel block's length of the e-values (`SubjectNumbers::gumbel_total`).
         db_length: subjects.numbers()?.gumbel_total,
         ordinal: 0,
@@ -489,6 +495,9 @@ struct Runtime<'a> {
     /// The residues that the `-ungapped` sink reads of a database
     /// read in blocks.
     x_residues: Option<super::x_db_stream::XPass<'a>>,
+    /// Run-scoped board of active composition-redo flows (`x_redo_board.rs`).
+    #[cfg(feature = "parallel")]
+    x_redo_board: Option<std::sync::Arc<x_redo_board::XRedoBoard>>,
     db_length: i64,
     ordinal: usize,
     stream: Option<HspStream>,

@@ -345,7 +345,7 @@ impl Runtime<'_> {
         #[cfg(feature = "parallel")]
         let x_flow = self.observer.x_redo_flow().unwrap_or_else(x_redo_flow);
         #[cfg(feature = "parallel")]
-        let x_workers = if x_bx_par_rule(|| {
+        let x_par_workers = if x_bx_par_rule(|| {
             self.observer.x_passive()
                 && !x_inner_serial()
                 && rayon::current_thread_index().is_some()
@@ -357,7 +357,16 @@ impl Runtime<'_> {
             // per match). Not the share the cap leaves a batch of one task for its subject flow
             // (`x_bx_mem::flow_threads`): a redo that ends a search alone would keep that share
             // (4 of 32 threads at the end of q200k `-use_sw_tback`, 2.5 times the batches' time).
-            (0..x_kappa_workers(rayon::current_num_threads(), matches.len()))
+            x_kappa_workers(rayon::current_num_threads(), matches.len())
+        } else {
+            0
+        };
+        // With `LOSAT_X_BXREDOFLOW=0` (fork-join batches), allocate all `x_par_workers` up front
+        // as before. With the flow on, workers are built lazily on demand (`x_redo_board.rs`) only
+        // when a helper or waiting owner evaluates a match of this batch.
+        #[cfg(feature = "parallel")]
+        let x_workers = if x_par_workers > 0 && !x_flow {
+            (0..x_par_workers)
                 .map(|_| {
                     Ok(std::sync::Mutex::new(XKappaWorker(state.x_for_thread(
                         batch,
@@ -369,13 +378,10 @@ impl Runtime<'_> {
         } else {
             Vec::new()
         };
-        // `x_workers` has one entry per pool thread, or one per match where there are fewer
-        // matches (`x_kappa_workers`); none outside a pool (asking Rayon for the thread count
-        // there would start its global pool).
         // No NCBI counterpart: size of one speculative batch (scheduling only); it does not
         // change any value NCBI computes.
         #[cfg(feature = "parallel")]
-        let x_batch = x_workers.len().saturating_mul(32).max(64);
+        let x_batch = x_par_workers.saturating_mul(32).max(64);
         // No NCBI counterpart: stage report for the thread-use statistics; it does not change
         // any value NCBI computes.
         #[cfg(feature = "parallel")]
@@ -383,39 +389,46 @@ impl Runtime<'_> {
             "blastx",
             "kappa_redo",
             matches.len(),
-            !x_workers.is_empty(),
+            x_par_workers > 0,
         );
         // EXPERIMENT (LOSAT_X_BXREDOFLOW, in the strict set: on unless `=0`): the matches ahead
-        // are redone as a flow (`utils::xahead`) instead of in the fork-join batches below: the
-        // loop's thread offers the next `x_batch` matches as it walks the stream (those the guess
-        // `XPending` lets through, up to the first it cannot tell yet; the batches take the same
-        // guess), each worker takes the next one offered, and the loop takes a match's result when
-        // it reaches it (redoing other offered matches while one is still being redone). No
-        // thread waits for the longest match of a batch. The workers (`x_kappa_workers`: one per
-        // thread of the pool, at most one per match) are the loop's thread's and one per helper.
-        // A thread with nothing to redo spins, yields, then sleeps 50 us at a time
-        // (`Ahead::x_new_napping`). A match's result does not depend on who redoes it or when
-        // (`x_speculate_match`), so the schedule changes the time only.
+        // are redone as a flow (`utils::xahead`) registered on the run's `XRedoBoard`
+        // (`x_redo_board.rs`) instead of in the fork-join batches below: the loop's thread offers
+        // the next `x_batch` matches as it walks the stream (those the guess `XPending` lets
+        // through, up to the first it cannot tell yet; the batches take the same guess), each
+        // helper job takes one match from the active batch with the most remaining unclaimed
+        // matches and returns to Rayon (yielding to newly spawned batches first), and when the
+        // owner waits for a helper in `take_or` with nothing left in its own ring it helps another
+        // active batch on the board instead of idling. A match's result does not depend on who
+        // redoes it or when (`x_speculate_match`), so the schedule changes the time only.
         #[cfg(feature = "parallel")]
-        let (x_workers, mut x_own, x_helpers) = if !x_workers.is_empty() && x_flow {
-            let mut all = x_workers
-                .into_iter()
-                .map(|worker| worker.into_inner().unwrap_or_else(|p| p.into_inner()));
-            let own = all.next();
-            (Vec::new(), own, all.collect::<Vec<_>>())
-        } else {
-            (x_workers, None, Vec::new())
-        };
+        let x_flow_on = x_par_workers > 0 && x_flow;
         #[cfg(feature = "parallel")]
-        let x_ahead = x_own
-            .is_some()
-            .then(|| crate::utils::xahead::Ahead::x_new_napping(x_batch));
+        let x_ahead = x_flow_on
+            .then(|| std::sync::Arc::new(crate::utils::xahead::Ahead::x_new_napping(x_batch)));
+        #[cfg(feature = "parallel")]
+        let x_template = x_flow_on.then(|| state.x_template());
+        #[cfg(feature = "parallel")]
+        let x_worker_pool: std::sync::Mutex<Vec<XKappaWorker>> = std::sync::Mutex::new(Vec::new());
+        #[cfg(feature = "parallel")]
+        let mut x_own: Option<XKappaWorker> = None;
         #[cfg(feature = "parallel")]
         let (x_options, x_subjects, x_db_length) = (self.options, self.subjects, self.db_length);
-        // No NCBI counterpart: the flow's redo of one match ahead, by the statements of the
-        // batches' (`x_speculate_match`).
+        // No NCBI counterpart: the flow's redo of one match ahead, building the thread's worker
+        // lazily on first use, by the statements of the batches' (`x_speculate_match`).
         #[cfg(feature = "parallel")]
-        let x_compute = |index: usize, worker: &mut XKappaWorker| {
+        let x_compute = |index: usize, slot: &mut Option<XKappaWorker>| {
+            let worker = match slot {
+                Some(worker) => worker,
+                None => match x_template
+                    .as_ref()
+                    .expect("template exists when redo flow runs")
+                    .build(batch, full, x_options)
+                {
+                    Ok(state) => slot.insert(XKappaWorker(state)),
+                    Err(_) => return None,
+                },
+            };
             x_speculate_match(
                 &mut worker.0,
                 &matches[index],
@@ -425,6 +438,55 @@ impl Runtime<'_> {
                 x_subjects,
                 x_db_length,
             )
+        };
+        #[cfg(feature = "parallel")]
+        struct ReturnWorker<'a> {
+            pool: &'a std::sync::Mutex<Vec<XKappaWorker>>,
+            worker: Option<XKappaWorker>,
+        }
+        #[cfg(feature = "parallel")]
+        impl Drop for ReturnWorker<'_> {
+            fn drop(&mut self) {
+                if let Some(worker) = self.worker.take() {
+                    if !std::thread::panicking() {
+                        self.pool
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .push(worker);
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "parallel")]
+        let x_board = x_flow_on.then(|| {
+            self.x_redo_board
+                .clone()
+                .unwrap_or_else(|| std::sync::Arc::new(super::x_redo_board::XRedoBoard::new()))
+        });
+        #[cfg(feature = "parallel")]
+        let x_step = || -> bool {
+            let Some(ahead) = &x_ahead else {
+                return false;
+            };
+            let Some(index) = ahead.claim() else {
+                return false;
+            };
+            let mut slot = ReturnWorker {
+                pool: &x_worker_pool,
+                worker: x_worker_pool
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .pop(),
+            };
+            ahead.evaluate(index, &mut slot.worker, &x_compute);
+            true
+        };
+        #[cfg(feature = "parallel")]
+        let x_guard = match (&x_board, &x_ahead) {
+            (Some(board), Some(ahead)) => {
+                Some(board.register(std::sync::Arc::clone(ahead) as _, &x_step))
+            }
+            _ => None,
         };
         // No NCBI counterpart: counters of speculative results used and matches redone in
         // order; it does not change any value NCBI computes.
@@ -451,6 +513,11 @@ impl Runtime<'_> {
                     ahead.x_announce_while(match_index, matches.len(), |next| {
                         x_pending.offer(next, &matches[next], SW && marks.excluded(next), heaps)
                     });
+                    if let Some(board) = &x_board {
+                        if ahead.has_open() {
+                            board.spawn_helper();
+                        }
+                    }
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3448-3451
                 // A batch of the following matches is redone ahead of time on the pool. The early-
@@ -531,8 +598,13 @@ impl Runtime<'_> {
                 #[cfg(feature = "parallel")]
                 let x_ready = if let Some(ahead) = &x_ahead {
                     let x_t = x_timing::lap();
-                    let own = x_own.as_mut().expect("the flow's loop keeps a redo worker");
-                    let ready = ahead.take(match_index, own, &x_compute).flatten();
+                    let ready = ahead
+                        .take_or(match_index, &mut x_own, &x_compute, || {
+                            x_board.as_ref().is_some_and(|board| {
+                                board.run_one(x_guard.as_ref().map(|g| g.set()))
+                            })
+                        })
+                        .flatten();
                     x_timing::end(XEnd::KappaSpec, x_t);
                     ready
                 } else if x_workers.is_empty() {
@@ -647,11 +719,15 @@ impl Runtime<'_> {
             }
             Ok(())
         };
-        // The loop on this thread; with the flow, its helpers on the pool's other threads.
+        // The loop on this thread; with the flow, helpers on the pool run matches through `x_board`.
+        let x_walk_result = x_walk();
         #[cfg(feature = "parallel")]
-        crate::utils::xahead::with_helpers(x_ahead.as_ref(), x_helpers, &x_compute, &mut x_walk)?;
-        #[cfg(not(feature = "parallel"))]
-        x_walk()?;
+        if let Some(guard) = x_guard {
+            if let Some(panic) = guard.finish() {
+                std::panic::resume_unwind(panic);
+            }
+        }
+        x_walk_result?;
         #[cfg(feature = "parallel")]
         if let Some(ahead) = &x_ahead {
             x_timing::end_add(XEnd::Ahead, ahead.counts().0);

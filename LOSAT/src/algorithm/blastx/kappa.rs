@@ -553,6 +553,45 @@ impl SwState {
     }
 }
 
+/// Read-only parts of a `KappaState` shared with helper threads (`KappaState::x_template`), so a
+/// helper thread builds its own `KappaState` only when it first takes a match.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3499-3502
+#[cfg(feature = "parallel")]
+pub(crate) struct XKappaTemplate {
+    infos: std::sync::Arc<Vec<BlastCompoQueryInfo>>,
+    lambda: f64,
+    sw: Option<(f64, f64, Option<AdjustedProteinMatrix>)>,
+}
+
+#[cfg(feature = "parallel")]
+impl XKappaTemplate {
+    /// Builds a per-thread `KappaState` sharing the read-only query information.
+    pub(crate) fn build(
+        &self,
+        batch: &PreparedQueryBatch,
+        parameters: &[ContextParameters],
+        options: &ResolvedOptions,
+    ) -> Result<KappaState> {
+        Ok(KappaState {
+            params: redo_params(batch, parameters, options)?,
+            infos: std::sync::Arc::clone(&self.infos),
+            lambda: self.lambda,
+            scratch: GapAlignScratch::new(),
+            workspace: composition_workspace(options.scoring)?,
+            matrix: None,
+            sw: self.sw.as_ref().map(|(log_k, cutoff_e, unadjusted)| {
+                Box::new(SwState {
+                    log_k: *log_k,
+                    cutoff_e: *cutoff_e,
+                    unadjusted: unadjusted.clone(),
+                    scratch: SwMatchScratch::new(),
+                })
+            }),
+        })
+    }
+}
+
 impl KappaState {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3244-3248
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3340-3367
@@ -582,6 +621,20 @@ impl KappaState {
     // Each NCBI thread owns an NRrecord (composition workspace), a redo_align_params and a matrix.
     // This builds the same per-thread objects for one more Rust thread; the query information is
     // shared because it is read-only.
+    /// Read-only parts of a `KappaState` shared across helper threads so each thread builds its own
+    /// `KappaState` on demand (`x_for_thread`).
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_template(&self) -> XKappaTemplate {
+        XKappaTemplate {
+            infos: std::sync::Arc::clone(&self.infos),
+            lambda: self.lambda,
+            sw: self
+                .sw
+                .as_ref()
+                .map(|sw| (sw.log_k, sw.cutoff_e, sw.unadjusted.clone())),
+        }
+    }
+
     /// A second state for another thread, as NCBI c++/src/algo/blast/core/blast_kappa.c:3244-3340
     /// allocates per thread (`redo_align_params_tld`, `gap_align_tld`, `NRrecord_tld`); the query
     /// information is read-only and shared.
@@ -592,22 +645,7 @@ impl KappaState {
         parameters: &[ContextParameters],
         options: &ResolvedOptions,
     ) -> Result<Self> {
-        Ok(Self {
-            params: redo_params(batch, parameters, options)?,
-            infos: std::sync::Arc::clone(&self.infos),
-            lambda: self.lambda,
-            scratch: GapAlignScratch::new(),
-            workspace: composition_workspace(options.scoring)?,
-            matrix: None,
-            sw: self.sw.as_ref().map(|sw| {
-                Box::new(SwState {
-                    log_k: sw.log_k,
-                    cutoff_e: sw.cutoff_e,
-                    unadjusted: sw.unadjusted.clone(),
-                    scratch: SwMatchScratch::new(),
-                })
-            }),
-        })
+        self.x_template().build(batch, parameters, options)
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3502,3625-3641
     // In NCBI the matrix is thread local (matrix_tld[tid]) and is passed on from one

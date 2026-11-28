@@ -235,13 +235,34 @@ impl<R> Ahead<R> {
             // The cell's previous index is below `at`: the owner is done with it.
             *lock(self.cell(next)) = Cell { index: next, state };
             next += 1;
-            self.announced.0.store(next, Ordering::Release);
+            self.announced.0.store(next, Ordering::SeqCst);
         }
+    }
+
+    // No NCBI counterpart (scheduling only): whether an announced index has not been claimed yet.
+    #[cfg_attr(
+        not(feature = "parallel"),
+        expect(dead_code, reason = "used only with the parallel feature")
+    )]
+    pub(crate) fn has_open(&self) -> bool {
+        self.cursor.0.load(Ordering::SeqCst) < self.announced.0.load(Ordering::SeqCst)
+    }
+
+    // No NCBI counterpart (scheduling only): indexes of the loop not yet claimed.
+    #[cfg_attr(
+        not(feature = "parallel"),
+        expect(dead_code, reason = "used only with the parallel feature")
+    )]
+    pub(crate) fn remaining(&self) -> usize {
+        self.total
+            .0
+            .load(Ordering::Acquire)
+            .saturating_sub(self.cursor.0.load(Ordering::Acquire))
     }
 
     // No NCBI counterpart: a helper takes the next offered index; which thread evaluates an
     // index does not change its value.
-    fn claim(&self) -> Option<usize> {
+    pub(crate) fn claim(&self) -> Option<usize> {
         let mut next = self.cursor.0.load(Ordering::Relaxed);
         loop {
             if next >= self.announced.0.load(Ordering::Acquire) {
@@ -262,7 +283,12 @@ impl<R> Ahead<R> {
     /// No NCBI counterpart: runs the alignment call of the NCBI loop for an index ahead of the
     /// owner. The call depends on the index alone, so the value is the one the owner would get.
     /// Evaluates `index` if it is still on offer.
-    fn evaluate<S>(&self, index: usize, scratch: &mut S, compute: &impl Fn(usize, &mut S) -> R) {
+    pub(crate) fn evaluate<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+    ) {
         let cell = self.cell(index);
         {
             let mut cell = lock(cell);
@@ -344,6 +370,19 @@ impl<R> Ahead<R> {
         scratch: &mut S,
         compute: &impl Fn(usize, &mut S) -> R,
     ) -> Option<R> {
+        self.take_or(index, scratch, compute, || false)
+    }
+
+    /// No NCBI counterpart (scheduling only): `take`, except that while a helper is producing
+    /// `index` and no index of this loop is left to claim, the owner calls `help_other` to run one
+    /// unit of another active loop instead of idling.
+    pub(crate) fn take_or<S>(
+        &self,
+        index: usize,
+        scratch: &mut S,
+        compute: &impl Fn(usize, &mut S) -> R,
+        mut help_other: impl FnMut() -> bool,
+    ) -> Option<R> {
         let cell = self.cell(index);
         let mut idle = 0u32;
         loop {
@@ -366,6 +405,9 @@ impl<R> Ahead<R> {
                 Some(other) => {
                     idle = 0;
                     self.evaluate(other, scratch, compute);
+                }
+                None if help_other() => {
+                    idle = 0;
                 }
                 None => self.x_idle(&mut idle),
             }

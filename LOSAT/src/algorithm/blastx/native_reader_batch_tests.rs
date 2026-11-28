@@ -207,6 +207,7 @@ fn a_unit_gives_back_its_places_when_its_scan_ends() {
             0,
             usize::MAX,
             4,
+            None,
             &mut read,
             &split,
             &prepare,

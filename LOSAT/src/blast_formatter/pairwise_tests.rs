@@ -8,7 +8,9 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
         starts: vec![0, 0, -1, 3, 3, 5],
         lens: vec![3, 2, 2],
         strands: [Strand::Unknown, Strand::Unknown],
+        widths: [1, 1],
         first_minus: false,
+        translated: false,
     };
     // Query row: letters, then a gap of 2, then letters; its `-` at column 1 is a residue.
     assert_eq!(stored_gap_columns(&ds, b"A-C--DE", 0), vec![1]);
@@ -24,7 +26,9 @@ fn subject_range_spans_row_one() {
         starts: vec![10, 20, 13, -1, 15, 23],
         lens: vec![3, 2, 4],
         strands: [Strand::Plus, Strand::Plus],
+        widths: [1, 1],
         first_minus: false,
+        translated: false,
     };
     assert_eq!(subject_range(&ds), Some((20, 26)));
 }

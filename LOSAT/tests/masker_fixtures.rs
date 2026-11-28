@@ -600,35 +600,32 @@ const REFUSED_ROWS: [RefusedRow; 18] = [
         ncbi_err: "",
         losat_err: "output format 5 is not supported",
     },
-    // The tabular formats of a translated search's archive (PR 3b of line RG-F3): NCBI writes
-    // them.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_tabular_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
-    // `-subject` sequences, `BL2SEQ_LEGACY` and outfmt 7: NCBI writes a `# Subject:` line of each
-    // subject.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_tabular_bl2seq_legacy_7",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "BL2SEQ_LEGACY set and outfmt 7",
-    },
-    // Queries given as locations: NCBI reads their sequences from the database or asks its
-    // servers for them (its remote loader's failure under `unshare -rnu`).
+    // Queries given as locations that the database does not hold (a protein query's Seq-id in a
+    // nucleotide database, an accession that it lacks): NCBI asks its servers for their
+    // sequences (its remote loader's failure under `unshare -rnu`, or `-rn`).
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations",
         kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
-        losat_err: "queries given as locations",
+        losat_err: "queries given as locations that the database does not hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_bx",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that the database does not hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_tn",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "queries given as locations that the database does not hold",
     },
     // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
     // writes it.

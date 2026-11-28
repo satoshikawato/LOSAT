@@ -5,7 +5,12 @@
 # Rows from of8_delta on (line RG item F3 PR 1, agent C6 of ad-RG-F3-5, 2026-11-23): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fixC6.py, every NCBI run under unshare -rn. in/delta.asn and in/phi.asn: the first object of in/ps.asn with its service changed to delta_blast and phi (review of PR 1, F3/review/c_tmp/scripts); in/tax_both.asn and in/tx5_both.asn: in/db.asn with a taxid list and a negative taxid list, on in/db/s3 and on in/txdb/t (makeblastdb -in in/s3.fa -dbtype nucl -taxid 9606 -blastdb_version 5, in the review); in/bad1.asn and in/bad2.asn: in/batch.asn with a byte 0x07 in a query title of its first and of its second object (the line of the post counts over the file). in/real_pinf.asn and in/real_nan.asn (tools/fixC6b.py): in/bn.asn with its first e-value PLUS-INFINITY and NOT-A-NUMBER; refused_real_12 is LOSAT's refusal by name of such a value (NCBI stops at it in JSON); NCBI writes it in ASN.1 binary, as LOSAT does since line RG-F3's PR 2 (row real_pinf_9, named refused_real_9 until agent C9 of ad-RG-F3-10, 2026-11-24; NCBI's bytes unchanged).
 # Rows from opt_bho09_8 on (line RG item F3 PR 1, agent C7 of ad-RG-F3-5, 2026-11-24): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fixC7.py, every NCBI run under unshare -rn. in/opt_<name>.asn is in/bn.asn with one option of its search added or changed to a value that a search program's option check refuses (BestHitOverhang 0.9, BestHitScoreEdge -1, Culling 1 with best hit, Culling -1, MaxHspsPerSubject -1, PercentIdentity 150, QueryCovHspPerc 150, WordSize 3 and -1, an e-value of 0, HitlistSize 0): blast_formatter builds the options of each object without checking them, and only the hit list size changes what it writes.
 # Rows from of6_db on (line RG item F3 PR 3a, agent E1 of ad-RG-F3-10, 2026-11-25): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build, as the first rows; the archives by the official release's search programs), by remaining-gaps-20261112/F/f3/tools/fixE1.py and fixE1b.py (rows of20_prefetch_abc, of7_deltablast_all, refused_tabular_locations), every NCBI run under unshare -rn (refused_tabular_locations under unshare -rnu with the host name rgff3-probe, as NCBI's request names the machine). New inputs: in/s3pd.fa, in/qgnl.fa, in/bp_s.faa, in/qacc.fa (made by fixE1.py and fixE1b.py from in/s3.fa, in/q.fa, in/ps.faa); in/bn_ungapped.asn, dcmb.asn, bnt.asn, bnspd.asn, pdq.asn, bp_db.asn, bp_ungapped.asn, bp_subject.asn, bp_subject_pd.asn, pdq_acc.asn (NCBI's blastn/blastp -outfmt 11; pdq_acc.asn with -parse_deflines holds its query as a seq-loc-list); in/mix_n_p.asn (db.asn then bp_db.asn), in/ps_step_str.asn (ps.asn with its second Web_StepNumber a string).
+# Rows from of6_bx on (line RG item F3 PR 3b, agent 3B of ad-RG-F3-12, 2026-11-27): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build; the archives and in/db/s3gb, in/db/bpgb by the official release's search programs and makeblastdb -parse_seqids), by remaining-gaps-20261112/F/f3/tools/fix3b.py, every NCBI run under unshare -rn. New inputs: in/qx.fna, qxg.fna, tq.faa, s3gb.fa, qgb.fa, qgb2.fa, bpgb.faa, qbpgb.faa, qxgb.fna (made by fix3b.py from in/s3.fa, in/ps.faa, in/bp_s.faa); in/bx.asn, bx_subj.asn, bx_gc2.asn (-query_gencode 2), bx_ungapped.asn, tn.asn, tn_subj.asn, tn_gc4.asn (-db_gencode 4), tn_ungapped.asn, tx.asn, tx_subj.asn, tx_batch.asn (BATCH_SIZE=1), tx_gc.asn (-query_gencode 5 -db_gencode 11), bx_empty.asn and bx_empty_subj.asn (-ungapped -window_size 0 on the inputs of line RG item X2g: HSPs of length 0), bl2_q2s3.asn and bl2_q2s3_b1.asn (blastn -subject, 2 queries x 3 subjects, the second with BATCH_SIZE=1), loc_bn.asn, loc_bn2.asn, loc_tx.asn, loc_bp.asn, loc_tn.asn, loc_bx.asn, tn_gb.asn (-parse_deflines on databases of parsed ids: NCBI's archive keeps the queries as a seq-loc-list); in/mix_n_tx.asn, mix_tx_n.asn, mix_bx_tn.asn, bl2_1_3.asn, bl2_3_1.asn, bl2_3_1_1.asn (archives one after the other). refused_tabular_locations_bx and _tn: queries given as locations that the database does not hold, which NCBI asks its servers for. Rows refused_tabular_rpstblastn and refused_tabular_bl2seq_legacy_7 of PR 3a are rows of6_rtn and bl2seq_legacy_7_bn (the same bytes).
 # Rows from of8_db_bin on (line RG-F3bx, 2026-11-27): NCBI BLAST+ 2.17.0 (ws, env_blast), every NCBI run under unshare -rn: ASN.1 binary (ARCHIVE_FORMAT=bin) and ASN.1-style XML (ARCHIVE_FORMAT=xml) archives for -db, -subject, BATCH_SIZE=1, rpsblast and error objects, plus binary truncation quirks (missing last 1 or 2 bytes, stray 0x30 or 00 00, batch missing last 1 byte), XML truncations and trailing <junk/>, multi-object 803.7 bad-char positions in object 2 (in/bad2.asnb, in/bad2.xml), and UTF-8 BOM before text ASN.1 (in/bom.asn).
+# Rows from of6_db_bin on (line RG item F3 PR 3b, agent 3B of ad-RG-F3-12, 2026-11-27): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast; the archives by the official release's search programs), by remaining-gaps-20261112/F/f3/tools/fix3b3.py, every NCBI run under unshare -rn: tabular formats of archives in ASN.1 binary and XML. New inputs: in/bx.asnb and in/bx.xml (blastx -query in/qx.fna -db ../db_search/paja with ARCHIVE_FORMAT=bin and xml), in/tx.asnb (tblastx -query in/q2.fa -db in/db/s3, ARCHIVE_FORMAT=bin); in/db.asnb, in/bn.xml and in/rps.asnb are line RG-F3bx's.
+# Rows from of6_ptn on (line RG item F3 PR 3b, agent 3Bb of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws's queue was hours long), by remaining-gaps-20261112/F/f3/tools/fix3b4.py, every NCBI run under unshare -rn: PSI-TBLASTN archives. NCBI's tblastn -in_pssm writes none (its archive writer is given no queries: exit status 255), its blast_formatter writes them for PSI-TBLASTN results of NCBI's servers (program tblastn, service psi, the PSSM's query as a Bioseq); in/ptn.asn and in/ptn_subj.asn are in/tn.asn and in/tn_subj.asn with their service changed to psi, as in/delta.asn and in/phi.asn of PR 1.
+# Rows from of6_loc_md on (line RG item F3 PR 3b, agent 3Bb of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fix3b5.py, every NCBI run under unshare -rn: queries kept as locations whose database sequence has two definition lines. in/db/s3gbmd: makeblastdb -parse_seqids -blastdb_version 5 of in/s3gbmd.fa (in/s3gb.fa with s1 under the lines gb|AB000011.1| s1 in gb and gb|AB000021.1| s1 again); in/loc_md.asn: blastn -parse_deflines of in/qgb.fa (gb|AB000011.1|) on it. The same probe's in/loc_md2.asn: blastn -parse_deflines of in/qgbmd2.fa (gb|AB000021.1|, the second line's id) on it; in/loc_tx9606.asn: of in/qgb.fa on in/db/s3gbtx (makeblastdb -parse_seqids -taxid 9606 -blastdb_version 5 of in/s3gb.fa; no taxonomy database here).
+# Rows from of6_loc_sl2 on (line RG item F3 PR 3b, agent 3Bc of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fix3b6.py, every NCBI run under unshare -rn: Seq-align subject ids of the second definition line of in/db/s3gbmd's s1. in/loc_sl2.asn: in/loc_md.asn with the first Seq-align's subject id gb|AB000021.1|; in/loc_sl12.asn: in/loc_md.asn with a copy of its first Seq-align of that subject id after it.
 # Rows from pw_default_subject on (line RG item F3 PR 4a, agent 4A of ad-RG-F3-12, 2026-11-27): the pairwise report (outfmt 0, the default without -outfmt) and -html. NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was full), by remaining-gaps-20261112/F/f3/tools/fixPW.py, every NCBI run under unshare -rn. New inputs: in/qmask.fa and in/smask.fa (a query whose middle 60 letters are a dinucleotide repeat that dust masks, and a subject holding it whole, so that its HSP crosses the mask; a second query without a mask), in/qmask.faa and in/smask.faa (a 20-residue run that SEG masks), in/s3gi.fa (the records of in/s3.fa with gi and GenBank ids) and in/gidb/g (makeblastdb -parse_seqids -blastdb_version 4 of it); in/mask_n.asn (blastn -query in/qmask.fa -subject in/smask.fa), in/mask_p.asn (blastp -query in/qmask.faa -subject in/smask.faa -seg yes), in/gi.asn (blastn -query in/q2.fa -db in/gidb/g), each -outfmt 11 of NCBI's search programs.
 # Rows from qa1_subject on (line RG item F3 PR 4b, agent 4A of ad-RG-F3-12, 2026-11-27): the query-anchored reports (outfmt 1 to 4), also with -html, on the archives of the rows before; NCBI BLAST+ 2.17.0, the official release build on the local machine (ws paused), by remaining-gaps-20261112/F/f3/tools/fixPW.py rows4b, every NCBI run under unshare -rn.
 # Rows from of11_db on (line RG item F3 PR 6, RG-F3p6, 2026-11-27): NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every NCBI run under unshare -rn, covering -outfmt 11 across database, subject, multi-object, psiblast, rpsblast, rpstblastn, delta_blast, phi, error objects, messages, hit-list limits, taxid lists, ARCHIVE_FORMAT (text, xml, bin, other), -out files, PRE_FETCH_SEQS_LIMIT, BL2SEQ_LEGACY, non-visible characters, special real values, and /dev/full write failures.
@@ -197,10 +202,8 @@ of7_phi_all	-archive in/phi.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid s
 of20_prefetch_abc	PRE_FETCH_SEQS_LIMIT=abc -archive in/bn.asn -outfmt 20
 of7_deltablast_all	-archive in/delta.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
 refused_of5	-archive in/db.asn -outfmt 5
-refused_tabular_rpstblastn	-archive in/rtn.asn -outfmt 6
 of6_deltablast	-archive in/delta.asn -outfmt 6
 of6_pd_general_query	-archive in/pdq.asn -outfmt 6
-refused_tabular_bl2seq_legacy_7	BL2SEQ_LEGACY=1 -archive in/bn.asn -outfmt 7
 refused_tabular_locations	-archive in/pdq_acc.asn -outfmt 6
 of6_bit_nan	-archive in/bit_nan.asn -outfmt 6
 of6_bit_pinf	-archive in/bit_pinf.asn -outfmt '6 std score'
@@ -227,6 +230,142 @@ of7_self_subj_all	-archive in/self_subj.asn -outfmt '7 qseqid qgi qacc qaccver q
 of6_self_subj_pd	-archive in/self_subj.asn -outfmt '6 std stitle sallseqid staxid sseq' -parse_deflines
 of6_two_ids	-archive in/two_ids.asn -outfmt '6 std sseqid sallseqid stitle qcovs'
 of7_two_ids	-archive in/two_ids.asn -outfmt 7
+of6_bx	-archive in/bx.asn -outfmt 6
+of7_bx	-archive in/bx.asn -outfmt 7
+of10_bx	-archive in/bx.asn -outfmt 10
+of20_bx	-archive in/bx.asn -outfmt 20
+of6_bx_all	-archive in/bx.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_bx_all	-archive in/bx.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_bx_frames	-archive in/bx.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of6_bx_custom	-archive in/bx.asn -outfmt '6 std qlen slen staxids sscinames stitle qcovs'
+of7_bx_cov	-archive in/bx.asn -outfmt '7 qseqid sseqid evalue bitscore qcovs qcovhsp qcovus'
+of6_tn	-archive in/tn.asn -outfmt 6
+of7_tn	-archive in/tn.asn -outfmt 7
+of10_tn	-archive in/tn.asn -outfmt 10
+of20_tn	-archive in/tn.asn -outfmt 20
+of6_tn_all	-archive in/tn.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_tn_all	-archive in/tn.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tn_frames	-archive in/tn.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of6_tn_custom	-archive in/tn.asn -outfmt '6 std qlen slen staxids sscinames stitle qcovs'
+of7_tn_cov	-archive in/tn.asn -outfmt '7 qseqid sseqid evalue bitscore qcovs qcovhsp qcovus'
+of6_tx	-archive in/tx.asn -outfmt 6
+of7_tx	-archive in/tx.asn -outfmt 7
+of10_tx	-archive in/tx.asn -outfmt 10
+of20_tx	-archive in/tx.asn -outfmt 20
+of6_tx_all	-archive in/tx.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_tx_all	-archive in/tx.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tx_frames	-archive in/tx.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of6_tx_custom	-archive in/tx.asn -outfmt '6 std qlen slen staxids sscinames stitle qcovs'
+of7_tx_cov	-archive in/tx.asn -outfmt '7 qseqid sseqid evalue bitscore qcovs qcovhsp qcovus'
+of6_rtn	-archive in/rtn.asn -outfmt 6
+of7_rtn	-archive in/rtn.asn -outfmt 7
+of10_rtn	-archive in/rtn.asn -outfmt 10
+of20_rtn	-archive in/rtn.asn -outfmt 20
+of6_rtn_all	-archive in/rtn.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_rtn_all	-archive in/rtn.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_rtn_frames	-archive in/rtn.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of6_rtn_custom	-archive in/rtn.asn -outfmt '6 std qlen slen staxids sscinames stitle qcovs'
+of7_rtn_cov	-archive in/rtn.asn -outfmt '7 qseqid sseqid evalue bitscore qcovs qcovhsp qcovus'
+of6_bx_tax	-archive in/bx.asn -outfmt '6 qaccver saccver staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms'
+of6_bx_mts1	-archive in/bx.asn -outfmt 6 -max_target_seqs 1
+of7_bx_pd	-archive in/bx.asn -outfmt 7 -parse_deflines
+of6_bx_subj	-archive in/bx_subj.asn -outfmt 6
+of7_bx_subj	-archive in/bx_subj.asn -outfmt 7
+of6_bx_subj_all	-archive in/bx_subj.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of20_bx_subj_pd	-archive in/bx_subj.asn -outfmt 20 -parse_deflines
+bl2seq_legacy_7_bx_subj	BL2SEQ_LEGACY=1 -archive in/bx_subj.asn -outfmt 7
+bl2seq_legacy_6_bx_subj	BL2SEQ_LEGACY=1 -archive in/bx_subj.asn -outfmt 6
+of6_tn_tax	-archive in/tn.asn -outfmt '6 qaccver saccver staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms'
+of6_tn_mts1	-archive in/tn.asn -outfmt 6 -max_target_seqs 1
+of7_tn_pd	-archive in/tn.asn -outfmt 7 -parse_deflines
+of6_tn_subj	-archive in/tn_subj.asn -outfmt 6
+of7_tn_subj	-archive in/tn_subj.asn -outfmt 7
+of6_tn_subj_all	-archive in/tn_subj.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of20_tn_subj_pd	-archive in/tn_subj.asn -outfmt 20 -parse_deflines
+bl2seq_legacy_7_tn_subj	BL2SEQ_LEGACY=1 -archive in/tn_subj.asn -outfmt 7
+bl2seq_legacy_6_tn_subj	BL2SEQ_LEGACY=1 -archive in/tn_subj.asn -outfmt 6
+of6_tx_tax	-archive in/tx.asn -outfmt '6 qaccver saccver staxid ssciname scomname sblastname sskingdom staxids sscinames scomnames sblastnames sskingdoms'
+of6_tx_mts1	-archive in/tx.asn -outfmt 6 -max_target_seqs 1
+of7_tx_pd	-archive in/tx.asn -outfmt 7 -parse_deflines
+of6_tx_subj	-archive in/tx_subj.asn -outfmt 6
+of7_tx_subj	-archive in/tx_subj.asn -outfmt 7
+of6_tx_subj_all	-archive in/tx_subj.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of20_tx_subj_pd	-archive in/tx_subj.asn -outfmt 20 -parse_deflines
+bl2seq_legacy_7_tx_subj	BL2SEQ_LEGACY=1 -archive in/tx_subj.asn -outfmt 7
+bl2seq_legacy_6_tx_subj	BL2SEQ_LEGACY=1 -archive in/tx_subj.asn -outfmt 6
+of6_bx_gc2_frames	-archive in/bx_gc2.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of7_bx_gc2_all	-archive in/bx_gc2.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tn_gc4_frames	-archive in/tn_gc4.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of7_tn_gc4_all	-archive in/tn_gc4.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tx_gc_frames	-archive in/tx_gc.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of7_tx_gc_all	-archive in/tx_gc.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 6
+of7_bx_ungapped	-archive in/bx_ungapped.asn -outfmt 7
+of7_bx_ungapped_all	-archive in/bx_ungapped.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 6
+of7_tn_ungapped	-archive in/tn_ungapped.asn -outfmt 7
+of7_tn_ungapped_all	-archive in/tn_ungapped.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_tx_batch	-archive in/tx_batch.asn -outfmt 6
+of7_tx_batch	-archive in/tx_batch.asn -outfmt 7
+of7_tx_batch_all	-archive in/tx_batch.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_bx_empty	-archive in/bx_empty.asn -outfmt 6
+of7_bx_empty	-archive in/bx_empty.asn -outfmt 7
+of6_bx_empty_all	-archive in/bx_empty.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_bx_empty_scores	-archive in/bx_empty.asn -outfmt '6 qseqid sseqid evalue bitscore score'
+of6_bx_empty_ids	-archive in/bx_empty.asn -outfmt '6 qseqid qlen sseqid slen evalue'
+of6_bx_empty_qcovs	-archive in/bx_empty.asn -outfmt '6 qseqid sseqid qcovs'
+of6_bx_empty_qcovhsp	-archive in/bx_empty.asn -outfmt '6 qseqid sseqid qcovhsp'
+of6_bx_empty_counts	-archive in/bx_empty.asn -outfmt '6 qseqid sseqid length nident qframe'
+of6_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 6
+of7_bx_empty_subj	-archive in/bx_empty_subj.asn -outfmt 7
+of6_bx_empty_subj_all	-archive in/bx_empty_subj.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_bx_empty_subj_scores	-archive in/bx_empty_subj.asn -outfmt '6 qseqid sseqid evalue bitscore score'
+of6_bx_empty_subj_ids	-archive in/bx_empty_subj.asn -outfmt '6 qseqid qlen sseqid slen evalue'
+of6_bx_empty_subj_qcovs	-archive in/bx_empty_subj.asn -outfmt '6 qseqid sseqid qcovs'
+of6_bx_empty_subj_qcovhsp	-archive in/bx_empty_subj.asn -outfmt '6 qseqid sseqid qcovhsp'
+of6_bx_empty_subj_counts	-archive in/bx_empty_subj.asn -outfmt '6 qseqid sseqid length nident qframe'
+of6_mix_n_tx	-archive in/mix_n_tx.asn -outfmt 6
+of7_mix_n_tx_all	-archive in/mix_n_tx.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_mix_tx_n	-archive in/mix_tx_n.asn -outfmt 6
+of7_mix_tx_n_all	-archive in/mix_tx_n.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of6_mix_bx_tn	-archive in/mix_bx_tn.asn -outfmt 6
+of7_mix_bx_tn_all	-archive in/mix_bx_tn.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+bl2seq_legacy_7_bn	BL2SEQ_LEGACY=1 -archive in/bn.asn -outfmt 7
+bl2seq_legacy_7_bl2_q2s3	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt 7
+bl2seq_legacy_7_bl2_q2s3_b1	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3_b1.asn -outfmt 7
+bl2seq_legacy_7_bl2_1_3	BL2SEQ_LEGACY=1 -archive in/bl2_1_3.asn -outfmt 7
+bl2seq_legacy_7_bl2_3_1	BL2SEQ_LEGACY=1 -archive in/bl2_3_1.asn -outfmt 7
+bl2seq_legacy_7_bl2_3_1_1	BL2SEQ_LEGACY=1 -archive in/bl2_3_1_1.asn -outfmt 7
+bl2seq_legacy_7_bl2_q2s3_pd	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt 7 -parse_deflines
+bl2seq_legacy_7_bl2_q2s3_all	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+bl2seq_legacy_7_bnspd	BL2SEQ_LEGACY=1 -archive in/bnspd.asn -outfmt 7
+bl2seq_legacy_7_bnspd_pd	BL2SEQ_LEGACY=1 -archive in/bnspd.asn -outfmt 7 -parse_deflines
+bl2seq_legacy_7_bp_subject	BL2SEQ_LEGACY=1 -archive in/bp_subject.asn -outfmt 7
+bl2seq_legacy_7_mts1	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt 7 -max_target_seqs 1
+bl2seq_legacy_10_bl2_q2s3	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt 10
+bl2seq_legacy_20_bl2_q2s3	BL2SEQ_LEGACY=1 -archive in/bl2_q2s3.asn -outfmt 20
+of6_loc_bn	-archive in/loc_bn.asn -outfmt 6
+of7_loc_bn	-archive in/loc_bn.asn -outfmt 7
+of6_loc_bn_all	-archive in/loc_bn.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_bn_pd	-archive in/loc_bn.asn -outfmt 7 -parse_deflines
+of6_loc_bn2	-archive in/loc_bn2.asn -outfmt 6
+of7_loc_bn2	-archive in/loc_bn2.asn -outfmt 7
+of6_loc_bn2_all	-archive in/loc_bn2.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_bn2_pd	-archive in/loc_bn2.asn -outfmt 7 -parse_deflines
+of6_loc_tx	-archive in/loc_tx.asn -outfmt 6
+of7_loc_tx	-archive in/loc_tx.asn -outfmt 7
+of6_loc_tx_all	-archive in/loc_tx.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_tx_pd	-archive in/loc_tx.asn -outfmt 7 -parse_deflines
+of6_loc_bp	-archive in/loc_bp.asn -outfmt 6
+of7_loc_bp	-archive in/loc_bp.asn -outfmt 7
+of6_loc_bp_all	-archive in/loc_bp.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_bp_pd	-archive in/loc_bp.asn -outfmt 7 -parse_deflines
+refused_tabular_locations_tn	-archive in/loc_tn.asn -outfmt 6
+refused_tabular_locations_bx	-archive in/loc_bx.asn -outfmt 6
+of6_tn_gb	-archive in/tn_gb.asn -outfmt 6
+of7_tn_gb	-archive in/tn_gb.asn -outfmt 7
+of6_tn_gb_all	-archive in/tn_gb.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_tn_gb_pd	-archive in/tn_gb.asn -outfmt 7 -parse_deflines
 # Rows from of7_ver_db on (line RG item F3 PR 3a, review R1, agent E3 of ad-RG-F3-12, 2026-11-27): NCBI BLAST+ 2.17.0 on ws (blast_formatter: env_blast, the conda build; the archives and databases by the official release's search programs and makeblastdb), by remaining-gaps-20261112/F/f3/tmp/e3/tools/fixE3.py (rows of7_ver_* and *_self_lcl_db*) and fixE3b.py (the others), every NCBI run under unshare -rn. New inputs: in/vq.fa, vs.fa, vq2.fa, vs2.fa, vq3.fa, vs3.fa (accessions with and without a version) and in/vdb, vdb2, vdb3 (makeblastdb -parse_seqids -blastdb_version 4 of in/vs.fa, vs2.fa, vs3.fa); in/ver_db.asn, ver_db2.asn, ver_db3.asn (blastn -query in/vq*.fa -db in/vdb*/v* -parse_deflines -outfmt 11) and in/ver_subj.asn, ver_subj2.asn, ver_subj3.asn (the same with -subject in/vs*.fa); in/m3.faa (in/ps.faa, a copy with a change every 7 residues under a swissprot id, and its residues 6-40 with MKVL) and in/m3db (makeblastdb -parse_seqids -taxid 9606 -blastdb_version 4), in/self_lcl_db.asn (blastp -query in/m3.faa -db in/m3db/m3 -parse_deflines -outfmt 11); in/qlen_huge.asn, qlen_big.asn, qlen_short.asn and in/slen_huge.asn, slen_big.asn, slen_short.asn: in/bn.asn with its query Bioseq's or its -subject Bioseq's length 4294967295, 4294967294 or 1500 (it holds 120 and 400 letters); in/ps_none.asn (psiblast -query in/ps.faa -db ../db_search/paja -num_iterations 2 -evalue 1e-50 -outfmt 11: no hits) and in/ps_none_step_str.asn (its Web_StepNumber a string). The rows of6_qlen_short, of6_slen_short_legacy_sseq and of6_slen_huge_legacy were refused_tabular_qlen_short, refused_tabular_slen_short_legacy_sseq and refused_tabular_slen_huge_legacy until agents E3t (the first two) and E3L (the third) of ad-RG-F3-13, 2026-11-27 (NCBI's bytes of fixE3b.py unchanged).
 of7_ver_db	-archive in/ver_db.asn -outfmt '7 std saccver stitle slen sallseqid sseq'
 of7_ver_db_pd	-archive in/ver_db.asn -outfmt '7 std saccver stitle slen sallseqid sseq' -parse_deflines
@@ -302,6 +441,47 @@ of8_xml_junk	-archive in/xml_junk.xml -outfmt 8
 bad_title_2_bin	-archive in/bad2.asnb -outfmt 8
 bad_title_2_xml	-archive in/bad2.xml -outfmt 8
 of8_bom	-archive in/bom.asn -outfmt 8
+of6_db_bin	-archive in/db.asnb -outfmt 6
+of7_subject_xml	-archive in/bn.xml -outfmt 7
+of6_rps_bin	-archive in/rps.asnb -outfmt 6
+of6_bx_bin	-archive in/bx.asnb -outfmt 6
+of7_bx_xml	-archive in/bx.xml -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of10_tx_bin	-archive in/tx.asnb -outfmt 10
+of6_ptn	-archive in/ptn.asn -outfmt 6
+of7_ptn	-archive in/ptn.asn -outfmt 7
+of10_ptn	-archive in/ptn.asn -outfmt 10
+of20_ptn	-archive in/ptn.asn -outfmt 20
+of6_ptn_all	-archive in/ptn.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_ptn_frames	-archive in/ptn.asn -outfmt '7 qseqid sseqid qstart qend sstart send qframe sframe frames sstrand qseq sseq btop'
+of7_ptn_pd	-archive in/ptn.asn -outfmt 7 -parse_deflines
+of6_ptn_subj	-archive in/ptn_subj.asn -outfmt 6
+of7_ptn_subj_all	-archive in/ptn_subj.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+bl2seq_legacy_7_ptn_subj	BL2SEQ_LEGACY=1 -archive in/ptn_subj.asn -outfmt 7
+of6_loc_md	-archive in/loc_md.asn -outfmt 6
+of7_loc_md	-archive in/loc_md.asn -outfmt 7
+of6_loc_md_all	-archive in/loc_md.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_md_pd	-archive in/loc_md.asn -outfmt 7 -parse_deflines
+of20_loc_md	-archive in/loc_md.asn -outfmt 20
+of6_loc_tx9606	-archive in/loc_tx9606.asn -outfmt 6
+of7_loc_tx9606	-archive in/loc_tx9606.asn -outfmt 7
+of6_loc_tx9606_all	-archive in/loc_tx9606.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_tx9606_pd	-archive in/loc_tx9606.asn -outfmt 7 -parse_deflines
+of20_loc_tx9606	-archive in/loc_tx9606.asn -outfmt 20
+of6_loc_md2	-archive in/loc_md2.asn -outfmt 6
+of7_loc_md2	-archive in/loc_md2.asn -outfmt 7
+of6_loc_md2_all	-archive in/loc_md2.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_md2_pd	-archive in/loc_md2.asn -outfmt 7 -parse_deflines
+of20_loc_md2	-archive in/loc_md2.asn -outfmt 20
+of6_loc_sl2	-archive in/loc_sl2.asn -outfmt 6
+of7_loc_sl2	-archive in/loc_sl2.asn -outfmt 7
+of6_loc_sl2_all	-archive in/loc_sl2.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_sl2_pd	-archive in/loc_sl2.asn -outfmt 7 -parse_deflines
+of10_loc_sl2	-archive in/loc_sl2.asn -outfmt 10
+of6_loc_sl12	-archive in/loc_sl12.asn -outfmt 6
+of7_loc_sl12	-archive in/loc_sl12.asn -outfmt 7
+of6_loc_sl12_all	-archive in/loc_sl12.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
+of7_loc_sl12_pd	-archive in/loc_sl12.asn -outfmt 7 -parse_deflines
+of10_loc_sl12	-archive in/loc_sl12.asn -outfmt 10
 pw_default_subject	-archive in/bn.asn
 pw_default_db	-archive in/db.asn
 pw0_subject	-archive in/bn.asn -outfmt 0
@@ -766,3 +946,31 @@ of11_slen_short	-archive in/slen_short.asn -outfmt 11
 of11_slen_short_legacy	BL2SEQ_LEGACY=1 -archive in/slen_short.asn -outfmt 11
 of11_s_hash	-archive in/s_hash.asn -outfmt 11
 of11_c_dlen_p	-archive in/c_dlen_p.asn -outfmt 11
+# Rows from of6_sh_tn_h1 on (line RG item F3 PR 3b, agent 3Bf of ad-RG-F3-15 and agy-RG-F3p3b, 2026-11-28): NCBI BLAST+ 2.17.0 on ws (env_blast, conda build, every NCBI run under unshare -rn, twice with identical bytes, valgrind memcheck 0 errors on the sseq/frames/outfmt-7/query rows), by remaining-gaps-20261112/F/f3/tmp/3b/pf/{craft,probe_ws}.py: translated (Std-seg) -subject archives (from in/tn_subj.asn, bx_subj.asn, tx_subj.asn) with a subject or query Bioseq declaring 4294967295 letters (raw h1, delta d1/qd1, and flipped first Std-seg h1f/d1f with query minus over subject plus): BL2SEQ_LEGACY prefetch reads Std-seg subject ranges and strands, and GetFrame reads GetBioseqLength of minus-strand rows after GetWholeAlnSeqString may have made their sequence maps.
+of6_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_h1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 std slen sseq'
+of6_sh_tn_h1_fr	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of7_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 7
+of6_sh_tn_h1_nopf	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_h1_nolegacy	-archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_d1	BL2SEQ_LEGACY=1 -archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_tn_d1_fr	BL2SEQ_LEGACY=1 -archive in/sh_tn_d1.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of6_sh_tn_d1_nopf	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_tn_d1_nolegacy	-archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_bx_h1	BL2SEQ_LEGACY=1 -archive in/sh_bx_h1.asn -outfmt '6 std slen'
+of6_sh_bx_h1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_bx_h1.asn -outfmt '6 std slen sseq'
+of6_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt '6 std slen'
+of6_sh_bx_d1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt '6 std slen sseq'
+of6_sh_tx_h1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_h1f.asn -outfmt '6 std slen'
+of6_sh_tx_h1f_fr	BL2SEQ_LEGACY=1 -archive in/sh_tx_h1f.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of6_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt '6 std slen'
+of6_sh_tx_d1f_fr	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of7_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 7
+of6_sh_tx_qd1	-archive in/sh_tx_qd1.asn -outfmt '6 qseqid qlen qcovhsp length qseq'
+of6_sh_tx_qd1_legacy	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt '6 qseqid qlen qcovhsp length qseq'
+of7_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 7
+# Rows from of6_bx_qlen274 on (line RG item F3 PR 3b, review R1, agy-PR1735-R2, 2026-11-29): official NCBI BLAST+ 2.17.0 (/home/kawato/tools/ncbi-blast-oracle, env -i unshare -rn, twice with identical bytes): translated minus-strand rows whose segment ends at or past the Bioseq's length (in/bx_qlen274.asn, bx_qlen275.asn, bx_qlen270.asn: in/bx_subj.asn with Query_1 shortened from 293 to 274/275/270; in/tn_slen396.asn: in/tn_subj.asn with Subject_1 shortened from 400 to 396): CAlnVec::GetSeqString wraps size - to - 1 past size on the minus strand and gets empty NA (0 % 3 == 0, no TranslateNAToAA throw, row padded with '-') while GetFrame wraps to 1, 0 or -1.
+of6_bx_qlen274	-archive in/bx_qlen274.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
+of6_bx_qlen275	-archive in/bx_qlen275.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
+of6_bx_qlen270	-archive in/bx_qlen270.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
+of6_tn_slen396	-archive in/tn_slen396.asn -outfmt '6 qseqid sseqid qstart qend sstart send sframe frames qseq sseq btop'

@@ -26,9 +26,9 @@ use anyhow::Result;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    covered, formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map,
-    scope_index, set_titles, BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry,
-    ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+    formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
+    BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -63,11 +63,29 @@ use crate::report::query_anchored::{
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular_seqalign::RowLetters;
+use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::SeqType;
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 use crate::stats::tables::KarlinParams;
+
+/// The programs whose Seq-aligns the pairwise and query-anchored formats write: those of one
+/// Dense-seg or Dense-diag per HSP (blastn's tasks, blastp, PSI-BLAST, DELTA-BLAST, PHI-BLAST of
+/// a protein query, RPS-BLAST); the translated programs stay refused by name until their Std-seg
+/// pairwise support lands.
+fn pairwise_covered(program: EProgram) -> bool {
+    matches!(
+        program,
+        EProgram::Blastn
+            | EProgram::Megablast
+            | EProgram::DiscMegablast
+            | EProgram::Blastp
+            | EProgram::PsiBlast
+            | EProgram::DeltaBlast
+            | EProgram::PhiBlastp
+            | EProgram::RpsBlast
+    )
+}
 
 /// The refusal of a form that the pairwise format does not write yet.
 fn refused(what: &str) -> anyhow::Error {
@@ -134,7 +152,7 @@ pub(super) fn print_object(
     sink: &mut dyn ReportSink,
 ) -> Result<()> {
     let options = inputs.options;
-    if !covered(options.program) {
+    if !pairwise_covered(options.program) {
         return Err(refused(
             "a translated search or a program other than blastn, blastp, psiblast, deltablast, \
              PHI-BLAST of a protein query and rpsblast",
@@ -200,12 +218,7 @@ pub(super) fn print_object(
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
-    let scope = ScopeBioseqs {
-        query_ids: scope_index(queries.iter().map(|query| query.bioseq)),
-        queries: &queries,
-        subject_ids: scope_index(subject_bioseqs.iter().copied()),
-        subjects: &subject_bioseqs,
-    };
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -400,20 +413,24 @@ pub(super) fn print_object(
             return Ok(());
         }
         let (bioseq, what) = match key {
-            (0, at) => (queries[at].bioseq, "a query Bioseq"),
+            (0, at) => (
+                queries[at].bioseq().expect("a query Bioseq"),
+                "a query Bioseq",
+            ),
             (_, at) => (subject_bioseqs[at], "a -subject Bioseq"),
         };
         read_bioseq_map(bioseq, what)
             .map(drop)
             .map_err(unread_letters)
     };
+    let codes = GeneticCodes::new(1, 0);
     // The subject letters that each run's rows read, and the query of the run.
     let mut spans: Vec<(usize, Option<(u32, u32)>)> = vec![(0, None); runs.sources.len()];
     for (q, aligns) in planned.iter().enumerate() {
         for (align, s_idx) in aligns {
             let source_at = runs.sources[*s_idx as usize];
             let source = &subjects.sources[source_at];
-            let ds = align.dense_seg().map_err(read_stop)?;
+            let ds = align.pair_dense_seg().map_err(read_stop)?;
             let range = subject_range(&ds);
             let span = &mut spans[*s_idx as usize];
             span.0 = q;
@@ -429,7 +446,7 @@ pub(super) fn print_object(
             }
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
-                .letters(range, Some(plus), &scope, inputs, source, q)
+                .letters(range, Some(plus), &codes, &scope, inputs, source, q)
                 .map_err(unread_letters)?;
             let context = HitContext {
                 nucleotide,
@@ -898,10 +915,13 @@ impl<'a> ArchiveSequences<'a> {
             fill_seqid(&ids, show_gis, &mut out);
             out
         };
+        let codes = GeneticCodes::new(1, 0);
         let mut query_letters = Vec::with_capacity(queries.len());
         for query in queries {
-            query_letters
-                .push(read_bioseq(query.bioseq, "a query Bioseq").map_err(unread_letters)?);
+            query_letters.push(
+                read_bioseq(query.bioseq().expect("a query Bioseq"), "a query Bioseq")
+                    .map_err(unread_letters)?,
+            );
         }
         let mut subjects = Vec::with_capacity(runs.sources.len());
         let mut subject_labels = Vec::with_capacity(runs.sources.len());
@@ -910,7 +930,15 @@ impl<'a> ArchiveSequences<'a> {
             let (q, span) = spans[s_idx];
             // The span's letters on the plus strand (the subject's rows were read whole above).
             let read = letters
-                .letters(span, Some([true, true]), scope, inputs, &sources[at], q)
+                .letters(
+                    span,
+                    Some([true, true]),
+                    &codes,
+                    scope,
+                    inputs,
+                    &sources[at],
+                    q,
+                )
                 .map_err(unread_letters)?;
             let mut span_letters = Vec::new();
             let from = match span {
@@ -932,7 +960,7 @@ impl<'a> ArchiveSequences<'a> {
                     out = label(&mut subject_bioseqs[bioseq].ids());
                 }
                 SubjectSource::Query(query) => {
-                    out = label(&mut queries[query].bioseq.ids());
+                    out = label(&mut queries[query].bioseq().expect("a query Bioseq").ids());
                 }
             }
             subject_labels.push(out);
@@ -946,7 +974,7 @@ impl<'a> ArchiveSequences<'a> {
             subjects,
             query_labels: queries
                 .iter()
-                .map(|query| label(&mut query.bioseq.ids()))
+                .map(|query| label(&mut query.bioseq().expect("a query Bioseq").ids()))
                 .collect(),
             subject_labels,
             self_hits,
@@ -1214,7 +1242,9 @@ fn source_shown(
                 None => {
                     let bioseq = match *source {
                         SubjectSource::Bioseq(index) => scope.subjects[index],
-                        SubjectSource::Query(index) => scope.queries[index].bioseq,
+                        SubjectSource::Query(index) => {
+                            scope.queries[index].bioseq().expect("a query Bioseq")
+                        }
                         SubjectSource::Database { .. } => unreachable!("a Bioseq subject"),
                     };
                     let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
@@ -1335,6 +1365,7 @@ fn pairwise_hit(
         &ds.starts,
         &ds.lens,
         ds.strands,
+        ds.widths,
         ds.first_minus,
     );
     let aln = AlnMap::new_in(&denseg, map).map_err(ReadStop::Unsupported)?;

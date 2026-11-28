@@ -69,9 +69,12 @@ pub(crate) enum Refusal {
     /// written.
     Unwritable(&'static str, i32),
     /// A form of a BLAST archive that a group of output formats (`format`: the tabular formats
-    /// 6, 7, 10 and 20, the pairwise format 0) does not write yet: the translated programs,
-    /// queries given as locations, and the forms whose subjects or rows NCBI's scope may find
-    /// otherwise than LOSAT (decisions F3-13 and F3-19 of line RG, O9). What it is.
+    /// 6, 7, 10 and 20, or the pairwise and query-anchored formats 0 to 4) refuses by name
+    /// (decisions F3-13 and F3-19 of line RG, O9): translated programs in pairwise/query-anchored
+    /// formats, queries given as locations (in pairwise formats, or in tabular formats when the
+    /// database does not hold them or their definition line is repaired or taxonomy lookups throw),
+    /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
+    /// ids NCBI's scope may find otherwise than LOSAT. What it is.
     NotCovered { format: &'static str, what: String },
     /// A subject sequence of an archive of `-subject` sequences (`BL2SEQ_LEGACY` unset) whose
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce

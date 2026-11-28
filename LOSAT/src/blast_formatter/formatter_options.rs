@@ -11,6 +11,7 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram, Setter};
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_nucl_options.cpp:136-219
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/disc_nucl_options.cpp:59-89
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:61-99
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastx_options.cpp:73
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:788-813
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:58-157
 /// The values of the options that the reports print (`CBlastFormat::PrintEpilog`,
@@ -52,7 +53,7 @@ impl FormatterOptions {
             gap_extend,
             word_threshold,
             window_size,
-            gapped: true,
+            gapped: options.program != EProgram::Tblastx,
             sum_statistics: false,
             matrix_name: matrix_name(options),
         };

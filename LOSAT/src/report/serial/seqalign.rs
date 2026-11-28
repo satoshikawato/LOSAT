@@ -304,6 +304,31 @@ pub(crate) fn protein_row_segments(hit: &crate::common::Hit, segments: &mut Segm
     };
     // A protein row's strand is unknown: the lengths are not read.
     collect_seq_align_data(&record, 0, 0, false, false, segments);
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1138-1229,1378-1406
+    // A `-subject` PHI-BLAST HSP whose trailing `Del` crossed the subject's end has its scores
+    // invalidated (`raw_score < 0`) and a trailing all-gap segment (`starts = [-1, -1]`) of
+    // `hit.length - ops_len` columns after the edit script's segments.
+    if hit.raw_score < 0 {
+        append_trailing_both_gap_segment(hit, segments);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229,1378-1406
+/// Appends a trailing all-gap Dense-seg segment (`starts = [-1, -1]`) when a remapped `-subject`
+/// PHI-BLAST HSP (`raw_score < 0`) carries trailing columns past its edit script.
+#[cold]
+#[inline(never)]
+fn append_trailing_both_gap_segment(hit: &crate::common::Hit, segments: &mut Segments) {
+    let Some(ops) = hit.gap_info.as_deref() else {
+        return;
+    };
+    let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
+    let extra = hit.length.saturating_sub(ops_len);
+    if extra > 0 {
+        segments.starts.extend([-1, -1]);
+        segments.lens.push(extra as i32);
+        segments.strands.extend([Strand::Unknown, Strand::Unknown]);
+    }
 }
 
 /// The Dense-seg segment of a BLASTN `-db` HSP whose Seq-align query start `query_start` lies
@@ -1590,6 +1615,29 @@ pub(crate) fn gapped_row_range(ops: &[GapEditOp], row: AlignRow) -> Option<RowRa
 /// Only a Smith-Waterman alignment of `-use_sw_tback` has them (`ALIGN_EX` from the
 /// Smith-Waterman start may start with a gap); an X-drop alignment starts and ends with a
 /// substitution. A script without a letter of the row has none.
+/// Whether `ops` starts or ends with a gap operation on either row. An X-drop alignment starts
+/// and ends with `Sub`, so this cheap two-element check skips `row_end_gaps` on the default path.
+#[inline(always)]
+pub(crate) fn has_any_end_gaps(ops: &[GapEditOp]) -> bool {
+    matches!(ops.first(), Some(GapEditOp::Del(_) | GapEditOp::Ins(_)))
+        || matches!(ops.last(), Some(GapEditOp::Del(_) | GapEditOp::Ins(_)))
+}
+
+/// The columns spanned by `ops` when `ops` is non-empty, capped to `row_len` for `RowEndGaps::span`.
+/// For a remapped `-subject` PHI-BLAST HSP with trailing all-gap columns (`ops_len < row_len`),
+/// passing `ops_len` rather than `row_len` keeps any trailing `Del` before the all-gap columns
+/// outside the query span.
+#[inline]
+pub(crate) fn ops_span_len(ops: &[GapEditOp], row_len: usize) -> usize {
+    if ops.is_empty() {
+        return row_len;
+    }
+    ops.iter()
+        .map(|op| op.num() as usize)
+        .sum::<usize>()
+        .min(row_len)
+}
+
 pub(crate) fn row_end_gaps(ops: &[GapEditOp], row: AlignRow) -> RowEndGaps {
     let has_letter = |op: &GapEditOp| op_has_row_letter(op, row);
     let (Some(first), Some(last)) = (
@@ -1625,13 +1673,51 @@ impl AlignLengths {
     /// default fields of BLASTP and TBLASTN), of outfmt 0's `Gaps` and of the library's
     /// `HspRecord` (`report::pairwise::PairwiseHit::query_range_lengths`); an X-drop alignment
     /// has no end gaps.
+    #[inline]
     pub(crate) fn within_query_range(self, ops: &[GapEditOp]) -> Self {
+        if !has_any_end_gaps(ops) {
+            return self;
+        }
+        self.within_query_range_end_gaps(ops)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn within_query_range_end_gaps(self, ops: &[GapEditOp]) -> Self {
         let end_gaps = row_end_gaps(ops, AlignRow::Query);
         Self {
             length: self.length.saturating_sub(end_gaps.columns()),
             gaps: self.gaps.saturating_sub(end_gaps.columns()),
             gap_opens: self.gap_opens.saturating_sub(end_gaps.opens),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+    /// [`Self::within_query_range`] also removing any trailing all-gap segment of a remapped
+    /// `-subject` PHI-BLAST HSP (`raw_score < 0`, `length > sum(ops)`).
+    #[inline]
+    pub(crate) fn within_query_range_for_score(self, ops: &[GapEditOp], raw_score: i32) -> Self {
+        if raw_score < 0 {
+            return self.within_query_range_remapped(ops);
+        }
+        self.within_query_range(ops)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn within_query_range_remapped(self, ops: &[GapEditOp]) -> Self {
+        let mut adjusted = self;
+        if !ops.is_empty() {
+            let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
+            let both_gaps = adjusted.length.saturating_sub(ops_len);
+            if both_gaps > 0 {
+                adjusted.length = adjusted.length.saturating_sub(both_gaps);
+                adjusted.gaps = adjusted.gaps.saturating_sub(both_gaps);
+                adjusted.gap_opens = adjusted.gap_opens.saturating_sub(1);
+            }
+        }
+        adjusted.within_query_range(ops)
     }
 }
 

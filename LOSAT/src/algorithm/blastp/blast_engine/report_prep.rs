@@ -389,10 +389,16 @@ pub(super) fn prefetch_reported_subjects(
             None => database::ListedTitles::reported_ranks(&hit_lists[span]).collect(),
         }
     };
+    // The query records that NCBI's scope holds at the prefetch of the batch of the searched
+    // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
+    // `ReportPrep::batch_scope`.
+    let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
     let prefetch_stop = listed_titles
         .as_ref()
         .filter(|_| batches_prefetch)
-        .and_then(|titles| titles.prefetch_stop(batch_ranges, batch_prefetch, prefetched_ranks));
+        .and_then(|titles| {
+            titles.prefetch_stop(batch_ranges, batch_prefetch, prefetched_ranks, &batch_scope)
+        });
     let reported_lists = &hit_lists[..prefetch_stop
         .as_ref()
         .map_or(hit_lists.len(), |span| span.start)];
@@ -562,10 +568,6 @@ pub(super) fn prefetch_reported_subjects(
     // (blast_format.cpp:1523-1541), so they read the subjects in one order.
     let pairwise_first =
         first_report.is_some_and(|format| blastp_pairwise_view_of(format as i32).is_some());
-    // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-    // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
-    // `ReportPrep::batch_scope`.
-    let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:677-707
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:331-380
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133

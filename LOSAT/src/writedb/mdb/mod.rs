@@ -475,6 +475,7 @@ impl Env {
         // makeblastdb deletes the files of an older database before it writes
         // (`build_db.cpp:1111`, `DeleteLMDBFiles`), so LMDB always creates a new file; a file
         // left at the path is replaced here.
+        crate::report::run_files::check_disk_path(path).map_err(io)?;
         let mut options = std::fs::OpenOptions::new();
         options.read(true).write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -1259,6 +1260,7 @@ fn lock_file_bytes() -> [u8; LOCK_FILE_SIZE] {
 /// `mdb_fopen` of the lock file (`MDB_O_LOCKS`, mode 0664) and the initialisation of the lock
 /// region: the file is created (or an existing one opened) and holds the bytes of a new lock file.
 fn write_lock_file(lock: &Path) -> std::io::Result<()> {
+    crate::report::run_files::check_disk_path(lock)?;
     let mut options = std::fs::OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]

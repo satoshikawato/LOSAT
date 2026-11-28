@@ -233,6 +233,9 @@ fn dir_entry_path(path: &[u8]) -> &[u8] {
 /// also when it is there already.
 fn dir_create(path: &[u8]) -> bool {
     let path = path_of_bytes(path);
+    if crate::report::run_files::check_disk_path(&path).is_err() {
+        return false;
+    }
     match std::fs::create_dir(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -408,7 +411,9 @@ pub(crate) fn create_directories_in(dbname: &[u8], files: &OpenFiles) -> Result<
     let made = || match files.make_folder(d) {
         None => create_path(d),
         Some(MadeFolder::InRunDirectory(path)) => create_path(&path),
-        Some(MadeFolder::Outside(made)) => made,
+        Some(MadeFolder::Outside(made)) => {
+            made && crate::report::run_files::fits_path(&create_absolute_path(d))
+        }
     };
     if !is_dir && !made() {
         return Err(WriteDbError::Exception(NcbiException::new(
@@ -611,7 +616,7 @@ impl<'a> BuildDatabase<'a> {
             crate::ncbi_str::truncate_spaces(dbname)
         };
         let database_path = files
-            .place(dir_entry_path(typed))
+            .place(dir_entry_path(typed), &output_dbname, false)
             .map_err(|source| WriteDbError::Io {
                 path: crate::utils::os_bytes::path_from_bytes(output_dbname.clone()),
                 source,
@@ -719,10 +724,12 @@ impl<'a> BuildDatabase<'a> {
         name: &[u8],
     ) -> Result<i32, WriteDbError> {
         let placed = if self.output_db.uses_gi_masks() {
-            self.files.place(name).map_err(|source| WriteDbError::Io {
-                path: crate::utils::os_bytes::path_from_bytes(name.to_vec()),
-                source,
-            })?
+            self.files
+                .place(name, name, true)
+                .map_err(|source| WriteDbError::Io {
+                    path: crate::utils::os_bytes::path_from_bytes(name.to_vec()),
+                    source,
+                })?
         } else {
             None
         };

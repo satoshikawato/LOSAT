@@ -1597,6 +1597,9 @@ pub(crate) fn run_in(
     let _diag = crate::ncbi_exception::MainDiag::enter(Some(std::sync::Arc::new(
         crate::ncbi_exception::MainDiag::new(),
     )));
+    // No NCBI counterpart: enforce Linux's NAME_MAX/PATH_MAX on NCBI's opened paths during a
+    // Receiver run (LOSAT Web), while leaving CLI runs (`OpenFiles::disk`) untouched.
+    let _disk = files.enter_disk_guard();
     let mut end_messages = Vec::new();
     let name = match args.logfile.as_deref() {
         None => {

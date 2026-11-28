@@ -1872,8 +1872,15 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         assert_eq!(OpenFiles::disk().make_folder(d), None);
         assert_eq!(OpenFiles::disk().folder_writable(d), None);
     }
-    assert_eq!(directory.place(b"../db").unwrap(), None, "no host's folder");
-    assert_eq!(OpenFiles::disk().place(b"../db").unwrap(), None);
+    assert_eq!(
+        directory.place(b"../db", b"/db", false).unwrap(),
+        None,
+        "no host's folder"
+    );
+    assert_eq!(
+        OpenFiles::disk().place(b"../db", b"/db", false).unwrap(),
+        None
+    );
 
     let tmp = crate::utils::test_dir::TempDir::unique("run-files-outside");
     let host = tmp.to_path_buf();
@@ -1882,7 +1889,7 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
     let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
     let placed = |name: &str| {
         files
-            .place(name.as_bytes())
+            .place(name.as_bytes(), name.as_bytes(), false)
             .unwrap()
             .map(|path| String::from_utf8(path).unwrap())
     };
@@ -1930,17 +1937,31 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         ]
     );
 
-    // A file placed outside whose typed path does not yield `OutputName::File` (here exceeding
-    // `PATH_MAX` when the filename is appended) must return an error rather than dropping the file
-    // silently, while still cleaning up the host's folder.
+    // A file placed outside whose NCBI path exceeds `PATH_MAX` when the filename is appended must
+    // return an error on hand_back rather than dropping the file silently, while still cleaning up
+    // the host's folder. Also verify `check_disk_path` enforces Linux's `PATH_MAX` on NCBI's path
+    // under `enter_disk_guard` (both placed and unplaced paths), while leaving `OpenFiles::disk`
+    // untouched.
     let receiver = PlacesOutside(Streamed::default(), host.clone());
     let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
     let deep = format!("/tmp/{}db", format!("{}/", "a".repeat(200)).repeat(20));
     assert!(deep.len() < 4096);
-    let placed_deep = files.place(deep.as_bytes()).unwrap().unwrap();
+    let placed_deep = files
+        .place(deep.as_bytes(), deep.as_bytes(), false)
+        .unwrap()
+        .unwrap();
     let placed_dir = std::path::Path::new(std::str::from_utf8(&placed_deep).unwrap())
         .parent()
         .unwrap();
+    {
+        let _guard = files.enter_disk_guard();
+        assert!(check_disk_path(&placed_dir.join("db.nin")).is_ok());
+        let overflow_err = check_disk_path(&placed_dir.join("x".repeat(100))).unwrap_err();
+        assert!(overflow_err.raw_os_error().is_some());
+        let inside_overflow = format!("/work/{}db.nin", format!("{}/", "b".repeat(250)).repeat(17));
+        assert!(check_disk_path(std::path::Path::new(&inside_overflow)).is_err());
+    }
+    assert!(check_disk_path(&placed_dir.join("x".repeat(100))).is_ok());
     std::fs::write(placed_dir.join("x".repeat(100)), b"overflow").unwrap();
     let err = files.hand_back().unwrap_err();
     assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
@@ -1949,4 +1970,51 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         0,
         "the host's folder is empty even after hand_back error"
     );
+
+    // Browser 2-byte boundary: typed `../X` is 2 bytes longer than NCBI's `/X`, so when `/X.00.nin`
+    // is 4095 bytes (< PATH_MAX) while `../X.00.nin` is 4097 bytes (>= PATH_MAX), both
+    // `check_disk_path` and `hand_back` check NCBI's path and succeed.
+    let receiver = PlacesOutside(Streamed::default(), host.clone());
+    let events = receiver.0 .0.clone();
+    let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
+    let dirs = format!(
+        "{}{}/",
+        format!("{}/", "d".repeat(250)).repeat(15),
+        "e".repeat(200)
+    );
+    let tail_len = 4087 - dirs.len();
+    let rel_x = format!("{dirs}{}", "n".repeat(tail_len));
+    assert_eq!(rel_x.len(), 4087);
+    let typed_db = format!("../{rel_x}");
+    let ncbi_db = format!("/{rel_x}");
+    assert_eq!(ncbi_db.len(), 4088);
+    let placed_boundary = files
+        .place(typed_db.as_bytes(), ncbi_db.as_bytes(), false)
+        .unwrap()
+        .unwrap();
+    let placed_base = String::from_utf8(placed_boundary).unwrap();
+    let ok_vol = format!("{placed_base}.00.nin");
+    let too_long_lock = format!("{placed_base}.ndb-lock");
+    {
+        let _guard = files.enter_disk_guard();
+        assert!(
+            check_disk_path(std::path::Path::new(&ok_vol)).is_ok(),
+            "NCBI path is 4095 bytes (< 4096)"
+        );
+        assert!(
+            check_disk_path(std::path::Path::new(&too_long_lock)).is_err(),
+            "NCBI path is 4097 bytes (>= 4096)"
+        );
+    }
+    std::fs::write(&ok_vol, b"ok").unwrap();
+    files.hand_back().unwrap();
+    drop(files);
+    let handed: Vec<String> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.contains(" @"))
+        .cloned()
+        .collect();
+    assert_eq!(handed, [format!("../{rel_x}.00.nin @0 ok")]);
 }

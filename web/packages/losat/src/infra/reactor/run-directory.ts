@@ -83,7 +83,7 @@ export const CHUNK_BYTES = 1024 * 1024;
 const MIN_CHUNK_BYTES = 4096;
 /** Linux's limit on a single path component's UTF-8 byte length (NAME_MAX = 255). */
 const NAME_MAX = 255;
-/** Shared UTF-8 encoder for path-component length checks and directory listings. */
+/** Shared UTF-8 encoder for path-component length checks, preopen names, and directory listings. */
 const UTF8_ENCODER = new TextEncoder();
 /** The most bytes that a read of a file in order takes beyond what it asks for (`readBase`); the first time, 64 KiB. */
 export const AHEAD_BYTES = 1024 * 1024;
@@ -433,12 +433,11 @@ export class RunDirectory {
    */
   takeWritten(): WrittenFile[] {
     const found: Array<{ readonly node: FileNode; readonly name: string; readonly bytes: Uint8Array }> = [];
-    const encoder = new TextEncoder();
     const walk = (folder: DirNode, prefix: string) => {
       for (const [name, child] of folder.children) {
         const path = `${prefix}${name}`;
         if (child.kind === 'dir') walk(child, `${path}/`);
-        else if (child.changed || child.origin !== path) found.push({ node: child, name: path, bytes: encoder.encode(path) });
+        else if (child.changed || child.origin !== path) found.push({ node: child, name: path, bytes: UTF8_ENCODER.encode(path) });
       }
     };
     walk(this.dirNodes[0]!, '');
@@ -820,7 +819,7 @@ export class RunDirectory {
       const name = preopenName(Number(fd));
       if (name === undefined) return fallback.fd_prestat_dir_name!(fd, pointer, length);
       if (Number(length) < name.length) return ERRNO_NAMETOOLONG;
-      bytes(Number(pointer), name.length).set(new TextEncoder().encode(name));
+      bytes(Number(pointer), name.length).set(UTF8_ENCODER.encode(name));
       return ERRNO_SUCCESS;
     };
     onPath('path_open', (from, _dirflags, path, pathLength, oflags, rightsBase, _rightsInheriting, fdflags, opened) => {
@@ -1118,16 +1117,15 @@ export class RunDirectory {
       const next0 = Number(BigInt.asUintN(32, BigInt(cookie!)));
       let entries = next0 === 0 ? undefined : this.listings.get(slot);
       if (entries === undefined) {
-        const encoder = new TextEncoder();
         const children = [...folder.children.values()].map((child) => ({
-          bytes: encoder.encode(child.name),
+          bytes: UTF8_ENCODER.encode(child.name),
           type: child.kind === 'dir' ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE,
           ino: child.ino,
         }));
         children.sort((a, b) => compareBytes(a.bytes, b.bytes));
         entries = [
-          { bytes: encoder.encode('.'), type: FILETYPE_DIRECTORY, ino: folder.ino },
-          { bytes: encoder.encode('..'), type: FILETYPE_DIRECTORY, ino: (folder.parent ?? folder).ino },
+          { bytes: UTF8_ENCODER.encode('.'), type: FILETYPE_DIRECTORY, ino: folder.ino },
+          { bytes: UTF8_ENCODER.encode('..'), type: FILETYPE_DIRECTORY, ino: (folder.parent ?? folder).ino },
           ...children,
         ];
         this.listings.set(slot, entries);

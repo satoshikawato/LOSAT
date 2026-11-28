@@ -2108,6 +2108,56 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
 }
 
 #[test]
+fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
+    let dir = crate::utils::test_dir::TempDir::unique("resolve-one-name-as");
+    let host = dir.join("0");
+    std::fs::create_dir(&host).unwrap();
+    let host_db = host.join("db");
+    let host_db_bytes = host_db.to_str().unwrap().as_bytes();
+    let search = SearchPath::current_dir();
+
+    // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
+    std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Could not find volume or alias file (db.00) referenced in alias file ({}).",
+                String::from_utf8_lossy(report)
+            )
+        );
+    }
+
+    // Empty DBLIST in alias file: reports NCBI's folder.
+    std::fs::write(host.join("db.nal"), b"TITLE t\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "No database names were found in alias file [{}].",
+                String::from_utf8_lossy(report)
+            )
+        );
+    }
+}
+
+#[test]
 fn a_version_5_database_needs_its_lmdb_file() {
     let dir = temp_dir("lmdb");
     copy_database("nucl_v5", &["nin", "nsq", "nhr"], &dir);

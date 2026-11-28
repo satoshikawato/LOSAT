@@ -376,6 +376,84 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
       expect(filesOf(run.frames), `${inputName} v${version} -out ${out.slice(0, 6)}`).toEqual([]);
     }
   });
+
+  it('enforces Linux PATH_MAX on makeblastdb -out in ../ and inside /work and rewrites multi-volume alias errors (PR #1737 R3)', async () => {
+    const worker = runtime();
+    const multiSeq = memoryFile('ns.fna', corpus('ns.fna'));
+    const dirs = `${'A'.repeat(250)}/`.repeat(15) + `${'C'.repeat(200)}/`;
+    // Outside /work: ../X -> NCBI /X has length 4092, so /X.nin = 4096 (>= PATH_MAX) and /X.ndb-lock = 4101.
+    // Relocated /outside/0/<base> is short (< 512 B), so only the engine's Receiver check_disk_path stops it.
+    const xOut = `${dirs}${'n'.repeat(4091 - dirs.length)}`;
+    expect(xOut.length).toBe(4091);
+
+    for (const [label, version, out, expectedStderr] of [
+      [
+        'outside v4 PATH_MAX',
+        '4',
+        `../${xOut}`,
+        `LOSAT database error: No alias or index file found for nucleotide database [/${xOut}] in search path [/work::]. Please verify the spelling of the BLAST database and its molecule type.\n`,
+      ],
+      ['outside v5 PATH_MAX', '5', `../${xOut}`, 'LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n'],
+    ] as const) {
+      const run = posts();
+      const done = await worker.tool(
+        toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-out', out], [multiSeq]),
+        run,
+      );
+      expect(done.status, label).toBe(2);
+      expect(joined(run.stderr).toString(), label).toBe(expectedStderr);
+      expect(filesOf(run.frames), label).toEqual([]);
+    }
+
+    // Inside /work: deep -out whose parent directory reaches PATH_MAX (/work/<deepDir> >= 4096) fails directory
+    // creation with exit 255 and NCBI's message (and produces no files), matching Linux CLI.
+    const lastDir = 'D'.repeat(130);
+    const deepDir = `${dirs}${lastDir}`;
+    expect(`/work/${deepDir}`.length).toBeGreaterThanOrEqual(4096);
+    for (const version of ['4', '5'] as const) {
+      const run = posts();
+      const done = await worker.tool(
+        toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-out', `${deepDir}/db`], [multiSeq]),
+        run,
+      );
+      expect(done.status, `inside v${version} deep -out`).toBe(255);
+      expect(joined(run.stderr).toString(), `inside v${version} deep -out`).toBe(`Error: Failed to create directory '${lastDir}'\n\n`);
+      expect(filesOf(run.frames), `inside v${version} deep -out`).toEqual([]);
+    }
+
+    // Browser 2-byte boundary: ../<4087> -> NCBI /<4087>.00.nin is 4095 (< PATH_MAX) while typed ../<4087>.00.nin is
+    // 4097 (>= PATH_MAX); hand-back checks NCBI's path and succeeds cleanly.
+    const xFit = `${dirs}${'n'.repeat(4087 - dirs.length)}`;
+    expect(xFit.length).toBe(4087);
+    {
+      const run = posts();
+      const done = await worker.tool(
+        toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-parse_seqids', '-blastdb_version', '4', '-max_file_sz', '4000', '-out', `../${xFit}`], [multiSeq]),
+        run,
+      );
+      expect(done.status, 'outside v4 4095-byte volume boundary').toBe(0);
+      expect(joined(run.stderr).toString(), 'outside v4 4095-byte volume boundary').toBe('');
+      const names = filesOf(run.frames).map((file) => file.name);
+      expect(names).toContain(`../${xFit}.nal`);
+      expect(names).toContain(`../${xFit}.00.nin`);
+    }
+
+    // Multi-volume 249-byte name outside /work: <249>.nal (253 B) is created, <249>.00.nin (256 B) exceeds NAME_MAX,
+    // and the alias diagnostic must name /<249>, never /outside/0/<249>.
+    const long249 = 'A'.repeat(249);
+    {
+      const run = posts();
+      const done = await worker.tool(
+        toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-parse_seqids', '-blastdb_version', '4', '-max_file_sz', '4000', '-out', `../${long249}`], [multiSeq]),
+        run,
+      );
+      expect(done.status, 'outside multivolume 249 v4').toBe(2);
+      expect(joined(run.stderr).toString(), 'outside multivolume 249 v4').toBe(
+        `LOSAT database error: Could not find volume or alias file (${long249}.00) referenced in alias file (/${long249}).\n`,
+      );
+      expect(filesOf(run.frames).map((file) => file.name)).toEqual([`../${long249}.nal`]);
+    }
+  });
 });
 
 // --- the check of a tool's words does not disturb the runtime that the searches use (M2 of the second review) ---------------

@@ -5,6 +5,7 @@
 //! of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`). No NCBI counterpart: NCBI writes
 //! files.
 
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
@@ -493,6 +494,11 @@ struct FileTable {
     /// The folders outside the working directory whose files the run makes in the host's folder
     /// (`OpenFiles::place`), in the order the run placed them.
     placed: Mutex<Vec<Placed>>,
+    /// Host-prefix to NCBI-opened-path mappings registered by `OpenFiles::place`, used by
+    /// `check_disk_path` and `hand_back` so Linux `NAME_MAX`/`PATH_MAX` limits apply to the exact
+    /// path NCBI opens (`m_OutputDbName` + suffix for a database, typed name + suffix for GI masks)
+    /// rather than the shorter host folder path.
+    placed_prefixes: Mutex<Vec<PlacedPrefix>>,
 }
 
 /// A folder outside the run's working directory whose files a tool makes through the file system
@@ -503,8 +509,18 @@ struct Placed {
     /// The folder as the run first named it, with its final `/` (`../`, `/tmp/x/`): its files'
     /// names are read from it (`output_name`).
     typed: Vec<u8>,
+    /// The folder as NCBI opens files in it, with its final `/` (`m_OutputDbName`'s directory for
+    /// a database, or `typed` for a GI mask).
+    opened: Vec<u8>,
     /// The host's folder that holds its files (in `FileReceiver::outside_directory`).
     folder: std::path::PathBuf,
+}
+
+/// Maps one placed base path under the host folder back to the path NCBI opens.
+struct PlacedPrefix {
+    host: Vec<u8>,
+    opened: Vec<u8>,
+    gi_mask: bool,
 }
 
 /// How an opening writes to its file (`FileTable::open`).
@@ -526,6 +542,7 @@ impl OpenFiles {
                     receiver: receiver.clone(),
                     files: Mutex::new(Vec::new()),
                     placed: Mutex::new(Vec::new()),
+                    placed_prefixes: Mutex::new(Vec::new()),
                 })),
             },
             streams: Arc::default(),
@@ -819,8 +836,18 @@ pub(crate) enum LogOutput {
 /// `RunView`), turning a new file whose `file_key` matches `FileReceiver::output_read_files` into
 /// `OutputName::Existing`.
 fn receiver_output_name(receiver: &dyn FileReceiver, bytes: &[u8]) -> OutputName {
+    receiver_output_name_with_limit(receiver, bytes, bytes)
+}
+
+/// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)
+/// against `limit_bytes` (NCBI's opened path) rather than `bytes` (the typed name).
+fn receiver_output_name_with_limit(
+    receiver: &dyn FileReceiver,
+    bytes: &[u8],
+    limit_bytes: &[u8],
+) -> OutputName {
     let view = RunView::new(receiver, receiver.output_read_files());
-    match view.output_name(bytes) {
+    match view.output_name_with_limit(bytes, limit_bytes) {
         OutputName::File { key, .. } if view.reads(&key) => OutputName::Existing,
         other => other,
     }
@@ -912,11 +939,19 @@ impl OpenFiles {
     /// `walked_folder` walks it, is a directory outside the working directory where the user makes
     /// entries (`user_makes`: `../db`, `sub/../../db`, `/tmp/x/db`) is made in a folder of the
     /// host's, one per folder (`file_key`: `../` and `sub/../../` are one), whose files the run
-    /// hands back under their names when it ends (`hand_back`); the path of `name` there. `None`
-    /// on `Disk`, where the host gives no folder, for a name of the run's directory and for one in
-    /// a folder that the user cannot write: the file system opens the name as typed (a file of the
-    /// run's directory, or none).
-    pub(crate) fn place(&self, name: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    /// hands back under their names when it ends (`hand_back`); the path of `name` there.
+    /// `opened_name` is the path NCBI opens (`m_OutputDbName` for a database, `name` for a GI
+    /// mask), recorded so `check_disk_path` and `hand_back` apply Linux's `NAME_MAX`/`PATH_MAX`
+    /// limits to NCBI's path rather than the shorter host folder path. `None` on `Disk`, where the
+    /// host gives no folder, for a name of the run's directory and for one in a folder that the
+    /// user cannot write: the file system opens the name as typed (a file of the run's directory,
+    /// or none).
+    pub(crate) fn place(
+        &self,
+        name: &[u8],
+        opened_name: &[u8],
+        gi_mask: bool,
+    ) -> io::Result<Option<Vec<u8>>> {
         let Some(table) = &self.table else {
             return Ok(None);
         };
@@ -937,6 +972,10 @@ impl OpenFiles {
         if path == cwd || inside_cwd(&path, &cwd).is_some() || !user_makes(&path) {
             return Ok(None);
         }
+        let opened_folder = opened_name
+            .iter()
+            .rposition(|byte| *byte == b'/')
+            .map_or(folder, |pos| &opened_name[..=pos]);
         let key = file_key(&path, &cwd);
         let mut placed = table.placed.lock().unwrap_or_else(PoisonError::into_inner);
         let index = match placed.iter().position(|place| place.key == key) {
@@ -950,16 +989,35 @@ impl OpenFiles {
                 placed.push(Placed {
                     key,
                     typed: folder.to_vec(),
+                    opened: opened_folder.to_vec(),
                     folder: host,
                 });
                 placed.len() - 1
             }
         };
-        let mut path =
+        let mut host_path =
             crate::utils::os_bytes::os_str_bytes(placed[index].folder.as_os_str()).into_owned();
-        path.push(b'/');
-        path.extend_from_slice(last);
-        Ok(Some(path))
+        host_path.push(b'/');
+        host_path.extend_from_slice(last);
+        drop(placed);
+        table
+            .placed_prefixes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PlacedPrefix {
+                host: host_path.clone(),
+                opened: opened_name.to_vec(),
+                gi_mask,
+            });
+        Ok(Some(host_path))
+    }
+
+    /// Activates the `Receiver` disk-path limit check (`check_disk_path`) on the current thread
+    /// for the duration of the returned guard. On `Disk` (`table` is `None`), leaves no active
+    /// table so CLI paths are untouched.
+    pub(crate) fn enter_disk_guard(&self) -> DiskPathGuard {
+        let previous = ACTIVE_DISK_TABLE.with(|slot| slot.replace(self.table.clone()));
+        DiskPathGuard { previous }
     }
 
     /// Hands the files that the run made in the host's folders (`place`) to the receiver, as the
@@ -975,18 +1033,158 @@ impl OpenFiles {
         };
         let placed =
             std::mem::take(&mut *table.placed.lock().unwrap_or_else(PoisonError::into_inner));
+        let prefixes = std::mem::take(
+            &mut *table
+                .placed_prefixes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
         let mut result = Ok(());
-        for place in placed {
-            result = result.and(hand_back_folder(table, &place.typed, &place.folder));
+        for place in &placed {
+            result = result.and(hand_back_folder(
+                table,
+                &placed,
+                &prefixes,
+                &place.typed,
+                &place.folder,
+            ));
             let _ = std::fs::remove_dir_all(&place.folder);
         }
         result
     }
 }
 
+thread_local! {
+    /// Active `Receiver` file table on this thread for `check_disk_path`, set by
+    /// `OpenFiles::enter_disk_guard` during a `makeblastdb` tool run.
+    static ACTIVE_DISK_TABLE: RefCell<Option<Arc<FileTable>>> = const { RefCell::new(None) };
+}
+
+/// RAII guard restoring the previous thread-local `ACTIVE_DISK_TABLE` on drop.
+pub(crate) struct DiskPathGuard {
+    previous: Option<Arc<FileTable>>,
+}
+
+impl Drop for DiskPathGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        ACTIVE_DISK_TABLE.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
+/// Whether `path` satisfies Linux's `NAME_MAX` (255 bytes per component) and `PATH_MAX` (< 4096
+/// bytes including NUL) limits (`fits`).
+pub(crate) fn fits_path(path: &[u8]) -> bool {
+    fits(path)
+}
+
+/// Checks Linux's `NAME_MAX`/`PATH_MAX` limits for a file or directory created on disk during a
+/// `Receiver` run (`OpenFiles::enter_disk_guard`). Placed host paths are mapped back to the exact
+/// path NCBI opens (`m_OutputDbName` + extension, or GI-mask typed name + extension); paths inside
+/// the run directory are checked directly. Returns `Ok(())` on `Disk` (CLI) runs.
+pub(crate) fn check_disk_path(path: &std::path::Path) -> io::Result<()> {
+    ACTIVE_DISK_TABLE.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(table) = borrow.as_ref() else {
+            return Ok(());
+        };
+        let raw = crate::utils::os_bytes::path_bytes(path);
+        let mapped = {
+            let placed = table.placed.lock().unwrap_or_else(PoisonError::into_inner);
+            let prefixes = table
+                .placed_prefixes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            ncbi_path_for(&placed, &prefixes, &raw)
+        };
+        let checked = mapped.as_deref().unwrap_or(&raw);
+        if fits(checked) {
+            Ok(())
+        } else {
+            Err(name_too_long())
+        }
+    })
+}
+
+/// `ENAMETOOLONG` (`io::Error` with the platform's raw OS error code: Unix `NAMETOOLONG`, WASI 37
+/// mapped to `"File name too long"` by `ncbi_strerror`).
+fn name_too_long() -> io::Error {
+    #[cfg(unix)]
+    {
+        io::Error::from(rustix::io::Errno::NAMETOOLONG)
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        io::Error::from_raw_os_error(37)
+    }
+    #[cfg(not(any(unix, target_os = "wasi")))]
+    {
+        io::Error::new(io::ErrorKind::InvalidInput, "File name too long")
+    }
+}
+
+fn is_gi_mask_suffix(suffix: &[u8]) -> bool {
+    [b".gmd", b".gnd", b".gmo", b".gno", b".gmi", b".gni"]
+        .iter()
+        .any(|ext| suffix.ends_with(*ext))
+}
+
+/// Maps a placed host path back to the path NCBI opens, or `None` if `host_path` is not inside a
+/// placed folder.
+fn ncbi_path_for(
+    placed: &[Placed],
+    prefixes: &[PlacedPrefix],
+    host_path: &[u8],
+) -> Option<Vec<u8>> {
+    let mut best: Option<(usize, bool, Vec<u8>)> = None;
+    for prefix in prefixes {
+        let Some(rest) = host_path.strip_prefix(prefix.host.as_slice()) else {
+            continue;
+        };
+        if !rest.is_empty() && rest[0] != b'.' && rest[0] != b'/' {
+            continue;
+        }
+        let kind_match = prefix.gi_mask == is_gi_mask_suffix(rest);
+        let better = match &best {
+            None => true,
+            Some((len, matched, _)) => {
+                prefix.host.len() > *len || (prefix.host.len() == *len && kind_match && !*matched)
+            }
+        };
+        if better {
+            best = Some((
+                prefix.host.len(),
+                kind_match,
+                [prefix.opened.as_slice(), rest].concat(),
+            ));
+        }
+    }
+    if let Some((_, _, mapped)) = best {
+        return Some(mapped);
+    }
+    for place in placed {
+        let folder = crate::utils::os_bytes::os_str_bytes(place.folder.as_os_str());
+        if let Some(rest) = host_path
+            .strip_prefix(folder.as_ref())
+            .and_then(|tail| tail.strip_prefix(b"/"))
+        {
+            return Some([place.opened.as_slice(), rest].concat());
+        }
+    }
+    None
+}
+
 /// Hands the files of the host's folder `folder`, named `typed` by the run (`OpenFiles::hand_back`),
 /// to `table`'s receiver.
-fn hand_back_folder(table: &FileTable, typed: &[u8], folder: &std::path::Path) -> io::Result<()> {
+fn hand_back_folder(
+    table: &FileTable,
+    placed: &[Placed],
+    prefixes: &[PlacedPrefix],
+    typed: &[u8],
+    folder: &std::path::Path,
+) -> io::Result<()> {
     let mut entries: Vec<(Vec<u8>, std::path::PathBuf, bool)> = std::fs::read_dir(folder)?
         .map(|entry| {
             let entry = entry?;
@@ -998,7 +1196,10 @@ fn hand_back_folder(table: &FileTable, typed: &[u8], folder: &std::path::Path) -
     let mut result = Ok(());
     for (name, path, _) in entries.iter().filter(|(_, _, folder)| !folder) {
         let typed = [typed, name.as_slice()].concat();
-        match receiver_output_name(table.receiver.as_ref(), &typed) {
+        let host_bytes = crate::utils::os_bytes::path_bytes(path);
+        let ncbi = ncbi_path_for(placed, prefixes, &host_bytes);
+        let limit_path = ncbi.as_deref().unwrap_or(&typed);
+        match receiver_output_name_with_limit(table.receiver.as_ref(), &typed, limit_path) {
             OutputName::File { name, key } => {
                 let mut opening = table.open(&name, key, Opening::Create);
                 result = result.and(copy_file(path, &mut opening));
@@ -1017,7 +1218,7 @@ fn hand_back_folder(table: &FileTable, typed: &[u8], folder: &std::path::Path) -
     }
     for (name, path, _) in entries.iter().filter(|(_, _, folder)| *folder) {
         let typed = [typed, name.as_slice(), b"/"].concat();
-        result = result.and(hand_back_folder(table, &typed, path));
+        result = result.and(hand_back_folder(table, placed, prefixes, &typed, path));
     }
     result
 }
@@ -1473,7 +1674,13 @@ impl<'a> RunView<'a> {
 
     /// The output file name `name` in the run's files (`output_name`).
     fn output_name(&self, name: &[u8]) -> OutputName {
-        output_name(name, &|path: &[u8], cwd: &[u8]| self.entry(path, cwd))
+        self.output_name_with_limit(name, name)
+    }
+
+    fn output_name_with_limit(&self, name: &[u8], limit_name: &[u8]) -> OutputName {
+        output_name_with_limit(name, limit_name, &|path: &[u8], cwd: &[u8]| {
+            self.entry(path, cwd)
+        })
     }
 
     /// The `-logfile` name `name` in the run's files (`log_name`).
@@ -1613,7 +1820,11 @@ const DISCARDING_DEVICES: [&[u8]; 4] =
 /// where it walks to the file, else the file's path, as a `..` after a link steps back from the
 /// link's target: `/var/run/../tmp/s.asn` is `/tmp/s.asn`).
 fn output_name(name: &[u8], entry: EntryLookup<'_>) -> OutputName {
-    if name.is_empty() || !fits(name) {
+    output_name_with_limit(name, name, entry)
+}
+
+fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>) -> OutputName {
+    if name.is_empty() || !fits(limit_name) {
         return OutputName::Unopened;
     }
     let cwd = working_directory(name);

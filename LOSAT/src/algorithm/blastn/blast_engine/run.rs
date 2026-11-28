@@ -10093,7 +10093,8 @@ fn write_reports_untimed(
         _ => None,
     };
     let subject_letters = match (&reported, subjects.source) {
-        (Some(reported), _) => SubjectLetters::new(&reported.records, reported.stores.as_deref()),
+        (Some(reported), _) => SubjectLetters::new(&reported.records, reported.stores.as_deref())
+            .with_held(&reported.held),
         (None, SubjectSource::Prepared(prepared)) => prepared.letters(),
         (None, SubjectSource::Database(_)) => SubjectLetters::new(&[], None),
     };

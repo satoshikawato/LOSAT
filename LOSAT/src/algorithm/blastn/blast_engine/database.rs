@@ -2005,6 +2005,10 @@ pub(super) struct ReportedSubjects {
     /// 2-bit data and ambiguity runs, from which a report makes the letters of the ranges it
     /// shows (`SubjectLetters`), not the letters of the whole sequence.
     pub(super) stores: Option<Vec<PackedNucleotide>>,
+    /// The ranks, ascending, whose record and letters are those of another sequence that the
+    /// writers write for them (`shared::ShownHolders`, line DBID hr-2): `stores` holds that
+    /// sequence's letters.
+    pub(super) held: Vec<u32>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
@@ -2592,7 +2596,15 @@ pub(super) fn reported_subjects(
     let mut stores = letters.then(|| Vec::with_capacity(ordinals.len()));
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources: Vec<crate::report::defline::SourceTaxname> = Vec::new();
+    let mut held = Vec::new();
     for (rank, (record, store, subject, source)) in made.into_iter().enumerate() {
+        if subject
+            .as_deref()
+            .and_then(ParsedSubject::database_sequence)
+            .is_some_and(|sequence| sequence.ordinal() != ordinals[rank])
+        {
+            held.push(rank as u32);
+        }
         records.push(record);
         if let (Some(stores), Some(store)) = (stores.as_mut(), store) {
             stores.push(store);
@@ -2633,6 +2645,7 @@ pub(super) fn reported_subjects(
         ordinals,
         records,
         stores,
+        held,
         parsed,
         sources,
         loads,

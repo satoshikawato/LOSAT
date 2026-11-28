@@ -7,7 +7,7 @@
 //! - c++/src/algo/blast/core/blast_parameters.c
 //! - c++/include/algo/blast/core/blast_options.h
 
-use crate::stats::cutoffs::{cutoff_score, CutoffConversion};
+use crate::stats::cutoffs::cutoff_score;
 use crate::stats::KarlinParams;
 
 /// Default gap trigger bit score for nucleotide searches
@@ -49,13 +49,7 @@ pub fn cutoff_score_max_from_evalue(
 ) -> i32 {
     // `BLAST_Cutoffs` without gap decay from the cutoff of 1 (blast_parameters.c:916 and 943):
     // an invalid block or an e-value not above 0 (`-evalue -nan`) keeps 1.
-    cutoff_score(
-        evalue,
-        gapped_params,
-        eff_searchsp,
-        None,
-        CutoffConversion::BLASTN,
-    )
+    cutoff_score(evalue, gapped_params, eff_searchsp, None)
 }
 
 /// Calculate cutoff_score for blastn ungapped extension.
@@ -125,13 +119,7 @@ pub fn compute_blastn_cutoff_score_ungapped(
 
     // `BLAST_Cutoffs` with gap decay from the cutoff of 1 (blast_parameters.c:321 and 360):
     // an invalid block keeps 1.
-    let mut new_cutoff = cutoff_score(
-        cutoff_e,
-        ungapped_params,
-        searchsp,
-        Some(gap_decay_rate),
-        CutoffConversion::BLASTN,
-    );
+    let mut new_cutoff = cutoff_score(cutoff_e, ungapped_params, searchsp, Some(gap_decay_rate));
 
     // Non-blastn programs cap the cutoff at `gap_trigger` here; blastn skips that cap.
 

@@ -22,16 +22,22 @@ const MSA = readFileSync(join(REPOSITORY, 'LOSAT/tests/fixtures/msa/ps6_b_db_0.a
 const PSSM = readFileSync(join(REPOSITORY, 'LOSAT/tests/fixtures/pssm/q1b_gi.asn'));
 const SUBJECT = '>s1\nTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEV\n';
 
-/** Shows that at each width the page has no sideways scroll, and that every element of `selector` lies inside the window. */
+/**
+ * Shows that at each width the page has no sideways scroll, and that every element of `selector` lies inside the window.
+ * Waits until layout observers (such as the Dot Plot's canvas) take the new width rather than measuring in the same tick
+ * as `setViewportSize`.
+ */
 async function expectFits(page: Page, selector: string, context: string): Promise<void> {
   for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 900 });
-    const measured = await page.evaluate((css) => {
-      const boxes = [...document.querySelectorAll(css)].map((element) => element.getBoundingClientRect());
-      return { page: document.documentElement.scrollWidth, window: document.documentElement.clientWidth, right: Math.max(...boxes.map((box) => box.right)) };
-    }, selector);
-    expect(measured.page, `${context} at ${width} px: the page scrolls sideways`).toBeLessThanOrEqual(measured.window);
-    expect(measured.right, `${context} at ${width} px: the text passes the window's edge`).toBeLessThanOrEqual(measured.window);
+    await expect(async () => {
+      const measured = await page.evaluate((css) => {
+        const boxes = [...document.querySelectorAll(css)].map((element) => element.getBoundingClientRect());
+        return { page: document.documentElement.scrollWidth, window: document.documentElement.clientWidth, right: Math.max(...boxes.map((box) => box.right)) };
+      }, selector);
+      expect(measured.page, `${context} at ${width} px: the page scrolls sideways`).toBeLessThanOrEqual(measured.window);
+      expect(measured.right, `${context} at ${width} px: the text passes the window's edge`).toBeLessThanOrEqual(measured.window);
+    }).toPass({ timeout: 5_000 });
   }
 }
 

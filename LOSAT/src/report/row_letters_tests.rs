@@ -67,3 +67,27 @@ fn the_gap_residues_lie_at_their_sides_columns() {
     );
     assert!(stored_gap_columns(b"MKVLA", b'-', 0, &ops, RowSide::Query).is_empty());
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// Trailing subject end gaps (e.g. a `-subject` PHI-BLAST HSP truncated by `s_RemapToSubjectLoc`)
+// show as spaces (`b' '`), so a `-` past the query's end facing a trailing subject end gap is
+// neither an identity nor a positive.
+#[test]
+fn display_positives_with_ops_treats_end_gaps_as_spaces() {
+    let matrix = ScoringMatrix::Blosum62;
+    let ops = [GapEditOp::Sub(4), GapEditOp::Ins(2)];
+    assert_eq!(
+        display_positives_with_ops(b"MKV---", b"MKVQ--", &ops, matrix, QueryCase::Masked),
+        3
+    );
+    assert_eq!(
+        display_positives_with_ops(
+            b"MKV---",
+            b"MKVQ--",
+            &[GapEditOp::Sub(6)],
+            matrix,
+            QueryCase::Masked
+        ),
+        5
+    );
+}

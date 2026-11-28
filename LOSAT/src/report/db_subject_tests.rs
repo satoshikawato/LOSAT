@@ -306,11 +306,11 @@ fn shown(holder: Option<u32>, by: ShownBy) -> HitLoad {
 
 /// [`shown`] with the line of `holder` that its Bioseq was loaded by (its B-line).
 fn shown_at(holder: u32, by: ShownBy, line: u32) -> HitLoad {
-    HitLoad::Shown(ShownInstead {
-        holder: Some(DbSequence::of_unrestricted(holder)),
+    HitLoad::Shown(ShownInstead::new(
+        Some(DbSequence::of_unrestricted(holder)),
         by,
         line,
-    })
+    ))
 }
 
 fn lines(lines: Vec<Vec<ParsedSeqId>>) -> ParsedSubject {
@@ -4338,11 +4338,7 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     for (key, line) in [(1, 1), (2, 2)] {
         assert_eq!(
             held.load(key),
-            HitLoad::Shown(ShownInstead {
-                holder: Some(holder),
-                by: ShownBy::Holder,
-                line,
-            }),
+            HitLoad::Shown(ShownInstead::new(Some(holder), ShownBy::Holder, line)),
             "{key}"
         );
         assert!(held.writes_shown_records(key), "{key}");
@@ -4361,22 +4357,14 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     assert!(matches!(thrown_first.load(2), HitLoad::Shown(_)));
     assert!(!thrown_first.writes_shown_records(2));
     // Only a holder and line that LOSAT knows are written.
-    let shown = |by, line| ShownInstead {
-        holder: Some(holder),
-        by,
-        line,
-    };
+    let shown = |by, line| ShownInstead::new(Some(holder), by, line);
     assert_eq!(shown(ShownBy::Weak, 0).written(), Some((holder, 0)));
     for unknown in [
         shown(ShownBy::Holder, NO_LINE),
         shown(ShownBy::Order, 0),
         shown(ShownBy::Calls, 0),
         shown(ShownBy::Display, 0),
-        ShownInstead {
-            holder: None,
-            by: ShownBy::Holder,
-            line: 0,
-        },
+        ShownInstead::new(None, ShownBy::Holder, 0),
     ] {
         assert_eq!(unknown.written(), None, "{unknown:?}");
     }
@@ -4431,8 +4419,8 @@ fn a_holder_that_a_batch_loaded_answers_the_loads_of_every_later_batch() {
     };
     let second = load_in(1);
     assert!(
-        matches!(second, HitLoad::Shown(ShownInstead { holder: Some(holder), .. })
-            if holder == DbSequence::of_unrestricted(1)),
+        matches!(second, HitLoad::Shown(shown)
+            if shown.holder() == Some(DbSequence::of_unrestricted(1))),
         "{second:?}"
     );
     // The record of batch 1 notes that load as the holder's blob, not the subject's own, so

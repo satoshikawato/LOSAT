@@ -4750,19 +4750,13 @@ impl<'d> ShownHolders<'d> {
         (holder, line): (crate::seqdb::DbSequence, usize),
         target: &crate::seqid::ParsedSeqId,
     ) -> Result<Option<&'static str>> {
-        use crate::report::db_subject::{HitLoad, ShownBy, ShownInstead};
+        use crate::report::db_subject::{HitLoad, ShownBy};
         use crate::seqid::defline_set::{compare, Sic};
         let set = self
             .db
             .defline_set(holder.ordinal())
             .map_err(|error| database_error(error, self.program))?;
-        let weak = matches!(
-            loads.load(key),
-            HitLoad::Shown(ShownInstead {
-                by: ShownBy::Weak,
-                ..
-            })
-        );
+        let weak = matches!(loads.load(key), HitLoad::Shown(shown) if shown.by() == ShownBy::Weak);
         // Only a holder whose blob the loader loaded by the id is read with it as the target; one
         // that the scope's places held before (review 4's `zq` family: a `ref|` line for an
         // `emb|` id; review 3's `plZ`: `pdb|1ABC|A` for `pdb|1abc|A`) is not, and NCBI writes it.
@@ -11383,7 +11377,7 @@ pub(crate) fn check_prefetched_parsed(
         // The holder's blob is loaded by the id: where no line of it holds the id as
         // `GetBioseqNoData`'s filter takes it, NCBI's prefetch stops (`other_bioseq`); else the
         // prefetch looks its taxids up instead.
-        let other = match shown.holder {
+        let other = match shown.holder() {
             Some(holder) => Some(
                 db.defline_set(holder.ordinal())
                     .map_err(|error| database_error(error, program))?,
@@ -11463,7 +11457,7 @@ fn prefetch_gets_no_bioseq(
 ) -> Result<std::result::Result<bool, String>> {
     use crate::report::db_subject::{HitLoad, ShownBy};
     if let Some(HitLoad::Shown(shown)) = load {
-        return Ok(match (shown.holder, shown.by) {
+        return Ok(match (shown.holder(), shown.by()) {
             (Some(_), ShownBy::Holder | ShownBy::Weak) => Ok(false),
             _ => Err(format!(
                 "{}: NCBI BLAST+ 2.17.0's prefetch of a minus-strand alignment then writes Error pre-fetching sequence data or not, as its reads decide",

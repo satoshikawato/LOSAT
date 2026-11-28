@@ -2756,7 +2756,7 @@ impl ListedTitles<'_> {
                 };
                 // A holder whose letters end before every included Seq-align's range, for a
                 // subject whose lookup fails: each read throws and warns, as LOSAT's.
-                if let Some(holder) = shown.holder.filter(|_| subject.lookup_throws().is_some()) {
+                if let Some(holder) = shown.holder().filter(|_| subject.lookup_throws().is_some()) {
                     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
                     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
                     // Clamp non-positive signed 32-bit `GetSeqLengthProt` lengths to 0; `GetBioseq`

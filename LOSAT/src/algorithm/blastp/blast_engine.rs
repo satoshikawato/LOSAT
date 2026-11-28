@@ -10139,7 +10139,7 @@ struct CallPrefetch<'a> {
     kept: Option<Vec<Vec<u8>>>,
     phi_result_warnings: Option<Vec<Vec<u8>>>,
     prefetched: report_prep::ReportedPrefetch,
-    subject_start_exception: Option<crate::ncbi_exception::NcbiException>,
+    subject_start_exception: Option<empty_alignments::SubjectStartException>,
     subject_accessions: Vec<Option<[Arc<[u8]>; 2]>>,
     records_parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
     subject_ids: std::borrow::Cow<'a, [crate::algorithm::common::tabular::SubjectId]>,
@@ -11697,6 +11697,14 @@ fn report_call(
         unsearched: &query_batch_skipped,
         spans: &[],
     };
+    // The batch whose search throws `subject_start_exception` (a batch after the call's first
+    // already returned in `prefetch_call`; the call's first stops here after the prologs).
+    let subject_start_batch = subject_start_exception.as_ref().map(|thrown| {
+        query_batches
+            .iter()
+            .find(|batch| batch.searched.contains(&thrown.query))
+            .expect("every query is in a batch")
+    });
     // The search strategy's requests of the call's batches (`-export_search_strategy`): NCBI has
     // written every one of them before it formats them, so they are written here (`CallRequests`;
     // a matrix name that the XML formats do not know stops them after the batch whose formatting

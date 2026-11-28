@@ -102,7 +102,15 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
     let value = value.unwrap();
     let set = V::new(named::BIOSEQ_SET, &value);
     let bioseqs: Vec<Bioseq<'_>> = (0..4)
-        .map(|n| Bioseq::of(set.field("seq-set").item(n).unwrap().choice().1))
+        .map(|n| {
+            Bioseq::of(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .item(n)
+                    .unwrap()
+                    .choice()
+                    .1,
+            )
+        })
         .collect();
     let bioseq_of = |key: BioseqKey| match key {
         BioseqKey::Subject(at) => bioseqs[at],

@@ -1237,7 +1237,9 @@ the subject's coordinates and scores (rows `db.hr2.*` and the rows that hr-2 re-
 refuses, naming the holder, outfmt 0 to 4 and 17; a holder shorter than the subject's aligned range
 in BLASTX (in TBLASTN and TBLASTX, of another length); a holder of other letters in a TBLASTN table
 that prints identities without its rows; a table whose only field of the subject is `slen` where a
-batch's prefetch is off; a subject that one of its loads gives as itself or as a failing lookup; a
+batch's prefetch is off; a subject whose own lookup gives the holder first (`FoundInstead::Sequence`:
+the holder's volume comes first in NCBI's order of the `-db` list); a subject that one of its loads
+gives as itself or as a failing lookup; a
 load whose line is not known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String
 header; taxonomy database texts where the subject's or the holder's lines have a tax id that a
 lookup writes them for (any tax id for the texts of opening, one of the offset error's slot of the

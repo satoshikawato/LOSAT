@@ -230,11 +230,11 @@ fn archive_round_trips_through_blast_formatter_and_multi_batch_strategy_carries_
     let requests: Vec<&str> = strat.split("Blast4-request ::= {").skip(1).collect();
     assert_eq!(requests.len(), 2, "two query batches write two requests");
     assert!(
-        requests[0].contains("name \"CompositionBasedStats\",\n          value integer 2"),
+        requests[0].contains("name \"CompositionBasedStats\",\n        value integer 2"),
         "batch 1 keeps pre-setup CBS 2"
     );
     assert!(
-        requests[1].contains("name \"CompositionBasedStats\",\n          value integer 1"),
+        requests[1].contains("name \"CompositionBasedStats\",\n        value integer 1"),
         "batch 2 carries post-setup CBS 1"
     );
 }

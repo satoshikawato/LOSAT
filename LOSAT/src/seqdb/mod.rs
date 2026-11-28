@@ -459,10 +459,7 @@ impl SeqDbError {
                 reason,
                 exception,
             },
-            other @ (SeqDbError::Range(_)
-            | SeqDbError::Internal(_)
-            | SeqDbError::Ncbi(_)
-            | SeqDbError::Setting(_)) => other,
+            other @ (SeqDbError::Range(_) | SeqDbError::Internal(_) | SeqDbError::Ncbi(_)) => other,
         }
     }
 

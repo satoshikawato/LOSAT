@@ -33,6 +33,14 @@ pub(crate) const NCBISTDAA_TO_AMINOACID: &[u8; BLASTAA_SIZE] = b"-ABCDEFGHIKLMNP
 /// `BLAST_SCORE_MAX` (`INT2_MAX`, blast_stat.h:122): the largest score of one letter pair.
 const BLAST_SCORE_MAX: i32 = i16::MAX as i32;
 
+/// How LOSAT's refusals of the object manager's step name a PSSM's query entry
+/// (`objmgr::annot_index::Refusal::text`).
+pub(crate) const PSSM_QUERY: crate::objmgr::annot_index::Subject = crate::objmgr::annot_index::Subject {
+    annot: "a PSSM query whose annot",
+    entry: "a PSSM query entry",
+    null_lists: "NCBI's object manager reads when the entry joins its scope (a member of a Bioseq-set, a Seq-id of a member, an annotation, a feature, an alignment or a graph, an annotation's id or desc, the parts of a location, a feature's ids or xref, a Seq-table column, a list inside an alignment)",
+};
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:115-119
 /// The PSSM engine's error of a PSSM of frequency ratios only whose columns are not its query
 /// buffer's length (the Seq-inst's), `RATIOS_LENGTH_HOST_MEMORY` aside.
@@ -494,7 +502,7 @@ fn query_record_of(ids: &[ParsedSeqId], title: &[u8], letters: &[u8]) -> FastaRe
 /// messages and exception; no rows, values, request or PSSM files (NCBI reads none of them).
 fn stopped_as_query_joins_scope(
     pssm: PssmWithParameters,
-    annot: super::annot_index::AnnotOutcome,
+    annot: crate::objmgr::annot_index::AnnotOutcome,
     defline_reads_annot: bool,
 ) -> (PsiSearch, InPssmFile) {
     // A query Seq-entry set has no Bioseq of its own: an empty record.
@@ -568,15 +576,15 @@ const SEQ_ENTRY_GET_SEQ: crate::ncbi_exception::ThrowSite = crate::ncbi_exceptio
 /// (NCBI BLAST+ 2.17.0: `CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.not
 /// set`, exit status 255; PS6 corpus `e.stop`, `r.ch.q.star`.)
 pub(crate) fn psi_search_unset_query(pssm: PssmWithParameters) -> (PsiSearch, InPssmFile) {
-    let annot = super::annot_index::AnnotOutcome {
-        abort: Some(super::annot_index::Abort::of(
+    let annot = crate::objmgr::annot_index::AnnotOutcome {
+        abort: Some(crate::objmgr::annot_index::Abort::of(
             crate::cli::NativeError::exception(&NcbiException::new(
                 SEQ_ENTRY_GET_SEQ,
                 "CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.not set",
             )),
             false,
         )),
-        ..super::annot_index::AnnotOutcome::default()
+        ..crate::objmgr::annot_index::AnnotOutcome::default()
     };
     stopped_as_query_joins_scope(pssm, annot, false)
 }
@@ -629,9 +637,11 @@ pub(crate) fn psi_search_and_object_of(
     // prolog before the refusal, as a crash is not reproduced (D3c-3c IMPL_DONE D1). With `-db` no
     // other sequence is in NCBI's scope before the query (`PssmReader::database`).
     let program = reader.program.to_ascii_lowercase();
-    let mut annot = super::annot_index::index_entry(&program, entry, reader.database)
+    let mut annot = crate::objmgr::annot_index::index_entry(&program, entry, reader.database)
         .unwrap_or_else(|refusal| {
-            super::annot_index::AnnotOutcome::refused(reader.refuse(refusal.text()).to_string())
+            crate::objmgr::annot_index::AnnotOutcome::refused(
+                reader.refuse(refusal.text(PSSM_QUERY)).to_string(),
+            )
         });
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:539-540 (c++/src/app/blast/tblastn_app.cpp:228)
     // A query Seq-entry set that the object manager took ends the run here: `GetSeq()` of a set is
@@ -641,7 +651,7 @@ pub(crate) fn psi_search_and_object_of(
         SeqEntry::Seq(query) => Some(query.as_ref()),
         SeqEntry::Set(_) => {
             if annot.abort.is_none() {
-                annot.abort = Some(super::annot_index::Abort::of(
+                annot.abort = Some(crate::objmgr::annot_index::Abort::of(
                     crate::cli::NativeError::exception(&NcbiException::new(
                         SEQ_ENTRY_GET_SEQ,
                         "CSeq_entry::GetSeq(): Invalid choice selection: NCBI-Seqset::Seq-entry.set",
@@ -1148,32 +1158,32 @@ pub(crate) fn psi_search_and_object_of(
 /// 2.17.0 then names the query after its `prot` feature (line RG D3-1 `om/` cases x01-x04, outfmt 5
 /// and 16); LOSAT does not port that lookup (`om/SPEC.md` §1.3) and refuses those reports.
 fn defline_reads_annot(query: &crate::report::serial::pssm::PssmQuery) -> bool {
-    use crate::report::serial::asn_types::{member_index, members, table::named, Value};
+    use crate::report::serial::asn_types::{table::member, Value};
+    use member::seq_annot::data::{FTABLE, SEQ_TABLE};
     if !query.titles().is_empty() {
         return false;
     }
-    let data = member_index(named::SEQ_ANNOT, "data");
-    let kinds = members(members(named::SEQ_ANNOT)[data].ty);
-    query
-        .annot
-        .iter()
-        .flatten()
-        .any(|annot| match annot.member(data) {
-            Some(Value::Choice(variant, value)) => match kinds[usize::from(*variant)].name() {
-                "ftable" => matches!(value.as_ref(), Value::List(feats) if !feats.is_empty()),
-                "seq-table" => {
-                    let feat_type = value
-                        .member(member_index(named::SEQ_TABLE, "feat-type"))
-                        .map_or(0, |value| match value {
-                            Value::Int(n) => *n,
-                            _ => 0,
-                        });
+    query.annot.iter().flatten().any(
+        |annot| match annot.member(member::seq_annot::DATA.index()) {
+            Some(Value::Choice(variant, value)) => match *variant {
+                v if v == FTABLE.at => {
+                    matches!(value.as_ref(), Value::List(feats) if !feats.is_empty())
+                }
+                v if v == SEQ_TABLE.at => {
+                    let feat_type =
+                        value
+                            .member(member::seq_table::FEAT_TYPE.index())
+                            .map_or(0, |value| match value {
+                                Value::Int(n) => *n,
+                                _ => 0,
+                            });
                     (1..23).contains(&feat_type)
                 }
                 _ => false,
             },
             _ => false,
-        })
+        },
+    )
 }
 
 /// The refusal of a report whose query definition NCBI makes from the annotations of a PSSM's

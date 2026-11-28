@@ -555,8 +555,9 @@ pub(crate) fn post_line(
     post_line_in(severity, id, prefix, message, main_diag_failbit())
 }
 
-/// `post_line` with the state of the stream given: `failed` drops the message (the post's header,
-/// `<severity>: (<id>) [<prefix>] `, and its line feed stay; see `main_diag_failbit`).
+/// `post_line` with the state of the stream given (`failed`, `post_text_in`): the post's header
+/// `<severity>: (<id>) [<prefix>] `, the message unless the stream failed, and a line feed, in
+/// LOSAT's words.
 pub(crate) fn post_line_in(
     severity: Severity,
     id: Option<&str>,
@@ -564,25 +565,21 @@ pub(crate) fn post_line_in(
     message: &[u8],
     failed: bool,
 ) -> Vec<u8> {
-    let header: &[u8] = match severity {
+    let severity: &[u8] = match severity {
         Severity::Warning => b"Warning: ",
         Severity::Error => b"Error: ",
     };
-    // One buffer of the line's length (a run of many posts makes no growth of each).
     let length = |part: Option<&str>| part.map_or(0, |part| part.len() + 3);
-    let mut line =
-        Vec::with_capacity(header.len() + length(id) + length(prefix) + message.len() + 1);
-    line.extend_from_slice(header);
+    let mut header = Vec::with_capacity(severity.len() + length(id) + length(prefix));
+    header.extend_from_slice(severity);
     for (part, open, close) in [(id, b'(', b')'), (prefix, b'[', b']')] {
         if let Some(part) = part {
-            line.push(open);
-            line.extend_from_slice(part.as_bytes());
-            line.extend_from_slice(&[close, b' ']);
+            header.push(open);
+            header.extend_from_slice(part.as_bytes());
+            header.extend_from_slice(&[close, b' ']);
         }
     }
-    if !failed {
-        line.extend_from_slice(message);
-    }
+    let mut line = post_text_in(&header, message, failed);
     line.push(b'\n');
     // LOSAT's words: an exception's class and code (`id`) and NCBI's exception reports are left
     // out (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
@@ -590,6 +587,28 @@ pub(crate) fn post_line_in(
         std::borrow::Cow::Owned(mapped) => mapped,
         std::borrow::Cow::Borrowed(_) => line,
     }
+}
+
+/// `post_text_in` in the state of the main thread's diagnostic stream (`main_diag_failbit`), for
+/// the posts whose header the caller makes: makeblastdb's (803.7, 802.5, the masks, the
+/// destructor's, `No sequences written`) and the Seq-id warnings 1306 of NCBI's FASTA reader and
+/// of a database's Seq-id list (`writedb::fasta_source::defline_ids::seq_id_warning_line`, also
+/// the search programs'), with the words the caller gives.
+pub(crate) fn post_text(header: &[u8], message: &[u8]) -> Vec<u8> {
+    post_text_in(header, message, main_diag_failbit())
+}
+
+/// The one place of the rule of every post of NCBI's main thread: its `header`
+/// (`<severity>: (<id>) [<prefix>] `), then `message` unless the thread's diagnostic stream failed
+/// (`failed`; see `main_diag_failbit`). The buffer has room for the line feed that most posts
+/// add.
+pub(crate) fn post_text_in(header: &[u8], message: &[u8], failed: bool) -> Vec<u8> {
+    let mut text = Vec::with_capacity(header.len() + if failed { 0 } else { message.len() } + 1);
+    text.extend_from_slice(header);
+    if !failed {
+        text.extend_from_slice(message);
+    }
+    text
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:676-697
@@ -686,10 +705,12 @@ impl Drop for MainDiagGuard {
 
 /// Whether the diagnostic stream of NCBI's main thread has failed in this run (`ERR_POST_X` of
 /// the object manager, subcode 6, with "Failed to parse location of " and `s.rdbuf()`,
-/// `algorithm::pssm_search::annot_index`): the run's later posts print their header only
-/// (`post_line`) and `CATCH_ALL` its line feeds (`cli::catch_all_text`). False unless a psiblast or
-/// tblastn `-in_pssm` run posted it: the command line's, or a library call's (`Inputs::pssm`; each
-/// call is a run with a stream of its own, `MainDiag`); LOSAT Web refuses `-in_pssm`.
+/// `objmgr::annot_index`): the run's later posts print their header only
+/// (`post_line`, `post_text`) and `CATCH_ALL` its line feeds (`cli::catch_all_text`). False unless a
+/// psiblast or tblastn `-in_pssm` run or a makeblastdb run of ASN.1 input posted it: the command
+/// line's, or a library call's (`Inputs::pssm`; each call is a run with a stream of its own,
+/// `MainDiag`, as each makeblastdb run is, `makeblastdb::run_with_env`); LOSAT Web refuses
+/// `-in_pssm`.
 pub(crate) fn main_diag_failbit() -> bool {
     MainDiag::with_current(MainDiag::failed)
 }

@@ -4,6 +4,7 @@
 //! standard error to standard output (`tie_standard_output`).
 
 use crate::cli::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
+use crate::report::serial::out_buffer::BufferPiece;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:116-119
 /// NCBI's region of the report where an insertion is made: what NCBI's code does where the stream's
@@ -42,26 +43,30 @@ pub enum Site {
     XmlIteration,
     /// One object that an object stream of NCBI's writes on the report's stream (`m_Outfile` with
     /// `MSerial_AsnText` and the object, `WriteObject`, serialobject.cpp:815-827: the Seq-annot of
-    /// a query in outfmt 8, 9 and 12): its buffer (`COStreamBuffer`) inserts the object in pieces
-    /// (`FlushBuffer`, at the end `EndOfWrite`), and `~CObjectOStream`'s `Close` flushes the stream
-    /// (`ReportWrite::ncbi_flush`). A failed insertion throws `ios_base::failure` through the
-    /// object's frames (they catch `CException`s only, objstack.hpp:201-214); `Close`, which clears
-    /// the stream's state for its flush (`STemporarilyClearStreamState`), fails again on a file
-    /// (whose buffer keeps the bytes it could not write, as NCBI BLAST+ 2.17.0's `-out` runs show)
-    /// and posts 802.4, and the exception ends the run at `CATCH_ALL`. Where only `Close`'s flush
-    /// fails, its destructor's catch posts 802.4 and the run goes on with a bad stream, whose next
-    /// insertion throws. On standard output each post's tie throws (`std::terminate`; where the posts
-    /// flush it, `Core::tied_posts`, else as on a file). `whole`:
-    /// LOSAT inserts the object in one insertion, and a failure of its device write is decided by
-    /// NCBI's pieces (`ReportWrite::resolve_object`, which the writer calls after an
-    /// `is_undecided_report_write_failure`); else it inserts NCBI's pieces.
-    Serial { whole: bool },
+    /// a query in outfmt 8, 9 and 12, the archive of outfmt 11): its buffer (`COStreamBuffer`)
+    /// inserts the object in pieces (`FlushBuffer`, at the end `EndOfWrite`), and
+    /// `~CObjectOStream`'s `Close` flushes the stream (`ReportWrite::ncbi_flush`). A failed
+    /// insertion throws `ios_base::failure` through the object's frames (they catch `CException`s
+    /// only, objstack.hpp:201-214); `Close` clears the stream's state
+    /// (`STemporarilyClearStreamState`) and writes its buffer again, the failed piece and the bytes
+    /// it left there (`Core::close_rewrite`, a write of the device): where that write fails too (a
+    /// file's buffer keeps the bytes it could not write, as NCBI BLAST+ 2.17.0's `-out` runs show),
+    /// it posts 802.4; the exception ends the run at `CATCH_ALL`. Where only `Close`'s flush fails,
+    /// its destructor's catch posts 802.4 and the run goes on with a bad stream, whose next
+    /// object's first piece fails at the stream's sentry (and is written again at its `Close`). On
+    /// standard output each post's tie throws (`std::terminate`; where the posts flush it,
+    /// `Core::tied_posts`, else as on a file). LOSAT inserts the object whole, or in parts of its
+    /// own, or as NCBI's pieces; a failure of its device write leaves NCBI's end undecided
+    /// (`is_undecided_report_write_failure`), and NCBI's pieces of the object decide it
+    /// (`ReportWrite::resolve_object`).
+    Serial,
     /// One query's report of outfmt 16 or 15 (`json`), written by an object stream of NCBI's on
     /// the report's stream inside the `try` of `BlastXML2_FormatReport` / `BlastJSON_FormatReport`
     /// (blastxml2_format.cpp:750-763, :877-890): as `Serial` (LOSAT inserts the report whole), but
-    /// a failed insertion is caught there after `Close`'s 802.4: `XML format failed` (`JSON format
-    /// failed`) is posted and the run goes on (`ReportWriteFailure::caught`); where only `Close`'s
-    /// flush fails, the 802.4 alone, and the report ends well.
+    /// a failed insertion is caught there after `Close`'s 802.4 (none where `Close`'s write of its
+    /// buffer succeeds): `XML format failed` (`JSON format failed`) is posted and the run goes on
+    /// (`ReportWriteFailure::caught`); where only `Close`'s flush fails, the 802.4 alone, and the
+    /// report ends well.
     Xml2Report { json: bool },
 }
 
@@ -150,8 +155,8 @@ enum FailureKind {
     Thrown,
     /// NCBI's formatter catches it (`Site::XmlIteration`): that part of the report stops.
     Caught,
-    /// The device write of a whole object (`Site::Serial { whole: true }`) failed: NCBI's end
-    /// depends on the pieces of the object (`ReportWrite::resolve_object`).
+    /// A device write of an object of NCBI's object streams (`Site::Serial`, `Site::Xml2Report`)
+    /// failed: NCBI's end depends on the pieces of the object (`ReportWrite::resolve_object`).
     Undecided,
 }
 
@@ -177,9 +182,9 @@ pub fn is_caught_report_write_failure(error: &std::io::Error) -> bool {
     failure_kind(error) == Some(FailureKind::Caught)
 }
 
-/// Whether `error` is the failed device write of an object that LOSAT inserted whole
-/// (`Site::Serial { whole: true }`): the writer hands NCBI's pieces of the object to
-/// `ReportWrite::resolve_object`, which ends it as NCBI's does.
+/// Whether `error` is the failed device write of an object of NCBI's object streams
+/// (`Site::Serial`, `Site::Xml2Report`): the writer hands NCBI's pieces of the object and its bytes
+/// to `ReportWrite::resolve_object`, which ends it as NCBI's does.
 pub fn is_undecided_report_write_failure(error: &std::io::Error) -> bool {
     failure_kind(error) == Some(FailureKind::Undecided)
 }
@@ -267,9 +272,13 @@ fn iteration_post(program: &str) -> String {
 /// The command line's report stream (`-out` or standard output) as NCBI's writes it: NCBI's
 /// buffer of the stream (`NcbiBuffer`: the buffers of the `-out` file and of standard output that
 /// NCBI BLAST+ 2.17.0's Linux build is observed to keep, line-buffered on a terminal) before the
-/// file or device, so that a write reaches the
-/// device where NCBI's buffer writes (each `write` is one insertion of NCBI's, `insert`; a flush
-/// of NCBI's is `ReportWrite::ncbi_flush`, LOSAT's flushes hold), and NCBI's stream state:
+/// file or device, and each write of NCBI's buffer made where NCBI makes it, as one write of the
+/// device with the same bytes (`Core::emit`; each `write` is one insertion of NCBI's, `insert`; a
+/// flush of NCBI's is `ReportWrite::ncbi_flush`, LOSAT's flushes hold). So the device takes of
+/// each write what it takes of NCBI's, whatever it is: a file at its size limit, a full device, a
+/// closed pipe, or a pipe or socket that the caller made non-blocking and that fills (the kernel's
+/// packing of a pipe's pages, `PIPE_BUF`'s atomicity and `EAGAIN` see NCBI's writes). NCBI's
+/// stream state:
 /// - a failed write of the device sets `badbit`; while the formatter lives (`CBlastFormat` sets
 ///   `exceptions(badbit)` and `~CBlastFormat` resets it, `finish`), that insertion and every later
 ///   one fail (`ReportWriteFailure`: an insertion into a bad stream throws, as NCBI's runs show),
@@ -287,16 +296,14 @@ pub struct ReportStream(std::sync::Arc<std::sync::Mutex<Core>>);
 /// What `ReportStream` holds.
 struct Core {
     device: Box<dyn std::io::Write + Send>,
-    /// The bytes inserted that the device has not taken: the first `out` of them NCBI's buffer has
-    /// written (its writes `pending`, which LOSAT makes later, together), the others it holds.
+    /// The bytes inserted that NCBI's buffer holds (its count of them, `model`). After a failed
+    /// write, what NCBI's buffer kept: nothing on standard output (C's `stdout` drops what its
+    /// buffer held at a failed write), the bytes it held in the `-out` file's buffer (the C++ file
+    /// buffer keeps them), which `Core::close_rewrite` writes again.
     held: Vec<u8>,
-    /// How many of the bytes `held` NCBI's buffer has written.
-    out: usize,
-    /// NCBI's writes of the bytes `held[..out]`, in order.
-    pending: Vec<NcbiWrite>,
     /// NCBI's buffer of the stream (`None`: none, each insertion written at once). Its count of
-    /// the bytes it holds is `held.len() - out` (`model`), which the insertions that it takes
-    /// without a write do not keep in it.
+    /// the bytes it holds is `held.len()` (`model`), which the insertions that it takes without a
+    /// write do not keep in it.
     buffer: Option<NcbiBuffer>,
     /// An insertion of fewer bytes goes into NCBI's buffer without a write (`NcbiBuffer::room`);
     /// 0 where every insertion takes `insert_slow` (no buffer, a bad stream, a terminal).
@@ -323,9 +330,9 @@ struct Core {
     inserted: u64,
     /// The bytes that the device took.
     landed: u64,
-    /// The failed device write of a whole object (`Site::Serial { whole: true }`), until
-    /// `resolve_object`: NCBI's buffer before the object and the stream's position there.
-    undecided: Option<(NcbiBuffer, u64)>,
+    /// The object whose write failed at the device (`Site::Serial`, `Site::Xml2Report`), until
+    /// `resolve_object`.
+    undecided: Option<ObjectStart>,
     /// NCBI's buffer and the stream's position where the object being written started (the
     /// declaration of its region, `set_site`): LOSAT may insert a whole object in several writes
     /// (the archive's), all of which before the failed one reached the device.
@@ -335,22 +342,25 @@ struct Core {
     sigpipe: bool,
     /// A write met a closed pipe (`sigpipe`): that operation and every later one return its error.
     closed: bool,
-    /// Every write of NCBI's is made where NCBI makes it, one device write each (no `pending`
-    /// writes made together): the tools' streams (`set_tool`), whose failed writes stop where
-    /// NCBI's do whatever write fails (`EAGAIN` of the k-th write on a non-blocking standard
-    /// output, line RG KD-11b2), and the tests' reference of `pending`.
-    immediate: bool,
     /// NCBI's posts go to the file of `-logfile`, not to `cerr` (`ReportStream::formatter_output`):
     /// no post flushes standard output (`tied_posts`).
     untied_posts: bool,
 }
 
-/// One write of NCBI's buffer that LOSAT has not made yet (`Core::pending`): where it ends in the
-/// stream, and what decides NCBI's end where it fails (`Core::failed_write`).
+/// Where the object whose write failed started (`Core::undecided`): NCBI's buffer and the
+/// stream's position there, and whether the stream was bad before it (its buffer's first write
+/// fails at the stream's sentry, whatever the device would take).
+#[derive(Clone, Copy, Debug)]
+struct ObjectStart {
+    buffer: NcbiBuffer,
+    position: u64,
+    bad: bool,
+}
+
+/// The write of NCBI's buffer being made (`Core::emit`): what decides NCBI's end where it fails
+/// (`Core::failed_ncbi_write`).
 #[derive(Clone, Copy, Debug)]
 struct NcbiWrite {
-    /// The stream's position at its end.
-    end: u64,
     /// The region of the insertion or flush that writes.
     site: Site,
     /// A flush's write (else an insertion's).
@@ -359,36 +369,16 @@ struct NcbiWrite {
     throws: bool,
     /// The flush of `cerr`'s tie before a post (`Core::tie`): its failure terminates.
     tie: bool,
-    /// The insertion of an object that LOSAT inserts whole (`Site::Serial { whole: true }`,
-    /// `Site::Xml2Report`): NCBI's buffer and the stream's position where the object started.
+    /// A write in an object of NCBI's object streams (`Site::object`): NCBI's buffer and the
+    /// stream's position where the object started.
     object: Option<(NcbiBuffer, u64)>,
 }
 
-/// How many bytes of NCBI's writes LOSAT keeps before it makes them (`Core::pending`): as many as
-/// the buffer before the device held before NCBI's buffers were modelled.
-const PENDING_BYTES: usize = 8192;
-
-/// An insertion of which NCBI's buffer writes this many bytes or more is written at once, not
-/// copied (with what is pending before it).
-const DIRECT_BYTES: usize = 4096;
-
 impl Site {
-    /// Whether NCBI's writes in this region may be made later, together, up to the next point
-    /// where something else is written (`Core::sync`): where its failure ends the run or is not
-    /// reported, and BLAST XML's `Iteration`, whose end makes them (its failure is caught there).
-    /// An object that LOSAT inserts whole (`Serial`, `Xml2Report`) is written where NCBI writes,
-    /// so that its pieces decide its failure at its insertion.
-    fn defers(self) -> bool {
-        matches!(
-            self,
-            Site::Report | Site::Alignments | Site::Tabular | Site::Silent | Site::XmlIteration
-        )
-    }
-
-    /// Whether a failure in this region ends the run (`Failure`, no catch): NCBI's writes stay
-    /// pending from one such region to another.
-    fn ends_run(self) -> bool {
-        matches!(self, Site::Report | Site::Alignments | Site::Tabular)
+    /// Whether the region is one object of an object stream of NCBI's (`Serial`, `Xml2Report`),
+    /// whose failed write NCBI's pieces of it decide (`Core::resolve_object`).
+    fn object(self) -> bool {
+        matches!(self, Site::Serial | Site::Xml2Report { .. })
     }
 }
 
@@ -403,8 +393,9 @@ fn write_device(
 }
 
 /// Writes `first` and then `second` to `device` (as one `writev` where the device takes it),
-/// counting the bytes it takes in `landed` (a write that stops at a file's size limit takes part
-/// of the bytes, the next fails).
+/// counting the bytes it takes in `landed`. A write that the device takes in part is followed by a
+/// write of the rest, as C's `stdout` and the C++ file buffer make it (a file at its size limit
+/// takes part of the bytes, the next write fails).
 fn write_device2(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
@@ -434,18 +425,18 @@ fn write_device2(
     Ok(())
 }
 
-/// NCBI's insertions `pieces` of an object (an object stream's buffer writes) into NCBI's buffer
-/// `buffer`, from the stream's position `position`, against a device that took the stream's first
-/// `landed` bytes: the first piece at which the buffer writes past them (the write that fails), by
-/// its index and the stream's position at its end; `None` where every write of the buffer inside
-/// the object succeeds (`Core::resolve_object`, `side_file_failure`).
+/// NCBI's insertions of `pieces` (their sizes) of an object (an object stream's buffer writes)
+/// into NCBI's buffer `buffer`, from the stream's position `position`, against a device that took
+/// the stream's first `landed` bytes: the first piece at which the buffer writes past them (the
+/// write that fails), by its index and the stream's position at its end; `None` where every write
+/// of the buffer inside the object succeeds (`Core::resolve_object`, `side_file_failure`).
 fn failed_piece(
     mut buffer: NcbiBuffer,
     mut position: u64,
-    pieces: &[usize],
+    pieces: impl IntoIterator<Item = usize>,
     landed: u64,
 ) -> Option<(usize, u64)> {
-    for (k, &piece) in pieces.iter().enumerate() {
+    for (k, piece) in pieces.into_iter().enumerate() {
         position += piece as u64;
         let held = buffer.held();
         // The pieces' bytes are not read: a file's buffer counts them.
@@ -458,12 +449,21 @@ fn failed_piece(
     None
 }
 
-impl Core {
-    /// Whether NCBI's writes of the region being written may be made later (`Site::defers`).
-    fn defers(&self) -> bool {
-        !self.immediate && self.site.defers()
+/// Where NCBI's buffer, as it was `before` an insertion of which it writes the first `written`
+/// bytes (with what it held), ends its first write: standard output's buffer (C's `stdout`), once
+/// made, is filled and written first, then the insertion's whole blocks that follow, in a write of
+/// their own (`_IO_new_file_xsputn`); the `-out` file's buffer writes them all at once.
+fn fill_of(before: NcbiBuffer, written: usize) -> usize {
+    match before.stream() {
+        NcbiStdio::Cout {
+            block,
+            lines: false,
+        } if before.room() > 0 => (block - before.held()).min(written),
+        _ => written,
     }
+}
 
+impl Core {
     /// One insertion (`NcbiBuffer::sputn`). One that NCBI's buffer takes without a write is held
     /// here; the others take `insert_slow`.
     #[inline]
@@ -494,7 +494,7 @@ impl Core {
 
     /// NCBI's buffer as the bytes it holds make it.
     fn model(&mut self) -> Option<NcbiBuffer> {
-        let held = self.held.len() - self.out;
+        let held = self.held.len();
         self.buffer.as_mut().map(|buffer| {
             buffer.set_held(held);
             *buffer
@@ -509,9 +509,14 @@ impl Core {
         };
     }
 
+    /// Whether NCBI's buffer is the `-out` file's (the C++ file buffer).
+    fn file_buffer(&self) -> bool {
+        self.buffer
+            .is_some_and(|buffer| buffer.stream() == NcbiStdio::File)
+    }
+
     /// An insertion (or a `put`, `put`) that NCBI's buffer may write: what it writes of the bytes
-    /// held and `buf` is NCBI's write (`NcbiWrite`), made now in a region that does not defer it,
-    /// where it is large, or where `PENDING_BYTES` are pending; it holds the rest.
+    /// held and `buf` is NCBI's write (`NcbiWrite`), made now; it holds the rest.
     #[inline(never)]
     fn insert_slow(&mut self, buf: &[u8], put: bool) -> std::io::Result<()> {
         // An empty write is no insertion of NCBI's (a part of a report that NCBI does not write).
@@ -525,9 +530,8 @@ impl Core {
         self.inserted += buf.len() as u64;
         let Some(before) = self.model() else {
             // No buffer of NCBI's: the insertion is written at once.
-            self.pending.push(self.write_here(false, None));
-            self.out = self.held.len();
-            return self.emit(buf);
+            let write = self.write_here(false, None);
+            return self.emit(write, buf);
         };
         let mut buffer = before;
         if put {
@@ -544,49 +548,42 @@ impl Core {
             return Ok(());
         }
         // NCBI's buffer writes all that it held, then the insertion's first bytes.
-        let object = matches!(
-            self.site,
-            Site::Serial { whole: true } | Site::Xml2Report { .. }
-        )
-        .then(|| self.object_start.unwrap_or((before, start)));
-        let mut write = self.write_here(false, object);
-        write.end = self.inserted - kept as u64;
-        self.pending.push(write);
+        let object = self
+            .site
+            .object()
+            .then(|| self.object_start.unwrap_or((before, start)));
+        let write = self.write_here(false, object);
         let written = buf.len() - kept;
-        if self.defers() && written < DIRECT_BYTES {
+        let made = self.write_through(write, fill_of(before, written), &buf[..written]);
+        if !self.bad {
+            self.held.extend_from_slice(&buf[written..]);
+        } else if put && self.file_buffer() {
+            // The file buffer's `overflow` puts the byte in its buffer before the write.
             self.held.extend_from_slice(buf);
-            self.out = self.held.len() - kept;
-            if self.out >= PENDING_BYTES {
-                self.emit(&[])?;
-            }
-        } else {
-            self.out = self.held.len();
-            // Standard output's buffer (C's `stdout`), once made, is filled and written first,
-            // then the insertion's whole blocks that follow, in a write of their own.
-            let fill = match before.stream() {
-                NcbiStdio::Cout {
-                    block,
-                    lines: false,
-                } if before.room() > 0 && !self.defers() => (block - before.held()).min(written),
-                _ => written,
-            };
-            if fill < written {
-                self.emit(&buf[..fill])?;
-                if self.bad {
-                    self.update_room();
-                    return Ok(());
-                }
-                self.pending.push(write);
-                self.emit(&buf[fill..written])?;
-            } else {
-                self.emit(&buf[..written])?;
-            }
-            if !self.bad {
-                self.held.extend_from_slice(&buf[written..]);
-            }
         }
+        made?;
         self.update_room();
         Ok(())
+    }
+
+    /// NCBI's write `write` of the bytes held and `bytes`, the first `fill` of which complete
+    /// standard output's buffer (`fill_of`): one write of the device, or two where `fill` is
+    /// short of `bytes` (the buffer's, then the insertion's whole blocks).
+    fn write_through(
+        &mut self,
+        write: NcbiWrite,
+        fill: usize,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        if fill < bytes.len() {
+            self.emit(write, &bytes[..fill])?;
+            if self.bad {
+                return Ok(());
+            }
+            self.emit(write, &bytes[fill..])
+        } else {
+            self.emit(write, bytes)
+        }
     }
 
     /// An insertion into the bad stream.
@@ -596,12 +593,17 @@ impl Core {
         if self.closed {
             return Err(closed_pipe());
         }
-        // An object written to the bad stream after `~CBlastFormat` (the error archive of
-        // `PrintErrorArchive`): its buffer's first write fails without an exception mask, a
-        // write fault at the buffer's position then (`write_fault`).
-        if !self.throws && self.site == (Site::Serial { whole: true }) && self.undecided.is_none() {
+        // An object written to the bad stream (the next object after one whose `Close` alone
+        // failed, the error archive of `PrintErrorArchive` after `~CBlastFormat`): its buffer's
+        // first write fails at the stream's sentry, and its `Close` writes it again
+        // (`resolve_object`).
+        if self.site.object() && self.undecided.is_none() {
             if let Some(buffer) = self.buffer {
-                self.undecided = Some((buffer, self.inserted));
+                self.undecided = Some(ObjectStart {
+                    buffer,
+                    position: self.inserted,
+                    bad: true,
+                });
                 return Err(undecided_failure());
             }
         }
@@ -610,8 +612,9 @@ impl Core {
 
     /// The insertions `report[from..at]` for each cut `(at, _)` of `cuts` (all of them
     /// `Cut::Insertion`, or `Cut::Put` after a byte that is a `put`) and `report[last..to]`
-    /// (`ReportWrite::insert_cut_run`): NCBI's writes among them are made together, at the end,
-    /// where the region defers them.
+    /// (`ReportWrite::insert_cut_run`), each as `insert` or `put` makes it: NCBI's buffer is
+    /// followed across the run, and the bytes are copied or written only where NCBI's buffer
+    /// writes and once for the tail.
     fn insert_cut_run(
         &mut self,
         report: &[u8],
@@ -619,7 +622,6 @@ impl Core {
         cuts: &[(usize, Cut)],
         to: usize,
     ) -> std::io::Result<()> {
-        let defers = self.defers();
         let Some(mut buffer) = self.model().filter(|_| !self.bad) else {
             let mut at = from;
             for &(cut_end, cut) in cuts.iter().chain(&[(to, Cut::Insertion)]) {
@@ -633,76 +635,6 @@ impl Core {
             }
             return Ok(());
         };
-        if !defers {
-            return self.insert_cut_run_immediate(report, from, cuts, to, buffer);
-        }
-        let segments = cuts
-            .iter()
-            .map(|&(end, cut)| (end, cut == Cut::Put))
-            .chain([(to, false)]);
-        let start = self.inserted;
-        let mut at = from;
-        // The bytes of the run that NCBI's buffer has written at its last write in the run.
-        let mut written = None;
-        for (end, put) in segments {
-            let end = end.max(at);
-            let n = end - at;
-            if n > 0 {
-                let held = buffer.held();
-                // An insertion within the room is held whole (`NcbiBuffer::room`).
-                if put && n == 1 {
-                    buffer.sputc(&report[..end]);
-                } else {
-                    buffer.sputn(n, &report[..end]);
-                }
-                if buffer.held() != held + n {
-                    let mut write = self.write_here(false, None);
-                    write.end = start + (end - from - buffer.held()) as u64;
-                    self.pending.push(write);
-                    written = Some(end - from - buffer.held());
-                }
-            }
-            at = end;
-        }
-        let run = &report[from..to];
-        self.inserted = start + run.len() as u64;
-        self.buffer = Some(buffer);
-        match written {
-            None => self.held.extend_from_slice(run),
-            Some(written) if written >= DIRECT_BYTES => {
-                self.out = self.held.len();
-                self.emit(&run[..written])?;
-                self.held.extend_from_slice(&run[written..]);
-            }
-            Some(written) => {
-                self.held.extend_from_slice(run);
-                self.out = self.held.len() - (run.len() - written);
-                if self.out >= PENDING_BYTES {
-                    self.emit(&[])?;
-                }
-            }
-        }
-        self.update_room();
-        Ok(())
-    }
-
-    /// Non-deferred path of [`Core::insert_cut_run`]: tracks NCBI's buffer in registers across
-    /// segments and copies or emits only at NCBI's actual write boundaries and once for the tail,
-    /// preserving the exact device write boundaries of calling `insert`/`put` per segment.
-    fn insert_cut_run_immediate(
-        &mut self,
-        report: &[u8],
-        from: usize,
-        cuts: &[(usize, Cut)],
-        to: usize,
-        mut buffer: NcbiBuffer,
-    ) -> std::io::Result<()> {
-        if self.out > 0 {
-            self.sync()?;
-            if self.bad {
-                return Ok(());
-            }
-        }
         let start = self.inserted;
         let mut at = from;
         let mut chunk_start = from;
@@ -713,7 +645,8 @@ impl Core {
                 continue;
             }
             let before = buffer;
-            if cut == Cut::Put && n == 1 {
+            let put = cut == Cut::Put && n == 1;
+            if put {
                 buffer.sputc(&report[..end]);
             } else {
                 buffer.sputn(n, &report[..end]);
@@ -725,36 +658,22 @@ impl Core {
                 let seg_start = start + (at - from) as u64;
                 self.inserted = start + (end - from) as u64;
                 self.buffer = Some(buffer);
-                let object = matches!(
-                    self.site,
-                    Site::Serial { whole: true } | Site::Xml2Report { .. }
-                )
-                .then(|| self.object_start.unwrap_or((before, seg_start)));
-                let mut write = self.write_here(false, object);
-                write.end = self.inserted - kept as u64;
-                self.out = self.held.len();
-                let extra = &report[chunk_start..write_end];
-                let fill = match before.stream() {
-                    NcbiStdio::Cout {
-                        block,
-                        lines: false,
-                    } if before.room() > 0 => (block - before.held()).min(written),
-                    _ => written,
-                };
-                self.pending.push(write);
-                if fill < written {
-                    let first_len = (at - chunk_start) + fill;
-                    self.emit(&extra[..first_len])?;
-                    if self.bad {
-                        self.update_room();
-                        return Ok(());
-                    }
-                    self.pending.push(write);
-                    self.emit(&extra[first_len..])?;
-                } else {
-                    self.emit(extra)?;
-                }
+                let object = self
+                    .site
+                    .object()
+                    .then(|| self.object_start.unwrap_or((before, seg_start)));
+                let write = self.write_here(false, object);
+                // The run's bytes since the last write are held by NCBI's buffer, not in `held`.
+                let fill = (at - chunk_start) + fill_of(before, written);
+                let made = self.write_through(write, fill, &report[chunk_start..write_end]);
                 if self.bad {
+                    if self.file_buffer() {
+                        // The file buffer keeps what it held (the run's bytes before this
+                        // insertion too) and, in its `overflow`, a `put`'s byte.
+                        let kept = if put { end } else { at };
+                        self.held.extend_from_slice(&report[chunk_start..kept]);
+                    }
+                    made?;
                     self.update_room();
                     return Ok(());
                 }
@@ -771,16 +690,15 @@ impl Core {
         Ok(())
     }
 
-    /// The bytes that NCBI's buffer has written (those the device took and those pending).
+    /// The bytes that NCBI's buffer has written (those the device took).
     #[cfg(test)]
     fn ncbi_written(&self) -> u64 {
-        self.landed + self.out as u64
+        self.landed
     }
 
     /// NCBI's write at the stream's position now, in the region being written.
     fn write_here(&self, flushing: bool, object: Option<(NcbiBuffer, u64)>) -> NcbiWrite {
         NcbiWrite {
-            end: self.inserted,
             site: self.site,
             flushing,
             throws: self.throws,
@@ -789,65 +707,48 @@ impl Core {
         }
     }
 
-    /// Makes NCBI's pending writes (`held[..out]`), then `extra` (the first bytes of the insertion
-    /// being made, which NCBI's buffer writes with them), to the device.
-    fn emit(&mut self, extra: &[u8]) -> std::io::Result<()> {
+    /// Makes NCBI's write `write`: the bytes held, then `extra` (the first bytes of the insertion
+    /// being made, which NCBI's buffer writes with them), in one write of the device.
+    fn emit(&mut self, write: NcbiWrite, extra: &[u8]) -> std::io::Result<()> {
         let Core {
             device,
             landed,
             held,
-            out,
             ..
         } = self;
-        let result = write_device2(&mut **device, landed, &held[..*out], extra)
-            .and_then(|()| device.flush());
+        let result =
+            write_device2(&mut **device, landed, held, extra).and_then(|()| device.flush());
         match result {
             Ok(()) => {
-                self.held.drain(..self.out);
-                self.out = 0;
-                self.pending.clear();
+                self.held.clear();
                 Ok(())
             }
-            Err(error) => self.write_failed(error),
+            Err(error) => self.write_failed(write, error),
         }
     }
 
-    /// Makes NCBI's pending writes, before anything else is written where NCBI's would come after
-    /// them (a post, another region, the run's end).
+    /// Before something else is written (a post, a side file, the run's end): NCBI's writes so far
+    /// were made where NCBI made them (`emit`), so only a tool's stream that met a closed pipe has
+    /// anything to say, its error (`closed`).
     fn sync(&mut self) -> std::io::Result<()> {
-        if self.out == 0 {
-            return if self.closed {
-                Err(closed_pipe())
-            } else {
-                Ok(())
-            };
+        if self.closed {
+            Err(closed_pipe())
+        } else {
+            Ok(())
         }
-        self.emit(&[])
     }
 
-    /// A write of the device that failed: NCBI's write that failed is the first that ends past
-    /// the bytes that the device took, and NCBI's end is that write's (`failed_ncbi_write`).
+    /// A write of the device that failed, NCBI's write `write`: NCBI's end is that write's
+    /// (`failed_ncbi_write`). C's `stdout` drops what its buffer held; the `-out` file's buffer
+    /// keeps it (`held`).
     #[cold]
     #[inline(never)]
-    fn write_failed(&mut self, error: std::io::Error) -> std::io::Result<()> {
-        let landed = self.landed;
-        let write = self
-            .pending
-            .iter()
-            .find(|write| write.end > landed)
-            .or(self.pending.last())
-            .copied();
-        self.held.clear();
-        self.out = 0;
-        self.pending.clear();
-        self.room = 0;
-        match write {
-            Some(write) => self.failed_ncbi_write(write, error),
-            None => {
-                self.bad = true;
-                self.closed_by(&error)
-            }
+    fn write_failed(&mut self, write: NcbiWrite, error: std::io::Error) -> std::io::Result<()> {
+        if !self.file_buffer() {
+            self.held.clear();
         }
+        self.room = 0;
+        self.failed_ncbi_write(write, error)
     }
 
     /// A failed write of a tool's stream at a closed pipe (`sigpipe`): the stream is closed, and
@@ -862,12 +763,13 @@ impl Core {
 
     // NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (NCBI keeps the default
     // action of SIGPIPE unless SOCK starts, which only the usage report does, after the run)
-    /// NCBI's write `write` failed: the stream is bad, and NCBI's end is the region's (`Site`). A
-    /// pipe whose reader closed it is such a write too (`EPIPE`: Rust's runtime ignores
-    /// SIGPIPE). NCBI, whose SIGPIPE keeps its default action, is ended by it (exit status 141,
-    /// no text) in every format, which LOSAT cannot be without a native call: it ends as a failed
-    /// write of the format ends (approved exception 5 of `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`;
-    /// line RG's T6-Q1 = A, 2026-11-17).
+    /// NCBI's write `write` failed: the stream is bad, and NCBI's end is the region's (`Site`); a
+    /// write inside an object of NCBI's object streams is decided by NCBI's pieces of it
+    /// (`resolve_object`). A pipe whose reader closed it is such a write too (`EPIPE`: Rust's
+    /// runtime ignores SIGPIPE). NCBI, whose SIGPIPE keeps its default action, is ended by it
+    /// (exit status 141, no text) in every format, which LOSAT cannot be without a native call: it
+    /// ends as a failed write of the format ends (approved exception 5 of
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`; line RG's T6-Q1 = A, 2026-11-17).
     fn failed_ncbi_write(
         &mut self,
         write: NcbiWrite,
@@ -877,13 +779,17 @@ impl Core {
         if !write.throws {
             return self.closed_by(&error);
         }
-        if let (Some(object), false) = (write.object, self.tied_posts()) {
-            self.undecided = Some(object);
-            return Err(undecided_failure());
-        }
         if write.tie {
             self.failure = Some(Failure::Terminate);
             return Err(write_failure());
+        }
+        if let Some((buffer, position)) = write.object {
+            self.undecided = Some(ObjectStart {
+                buffer,
+                position,
+                bad: false,
+            });
+            return Err(undecided_failure());
         }
         self.thrown(write.site, write.flushing)
     }
@@ -893,51 +799,139 @@ impl Core {
         if self.bad {
             return self.after_failure();
         }
-        self.flush_buffer(false);
-        if !self.defers() || self.out >= PENDING_BYTES {
-            self.sync()?;
-        }
+        let flushed = self.flush_buffer(false);
         self.update_room();
-        Ok(())
+        flushed
     }
 
-    /// NCBI's buffer writes what it holds (a flush; `tie`: `cerr`'s): that write is pending. In
-    /// an object that LOSAT inserts in its own pieces (`Site::Serial { whole: true }`: the archive
-    /// in several writes), NCBI's pieces decide where NCBI's writes failed (`resolve_object`):
-    /// the flush's failure is undecided too.
-    fn flush_buffer(&mut self, tie: bool) {
+    /// NCBI's buffer writes what it holds (a flush; `tie`: `cerr`'s). In an object of NCBI's
+    /// object streams, NCBI's pieces decide where NCBI's writes failed (`resolve_object`): the
+    /// flush's failure is undecided too.
+    fn flush_buffer(&mut self, tie: bool) -> std::io::Result<()> {
         if let Some(buffer) = &mut self.buffer {
             buffer.flush();
         }
-        if self.held.len() > self.out {
-            let object = matches!(
-                self.site,
-                Site::Serial { whole: true } | Site::Xml2Report { .. }
-            )
-            .then_some(self.object_start)
-            .flatten();
-            let mut write = self.write_here(true, object);
-            write.tie = tie;
-            self.pending.push(write);
-            self.out = self.held.len();
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-383
-    /// The write fault of an object written to the bad stream after the formatter
-    /// (`undecided` without the exception mask): `Close` posts 802.5 at `position`, the bytes that
-    /// the object stream had put into its buffer at its first write, with an empty stack; the
-    /// object is not written.
-    #[cold]
-    fn write_fault(&mut self, position: usize) -> std::io::Result<()> {
-        if self.undecided.take().is_none() {
+        if self.held.is_empty() {
             return Ok(());
         }
-        let tag = post_tag(self.program);
-        self.post(&format!(
-            "Error: (802.5) {tag}CObjectOStream: error at byte {position}: stack is empty: \
-             write fault\n"
-        ))
+        let object = if self.site.object() {
+            self.object_start
+        } else {
+            None
+        };
+        let mut write = self.write_here(true, object);
+        write.tie = tie;
+        self.emit(write, &[])
+    }
+
+    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:843-856, :899-907, :880-897
+    /// `~CObjectOStream`'s `Close` of an object whose piece's write failed: its `Flush` clears the
+    /// stream's state (`STemporarilyClearStreamState`), writes the object stream's buffer again
+    /// (`bytes`: the piece and the bytes it left in the buffer) into NCBI's buffer and flushes it;
+    /// each of those writes is made to the device. Whether they all succeeded (then `Close` posts
+    /// nothing). Standard output's buffer (C's `stdout`) is empty after the failed write: it takes
+    /// `bytes` whole up to its size and writes them at the flush. The `-out` file's buffer writes
+    /// the bytes that it kept (`held`) with them, and where that write fails, it keeps `bytes` too
+    /// where they fit (its insertion is then copied, and written at the flush). A failure inside a
+    /// write of `bytes` that is longer than standard output's buffer would make NCBI's
+    /// `~COStreamBuffer` write them once more; an object stream's buffer of 4,096 bytes fills no
+    /// more than a pipe's or a socket's buffer of 4,096 bytes or more, and a file's or a
+    /// terminal's failure persists.
+    #[cold]
+    fn close_rewrite(&mut self, bytes: &[u8]) -> bool {
+        let Some(buffer) = self.buffer else {
+            return false;
+        };
+        let mut landed = 0;
+        if buffer.stream() == NcbiStdio::File {
+            let fits = self.held.len() + bytes.len() < NCBI_BUFSIZ - 1;
+            let written = write_device2(&mut *self.device, &mut landed, &self.held, bytes)
+                .and_then(|()| self.device.flush())
+                .is_ok();
+            if written {
+                self.held.clear();
+            } else if fits {
+                self.held.extend_from_slice(bytes);
+            }
+            return written;
+        }
+        let mut before = buffer;
+        before.set_held(0);
+        let mut after = before;
+        after.sputn(bytes.len(), bytes);
+        let written = bytes.len() - after.held();
+        let fill = fill_of(before, written);
+        [&bytes[..fill], &bytes[fill..written], &bytes[written..]]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .all(|part| {
+                write_device(&mut *self.device, &mut landed, part)
+                    .and_then(|()| self.device.flush())
+                    .is_ok()
+            })
+    }
+
+    /// NCBI's end of an object whose write failed at the device (`undecided`), from NCBI's pieces
+    /// of it (`pieces`: the writes of its object stream's buffer, `object`: its bytes). The first
+    /// piece that NCBI's buffer writes past the bytes the device took (on a stream that was bad
+    /// already, the first piece) fails inside the object, and `Close` writes it again with the
+    /// bytes it left in the buffer (`close_rewrite`); where that write fails too, `Close` posts
+    /// 802.4 (on a stream that no longer throws, the error archive's: the write fault 802.5 at the
+    /// bytes the buffer had put). The object's exception then ends the run at `CATCH_ALL`
+    /// (`Site::Serial`) or is caught (`Site::Xml2Report`). Where every write inside the object
+    /// succeeds, only `Close`'s flush failed: 802.4 is posted, and the run goes on. On standard
+    /// output tied to a good `cerr` each post's tie throws (`std::terminate`).
+    #[cold]
+    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        let Some(start) = self.undecided.take() else {
+            return Ok(());
+        };
+        let failed = if start.bad {
+            pieces
+                .first()
+                .map(|piece| (0, start.position + piece.size as u64))
+        } else {
+            failed_piece(
+                start.buffer,
+                start.position,
+                pieces.iter().map(|piece| piece.size),
+                self.landed,
+            )
+        };
+        let Some((k, end)) = failed else {
+            return self.post(&cannot_close_post(self.program));
+        };
+        let piece = &pieces[k];
+        let from = ((end - start.position) as usize - piece.size).min(object.len());
+        let to = (from + piece.size + piece.leave).min(object.len());
+        let rewritten = self.close_rewrite(&object[from..to]);
+        if !self.throws {
+            if rewritten {
+                return Ok(());
+            }
+            let tag = post_tag(self.program);
+            return self.post(&format!(
+                "Error: (802.5) {tag}CObjectOStream: error at byte {}: stack is empty: write \
+                 fault\n",
+                to - from
+            ));
+        }
+        if let Site::Xml2Report { json } = self.site {
+            return self.xml2_caught(json, rewritten);
+        }
+        let failure = if rewritten {
+            Failure::Thrown {
+                posts: String::new(),
+            }
+        } else if self.tied_posts() {
+            Failure::Terminate
+        } else {
+            Failure::Thrown {
+                posts: cannot_close_post(self.program),
+            }
+        };
+        self.failure.get_or_insert(failure);
+        Err(write_failure())
     }
 
     /// An insertion that sets the stream's `badbit` itself (`ReportWrite::badbit`): the stream
@@ -949,28 +943,6 @@ impl Core {
             posts: String::new(),
         });
         Err(write_failure())
-    }
-
-    /// NCBI's end of an object whose whole insertion failed at the device
-    /// (`Site::Serial { whole: true }`, `undecided`), from NCBI's pieces of it (`pieces`): from
-    /// NCBI's buffer before the object, a piece that the buffer writes past the bytes the device
-    /// took fails inside the object (802.4 at `Close`, then `CATCH_ALL`); where every write inside
-    /// the object succeeds, only `Close`'s flush fails (802.4 posted, the run goes on).
-    #[cold]
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        let Some((buffer, position)) = self.undecided.take() else {
-            return Ok(());
-        };
-        if failed_piece(buffer, position, pieces, self.landed).is_some() {
-            if let Site::Xml2Report { json } = self.site {
-                return self.xml2_caught(json);
-            }
-            self.failure.get_or_insert(Failure::Thrown {
-                posts: cannot_close_post(self.program),
-            });
-            return Err(write_failure());
-        }
-        self.post(&cannot_close_post(self.program))
     }
 
     /// The exception of a bad stream at an insertion (or a flush, `flushing`) while the formatter
@@ -1011,13 +983,13 @@ impl Core {
                 }
                 return Err(caught_failure());
             }
-            Site::Serial { .. } if self.tied_posts() => Failure::Terminate,
+            Site::Serial if self.tied_posts() => Failure::Terminate,
             // `Close`'s flush alone failed: its destructor posts and the run goes on.
-            Site::Serial { .. } if flushing => {
+            Site::Serial if flushing => {
                 self.post(&cannot_close_post(self.program))?;
                 return Ok(());
             }
-            Site::Serial { .. } => Failure::Thrown {
+            Site::Serial => Failure::Thrown {
                 posts: cannot_close_post(self.program),
             },
             Site::Xml2Report { .. } if self.tied_posts() => Failure::Terminate,
@@ -1025,7 +997,7 @@ impl Core {
                 self.post(&cannot_close_post(self.program))?;
                 return Ok(());
             }
-            Site::Xml2Report { json } => return self.xml2_caught(json),
+            Site::Xml2Report { json } => return self.xml2_caught(json, false),
         };
         // The first failure decides NCBI's end; a later one of the same exception (an insertion
         // after it, while the run unwinds) adds nothing.
@@ -1035,13 +1007,18 @@ impl Core {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:884-890
     /// The catch of a report of outfmt 16 or 15 (`json`) whose insertion failed: `Close`'s 802.4
-    /// while the exception unwinds, then the catch's post; the run goes on.
+    /// while the exception unwinds (none where its write again succeeded, `rewritten`), then the
+    /// catch's post; the run goes on.
     #[cold]
-    fn xml2_caught(&mut self, json: bool) -> std::io::Result<()> {
+    fn xml2_caught(&mut self, json: bool, rewritten: bool) -> std::io::Result<()> {
         let format = if json { "JSON" } else { "XML" };
+        let close = if rewritten {
+            String::new()
+        } else {
+            cannot_close_post(self.program)
+        };
         self.post(&format!(
-            "{}Error: {}{format} format failed\n",
-            cannot_close_post(self.program),
+            "{close}Error: {}{format} format failed\n",
             post_tag(self.program)
         ))?;
         Err(caught_failure())
@@ -1064,9 +1041,8 @@ impl Core {
     /// A post of NCBI's on `cerr` (`ERR_POST`) while the report is written: `cerr` is tied to
     /// `cout`, so a report on standard output writes what it holds first; where that stream
     /// failed while the formatter lives, the tie throws inside the post's destructor
-    /// (`std::terminate`) and the text is not written (`tie`). Before a post on a report in a
-    /// file NCBI's writes before it are made (`sync`): where one failed, NCBI's run ended there,
-    /// without the post.
+    /// (`std::terminate`) and the text is not written (`tie`). A report in a file is not tied:
+    /// NCBI's writes before the post were made where NCBI made them.
     /// A failed `cerr` takes no text and flushes no tie (`Cerr`).
     fn post(&mut self, text: &str) -> std::io::Result<()> {
         if text.is_empty() || self.cerr().failed() {
@@ -1104,24 +1080,8 @@ impl Core {
     }
 
     /// The region of the insertions from here on (`ReportWrite::site`): each declaration starts a
-    /// region (the next query's `Iteration` posts its failure again). NCBI's writes of a region
-    /// whose failure does not end the run, or before one, are made at its ends.
-    /// Where those writes fail in a region whose failure NCBI's formatter catches, that region
-    /// ended there (its post made) and the new one starts all the same: the caught failure is
-    /// returned after the change (`is_caught_report_write_failure`).
+    /// region (the next query's `Iteration` posts its failure again).
     fn set_site(&mut self, site: Site) -> std::io::Result<()> {
-        let synced = if self.site.ends_run() && site.ends_run() {
-            Ok(())
-        } else {
-            self.sync()
-        };
-        if let Err(error) = synced {
-            if !is_caught_report_write_failure(&error) {
-                return Err(error);
-            }
-            self.change_site(site);
-            return Err(error);
-        }
         self.change_site(site);
         Ok(())
     }
@@ -1131,11 +1091,10 @@ impl Core {
         self.region_posted = false;
         self.site = site;
         let inserted = self.inserted;
-        self.object_start = match site {
-            Site::Serial { whole: true } | Site::Xml2Report { .. } => {
-                self.model().map(|buffer| (buffer, inserted))
-            }
-            _ => None,
+        self.object_start = if site.object() {
+            self.model().map(|buffer| (buffer, inserted))
+        } else {
+            None
         };
     }
 
@@ -1154,8 +1113,7 @@ impl Core {
             }
             return Ok(());
         }
-        self.flush_buffer(true);
-        let tied = self.sync();
+        let tied = self.flush_buffer(true);
         self.update_room();
         tied
     }
@@ -1164,14 +1122,13 @@ impl Core {
     /// writes what it holds (a failure unreported); the run's end is NCBI's for the failure, or
     /// `result`.
     fn finish(&mut self, result: anyhow::Result<()>) -> anyhow::Result<()> {
-        let _ = self.sync();
         // A tabular report's bytes reach the device while its `CBlastTabularInfo` lives (the
         // destructor of each query's, and of the epilog's, flushes): what is held fails there.
         if self.site == Site::Tabular {
-            let _ = self.flush().and_then(|()| self.sync());
+            let _ = self.flush();
         }
         self.throws = false;
-        let _ = self.flush().and_then(|()| self.sync());
+        let _ = self.flush();
         match self.failure.take() {
             None => result,
             Some(Failure::Thrown { posts }) => Err(crate::cli::NativeError {
@@ -1231,17 +1188,15 @@ impl ReportStream {
         program: &'static str,
         site: Site,
     ) -> Self {
-        // The bytes held: NCBI's buffer's and the writes pending before it (`PENDING_BYTES`).
+        // The bytes held: NCBI's buffer's.
         let held = match buffer {
-            Some(_) => Vec::with_capacity(2 * NCBI_BUFSIZ),
+            Some(_) => Vec::with_capacity(NCBI_BUFSIZ),
             None => Vec::new(),
         };
         let room = buffer.map_or(0, |buffer| buffer.room());
         ReportStream(std::sync::Arc::new(std::sync::Mutex::new(Core {
             device,
             held,
-            out: 0,
-            pending: Vec::new(),
             buffer,
             room,
             bad: false,
@@ -1258,7 +1213,6 @@ impl ReportStream {
             object_start: None,
             sigpipe: false,
             closed: false,
-            immediate: false,
             untied_posts: false,
         })))
     }
@@ -1267,14 +1221,10 @@ impl ReportStream {
     /// for the report of `-outfmt` `outfmt` (`Site::of_format`): the `-out` file `out_file`
     /// (NCBI's file buffer, `NcbiStdio::File`: 8,190 bytes held, the 8,191st written with them)
     /// or, with `None`, standard output (`NcbiStdio::cout`, tied to standard error).
-    ///
-    /// A run whose strategy file `strategy` LOSAT refuses gives it the stream's request point
-    /// (`RequestPoint`), where NCBI's writes so far are made before the refusal.
     pub fn of_cli(
         out_file: Option<std::fs::File>,
         program: &'static str,
         outfmt: impl AsRef<[u8]>,
-        strategy: Option<&crate::report::archive::strategy::StrategyExport>,
     ) -> Self {
         let number = crate::blastinput::app::parse_formatting_string(outfmt)
             .map_or(0, |choice| choice.number);
@@ -1284,9 +1234,6 @@ impl ReportStream {
                 Self::standard_output(standard_output_device(), program, Site::of_format(number))
             }
         };
-        if let Some(strategy) = strategy {
-            strategy.attach_report(RequestPoint(std::sync::Arc::downgrade(&stream.0)));
-        }
         if crate::cli::is_command_line_run() {
             *lock(&RUN_PROGRAM) = Some(program);
             *lock(&TIED_REPORT) = Some(std::sync::Arc::downgrade(&stream.0));
@@ -1304,7 +1251,7 @@ impl ReportStream {
         outfmt: impl AsRef<[u8]>,
         posts: Box<dyn std::io::Write + Send>,
     ) -> Self {
-        let stream = Self::of_cli(Some(file), program, outfmt, None);
+        let stream = Self::of_cli(Some(file), program, outfmt);
         lock(&stream.0).diagnostics = Some((posts, Cerr::new()));
         stream
     }
@@ -1361,8 +1308,7 @@ impl ReportStream {
     /// buffer (`NcbiStdio::File`). It has no exception mask: a failed write sets `badbit`, later
     /// insertions are dropped and the run goes on; a write that meets a closed pipe returns its
     /// error from that insertion, flush or tie (`ends_like_sigpipe`), where NCBI's process ends.
-    /// NCBI's writes are made as the searches' are (`Core::sync`): together, before a text and at
-    /// the stream's end (`finish_tool`).
+    /// NCBI's writes are made as the searches' are, each where NCBI makes it (`Core::emit`).
     pub(crate) fn tool_file(device: Box<dyn std::io::Write + Send>, program: &'static str) -> Self {
         let stream = Self::new(
             device,
@@ -1389,13 +1335,11 @@ impl ReportStream {
         stream
     }
 
-    /// The tools' mode (`tool_file`): no exception mask, the end at a closed pipe, and each of
-    /// NCBI's writes made when NCBI makes it (`Core::immediate`).
+    /// The tools' mode (`tool_file`): no exception mask, and the end at a closed pipe.
     fn set_tool(&self) {
         let mut core = lock(&self.0);
         core.throws = false;
         core.sigpipe = true;
-        core.immediate = true;
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:335
@@ -1474,7 +1418,7 @@ impl ReportStream {
         ReportStream(self.0.clone())
     }
 
-    /// Whether a write of the device failed (`badbit`), NCBI's writes so far made first: a tool's
+    /// Whether a write of the device failed (`badbit`) among NCBI's writes so far: a tool's
     /// serial writer reports it (`seqmasks_io::run::serial_write_failure`). A closed pipe is
     /// `Err` (`ends_like_sigpipe`).
     pub(crate) fn bad(&self) -> std::io::Result<bool> {
@@ -1524,8 +1468,7 @@ impl ReportStream {
         lock(&self.0).finish(result)
     }
 
-    /// Whether a write of the stream's device failed (`badbit`), once NCBI's writes so far are
-    /// made.
+    /// Whether a write of the stream's device failed (`badbit`) among NCBI's writes so far.
     pub fn failed(&self) -> bool {
         let mut core = lock(&self.0);
         let _ = core.sync();
@@ -1551,21 +1494,6 @@ impl std::io::Write for ReportStream {
     }
 }
 
-/// The command line's report stream where NCBI writes its first search strategy request
-/// (`archive::strategy::check_report_stream`), for a strategy file that LOSAT refuses.
-pub struct RequestPoint(std::sync::Weak<std::sync::Mutex<Core>>);
-
-impl RequestPoint {
-    /// Makes NCBI's writes so far, while the formatter lives: a failed write ends the run as
-    /// NCBI's run ends there, before its request. A stream already gone has nothing to make.
-    pub fn make_writes(&self) -> std::io::Result<()> {
-        match self.0.upgrade() {
-            Some(core) => lock(&core).sync(),
-            None => Ok(()),
-        }
-    }
-}
-
 /// A formatter's hold on the command line's report stream (`ReportStream::handle`), by which it
 /// declares NCBI's regions (`Site`) and flushes; the stream of a library caller or LOSAT Web has
 /// none (`NcbiOstream::report`).
@@ -1586,12 +1514,8 @@ impl ReportHandle {
         lock(&self.0).flush()
     }
 
-    fn resolve_object(&self, pieces: &[usize]) -> std::io::Result<()> {
-        lock(&self.0).resolve_object(pieces)
-    }
-
-    fn write_fault(&self, position: usize) -> std::io::Result<()> {
-        lock(&self.0).write_fault(position)
+    fn resolve_object(&self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        lock(&self.0).resolve_object(pieces, object)
     }
 
     fn badbit(&self) -> std::io::Result<()> {
@@ -1610,8 +1534,8 @@ impl ReportHandle {
     }
 
     /// `ReportWrite::resolve_object`, for a hold.
-    pub(crate) fn resolve(&self, pieces: &[usize]) -> std::io::Result<()> {
-        self.resolve_object(pieces)
+    pub(crate) fn resolve(&self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        self.resolve_object(pieces, object)
     }
 
     /// `~CBlastFormat`'s reset of the stream's exceptions, before the writes of a format that
@@ -1639,9 +1563,11 @@ pub trait ReportWrite: std::io::Write {
         Ok(())
     }
 
-    /// After `is_undecided_report_write_failure`: NCBI's pieces of the object that LOSAT inserted
-    /// whole (`Site::Serial { whole: true }`), which decide NCBI's end (an error: the run stops).
-    fn resolve_object(&mut self, _pieces: &[usize]) -> std::io::Result<()> {
+    /// After `is_undecided_report_write_failure`: NCBI's pieces of the object being written
+    /// (`pieces`, the writes of its object stream's buffer; `object`, its bytes from the start of
+    /// its region), which decide NCBI's end (`Core::resolve_object`; an error: the run stops, or the
+    /// region where the failure is caught).
+    fn resolve_object(&mut self, _pieces: &[BufferPiece], _object: &[u8]) -> std::io::Result<()> {
         Ok(())
     }
 
@@ -1653,12 +1579,6 @@ pub trait ReportWrite: std::io::Write {
     /// gives the error of a failed write.
     fn badbit(&mut self) -> std::io::Result<()> {
         Err(write_failure())
-    }
-
-    /// After `is_undecided_report_write_failure` of an object written once the formatter ended
-    /// (the error archive): NCBI's write fault at `position` (`ReportStream`'s 802.5 post).
-    fn write_fault(&mut self, _position: usize) -> std::io::Result<()> {
-        Ok(())
     }
 
     /// Bytes fewer than this fit in NCBI's buffer with no device write (`NcbiBuffer::room`):
@@ -1822,12 +1742,8 @@ impl ReportWrite for ReportStream {
         lock(&self.0).flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        lock(&self.0).resolve_object(pieces)
-    }
-
-    fn write_fault(&mut self, position: usize) -> std::io::Result<()> {
-        lock(&self.0).write_fault(position)
+    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        lock(&self.0).resolve_object(pieces, object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -1858,12 +1774,8 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
         (**self).ncbi_flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        (**self).resolve_object(pieces)
-    }
-
-    fn write_fault(&mut self, position: usize) -> std::io::Result<()> {
-        (**self).write_fault(position)
+    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        (**self).resolve_object(pieces, object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -1904,8 +1816,8 @@ impl<W: ReportWrite> ReportWrite for std::io::BufWriter<W> {
         self.get_mut().ncbi_flush()
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
-        self.get_mut().resolve_object(pieces)
+    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
+        self.get_mut().resolve_object(pieces, object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
@@ -2080,7 +1992,7 @@ impl CutBuffer {
 /// NCBI's insertions of `report`, one query's report of outfmt 16 or 15 (`site`,
 /// `Site::Xml2Report`), into the report's stream: the writes of its object stream's buffer, taken
 /// back from the report's bytes (`out_buffer::xml_pieces`, `json_pieces`).
-pub(crate) fn report_pieces(site: Site, report: &[u8]) -> Vec<usize> {
+pub(crate) fn report_pieces(site: Site, report: &[u8]) -> Vec<BufferPiece> {
     match site {
         Site::Xml2Report { json: true } => crate::report::serial::out_buffer::json_pieces(report),
         _ => crate::report::serial::out_buffer::xml_pieces(report, |tag| {
@@ -2231,8 +2143,8 @@ impl CutCursor<'_> {
                 .iter()
                 .find(|(_, cut)| matches!(cut, Cut::Site(_)))
                 .map_or(report.len(), |&(at, _)| at);
-            let pieces = report_pieces(site, &report[start.min(end)..end]);
-            writer.resolve_object(&pieces)
+            let object = &report[start.min(end)..end];
+            writer.resolve_object(&report_pieces(site, object), object)
         } else {
             Err(error)
         };
@@ -2531,16 +2443,9 @@ impl ReportWrite for NcbiOstream<'_> {
         }
     }
 
-    fn resolve_object(&mut self, pieces: &[usize]) -> std::io::Result<()> {
+    fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
         match &self.report {
-            Some(report) => report.resolve_object(pieces),
-            None => Ok(()),
-        }
-    }
-
-    fn write_fault(&mut self, position: usize) -> std::io::Result<()> {
-        match &self.report {
-            Some(report) => report.write_fault(position),
+            Some(report) => report.resolve_object(pieces, object),
             None => Ok(()),
         }
     }
@@ -2560,7 +2465,8 @@ impl ReportWrite for NcbiOstream<'_> {
 /// Writes `document`, the report of a side file of outfmt 13 or 14, to `file` as NCBI's
 /// `CNcbiOfstream` (no exception mask; its file buffer, `NcbiStdio::File`) gets it from the buffer
 /// of its object stream: `pieces` are that buffer's writes (`out_buffer::xml_pieces`,
-/// `json_pieces`; `back_limit` its `m_BackLimit`), each one insertion of the stream.
+/// `json_pieces`, each with the bytes it leaves in the buffer, its `m_BackLimit` but at the end),
+/// each one insertion of the stream.
 ///
 /// A piece whose write of the file fails is the buffer's "write fault" (`CIOException::eWrite`):
 /// the stream's `Close` posts 802.5 at the buffer's position then (the bytes it had written and
@@ -2573,8 +2479,7 @@ impl ReportWrite for NcbiOstream<'_> {
 pub fn write_side_file(
     mut file: std::fs::File,
     document: &[u8],
-    pieces: impl FnOnce() -> Vec<usize>,
-    back_limit: usize,
+    pieces: impl FnOnce() -> Vec<BufferPiece>,
 ) -> anyhow::Result<()> {
     use std::io::Write;
     // NCBI's writes of the report before the side file are made first.
@@ -2594,32 +2499,28 @@ pub fn write_side_file(
     {
         return Ok(());
     }
-    side_file_failure(program, landed, &pieces(), back_limit)
+    side_file_failure(program, landed, &pieces())
 }
 
 /// NCBI's end where a side file's device took `landed` bytes of its document, whose object
 /// stream's buffer inserts `pieces` into the file's buffer (`NcbiStdio::File`, `write_side_file`).
 #[cold]
 #[inline(never)]
-fn side_file_failure(
-    program: &str,
-    landed: u64,
-    pieces: &[usize],
-    back_limit: usize,
-) -> anyhow::Result<()> {
+fn side_file_failure(program: &str, landed: u64, pieces: &[BufferPiece]) -> anyhow::Result<()> {
     use std::io::Write;
     // A write of the file's buffer inside the object that passes the bytes the file took.
     let buffer = NcbiBuffer::new(NcbiStdio::File);
-    if let Some((k, end)) = failed_piece(buffer, 0, pieces, landed) {
-        // `EndOfWrite`'s write leaves nothing in the object stream's buffer.
-        let leave = if k + 1 == pieces.len() { 0 } else { back_limit };
+    let sizes = pieces.iter().map(|piece| piece.size);
+    if let Some((k, end)) = failed_piece(buffer, 0, sizes, landed) {
+        // The piece's bytes and those it left in the object stream's buffer (`EndOfWrite`'s
+        // write leaves none).
         return Err(crate::cli::NativeError {
             exit: 0,
-            message: write_fault_post(program, end as usize + leave),
+            message: write_fault_post(program, end as usize + pieces[k].leave),
         }
         .into());
     }
-    let end: usize = pieces.iter().sum();
+    let end: usize = pieces.iter().map(|piece| piece.size).sum();
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907 (`COStreamBuffer::Flush`)
     // NCBI's chain, written in LOSAT's words (`crate::wording::losat_bytes`: without the
     // exceptions' classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) by the
@@ -2871,8 +2772,7 @@ impl StrategyStream {
 }
 
 /// `cerr.tie()`: before a write to standard error, the run's report on standard output writes
-/// what it holds (`ReportStream::standard_output`); a report in `-out` makes NCBI's writes so far
-/// (`Core::sync`).
+/// what it holds (`ReportStream::standard_output`); a report in `-out` is not tied (`Core::sync`).
 pub fn tie_standard_output() -> std::io::Result<()> {
     match tied_report() {
         Some(report) => {
@@ -2880,8 +2780,8 @@ pub fn tie_standard_output() -> std::io::Result<()> {
             if report.standard_output {
                 report.tie()
             } else {
-                // The `-out` file is not tied: NCBI's writes before the text are made, where one
-                // that failed ended NCBI's run before it.
+                // The `-out` file is not tied: NCBI's writes before the text were made where NCBI
+                // made them, and one that failed ended the run there.
                 report.sync()
             }
         }
@@ -2898,8 +2798,8 @@ fn tied_report() -> Option<std::sync::Arc<std::sync::Mutex<Core>>> {
 
 /// Before a text that NCBI writes outside `cerr`, where no tie flushes `cout`: with C's `stderr`
 /// (`c_stderr_write`), through the handler of the `-logfile` file (`cerr_post`) or to a side file
-/// (`write_side_file`). NCBI's writes of the report so far are made (`Core::sync`); what NCBI's
-/// buffer holds stays there.
+/// (`write_side_file`). NCBI's writes of the report so far were made where NCBI made them
+/// (`Core::sync`: a tool's closed pipe is the error); what NCBI's buffer holds stays there.
 pub fn sync_report() -> std::io::Result<()> {
     match tied_report() {
         Some(report) => lock(&report).sync(),

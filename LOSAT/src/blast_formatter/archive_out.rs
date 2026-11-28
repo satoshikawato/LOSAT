@@ -35,7 +35,7 @@ use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::write_value;
 use crate::report::serial::asn_types::Value;
-use crate::report::serial::encoder::{Encoder, ReplacedChar, SerialError, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use crate::report::serial::xml::XmlEncoder;
 use crate::seqid::accguide::is_local_id;
 use crate::seqid::ParsedSeqId;
@@ -496,21 +496,22 @@ fn encode_archive<E: Encoder>(
 
 /// NCBI's insertions of the archive `doc` into the stream (`Traced::pieces`, as the search
 /// programs' `report::archive::writer::archive_pieces`): the writes of its object stream's
-/// buffer, from a second encoding of it, whose bytes are dropped.
+/// buffer, from a second encoding of it, and that encoding's bytes.
 #[cold]
 #[inline(never)]
-fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> Vec<usize> {
-    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<usize> {
+fn archive_pieces(encoding: ArchiveEncoding, doc: &ArchiveDoc<'_>) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder>(mut enc: Traced<E>, doc: &ArchiveDoc<'_>) -> Vec<BufferPiece> {
         encode_archive(&mut enc, doc, None);
-        enc.piece_sizes()
+        enc.pieces().to_vec()
     }
     let mut bytes = Vec::new();
-    match encoding {
+    let pieces = match encoding {
         ArchiveEncoding::Text => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Binary => pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), doc),
         ArchiveEncoding::Xml => pieces(Traced::xml(XmlEncoder::archive(&mut bytes), 0), doc),
         ArchiveEncoding::Nothing => Vec::new(),
-    }
+    };
+    (pieces, bytes)
 }
 
 /// Streams `doc` in `encoding` through the plain encoder with `Spill`; on

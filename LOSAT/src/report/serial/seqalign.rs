@@ -43,7 +43,7 @@ use crate::report::seqid::SeqId;
 
 use super::asn_ber::AsnBinaryEncoder;
 use super::asn_text::AsnTextEncoder;
-use super::encoder::{Encoder, ReplacedChar, SerialError, Traced};
+use super::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
 use super::json::JsonEncoder;
 
 /// The serialized formats of a Seq-annot of Seq-aligns.
@@ -2408,8 +2408,8 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
 ///
 /// Each document is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. The plain document is
-/// inserted whole; where its device write fails, NCBI's pieces of it (`document_pieces`) decide
-/// NCBI's end.
+/// inserted whole, one with a replaced byte as NCBI's pieces; where a device write fails, NCBI's
+/// pieces of it (`document_pieces`) decide NCBI's end.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_query_to(
     format: SerialFormat,
@@ -2432,25 +2432,33 @@ pub(crate) fn write_query_to(
         hsps,
     };
     buf.clear();
-    match write_document(format, &document, buf) {
+    let written = match write_document(format, &document, buf) {
         Ok(()) => {
-            writer.site(Site::Serial { whole: true })?;
-            match writer.write_all(buf).and_then(|()| writer.ncbi_flush()) {
-                Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {
-                    writer.resolve_object(&document_pieces(format, &document))?;
-                }
-                written => written?,
-            }
-            writer.site(Site::Report)?;
+            writer.site(Site::Serial)?;
+            writer
+                .write_all(buf)
+                .and_then(|()| writer.ncbi_flush())
+                .map_err(Into::into)
         }
         Err(SerialError::NonVisibleChar(byte)) => {
-            writer.site(Site::Serial { whole: false })?;
-            write_document_posting(format, byte, &document, Some(app), buf, writer, diagnostics)?;
-            writer.ncbi_flush()?;
-            writer.site(Site::Report)?;
+            writer.site(Site::Serial)?;
+            write_document_posting(format, byte, &document, Some(app), buf, writer, diagnostics)
+                .and_then(|()| Ok(writer.ncbi_flush()?))
         }
         Err(error) => return Err(SeqAlignError::Serial(error).into()),
+    };
+    match written {
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(crate::report::ostream::is_undecided_report_write_failure) =>
+        {
+            let (pieces, object) = document_pieces(format, &document);
+            writer.resolve_object(&pieces, &object)?;
+        }
+        written => written?,
     }
+    writer.site(Site::Report)?;
     Ok(())
 }
 
@@ -2473,7 +2481,7 @@ pub(super) fn query_pieces(
     query: &QueryRecord<'_>,
     subjects: &[SubjectRecord<'_>],
     hsps: &[HspRecord<'_>],
-) -> Vec<usize> {
+) -> (Vec<BufferPiece>, Vec<u8>) {
     document_pieces(
         format,
         &QueryDocument {
@@ -2486,26 +2494,32 @@ pub(super) fn query_pieces(
 }
 
 /// NCBI's insertions of `document` into the report's stream (`Traced::pieces`): the writes of
-/// its object stream's buffer, from a second encoding of it; none for a stream without a model of
-/// its buffer. The search programs' documents and blast_formatter's (`blast_formatter::archive`).
+/// its object stream's buffer, from a second encoding of it, and that encoding's bytes (NCBI's
+/// bytes of the document, a byte that NCBI's stream replaces written as its `#`); no writes for a
+/// stream without a model of its buffer. The search programs' documents and blast_formatter's
+/// (`blast_formatter::archive`).
 #[cold]
 #[inline(never)]
 pub(crate) fn document_pieces<D: SeqAnnotDocument>(
     format: SerialFormat,
     document: &D,
-) -> Vec<usize> {
-    fn pieces<E: Encoder, D: SeqAnnotDocument>(mut enc: Traced<E>, document: &D) -> Vec<usize> {
+) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder, D: SeqAnnotDocument>(
+        mut enc: Traced<E>,
+        document: &D,
+    ) -> Vec<BufferPiece> {
         write_seq_annot(&mut enc, document);
-        enc.piece_sizes()
+        enc.pieces().to_vec()
     }
     let mut bytes = Vec::new();
-    match format {
+    let pieces = match format {
         SerialFormat::AsnText => pieces(Traced::new(AsnTextEncoder::new(&mut bytes), 0), document),
         SerialFormat::AsnBinary => {
             pieces(Traced::new(AsnBinaryEncoder::new(&mut bytes), 0), document)
         }
         SerialFormat::Json => pieces(Traced::new(JsonEncoder::new(&mut bytes), 0), document),
-    }
+    };
+    (pieces, bytes)
 }
 
 /// The records of one query's Seq-annot.

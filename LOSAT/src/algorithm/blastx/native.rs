@@ -310,7 +310,6 @@ fn run_inner(
         out_file.map(create).transpose()?,
         program.lower,
         &outfmt_bytes,
-        strategy.as_ref(),
     );
     let stream = match structured_xml {
         true => {
@@ -2584,7 +2583,6 @@ fn write_run_error_archive(
         out_file,
         args.program().lower,
         crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-        None,
     );
     let _ =
         crate::report::archive::write_error_archive_after_post(handle, error, &lines, &mut report);

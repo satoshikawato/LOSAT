@@ -4647,12 +4647,8 @@ pub fn run(
         }
         _ => outfmt_bytes.clone(),
     };
-    let mut stream = crate::cli::ReportStream::of_cli(
-        out_file,
-        args.app.post_name(),
-        &outfmt_bytes,
-        args.strategy.as_ref(),
-    );
+    let mut stream =
+        crate::cli::ReportStream::of_cli(out_file, args.app.post_name(), &outfmt_bytes);
     let strategy = args.strategy.clone();
     let result = {
         let mut outputs =
@@ -4729,7 +4725,6 @@ fn write_run_error_archive(
             out_file,
             args.app.post_name(),
             crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            None,
         );
         let _ = crate::report::archive::write_error_archive_after_post(
             handle,

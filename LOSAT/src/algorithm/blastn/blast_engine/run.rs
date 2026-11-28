@@ -6301,8 +6301,7 @@ pub fn run(
     // end of file).
     let out_file = open_out_file(&args)?;
     let outfmt = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
-    let mut report =
-        crate::cli::ReportStream::of_cli(out_file, "blastn", &outfmt, args.strategy.as_ref());
+    let mut report = crate::cli::ReportStream::of_cli(out_file, "blastn", &outfmt);
     let strategy = args.strategy.clone();
     let result = {
         let mut outputs =
@@ -6389,7 +6388,6 @@ fn write_run_error_archive(
             out_file,
             "blastn",
             crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            None,
         );
         let _ = crate::report::archive::write_error_archive_after_post(
             handle,

@@ -762,7 +762,7 @@ pub(crate) fn xml_written_at(
 /// (an outfmt 14 side file: the declaration and the root's start tag with its attributes, at the
 /// start of the buffer, then a document as `xml_written_at` takes it), each one insertion into
 /// the stream's output, the last `EndOfWrite`'s.
-pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> Vec<usize> {
+pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> Vec<BufferPiece> {
     let mut buffer = OutBuffer::new(Stream::Xml);
     // The file header and the root's start tag (`WriteFileHeader`, the root's `OpenTag` with its
     // namespace attributes): well below the buffer's 4,096 bytes.
@@ -786,14 +786,14 @@ pub(crate) fn xml_pieces(document: &[u8], is_string: impl Fn(&[u8]) -> bool) -> 
         usize::MAX,
     );
     buffer.end_of_write();
-    buffer.piece_sizes()
+    buffer.pieces
 }
 
 /// NCBI's writes of its buffer of the whole `document` of its JSON stream (`CObjectOStreamJson`:
 /// an outfmt 13 side file, or 12's and 15's objects), taken back from the bytes: an end of line
 /// and its indentation, strings in quotes (`json_string`), single bytes of markup, and a keyword
 /// value (a number, `true`, `false`) as one `PutString`; the last write is `EndOfWrite`'s.
-pub(crate) fn json_pieces(document: &[u8]) -> Vec<usize> {
+pub(crate) fn json_pieces(document: &[u8]) -> Vec<BufferPiece> {
     let mut buffer = OutBuffer::new(Stream::Json);
     let mut i = 0;
     while i < document.len() {
@@ -821,7 +821,7 @@ pub(crate) fn json_pieces(document: &[u8]) -> Vec<usize> {
         }
     }
     buffer.end_of_write();
-    buffer.piece_sizes()
+    buffer.pieces
 }
 
 /// The calls of NCBI's XML stream for `document` (see `xml_written_at`), with what it had written

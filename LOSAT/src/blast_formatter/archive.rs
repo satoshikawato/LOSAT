@@ -54,7 +54,7 @@ use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessSt
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::write_value;
 use crate::report::serial::asn_types::ReadError;
-use crate::report::serial::encoder::{Encoder, SerialError};
+use crate::report::serial::encoder::{BufferPiece, Encoder, SerialError};
 use crate::report::serial::seqalign::{
     document_pieces, write_document, write_document_posting, AnnotDesc, DatabaseDesc,
     SeqAlignError, SeqAnnotDocument, SerialFormat,
@@ -348,11 +348,11 @@ impl<'o> Output<'o> {
         &mut self,
         diag: &mut Diag,
         write: impl FnOnce(&mut dyn Write, &mut dyn Write) -> anyhow::Result<()>,
-        pieces: impl FnOnce() -> Vec<usize>,
+        pieces: impl FnOnce() -> (Vec<BufferPiece>, Vec<u8>),
     ) -> anyhow::Result<()> {
         let report = self.report(diag);
         let writer = self.writer();
-        writer.site(Site::Serial { whole: true })?;
+        writer.site(Site::Serial)?;
         let mut diagnostics = DiagWriter {
             diag: &mut *diag,
             report: report.as_ref(),
@@ -360,7 +360,8 @@ impl<'o> Output<'o> {
         let written = write(&mut *writer, &mut diagnostics).and_then(|()| Ok(writer.ncbi_flush()?));
         let ended = match written {
             Err(error) if is_undecided(&error) => {
-                writer.resolve_object(&pieces()).map_err(Into::into)
+                let (pieces, object) = pieces();
+                writer.resolve_object(&pieces, &object).map_err(Into::into)
             }
             written => written,
         }

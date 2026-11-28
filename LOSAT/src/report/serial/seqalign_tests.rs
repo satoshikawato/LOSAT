@@ -1526,12 +1526,16 @@ fn the_pieces_of_a_seq_annot_cover_it_and_both_json_models_agree() {
     ] {
         let mut bytes = Vec::new();
         assert!(super::write_query(format, &run, &query, &subjects, &hsps, &mut bytes).unwrap());
-        let pieces = super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        let (pieces, object) =
+            super::seqalign::query_pieces(format, &run, &query, &subjects, &hsps);
+        // The second encoding's bytes are the document's (`Core::close_rewrite` writes them).
+        assert_eq!(object, bytes, "{format:?}");
         assert!(pieces.len() > 2, "{format:?} {}", bytes.len());
-        assert_eq!(pieces.iter().sum::<usize>(), bytes.len(), "{format:?}");
+        let sizes: Vec<usize> = pieces.iter().map(|piece| piece.size).collect();
+        assert_eq!(sizes.iter().sum::<usize>(), bytes.len(), "{format:?}");
         if format == SerialFormat::AsnText {
             // The separator after the document is a write of its own (`WriteSeparator`).
-            assert_eq!(pieces.last(), Some(&1));
+            assert_eq!(sizes.last(), Some(&1));
         }
         if format == SerialFormat::Json {
             assert_eq!(

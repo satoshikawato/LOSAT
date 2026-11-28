@@ -729,7 +729,6 @@ fn report_stream(args: &TblastnArgs, io: &RunIo<'_>) -> Result<crate::cli::Repor
             open_out_file(args)?,
             "tblastn",
             crate::utils::os_bytes::os_str_bytes(&args.outfmt),
-            args.strategy.as_ref(),
         ),
         RunIo::Memory { report, .. } => {
             crate::cli::ReportStream::memory(Box::new(MemoryReport(report.clone())), "tblastn")

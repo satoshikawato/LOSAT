@@ -27,7 +27,7 @@ use super::{ArchiveEncoding, ArchiveHandle};
 use crate::report::diag_log::Message;
 use crate::report::serial::asn_ber::AsnBinaryEncoder;
 use crate::report::serial::asn_text::AsnTextEncoder;
-use crate::report::serial::encoder::{Encoder, ReplacedChar, Traced};
+use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, Traced};
 use crate::report::serial::pssm::PssmWithParameters;
 use crate::report::serial::xml::XmlEncoder;
 
@@ -244,6 +244,13 @@ impl<E: Encoder, P: FnMut(&ReplacedChar) -> std::io::Result<()>> ArchiveOut<'_, 
             Some(error) => Err(error.into()),
             None => Err(crate::cli::NativeError::null_element(application, thrown).into()),
         }
+    }
+
+    /// The writes of NCBI's buffer of the document (`Traced::pieces`), its last bytes handed to the
+    /// sink first.
+    fn into_pieces(mut self) -> std::io::Result<Vec<BufferPiece>> {
+        self.enc.flush_to(self.sink, true)?;
+        Ok(self.enc.pieces().to_vec())
     }
 
     /// `finish` of an archive written through `Traced` with a post function, or `finish_thrown`
@@ -908,7 +915,7 @@ pub fn write_archive<A: AlignSource>(
 ) -> Result<()> {
     use crate::report::ostream::Site;
     let messages = handle.take_messages();
-    sink.site(Site::Serial { whole: true })?;
+    sink.site(Site::Serial)?;
     // The object and `Close`'s flush: where a device write of either fails, NCBI's pieces of the
     // object decide NCBI's end (LOSAT writes the archive in pieces of its own).
     let written = write_archive_object(handle, batch, aligns, &messages, sink, diagnostics)
@@ -928,8 +935,8 @@ pub fn write_archive<A: AlignSource>(
         error
     };
     if undecided {
-        let pieces = archive_pieces(handle, batch, aligns, &messages)?;
-        sink.resolve_object(&pieces)
+        let (pieces, object) = archive_pieces(handle, batch, aligns, &messages)?;
+        sink.resolve_object(&pieces, &object)
             .map_err(|error| failed(error.into()))?;
     } else {
         written.map_err(failed)?;
@@ -940,7 +947,7 @@ pub fn write_archive<A: AlignSource>(
 
 /// NCBI's insertions of the archive of `batch` into the report's stream (`Traced::pieces`): the
 /// writes of its object stream's buffer, from a second encoding of the archive (with the
-/// `messages` of the first), whose bytes are dropped.
+/// `messages` of the first), and that encoding's bytes.
 #[cold]
 #[inline(never)]
 fn archive_pieces<A: AlignSource>(
@@ -948,7 +955,7 @@ fn archive_pieces<A: AlignSource>(
     batch: &BatchArchive<'_>,
     aligns: &mut A,
     messages: &[Message],
-) -> Result<Vec<usize>> {
+) -> Result<(Vec<BufferPiece>, Vec<u8>)> {
     let sets = handle.request_sets(batch.searched_space);
     let params = handle.options().database_params();
     let write = SearchArchive {
@@ -959,34 +966,32 @@ fn archive_pieces<A: AlignSource>(
         messages,
     };
     let mut buf = Vec::new();
-    let mut dropped = std::io::sink();
-    Ok(match handle.encoding() {
+    let mut object = Vec::new();
+    let pieces = match handle.encoding() {
         ArchiveEncoding::Nothing => Vec::new(),
         ArchiveEncoding::Xml => write
             .to(
                 Traced::xml(XmlEncoder::archive(&mut buf), 0),
-                &mut dropped,
+                &mut object,
                 aligns,
             )?
-            .enc
-            .piece_sizes(),
+            .into_pieces()?,
         ArchiveEncoding::Text => write
             .to(
                 Traced::new(AsnTextEncoder::new(&mut buf), 0),
-                &mut dropped,
+                &mut object,
                 aligns,
             )?
-            .enc
-            .piece_sizes(),
+            .into_pieces()?,
         ArchiveEncoding::Binary => write
             .to(
                 Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
-                &mut dropped,
+                &mut object,
                 aligns,
             )?
-            .enc
-            .piece_sizes(),
-    })
+            .into_pieces()?,
+    };
+    Ok((pieces, object))
 }
 
 /// The archive of `write_archive`, written through the encoder of the handle's encoding.
@@ -1133,53 +1138,64 @@ pub fn write_error_archive(
     }
     let mut messages = handle.take_messages();
     messages.extend(error_lines.iter().cloned());
-    sink.site(Site::Serial { whole: true })?;
-    let written = write_error_object(handle, &messages, sink);
-    sink.site(Site::Report)?;
-    match written {
+    sink.site(Site::Serial)?;
+    let written = match write_error_object(handle, &messages, sink) {
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(crate::report::ostream::is_undecided_report_write_failure) =>
         {
-            Ok(sink.write_fault(error_archive_fault(handle.encoding(), &messages))?)
+            let (pieces, object) = error_archive_pieces(handle.encoding(), &messages);
+            sink.resolve_object(&pieces, &object).map_err(Into::into)
         }
         written => written,
-    }
+    };
+    sink.site(Site::Report)?;
+    written
 }
 
-/// Where NCBI's buffer of the error archive of `messages` first writes to its output (the position
-/// of its write fault: `OutBuffer::first_write`, the bytes it had put into the buffer; for a small
-/// archive the document without the ASN.1 text's separator, which is a write of its own).
+/// NCBI's insertions of the error archive of `messages` into the report's stream
+/// (`Traced::pieces`, from a second encoding of it) and its bytes: its buffer's first write fails
+/// on the failed stream, where NCBI posts its write fault (the bytes the buffer had put: for a
+/// small archive the document without the ASN.1 text's separator, which is a write of its own),
+/// unless `Close`'s write of them again succeeds (`ostream::Core::resolve_object`).
 #[cold]
 #[inline(never)]
-pub(super) fn error_archive_fault(encoding: ArchiveEncoding, messages: &[Message]) -> usize {
+pub(super) fn error_archive_pieces(
+    encoding: ArchiveEncoding,
+    messages: &[Message],
+) -> (Vec<BufferPiece>, Vec<u8>) {
+    fn pieces<E: Encoder>(
+        enc: Traced<E>,
+        object: &mut Vec<u8>,
+        messages: &[Message],
+    ) -> Vec<BufferPiece> {
+        let mut out = ArchiveOut::new(enc, object);
+        write_error_document(&mut out, messages);
+        out.into_pieces()
+            .expect("a document handed to memory is written")
+    }
     let mut buf = Vec::new();
-    let mut dropped = std::io::sink();
-    let first = match encoding {
-        ArchiveEncoding::Nothing => return 0,
-        ArchiveEncoding::Xml => {
-            let mut out =
-                ArchiveOut::new(Traced::xml(XmlEncoder::archive(&mut buf), 0), &mut dropped);
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
-        ArchiveEncoding::Text => {
-            let mut out =
-                ArchiveOut::new(Traced::new(AsnTextEncoder::new(&mut buf), 0), &mut dropped);
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
-        ArchiveEncoding::Binary => {
-            let mut out = ArchiveOut::new(
-                Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
-                &mut dropped,
-            );
-            write_error_document(&mut out, messages);
-            out.enc.first_write()
-        }
+    let mut object = Vec::new();
+    let pieces = match encoding {
+        ArchiveEncoding::Nothing => Vec::new(),
+        ArchiveEncoding::Xml => pieces(
+            Traced::xml(XmlEncoder::archive(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
+        ArchiveEncoding::Text => pieces(
+            Traced::new(AsnTextEncoder::new(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
+        ArchiveEncoding::Binary => pieces(
+            Traced::new(AsnBinaryEncoder::new(&mut buf), 0),
+            &mut object,
+            messages,
+        ),
     };
-    first.unwrap_or(0) as usize
+    (pieces, object)
 }
 
 /// The error archive of `messages` written through the encoder of the handle's encoding.

@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.37 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.39 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -92,7 +92,12 @@
   pipe, of its report, its standard error, its version and its help, in exception 10; makeblastdb's
   volume files at a closed pipe of its log as NCBI's, exception 10; line RG item T8b;
   Owner-delegated, the same standing instruction; exception 5's closed standard error also for
-  blast_formatter, the Owner's answer Q-T8b-N2=A of 2026-11-28)
+  blast_formatter, the Owner's answer Q-T8b-N2=A of 2026-11-28);
+  1.39 2026-11-28 (exception 5: the search programs and blast_formatter make each of NCBI's
+  writes of the report as one write of the device, where NCBI makes it, and an object stream's
+  write again at its close, so a closed pipe fails the write that NCBI's run is ended at; the
+  timing of version 1.2 restated; line RG item T8e; Owner-delegated, the same standing
+  instruction)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -185,13 +190,19 @@ BLAST+.
    libstdc++'s `terminate` text and an abort (exit status 134); SAM (17) with exit code 0. A pipe
    that only the writes after the formatter reach (`~CBlastFormat`'s flush and the exit's) is not
    reported (exit code 0), as NCBI does not report a failed device there.
-   The timing of version 1.2, as it happens since version 1.30: a write to the pipe fails only
-   when it comes after the reader has closed, in LOSAT as in NCBI. LOSAT keeps up to 8,192 bytes
-   of NCBI's writes before it makes them together (where one fails, the run ends where NCBI's
-   failed write ends it), so a short report reaches the pipe in one write at the end of the run;
-   when that write lands before the reader closes, the run sees no failure and exits with code
-   0 (`head -c 0` on a one-query BLASTN outfmt 0 report: LOSAT 0 in 2 of 40 runs, code 6 in the
-   others; NCBI 2.17.0 141 in 40 of 40; line RG item T6a, review 2 N1, 2026-11-18).
+   The timing of version 1.2, as it happens since version 1.39 (line RG item T8e): a write to the
+   pipe fails only when it comes after the reader has closed, in LOSAT as in NCBI, and LOSAT makes
+   each of NCBI's writes of the report where NCBI's stream makes it, as one write of the same
+   bytes (standard output's buffer of `st_blksize` bytes, 4,096 on a pipe, written when it fills
+   and at each flush; the `-out` file's buffer of 8,191 bytes), so the first write that meets
+   the closed pipe is the one that ends NCBI's run, and LOSAT ends there as described above. A
+   report whose writes all land before the reader closes ends with code 0 in LOSAT as in NCBI.
+   When the reader closes while the run goes on, which write comes first after the close depends
+   on how the two processes run, as it does between two runs of NCBI (`head -c 0` on a one-query
+   BLASTN outfmt 0 report: LOSAT @HEAD@; NCBI 2.17.0 141 in 40 of 40). Until version 1.39 LOSAT
+   kept up to 8,192 bytes of NCBI's writes before it made them together, so a short report
+   reached the pipe in one write at the end of the run, and the same case exited with code 0 in
+   2 of 40 runs (line RG item T6a, review 2 N1, 2026-11-18).
    A closed pipe on standard error (version 1.30) is a failed write of standard error, which
    NCBI's run survives: NCBI's `cerr` that cannot write (`2>/dev/full`) takes no later message,
    and the run goes on to the end of its report and its exit code (0 for a search that ends

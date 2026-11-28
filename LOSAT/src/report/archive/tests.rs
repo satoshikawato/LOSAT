@@ -517,10 +517,10 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length() {
     let lines = error_lines(&error, false).expect("the output error's lines");
     // The fault is at the end of the buffer's first write: the document without the
     // separator, which is a write of its own (`WriteSeparator`).
-    assert_eq!(
-        writer::error_archive_fault(ArchiveEncoding::Text, &lines),
-        356
-    );
+    let (pieces, object) = writer::error_archive_pieces(ArchiveEncoding::Text, &lines);
+    assert_eq!(pieces[0].size + pieces[0].leave, 356);
+    assert_eq!(pieces.len(), 2);
+    assert_eq!(object.len(), 357);
     let mut sink = Vec::new();
     write_error_archive(&handle, &lines, &mut sink).unwrap();
     assert_eq!(sink.len(), 357);

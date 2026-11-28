@@ -860,7 +860,14 @@ impl<'d> AlnMap<'d> {
             let first = out.len();
             sequences.letters(key, seq_from, seq_to, out);
             if !plus {
-                crate::algorithm::blastn::lookup::reverse_complement_in_place(&mut out[first..]);
+                // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:318-335
+                if sequences.is_protein(key) {
+                    out[first..].reverse();
+                } else {
+                    crate::algorithm::blastn::lookup::reverse_complement_in_place(
+                        &mut out[first..],
+                    );
+                }
             }
         }
         Ok(())

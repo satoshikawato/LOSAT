@@ -1984,7 +1984,7 @@ impl<'r> LetterCache<'r> {
                         self.protein = Some((ordinal, letters));
                     }
                     let (_, letters) = self.protein.as_ref().expect("read above");
-                    Some((&letters[..], 0, letters.len()))
+                    Some((&letters[..], 0, letters.len(), true))
                 } else {
                     if self.ambiguity.as_ref().is_none_or(|(at, _)| *at != ordinal) {
                         let ambiguity = db.nucleotide_ambiguity(ordinal).map_err(db_failed)?;
@@ -2003,16 +2003,17 @@ impl<'r> LetterCache<'r> {
                         Vec::new()
                     };
                     self.range = (letters, from as u32);
-                    Some((&self.range.0[..], self.range.1, length))
+                    Some((&self.range.0[..], self.range.1, length, false))
                 }
             }
             SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
         };
         let subject = match held {
-            Some((letters, offset, length)) => RowSequence {
+            Some((letters, offset, length, protein)) => RowSequence {
                 letters: RowSource::Held(letters, offset),
                 size: u32::try_from(length).unwrap_or(u32::MAX),
                 minus: !subject_plus,
+                protein,
             },
             None => map_sequence(self.maps.map(1), subject_plus),
         };
@@ -2032,6 +2033,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>, plus: bool) -> RowSequence<'m> 
             letters: RowSource::Map(map),
             size: map.length().unwrap_or(0),
             minus: !plus,
+            protein: map.is_protein(),
         },
         None => RowSequence::NONE,
     }

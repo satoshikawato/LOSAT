@@ -590,15 +590,14 @@ const REFUSED_ROWS: [RefusedRow; 18] = [
         ncbi_err: "Note[F]",
         losat_err: "severity Fatal",
     },
-    // An output format outside what LOSAT's blast_formatter writes (0 to 4, 6 to 12 and 20): NCBI
-    // writes it.
+    // An output format outside what LOSAT's blast_formatter writes (0 to 16 and 20): NCBI writes it.
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_of5",
+        name: "refused_of18",
         kind: "OutputFormat",
         ncbi_status: 0,
         ncbi_err: "",
-        losat_err: "output format 5 is not supported",
+        losat_err: "output format 18 is not supported",
     },
     // The tabular formats of a translated search's archive (PR 3b of line RG-F3): NCBI writes
     // them.
@@ -1046,7 +1045,14 @@ fn blast_formatter_standard_output_failure_aborts() {
     let want: &[u8] = b"terminate called after throwing an instance of 'std::__ios_failure'\n  \
         what():  basic_ios::clear: iostream error\n";
     let dir = fixtures("blast_formatter");
-    for (archive, outfmt) in [("db", "8"), ("db", "11"), ("bn", "12")] {
+    for (archive, outfmt) in [
+        ("db", "8"),
+        ("db", "11"),
+        ("bn", "12"),
+        ("db", "5"),
+        ("db", "15"),
+        ("db", "16"),
+    ] {
         let words = format!("{archive}.asn -outfmt {outfmt}");
         let case = Case {
             name: "standard_output_failure".to_string(),
@@ -1088,6 +1094,52 @@ fn blast_formatter_standard_output_failure_aborts() {
                 String::from_utf8_lossy(&output.stderr)
             );
         }
+    }
+}
+
+/// blast_formatter's `-out /dev/full` on structured formats 5, 15, 16: NCBI BLAST+ 2.17.0 exits
+/// with status 6 (`BLAST failed to write output`) after the writer's caught-exception post.
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_structured_out_dev_full_matches_ncbi() {
+    let binary = Path::new(env!("CARGO_BIN_EXE_losat"));
+    let cases: [(&str, &[u8]); 3] = [
+        (
+            "5",
+            b"Error: Failed s_BlastXMLAddIteration Q(0/1\nBLAST failed to write output\n",
+        ),
+        (
+            "15",
+            b"Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nBLAST failed to write output\n",
+        ),
+        (
+            "16",
+            b"Error: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nError: (802.4) [Cannot close serializing output stream] Exception: basic_ios::clear: iostream error\nError: XML format failed\nBLAST failed to write output\n",
+        ),
+    ];
+    for (outfmt, want_err) in cases {
+        let case = Case {
+            name: format!("of{outfmt}_dev_full"),
+            words: vec![
+                "-archive".into(),
+                "in/db.asn".into(),
+                "-outfmt".into(),
+                outfmt.into(),
+                "-out".into(),
+                "/dev/full".into(),
+            ],
+            stdin: None,
+            variables: Vec::new(),
+        };
+        let output = command(binary, "blast_formatter", &case).output().unwrap();
+        assert_eq!(output.status.code(), Some(6), "outfmt {outfmt}");
+        assert!(output.stdout.is_empty(), "outfmt {outfmt}");
+        assert_eq!(
+            output.stderr.as_slice(),
+            want_err,
+            "outfmt {outfmt}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }
 

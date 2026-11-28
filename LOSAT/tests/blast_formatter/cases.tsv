@@ -1,6 +1,6 @@
 # name<TAB>arguments (shell words, run in this directory; "< file" = stdin). NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), 2026-11-20, ad-RG-F3-1 (line RG item F3), every row under unshare -rn: no row reaches NCBI's servers.
 # in/bn.asn: blastn -query in/q.fa -subject in/s.fa -outfmt 11 -out in/bn.asn (NCBI BLAST+ 2.17.0, same day); in/q.fa and in/s.fa by remaining-gaps-20261112/F/f3 (impl_b.md). conf/malformed.ini is that of tests/convert2blastmask. Run without LOSAT_, NCBI_ and BLAST variables but NCBI_CONFIG_PATH (this directory) and BLAST_USAGE_REPORT=false (NCBI only).
-# Not frozen: -version and the full versions (LOSAT prints its own, NCBI's forms with LOSAT's package; tests/ncbi_toolkit_version.rs), -xmlhelp (LOSAT's XML is NCBI's without -rid, which LOSAT refuses at the run; tests/ncbi_toolkit_help.rs, against NCBI's frozen XML src/ncbi_xmlhelp/blast_formatter.xml), -rid with a value (NCBI asks its servers; LOSAT refuses it, src/blast_formatter/run_tests.rs), an unreadable -archive (git keeps no file mode that hides a file from its owner; NCBI's text is that of a missing file, probe P3.124), a standard output that cannot be written (NCBI's runtime aborts: src/blast_formatter/archive_tests.rs and the test blast_formatter_standard_output_failure_aborts of tests/masker_fixtures.rs, from probes of agent C6, 2026-11-23), and of the output formats other than 6 to 12 and 20 only NCBI's own checks (of13_no_out, of17_blastp_sam) and one refusal by name (refused_of5) for the rest.
+# Not frozen: -version and the full versions (LOSAT prints its own, NCBI's forms with LOSAT's package; tests/ncbi_toolkit_version.rs), -xmlhelp (LOSAT's XML is NCBI's without -rid, which LOSAT refuses at the run; tests/ncbi_toolkit_help.rs, against NCBI's frozen XML src/ncbi_xmlhelp/blast_formatter.xml), -rid with a value (NCBI asks its servers; LOSAT refuses it, src/blast_formatter/run_tests.rs), an unreadable -archive (git keeps no file mode that hides a file from its owner; NCBI's text is that of a missing file, probe P3.124), a standard output that cannot be written (NCBI's runtime aborts: src/blast_formatter/archive_tests.rs and the test blast_formatter_standard_output_failure_aborts of tests/masker_fixtures.rs, from probes of agent C6, 2026-11-23), and of the output formats other than 0 to 16 and 20 only NCBI's own checks (of13_no_out, of17_blastp_sam) and one refusal by name (refused_of18) for the rest.
 # Rows from of8_db on (line RG item F3 PR 1, agent C5 of ad-RG-F3-5, 2026-11-23): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), by remaining-gaps-20261112/F/f3/tools/fixC.py, every NCBI run under unshare -rn. Their archives were written by NCBI's own programs: in/db.asn, in/batch.asn (BATCH_SIZE=1), in/warn.asn (-max_target_seqs 1, BATCH_SIZE=1) and in/pd.asn (-parse_deflines) by blastn -query in/q2.fa -db in/db/s3 -outfmt 11 (in/db/s3: makeblastdb -blastdb_version 4 of in/s3.fa, which holds in/s.fa, a copy with a change every 40 letters and its second half; in/q2.fa holds in/q.fa and a part of in/s.fa); in/err.asn (blastn -task blastn -reward 1 -penalty -2 -gapopen 0 -gapextend 0: an error object); in/ps.asn (psiblast -query in/ps.faa -db ../db_search/paja -num_iterations 2; in/ps.faa = residues 251-290 of tests/fasta/psiblast/tk.faa); in/rps.asn and in/rtn.asn (rpsblast -query in/rps.faa = tests/fasta/psiblast/tk.faa, rpstblastn -query in/rtn.fna = the second record of tests/fasta/rps/nq4.fna, -db in/rps/rps_mini, the files of tests/db_search/rps/rps_mini that a protein database open reads); in/soft.asn (blastn -db_soft_mask 11 on a dustmasker-masked database made elsewhere; in/m/db is the same sequence without its mask) and in/nodb.asn (a database that is not here). Made from them by fixC.py: in/garbage.asn (in/db.asn and a line), in/cut2.asn (in/batch.asn cut in its second object), in/empty.asn, in/fatal.asn (in/warn.asn with its first message's severity 4). @OUT@ is a new directory of each run; the files a run leaves there follow its standard output in ncbi/<name>.out. refused/<name>.err is LOSAT's refusal by name; ncbi/<name>.* keeps NCBI's bytes (refused_fatal_message's trace names the local binary).
 # Rows from of8_delta on (line RG item F3 PR 1, agent C6 of ad-RG-F3-5, 2026-11-23): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fixC6.py, every NCBI run under unshare -rn. in/delta.asn and in/phi.asn: the first object of in/ps.asn with its service changed to delta_blast and phi (review of PR 1, F3/review/c_tmp/scripts); in/tax_both.asn and in/tx5_both.asn: in/db.asn with a taxid list and a negative taxid list, on in/db/s3 and on in/txdb/t (makeblastdb -in in/s3.fa -dbtype nucl -taxid 9606 -blastdb_version 5, in the review); in/bad1.asn and in/bad2.asn: in/batch.asn with a byte 0x07 in a query title of its first and of its second object (the line of the post counts over the file). in/real_pinf.asn and in/real_nan.asn (tools/fixC6b.py): in/bn.asn with its first e-value PLUS-INFINITY and NOT-A-NUMBER; refused_real_12 is LOSAT's refusal by name of such a value (NCBI stops at it in JSON); NCBI writes it in ASN.1 binary, as LOSAT does since line RG-F3's PR 2 (row real_pinf_9, named refused_real_9 until agent C9 of ad-RG-F3-10, 2026-11-24; NCBI's bytes unchanged).
 # Rows from opt_bho09_8 on (line RG item F3 PR 1, agent C7 of ad-RG-F3-5, 2026-11-24): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fixC7.py, every NCBI run under unshare -rn. in/opt_<name>.asn is in/bn.asn with one option of its search added or changed to a value that a search program's option check refuses (BestHitOverhang 0.9, BestHitScoreEdge -1, Culling 1 with best hit, Culling -1, MaxHspsPerSubject -1, PercentIdentity 150, QueryCovHspPerc 150, WordSize 3 and -1, an e-value of 0, HitlistSize 0): blast_formatter builds the options of each object without checking them, and only the hit list size changes what it writes.
@@ -196,7 +196,7 @@ of6_phi	-archive in/phi.asn -outfmt 6
 of7_phi_all	-archive in/phi.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
 of20_prefetch_abc	PRE_FETCH_SEQS_LIMIT=abc -archive in/bn.asn -outfmt 20
 of7_deltablast_all	-archive in/delta.asn -outfmt '7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
-refused_of5	-archive in/db.asn -outfmt 5
+refused_of18	-archive in/db.asn -outfmt 18
 refused_tabular_rpstblastn	-archive in/rtn.asn -outfmt 6
 of6_deltablast	-archive in/delta.asn -outfmt 6
 of6_pd_general_query	-archive in/pdq.asn -outfmt 6
@@ -766,3 +766,140 @@ of11_slen_short	-archive in/slen_short.asn -outfmt 11
 of11_slen_short_legacy	BL2SEQ_LEGACY=1 -archive in/slen_short.asn -outfmt 11
 of11_s_hash	-archive in/s_hash.asn -outfmt 11
 of11_c_dlen_p	-archive in/c_dlen_p.asn -outfmt 11
+# Rows from of5_bn on (line RG item F3 PR 5a, RG-F3p5, 2026-11-28): NCBI BLAST+ 2.17.0 blast_formatter (official local release build under unshare -rn), covering structured formats -outfmt 5, 13, 14, 15 and 16 across Dense-seg/Dense-diag programs (blastn tasks including -ungapped rule R1, blastp tasks, psiblast 2-iteration D7 join, rpsblast, deltablast, phiblastp), multi-object batch and binary/XML encodings (D1), compound Error objects in/ok_then_err.asn, in/err_then_ok.asn and in/ok_err_err_ok.asn (D3), hitlist/parse_deflines/-out and 13/14 side-file naming (D9), masks (D5), strands_mp, self_lcl_db, taxdb, control characters (bad1/bad2), non-finite real scores/e-values (S5b), truncation/trailing garbage (D15), and PRE_FETCH_SEQS_LIMIT (D14).
+of5_bn	-archive in/bn.asn -outfmt 5
+of15_bn	-archive in/bn.asn -outfmt 15
+of16_bn	-archive in/bn.asn -outfmt 16
+of5_db	-archive in/db.asn -outfmt 5
+of15_db	-archive in/db.asn -outfmt 15
+of16_db	-archive in/db.asn -outfmt 16
+of5_bnt	-archive in/bnt.asn -outfmt 5
+of15_bnt	-archive in/bnt.asn -outfmt 15
+of16_bnt	-archive in/bnt.asn -outfmt 16
+of5_dcmb	-archive in/dcmb.asn -outfmt 5
+of15_dcmb	-archive in/dcmb.asn -outfmt 15
+of16_dcmb	-archive in/dcmb.asn -outfmt 16
+of5_bn_ungapped	-archive in/bn_ungapped.asn -outfmt 5
+of15_bn_ungapped	-archive in/bn_ungapped.asn -outfmt 15
+of16_bn_ungapped	-archive in/bn_ungapped.asn -outfmt 16
+of5_bp_db	-archive in/bp_db.asn -outfmt 5
+of15_bp_db	-archive in/bp_db.asn -outfmt 15
+of16_bp_db	-archive in/bp_db.asn -outfmt 16
+of5_bp_subject	-archive in/bp_subject.asn -outfmt 5
+of15_bp_subject	-archive in/bp_subject.asn -outfmt 15
+of16_bp_subject	-archive in/bp_subject.asn -outfmt 16
+of5_bp_ungapped	-archive in/bp_ungapped.asn -outfmt 5
+of15_bp_ungapped	-archive in/bp_ungapped.asn -outfmt 15
+of16_bp_ungapped	-archive in/bp_ungapped.asn -outfmt 16
+of5_ps	-archive in/ps.asn -outfmt 5
+of13_ps	-archive in/ps.asn -outfmt 13 -out @OUT@/ps.json
+of14_ps	-archive in/ps.asn -outfmt 14 -out @OUT@/ps.xml
+of15_ps	-archive in/ps.asn -outfmt 15
+of16_ps	-archive in/ps.asn -outfmt 16
+of5_ps_none	-archive in/ps_none.asn -outfmt 5
+of16_ps_none	-archive in/ps_none.asn -outfmt 16
+of5_rps	-archive in/rps.asn -outfmt 5
+of15_rps	-archive in/rps.asn -outfmt 15
+of16_rps	-archive in/rps.asn -outfmt 16
+of5_delta	-archive in/delta.asn -outfmt 5
+of15_delta	-archive in/delta.asn -outfmt 15
+of16_delta	-archive in/delta.asn -outfmt 16
+of5_phi	-archive in/phi.asn -outfmt 5
+of15_phi	-archive in/phi.asn -outfmt 15
+of16_phi	-archive in/phi.asn -outfmt 16
+of5_batch	-archive in/batch.asn -outfmt 5
+of13_batch	-archive in/batch.asn -outfmt 13 -out @OUT@/b.json
+of14_batch	-archive in/batch.asn -outfmt 14 -out @OUT@/b.xml
+of15_batch	-archive in/batch.asn -outfmt 15
+of16_batch	-archive in/batch.asn -outfmt 16
+of5_batch_bin	-archive in/batch.asnb -outfmt 5
+of16_batch_bin	-archive in/batch.asnb -outfmt 16
+of5_batch_xml	-archive in/batch.xml -outfmt 5
+of16_batch_xml	-archive in/batch.xml -outfmt 16
+of5_ok_then_err	-archive in/ok_then_err.asn -outfmt 5
+of13_ok_then_err	-archive in/ok_then_err.asn -outfmt 13 -out @OUT@/o
+of16_ok_then_err	-archive in/ok_then_err.asn -outfmt 16
+of5_err_then_ok	-archive in/err_then_ok.asn -outfmt 5
+of13_err_then_ok	-archive in/err_then_ok.asn -outfmt 13 -out @OUT@/o
+of16_err_then_ok	-archive in/err_then_ok.asn -outfmt 16
+of5_ok_err_err_ok	-archive in/ok_err_err_ok.asn -outfmt 5
+of13_ok_err_err_ok	-archive in/ok_err_err_ok.asn -outfmt 13 -out @OUT@/o
+of16_ok_err_err_ok	-archive in/ok_err_err_ok.asn -outfmt 16
+of5_err_only	-archive in/err.asn -outfmt 5
+of13_err_only	-archive in/err.asn -outfmt 13 -out @OUT@/o
+of15_err_only	-archive in/err.asn -outfmt 15
+of16_err_only	-archive in/err.asn -outfmt 16
+of5_empty	-archive in/empty.asn -outfmt 5
+of15_empty	-archive in/empty.asn -outfmt 15
+of16_empty	-archive in/empty.asn -outfmt 16
+of5_max_target_seqs_1	-archive in/db.asn -outfmt 5 -max_target_seqs 1
+of16_max_target_seqs_1	-archive in/db.asn -outfmt 16 -max_target_seqs 1
+of5_num_alignments_1	-archive in/db.asn -outfmt 5 -num_alignments 1
+of15_num_descriptions_1	-archive in/db.asn -outfmt 15 -num_descriptions 1
+of5_bnspd_pd	-archive in/bnspd.asn -outfmt 5 -parse_deflines
+of16_bnspd_pd	-archive in/bnspd.asn -outfmt 16 -parse_deflines
+of5_bp_subject_pd	-archive in/bp_subject_pd.asn -outfmt 5 -parse_deflines
+of16_bp_subject_pd	-archive in/bp_subject_pd.asn -outfmt 16 -parse_deflines
+of5_out_file	-archive in/db.asn -outfmt 5 -out @OUT@/o.xml
+of16_out_file	-archive in/db.asn -outfmt 16 -out @OUT@/o.xml
+of13_out_ext	-archive in/db.asn -outfmt 13 -out @OUT@/o.json
+of13_out_noext	-archive in/db.asn -outfmt 13 -out @OUT@/o
+of14_out_ext	-archive in/db.asn -outfmt 14 -out @OUT@/o.xml
+of14_out_noext	-archive in/db.asn -outfmt 14 -out @OUT@/o
+of13_out_dash	-archive in/db.asn -outfmt 13 -out -
+of14_out_dash	-archive in/db.asn -outfmt 14 -out -
+of13_no_out	-archive in/db.asn -outfmt 13
+of14_no_out	-archive in/db.asn -outfmt 14
+of5_mask_n	-archive in/mask_n.asn -outfmt 5
+of15_mask_n	-archive in/mask_n.asn -outfmt 15
+of16_mask_n	-archive in/mask_n.asn -outfmt 16
+of5_mask_p	-archive in/mask_p.asn -outfmt 5
+of15_mask_p	-archive in/mask_p.asn -outfmt 15
+of16_mask_p	-archive in/mask_p.asn -outfmt 16
+of5_soft	-archive in/soft.asn -outfmt 5
+of16_soft	-archive in/soft.asn -outfmt 16
+of5_minus	-archive in/minus.asn -outfmt 5
+of16_minus	-archive in/minus.asn -outfmt 16
+of5_strands_mp	-archive in/strands_mp.asn -outfmt 5
+of15_strands_mp	-archive in/strands_mp.asn -outfmt 15
+of16_strands_mp	-archive in/strands_mp.asn -outfmt 16
+of5_self_lcl_db	-archive in/self_lcl_db.asn -outfmt 5
+of15_self_lcl_db	-archive in/self_lcl_db.asn -outfmt 15
+of16_self_lcl_db	-archive in/self_lcl_db.asn -outfmt 16
+of5_tax_both	BLASTDB=in/txdb -archive in/tax_both.asn -outfmt 5
+of15_tax_both	BLASTDB=in/txdb -archive in/tax_both.asn -outfmt 15
+of16_tax_both	BLASTDB=in/txdb -archive in/tax_both.asn -outfmt 16
+of15_tax_notaxdb	-archive in/tax_both.asn -outfmt 15
+of16_tax_notaxdb	-archive in/tax_both.asn -outfmt 16
+of5_bad1	-archive in/bad1.asn -outfmt 5
+of15_bad1	-archive in/bad1.asn -outfmt 15
+of16_bad1	-archive in/bad1.asn -outfmt 16
+of5_bad2	-archive in/bad2.asn -outfmt 5
+of15_bad2	-archive in/bad2.asn -outfmt 15
+of16_bad2	-archive in/bad2.asn -outfmt 16
+of5_real_nan	-archive in/real_nan.asn -outfmt 5
+of13_real_nan	-archive in/real_nan.asn -outfmt 13 -out @OUT@/o
+of15_real_nan	-archive in/real_nan.asn -outfmt 15
+of16_real_nan	-archive in/real_nan.asn -outfmt 16
+of5_real_pinf	-archive in/real_pinf.asn -outfmt 5
+of13_real_pinf	-archive in/real_pinf.asn -outfmt 13 -out @OUT@/o
+of15_real_pinf	-archive in/real_pinf.asn -outfmt 15
+of16_real_pinf	-archive in/real_pinf.asn -outfmt 16
+of5_bit_nan	-archive in/bit_nan.asn -outfmt 5
+of15_bit_nan	-archive in/bit_nan.asn -outfmt 15
+of16_bit_nan	-archive in/bit_nan.asn -outfmt 16
+of5_cut2	-archive in/cut2.asn -outfmt 5
+of13_cut2	-archive in/cut2.asn -outfmt 13 -out @OUT@/o
+of15_cut2	-archive in/cut2.asn -outfmt 15
+of16_cut2	-archive in/cut2.asn -outfmt 16
+of5_garbage	-archive in/garbage.asn -outfmt 5
+of13_garbage	-archive in/garbage.asn -outfmt 13 -out @OUT@/o
+of15_garbage	-archive in/garbage.asn -outfmt 15
+of16_garbage	-archive in/garbage.asn -outfmt 16
+of5_prefetch_abc	PRE_FETCH_SEQS_LIMIT=abc -archive in/db.asn -outfmt 5
+of15_prefetch_abc	PRE_FETCH_SEQS_LIMIT=abc -archive in/db.asn -outfmt 15
+of16_prefetch_abc	PRE_FETCH_SEQS_LIMIT=abc -archive in/db.asn -outfmt 16
+of5_prefetch_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn -outfmt 5
+of16_prefetch_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn -outfmt 16
+of5_warn	-archive in/warn.asn -outfmt 5
+of16_warn	-archive in/warn.asn -outfmt 16

@@ -60,8 +60,17 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>) {
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:620-622
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
+    }
     enc.end_sequence();
     enc.end_member();
+}
+
+/// The diagnostic prefix for `app`: `None` when empty (`blast_formatter` sets no prefix).
+pub(crate) fn post_prefix(app: &str) -> Option<&str> {
+    (!app.is_empty()).then_some(app)
 }
 
 /// What NCBI's XML writers post on the diagnostics stream while they write a document (the 803.7
@@ -84,7 +93,7 @@ pub(crate) fn replaced_posts(
         .into_iter()
         .map(|post| DocumentPost {
             at: at(&post),
-            text: post.replaced.post(Some(program)),
+            text: post.replaced.post(post_prefix(program)),
         })
         .collect()
 }
@@ -125,7 +134,7 @@ pub fn caught_post<D: StructuredXml + ?Sized>(
             Ok(super::CaughtException(exception)) => {
                 Ok(Some(crate::ncbi_exception::error_post_line(
                     None,
-                    Some(app),
+                    post_prefix(app),
                     &document.caught_message(&exception),
                 )))
             }
@@ -201,7 +210,7 @@ fn iteration_post(at: usize, app: &str, thrown: &XmlThrow) -> DocumentPost {
         .what_after(b"Failed s_BlastXMLAddIteration Q(0/1");
     DocumentPost {
         at,
-        text: crate::ncbi_exception::error_post_line(None, Some(app), &message),
+        text: crate::ncbi_exception::error_post_line(None, post_prefix(app), &message),
     }
 }
 

@@ -613,6 +613,7 @@ pub(super) fn write_xml(
             gap_extend: args.scoring.gap_extend,
             reward_penalty: None,
             filter: &filter,
+            pattern: None,
             db_num: shown_database
                 .as_ref()
                 .map_or(0, |shown| shown.num_sequences),

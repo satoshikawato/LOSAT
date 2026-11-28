@@ -49,5 +49,11 @@ pub const REFERENCE_MEGABLAST: &str = super::reference::Publication::MegaBlast.s
 /// (`CReference::GetString` of `eCompBasedStats`).
 pub const REFERENCE_COMP_BASED_STATS: &str = super::reference::Publication::CompBasedStats.string();
 
+/// `BlastOutput_reference` of PHI-BLAST (`CReference::GetString` of `ePhiBlast`).
+pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.string();
+
+/// `BlastOutput_reference` of DELTA-BLAST (`CReference::GetString` of `eDeltaBlast`).
+pub const REFERENCE_DELTA_BLAST: &str = super::reference::Publication::DeltaBlast.string();
+
 #[cfg(test)]
 mod tests;

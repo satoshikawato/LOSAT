@@ -64,11 +64,13 @@ fn a_row_of_the_minus_strand_counts_its_columns() {
             letters: RowSource::Held(b"ACGTACGTAC", 0),
             size: 10,
             minus: !query_plus,
+            protein: false,
         },
         subject: RowSequence {
             letters: RowSource::Held(b"AAAAAAAAAA", 10),
             size: 20,
             minus: !subject_plus,
+            protein: false,
         },
     };
     let mut buffers = RowBuffers::default();

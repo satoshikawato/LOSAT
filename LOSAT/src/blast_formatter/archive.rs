@@ -103,10 +103,13 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        taxdb: TaxdbRun::default(),
+        taxdb: TaxdbRun::running(""),
+        structured: None,
         buf: Vec::new(),
     };
-    match run.objects(archive, diag) {
+    let result = run.run_all(archive, diag);
+    run.output.end_object();
+    match result {
         Ok(()) => 0,
         Err(error) => super::catch_all(diag, error),
     }
@@ -145,6 +148,8 @@ struct Run<'r, 'o> {
     psi_step: Result<u32, ()>,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
+    /// Open cross-object structured document (outfmt 5, 13, 14, 15, 16; `structured::Document`).
+    structured: Option<super::structured::Document>,
     /// The encoder's buffer of one output document.
     buf: Vec<u8>,
 }
@@ -257,6 +262,32 @@ impl<'o> Output<'o> {
             .expect("-out opened at the object's start");
         let is_stdout = matches!(stream.rdbuf(), OutBuf::Cout(_));
         (stream, is_stdout)
+    }
+
+    /// Whether the opened stream is standard output (`cout`).
+    pub(super) fn is_stdout(&mut self) -> bool {
+        self.opened().1
+    }
+
+    /// Inserts `bytes` into the opened stream; returns `true` if `badbit` threw.
+    pub(super) fn insert_throws(&mut self, bytes: &[u8]) -> bool {
+        let (stream, _) = self.opened();
+        stream.insert(bytes);
+        stream.take_thrown()
+    }
+
+    /// Flushes the opened stream; returns `true` if `badbit` threw.
+    pub(super) fn flush_throws(&mut self) -> bool {
+        let (stream, _) = self.opened();
+        stream.flush();
+        stream.take_thrown()
+    }
+
+    /// Sets `badbit` on the opened stream and clears its thrown flag.
+    pub(super) fn set_badbit(&mut self) {
+        let (stream, _) = self.opened();
+        stream.setstate(IoState::BAD);
+        let _ = stream.take_thrown();
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
@@ -439,6 +470,16 @@ struct OpenedDatabase {
 }
 
 impl<'r, 'o> Run<'r, 'o> {
+    /// Runs `objects` and, on clean EOF, closes any open structured document (`PrintEpilog`).
+    /// On a read error or trailing garbage, the document is left unclosed (D15).
+    fn run_all(&mut self, archive: &mut dyn Read, diag: &mut Diag) -> anyhow::Result<()> {
+        self.objects(archive, diag)?;
+        if let Some(mut doc) = self.structured.take() {
+            doc.finish(&mut self.output, diag)?;
+        }
+        Ok(())
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:796-818
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1665
     /// The `CRemoteBlast` made of a stream and the loop of `LoadFromArchive`: the encoding guessed
@@ -470,10 +511,15 @@ impl<'r, 'o> Run<'r, 'o> {
 
     /// One object as `LoadFromArchive` reads it (its messages, then the request: `CImportStrategy`
     /// and, for the first search object, `GetSearchOptions`) and `PrintFormattedOutput` formats
-    /// it.
+    /// it. When a structured document (5, 13-16) is already open, every later object — including
+    /// Error objects (D3) — is formatted inside that document.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1727-1739
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-490
     fn object(&mut self, archive: Archive, diag: &mut Diag) -> anyhow::Result<()> {
         self.post_messages(&archive.messages, diag)?;
+        if self.structured.is_some() {
+            return self.structured_next(archive.search, diag);
+        }
         let search = match archive.search.map_err(stop_error)? {
             Some(search) => search,
             None => return Ok(()),
@@ -500,9 +546,85 @@ impl<'r, 'o> Run<'r, 'o> {
             self.algorithm_options = Some(RemoteOptions::built(&options));
             self.search_options = Some(options);
         }
-        let printed = self.print(&search, diag);
-        self.output.end_object();
+        let printed = self.print(search, diag);
+        if self.structured.is_none() {
+            self.output.end_object();
+        }
         printed
+    }
+
+    /// Formats object 2..N (search or Error) inside an already-open structured document.
+    fn structured_next(
+        &mut self,
+        search: Result<Option<Search>, Stop>,
+        diag: &mut Diag,
+    ) -> anyhow::Result<()> {
+        let mut doc = self.structured.take().expect("open structured document");
+        let outcome = match search.map_err(stop_error)? {
+            None => doc.error_object(&mut self.output, diag),
+            Some(search) => {
+                if search.request.service == b"psi" {
+                    self.psi_step = match search
+                        .request
+                        .param(ParamSet::Format, b"Web_StepNumber")
+                        .map(|param| param.value().choice())
+                    {
+                        None => Ok(0),
+                        Some(("integer", value)) => Ok(value.int() as u32),
+                        Some(_) => Err(()),
+                    };
+                }
+                let search_options = self.search_options.as_ref().expect("options of object 1");
+                let database = match doc.database_key() {
+                    Some((name, protein)) => {
+                        let (res, _warnings) = opened_database_checked(
+                            &mut self.opened,
+                            name,
+                            protein,
+                            search_options,
+                            self.settings,
+                        );
+                        Some(&res?.db)
+                    }
+                    None => None,
+                };
+                let sets = search
+                    .results
+                    .alignment_sets(&search.request.queries)
+                    .map_err(stop_error)?;
+                let masks = search
+                    .results
+                    .masks(search.request.queries.num_queries(), || {
+                        search.request.query_is_translated()
+                    })
+                    .map_err(stop_error)?;
+                let alignments = search.results.alignments();
+                let iteration = if search_options.program == EProgram::PsiBlast {
+                    self.psi_step.map(|step| (step != u32::MAX).then_some(step))
+                } else {
+                    Ok(None)
+                };
+                let obj_args = super::structured::ObjectArgs {
+                    settings: self.settings,
+                    options: search_options,
+                    database,
+                    taxdb: &self.taxdb,
+                    iteration,
+                };
+                doc.object(
+                    &obj_args,
+                    &search.request,
+                    &search.results,
+                    &sets,
+                    &alignments,
+                    &masks,
+                    &mut self.output,
+                    diag,
+                )
+            }
+        };
+        self.structured = Some(doc);
+        outcome
     }
 
     /// The stored messages as `LoadFromArchive` posts them at the diagnostic level `Warning`:
@@ -556,7 +678,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// variable, and write the Seq-annot of each query that has alignments
     /// (`x_PrintStructuredReport`, `Output::write_annot`) or the tabular report of the object
     /// (`tabular::print_object`).
-    fn print(&mut self, search: &Search, diag: &mut Diag) -> anyhow::Result<()> {
+    fn print(&mut self, mut search: Search, diag: &mut Diag) -> anyhow::Result<()> {
         self.output.open(&self.options.out)?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
@@ -636,7 +758,7 @@ impl<'r, 'o> Run<'r, 'o> {
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
             let database = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
-                search,
+                &search,
                 search_options,
                 algo,
                 database,
@@ -656,29 +778,67 @@ impl<'r, 'o> Run<'r, 'o> {
                 request.query_is_translated()
             })
             .map_err(stop_error)?;
-        // `BlastFormatter_PreFetchSequenceData`: a value of `PRE_FETCH_SEQS_LIMIT` that is no
-        // integer stops NCBI here (the search programs' one reader of the variable, decision
-        // F3-6 (4)); NCBI's formats 8, 9 and 12 fetch nothing for any other value but `INT_MAX`
-        // (`s_IsPrefetchFormat`, cited at `common::database::prefetch_reads_seq_aligns`), with
-        // which NCBI loads each subject through its data loaders: refused (decision C3-1). Their
-        // `PrintProlog` writes nothing; the tabular driver reads the variable after its prolog.
+        let structured = super::structured::is_structured(formatting.choice.number);
         let tabular = TabularSpec::of_formatter(&formatting.choice).is_some();
-        // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
-        if !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
+        if !structured && !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
-        let alignments = search.results.alignments();
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:452-467
-        // The round that `PrintOneResultSet` takes where the run's task is psiblast
-        // (`GetPsiNumberOfIterations`), `numeric_limits<unsigned int>::max()` otherwise: no
-        // `# Iteration:` line.
         let iteration = if search_options.program == EProgram::PsiBlast {
             self.psi_step.map(|step| (step != u32::MAX).then_some(step))
         } else {
             Ok(None)
         };
+        if structured {
+            let subjects = if database.is_none() {
+                Some(std::mem::replace(
+                    &mut search.request.subject,
+                    Subject::Database(Vec::new()),
+                ))
+            } else {
+                None
+            };
+            let out_path = Path::new(&self.options.out);
+            let open_args = super::structured::OpenArgs {
+                options: search_options,
+                formatter: self
+                    .formatter_options
+                    .as_ref()
+                    .expect("the options of the first search object"),
+                choice: &formatting.choice,
+                queries: &search.request.queries,
+                hitlist: self.hitlist as u32,
+                believe: self.options.parse_deflines,
+                out_path,
+                database: database.map(|d| (d.name.as_slice(), d.protein, &d.db)),
+                subjects,
+                side_file_sink: self.output.files.side_file_sink(out_path),
+            };
+            let mut doc = super::structured::Document::open(open_args, &mut self.output, diag)?;
+            let alignments = search.results.alignments();
+            let obj_args = super::structured::ObjectArgs {
+                settings: self.settings,
+                options: search_options,
+                database: database.map(|d| &d.db),
+                taxdb: &self.taxdb,
+                iteration,
+            };
+            let outcome = doc.object(
+                &obj_args,
+                &search.request,
+                &search.results,
+                &sets,
+                &alignments,
+                &masks,
+                &mut self.output,
+                diag,
+            );
+            doc.remember_obj1_queries(search.request.queries);
+            self.structured = Some(doc);
+            return outcome;
+        }
+        let alignments = search.results.alignments();
         if tabular || pairwise {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
@@ -817,7 +977,7 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
 
 /// Posts `text` (whole diagnostic lines, none when empty) after the standard output written
 /// before it (`Output::before_diagnostic`).
-fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+pub(super) fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     if text.is_empty() {
         return;
     }
@@ -1098,7 +1258,7 @@ impl<'a> Pruned<'a> for ReadAlign<'a> {
 /// location other than `whole` or `int` (`LOSAT engine error`, exit status 3); a Bioseq without
 /// an id (where NCBI reads the first id through a null pointer) and a request without a query
 /// (the scope of the first of an empty vector) are refused.
-fn check_queries(queries: &Queries) -> anyhow::Result<()> {
+pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
     let count = match queries {
         Queries::Pssm(_) => {
             let query = queries

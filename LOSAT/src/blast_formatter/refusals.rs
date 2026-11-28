@@ -12,13 +12,18 @@ use crate::ncbi_app::Diag;
 
 /// The output formats that blast_formatter writes; it refuses the others by name
 /// (`Refusal::OutputFormat`).
-pub(crate) const WRITTEN_FORMATS: [i32; 13] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 20];
+pub(crate) const WRITTEN_FORMATS: [i32; 18] =
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 20];
 
 /// The tabular formats' name in `Refusal::NotCovered`.
 pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 20)";
 
 /// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
 pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
+
+/// The structured XML / JSON formats' name in `Refusal::NotCovered`.
+pub(crate) const STRUCTURED_FORMATS: &str =
+    "structured XML and JSON output formats (5, 13, 14, 15 and 16)";
 
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
@@ -229,6 +234,10 @@ pub(crate) fn documented() -> Vec<Refusal> {
         },
         Refusal::NotCovered {
             format: PAIRWISE_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: STRUCTURED_FORMATS,
             what: String::new(),
         },
         Refusal::SubjectSetup(String::new()),

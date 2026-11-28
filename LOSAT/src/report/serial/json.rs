@@ -23,6 +23,9 @@ pub struct JsonEncoder<'b> {
     /// one level in (`array_element`).
     array_element: bool,
     error: Option<SerialError>,
+    /// Length of `out` at the first `SerialError::JsonDouble` (`WriteDouble2` throws before
+    /// writing the non-finite double).
+    error_at: Option<usize>,
 }
 
 impl<'b> JsonEncoder<'b> {
@@ -42,7 +45,13 @@ impl<'b> JsonEncoder<'b> {
             block_start: false,
             array_element: false,
             error: None,
+            error_at: None,
         }
+    }
+
+    /// The output offset where the first `SerialError::JsonDouble` occurred, if any.
+    pub fn error_at(&self) -> Option<usize> {
+        self.error_at
     }
 
     /// An encoder for one report of a 15 document (`CBlastOStreamJson`,
@@ -299,6 +308,7 @@ impl Encoder for JsonEncoder<'_> {
         if let Err(error) = write_json_double(value, self.out) {
             if self.error.is_none() {
                 self.error = Some(SerialError::JsonDouble(error));
+                self.error_at = Some(self.out.len());
             }
         }
     }

@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>rpsblast</program>
+      <version>RPSBLAST 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>in/rps/rps_mini</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>1</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>Query_1</query-id>
+              <query-title>YP_009220601.1 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus]</query-title>
+              <query-len>398</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|CDD|101</id>
+                      <accession>101</accession>
+                      <title>f101 TK-TMK, chimeric thymidine and thymidylate kinase [White spot syndrome virus] residues 1-190</title>
+                    </HitDescr>
+                  </description>
+                  <len>190</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>317.093</bit-score>
+                      <score>812</score>
+                      <evalue>4.59984e-113</evalue>
+                      <identity>190</identity>
+                      <positive>190</positive>
+                      <query-from>1</query-from>
+                      <query-to>190</query-to>
+                      <hit-from>1</hit-from>
+                      <hit-to>190</hit-to>
+                      <align-len>190</align-len>
+                      <gaps>0</gaps>
+                      <qseq>MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD</qseq>
+                      <hseq>MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD</hseq>
+                      <midline>MQLILSHHLTMAGRVELVTGPMFAGKSTYLKNIYQQENGGNKHCLFVKHSLETRYGCGTGTIVTHAGEVIEGCTTVSSIKELISVLPEVVDVILIDEGQFFTDLVLVNRLADKGKRIVIAALDGTSDQQMFSPIHKLLPYTNSIVKLASKCMICKIDTKEAPFTVRFGNDNDNNVICVGGAEMYAAACRD</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|CDD|102</id>
+                      <accession>102</accession>
+                      <title>f102 ribonucleotide reductase large subunit [White spot syndrome virus] residues 301-480</title>
+                    </HitDescr>
+                  </description>
+                  <len>180</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>18.9251</bit-score>
+                      <score>38</score>
+                      <evalue>0.295273</evalue>
+                      <identity>10</identity>
+                      <positive>15</positive>
+                      <query-from>216</query-from>
+                      <query-to>244</query-to>
+                      <hit-from>106</hit-from>
+                      <hit-to>140</hit-to>
+                      <align-len>35</align-len>
+                      <gaps>6</gaps>
+                      <qseq>STQAKLLLTNKNSPLY--GGEYMCFPD----RSSH</qseq>
+                      <hseq>VVKARALFDQINSARIETGTPYVCFKDTINRKSNQ</hseq>
+                      <midline>  +A+ L    NS     G  Y+CF D    +S+ </midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>2</num>
+                      <bit-score>14.6879</bit-score>
+                      <score>27</score>
+                      <evalue>7.18405</evalue>
+                      <identity>5</identity>
+                      <positive>8</positive>
+                      <query-from>355</query-from>
+                      <query-to>365</query-to>
+                      <hit-from>108</hit-from>
+                      <hit-to>118</hit-to>
+                      <align-len>11</align-len>
+                      <gaps>0</gaps>
+                      <qseq>RARALFLDLAN</qseq>
+                      <hseq>KARALFDQINS</hseq>
+                      <midline>+ARALF  + +</midline>
+                    </Hsp>
+                    <Hsp>
+                      <num>3</num>
+                      <bit-score>14.6879</bit-score>
+                      <score>27</score>
+                      <evalue>7.85121</evalue>
+                      <identity>5</identity>
+                      <positive>10</positive>
+                      <query-from>228</query-from>
+                      <query-to>247</query-to>
+                      <hit-from>83</hit-from>
+                      <hit-to>102</hit-to>
+                      <align-len>20</align-len>
+                      <gaps>0</gaps>
+                      <qseq>SPLYGGEYMCFPDRSSHTGK</qseq>
+                      <hseq>SDVHGEEFKALYEKYEAEGK</hseq>
+                      <midline>S ++G E+    ++    GK</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>3</num>
+                  <description>
+                    <HitDescr>
+                      <id>gnl|CDD|103</id>
+                      <accession>103</accession>
+                      <title>f103 DNA polymerase [White spot syndrome virus] residues 1101-1290</title>
+                    </HitDescr>
+                  </description>
+                  <len>190</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>14.338</bit-score>
+                      <score>26</score>
+                      <evalue>8.51021</evalue>
+                      <identity>5</identity>
+                      <positive>6</positive>
+                      <query-from>180</query-from>
+                      <query-to>189</query-to>
+                      <hit-from>149</hit-from>
+                      <hit-to>158</hit-to>
+                      <align-len>10</align-len>
+                      <gaps>0</gaps>
+                      <qseq>GAEMYAAACR</qseq>
+                      <hseq>GAHITAGKCR</hseq>
+                      <midline>GA + A  CR</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>3</db-num>
+                  <db-len>560</db-len>
+                  <hsp-len>32</hsp-len>
+                  <eff-space>169824</eff-space>
+                  <kappa>0.04996776</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

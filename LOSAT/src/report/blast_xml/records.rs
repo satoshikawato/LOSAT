@@ -37,6 +37,8 @@ pub struct XmlRun<'a> {
     pub reward_penalty: Option<(i32, i32)>,
     /// `Parameters_filter` (`filter::filter_string`).
     pub filter: &'a [u8],
+    /// `Parameters_pattern` (`GetPHIPattern`, PHI-BLAST); `None` for other programs.
+    pub pattern: Option<&'a [u8]>,
     /// `Statistics_db-num` and `Statistics_db-len`: the database's sequences and letters (the
     /// sums over the names of the `-db` list, `PairwiseDatabase`); 0 and 0 for `-subject`. The
     /// number is the `Int8` sum that XML2 and JSON write (data4xml2format.hpp:215-217); BLAST
@@ -89,6 +91,30 @@ impl XmlStats {
         lambda: -1.0,
         entropy: -1.0,
     };
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:628-649
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:558-577
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:139-174
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xml2format.cpp:225-272
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-148
+    /// `Statistics` of a BLAST archive object (`Ancillary::of_archive` without Psi-slot reading
+    /// and `Results::search_stats`'s `length_adjustment`): `gapped` when present, else `ungapped`,
+    /// else -1 (by block presence, not validity: an ungapped blastn archive holds a gapped block of
+    /// -1, a psiblast archive leaves both non-Psi slots NULL -> -1, and an Error object holds zero
+    /// blocks -> 0).
+    pub(crate) fn of_archive(
+        ancillary: &crate::report::pairwise::Ancillary,
+        length_adjustment: i64,
+    ) -> Self {
+        let block = ancillary.gapped.or(ancillary.ungapped);
+        XmlStats {
+            hsp_len: length_adjustment as i32,
+            eff_space: ancillary.search_space,
+            kappa: block.map_or(-1.0, |p| p.k),
+            lambda: block.map_or(-1.0, |p| p.lambda),
+            entropy: block.map_or(-1.0, |p| p.h),
+        }
+    }
 }
 
 /// A query of the search (an `Iteration`).

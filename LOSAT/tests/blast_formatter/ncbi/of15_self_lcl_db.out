@@ -1,0 +1,378 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "in/m3db/m3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "seq1",
+          "query_title": "protein one",
+          "query_len": 40,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "seq1",
+                  "title": "protein one"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 83.1889,
+                  "score": 204,
+                  "evalue": 5.14392e-29,
+                  "identity": 40,
+                  "positive": 40,
+                  "query_from": 1,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 40,
+                  "align_len": 40,
+                  "gaps": 0,
+                  "qseq": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "hseq": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "midline": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "seq3",
+                  "title": "protein three"
+                }
+              ],
+              "len": 39,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 73.559,
+                  "score": 179,
+                  "evalue": 3.11179e-25,
+                  "identity": 35,
+                  "positive": 35,
+                  "query_from": 6,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 35,
+                  "align_len": 35,
+                  "gaps": 0,
+                  "qseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "hseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "midline": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "sp|P0E7A2.1|E7A2_TEST",
+                  "accession": "P0E7A2",
+                  "title": "protein two"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 53.9138,
+                  "score": 128,
+                  "evalue": 1.92976e-17,
+                  "identity": 34,
+                  "positive": 34,
+                  "query_from": 1,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 40,
+                  "align_len": 40,
+                  "gaps": 0,
+                  "qseq": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "hseq": "DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "midline": "DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 119,
+            "hsp_len": 5,
+            "eff_space": 3640,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "in/m3db/m3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "P0E7A2.1",
+          "query_title": "protein two",
+          "query_len": 40,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "sp|P0E7A2.1|E7A2_TEST",
+                  "accession": "P0E7A2",
+                  "title": "protein two"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 80.1073,
+                  "score": 196,
+                  "evalue": 6.65964e-28,
+                  "identity": 40,
+                  "positive": 40,
+                  "query_from": 1,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 40,
+                  "align_len": 40,
+                  "gaps": 0,
+                  "qseq": "DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "hseq": "DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "midline": "DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "seq1",
+                  "title": "protein one"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 71.633,
+                  "score": 174,
+                  "evalue": 1.72274e-24,
+                  "identity": 34,
+                  "positive": 34,
+                  "query_from": 1,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 40,
+                  "align_len": 40,
+                  "gaps": 0,
+                  "qseq": "DYLAKKIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "hseq": "DYLTKKIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "midline": "DYL KKIELD HAAHLL SANRWE CSKIKQ LDDGIH V"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "seq3",
+                  "title": "protein three"
+                }
+              ],
+              "len": 39,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 63.5438,
+                  "score": 153,
+                  "evalue": 2.72575e-21,
+                  "identity": 30,
+                  "positive": 30,
+                  "query_from": 6,
+                  "query_to": 40,
+                  "hit_from": 1,
+                  "hit_to": 35,
+                  "align_len": 35,
+                  "gaps": 0,
+                  "qseq": "KIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "hseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "midline": "KIELD HAAHLL SANRWE CSKIKQ LDDGIH V"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 119,
+            "hsp_len": 5,
+            "eff_space": 3640,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "db": "in/m3db/m3"
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "search": {
+          "query_id": "seq3",
+          "query_title": "protein three",
+          "query_len": 39,
+          "hits": [
+            {
+              "num": 1,
+              "description": [
+                {
+                  "id": "seq3",
+                  "title": "protein three"
+                }
+              ],
+              "len": 39,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 80.1073,
+                  "score": 196,
+                  "evalue": 7.70514e-28,
+                  "identity": 39,
+                  "positive": 39,
+                  "query_from": 1,
+                  "query_to": 39,
+                  "hit_from": 1,
+                  "hit_to": 39,
+                  "align_len": 39,
+                  "gaps": 0,
+                  "qseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL",
+                  "hseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL",
+                  "midline": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVVMKVL"
+                }
+              ]
+            },
+            {
+              "num": 2,
+              "description": [
+                {
+                  "id": "seq1",
+                  "title": "protein one"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 73.559,
+                  "score": 179,
+                  "evalue": 3.03399e-25,
+                  "identity": 35,
+                  "positive": 35,
+                  "query_from": 1,
+                  "query_to": 35,
+                  "hit_from": 6,
+                  "hit_to": 40,
+                  "align_len": 35,
+                  "gaps": 0,
+                  "qseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "hseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "midline": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV"
+                }
+              ]
+            },
+            {
+              "num": 3,
+              "description": [
+                {
+                  "id": "sp|P0E7A2.1|E7A2_TEST",
+                  "accession": "P0E7A2",
+                  "title": "protein two"
+                }
+              ],
+              "len": 40,
+              "hsps": [
+                {
+                  "num": 1,
+                  "bit_score": 45.8246,
+                  "score": 107,
+                  "evalue": 2.28399e-14,
+                  "identity": 30,
+                  "positive": 30,
+                  "query_from": 1,
+                  "query_to": 35,
+                  "hit_from": 6,
+                  "hit_to": 40,
+                  "align_len": 35,
+                  "gaps": 0,
+                  "qseq": "KIELDDHAAHLLFSANRWEVCSKIKQLLDDGIHVV",
+                  "hseq": "KIELDAHAAHLLASANRWEACSKIKQALDDGIHAV",
+                  "midline": "KIELD HAAHLL SANRWE CSKIKQ LDDGIH V"
+                }
+              ]
+            }
+          ],
+          "stat": {
+            "db_num": 3,
+            "db_len": 119,
+            "hsp_len": 5,
+            "eff_space": 3640,
+            "kappa": 0.041,
+            "lambda": 0.267,
+            "entropy": 0.14
+          }
+        }
+      }
+    }
+  }
+]
+}

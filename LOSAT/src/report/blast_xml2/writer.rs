@@ -11,8 +11,8 @@ use anyhow::Result;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
 use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
 use crate::report::blast_xml::writer::{
-    count_hsp, int_member, real_member, replaced_posts, string_member, DocumentPost, HitSink,
-    HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
+    count_hsp, int_member, post_prefix, real_member, replaced_posts, string_member, DocumentPost,
+    HitSink, HitWrite, HspSink, HspWrite, Scratch, StructuredXml,
 };
 use crate::report::record::ProgramType;
 use crate::report::serial::encoder::{Encoder, SerialError};
@@ -68,6 +68,10 @@ fn write_parameters<E: Encoder>(enc: &mut E, run: &XmlRun<'_>, params: &Xml2Run)
     }
     if !run.filter.is_empty() {
         string_member(enc, "filter", 7, run.filter);
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:544-546
+    if let Some(pattern) = run.pattern.filter(|p| !p.is_empty()) {
+        string_member(enc, "pattern", 8, pattern);
     }
     if params.cbs != 0 {
         int_member(enc, "cbs", 10, params.cbs);
@@ -192,6 +196,7 @@ fn write_report<E, F>(
     params: &Xml2Run,
     query: &XmlQuery<'_>,
     masks: &[crate::report::blast_xml::QueryMask],
+    iter_num: i32,
     scratch: &mut Scratch,
     start: usize,
     search: &mut std::ops::Range<usize>,
@@ -244,15 +249,15 @@ where
         Xml2Target::Database if params.iterative() => {
             enc.variant("Results", "iterations", 0);
             enc.begin_list(false);
+            search.start = enc.written();
             enc.element();
             enc.begin_sequence("Iteration");
-            int_member(enc, "iter-num", 0, 1);
+            int_member(enc, "iter-num", 0, iter_num);
             enc.member("search", 1);
-            search.start = enc.written();
             write_search(enc, run, params, query, masks, scratch, start, hits)?;
-            search.end = enc.written();
             enc.end_member();
             enc.end_sequence();
+            search.end = enc.written();
             enc.end_list();
             enc.end_variant();
         }
@@ -470,11 +475,13 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
         int_member(enc, "hit-from", 13, hsp.hit_from);
         int_member(enc, "hit-to", 14, hsp.hit_to);
         if blastn {
-            let strand: &[u8] = if hsp.hit_from > hsp.hit_to {
-                b"Minus"
-            } else {
-                b"Plus"
-            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:237-246
+            let strand: &[u8] =
+                if hsp.hit_frame < 0 || (hsp.hit_frame == 0 && hsp.hit_from > hsp.hit_to) {
+                    b"Minus"
+                } else {
+                    b"Plus"
+                };
             string_member(enc, "hit-strand", 15, strand);
         }
         if subject_translated {
@@ -504,6 +511,7 @@ pub(crate) fn is_string_element(tag: &[u8]) -> bool {
             | b"subjects"
             | b"matrix"
             | b"filter"
+            | b"pattern"
             | b"query-id"
             | b"query-title"
             | b"id"
@@ -558,7 +566,7 @@ fn xml_report_made(
                 ends_run: None,
             };
             if let Some(thrown) = thrown {
-                stream_threw(&mut made, kind, program, thrown, report.len());
+                stream_threw(&mut made, kind, program, thrown.exception(), report.len());
             }
             Ok(made)
         }
@@ -571,19 +579,170 @@ fn stream_threw(
     made: &mut MadeReport,
     kind: Xml2Kind,
     program: &str,
-    thrown: Box<crate::report::serial::xml::XmlThrow>,
+    exception: crate::ncbi_exception::NcbiException,
     at: usize,
 ) {
-    if kind == Xml2Kind::Single16 {
-        let exception = thrown.exception();
+    if kind == Xml2Kind::Single16 || kind == Xml2Kind::Single15 {
         let message = exception.what_after(exception.get_msg());
         made.posts.push(DocumentPost {
             at,
-            text: crate::ncbi_exception::error_post_line(None, Some(program), &message),
+            text: crate::ncbi_exception::error_post_line(None, post_prefix(program), &message),
         });
     } else {
-        made.ends_run = Some(thrown);
+        made.ends_run = Some(Box::new(exception));
     }
+}
+
+/// What a JSON report of outfmt 15 or 13 hands the framing (`MadeReport`): when `WriteDouble2`
+/// rejected a non-finite double (`SerialError::JsonDouble`), truncates `report` at `error_at` and
+/// emits NCBI's `802.5` post plus `BlastJSON_FormatReport`'s caught exception post (15) or
+/// `ends_run` (13).
+// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:205-225
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:864-892
+fn json_report_made(
+    report: &mut Vec<u8>,
+    kind: Xml2Kind,
+    app: &str,
+    result: Result<()>,
+    error_at: Option<usize>,
+) -> Result<MadeReport> {
+    let err = match result {
+        Ok(()) => return Ok(MadeReport::default()),
+        Err(error) => error,
+    };
+    let Some(SerialError::JsonDouble(double_err)) = err.downcast_ref::<SerialError>() else {
+        return Err(err);
+    };
+    let at = error_at.unwrap_or(report.len()).min(report.len());
+    report.truncate(at);
+    let mut made = MadeReport::default();
+    json_double_posts(&mut made, kind, app, report, *double_err, at);
+    Ok(made)
+}
+
+/// Reconstructs NCBI's `CObjectOStreamJson::WriteDouble2` 802.5 post and `CSerialException` from
+/// the truncated JSON bytes `prefix` (cold path only: NaN / ±Inf).
+// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:205-225
+fn json_double_posts(
+    made: &mut MadeReport,
+    kind: Xml2Kind,
+    app: &str,
+    prefix: &[u8],
+    double_err: crate::report::serial::real::JsonDoubleError,
+    at: usize,
+) {
+    let line = 1 + prefix.iter().filter(|&&b| b == b'\n').count();
+    let (post_path, frame_infos) = json_error_path(prefix, kind == Xml2Kind::Single15);
+    let reason = double_err.message();
+    let post_msg = format!("CObjectOStream: error at line {line}: {post_path}: {reason}");
+    made.posts.push(DocumentPost {
+        at,
+        text: crate::ncbi_exception::post_line(
+            crate::ncbi_exception::Severity::Error,
+            Some("802.5"),
+            post_prefix(app),
+            post_msg.as_bytes(),
+        ),
+    });
+    let mut exception = crate::ncbi_exception::NcbiException::new(
+        crate::ncbi_exception::ThrowSite {
+            file: "src/serial/objostrjson.cpp",
+            line: 216,
+            kind: "CSerialException::eInvalidData",
+            function: Some("ncbi::CObjectOStreamJson::WriteDouble2"),
+        },
+        format!("line {line}: {reason}"),
+    );
+    let refs: Vec<&str> = frame_infos.iter().map(String::as_str).collect();
+    exception.add_frame_infos(&refs);
+    stream_threw(made, kind, app, exception, at);
+}
+
+/// Walks the truncated JSON `prefix` produced by `JsonEncoder` to build both NCBI's `802.5`
+/// dotted path (`...E...`) and the `CSerialException` frame stack (`...[].[].`) innermost-first.
+fn json_error_path(prefix: &[u8], array_element: bool) -> (String, Vec<String>) {
+    enum Frame {
+        Obj(Option<String>),
+        Arr,
+    }
+    let mut stack: Vec<Frame> = Vec::new();
+    let mut i = 0usize;
+    while i < prefix.len() {
+        match prefix[i] {
+            b'"' => {
+                i += 1;
+                let start = i;
+                while i < prefix.len() {
+                    if prefix[i] == b'\\' && i + 1 < prefix.len() {
+                        i += 2;
+                        continue;
+                    }
+                    if prefix[i] == b'"' {
+                        break;
+                    }
+                    i += 1;
+                }
+                let key = &prefix[start..i];
+                if i < prefix.len() {
+                    i += 1;
+                }
+                let mut j = i;
+                while j < prefix.len() && prefix[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if j < prefix.len() && prefix[j] == b':' {
+                    if let Some(Frame::Obj(slot)) = stack.last_mut() {
+                        *slot = Some(String::from_utf8_lossy(key).replace('_', "-"));
+                    }
+                }
+            }
+            b'{' => {
+                stack.push(Frame::Obj(None));
+                i += 1;
+            }
+            b'}' => {
+                stack.pop();
+                i += 1;
+            }
+            b'[' => {
+                stack.push(Frame::Arr);
+                i += 1;
+            }
+            b']' => {
+                stack.pop();
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    let mut post = String::new();
+    let mut frames: Vec<String> = Vec::new();
+    if array_element {
+        post.push_str("BlastOutput2");
+        frames.push("BlastOutput2".to_string());
+    }
+    for frame in stack {
+        match frame {
+            Frame::Obj(Some(key)) => {
+                if !post.is_empty() {
+                    post.push('.');
+                }
+                post.push_str(&key);
+                frames.push(key);
+            }
+            Frame::Obj(None) => {}
+            Frame::Arr => {
+                if !post.is_empty() {
+                    post.push('.');
+                }
+                post.push('E');
+                frames.push("[]".to_string());
+                frames.push("[]".to_string());
+            }
+        }
+    }
+    frames.reverse();
+    (post, frames)
 }
 
 /// Whether the `result` of a report's writer is an error that the report hands on (`Err`): any
@@ -634,6 +793,8 @@ where
         return Ok(());
     }
     let mut searches = std::mem::take(&mut *held.searches);
+    searches.count += 1;
+    let iter_num = searches.count;
     let shown = XmlQuery {
         id: &searches.id,
         title: &searches.title,
@@ -647,7 +808,7 @@ where
     report.clear();
     let mut search = 0..0;
     let masks = &searches.masks;
-    let (result, posts, thrown) = match kind {
+    let (result, posts, thrown, json_double) = match kind {
         Xml2Kind::Single16 | Xml2Kind::Files14 => {
             let mut enc = if kind == Xml2Kind::Single16 {
                 XmlEncoder::xml2_report(report)
@@ -660,12 +821,13 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
                 hits,
             );
-            (result, enc.take_posts(), enc.take_thrown())
+            (result, enc.take_posts(), enc.take_thrown(), None)
         }
         Xml2Kind::Single15 | Xml2Kind::Files13 => {
             let mut enc = if kind == Xml2Kind::Single15 {
@@ -679,15 +841,26 @@ where
                 params,
                 &shown,
                 masks,
+                iter_num,
                 scratch,
                 start,
                 &mut search,
                 hits,
             );
-            (result, Vec::new(), None)
+            let json_double = match result
+                .as_ref()
+                .err()
+                .and_then(|e| e.downcast_ref::<SerialError>())
+            {
+                Some(SerialError::JsonDouble(err)) => {
+                    Some((*err, enc.error_at().unwrap_or(enc.written())))
+                }
+                _ => None,
+            };
+            (result, Vec::new(), None, json_double)
         }
     };
-    if hands_on_error(&result, thrown.is_some()) {
+    if json_double.is_none() && hands_on_error(&result, thrown.is_some()) {
         *held.searches = searches;
         report.clear();
         let error = result.expect_err("an error that the report hands on");
@@ -705,6 +878,7 @@ where
         let end = thrown
             .as_ref()
             .map_or(end, |thrown| thrown.at.clamp(search.start, end));
+        let end = json_double.map_or(end, |(_, at)| at.clamp(search.start, end));
         let lines = |bytes: &[u8]| bytes.iter().filter(|&&byte| byte == b'\n').count() as i64;
         let line_shift = match posts.is_empty() {
             true => 0,
@@ -730,7 +904,7 @@ where
                 post
             })
             .collect();
-        if thrown.is_none() {
+        if thrown.is_none() && json_double.is_none() {
             held.report.extend_from_slice(&tail);
         }
         let written: Vec<u64> = if kind == Xml2Kind::Single16 && !posts.is_empty() {
@@ -740,13 +914,27 @@ where
             vec![0; posts.len()]
         };
         let mut written = written.into_iter();
-        held.made
-            .posts
-            .extend(replaced_posts(posts, run.program, |_| {
-                written.next().unwrap_or(0) as usize
-            }));
+        held.made.posts.extend(replaced_posts(posts, run.app, |_| {
+            written.next().unwrap_or(0) as usize
+        }));
         if let Some(thrown) = thrown {
-            stream_threw(held.made, kind, run.program, thrown, held.report.len());
+            stream_threw(
+                held.made,
+                kind,
+                run.app,
+                thrown.exception(),
+                held.report.len(),
+            );
+            searches.cut = true;
+        } else if let Some((double_err, _)) = json_double {
+            json_double_posts(
+                held.made,
+                kind,
+                run.app,
+                held.report,
+                double_err,
+                held.report.len(),
+            );
             searches.cut = true;
         }
     }
@@ -860,6 +1048,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
@@ -872,39 +1061,46 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 }
                 Xml2Kind::Single15 => {
                     let mut enc = JsonEncoder::array_element(report);
-                    write_report(
+                    let result = write_report(
                         &mut enc,
                         run,
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
                         hits,
-                    )
-                    .map(|()| MadeReport::default())
+                    );
+                    let error_at = enc.error_at();
+                    threw = error_at.is_some();
+                    json_report_made(report, kind, run.app, result, error_at)
                 }
                 Xml2Kind::Files13 => {
                     let mut enc = JsonEncoder::new(report);
-                    write_report(
+                    let result = write_report(
                         &mut enc,
                         run,
                         params,
                         query,
                         masks,
+                        1,
                         scratch,
                         start,
                         &mut search,
                         hits,
-                    )
-                    .map(|()| MadeReport::default())
+                    );
+                    let error_at = enc.error_at();
+                    threw = error_at.is_some();
+                    json_report_made(report, kind, run.app, result, error_at)
                 }
             });
         // The report just made is held: what the results that join it show (`join_search`).
         if self.document.holds_back() {
             let held = self.document.held_searches_mut();
             held.end = search.end;
+            held.count = 1;
             held.cut = threw;
             held.id.clear();
             held.id.extend_from_slice(query.id);

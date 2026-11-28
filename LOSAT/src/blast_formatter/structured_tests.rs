@@ -1,0 +1,176 @@
+//! Unit tests for blast_formatter's structured reports (outfmt 5, 13, 14, 15, 16).
+
+use super::*;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:653-671
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:637-654
+#[test]
+fn publication_reference_matches_ncbi_task_rules() {
+    assert_eq!(
+        xml_reference(EProgram::Megablast, false),
+        REFERENCE_MEGABLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::Megablast, true),
+        REFERENCE_MEGABLAST
+    );
+    assert_eq!(xml_reference(EProgram::Mapper, false), REFERENCE_MEGABLAST);
+    assert_eq!(
+        xml_reference(EProgram::Mapper, true),
+        REFERENCE_GAPPED_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::PhiBlastp, false),
+        REFERENCE_PHI_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::PhiBlastp, true),
+        REFERENCE_PHI_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::PsiBlast, false),
+        REFERENCE_COMP_BASED_STATS
+    );
+    assert_eq!(
+        xml_reference(EProgram::PsiBlast, true),
+        REFERENCE_COMP_BASED_STATS
+    );
+    assert_eq!(
+        xml_reference(EProgram::DeltaBlast, false),
+        REFERENCE_DELTA_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::DeltaBlast, true),
+        REFERENCE_DELTA_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::Blastn, false),
+        REFERENCE_GAPPED_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::Blastp, true),
+        REFERENCE_GAPPED_BLAST
+    );
+    assert_eq!(
+        xml_reference(EProgram::RpsBlast, false),
+        REFERENCE_GAPPED_BLAST
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-148
+// Rule R1 + D4: XmlStats::of_archive picks gapped over ungapped by presence (not validity),
+// returns -1 for psiblast (Psi slots) and ungapped blastn (gapped slot = -1), and 0 for Error
+// objects (zero blocks).
+#[test]
+fn xml_stats_of_archive_follows_rule_r1_and_d4() {
+    let ungapped = (1.28, 0.46, 0.85);
+    let gapped_neg = (-1.0, -1.0, -1.0);
+    // Ungapped blastn archive: gapped slot holds -1 -> XML stats emit -1, not ungapped values.
+    let anc_ungap = Ancillary::of_archive(ungapped, gapped_neg, 1000, false, false);
+    let stats_ungap = XmlStats::of_archive(&anc_ungap, 10);
+    assert_eq!(
+        stats_ungap,
+        XmlStats {
+            hsp_len: 10,
+            eff_space: 1000,
+            kappa: -1.0,
+            lambda: -1.0,
+            entropy: -1.0,
+        }
+    );
+
+    // Normal gapped blastn/blastp archive.
+    let gapped = (0.267, 0.041, 0.14);
+    let anc_gap = Ancillary::of_archive(ungapped, gapped, 50000, false, false);
+    let stats_gap = XmlStats::of_archive(&anc_gap, 15);
+    assert_eq!(
+        stats_gap,
+        XmlStats {
+            hsp_len: 15,
+            eff_space: 50000,
+            kappa: 0.041,
+            lambda: 0.267,
+            entropy: 0.14,
+        }
+    );
+
+    // Error object in non-psiblast archive: no blocks -> 0.0.
+    let anc_err = Ancillary::of_archive((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0, false, false);
+    assert_eq!(
+        XmlStats::of_archive(&anc_err, 0),
+        XmlStats {
+            hsp_len: 0,
+            eff_space: 0,
+            kappa: 0.0,
+            lambda: 0.0,
+            entropy: 0.0,
+        }
+    );
+
+    // Psiblast archive: non-Psi slots are NULL -> -1.0.
+    let anc_psi = Ancillary::of_archive(ungapped, gapped, 12345, true, false);
+    assert_eq!(
+        XmlStats::of_archive(&anc_psi, 12),
+        XmlStats {
+            hsp_len: 12,
+            eff_space: 12345,
+            kappa: -1.0,
+            lambda: -1.0,
+            entropy: -1.0,
+        }
+    );
+}
+
+#[test]
+fn structured_format_predicate_covers_5_and_13_to_16() {
+    for f in [5, 13, 14, 15, 16] {
+        assert!(is_structured(f), "{f}");
+    }
+    for f in [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 17, 18, 20] {
+        assert!(!is_structured(f), "{f}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
+#[test]
+fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
+    // Mixed-strand Dense-seg (`strands_mp.asn`): seg 0 has (0, 100, len 60), seg 1 has
+    // (60, 160, len 60), first-segment strands are (minus, minus).
+    let ds = PairDenseg {
+        starts: vec![0, 100, 60, 160],
+        lens: vec![60, 60],
+        strands: [Strand::Minus, Strand::Minus],
+        first_minus: true,
+    };
+    assert_eq!(dense_seg_start(&ds, 0) + 1, 61);
+    assert_eq!(dense_seg_stop(&ds, 0) + 1, 60);
+    assert_eq!(dense_seg_start(&ds, 1) + 1, 161);
+    assert_eq!(dense_seg_stop(&ds, 1) + 1, 160);
+
+    // Standard minus-strand blastn alignment: starts decrease on minus query, increase on plus subject.
+    let normal_minus = PairDenseg {
+        starts: vec![60, 100, 0, 160],
+        lens: vec![60, 60],
+        strands: [Strand::Minus, Strand::Plus],
+        first_minus: true,
+    };
+    assert_eq!(dense_seg_start(&normal_minus, 0) + 1, 1);
+    assert_eq!(dense_seg_stop(&normal_minus, 0) + 1, 120);
+    assert_eq!(dense_seg_start(&normal_minus, 1) + 1, 101);
+    assert_eq!(dense_seg_stop(&normal_minus, 1) + 1, 220);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:206-216
+#[test]
+fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
+    let q2 =
+        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_2".to_vec()));
+    let q3 =
+        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
+    let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
+    assert!(is_query_conflicted(&[], &added, Some(&q2)));
+    assert!(!is_query_conflicted(&[], &added, Some(&q3)));
+    assert!(!is_query_conflicted(&[], &added, None));
+}

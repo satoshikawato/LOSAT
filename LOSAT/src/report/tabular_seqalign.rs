@@ -596,6 +596,8 @@ pub(crate) struct RowSequence<'a> {
     pub(crate) size: u32,
     /// Whether the row is on the minus strand (`AlnMap::is_positive_strand`, `RowPlan::rows_plus`).
     pub(crate) minus: bool,
+    /// Whether the underlying Bioseq or database sequence is a protein.
+    pub(crate) protein: bool,
 }
 
 /// Where a row's letters come from (`RowSequence`).
@@ -615,10 +617,17 @@ impl RowSequence<'_> {
         letters: RowSource::Held(&[], 0),
         size: 0,
         minus: false,
+        protein: false,
     };
 }
 
 impl Sequences for RowLetters<'_> {
+    fn is_protein(&self, seq: SeqKey) -> bool {
+        match seq {
+            SeqKey::Query => self.query.protein,
+            SeqKey::Subject(_) => self.subject.protein,
+        }
+    }
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:287-313
     /// `GetSeqString`'s letters: on the plus strand `GetSeqData(from, to + 1)` up to the size;
     /// on the minus strand `GetSeqData(size - to - 1, size - from)` in the unsigned `TSeqPos`,

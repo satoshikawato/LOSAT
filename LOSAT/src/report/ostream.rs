@@ -3084,44 +3084,14 @@ fn tied_report() -> Option<std::sync::Arc<std::sync::Mutex<Core>>> {
         .and_then(std::sync::Weak::upgrade)
 }
 
-/// Before a text that NCBI writes outside `cerr`, where no tie flushes `cout`: with C's `stderr`
-/// (`c_stderr_write`), through the handler of the `-logfile` file (`cerr_post`) or to a side file
-/// (`write_side_file`). NCBI's writes of the report so far are made (`Core::sync`); what NCBI's
-/// buffer holds stays there.
+/// Before a text that NCBI writes outside `cerr`, where no tie flushes `cout`: through the
+/// handler of the `-logfile` file (`cerr_post`) or to a side file (`write_side_file`). NCBI's
+/// writes of the report so far are made (`Core::sync`); what NCBI's buffer holds stays there.
 pub fn sync_report() -> std::io::Result<()> {
     match tied_report() {
         Some(report) => lock(&report).sync(),
         None => Ok(()),
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3410-3412
-/// `text` on the command line's NCBI C `stderr`, which NCBI's formatter writes with `fprintf`
-/// (`InitConfig`'s `REGISTRY:` line of `GETURL_DEBUG`), apart from its `cerr` (`CliStderr`) and
-/// from the run's diagnostics: no tie flushes `cout`, NCBI's writes of the report so far are made
-/// first (`sync_report`), so the line comes before the bytes that NCBI's buffer holds where both
-/// streams go to one pipe (line RG T4a2 fix round 2, review c C4: after the prolog's last
-/// `NcbiEndl`; review e S1: after a first query's footer `NcbiEndl` where that query has no hits,
-/// probes `T/t4/review_t4a2_e/out/nh1.*`, `nhx.*`). The text goes to the terminal where the run's
-/// messages follow `-logfile` (`ncbi_environment::terminal_stderr`: C's `stderr` stays the
-/// terminal), and a failed write is dropped, also on a bad `cerr` (NCBI reads nothing that
-/// `fprintf` returns). The one writer of that stream, for the command line's process only
-/// (`query_warnings::QueryWarnings::html_stderr_line`): a library call has no C `stderr` of its
-/// own, its line goes to the call's diagnostics.
-pub(crate) fn c_stderr_write(text: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    if text.is_empty() {
-        return Ok(());
-    }
-    sync_report()?;
-    let _ = match crate::blastinput::ncbi_environment::terminal_stderr() {
-        Some(mut terminal) => terminal.write_all(text).and_then(|()| terminal.flush()),
-        None => {
-            let mut stderr = std::io::stderr();
-            stderr.write_all(text).and_then(|()| stderr.flush())
-        }
-    };
-    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
@@ -3185,10 +3155,7 @@ impl Cerr {
 /// error of `CATCH_ALL`, `cli::exit_on_native_error`) are written so too. Where the run's
 /// messages follow `-logfile` (`ncbi_environment::terminal_stderr`), NCBI's handler of that file
 /// writes them, not `cerr`, so no tie flushes `cout`: NCBI's writes so far are made alone
-/// (`sync_report`; NCBI BLAST+ 2.17.0, line RG T4a2 review e S1, `tblastx -html -logfile` with
-/// both streams in one pipe, probes `T/t4/review_t4a2_e/out/txlog.rep.*`: `GETURL_DEBUG`'s
-/// `REGISTRY:` line after the version line's flush, 166 bytes, where a flush at each post put it
-/// after the first description table's head, 1,037).
+/// (`sync_report`).
 pub fn cerr_post(text: &[u8]) -> std::io::Result<()> {
     if text.is_empty() || PROCESS_CERR.failed() {
         return Ok(());

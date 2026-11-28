@@ -50,13 +50,14 @@ There is one section for each program, and one for the five search programs toge
 | Option or feature | Programs affected | Status in v0.2.0 |
 | :--- | :--- | :--- |
 | `-remote`, `-entrez_query` | All search programs | Out of scope (needs NCBI servers) |
-| `-import_search_strategy` | `psiblast`, `rpsblast`, `rpstblastn`; strategy files in binary or XML form | Not yet supported (text strategy files run in the five search programs) |
-| `-use_sw_tback` | `psiblast`, `rpstblastn` (with CBS), `blastp`, `blastx` and `tblastn` with `-ungapped` (at the first query batch that is searched), `tblastn -in_pssm` (when a match is found) | Refused |
+| `-import_search_strategy` | `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`; strategy files in binary or XML form | Not yet supported (text strategy files run in the five search programs) |
+| `-html` | `deltablast` | Not yet supported |
+| `-use_sw_tback` | `psiblast`, `deltablast`, `rpstblastn` (with CBS), `blastp`, `blastx` and `tblastn` with `-ungapped` (at the first query batch that is searched), `tblastn -in_pssm` (when a match is found) | Refused |
 | `-ungapped` | `rpstblastn` (without CBS), `tblastn -in_pssm` | Refused (`rpstblastn` with CBS gives NCBI error) |
 | `-use_index true` | `blastn` | Index searches run, with indexes of only some volumes, two-hit (`-window_size` above 0) and `-db_hard_mask` too; refused for damaged or mismatched index volumes |
 | `-phi_pattern` with more than one round, non-listed `-outfmt` | `psiblast` | Not yet supported (listed: `0` to `12`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`; with `-phi_pattern`: `0`, `6`, `7`, `10` and `20`) |
+| `-show_domain_hits`, `-query_loc`, non-listed `-outfmt`, `-export_search_strategy` | `deltablast` | Not yet supported (listed: `0`, `6` and `7`) |
 | `-mk_counts -infmt seqids` | `windowmasker` | Out of scope (needs NCBI servers) |
-| `deltablast` | Standalone executable | Not yet provided |
 
 ## All five search programs
 
@@ -64,6 +65,7 @@ These refusals apply to `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`.
 
 | Option or value | What happens |
 | :--- | :--- |
+| `-db` with a volume whose sequence file (`.nsq`, `.psq`) is empty (0 bytes) | Refused where the search reads the letters of a sequence of that file: NCBI crashes. NCBI reads nothing there for a protein whose length in the index is 0 or less or for a nucleotide that starts at offset 0 (a length of -1), and `blastn`, `blastp` and `blastx` do the same: one thread skips such a sequence. At `-num_threads` above 1, `blastn`, `blastp` and `blastx` read no further than NCBI's scan, which stops at a sequence of negative length (a damaged index, or such a nucleotide): a volume after the stop is not read, and the search completes as NCBI's does, also where that volume's sequence file is missing. `tblastn` and `tblastx` do not yet support such a nucleotide and refuse it, as they refuse a sequence whose ambiguity offset is out of order; at `-num_threads` above 1 they do not yet stop where NCBI's scan stops, and read on as at one thread. |
 | `-import_search_strategy` with a strategy file in binary or XML form | Refused: not yet supported. Strategy files in text form, the form that `-export_search_strategy` writes, work. |
 | `-import_search_strategy` with queries given as a list of locations, a GI list, a PHI-BLAST pattern, or a PSI-BLAST, RPS-BLAST or PSSM search | Refused: not yet supported. |
 | `-import_search_strategy` with an option that the program does not have or refuses on its command line | Refused (for example composition-based statistics in `blastn`). The strategy's options that the program's command line runs run as there, the database mask, `-subject_besthit`, `-filtering_db` and the MegaBLAST index included. |
@@ -76,7 +78,7 @@ These refusals apply to `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx`.
 | `-export_search_strategy` in the library API and pylosat | Refused. The command line and LOSAT Web write the file. |
 | `-export_search_strategy` in LOSAT Web with the standard output (`-`, `/dev/stdout`, `/dev/fd/1`), the standard error stream (`/dev/stderr`, `/dev/fd/2`), a device or a file of the system (`/dev/full`, `/proc/self/status`), the file of `-query`, `-subject`, `-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`, `-logfile` or `-window_masker_db`, a file that the search reads or checks in the run's folder, also where it is missing (a file of the database of `-db` or of BLASTN's `-filtering_db`, the list of `-gilist`, `-negative_gilist`, `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist` or `-negative_taxidlist`), or any other file of the run's files (such as `.ncbirc` or the file of `-conffile`) | Refused where NCBI writes its first request. The command line writes the requests into that stream, device or file. LOSAT Web gives the file of any other name among the run's files, under the command line's name of the file (`s.asn` for `./s.asn`), with the command line's bytes. A name in a folder that the run's files do not have (`out/s.asn` without a folder `out`) or that names a folder of them is NCBI's error, as on the command line run in that folder. |
 | `-parse_deflines` with two subjects of one id | Refused. NCBI cannot report it correctly. |
-| `-parse_deflines` with two queries of one id in one query batch, or in any batch with `-subject` or `-outfmt 5` | Refused, except in two cases without `-export_search_strategy`: (1) where every searched query of a batch fails query setup (`CSeqVector_CI: cannot locate segment` because its searched interval passes the earlier query's end, or `Sequence contains no data` for an empty interval, alongside any translated query below one codon), `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `rpsblast` and `rpstblastn` end with NCBI's error and output in every output format (`psiblast` stays refused because NCBI BLAST+ crashes there), and so does a `blastn` batch with DUST (the default) or WindowMasker filtering in which any searched query passes its earlier query's end (NCBI's masking stops the whole batch there); and (2) where NCBI stops first because its BLAST XML, XML2 or JSON report (`-outfmt 5`, `13`, `14`, `15`, `16`) does not know the `-matrix` name (such as `blosum62` in lower case), then a repeated query in any batch that NCBI reads up to that error ends with NCBI's error and output, which show nothing of the repeated query, including when a non-split batch's queries have no valid context (for example only `X` or `N` letters) and the subjects pass setup, and for a repeated query that `-query_loc` skips. It stays refused with `-export_search_strategy`; where a batch's subjects fail setup and NCBI's result would depend on the earlier query's letters (or the batch is split); where a batch mixes queries that pass query setup with a repeat past its earlier query's end (NCBI warns and searches the others) and is not such a `blastn` batch with DUST or WindowMasker filtering; and where a query's ids match those of an earlier query only in part, or those of two. `psiblast` refuses XML, XML2 and JSON output formats on its own (see psiblast below). |
+| `-parse_deflines` with two queries of one id in one query batch, or in any batch with `-subject` or `-outfmt 5` | Refused, except in two cases without `-export_search_strategy`: (1) where every searched query of a batch fails query setup (`CSeqVector_CI: cannot locate segment` because its searched interval passes the earlier query's end, or `Sequence contains no data` for an empty interval, alongside any translated query below one codon), `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `rpsblast` and `rpstblastn` end with NCBI's error and output in every output format (`psiblast` stays refused because NCBI BLAST+ crashes there, and `deltablast` stays refused because its domain search fails differently), and so does a `blastn` batch with DUST (the default) or WindowMasker filtering in which any searched query passes its earlier query's end (NCBI's masking stops the whole batch there); and (2) where NCBI stops first because its BLAST XML, XML2 or JSON report (`-outfmt 5`, `13`, `14`, `15`, `16`) does not know the `-matrix` name (such as `blosum62` in lower case), then a repeated query in any batch that NCBI reads up to that error ends with NCBI's error and output, which show nothing of the repeated query, including when a non-split batch's queries have no valid context (for example only `X` or `N` letters) and the subjects pass setup, and for a repeated query that `-query_loc` skips. It stays refused with `-export_search_strategy`; where a batch's subjects fail setup and NCBI's result would depend on the earlier query's letters (or the batch is split); where a batch mixes queries that pass query setup with a repeat past its earlier query's end (NCBI warns and searches the others) and is not such a `blastn` batch with DUST or WindowMasker filtering; and where a query's ids match those of an earlier query only in part, or those of two. `psiblast` and `deltablast` refuse XML, XML2 and JSON output formats on their own (see psiblast and deltablast below). |
 | `-parse_deflines` with a query and a subject of one id that are not the same record | Refused. |
 | `-db` with a sequence whose id NCBI cannot report correctly | Refused. The error names the sequence. |
 | `-db` with a reported sequence whose stored title holds a byte outside `' '` to `'~'` | Refused in these cases: a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with `PRE_FETCH_SEQS_LIMIT=2147483647`; a search restricted by `-seqidlist`, `-negative_seqidlist`, `-gilist`, `-negative_gilist`, `-taxids`, `-negative_taxids`, `-taxidlist` or `-negative_taxidlist`, or a database whose alias file gives a list to the sequence's volume or whose volume has an OID mask type; a query batch whose headers also give NCBI's warning of a UTF8String. NCBI writes an error message for each such byte each time it reads the title, and these cases read it in other places. Otherwise LOSAT writes NCBI's messages and output, also for a database with parsed ids and for a query batch that ends at a header NCBI cannot read, where the messages of the titles read before that header come before NCBI's error in any format. |
@@ -270,6 +272,26 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#psiblast).
 
+## deltablast
+
+`deltablast` refuses what `psiblast` refuses for the same options, and a few more. `-remote`, `-entrez_query` and `-import_search_strategy` are refused as in all programs (see the end of this page); `-matrix IDENTITY` gives NCBI's own error.
+
+| Option or value | What happens |
+| :--- | :--- |
+| `-show_domain_hits` | Refused: not yet supported. |
+| `-query_loc` | Refused: not yet supported. |
+| `-outfmt` other than `0`, `6` and `7` | Refused: not yet supported. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors, as in `psiblast`. |
+| `-html` | Refused: not yet supported. |
+| `-export_search_strategy` | Refused: not yet supported. |
+| `-use_sw_tback` | Refused, as in `psiblast` (NCBI runs it). |
+| A domain database (`-rpsdb`) of several volumes | Refused before the search. NCBI searches it. |
+| `-subject` with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`) | Refused before the search. NCBI's first search keeps only the best subjects of the whole set, which LOSAT does not do yet. |
+| A query whose letters give no Karlin-Altschul parameters (a query of `X` alone, for example) read together with other queries (with one round, and with `-num_iterations 0`, NCBI reads queries together up to 10,000 letters; with 2 or more rounds, one query at a time) | Refused. NCBI crashes. Such a query alone, or with 2 or more rounds, gets NCBI's error (`LOSAT engine error: NULL alignments`, exit status 3), as in NCBI. |
+| `-save_pssm_after_last_round` with one round, when the first of the queries read together has no alignments | Refused, after the PSSM files that NCBI writes before it. NCBI stops with a null pointer exception. |
+| A damaged `.wcounts` or `.obsr` file in `-rpsdb` (an empty 0-byte file at open; or, when a domain hit reads it, shorter than its header or profile data, missing the hit profile's offsets, holding fewer columns than the hit covers, or having a zero-count `.wcounts` column aligned to a non-`X` query residue) | Refused. NCBI crashes on an empty file, reads past a short file or profile, or converts NaN to an integer with undefined behaviour. Missing files and wrong magic numbers (including 1-to-3-byte files zero-padded to 4 bytes, as POSIX memory mapping does) give NCBI's own errors. |
+
+For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#deltablast).
+
 ## tblastn with `-in_pssm`
 
 `tblastn -in_pssm` (PSI-TBLASTN) refuses the `tblastn` entries above and the PSSMs and PSSM queries that `psiblast -in_pssm` refuses. It refuses these too, where NCBI BLAST+ 2.17.0 crashes or aborts:
@@ -346,13 +368,16 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 ## makeblastdb
 
+A build that LOSAT refuses leaves no file of the build, whatever the input (FASTA, ASN.1, or a database with `-input_type blastdb`) and wherever the refusal comes: no volume file, alias file, GI-mask file, or file of the version 5 lookup tables, their lock files included. An old database of the `-out` name that the build had removed stays removed. Where NCBI's makeblastdb stops with an error of its own, LOSAT leaves the files that NCBI leaves.
+
 | Option or value | What happens |
 | :--- | :--- |
-| `-gi_mask` with two mask files whose GI-mask files are the same files (one `-gi_mask_name` twice, or two names of one path), when both would write one data file at the same time | Refused at the sequence where the second would start writing that file. NCBI's files then depend on how its C++ runtime buffers two streams on one file. The log head and the removal of an old database of the `-out` name come first; the build then ends as after an error: its volume files are removed, and the GI-mask files written so far and the alias file stay. Where one of the two writes nothing, or their data files are written one after the other, LOSAT writes NCBI's files. |
+| `-gi_mask` with two mask files whose GI-mask files are the same files (one `-gi_mask_name` twice, or two names of one path), when both would write one data file at the same time | Refused at the sequence where the second would start writing that file. NCBI's files then depend on how its C++ runtime buffers two streams on one file. The log head and the removal of an old database of the `-out` name come first. Where one of the two writes nothing, or their data files are written one after the other, LOSAT writes NCBI's files. |
 | `-input_type asn1_txt`, `asn1_bin` with titles outside the explicit, source-taxname, and default protein paths | Refused (`MolInfo` tech prefix/suffix, `Unverified`/`Unreviewed` title prefix, feature-derived protein names, `BioSource` modifiers, empty-title RefSeq `NC`/`NM`/`NR`, `WGS`/`TSA`/`TLS`, `PDB`, patent, segmented/map, and `AutoDef` title generation). Sequences with explicit titles, `ASN1_BlastDefLine` headers, `CFastaReader` user objects, source taxname titles, and default protein titles work. |
+| `-input_type asn1_txt`, `asn1_bin` with an object whose annotations NCBI's object manager reports with a memory address (an empty location: `Empty region in 0x...`) or crashes on, or with an element stated as `NULL` that makeblastdb reads | Refused where NCBI meets it; the build's files are removed. NCBI's other messages about the annotations, the exceptions of their checks, and the messages after `Failed to parse location of` are written as NCBI writes them. See [Rare and pathological inputs](refusals-edge-cases.md#makeblastdb). |
 | `-input_type blastdb` with an empty `-in` and no `-title` | Refused. NCBI reads the title of a database that is not there and crashes. |
 | `[BLAST] LONG_SEQID`, or a `[BLAST] MAX_SEQID_LENGTH` that `makeblastdb` would use with `-parse_seqids` | Refused. They change which ids are parsed. |
-| `DIAG_*` variables and other `NCBI_CONFIG_*` entries outside the accepted list | Refused. |
+| `NCBI_CONFIG_*` entries outside the accepted list | Refused. |
 | A non-empty `NCBI_MAKEBLASTDB_DONT_SCAN_BIOSEQ_FOR_CFASTAREADER_USER_OBJECTS` with `-input_type fasta` | Refused. It changes which titles are stored for FASTA input. With `-input_type asn1_txt` and `asn1_bin`, it is read as in NCBI BLAST+. |
 | A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more: 4,294,967,293 to 4,294,967,295 bases of `A`, `C`, `G` and `T` in a row, or 4,294,967,295 bases in a row with other letters among them (the runs of `N` that NCBI makes of `>?` gap lines count) (`-dbtype nucl`) | Refused. NCBI crashes: it counts the bytes of the piece in 32 bits and gets 0. Other records of 4,294,967,296 letters or more are handled as NCBI handles them, with their length modulo 2^32. |
 | `SERIAL_VERIFY_DATA_READ` set to `NO`, `NEVER`, `DEFVALUE` or `DEFVALUE_ALWAYS` with a `-mask_data` file, an `-input_type asn1_txt` / `asn1_bin` input, or an `-input_type blastdb` database that lacks a member NCBI's reader requires | Refused where NCBI's error would stop the build, after the same output; the build's files are removed. NCBI reports the member as missing and goes on (with a database, it then stops with an error writing the database). Other runs with these values are answered as NCBI does. |
@@ -535,13 +560,14 @@ For the inputs below, NCBI BLAST+ 2.17.0's Python script exits with a Python tra
 
 ## On the list for a later release
 
-- The program `deltablast`.
 - `makeprofiledb -dbtype cobalt`.
 - `psiblast -phi_pattern` with more than one round, with `-html`, or with output formats other than `0`, `6`, `7`, `10` and `20`, and in
   the library and pylosat.
 - The `psiblast` output formats `13` to `16`.
 - `blast_formatter`: the output formats other than `0` to `4`, `6` to `12` and `20`, the pairwise, query-anchored and tabular formats of the translated programs' archives, and the values of an archive that it does not yet write (in the request or results of `11`, the results of `12`).
-- `-import_search_strategy` in `psiblast`, `rpsblast` and `rpstblastn`, and strategy files in binary or XML form.
+- `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast` and `rpstblastn`, and strategy files in binary or XML form.
+
+Not yet supported in `deltablast` (see [`deltablast`](#deltablast) above): `-show_domain_hits`, `-query_loc`, the output formats other than `0`, `6` and `7`, `-html` and `-export_search_strategy`.
 
 ## Out of scope: they need NCBI's servers
 

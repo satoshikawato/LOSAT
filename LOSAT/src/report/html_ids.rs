@@ -33,22 +33,14 @@ pub struct HtmlLinks {
 impl HtmlLinks {
     /// What NCBI's read `post` writes, asked by the report's writer where the read comes in the
     /// report: the posts to the run's diagnostics (standard error, or the caller's diagnostics in
-    /// the library API), and the line that NCBI writes to the process's standard error itself
-    /// (empty but for `InitConfig`'s `REGISTRY:`): the posts of a read of `./.ncbirc`
-    /// (`FormatterNcbirc::posts`), or those of a call of `InitConfig` by the report of the
-    /// search's `report`th format (`InitConfig::call_posts`: the report's first call, or each call
-    /// of a file whose read throws).
-    pub(crate) fn posts_of(
-        &self,
-        post: HtmlPost,
-        report: usize,
-    ) -> (std::borrow::Cow<'_, [u8]>, Vec<u8>) {
+    /// the library API): the posts of a read of `./.ncbirc` (`FormatterNcbirc::posts`), or those
+    /// of a call of `InitConfig` by the report of the search's `report`th format
+    /// (`InitConfig::call_posts`: the report's first call, or each call of a file whose read
+    /// throws).
+    pub(crate) fn posts_of(&self, post: HtmlPost, report: usize) -> std::borrow::Cow<'_, [u8]> {
         match post {
-            HtmlPost::Ncbirc => (std::borrow::Cow::Borrowed(self.ncbirc.posts()), Vec::new()),
-            HtmlPost::InitConfig => {
-                let (posts, line) = self.registry.call_posts(report);
-                (std::borrow::Cow::Owned(posts), line)
-            }
+            HtmlPost::Ncbirc => std::borrow::Cow::Borrowed(self.ncbirc.posts()),
+            HtmlPost::InitConfig => std::borrow::Cow::Owned(self.registry.call_posts(report)),
         }
     }
 }
@@ -385,7 +377,7 @@ fn rid(place: LinkPlace) -> &'static [u8] {
 /// (empty). The applications set no templates, so the WGS branch (only with `useTemplates`) is
 /// never taken. `MapProtocol` ends every kind, so every id URL calls `InitConfig`
 /// (`HtmlPost::InitConfig`, added to `posts`, whose text the report's writer writes at the URL's
-/// place: the posts and the `GETURL_DEBUG` line of the run's first call), and a malformed file's
+/// place: the posts of the run's first call), and a malformed file's
 /// exception is the `io::Error` of every call (§1.9 of SURVEY_T4).
 pub fn id_url(
     ids: &[ParsedSeqId],

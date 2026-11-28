@@ -867,7 +867,7 @@ pub fn formatting_handler_check_of_run(
 /// none of the run's formats `formats` links ids: the `./.ncbirc` of the prolog's references and
 /// of each query's description table and alignments (`FormatterNcbirc::read`) and NCBI's
 /// formatter registry (`InitConfig::read`:
-/// `FMTCFG`, `NCBI`, `GETURL_DEBUG` and the file), read once per run where each program checks
+/// `FMTCFG`, `NCBI` and the file), read once per run where each program checks
 /// its formats (`formatting_handler_check`), so that LOSAT's refusal of the file comes before
 /// the first byte; `database` is the `-db` value as NCBI keeps it (`database_name()`, `None` for
 /// `-subject`). One function for every search program: `app` is the running application whose

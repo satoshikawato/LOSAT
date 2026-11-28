@@ -563,6 +563,32 @@ impl LoaderIds {
         }
     }
 
+    /// What a load of `subject` by `handle` gives where `m_Ids` holds the handle with the
+    /// registrant `registrant`, which LOSAT does not know to have registered it last
+    /// (`!registrant.sure`): that registrant, in an order LOSAT does not know, as every check of
+    /// the holder takes it; where it is the subject's own sequence, with another sequence that may
+    /// have registered the handle last (`ambiguous`; one note of a batch registers its loads as a
+    /// set, `ScopeRecord::note`) for the words of LOSAT's refusal alone (review of line RG D-SO-5,
+    /// L6; re-review M1, D-SO-10).
+    fn unsure(
+        &self,
+        handle: HandleKey,
+        registrant: Registrant,
+        subject: &ParsedSubject,
+    ) -> Resolved {
+        let named = subject
+            .mine(registrant.sequence)
+            .then(|| self.ambiguous.get(&handle))
+            .flatten()
+            .and_then(|sequences| {
+                sequences
+                    .iter()
+                    .copied()
+                    .find(|&sequence| !subject.mine(sequence))
+            });
+        Resolved::Unknown(Some(registrant.sequence), ShownBy::Order, named)
+    }
+
     /// Whether `m_Ids` holds `handle` now.
     fn held(&self, handle: HandleKey) -> Held {
         let Some(entry) = self.entries.get(&handle) else {
@@ -797,11 +823,12 @@ impl LoaderIds {
 /// What a load of a Seq-align id gave in [`ScopeWalk`], as the scope's cache (`m_Seq_idMap`)
 /// keeps it: the sequence whose blob it holds and how it came to it, or a sequence whose place
 /// LOSAT does not know (`Unknown`: another sequence, `None` where LOSAT does not name it, may have
-/// come first), or a lookup that throws (never kept).
+/// come first; with the sequence that the words of LOSAT's refusal name, [`ShownInstead::named`]),
+/// or a lookup that throws (never kept).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Resolved {
     Blob(DbSequence, ShownBy),
-    Unknown(Option<DbSequence>, ShownBy),
+    Unknown(Option<DbSequence>, ShownBy, Option<DbSequence>),
     Throws,
     /// No Bioseq (the loader gave none: the lookup found nothing, or a sequence whose lines do
     /// not hold the id), which the scope keeps as unresolved: a later load of the id in the
@@ -836,6 +863,12 @@ pub enum ShownBy {
 pub struct ShownInstead {
     pub holder: Option<DbSequence>,
     pub by: ShownBy,
+    /// Where `holder` is `None` because the sequence that may have registered the id's handle
+    /// last is the subject's own, though one note of a batch registered it with others
+    /// ([`ScopeRecord::note`]): one of those others, which the words of LOSAT's refusal name
+    /// ([`ParsedSubject::shown_reason`]). The checks that decide by the holder never read it
+    /// (review of line RG D-SO-5, L6; re-review M1, D-SO-10).
+    pub named: Option<DbSequence>,
 }
 
 /// Inverted index built lazily for [`ScopePlaces`] only when `holders()` is actually queried
@@ -1023,7 +1056,10 @@ impl ScopePlaces {
             .iter()
             .any(|&(at, _)| self.sequence(at) != sequence)
         {
-            return Some((Resolved::Unknown(Some(sequence), ShownBy::Order), definite));
+            return Some((
+                Resolved::Unknown(Some(sequence), ShownBy::Order, None),
+                definite,
+            ));
         }
         Some((Resolved::Blob(sequence, by), definite))
     }
@@ -1086,7 +1122,7 @@ impl RecordedBatchScope {
         Some(if !unresolved && found.all(|sequence| sequence == first) {
             Resolved::Blob(first, ShownBy::Holder)
         } else {
-            Resolved::Unknown(None, ShownBy::Order)
+            Resolved::Unknown(None, ShownBy::Order, None)
         })
     }
 
@@ -1106,14 +1142,15 @@ impl RecordedBatchScope {
             {
                 Resolved::Blob(sequence, by)
             } else {
-                Resolved::Unknown(Some(sequence), ShownBy::Order)
+                Resolved::Unknown(Some(sequence), ShownBy::Order, None)
             },
         )
     }
 }
 
-/// What a run loaded before a walk of its reports' loads ([`LoadsBefore`], kept by
-/// `common::database::TaxdbRun::note_loaded`, the one producer):
+/// What a run loaded before a walk of its reports' loads ([`LoadsBefore`], noted batch by batch
+/// by `common::database::note_batch`, the one producer: the run's record,
+/// `TaxdbRun::note_loaded`, and a stop's copy, `TaxdbRun::loads_at_stop`):
 /// - the data loader's `m_Ids` ([`LoaderIds`], copy-on-write via `Arc`);
 /// - the compact `BlobKeys` of sequences that `m_Ids` may still hold as registrants (plus kept
 ///   scope sequences when the run keeps one scope, `keeps_scope != Some(false)`);
@@ -1123,7 +1160,7 @@ impl RecordedBatchScope {
 ///   `keeps_scope == Some(false)` so memory and lookup time stay bounded per batch), and the
 ///   run-wide scope (`all_scope`: populated only when `keeps_scope != Some(false)`, i.e. outfmt 5
 ///   or unknown, where lookups never filter out earlier batches).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScopeRecord {
     /// Whether the run keeps one scope across query batches (`Some(false)` for every format that
     /// calls `ResetScopeHistory`, `Some(true)` for outfmt 5, `None` when unknown / tests).
@@ -1154,8 +1191,8 @@ impl ScopeRecord {
         self.keeps_scope = keeps;
     }
 
-    /// Records the loads `loads` of the query batch `batch` (`None`: the loader's alone, as the
-    /// loads before a stop), each by the subject's own Seq-align id: its lookup in `m_Ids`, then
+    /// Records the loads `loads` of the query batch `batch`, each by the subject's own Seq-align
+    /// id: its lookup in `m_Ids`, then
     /// the blob that it gives ([`ParsedSubject::loaded_blob_ref`]), whose lines register every
     /// handle where its blob id is new (where it is not, and the run has more than
     /// [`BLOBS_KEPT`] blob ids, they may register again), and its id resolves to it; an id whose
@@ -1164,7 +1201,7 @@ impl ScopeRecord {
     /// the note's loads decides, which LOSAT does not know: a later read asks the loader).
     pub fn note<'p>(
         &mut self,
-        batch: Option<usize>,
+        batch: usize,
         subjects: impl IntoIterator<Item = &'p ParsedSubject>,
     ) {
         let mut loads: Vec<(&ParsedSubject, LoadedBlobRef)> = Vec::new();
@@ -1262,9 +1299,6 @@ impl ScopeRecord {
         if self.many_blobs.is_none() && self.blob_ids.len() > BLOBS_KEPT {
             self.many_blobs = Some(note);
         }
-        let Some(batch) = batch else {
-            return;
-        };
         unresolved.retain(|&handle| self.ids.held(handle) == Held::Absent);
         if loads.is_empty() && unresolved.is_empty() {
             return;
@@ -1374,7 +1408,8 @@ impl ScopeRecord {
 pub type SharedRecord = std::sync::Arc<std::sync::RwLock<ScopeRecord>>;
 
 /// What a run loaded before the reports that [`HitLoads::of`] walks
-/// (`common::database::TaxdbRun::loads_before`, the one producer): the record of the batches,
+/// (`common::database::TaxdbRun::loads_of`, the one producer from a record, of the run's record or
+/// a stop's copy; `LoadsBefore::after_calls` without one): the record of the batches,
 /// psiblast's rounds and their PSSM reads before ([`ScopeRecord`], as it was: its first `notes`
 /// notes and `loads` loads), the query batch of the reports' first report (`batch`, whose scope
 /// the record's last batch is where they are the same; `None`: the record's last batch), and
@@ -1455,6 +1490,11 @@ impl LoadsBefore {
     /// The query batch of the reports (`None`: not named).
     pub fn batch(&self) -> Option<usize> {
         self.batch
+    }
+
+    /// Whether calls of the run before this one loaded sequences that no record here holds.
+    pub fn after_unrecorded_calls(&self) -> bool {
+        self.unrecorded
     }
 
     /// The sequences that the loader's record held for the handle of `subject`'s Seq-align id
@@ -1752,7 +1792,7 @@ impl ScopeWalk {
     fn place(registrant: Registrant) -> Resolved {
         match registrant.sure {
             true => Resolved::Blob(registrant.sequence, ShownBy::Holder),
-            false => Resolved::Unknown(Some(registrant.sequence), ShownBy::Order),
+            false => Resolved::Unknown(Some(registrant.sequence), ShownBy::Order, None),
         }
     }
 
@@ -1778,15 +1818,15 @@ impl ScopeWalk {
             (Some((exact, false)), Some((weak, _))) => {
                 let (holder, by) = match weak {
                     Resolved::Blob(sequence, by) => (Some(sequence), by),
-                    Resolved::Unknown(holder, by) => (holder, by),
+                    Resolved::Unknown(holder, by, _) => (holder, by),
                     Resolved::Throws | Resolved::Nothing => (None, ShownBy::Order),
                 };
                 let holder = holder.or(match exact {
                     Resolved::Blob(sequence, _) => Some(sequence),
-                    Resolved::Unknown(holder, _) => holder,
+                    Resolved::Unknown(holder, _, _) => holder,
                     Resolved::Throws | Resolved::Nothing => None,
                 });
-                Some((Resolved::Unknown(holder, by), true))
+                Some((Resolved::Unknown(holder, by, None), true))
             }
             (Some((_, true)), _) => unreachable!("definite exact match returned above"),
         }
@@ -1922,7 +1962,7 @@ impl ScopeWalk {
     /// lines ([`LoaderIds::maybe_use`]). When `subject.mine(sequence)`, reads `subject` directly
     /// with zero lookup or allocation.
     fn relock(&mut self, subject: &ParsedSubject, resolved: Option<Resolved>) {
-        let Some(Resolved::Blob(sequence, _) | Resolved::Unknown(Some(sequence), _)) = resolved
+        let Some(Resolved::Blob(sequence, _) | Resolved::Unknown(Some(sequence), _, _)) = resolved
         else {
             return;
         };
@@ -1965,7 +2005,7 @@ impl ScopeWalk {
                 Held::Maybe(registrant) => {
                     self.ids.maybe_use(handle, registrant);
                     return Some(match subject.mine(registrant.sequence) {
-                        true => Resolved::Unknown(Some(registrant.sequence), ShownBy::Order),
+                        true => Resolved::Unknown(Some(registrant.sequence), ShownBy::Order, None),
                         false => Self::place(registrant),
                     });
                 }
@@ -1975,7 +2015,7 @@ impl ScopeWalk {
                 // The find marks the handle used.
                 self.ids.use_now(handle, registrant);
                 if !registrant.sure {
-                    return Some(Resolved::Unknown(Some(registrant.sequence), ShownBy::Order));
+                    return Some(self.ids.unsure(handle, registrant, subject));
                 }
                 if subject.mine(registrant.sequence) && subject.bioseq_load_throws() {
                     // Added by a load before whose Bioseq's build threw: it throws again.
@@ -1997,7 +2037,7 @@ impl ScopeWalk {
         }
         if self.before.unrecorded {
             if let Some(holder) = subject.resolution.unrecorded.loader.first() {
-                return Some(Resolved::Unknown(holder, ShownBy::Calls));
+                return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
         }
         if subject.load_throws_by_id() {
@@ -2084,6 +2124,7 @@ impl ScopeWalk {
         Some(ShownInstead {
             holder: one.or(other).and_then(|shown| shown.holder),
             by: ShownBy::Display,
+            named: None,
         })
     }
 
@@ -2100,6 +2141,7 @@ impl ScopeWalk {
             HitLoad::Shown(shown) => Some(ShownInstead {
                 holder: shown.holder,
                 by: ShownBy::Display,
+                named: None,
             }),
             _ => None,
         }
@@ -2110,13 +2152,16 @@ impl ScopeWalk {
         if one == other {
             return one;
         }
-        let holder = [one, other].into_iter().find_map(|load| match load {
-            HitLoad::Shown(shown) => shown.holder,
-            _ => None,
-        });
+        let shown = |part: fn(ShownInstead) -> Option<DbSequence>| {
+            [one, other].into_iter().find_map(|load| match load {
+                HitLoad::Shown(shown) => part(shown),
+                _ => None,
+            })
+        };
         HitLoad::Shown(ShownInstead {
-            holder,
+            holder: shown(|shown| shown.holder),
             by: ShownBy::Order,
+            named: shown(|shown| shown.named),
         })
     }
 
@@ -2151,12 +2196,16 @@ impl ScopeWalk {
                                     Some(resolved)
                                 }
                                 other => {
-                                    let (holder, by) = match other {
-                                        Some(Resolved::Blob(holder, by)) => (Some(holder), by),
-                                        Some(Resolved::Unknown(holder, by)) => (holder, by),
-                                        _ => (Some(sequence), ShownBy::Order),
+                                    let (holder, by, named) = match other {
+                                        Some(Resolved::Blob(holder, by)) => {
+                                            (Some(holder), by, None)
+                                        }
+                                        Some(Resolved::Unknown(holder, by, named)) => {
+                                            (holder, by, named)
+                                        }
+                                        _ => (Some(sequence), ShownBy::Order, None),
                                     };
-                                    Some(Resolved::Unknown(holder, by))
+                                    Some(Resolved::Unknown(holder, by, named))
                                 }
                             }
                         }
@@ -2203,7 +2252,7 @@ impl ScopeWalk {
         // of may hold a holder that LOSAT lists from the database (`ScopeHolders::scope`).
         if scope && self.keeps_scope && self.before.unrecorded {
             if let Some(holder) = subject.resolution.unrecorded.scope.first() {
-                return Some(Resolved::Unknown(holder, ShownBy::Calls));
+                return Some(Resolved::Unknown(holder, ShownBy::Calls, None));
             }
         }
         self.loader(subject, handle)
@@ -2218,10 +2267,12 @@ impl ScopeWalk {
             Some(Resolved::Blob(sequence, by)) => HitLoad::Shown(ShownInstead {
                 holder: Some(sequence),
                 by,
+                named: None,
             }),
-            Some(Resolved::Unknown(holder, by)) => HitLoad::Shown(ShownInstead {
+            Some(Resolved::Unknown(holder, by, named)) => HitLoad::Shown(ShownInstead {
                 holder: holder.filter(|&holder| !subject.mine(holder)),
                 by,
+                named,
             }),
         }
     }
@@ -2460,7 +2511,7 @@ impl ScopeWalk {
                 }
                 let blob_load = if self.many_blobs() {
                     match resolved {
-                        Resolved::Blob(seq, _) | Resolved::Unknown(Some(seq), _) => {
+                        Resolved::Blob(seq, _) | Resolved::Unknown(Some(seq), _, _) => {
                             if subject.mine(seq) {
                                 Some(AloneBlobLoad {
                                     sequence: seq,
@@ -2519,7 +2570,9 @@ impl ScopeWalk {
                 Held::Maybe(registrant) => {
                     return AloneResult {
                         resolved: Some(match subject.mine(registrant.sequence) {
-                            true => Resolved::Unknown(Some(registrant.sequence), ShownBy::Order),
+                            true => {
+                                Resolved::Unknown(Some(registrant.sequence), ShownBy::Order, None)
+                            }
                             false => Self::place(registrant),
                         }),
                         requested_use: Some((handle, registrant, true)),
@@ -2531,10 +2584,7 @@ impl ScopeWalk {
             if let Some(registrant) = registrant {
                 if !registrant.sure {
                     return AloneResult {
-                        resolved: Some(Resolved::Unknown(
-                            Some(registrant.sequence),
-                            ShownBy::Order,
-                        )),
+                        resolved: Some(self.ids.unsure(handle, registrant, subject)),
                         requested_use: Some((handle, registrant, false)),
                         blob_load: None,
                     };
@@ -2571,7 +2621,7 @@ impl ScopeWalk {
         if self.before.unrecorded {
             if let Some(holder) = subject.resolution.unrecorded.loader.first() {
                 return AloneResult {
-                    resolved: Some(Resolved::Unknown(holder, ShownBy::Calls)),
+                    resolved: Some(Resolved::Unknown(holder, ShownBy::Calls, None)),
                     requested_use: None,
                     blob_load: None,
                 };
@@ -3252,76 +3302,6 @@ impl ParsedSubject {
         }
     }
 
-    // No NCBI counterpart: the keys of LOSAT's own check before a search whether any load can be
-    // given another sequence (`common::database::reports_may_refuse`).
-    /// The keys by which NCBI's places can find the blob that a load of this subject loads
-    /// ([`ParsedSubject::loaded_blob_ref`]: each line's exact handles, and the scope's keys of the
-    /// line of its Bioseq), each with that blob's ordinal id (`held`), and those by which a load of
-    /// its Seq-align id looks for one: its handle in `m_Ids` (`sought`), and the keys of the
-    /// scope's index (`scope_sought`, which only a load one by one reads, `ScopeWalk::bulk`): one
-    /// key space, so that a key held by a blob that is neither the subject's nor its lookup's
-    /// means that a load may give another sequence (a key of 64 bits: two keys that share one only
-    /// make the check refuse more).
-    pub fn place_keys(
-        &self,
-        held: &mut Vec<(u64, u32)>,
-        (sought, scope_sought): (&mut Vec<u64>, &mut Vec<u64>),
-    ) {
-        fn tagged(tag: u64, key: u64) -> u64 {
-            key.rotate_left(17 * tag as u32) ^ tag.wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        }
-        if let Some(blob) = self.loaded_blob_ref() {
-            let ordinal = blob.sequence().ordinal();
-            let line = blob.line();
-            match blob {
-                LoadedBlobRef::Own { .. } => {
-                    for (at, defline) in self.set.deflines.iter().enumerate() {
-                        for id in &defline.ids {
-                            if let Some(h) = handle_key(id) {
-                                held.push((tagged(0, h as u64), ordinal));
-                            }
-                            if at == line {
-                                let mut scope = Vec::new();
-                                crate::seqid::defline_set::scope_keys(id, &mut scope);
-                                held.extend(scope.into_iter().map(|k| (tagged(1, k), ordinal)));
-                                let mut kinds = Vec::new();
-                                crate::seqid::id_scope::kind_keys(id, &mut kinds);
-                                held.extend(kinds.into_iter().map(|k| (tagged(2, k), ordinal)));
-                            }
-                        }
-                    }
-                }
-                LoadedBlobRef::External { blob, .. } => {
-                    held.extend(
-                        blob.all_handles()
-                            .iter()
-                            .map(|&h| (tagged(0, h as u64), ordinal)),
-                    );
-                    held.extend(
-                        blob.line_scope(line)
-                            .iter()
-                            .map(|&k| (tagged(1, k), ordinal)),
-                    );
-                    held.extend(
-                        blob.line_kinds(line)
-                            .iter()
-                            .map(|&k| (tagged(2, k), ordinal)),
-                    );
-                }
-            }
-        }
-        let keys = self.id_keys();
-        sought.extend(keys.handle.map(|h| tagged(0, h as u64)));
-        scope_sought.extend(keys.scope.iter().map(|&k| tagged(1, k)));
-        scope_sought.extend(keys.weak.iter().map(|&k| tagged(2, k)));
-    }
-
-    /// The ordinal id of the sequence that the lookup of this subject's Seq-align id gives
-    /// first where it is another one (`ScopeResolution::gives`).
-    pub fn lookup_gives_ordinal(&self) -> Option<u32> {
-        self.resolution.gives.map(DbSequence::ordinal)
-    }
-
     /// Whether this subject's Seq-align id has no `CSeq_id_Handle` key that LOSAT knows
     /// (`seqid::mask_handle::mask_handle_key`: a giim id, or a Textseq-id with neither accession
     /// nor name), so that the stop of a prefetch takes any load for one that may register it.
@@ -3429,7 +3409,7 @@ impl ParsedSubject {
                     || "the sequences that the calls of the run before loaded".to_owned(),
                     str::to_owned,
                 ),
-            ShownBy::Order | ShownBy::Holder | ShownBy::Weak | ShownBy::Display => match shown.holder {
+            ShownBy::Order | ShownBy::Holder | ShownBy::Weak | ShownBy::Display => match shown.holder.or(shown.named) {
                 Some(other) => format!(
                     "whether database sequence {other}, which also holds it, is loaded before it (an order of NCBI BLAST+'s loads that their Seq-ids do not decide)"
                 ),
@@ -4129,7 +4109,7 @@ impl ParsedSubject {
     }
 
     /// Whether some definition line has an id that `seq_id_list` replaces by the first word of
-    /// the generated title (`replaces_an_id`; `all_tabular_ids`, `lookup_failure`).
+    /// the generated title (`replaces_an_id`; `all_tabular_ids`).
     fn has_replaced_id(&self) -> bool {
         self.set
             .deflines
@@ -4188,7 +4168,7 @@ impl ParsedSubject {
     /// there (the title is then not made). `Err` where NCBI's `x_CleanAndCompress` reads past the
     /// end of the title (NCBI crashes) and the other refusals of `generated_title_word`.
     /// `Ok(None)` where `GenerateDefline` throws for that title (a title in no encoding that
-    /// `CUtf8::GuessEncoding` recognises): `GetSeqIdList` makes no ids (`lookup_failure`).
+    /// `CUtf8::GuessEncoding` recognises): `GetSeqIdList` makes no ids.
     fn title_word(&self, protein: bool) -> Result<Option<Vec<u8>>, &'static str> {
         if !replaces_an_id(&self.target().ids) {
             return Ok(Some(Vec::new()));
@@ -4277,7 +4257,7 @@ impl ParsedSubject {
     }
 
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
-    /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws (`lookup_failure`).
+    /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
@@ -4293,33 +4273,6 @@ impl ParsedSubject {
             field(TabularId::Accession),
             field(TabularId::AccessionVersion),
         ]))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:862-869
-    /// Which of NCBI's lookups of the subject's tabular ids throw (`report::tabular::FailedLookup`):
-    /// `SetSubjectId` where the subject Bioseq's ids hold one that `GetSeqIdList` replaces
-    /// (`lcl|Subject_`, `gnl|BL_ORD_ID`) and `GenerateDefline` throws, `x_SetSubjectIds` where a
-    /// definition line holds one (a `-subject` record's ids are not looked up there), with
-    /// whether a definition line has no Seq-id (`LookupFailure::lineless`, at which `sallacc`
-    /// stops); `None` where neither throws and every line has a Seq-id. `Err` as `tabular_ids`'.
-    pub fn lookup_failure(
-        &self,
-        protein: bool,
-    ) -> Result<Option<super::tabular::LookupFailure>, &'static str> {
-        let subject_id = replaces_an_id(&self.target().ids);
-        let all_ids = !self.record && self.has_replaced_id();
-        let lineless = self.has_lineless_line();
-        let failed = (subject_id || all_ids) && self.generated_title_word(protein)?.is_none();
-        Ok(
-            (failed || lineless).then_some(super::tabular::LookupFailure {
-                subject_id: failed && subject_id,
-                all_ids: failed && all_ids,
-                bioseq: false,
-                length: false,
-                lineless,
-                map_length: false,
-            }),
-        )
     }
 
     /// The Seq-align id as `sallseqid` and `sallacc` print it (`tabular_id` of the id alone,
@@ -4488,7 +4441,7 @@ impl ParsedSubject {
     /// Whether some definition line has no Seq-id (a hand-edited database; makeblastdb writes
     /// none such). NCBI's formatters take the best id of its empty list, a null reference, where
     /// they walk the lines: each format's `catch` decides what it writes (`description_line`,
-    /// `heading`, `xml_hit`, `SubjectNames::of_parsed`, `lookup_failure`, `tax_deflines`).
+    /// `heading`, `xml_hit`, `SubjectNames::of_parsed`, `tax_deflines`).
     pub fn has_lineless_line(&self) -> bool {
         self.set
             .deflines
@@ -6513,6 +6466,7 @@ impl HitLoads {
             let mut shown = others.next().map(|holder| ShownInstead {
                 holder: Some(holder),
                 by: ShownBy::Order,
+                named: None,
             });
             // A description line's second lookup by the display id (`ScopeWalk::display`).
             if shown.is_none() {
@@ -6525,6 +6479,7 @@ impl HitLoads {
                         .map(|holder| ShownInstead {
                             holder: Some(holder),
                             by: ShownBy::Display,
+                            named: None,
                         })
                 });
             }
@@ -6941,14 +6896,6 @@ impl RunLoads {
             walk.as_mut().expect("set above")
         })
     }
-}
-
-// No NCBI counterpart: LOSAT's check that no two sequences of a database are joined
-// (`common::database::reports_may_refuse`).
-/// Adds to `keys` the keys of the Seq-align id of `subject` (`defline_set::match_keys`): two
-/// subjects that the reports join (`joined_in_reports`) share one.
-pub fn join_keys(subject: &ParsedSubject, keys: &mut Vec<u64>) {
-    crate::seqid::defline_set::match_keys(&subject.alignment_id, keys);
 }
 
 /// The keys of the Seq-align id of `subject` as NCBI's scope finds it

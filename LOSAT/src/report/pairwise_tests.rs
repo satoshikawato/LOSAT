@@ -52,8 +52,7 @@ fn subject_set_database_lines_print_totals_of_2_to_the_32_letters_or_more() {
 // (`ReportWrite::ncbi_flush`, line RG item T6a; line RG T4a1's review note N3 had kept each
 // program's flushes of dev): blastp's driver (blastp, psiblast, rpsblast), megablast and the
 // other blastn tasks, blastx, rpstblastn, tblastn (also with `-in_pssm`) and tblastx, the plain
-// prolog and the `-html` one (line RG T4a2 review B4: blastp's `-html -out /dev/full` with
-// `GETURL_DEBUG` wrote `REGISTRY: .ncbirc` before NCBI's write error).
+// prolog and the `-html` one.
 #[test]
 fn every_prolog_flushes_after_its_two_newlines() {
     /// Keeps what is written and the number of bytes written at each flush of NCBI's, and at
@@ -1358,7 +1357,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
 /// no file for the id links.
 fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
     crate::report::html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of("blastp", None, false).unwrap(),
+        registry: crate::report::formatter_registry::InitConfig::of("blastp", None).unwrap(),
         db_name: Vec::new(),
         nucleotide: false,
         ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(

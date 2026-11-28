@@ -104,6 +104,11 @@ fn remove_dir(path: &Path) -> bool {
 /// got the name `dst`. An existing destination is removed first (`remove`, a directory with its
 /// contents); one that stays makes the rename fail, and `src` keeps its name.
 pub(crate) fn rename_overwrite(src: &Path, dst: &Path) -> bool {
+    if crate::report::run_files::check_disk_path(src).is_err()
+        || crate::report::run_files::check_disk_path(dst).is_err()
+    {
+        return false;
+    }
     let Some(src_type) = entry_type(src) else {
         return false;
     };

@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::blast_util::ncbi_int4_from_double;
 use crate::utils::glibc_fma_libm::GlibcLibm;
 
 /// BLOSUM62 ungapped (kbp_std).
@@ -122,11 +123,15 @@ const SPACES: [i64; 12] = [
 ];
 
 // The owner gives the bits of the code it replaced on valid blocks: the hit-saving and word
-// cutoffs of the protein programs (the port raised to 1, with and without the decay) and BLASTN's
-// two copies (x86-64 `INT_MIN`; the ungapped one at its only e-value, where its order of the
-// clamp and the decay, the reverse of NCBI's, cannot change a bit).
+// cutoffs of all programs (`FiniteQuotient`: PD-LOSAT-NCBI-DEFECTS exception 8, Owner 2026-11-28
+// Q-ETOS8=B), matching BLASTN's old `INT_MIN` copies on every finite quotient (and the ungapped
+// one at its only e-value, where its order of the clamp and the decay, the reverse of NCBI's,
+// cannot change a bit).
 #[test]
 fn the_owner_gives_the_cutoffs_of_the_copies_it_replaced() {
+    assert_eq!(CutoffConversion::BLASTN, CutoffConversion::FiniteQuotient);
+    assert_eq!(CutoffConversion::TBLASTX, CutoffConversion::FiniteQuotient);
+    assert_eq!(CutoffConversion::PROTEIN, CutoffConversion::FiniteQuotient);
     for kbp in [blosum62_ungapped(), blosum62_gapped(), blastn_2_3()] {
         for &e in &EVALUES {
             for &ss in &SPACES {
@@ -142,17 +147,19 @@ fn the_owner_gives_the_cutoffs_of_the_copies_it_replaced() {
                         "{e} {ss} {rate} {kbp:?}"
                     );
                 }
-                assert_eq!(
-                    cutoff_score(e, &kbp, ss, None, CutoffConversion::X86Int4),
-                    blastn_before(e, ss, &kbp),
-                    "{e} {ss} {kbp:?}"
-                );
+                if (kbp.k * (ss as f64) / e.max(K_SMALL_FLOAT)).is_finite() {
+                    assert_eq!(
+                        cutoff_score(e, &kbp, ss, None, CutoffConversion::BLASTN),
+                        blastn_before(e, ss, &kbp),
+                        "{e} {ss} {kbp:?}"
+                    );
+                }
             }
         }
         for &ss in &SPACES {
             for rate in [0.0, 0.1, 0.5] {
                 assert_eq!(
-                    cutoff_score(0.05, &kbp, ss, Some(rate), CutoffConversion::X86Int4),
+                    cutoff_score(0.05, &kbp, ss, Some(rate), CutoffConversion::BLASTN),
                     blastn_ungapped_before(ss, rate, &kbp),
                     "{ss} {rate} {kbp:?}"
                 );
@@ -161,55 +168,65 @@ fn the_owner_gives_the_cutoffs_of_the_copies_it_replaced() {
     }
 }
 
-// blast_stat.c:4059-4061 (TBLASTX: PD-LOSAT-NCBI-DEFECTS exception 8; the other protein
-// programs: line PS DECISIONS 28): a quotient
-// `K searchsp / E` past the double takes `ln K + ln searchsp - ln E` under `FiniteQuotient`;
-// under `X86Int4` NCBI's x86-64 `INT_MIN` keeps the cutoff of 1.
+// blast_stat.c:4059-4061 (PD-LOSAT-NCBI-DEFECTS exception 8, Owner 2026-11-12 for TBLASTX and
+// 2026-11-28 Q-ETOS8=B for all eight programs including BLASTN): a quotient `K searchsp / E` past
+// the double takes `ln K + ln searchsp - ln E` under `FiniteQuotient` in every program.
 #[test]
-fn a_quotient_past_the_double_follows_the_callers_rule() {
+fn a_quotient_past_the_double_takes_the_finite_value() {
     let gapped = blosum62_gapped();
     let expected = ((0.041f64.glibc_ln() + (i64::MAX as f64).glibc_ln() - 1.0e-297f64.glibc_ln())
         / 0.267)
         .ceil();
     assert_eq!(expected, 2713.0);
+    let blastn = blastn_2_3();
+    let blastn_expected_max =
+        ((0.41f64.glibc_ln() + (i64::MAX as f64).glibc_ln() - 1.0e-297f64.glibc_ln()) / 0.625)
+            .ceil();
+    assert_eq!(blastn_expected_max, 1163.0);
     for evalue in [1e-300, 1e-297] {
-        assert_eq!(
-            karlin_etos_simple(evalue, &gapped, i64::MAX, CutoffConversion::FiniteQuotient),
-            2713
-        );
-        assert_eq!(
-            karlin_etos_simple(evalue, &gapped, i64::MAX, CutoffConversion::X86Int4),
-            i32::MIN
-        );
-        assert_eq!(
-            cutoff_score(evalue, &gapped, i64::MAX, None, CutoffConversion::X86Int4),
-            1
-        );
+        for conversion in [
+            CutoffConversion::BLASTN,
+            CutoffConversion::TBLASTX,
+            CutoffConversion::PROTEIN,
+        ] {
+            assert_eq!(
+                karlin_etos_simple(evalue, &gapped, i64::MAX, conversion),
+                2713
+            );
+            assert_eq!(
+                cutoff_score(evalue, &gapped, i64::MAX, None, conversion),
+                2713
+            );
+            assert_eq!(
+                karlin_etos_simple(evalue, &blastn, i64::MAX, conversion),
+                1163
+            );
+            assert_eq!(
+                cutoff_score(evalue, &blastn, i64::MAX, None, conversion),
+                1163
+            );
+        }
     }
     // The edge: the largest search space whose quotient at E = 1e-297 is finite, and the next.
-    let last_finite = (f64::MAX * 1.0e-297 / 0.041) as i64;
-    assert!((0.041 * last_finite as f64 / 1.0e-297).is_finite());
-    let finite = karlin_etos_simple(
-        1e-297,
-        &gapped,
-        last_finite,
-        CutoffConversion::FiniteQuotient,
-    );
-    assert_eq!(
-        finite,
-        ((0.041 * last_finite as f64 / 1.0e-297).glibc_ln() / 0.267).ceil() as i32
-    );
-    assert_eq!(
-        karlin_etos_simple(1e-297, &gapped, last_finite, CutoffConversion::X86Int4),
-        finite
-    );
-    let past = (last_finite as f64 * (1.0 + 1e-9)) as i64;
-    assert!(!(0.041 * past as f64 / 1.0e-297).is_finite());
-    let overflowed = karlin_etos_simple(1e-297, &gapped, past, CutoffConversion::FiniteQuotient);
-    assert!(
-        (finite..=finite + 1).contains(&overflowed),
-        "{finite} {overflowed}"
-    );
+    for (kbp, conversion) in [
+        (gapped, CutoffConversion::PROTEIN),
+        (blastn, CutoffConversion::BLASTN),
+    ] {
+        let last_finite = (f64::MAX * 1.0e-297 / kbp.k) as i64;
+        assert!((kbp.k * last_finite as f64 / 1.0e-297).is_finite());
+        let finite = karlin_etos_simple(1e-297, &kbp, last_finite, conversion);
+        assert_eq!(
+            finite,
+            ((kbp.k * last_finite as f64 / 1.0e-297).glibc_ln() / kbp.lambda).ceil() as i32
+        );
+        let past = (last_finite as f64 * (1.0 + 1e-9)) as i64;
+        assert!(!(kbp.k * past as f64 / 1.0e-297).is_finite());
+        let overflowed = karlin_etos_simple(1e-297, &kbp, past, conversion);
+        assert!(
+            (finite..=finite + 1).contains(&overflowed),
+            "{finite} {overflowed}"
+        );
+    }
 }
 
 // blast_stat.c:4051-4057: a negative Lambda, K or H gives `BLAST_SCORE_MIN` (H = 0 is valid);
@@ -217,79 +234,78 @@ fn a_quotient_past_the_double_follows_the_callers_rule() {
 #[test]
 fn an_invalid_block_keeps_the_cutoff() {
     let gapped = blosum62_gapped();
-    for conversion in [CutoffConversion::FiniteQuotient, CutoffConversion::X86Int4] {
-        assert!(karlin_etos_simple(1000.0, &gapped, 1_000_000, conversion) > 1);
-        for invalid in [
-            KarlinParams {
-                lambda: -0.267,
-                ..gapped
-            },
-            KarlinParams {
-                k: -0.041,
-                ..gapped
-            },
-            KarlinParams { h: -0.14, ..gapped },
-            KarlinParams {
-                h: f64::NEG_INFINITY,
-                ..gapped
-            },
-        ] {
-            assert_eq!(
-                karlin_etos_simple(1000.0, &invalid, 1_000_000, conversion),
-                BLAST_SCORE_MIN
-            );
-            assert_eq!(
-                cutoff_score(1e-10, &invalid, 1_000_000, None, conversion),
-                1
-            );
-            // Not -1: E is written back as the e-value of the cutoff 1, -1 for such a block.
-            let (mut s, mut e) = (1, 1.0);
-            blast_cutoffs(&mut s, &mut e, &invalid, 1_000_000, Some(0.1), conversion);
-            assert_eq!((s, e), (1, -1.0 / 0.9));
-        }
-        assert_eq!(
-            karlin_etos_simple(
-                1000.0,
-                &KarlinParams { h: 0.0, ..gapped },
-                1_000_000,
-                conversion
-            ),
-            karlin_etos_simple(1000.0, &gapped, 1_000_000, conversion)
-        );
-        // A block of -1s: neither the cutoff nor E changes.
-        let minus_one = KarlinParams {
-            lambda: -1.0,
-            k: -1.0,
-            h: -1.0,
+    let conversion = CutoffConversion::FiniteQuotient;
+    assert!(karlin_etos_simple(1000.0, &gapped, 1_000_000, conversion) > 1);
+    for invalid in [
+        KarlinParams {
+            lambda: -0.267,
             ..gapped
-        };
-        let (mut s, mut e) = (7, 0.5);
-        blast_cutoffs(&mut s, &mut e, &minus_one, 1_000_000, Some(0.1), conversion);
-        assert_eq!((s, e), (7, 0.5));
+        },
+        KarlinParams {
+            k: -0.041,
+            ..gapped
+        },
+        KarlinParams { h: -0.14, ..gapped },
+        KarlinParams {
+            h: f64::NEG_INFINITY,
+            ..gapped
+        },
+    ] {
+        assert_eq!(
+            karlin_etos_simple(1000.0, &invalid, 1_000_000, conversion),
+            BLAST_SCORE_MIN
+        );
+        assert_eq!(
+            cutoff_score(1e-10, &invalid, 1_000_000, None, conversion),
+            1
+        );
+        // Not -1: E is written back as the e-value of the cutoff 1, -1 for such a block.
+        let (mut s, mut e) = (1, 1.0);
+        blast_cutoffs(&mut s, &mut e, &invalid, 1_000_000, Some(0.1), conversion);
+        assert_eq!((s, e), (1, -1.0 / 0.9));
     }
+    assert_eq!(
+        karlin_etos_simple(
+            1000.0,
+            &KarlinParams { h: 0.0, ..gapped },
+            1_000_000,
+            conversion
+        ),
+        karlin_etos_simple(1000.0, &gapped, 1_000_000, conversion)
+    );
+    // A block of -1s: neither the cutoff nor E changes.
+    let minus_one = KarlinParams {
+        lambda: -1.0,
+        k: -1.0,
+        h: -1.0,
+        ..gapped
+    };
+    let (mut s, mut e) = (7, 0.5);
+    blast_cutoffs(&mut s, &mut e, &minus_one, 1_000_000, Some(0.1), conversion);
+    assert_eq!((s, e), (7, 0.5));
 }
 
 // blast_stat.c:4108-4121: E not above 0 (0, negative, NaN: `-evalue -nan` passes NCBI's option
 // check) leaves the score from E at 1.
 #[test]
 fn an_evalue_not_above_zero_gives_one() {
-    let gapped = blosum62_gapped();
-    for conversion in [CutoffConversion::FiniteQuotient, CutoffConversion::X86Int4] {
+    let conversion = CutoffConversion::FiniteQuotient;
+    for kbp in [blosum62_gapped(), blastn_2_3()] {
         for e in [0.0, -1.0, f64::NAN, -f64::NAN, f64::NEG_INFINITY] {
             assert_eq!(
-                cutoff_score(e, &gapped, 1_000_000_000, None, conversion),
+                cutoff_score(e, &kbp, 1_000_000_000, None, conversion),
                 1,
                 "{e}"
             );
             assert_eq!(
-                cutoff_score(e, &gapped, 1_000_000_000, Some(0.1), conversion),
+                cutoff_score(e, &kbp, 1_000_000_000, Some(0.1), conversion),
                 1,
                 "{e}"
             );
         }
         // +inf is above 0: its score is below 1 in any search space.
         assert_eq!(
-            cutoff_score(f64::INFINITY, &gapped, 1_000_000_000, None, conversion),
+            cutoff_score(f64::INFINITY, &kbp, 1_000_000_000, None, conversion),
             1
         );
     }

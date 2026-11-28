@@ -8,7 +8,7 @@ The differences you are most likely to meet in everyday use:
 
 - [A local `-subject` search of `tblastx` and `tblastn` translates the subject with `-db_gencode`](#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode); NCBI uses genetic code 1 there.
 - [`-db` output is the same at every `-num_threads`](#-db-output-does-not-depend-on--num_threads), and [`-subject` searches use the threads you ask for](#threads-with--subject).
-- [`tblastx` reports hits on large genome pairs](#tblastx-word-cutoff-on-large-genome-pairs) where NCBI BLAST+ runs out of memory or time.
+- [`tblastx` on large genome pairs and all search programs at very small `-evalue` keep finite cutoffs](#cutoff-quotients-past-the-range-of-a-double) where NCBI BLAST+ overflows a double and runs out of memory or time.
 - [A `-query`, `-subject` or `makeblastdb -in` file named `.gz`, `.bz2` or `.zst` is read through its decompressor](#compressed--query--subject-and--in).
 - [On macOS, the last digit of a full-precision E value can differ by 1](#last-digit-of-a-full-precision-value-on-macos).
 - [SAM output (`-outfmt 17`) records LOSAT's command line](#sam-output-the-cl-tag).
@@ -27,11 +27,11 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **Why.** NCBI searches the sequence with a code you did not ask for. LOSAT searches with the code you asked for. `tblastn` also accepts genetic code 32 (NCBI's `tblastn` does not list it).
 - **Records.** [The decision record on genetic codes for local tblastx subjects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md), [the decision record on genetic code 32 for local tblastn subjects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md).
 
-### `tblastx` word cutoff on large genome pairs
+### Cutoff quotients past the range of a double
 
-- **What you see.** LOSAT writes hits where NCBI BLAST+ 2.17.0 runs out of memory or time without output.
-- **When.** `tblastx` with default options on ordinary genome pairs, when a cutoff in NCBI's statistics overflows a double. In one test (a 1.2 Mb query against a 5.5 Mb genome) NCBI crashed after 44 GB, or wrote nothing in 4 hours with 300 GB; LOSAT wrote 88,562 rows in 2 minutes. Where the value stays finite, both give the same bytes. With an extreme `-searchsp` and `-evalue` on small inputs, NCBI reports more rows than LOSAT.
-- **Why.** NCBI turns the overflow into a cutoff of 1 through a C conversion that is undefined. LOSAT keeps the mathematically equal finite cutoff.
+- **What you see.** In `tblastx` on large genome pairs, LOSAT writes hits where NCBI BLAST+ 2.17.0 runs out of memory or time without output. In `blastn` on large genome pairs with `-evalue 1e-300`, LOSAT finishes in seconds with low memory instead of extending every seed, and a few tied alignments can choose another equal-score alignment that matches NCBI's own finite-quotient output (e.g. `-evalue 1e-290`). On extreme `-searchsp` and `-evalue 1e-300` inputs, x86-64 NCBI BLAST+ can report extra rows that LOSAT does not (`blastn`, `tblastx`, `blastx -ungapped`).
+- **When.** Any of the eight search programs (`blastn`, `tblastx`, `tblastn`, `blastx`, `blastp`, `psiblast`, `rpsblast`, `rpstblastn`) when `K * searchsp / E` in NCBI's cutoff calculation overflows a double (above about `1.8e11` for `K * searchsp` with `E <= 1e-297`, or a larger search space with a larger `-evalue`). `tblastx` reaches this with default options on ordinary genome pairs (1.2 Mb against 5.5 Mb: NCBI crashed after 44 GB or wrote nothing in 4 hours with 300 GB; LOSAT wrote 88,562 rows in 2 minutes). `blastn` reaches it on ordinary genome pairs with `-evalue 1e-300` (E. coli MG1655 against O157:H7 Sakai, `-task blastn`, 1 thread: NCBI 196 s and 1.19 GiB, LOSAT 9.7 s and 61 MiB; 1 of 476 rows and 6 of 455 `megablast` rows take another equal-score alignment, all 931 present byte for byte in NCBI's `-evalue 1e-290` output). Where `K * searchsp / E` stays finite, both give the same bytes.
+- **Why.** NCBI turns the overflow into a cutoff of 1 through a C conversion of `+inf` to `Int4` that is undefined (giving `INT_MIN` on x86-64 and `INT_MAX` on aarch64). LOSAT keeps the mathematically equal finite cutoff `ln K + ln searchsp - ln E` across all eight search programs.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
 ### Very many short queries, or a very short query, against one subject

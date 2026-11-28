@@ -53,8 +53,9 @@ use crate::report::run_files::{OpenFiles, OpenedFile};
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::asn_types::write::write_value;
+use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::seqalign::{
@@ -778,12 +779,13 @@ impl SeqAnnotDocument for ArchiveDocument<'_> {
         self.desc
     }
 
-    /// Each Seq-align as the archive holds it (`asn_types::write::write_value`): NCBI's
-    /// formatter writes the objects it read.
+    /// Each Seq-align as the archive holds it (`asn_types::write::write_value`, by one
+    /// `ValueWriter` for them all): NCBI's formatter writes the objects it read.
     fn write_aligns<E: Encoder>(&self, enc: &mut E) {
+        let mut writer = ValueWriter::new();
         for align in self.aligns {
             enc.element();
-            write_value(enc, align.ty, align.value);
+            writer.write(enc, align.ty, align.value);
             if let Some(spill) = self.spill {
                 spill.borrow_mut().after_element(enc);
             }
@@ -1009,7 +1011,7 @@ pub(super) trait Pruned<'a>: Copy {
 
 impl<'a> Pruned<'a> for V<'a> {
     fn disc(self) -> bool {
-        self.field("segs").choice().0 == "disc"
+        self.field(member::seq_align::SEGS).choice().0 == "disc"
     }
 
     fn subject_id(self) -> Result<&'a ParsedSeqId, Stop> {
@@ -1039,14 +1041,15 @@ impl<'a> Pruned<'a> for ReadAlign<'a> {
 fn check_queries(queries: &Queries) -> anyhow::Result<()> {
     let count = match queries {
         Queries::Pssm(_) => {
-            let query = queries
-                .pssm()
-                .and_then(|pssm| pssm.field("pssm").get("query"));
+            let query = queries.pssm().and_then(|pssm| {
+                pssm.field(member::pssmwithparameters::PSSM)
+                    .get(member::pssm::QUERY)
+            });
             let Some(query) = query else {
                 return Err(NativeError::std_exception("PSSM has no query").into());
             };
             match query.choice() {
-                ("seq", bioseq) if bioseq.field("id").item(0).is_none() => {
+                ("seq", bioseq) if bioseq.field(member::bioseq::ID).item(0).is_none() => {
                     return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
                 }
                 ("seq", _) => 1,

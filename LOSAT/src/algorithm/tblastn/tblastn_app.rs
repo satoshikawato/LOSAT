@@ -231,8 +231,16 @@ fn refused_batch_setup_error(
     );
     match setup {
         Err(error) => batch_failure(error).ok().into(),
-        Ok(false) => BatchSetUp::Unknown,
-        Ok(true) => match read {
+        Ok(outcome) if !outcome.reads => {
+            if outcome.split {
+                BatchSetUp::Unknown
+            } else {
+                BatchSetUp::NoValidContext {
+                    subjects_pass: outcome.subjects_pass && matches!(read, None | Some(Ok(_))),
+                }
+            }
+        }
+        Ok(_) => match read {
             None | Some(Ok(_)) => BatchSetUp::Searched,
             Some(Err((error, _))) => database_read_failure(error).ok().into(),
         },
@@ -1452,16 +1460,17 @@ fn run_local_formats(
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:270-280
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
 /// The prologs of the formats (`formatter.PrintProlog()`). `before_search`: the outfmt 0 to 4
-/// prolog of every sink (a library `File` sink is kept for the run,
-/// `api::local_blast::KeptFile`), where NCBI writes it: before it reads the first query batch and
+/// prolog and outfmt 20's line of the field names with its formatter's warning
+/// (`tabular::write_tabular_prolog`) of every sink (a library `File` sink is kept for the run,
+/// `api::local_blast::KeptFile`), where NCBI writes them: before it reads the first query batch and
 /// writes its search strategy request, so that the prolog's error (a malformed `./.ncbirc` under
-/// `-html`) and a failed write end the run there, before LOSAT's refusal of a strategy file on
-/// the report stream; written through `cli::NcbiOstream::sink`, whose `NcbiEndl` pair flushes
-/// NCBI's stream. Otherwise, for a run that fails in its first query batch, the prologs that come
-/// with the first report, written and flushed: the start of the XML2 and JSON documents, and
-/// outfmt 20's line of the field names with its formatter's warning. `subject_path` names a FASTA
-/// subject set of `num_subjects` records (`subject_letters`); a database search shows its
-/// `Database:` lines (`database`).
+/// `-html`) and a failed write end the run there, before LOSAT's refusal of a strategy file on the
+/// report stream; written through `cli::NcbiOstream::sink` and flushed as NCBI flushes its stream
+/// (the outfmt 0 prolog's `NcbiEndl` pair, the destructor of outfmt 20's formatter). Otherwise, for
+/// a run that fails in its first query batch, the prologs that come with the first report, written
+/// and flushed: the start of the XML2 and JSON documents. `subject_path` names a FASTA subject set
+/// of `num_subjects` records (`subject_letters`); a database search shows its `Database:` lines
+/// (`database`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn write_first_batch_prologs(
     outputs: &mut ReportOutputs<'_>,
@@ -1484,8 +1493,8 @@ pub(super) fn write_first_batch_prologs(
         None => subject_letters.lengths().map(|length| length as i64).sum(),
     };
     for format in outputs.formats.iter_mut() {
-        if (0..=4).contains(&crate::blastinput::app::parse_formatting_string(format.outfmt)?.number)
-        {
+        let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
+        if (0..=4).contains(&number) {
             if !before_search {
                 continue;
             }
@@ -1508,22 +1517,25 @@ pub(super) fn write_first_batch_prologs(
             )?;
             writer.flush()?;
         } else if before_search {
-            // The other formats' prologs come with the first report.
+            // Outfmt 20's line of the field names and its formatter's warning (the format's
+            // number first: the other formats parse no field list here); the other formats'
+            // prologs come with the first report.
+            let spec = (number
+                == crate::blastinput::app::output_format::COMMA_SEPARATED_VALUES_WITH_HEADER)
+                .then(|| super::tabular::tabular_spec(format.outfmt))
+                .flatten();
+            if let Some(spec) = spec {
+                super::tabular::write_tabular_prolog(
+                    &spec,
+                    taxdb_found,
+                    &mut format.sink,
+                    &mut *outputs.diagnostics,
+                )?;
+            }
         } else if let Some(kind) = super::stage_e_report::xml2_kind(format.outfmt) {
             // The XML2 and JSON documents start with their prolog too.
             let mut writer = format.sink.open()?;
             writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
-            writer.flush()?;
-        } else if let Some(spec) = super::tabular::tabular_spec(format.outfmt) {
-            // Outfmt 20's line of the field names and its formatter's warning (nothing for the
-            // other tabular kinds).
-            let mut writer = format.sink.open()?;
-            super::tabular::write_tabular_prolog(
-                &spec,
-                taxdb_found,
-                &mut writer,
-                &mut *outputs.diagnostics,
-            )?;
             writer.flush()?;
         }
     }
@@ -1614,6 +1626,37 @@ fn pairwise_reading(
             alignments: resolved.num_alignments,
         },
     ))
+}
+
+/// Under `-parse_deflines`, builds the batch/run query scope tracker for TBLASTN.
+fn tblastn_query_scopes(
+    believed_queries: bool,
+    has_database: bool,
+    has_pssm: bool,
+    args: &TblastnArgs,
+    resolved: &ResolvedTblastnArgs,
+    outputs: &ReportOutputs<'_>,
+) -> Option<crate::blastinput::query_batch::QueryScopes> {
+    crate::blastinput::query_batch::QueryScopes::of_search(
+        believed_queries,
+        !has_database,
+        believed_queries
+            && crate::blastinput::query_batch::outfmts_have_xml(
+                outputs.formats.iter().map(|format| format.outfmt),
+            ),
+        "TBLASTN",
+    )
+    .map(|scopes| {
+        scopes
+            .with_refusal(args.scope_refusal.clone())
+            .with_query_range(resolved.query_range)
+            .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
+                &outputs.formats,
+                &resolved.matrix_name,
+                has_database,
+                has_pssm,
+            ))
+    })
 }
 
 fn search(
@@ -1755,8 +1798,8 @@ fn search(
     } else {
         "TBLASTN"
     };
-    // The outfmt 0 to 4 prolog, before the first batch is read and its request written
-    // (`write_first_batch_prologs`), as in every program.
+    // The outfmt 0 to 4 prolog and outfmt 20's line of the field names, before the first batch is
+    // read and its request written (`write_first_batch_prologs`), as in every program.
     write_first_batch_prologs(
         outputs,
         subject_path.map(|path| path.as_path()),
@@ -1839,25 +1882,14 @@ fn search(
         reading,
         batch_size,
         true,
-        crate::blastinput::query_batch::QueryScopes::of_search(
+        tblastn_query_scopes(
             believed_queries,
-            database.is_none(),
-            believed_queries
-                && crate::blastinput::query_batch::outfmts_have_xml(
-                    outputs.formats.iter().map(|format| format.outfmt),
-                ),
-            "TBLASTN",
-        )
-        .map(|scopes| {
-            scopes
-                .with_refusal(args.scope_refusal.clone())
-                .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
-                    &outputs.formats,
-                    &resolved.matrix_name,
-                    database.is_some(),
-                    pssm.is_some(),
-                ))
-        }),
+            database.is_some(),
+            pssm.is_some(),
+            args,
+            &resolved,
+            outputs,
+        ),
     );
     // Where the run's XML failure for its matrix name takes a refusal (`ScopeRefusal::xml_takes`),
     // a batch whose set-up passes is searched (`QueryBatches::resolve_refusals`).
@@ -2371,6 +2403,7 @@ fn search(
                 &results,
                 &spans,
                 (prefetch_format, resolved.gapped, pssm.is_some()),
+                &batch_scope,
             )
             .filter(|(span, _)| {
                 failed

@@ -1,11 +1,11 @@
 use super::DeltablastArgs;
-use crate::cli::{Cli, Commands};
+use crate::cli::Commands;
 use crate::report::archive::options::{algorithm_options, RequestKind};
 
 fn parse_deltablast(extra: &[&str]) -> DeltablastArgs {
     let mut argv = vec!["losat", "deltablast", "-db", "db", "-rpsdb", "cdd"];
     argv.extend_from_slice(extra);
-    match Cli::try_parse_from(argv)
+    match crate::cli::try_parse_from(argv)
         .expect("parses deltablast args")
         .command
     {
@@ -75,7 +75,7 @@ fn archive_after_prefetch_matches_iteration_count() {
         );
     }
 
-    let psi = match Cli::try_parse_from(["losat", "psiblast", "-db", "db"])
+    let psi = match crate::cli::try_parse_from(["losat", "psiblast", "-db", "db"])
         .expect("parses psiblast")
         .command
     {
@@ -84,7 +84,7 @@ fn archive_after_prefetch_matches_iteration_count() {
     };
     assert!(psi.archive_after_prefetch());
 
-    let bp = match Cli::try_parse_from(["losat", "blastp", "-db", "db"])
+    let bp = match crate::cli::try_parse_from(["losat", "blastp", "-db", "db"])
         .expect("parses blastp")
         .command
     {

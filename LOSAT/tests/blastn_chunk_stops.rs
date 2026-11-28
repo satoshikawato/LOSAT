@@ -394,12 +394,13 @@ fn resplit_exception_one_boundary_and_negative_gaps_match_across_tasks() {
 #[test]
 fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     // With a malformed `.ncbirc` and `-window_masker_taxid`:
-    // - startup posts the registry error twice;
-    // - batch 1's query masking posts it once (3 total);
+    // - startup posts the registry error once (at configuration load; `BLAST_USAGE_REPORT` is
+    //   ignored under `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15);
+    // - batch 1's query masking posts it once (2 total);
     // - an empty-chunk stop (`CQuerySplitter::Split`) happens before any chunk is masked, so it
-    //   stays at 3 posts;
+    //   stays at 2 posts;
     // - a negative-pair gap refusal happens inside chunk 0 after chunk 0's mask load, so it posts
-    //   a 4th time.
+    //   a 3rd time.
     let dir = TempDir::new("wm");
     let db = manifest_path("tests/db_search/taxfilter/tfn");
     let q_under1 = manifest_path("tests/fasta/xchunk/q_under1.fna");
@@ -444,7 +445,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     assert!(empty_err.contains(EMPTY_CHUNK), "{empty_err}");
     assert_eq!(
         count_posts(&empty.stderr),
-        3,
+        2,
         "empty chunk stops before chunk 0 masking: {empty_err}"
     );
 
@@ -469,15 +470,16 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     assert!(gap_err.contains(NEGATIVE_GAPS), "{gap_err}");
     assert_eq!(
         count_posts(&gap.stderr),
-        4,
+        3,
         "negative gap refuses after chunk 0 masking: {gap_err}"
     );
 
     // `q_gapvalid` (no chunk has a valid context, only the gap does):
     // - on `e_nF` (OID 0 read fails in `BLAST_GapAlignSetUp` before context check), chunk 0 stops
-    //   before chunk 1 is masked (4 posts total, matching NCBI 2.17.0);
+    //   before chunk 1 is masked (3 posts total, matching NCBI 2.17.0 with
+    //   `BLAST_USAGE_REPORT=false`);
     // - on `avg2p32` (average subject length check is reached only after context check), both
-    //   chunks are masked and skipped, and traceback setup fails with `Traceback failed` (5 posts).
+    //   chunks are masked and skipped, and traceback setup fails with `Traceback failed` (4 posts).
     let q_gapvalid = manifest_path("tests/fasta/xchunk/q_gapvalid.fna");
     let db_enf = manifest_path("tests/db_search/aliaskeys/e_nF");
     let db_avg = manifest_path("tests/db_search/dbcounts/avg2p32");
@@ -506,7 +508,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     );
     assert_eq!(
         count_posts(&gv_enf.stderr),
-        4,
+        3,
         "gapvalid e_nF stops in chunk 0 OID 0 read before chunk 1 masking: {gv_enf_err}"
     );
 
@@ -531,13 +533,13 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
     assert!(gv_avg_err.contains("Traceback failed"), "{gv_avg_err}");
     assert_eq!(
         count_posts(&gv_avg.stderr),
-        5,
+        4,
         "gapvalid avg2p32 masks both chunks before traceback setup fails: {gv_avg_err}"
     );
 
     // Refused split duplicate-id batch (`q_dup300.fna`, `CHUNK_SIZE=150 OVERLAP_CHUNK_SIZE=10`):
-    // the refused duplicate-id batch loads chunk 0's registry as NCBI does, so it posts 4 times
-    // before emitting NCBI's error on `avg2p32`, `nonsq`, and `e_nF`, and posts 4 times before
+    // the refused duplicate-id batch loads chunk 0's registry as NCBI does, so it posts 3 times
+    // before emitting NCBI's error on `avg2p32`, `nonsq`, and `e_nF`, and posts 3 times before
     // LOSAT's duplicate-id refusal on `tfn`.
     let q_dup300 = manifest_path("tests/fasta/xchunk/q_dup300.fna");
     let db_nonsq = manifest_path("tests/db_search/arch_tbn_snucl_nonsq");
@@ -578,7 +580,7 @@ fn window_masker_registry_loads_follow_ncbis_split_step_order() {
         assert!(stderr.contains(expected_err), "dup300 {tag}: {stderr}");
         assert_eq!(
             count_posts(&out.stderr),
-            4,
+            3,
             "dup300 {tag} loads chunk 0 registry as NCBI does: {stderr}"
         );
     }

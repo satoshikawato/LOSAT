@@ -723,6 +723,7 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
         gap_info: None,
         num_positives: 10,
         comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
         num: 1,
     };
     assert_eq!(hsp.take_phi_occurrence(), None);
@@ -745,6 +746,7 @@ fn phi_occurrence_round_trips_past_u16_max_and_clears_subject_frame() {
 #[test]
 fn seqalign_ends_walk_the_edit_script_from_the_starts() {
     let mut hsp = make_blastp_hsp(75, 19, 248, 4_999_875, 5_000_162);
+    hsp.seqalign_ends_from_ops = true;
     assert_eq!(hsp.seqalign_ends(), (248, 5_000_162));
     hsp.gap_info = Some(Vec::new());
     assert_eq!(hsp.seqalign_ends(), (248, 5_000_162));
@@ -766,6 +768,7 @@ fn seqalign_ends_walk_the_edit_script_from_the_starts() {
     assert_eq!(hsp.offsets(), (19, 248, 4_999_875, 5_000_162));
 
     let mut past = make_blastp_hsp(1919, 1, 429, 4_999_772, 5_000_210);
+    past.seqalign_ends_from_ops = true;
     past.gap_info = Some(vec![GapEditOp::Sub(400), GapEditOp::Ins(42)]);
     assert_eq!(past.seqalign_ends(), (442, 5_000_171));
 }

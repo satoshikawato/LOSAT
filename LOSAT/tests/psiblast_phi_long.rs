@@ -338,6 +338,40 @@ fn write_merge_inputs(dir: &Path) {
         }
     }
     std::fs::write(dir.join("zf.pat"), ZINC_FINGER).unwrap();
+    write_del_end_inputs(dir);
+}
+
+/// 165-residue spacer without `C` for the trailing-`Del` past-subject-end fixtures (`write_del_end_inputs`).
+const DEL_SPACER: &[u8] = b"MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRP\
+SILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQ\
+ETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSIL";
+
+/// Writes `pz_del1_{q,s}.faa` / `pz_del1.pat` (`C-W-H-x(1,2)-x`) and `pz_del2_{q,s}.faa` /
+/// `pz_del2.pat` (`C-W-H-x(1,3)-x`): merged long-subject HSPs whose pattern region ends on the
+/// subject's 1-byte sentinel with a trailing `Del(1)` (`del1`) or `Del(2)` (`del2`). Under
+/// `-subject`, `s_RemapToSubjectLoc` maps the sentinel column to an all-gap trailing segment
+/// (`starts = [-1, -1]`, rendered as spaces on both rows) and invalidates the scores.
+fn write_del_end_inputs(dir: &Path) {
+    let q = [b"CWHWW".as_slice(), DEL_SPACER, b"CWHKK".as_slice()].concat();
+    let s1_ins = [b"CWHWWW".as_slice(), DEL_SPACER, b"CWHKK".as_slice()].concat();
+    let s2_ins = [b"CWHWWWW".as_slice(), DEL_SPACER, b"CWHKKD".as_slice()].concat();
+    let at = 4_999_880usize;
+    for (tag, pat, ins) in [
+        ("del1", "PA  C-W-H-x(1,2)-x\n", &s1_ins[..]),
+        ("del2", "PA  C-W-H-x(1,3)-x\n", &s2_ins[..]),
+    ] {
+        let mut subject = letters_of(MERGE_BACKGROUND, 31, at + ins.len());
+        subject[at..].copy_from_slice(ins);
+        write_fasta(
+            &dir.join(format!("pz_{tag}_q.faa")),
+            &[(format!("pz_{tag}_q").as_str(), &q[..])],
+        );
+        write_fasta(
+            &dir.join(format!("pz_{tag}_s.faa")),
+            &[(format!("pz_{tag}_s").as_str(), &subject[..])],
+        );
+        std::fs::write(dir.join(format!("pz_{tag}.pat")), pat).unwrap();
+    }
 }
 
 /// `output` with its line of the database's date (`Posted date:` of outfmt 0's footer, the date
@@ -353,6 +387,8 @@ fn without_posted_date(output: &[u8]) -> Vec<u8> {
 
 const MERGE_OUTFMT: &str = "6 qseqid sseqid pident length mismatch gapopen qstart qend sstart \
 send evalue bitscore score nident positive gaps qcovhsp qcovs";
+const MERGE_OUTFMT_ROWS: &str = "6 qseqid sseqid pident length mismatch gapopen qstart qend \
+sstart send evalue bitscore score nident positive gaps qcovhsp qcovs btop qseq sseq";
 
 #[test]
 fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
@@ -375,6 +411,7 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
         ("pz_s.faa", "pz"),
         ("pz_r.faa", "pr"),
         ("pz_r_end.faa", "pr_end"),
+        ("pz_del1_s.faa", "pdel1"),
     ] {
         let made = losat()
             .current_dir(dir)
@@ -393,7 +430,7 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
     // those of the merged HSPs among them.
     const BEST: &[&str] = &["-evalue", "1e-180"];
     const BEST_SETS: &[&str] = &["-evalue", "1e-100", "-sum_stats", "true"];
-    let mut cases: Vec<(String, String, [&str; 2], &str, &[&str])> = Vec::new();
+    let mut cases: Vec<(String, String, &'static str, [&str; 2], &str, &[&str])> = Vec::new();
     for n in [1, 2] {
         let (sub, db) = (["-subject", "pz_s.faa"], ["-db", "pz"]);
         for (label, target, outfmt, extra) in [
@@ -407,6 +444,7 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
             cases.push((
                 format!("q{n}.{label}"),
                 format!("pz_q{n}.faa"),
+                "zf.pat",
                 target,
                 outfmt,
                 extra,
@@ -430,13 +468,85 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
         cases.push((
             format!("q3.{label}"),
             "pz_q3.faa".to_string(),
+            "zf.pat",
+            target,
+            outfmt,
+            extra,
+        ));
+    }
+    // Trailing `Del(1)` (`del1`) and `Del(2)` (`del2`) crossing the subject's end into its 1-byte
+    // sentinel: `-subject` remaps the sentinel column into a trailing all-gap segment
+    // (`starts = [-1, -1]`) while `-db` keeps the un-remapped Seq-align.
+    const LL44: &[&str] = &["-line_length", "44"];
+    for (label, query, pat, target, outfmt, extra) in [
+        (
+            "del1.sub.6",
+            "pz_del1_q.faa",
+            "pz_del1.pat",
+            ["-subject", "pz_del1_s.faa"],
+            MERGE_OUTFMT_ROWS,
+            NONE,
+        ),
+        (
+            "del1.sub.0",
+            "pz_del1_q.faa",
+            "pz_del1.pat",
+            ["-subject", "pz_del1_s.faa"],
+            "0",
+            NONE,
+        ),
+        (
+            "del1.sub.ll44.0",
+            "pz_del1_q.faa",
+            "pz_del1.pat",
+            ["-subject", "pz_del1_s.faa"],
+            "0",
+            LL44,
+        ),
+        (
+            "del1.db.6",
+            "pz_del1_q.faa",
+            "pz_del1.pat",
+            ["-db", "pdel1"],
+            MERGE_OUTFMT_ROWS,
+            NONE,
+        ),
+        (
+            "del1.db.0",
+            "pz_del1_q.faa",
+            "pz_del1.pat",
+            ["-db", "pdel1"],
+            "0",
+            NONE,
+        ),
+        (
+            "del2.sub.6",
+            "pz_del2_q.faa",
+            "pz_del2.pat",
+            ["-subject", "pz_del2_s.faa"],
+            MERGE_OUTFMT_ROWS,
+            NONE,
+        ),
+        (
+            "del2.sub.0",
+            "pz_del2_q.faa",
+            "pz_del2.pat",
+            ["-subject", "pz_del2_s.faa"],
+            "0",
+            NONE,
+        ),
+    ] {
+        cases.push((
+            label.to_string(),
+            query.to_string(),
+            pat,
             target,
             outfmt,
             extra,
         ));
     }
     let mut failed = Vec::new();
-    for (label, query, target, outfmt, extra) in cases {
+    for (label, query, pat, target, outfmt, extra) in cases {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/db_search_long")
             .join(format!("phi_merge.{label}.out"));
@@ -449,7 +559,7 @@ fn phi_hsps_merged_across_places_of_the_pattern_match_ncbi() {
                 .current_dir(dir)
                 .args(["psiblast", "-query", &query])
                 .args(target)
-                .args(["-phi_pattern", "zf.pat", "-num_iterations", "1"])
+                .args(["-phi_pattern", pat, "-num_iterations", "1"])
                 .args(["-outfmt", outfmt])
                 .args(extra)
                 .args(["-num_threads", &threads.to_string()])

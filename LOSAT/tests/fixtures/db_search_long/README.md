@@ -119,5 +119,24 @@ psiblast -query pz_q3.faa -db pr_end $P -outfmt "$F" > phi_merge.q3.end.db.6.out
 psiblast -query pz_q3.faa -db pr_end $P -outfmt 0 > phi_merge.q3.end.db.0.out
 ```
 
+`pz_del1` (`C-W-H-x(1,2)-x`, subject 5,000,056 residues) and `pz_del2` (`C-W-H-x(1,3)-x`, subject 5,000,058 residues)
+merge a chunk-0 hit of length 6 or 7 with a chunk-1 hit ending at the subject's last residue, so the pattern region ends
+on the subject's 1-byte sentinel with a trailing `Del(1)` (`del1`) or `Del(2)` (`del2`). Under `-subject`, NCBI's
+`s_RemapToSubjectLoc` maps the sentinel column into a trailing all-gap segment (`starts = [-1, -1]`, rendered as spaces
+on both rows, counting as an identity/positive on the full rows while excluded from `GetAlignLengths`), and `-line_length 44`
+exercises a wrapped block that intersects neither row:
+
+```
+F2="$F btop qseq sseq"
+makeblastdb -in pz_del1_s.faa -dbtype prot -out pdel1
+psiblast -query pz_del1_q.faa -subject pz_del1_s.faa -phi_pattern pz_del1.pat -num_iterations 1 -num_threads 1 -outfmt "$F2" > phi_merge.del1.sub.6.out
+psiblast -query pz_del1_q.faa -subject pz_del1_s.faa -phi_pattern pz_del1.pat -num_iterations 1 -num_threads 1 -outfmt 0 > phi_merge.del1.sub.0.out
+psiblast -query pz_del1_q.faa -subject pz_del1_s.faa -phi_pattern pz_del1.pat -num_iterations 1 -num_threads 1 -outfmt 0 -line_length 44 > phi_merge.del1.sub.ll44.0.out
+psiblast -query pz_del1_q.faa -db pdel1 -phi_pattern pz_del1.pat -num_iterations 1 -num_threads 1 -outfmt "$F2" > phi_merge.del1.db.6.out
+psiblast -query pz_del1_q.faa -db pdel1 -phi_pattern pz_del1.pat -num_iterations 1 -num_threads 1 -outfmt 0 > phi_merge.del1.db.0.out
+psiblast -query pz_del2_q.faa -subject pz_del2_s.faa -phi_pattern pz_del2.pat -num_iterations 1 -num_threads 1 -outfmt "$F2" > phi_merge.del2.sub.6.out
+psiblast -query pz_del2_q.faa -subject pz_del2_s.faa -phi_pattern pz_del2.pat -num_iterations 1 -num_threads 1 -outfmt 0 > phi_merge.del2.sub.0.out
+```
+
 The test compares outfmt 0 in LOSAT's words (`wording::losat_output_bytes`) and without the line of the database's
 `Posted date:`.

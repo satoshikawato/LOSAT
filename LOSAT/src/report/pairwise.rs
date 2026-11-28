@@ -455,7 +455,10 @@ impl PairwiseHit {
             gaps: self.gaps.unwrap_or_else(|| self.hit.gap_letters()),
             gap_opens: self.hit.gapopen,
         }
-        .within_query_range(self.hit.gap_info.as_deref().unwrap_or_default())
+        .within_query_range_for_score(
+            self.hit.gap_info.as_deref().unwrap_or_default(),
+            self.hit.raw_score,
+        )
     }
 }
 
@@ -2094,23 +2097,25 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     let compared = query_case.compared_letters();
     let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
     let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
-        let start = columns.start;
+        if has_end_gaps {
+            return write_middle_end_gaps(
+                writer,
+                &q_chars,
+                &s_chars,
+                columns,
+                query_span,
+                subject_span,
+                compared,
+                nucleotide,
+                config.protein_matrix,
+            );
+        }
         let middle = q_chars[columns.clone()]
             .iter()
             .zip(s_chars[columns].iter())
-            .enumerate()
-            .map(|(offset, (&q, &s))| {
-                let col = start + offset;
-                let q = if has_end_gaps && (col < query_span.0 || col >= query_span.1) {
-                    ' '
-                } else {
-                    char::from(compared[usize::from(q as u8)])
-                };
-                let s = if has_end_gaps && (col < subject_span.0 || col >= subject_span.1) {
-                    ' '
-                } else {
-                    s.to_ascii_uppercase()
-                };
+            .map(|(&q, s)| {
+                let q = char::from(compared[usize::from(q as u8)]);
+                let s = s.to_ascii_uppercase();
                 if nucleotide {
                     if q == s {
                         '|'
@@ -2612,11 +2617,73 @@ fn ascii_row_strings<'a>(
 /// remaining-gaps X1b-p). Only a Smith-Waterman alignment has end gaps (`-use_sw_tback`:
 /// `ALIGN_EX` runs from the Smith-Waterman start over a rectangle whose best path may start with
 /// a gap); an X-drop alignment starts and ends with a substitution.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+/// Cold path of `write_alignment_with_sequences`'s middle line when either row has end gaps
+/// (rendered as spaces rather than `-` before comparison).
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn write_middle_end_gaps<W: Write>(
+    writer: &mut W,
+    q_chars: &[char],
+    s_chars: &[char],
+    columns: std::ops::Range<usize>,
+    query_span: (usize, usize),
+    subject_span: (usize, usize),
+    compared: &[u8; 256],
+    nucleotide: bool,
+    protein_matrix: ScoringMatrix,
+) -> io::Result<()> {
+    let start = columns.start;
+    let middle = q_chars[columns.clone()]
+        .iter()
+        .zip(s_chars[columns].iter())
+        .enumerate()
+        .map(|(offset, (&q, &s))| {
+            let col = start + offset;
+            let q = if col < query_span.0 || col >= query_span.1 {
+                ' '
+            } else {
+                char::from(compared[usize::from(q as u8)])
+            };
+            let s = if col < subject_span.0 || col >= subject_span.1 {
+                ' '
+            } else {
+                s.to_ascii_uppercase()
+            };
+            if nucleotide {
+                if q == s {
+                    '|'
+                } else {
+                    ' '
+                }
+            } else if q == s {
+                q
+            } else if is_positive_match(q, s, protein_matrix) {
+                '+'
+            } else {
+                ' '
+            }
+        });
+    write_buffered(writer, middle)
+}
+
+#[inline]
 fn row_spans(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
-    use super::serial::seqalign::row_end_gaps;
+    if !super::serial::seqalign::has_any_end_gaps(ops) {
+        return [(0, lens[0]), (0, lens[1])];
+    }
+    row_spans_end_gaps(ops, lens)
+}
+
+#[cold]
+#[inline(never)]
+fn row_spans_end_gaps(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+    use super::serial::seqalign::{ops_span_len, row_end_gaps};
     [
-        row_end_gaps(ops, AlignRow::Query).span(lens[0]),
-        row_end_gaps(ops, AlignRow::Subject).span(lens[1]),
+        row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, lens[0])),
+        row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, lens[1])),
     ]
 }
 

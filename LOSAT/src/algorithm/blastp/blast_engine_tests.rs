@@ -820,6 +820,7 @@ fn make_local_match_hsp(preliminary_hsp: &BlastpPreliminaryHsp) -> BlastpHsp {
         gap_info: None,
         num_positives: 0,
         comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
     }
 }
 

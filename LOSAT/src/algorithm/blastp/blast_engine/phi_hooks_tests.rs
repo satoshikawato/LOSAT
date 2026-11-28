@@ -139,6 +139,7 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
             gap_info: None,
             num_positives: 40,
             comp_adjustment_method: 0,
+            seqalign_ends_from_ops: false,
             num: 1,
         }
         .with_phi_occurrence(PhiOccurrenceIndex::new(occ))
@@ -216,6 +217,8 @@ fn phi_final_hsp_reads_gap_residues_past_the_end() {
         q_idx: 0,
         s_idx: 0,
     };
+    // Trailing `Ins(2)` is a subject end gap (rendered as spaces, not `-`), so `-` past the
+    // query's end does not match it (`alnvec.cpp:361-373`).
     let script = vec![GapEditOp::Sub(6), GapEditOp::Ins(2)];
     let hsp = phi_final_hsp(
         &preliminary,
@@ -228,15 +231,31 @@ fn phi_final_hsp_reads_gap_residues_past_the_end() {
         (hsp.q_start, hsp.q_end, hsp.s_start, hsp.s_end),
         (1, 5, 1, 6)
     );
+    assert_eq!((hsp.length, hsp.num_ident, hsp.gapopen), (8, 5, 1));
+    assert_eq!(
+        (hsp.num_positives, hsp.mismatch, hsp.identity),
+        (5, 1, 62.5)
+    );
+    assert_eq!(hsp.gap_letters(), 2);
+    assert_eq!(hsp.seqalign_ends(), (8, 6));
+    assert_eq!(hsp.gap_info.as_deref(), Some(&script[..]));
+    // Internal `Ins(2)` past the query's end (followed by `Sub(1)`) shows `-` on the subject row,
+    // which matches the `-` gap residue past the query's end (2 facing gaps).
+    let internal_ins = vec![GapEditOp::Sub(5), GapEditOp::Ins(2), GapEditOp::Sub(1)];
+    let hsp = phi_final_hsp(
+        &preliminary,
+        internal_ins,
+        &query,
+        &subject,
+        ScoringMatrix::Blosum62,
+    );
     assert_eq!((hsp.length, hsp.num_ident, hsp.gapopen), (8, 7, 1));
     assert_eq!(
         (hsp.num_positives, hsp.mismatch, hsp.identity),
         (7, -1, 87.5)
     );
-    assert_eq!(hsp.gap_letters(), 2);
-    assert_eq!(hsp.seqalign_ends(), (8, 6));
-    assert_eq!(hsp.gap_info.as_deref(), Some(&script[..]));
-    // MKVLA- against MKVLA-: the deletion's subject letter past the subject's end faces the gap.
+    // MKVLA  against MKVLA-: trailing `Del(1)` is a query end gap (space, not `-`), so the `-`
+    // past the subject's end is not an identity (`db.6` / `db.0` on trailing `Del`).
     let past_subject = vec![GapEditOp::Sub(5), GapEditOp::Del(1)];
     let hsp = phi_final_hsp(
         &preliminary,
@@ -247,7 +266,7 @@ fn phi_final_hsp_reads_gap_residues_past_the_end() {
     );
     assert_eq!(
         (hsp.length, hsp.num_ident, hsp.num_positives, hsp.mismatch),
-        (6, 6, 6, -1)
+        (6, 5, 5, 0)
     );
     assert_eq!(hsp.seqalign_ends(), (5, 6));
     let inside = vec![GapEditOp::Sub(4), GapEditOp::Del(1), GapEditOp::Sub(1)];
@@ -323,7 +342,8 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         num_positives: 5,
     });
     hsp.num = 2;
-    remap_hsp_subject_past_end(&mut hsp, 4, queries, subjects, ScoringMatrix::Blosum62).unwrap();
+    hsp.seqalign_ends_from_ops = true;
+    remap_hsp_subject_past_end(&mut hsp, 4, queries, subjects, ScoringMatrix::Blosum62);
     assert_eq!(
         hsp.gap_info.as_deref(),
         Some(&[GapEditOp::Sub(4), GapEditOp::Ins(2)][..])
@@ -378,18 +398,127 @@ fn remap_hsp_subject_past_end_truncates_and_invalidates_scores() {
         ]),
         num_positives: 5,
     });
+    merged_ins.seqalign_ends_from_ops = true;
     remap_hsp_subject_past_end(
         &mut merged_ins,
         4,
         queries,
         subjects,
         ScoringMatrix::Blosum62,
-    )
-    .unwrap();
+    );
     assert_eq!(
         merged_ins.gap_info.as_deref(),
         Some(&[GapEditOp::Sub(4), GapEditOp::Ins(3)][..])
     );
     assert_eq!(merged_ins.gapopen, 1);
     assert_eq!(merged_ins.gap_letters(), 3);
+
+    // Trailing `Del(1)` at `subject_len` becomes a trailing all-gap segment (`starts = [-1, -1]`).
+    let mut trailing_del = BlastpHsp::from_hit(Hit {
+        identity: 75.0,
+        length: 4,
+        mismatch: 0,
+        gapopen: 1,
+        q_start: 1,
+        q_end: 3,
+        s_start: 1,
+        s_end: 4,
+        e_value: 1e-10,
+        bit_score: 50.0,
+        num_ident: 3,
+        query_frame: 0,
+        query_length: 3,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 100,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(1)]),
+        num_positives: 3,
+    });
+    trailing_del.seqalign_ends_from_ops = true;
+    remap_hsp_subject_past_end(
+        &mut trailing_del,
+        3,
+        queries,
+        subjects,
+        ScoringMatrix::Blosum62,
+    );
+    assert_eq!(
+        trailing_del.gap_info.as_deref(),
+        Some(&[GapEditOp::Sub(3)][..])
+    );
+    assert_eq!(
+        (
+            trailing_del.q_start,
+            trailing_del.q_end,
+            trailing_del.s_start,
+            trailing_del.s_end
+        ),
+        (1, 3, 1, 3)
+    );
+    assert_eq!(
+        (
+            trailing_del.length,
+            trailing_del.num_ident,
+            trailing_del.num_positives,
+            trailing_del.gapopen,
+            trailing_del.mismatch,
+            trailing_del.gap_letters()
+        ),
+        (4, 4, 4, 1, -1, 1)
+    );
+
+    // Trailing `Del(2)` crossing `subject_len` splits into `Del(1)` inside subject + 1 all-gap col.
+    let mut split_del = BlastpHsp::from_hit(Hit {
+        identity: 60.0,
+        length: 5,
+        mismatch: 0,
+        gapopen: 1,
+        q_start: 1,
+        q_end: 3,
+        s_start: 1,
+        s_end: 4,
+        e_value: 1e-10,
+        bit_score: 50.0,
+        num_ident: 3,
+        query_frame: 0,
+        query_length: 3,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 100,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(vec![GapEditOp::Sub(3), GapEditOp::Del(2)]),
+        num_positives: 3,
+    });
+    split_del.seqalign_ends_from_ops = true;
+    remap_hsp_subject_past_end(
+        &mut split_del,
+        4,
+        queries,
+        subjects,
+        ScoringMatrix::Blosum62,
+    );
+    assert_eq!(
+        split_del.gap_info.as_deref(),
+        Some(&[GapEditOp::Sub(3), GapEditOp::Del(1)][..])
+    );
+    assert_eq!(
+        (
+            split_del.length,
+            split_del.num_ident,
+            split_del.num_positives,
+            split_del.gapopen,
+            split_del.mismatch,
+            split_del.gap_letters()
+        ),
+        (5, 4, 4, 2, -1, 2)
+    );
 }

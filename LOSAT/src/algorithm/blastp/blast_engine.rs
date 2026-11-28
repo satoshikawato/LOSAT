@@ -147,7 +147,7 @@ mod report_write;
 // exception (`run_call`).
 mod empty_alignments;
 
-use super::alignment::build_alignment_view_with_matrix;
+use super::alignment::{build_alignment_view_with_matrix, build_phi_alignment_view_with_matrix};
 use super::args::{
     BlastpApp, BlastpArgs, BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
 };
@@ -1562,6 +1562,7 @@ pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f
         num_positives: 0,
         // Blast_HSPInit callocs the HSP: no composition adjustment yet.
         comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
     }
 }
 
@@ -2785,13 +2786,17 @@ fn write_blastp_tabular_hit_lists(
                 let subject_id =
                     SubjectIdFields::of(subject_ids, subject_accessions, hsp.s_idx as usize);
                 // The columns inside the query row's range (a Smith-Waterman alignment's end gaps
-                // in the query's row are left out), as every table counts them.
+                // in the query's row, and any trailing all-gap segment of a remapped `-subject`
+                // PHI-BLAST HSP, are left out), as every table counts them.
                 let counts = crate::report::serial::seqalign::AlignLengths {
                     length: hsp.length,
                     gaps: hsp.gap_letters(),
                     gap_opens: hsp.gapopen,
                 }
-                .within_query_range(hsp.gap_info.as_deref().unwrap_or_default());
+                .within_query_range_for_score(
+                    hsp.gap_info.as_deref().unwrap_or_default(),
+                    hsp.raw_score,
+                );
                 // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
                 let (q_end, s_end) = hsp.seqalign_ends();
                 crate::report::outfmt6::write_hit_fields_bytes(
@@ -3616,6 +3621,23 @@ fn recount_shown_identities<const PHI: bool>(
             if !complete || query_row.len() != hsp.length {
                 continue;
             }
+            // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+            // End gaps of a PHI-BLAST alignment compare as spaces, not `-`.
+            if PHI && crate::report::serial::seqalign::has_any_end_gaps(ops) {
+                use crate::report::serial::seqalign::{ops_span_len, row_end_gaps, AlignRow};
+                let q_span =
+                    row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, query_row.len()));
+                let s_span =
+                    row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, subject_row.len()));
+                let mask_end_gaps = |row: &mut String, span: (usize, usize)| {
+                    // SAFETY: `query_row` and `subject_row` contain only ASCII characters.
+                    let bytes = unsafe { row.as_bytes_mut() };
+                    bytes[..span.0].fill(b' ');
+                    bytes[span.1..].fill(b' ');
+                };
+                mask_end_gaps(&mut query_row, q_span);
+                mask_end_gaps(&mut subject_row, s_span);
+            }
             let num_ident = query_row
                 .bytes()
                 .zip(subject_row.bytes())
@@ -3680,6 +3702,7 @@ fn build_pairwise_hits(
     subjects: &[EncodedProtein],
     matrix: ScoringMatrix,
     render_alignment: bool,
+    is_phi: bool,
     queries: ShownQueries<'_>,
     shown_subjects: ShownSubjects<'_>,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
@@ -3698,7 +3721,11 @@ fn build_pairwise_hits(
 
         let (query_seq, subject_seq) = if render_alignment {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-824
-            let rendered = build_alignment_view_with_matrix(query, subject, &hit, matrix);
+            let rendered = if is_phi {
+                build_phi_alignment_view_with_matrix(query, subject, &hit, matrix)
+            } else {
+                build_alignment_view_with_matrix(query, subject, &hit, matrix)
+            };
             if let Some(view) = rendered {
                 (Some(view.query_aln), Some(view.subject_aln))
             } else {
@@ -10813,7 +10840,7 @@ fn run_call(
         &args,
         shown_subjects,
         subjects,
-    )?;
+    );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:271-327
     // The rendered rows of the HSPs of the queries `window` (`PairwiseHit`, in the order of the
     // lists): each row is read from the searched letters, so its hit moves back from the records
@@ -10832,6 +10859,7 @@ fn run_call(
         report_contexts: &report_contexts,
         subjects,
         matrix: args.scoring.matrix,
+        is_phi: phi_call.is_some(),
         shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
         shown_subjects,
         x_rows_pool,
@@ -11609,7 +11637,7 @@ fn shift_and_split_hit_lists(
     args: &ResolvedBlastpArgs,
     shown_subjects: ShownSubjects<'_>,
     subjects: &[EncodedProtein],
-) -> Result<()> {
+) {
     let shift = |lists: &mut [Option<BlastpHitList>]| {
         for hit_list in lists.iter_mut().flatten() {
             for hsp_list in &mut hit_list.hsplist_array {
@@ -11622,14 +11650,13 @@ fn shift_and_split_hit_lists(
     if let Some(phi) = phi_call {
         phi.split_occurrences(hit_lists);
         if is_subject_input {
-            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects)?;
+            phi.remap_subject_past_end(query_records, args, shown_subjects, subjects);
         }
         for occ_lists in phi.occurrence_lists_mut() {
             shift(occ_lists);
         }
     }
     shift(hit_lists);
-    Ok(())
 }
 
 /// Shared inputs for rendering pairwise alignment rows (`PairwiseHit`) from final hit lists.
@@ -11639,6 +11666,7 @@ struct RowBuildInputs<'a> {
     report_contexts: &'a [QueryContext],
     subjects: &'a [EncodedProtein],
     matrix: ScoringMatrix,
+    is_phi: bool,
     shown_queries: ShownQueries<'a>,
     shown_subjects: ShownSubjects<'a>,
     x_rows_pool: Option<&'a crate::utils::threading::SearchPool<'a>>,
@@ -11668,6 +11696,7 @@ impl RowBuildInputs<'_> {
             self.subjects,
             self.matrix,
             true,
+            self.is_phi,
             self.shown_queries,
             self.shown_subjects,
             self.x_rows_pool,

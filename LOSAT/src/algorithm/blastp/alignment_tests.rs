@@ -160,10 +160,25 @@ fn test_build_alignment_view_past_the_query_end_shows_gaps() {
     };
     let query = [ncbistdaa::A, ncbistdaa::R, ncbistdaa::N];
     let subject = [ncbistdaa::A, ncbistdaa::R, ncbistdaa::D, ncbistdaa::C];
-    let view = build_alignment_view_with_matrix(&query, &subject, &hit, ScoringMatrix::Blosum62)
-        .expect("alignment");
+    assert!(
+        build_alignment_view_with_matrix(&query, &subject, &hit, ScoringMatrix::Blosum62).is_none()
+    );
+    let view =
+        build_phi_alignment_view_with_matrix(&query, &subject, &hit, ScoringMatrix::Blosum62)
+            .expect("PHI alignment");
     assert_eq!(view.query_aln, "ARN--");
     assert_eq!(view.subject_aln, "ARDC-");
     assert_eq!(view.alignment_len, 5);
     assert_eq!(view.gap_letters, 1);
+
+    // Remapped `-subject` PHI HSP with one trailing all-gap column (`hit.length > ops_len`).
+    let mut remapped = hit;
+    remapped.length = 5;
+    remapped.gap_info = Some(vec![GapEditOp::Sub(3), GapEditOp::Del(1)]);
+    let view =
+        build_phi_alignment_view_with_matrix(&query, &subject, &remapped, ScoringMatrix::Blosum62)
+            .expect("PHI remapped alignment");
+    assert_eq!(view.query_aln, "ARN- ");
+    assert_eq!(view.subject_aln, "ARDC ");
+    assert_eq!(view.alignment_len, 5);
 }

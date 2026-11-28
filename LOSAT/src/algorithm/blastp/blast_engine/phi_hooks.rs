@@ -240,7 +240,8 @@ impl PhiCall<'_> {
     /// Splits every searched query's final hit list into one hit list per pattern occurrence
     /// (`PHIBlast_HSPResultsSplit`), consuming each HSP's `PhiOccurrenceIndex` attached at
     /// `phi_traceback` (and resetting `subject_frame` to `0`).
-    /// Called after `finish_hit_lists`, `report_values`, and `shift_hsp_to_records`.
+    /// Called after `finish_hit_lists` and `report_values`, and before `remap_subject_past_end`
+    /// and `shift_hsp_to_records`.
     #[cold]
     #[inline(never)]
     pub(super) fn split_occurrences(&mut self, hit_lists: &mut [Option<BlastpHitList>]) {
@@ -293,7 +294,7 @@ impl PhiCall<'_> {
         args: &ResolvedBlastpArgs,
         shown_subjects: super::ShownSubjects<'_>,
         encoded_subjects: &[EncodedProtein],
-    ) -> Result<()> {
+    ) {
         let bioseq = args
             .psi_search
             .as_deref()
@@ -317,13 +318,12 @@ impl PhiCall<'_> {
                                 queries,
                                 shown_subjects,
                                 matrix,
-                            )?;
+                            );
                         }
                     }
                 }
             }
         }
-        Ok(())
     }
 }
 
@@ -990,24 +990,27 @@ fn phi_final_hsp(
         preliminary.subject_start as usize,
         &edit_script,
     );
-    if q_end <= query.len() && s_end <= subject.len() {
-        return crate::algorithm::pssm_search::traceback0::final_hsp(
+    let mut hsp = if q_end <= query.len() && s_end <= subject.len() {
+        crate::algorithm::pssm_search::traceback0::final_hsp(
             preliminary,
             edit_script,
             query,
             subject,
             matrix,
-        );
-    }
-    padded_final_hsp(
-        preliminary,
-        edit_script,
-        query,
-        subject,
-        matrix,
-        q_end,
-        s_end,
-    )
+        )
+    } else {
+        padded_final_hsp(
+            preliminary,
+            edit_script,
+            query,
+            subject,
+            matrix,
+            q_end,
+            s_end,
+        )
+    };
+    hsp.seqalign_ends_from_ops = (q_end, s_end) != (hsp.q_end, hsp.s_end);
+    hsp
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
@@ -1049,32 +1052,53 @@ fn padded_final_hsp(
         &subject,
         matrix,
     );
-    // The gap columns whose other row shows a gap residue: identities and positives of the rows.
-    let (mut q, mut s) = (
+    // The internal gap columns whose other row shows a gap residue: identities and positives of
+    // the rows. End gaps are rendered as spaces, not `-`, so they do not match a `-` gap residue
+    // on the other row (`alnvec.cpp:361-373`).
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let q_span = crate::report::serial::seqalign::row_end_gaps(
+        ops,
+        crate::report::serial::seqalign::AlignRow::Query,
+    )
+    .span(hsp.length);
+    let s_span = crate::report::serial::seqalign::row_end_gaps(
+        ops,
+        crate::report::serial::seqalign::AlignRow::Subject,
+    )
+    .span(hsp.length);
+    let (mut q, mut s, mut col) = (
         preliminary.query_start as usize,
         preliminary.subject_start as usize,
+        0usize,
     );
     let mut facing_gaps = 0usize;
-    for op in hsp.gap_info.as_deref().unwrap_or_default() {
+    for op in ops {
         let n = op.num() as usize;
         match *op {
             GapEditOp::Sub(_) => {
                 q += n;
                 s += n;
+                col += n;
             }
             GapEditOp::Ins(_) => {
-                facing_gaps += query[q..q + n]
-                    .iter()
-                    .filter(|&&letter| letter == GAP)
-                    .count();
+                for offset in 0..n {
+                    let c = col + offset;
+                    if c >= s_span.0 && c < s_span.1 && query[q + offset] == GAP {
+                        facing_gaps += 1;
+                    }
+                }
                 q += n;
+                col += n;
             }
             GapEditOp::Del(_) => {
-                facing_gaps += subject[s..s + n]
-                    .iter()
-                    .filter(|&&letter| letter == GAP)
-                    .count();
+                for offset in 0..n {
+                    let c = col + offset;
+                    if c >= q_span.0 && c < q_span.1 && subject[s + offset] == GAP {
+                        facing_gaps += 1;
+                    }
+                }
                 s += n;
+                col += n;
             }
         }
     }
@@ -1093,12 +1117,15 @@ fn padded_final_hsp(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
 /// Truncates one `-subject` PHI-BLAST HSP whose edit script runs past `subject_len`:
-/// - subject positions `>= subject_len` become subject gaps (`Ins`, merged with adjacent `Ins` as
-///   `CAlnMap::GetAlnChunks` merges consecutive gap segments on one row);
+/// - `Sub` subject positions `>= subject_len` become subject gaps (`Ins`, merged with adjacent
+///   `Ins` as `CAlnMap::GetAlnChunks` merges consecutive gap segments on one row);
+/// - trailing `Del` subject positions `>= subject_len` become trailing all-gap columns
+///   (`starts = [-1, -1]` in NCBI's mapped Dense-seg, carried as `hsp.length - ops_len` and
+///   rendered as spaces on both rows);
 /// - scores are invalidated (`x_InvalidateScores`: `raw_score = -1`, `bit_score = -1.0`,
 ///   `e_value = -1.0`, `num = 1`, and `qcovhsp` reads the Seq-align query span via `hsp.q_end`);
 /// - identities, positives, gaps, gap openings and mismatches are recounted on the remapped rows
-///   with trailing subject end gaps read as spaces (`b' '`).
+///   with end gaps on both rows read as spaces (`b' '`).
 #[cold]
 #[inline(never)]
 fn remap_hsp_subject_past_end(
@@ -1107,11 +1134,12 @@ fn remap_hsp_subject_past_end(
     queries: super::ShownQueries<'_>,
     shown_subjects: super::ShownSubjects<'_>,
     matrix: ScoringMatrix,
-) -> Result<()> {
+) {
     let (seqalign_q_end, _) = hsp.seqalign_ends();
     let ops = hsp.gap_info.as_deref().unwrap_or_default();
     let mut remapped: Vec<GapEditOp> = Vec::with_capacity(ops.len() + 1);
     let mut s = hsp.s_start.saturating_sub(1);
+    let mut both_gaps = 0usize;
     let push_ins = |out: &mut Vec<GapEditOp>, count: u32| {
         if let Some(GapEditOp::Ins(prev)) = out.last_mut() {
             *prev += count;
@@ -1138,21 +1166,28 @@ fn remap_hsp_subject_past_end(
             GapEditOp::Del(count) => {
                 if s + n <= subject_len {
                     remapped.push(GapEditOp::Del(count));
+                } else if s < subject_len {
+                    let keep = subject_len - s;
+                    remapped.push(GapEditOp::Del(keep as u32));
+                    both_gaps += n - keep;
                 } else {
-                    anyhow::bail!(
-                        "a -phi_pattern -subject alignment with a query gap past the end of the subject is not supported by LOSAT's PSIBLAST yet"
-                    );
+                    both_gaps += n;
                 }
                 s += n;
             }
         }
     }
-    let length: usize = remapped.iter().map(|op| op.num() as usize).sum();
+    let ops_len: usize = remapped.iter().map(|op| op.num() as usize).sum();
+    let q_span = crate::report::serial::seqalign::row_end_gaps(
+        &remapped,
+        crate::report::serial::seqalign::AlignRow::Query,
+    )
+    .span(ops_len);
     let s_span = crate::report::serial::seqalign::row_end_gaps(
         &remapped,
         crate::report::serial::seqalign::AlignRow::Subject,
     )
-    .span(length);
+    .span(ops_len);
     let query = queries.letters(hsp.q_idx as usize);
     let subject = shown_subjects.letters(hsp.s_idx as usize);
     let compared = query
@@ -1180,6 +1215,8 @@ fn remap_hsp_subject_past_end(
             let q_ch = if in_query {
                 let raw = query.and_then(|q| q.get(q_index)).unwrap_or(b'-');
                 compared[usize::from(raw)]
+            } else if col < q_span.0 || col >= q_span.1 {
+                b' '
             } else {
                 b'-'
             };
@@ -1204,16 +1241,27 @@ fn remap_hsp_subject_past_end(
             col += 1;
         }
     }
+    let total_length = ops_len + both_gaps;
+    if both_gaps > 0 {
+        // Both rows show the end character (space) on trailing all-gap columns: `b' ' == b' '`
+        // counts as an identity and positive in NCBI's tabular and pairwise reports, while
+        // `GetAlignLengths` excludes these columns as query end gaps (`within_query_range_for_score`).
+        num_ident += both_gaps;
+        num_positives += both_gaps;
+        gaps += both_gaps;
+        gapopen += 1;
+    }
     hsp.gap_info = Some(remapped);
     hsp.q_end = seqalign_q_end;
     hsp.s_end = subject_len;
-    hsp.length = length;
+    hsp.seqalign_ends_from_ops = false;
+    hsp.length = total_length;
     hsp.num_ident = num_ident;
     hsp.num_positives = num_positives;
     hsp.gapopen = gapopen;
-    hsp.mismatch = length as i64 - (num_ident + gaps) as i64;
-    hsp.identity = if length > 0 {
-        (num_ident as f64 * 100.0) / length as f64
+    hsp.mismatch = total_length as i64 - (num_ident + gaps) as i64;
+    hsp.identity = if total_length > 0 {
+        (num_ident as f64 * 100.0) / total_length as f64
     } else {
         0.0
     };
@@ -1221,7 +1269,6 @@ fn remap_hsp_subject_past_end(
     hsp.bit_score = -1.0;
     hsp.e_value = -1.0;
     hsp.num = 1;
-    Ok(())
 }
 
 /// Splits a query's final hit list into one hit list per pattern occurrence

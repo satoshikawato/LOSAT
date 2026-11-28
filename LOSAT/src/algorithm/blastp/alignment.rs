@@ -50,14 +50,36 @@ pub fn build_alignment_view_with_matrix(
 ) -> Option<ProteinAlignmentView> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
     if matrix == ScoringMatrix::Blosum62 {
-        build_alignment_view_with_matrix_impl::<true>(query, subject, hit, matrix)
+        build_alignment_view_with_matrix_impl::<true, false>(query, subject, hit, matrix)
     } else {
-        build_alignment_view_with_matrix_impl::<false>(query, subject, hit, matrix)
+        build_alignment_view_with_matrix_impl::<false, false>(query, subject, hit, matrix)
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
-fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+/// [`build_alignment_view_with_matrix`] for a PHI-BLAST HSP, whose Seq-align may run past the end
+/// of its query or subject (a long subject's merged HSP: gap characters fill the missing letters,
+/// `sequence_letter`) or end with trailing all-gap columns (`hit.length > ops_len` after
+/// `s_RemapToSubjectLoc` truncates a trailing `Del`, rendered as spaces).
+#[cold]
+#[inline(never)]
+pub(crate) fn build_phi_alignment_view_with_matrix(
+    query: &[u8],
+    subject: &[u8],
+    hit: &Hit,
+    matrix: ScoringMatrix,
+) -> Option<ProteinAlignmentView> {
+    if matrix == ScoringMatrix::Blosum62 {
+        build_alignment_view_with_matrix_impl::<true, true>(query, subject, hit, matrix)
+    } else {
+        build_alignment_view_with_matrix_impl::<false, true>(query, subject, hit, matrix)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
+fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool, const PHI: bool>(
     query: &[u8],
     subject: &[u8],
     hit: &Hit,
@@ -101,9 +123,14 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
     let mut q_index = q_offset;
     let mut s_index = s_offset;
     // The rows live in a `PairwiseHit` while the reports are written: their exact size.
-    let columns = ops.iter().map(|op| op.num() as usize).sum();
-    let mut query_aln = String::with_capacity(columns);
-    let mut subject_aln = String::with_capacity(columns);
+    let columns: usize = ops.iter().map(|op| op.num() as usize).sum();
+    let capacity = if PHI {
+        columns.max(hit.length)
+    } else {
+        columns
+    };
+    let mut query_aln = String::with_capacity(capacity);
+    let mut subject_aln = String::with_capacity(capacity);
     let mut num_ident = 0usize;
     let mut num_positives = 0usize;
     let mut gap_letters = 0usize;
@@ -114,8 +141,8 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
         match *op {
             GapEditOp::Sub(n) => {
                 for _ in 0..n as usize {
-                    let q = sequence_letter(query, q_index);
-                    let s = sequence_letter(subject, s_index);
+                    let q = sequence_letter::<PHI>(query, q_index)?;
+                    let s = sequence_letter::<PHI>(subject, s_index)?;
                     query_aln.push(ncbistdaa_to_ascii(q));
                     subject_aln.push(ncbistdaa_to_ascii(s));
                     if q == s {
@@ -132,7 +159,7 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
             GapEditOp::Del(n) => {
                 gap_opens += 1;
                 for _ in 0..n as usize {
-                    let s = sequence_letter(subject, s_index);
+                    let s = sequence_letter::<PHI>(subject, s_index)?;
                     query_aln.push('-');
                     subject_aln.push(ncbistdaa_to_ascii(s));
                     s_index += 1;
@@ -143,7 +170,7 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
             GapEditOp::Ins(n) => {
                 gap_opens += 1;
                 for _ in 0..n as usize {
-                    let q = sequence_letter(query, q_index);
+                    let q = sequence_letter::<PHI>(query, q_index)?;
                     query_aln.push(ncbistdaa_to_ascii(q));
                     subject_aln.push('-');
                     q_index += 1;
@@ -152,6 +179,24 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
                 }
             }
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+    // A remapped `-subject` PHI-BLAST HSP whose trailing `Del` crossed `subject_len` carries
+    // `hit.length - alignment_len` trailing all-gap columns (`starts = [-1, -1]`), shown as spaces
+    // on both rows.
+    if PHI && hit.length > alignment_len {
+        let extra = hit.length - alignment_len;
+        for _ in 0..extra {
+            query_aln.push(' ');
+            subject_aln.push(' ');
+        }
+        num_ident += extra;
+        num_positives += extra;
+        gap_letters += extra;
+        gap_opens += 1;
+        alignment_len += extra;
     }
 
     Some(ProteinAlignmentView {
@@ -166,16 +211,23 @@ fn build_alignment_view_with_matrix_impl<const BLOSUM62: bool>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
-/// The letter (NCBIstdaa) at `index` of a row's sequence `letters`: past its end, where a
-/// segment of the alignment runs on (a PHI-BLAST HSP's Seq-align past the end of the query,
-/// `BlastpHsp::seqalign_ends`), the gap character that NCBI's alignment vector fills in for the
-/// letters the sequence lacks (the gap residue, shown as `-`).
-#[inline]
-fn sequence_letter(letters: &[u8], index: usize) -> u8 {
-    letters
-        .get(index)
-        .copied()
-        .unwrap_or(crate::utils::matrix::ncbistdaa::GAP)
+/// The letter (NCBIstdaa) at `index` of a row's sequence `letters`: for a PHI-BLAST HSP (`PHI`),
+/// past its end where a segment of the alignment runs on (`BlastpHsp::seqalign_ends`), the gap
+/// character that NCBI's alignment vector fills in for the letters the sequence lacks (the gap
+/// residue, shown as `-`); for non-PHI HSPs, `None` so an edit script past the sequence is not
+/// silently padded.
+#[inline(always)]
+fn sequence_letter<const PHI: bool>(letters: &[u8], index: usize) -> Option<u8> {
+    if PHI {
+        Some(
+            letters
+                .get(index)
+                .copied()
+                .unwrap_or(crate::utils::matrix::ncbistdaa::GAP),
+        )
+    } else {
+        letters.get(index).copied()
+    }
 }
 
 #[cfg(test)]

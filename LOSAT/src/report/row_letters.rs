@@ -201,6 +201,7 @@ pub(crate) fn display_positives(
 /// read as NCBI's end character, a space (`b' '`), rather than `-`: where a row's letters end in
 /// `-` (a PHI-BLAST HSP past the end of its query) facing an end gap on the other row (a `-subject`
 /// alignment truncated by `s_RemapToSubjectLoc`), `-` and ` ` are neither identical nor positive.
+#[inline]
 pub(crate) fn display_positives_with_ops(
     query: &[u8],
     subject: &[u8],
@@ -208,13 +209,10 @@ pub(crate) fn display_positives_with_ops(
     matrix: ScoringMatrix,
     case: QueryCase,
 ) -> usize {
-    use super::serial::seqalign::{row_end_gaps, AlignRow};
-    let q_span = row_end_gaps(ops, AlignRow::Query).span(query.len());
-    let s_span = row_end_gaps(ops, AlignRow::Subject).span(subject.len());
-    if q_span == (0, query.len()) && s_span == (0, subject.len()) {
+    if !super::serial::seqalign::has_any_end_gaps(ops) {
         return display_positives(query, subject, matrix, case);
     }
-    display_positives_end_gaps(query, subject, q_span, s_span, matrix, case)
+    display_positives_end_gaps(query, subject, ops, matrix, case)
 }
 
 #[cold]
@@ -222,11 +220,13 @@ pub(crate) fn display_positives_with_ops(
 fn display_positives_end_gaps(
     query: &[u8],
     subject: &[u8],
-    q_span: (usize, usize),
-    s_span: (usize, usize),
+    ops: &[GapEditOp],
     matrix: ScoringMatrix,
     case: QueryCase,
 ) -> usize {
+    use super::serial::seqalign::{ops_span_len, row_end_gaps, AlignRow};
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, query.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, subject.len()));
     let compared = case.compared_letters();
     query
         .iter()

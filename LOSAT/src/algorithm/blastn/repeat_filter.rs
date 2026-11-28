@@ -12,6 +12,7 @@
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:176-224
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/repeats_filter_cxx.cpp:236-390
 
+use std::ffi::{OsStr, OsString};
 use std::sync::Arc;
 
 use crate::blastinput::ncbi_environment::ApplicationSettings;
@@ -19,7 +20,6 @@ use crate::record::FastaRecord;
 use crate::report::PairwiseHit;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
-use crate::wording::ENGINE_ERROR;
 
 use super::args::BlastnArgs;
 use super::coordination::QueryLetters;
@@ -114,7 +114,7 @@ const SEARCH_OPTIONS: [&str; 20] = [
 /// settings that look it up (`BLASTDB`, the registry), the caller's (`BlastnArgs::resolve_repeat_filter`).
 #[derive(Debug)]
 pub struct RepeatFilter {
-    database: String,
+    database: OsString,
     settings: ApplicationSettings,
 }
 
@@ -133,7 +133,7 @@ pub(crate) enum RepeatError {
 
 impl RepeatFilter {
     /// The repeat search of the database `database`, looked up with `settings`.
-    pub(crate) fn new(database: String, settings: ApplicationSettings) -> Self {
+    pub(crate) fn new(database: OsString, settings: ApplicationSettings) -> Self {
         Self { database, settings }
     }
 
@@ -146,8 +146,15 @@ impl RepeatFilter {
     /// `strand`, `threads` threads (the pool's, `blast_engine::repeat_search_hits`), every query
     /// in one batch, as NCBI's search of the repeats takes the queries of its caller's batch.
     pub(crate) fn search_args(&self, strand: &str, threads: usize) -> anyhow::Result<BlastnArgs> {
-        let mut argv: Vec<&str> = vec!["losat", "blastn", "-db", &self.database, "-strand", strand];
-        argv.extend(SEARCH_OPTIONS);
+        let mut argv: Vec<OsString> = vec![
+            OsString::from("losat"),
+            OsString::from("blastn"),
+            OsString::from("-db"),
+            self.database.clone(),
+            OsString::from("-strand"),
+            OsString::from(strand),
+        ];
+        argv.extend(SEARCH_OPTIONS.into_iter().map(OsString::from));
         let cli: crate::cli::Cli = crate::cli::try_parse_from(argv).map_err(|error| {
             anyhow::anyhow!("the repeat search of -filtering_db has arguments that LOSAT's BLASTN does not read ({error})")
         })?;
@@ -232,7 +239,7 @@ impl RepeatFilter {
     }
 
     /// The database's name, as `-filtering_db` gives it.
-    pub(crate) fn database(&self) -> &str {
+    pub(crate) fn database(&self) -> &OsStr {
         &self.database
     }
 }
@@ -294,10 +301,9 @@ where
 /// NCBI's stop at the set-up of a query batch whose repeat search failed with `error`, with
 /// `queries` queries in it: each query's set-up runs the search again (the masks are made
 /// only once they are made) and posts its error as a warning, and the batch, left without a valid
-/// query, stops with them (`TSearchMessages::ToString`: the severity, the text and a space for
-/// each query) after the engine's prefix (`ENGINE_ERROR`, NCBI's `BLAST engine error:`; exit 3),
-/// as WindowMasker's error of a batch does (`window_masker::batch_error`). `None` for LOSAT's own
-/// errors (`rejection`).
+/// query, stops with them (`report::query_warnings::each_query_error`; exit 3), as WindowMasker's
+/// error of a batch does (`window_masker::batch_error`). `None` for LOSAT's own errors
+/// (`rejection`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:176-228
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:632-652
@@ -305,14 +311,9 @@ pub(crate) fn batch_error(error: &RepeatError, queries: usize) -> Option<crate::
     let RepeatError::Posted(text) = error else {
         return None;
     };
-    let mut message = format!("{ENGINE_ERROR} ").into_bytes();
-    for _ in 0..queries {
-        message.extend_from_slice(b"Warning: ");
-        message.extend_from_slice(text);
-        message.push(b' ');
-    }
-    message.push(b'\n');
-    Some(crate::cli::NativeError { exit: 3, message })
+    Some(crate::report::query_warnings::each_query_error(
+        text, queries,
+    ))
 }
 
 /// LOSAT's rejection of a repeat search's error that NCBI does not report as `batch_error` does:
@@ -325,11 +326,11 @@ pub(crate) fn rejection(filter: &RepeatFilter, error: RepeatError) -> anyhow::Er
         // write as NCBI's) is not this run's.
         RepeatError::Search(error) => anyhow::anyhow!(
             "the repeat search of -filtering_db {} failed: {error:#}",
-            filter.database
+            filter.database.to_string_lossy()
         ),
         RepeatError::Posted(text) => anyhow::anyhow!(
             "the repeat search of -filtering_db {} stops with an error ({}) where NCBI BLAST+ reports it otherwise; this is not supported by LOSAT's BLASTN",
-            filter.database,
+            filter.database.to_string_lossy(),
             String::from_utf8_lossy(&text)
         ),
     }

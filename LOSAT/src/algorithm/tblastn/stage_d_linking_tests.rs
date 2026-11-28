@@ -157,6 +157,7 @@ fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
                 scale_factor: 1.0,
                 gumbel: Some(&gumbel),
                 eff_searchsp_override: None,
+                ungapped: None,
             },
             LocalParameterCall::Initial {
                 min_subject_length: (subject_nt_length / 3) as i32,
@@ -260,8 +261,8 @@ fn saved_code1_link_lists_match_ncbi_score_order_num_and_double_evalue() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-114,439,2117-2134,
-// 3100-3109,395-445:
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:411-414,439,676,2123-2129,3100-3109
+// (SCALING_FACTOR and s_RescaleSearch, then BLAST_LinkHsps and Blast_HSPListReapByEvalue in s_HitlistEvaluateAndPurge)
 // Pinned D trace contains the post-redo input and ordered output for
 // query contexts 0 and 1. The unported redo itself is not invoked here.
 #[test]
@@ -302,6 +303,7 @@ fn scaled_postredo_relink_and_reap_match_ncbi_trace() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: 2_125,
@@ -575,6 +577,7 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: 120,
@@ -609,6 +612,7 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
         gap_xdrop: 38,
         gapped_cutoff: &hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     };
     let mut retained: Vec<(usize, LinkedHspList)> = Vec::new();
@@ -694,8 +698,8 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3383-3427,
     // 3525-3535; composition_adjustment/redo_alignment.c:64,1560-1580;
     // composition_adjustment/compo_heap.c:252-275,330-391,405-410:
-    // if (BlastCompo_EarlyTermination(localMatch->best_evalue,
-    //     redoneMatches, numQueries)) { Blast_HSPListFree(localMatch); continue; }
+    // When `BlastCompo_EarlyTermination` triggers on a local match's best E-value
+    // against the redone matches, frees that HSP list (`Blast_HSPListFree`) and continues.
     let would_rows: Vec<_> = kappa_trace
         .lines()
         .filter(|line| line.starts_with("K_TRACE_HEAP_WOULD\t"))
@@ -1098,7 +1102,6 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                     num_ident: i32::try_from(identities[index]).unwrap(),
                     num_positives: stats[index].1,
                     report_num_ident: identities[index],
-                    report_num_positives: stats[index].1,
                     report_mismatches: i64::try_from(stats[index].3).unwrap(),
                     align_length: stats[index].2,
                     mismatches: stats[index].3,
@@ -1106,6 +1109,8 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
                     gap_letters: stats[index].5,
                     edit_script: converted.edit_script,
                     matrix_adjust_rule: converted.matrix_adjust_rule,
+                    query_left_out: 0,
+                    nullb: None,
                 }
             })
             .collect();
@@ -1406,8 +1411,8 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             .map(|value| value.parse::<i32>().unwrap())
             .collect::<Vec<_>>()
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:515-526;
-    // c++/src/algo/blast/core/blast_hits.c:767-811,966-989:
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:526-529;
+    // c++/src/algo/blast/core/blast_hits.c:745-836,965-991:
     let report_rows =
         fs::read_to_string(format!("{root}report_payload_20260925/report_fields.tsv")).unwrap();
     let report_rows: Vec<_> = report_rows.lines().collect();
@@ -1456,5 +1461,109 @@ fn natural_heap_replacement_fixture_matches_ncbi_preliminary_stream() {
             ops.join("\t")
         );
         assert_eq!(expected, edits[edit_index]);
+    }
+}
+
+// TBLASTN's even-gap linking (`link_even_gap_translated`) passes each HSP's subject frame and
+// its context's values to `core::link_hsps::even_gap_link_hsps` (whose tests check the
+// linking itself): two HSPs in order on both sequences link on subject frames of one sign and
+// stay apart on frames of opposite signs; the list comes back sorted by score with the
+// contexts and the input positions of its HSPs.
+#[test]
+fn even_gap_translated_linking_keeps_each_hsps_frame_and_context() {
+    use crate::core::link_hsps::{EvenGapLinkParams, LinkCutoffs};
+    let params = EvenGapLinkParams::ungapped_translated_subject(LinkCutoffs {
+        cutoff_small_gap: 0,
+        cutoff_big_gap: 1,
+        gap_prob: 0.0,
+    });
+    let kbp = [lookup_protein_params_ungapped(ScoringMatrix::Blosum62)];
+    let lengths = [LocalContextLength {
+        length_adjustment: 40,
+        eff_searchsp: 260 * 960,
+        subject_stat_length: 960,
+    }];
+    let hsp = |frame, (q_start, q_end), (s_start, s_end), score| GappedHsp {
+        frame,
+        score,
+        q_start,
+        q_end,
+        q_gapped_start: q_start,
+        s_start,
+        s_end,
+        s_gapped_start: s_start,
+    };
+    let pair = |f1: i8, f2: i8| {
+        [
+            (0, hsp(f1, (200, 260), (500, 560), 60)),
+            (0, hsp(f2, (10, 60), (20, 70), 80)),
+        ]
+    };
+    let link = |input: &[(usize, GappedHsp)]| {
+        link_even_gap_translated(input, &[300], &lengths, 3000, &kbp, &params).unwrap()
+    };
+    let same = link(&pair(1, 3));
+    assert_eq!(
+        same.hsps
+            .iter()
+            .map(|l| (l.context, l.hsp.score, l.num, l.source_index))
+            .collect::<Vec<_>>(),
+        [(0, 80, 2, 1), (0, 60, 2, 0)]
+    );
+    assert_eq!(same.hsps[0].hsp.frame, 3);
+    assert_eq!(same.best_evalue, same.hsps[0].evalue);
+    let apart = link(&pair(-1, 3));
+    assert!(apart.hsps.iter().all(|l| l.num == 1), "{:?}", apart.hsps);
+    // NCBI's empty list returns at once (link_hsps.c:1774-1777).
+    let empty = link(&[]);
+    assert!(empty.hsps.is_empty());
+    assert_eq!(empty.best_evalue.to_bits(), 0.0f64.to_bits());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1893
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4157-4171
+// Without a Gumbel block (`-searchsp` or `OLD_FSC`), an invalid Karlin block (e.g. from
+// `tblastn -in_pssm` with negative gapped Lambda, K, or H) returns -1.0 from
+// `BLAST_KarlinStoE_simple`, divided by `gap_decay_divisor(gap_decay_rate, 1)`.
+#[test]
+fn uneven_gap_link_negative_karlin_block_matches_ncbi_guard() {
+    let base = lookup_protein_params_gapped(ScoringMatrix::Blosum62);
+    let lengths = [LocalContextLength {
+        length_adjustment: 0,
+        eff_searchsp: 10_000,
+        subject_stat_length: 30,
+    }];
+    let link = LocalLinkParameters {
+        gap_decay_rate: 0.5,
+        gap_size: 40,
+        overlap_size: 9,
+        longest_intron: 40,
+        cutoff_small_gap: 0,
+    };
+    let hsp = GappedHsp {
+        frame: 1,
+        score: 49,
+        q_start: 0,
+        q_end: 6,
+        q_gapped_start: 0,
+        s_start: 0,
+        s_end: 6,
+        s_gapped_start: 0,
+    };
+    let expected = -1.0 / gap_decay_divisor(link.gap_decay_rate, 1);
+    for invalid in [
+        KarlinParams {
+            lambda: -base.lambda,
+            ..base
+        },
+        KarlinParams { k: -base.k, ..base },
+        KarlinParams { h: -base.h, ..base },
+    ] {
+        let linked =
+            link_preliminary_hsps(&[(0, hsp)], &[30], &lengths, 18, &[invalid], None, &link)
+                .unwrap();
+        assert_eq!(linked.hsps.len(), 1);
+        assert_eq!(linked.hsps[0].evalue.to_bits(), expected.to_bits());
+        assert_eq!(linked.best_evalue.to_bits(), expected.to_bits());
     }
 }

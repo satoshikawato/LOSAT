@@ -157,14 +157,15 @@ fn unsupported_formats_fail_before_searching() {
         let (mut valid, mut invalid, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: vec![
                 FormatOutput {
-                    outfmt: "6",
+                    outfmt: b"6",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(&mut valid),
                 },
                 FormatOutput {
-                    outfmt,
+                    outfmt: outfmt.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(&mut invalid),
                 },
@@ -207,8 +208,9 @@ fn the_words_after_a_pairwise_format_are_dropped() {
         let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: vec![FormatOutput {
-                outfmt,
+                outfmt: outfmt.as_bytes(),
                 refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                 sink: OutputSink::Writer(&mut report),
             }],
@@ -266,11 +268,12 @@ fn formats_needing_different_hit_list_sizes_are_refused() {
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: formats
                 .iter()
                 .zip(sinks.iter_mut())
                 .map(|(outfmt, sink)| FormatOutput {
-                    outfmt,
+                    outfmt: outfmt.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(sink),
                 })
@@ -351,11 +354,12 @@ fn run_local_outputs(
     let result = {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: formats
                 .iter()
                 .zip(sinks.iter_mut())
                 .map(|(outfmt, sink)| FormatOutput {
-                    outfmt,
+                    outfmt: outfmt.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(sink),
                 })
@@ -725,11 +729,11 @@ fn an_observer_without_hit_records_numbers_the_hsps_over_the_whole_search() {
 // No NCBI counterpart (NCBI has one output per run): the block search of blastp declines a call of
 // several outputs of which one is not a writer of the caller (`OutputSink::File`, `Stdout`;
 // `x_query_block_plan`). The search of all queries writes each output's whole report in turn and
-// creates its file just before; the block search opens every output once and writes them block by
-// block. Over queries that make several blocks, two outputs to one file leave the second report
-// whole (the blocks would write both through two handles of the file), and an output whose file
-// cannot be created stops the call after the first output's whole report (the blocks would stop
-// after the first block's part of it).
+// creates its file where it first writes it; the block search opens every output once and writes
+// them block by block. Over queries that make several blocks, two outputs to one file leave the
+// two reports one after the other (one handle of the file, `KeptFile`; the blocks would write
+// each block's parts in turn), and an output whose file cannot be created stops the call after the
+// first output's whole report (the blocks would stop after the first block's part of it).
 #[test]
 fn several_file_outputs_are_written_one_after_the_other() {
     let (query, subject) = block_inputs();
@@ -754,14 +758,15 @@ fn several_file_outputs_are_written_one_after_the_other() {
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: vec![
                 FormatOutput {
-                    outfmt: "6",
+                    outfmt: b"6",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::File(first),
                 },
                 FormatOutput {
-                    outfmt: "7",
+                    outfmt: b"7",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::File(second),
                 },
@@ -786,11 +791,12 @@ fn several_file_outputs_are_written_one_after_the_other() {
     let shared = TempFasta(temp_path("blocks_shared_out.txt"));
     call(&shared.0, &shared.0).expect("run_local");
     let written = std::fs::read(&shared.0).expect("the file");
+    let both = whole.outputs.concat();
     assert!(
-        written == whole.outputs[1],
-        "two outputs to one file leave the second report whole: {} bytes, not {}",
+        written == both,
+        "two outputs to one file leave the reports one after the other: {} bytes, not {}",
         written.len(),
-        whole.outputs[1].len()
+        both.len()
     );
 
     let first = TempFasta(temp_path("blocks_first_out.txt"));
@@ -843,14 +849,15 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
     {
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: vec![
                 FormatOutput {
-                    outfmt: "6",
+                    outfmt: b"6",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(&mut rows),
                 },
                 FormatOutput {
-                    outfmt: "7",
+                    outfmt: b"7",
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::File(&file),
                 },
@@ -943,14 +950,15 @@ fn outfmt_0_alone_refuses_the_masks_of_a_query_that_is_also_a_subject() {
         let (mut six, mut zero, mut diagnostics) = (Vec::new(), Vec::new(), Vec::new());
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: vec![
                 FormatOutput {
-                    outfmt: "6",
+                    outfmt: b"6",
                     sink: OutputSink::Writer(&mut six),
                     refusal: FormatRefusal::FailsCall,
                 },
                 FormatOutput {
-                    outfmt: "0",
+                    outfmt: b"0",
                     sink: OutputSink::Writer(&mut zero),
                     refusal: if fails_alone {
                         FormatRefusal::FailsAlone

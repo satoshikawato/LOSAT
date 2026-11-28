@@ -26,6 +26,7 @@ use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::{RedoRun, SCALING_FACTOR};
 use crate::seqdb::rps::RpsVolumeFiles;
 use crate::stats::{BlastGumbelBlk, KarlinParams};
+use crate::utils::call_boundary::out_of_line;
 
 /// The options of an RPS-BLAST search that blastp's driver does not apply itself: `-max_hsps`
 /// and `-qcov_hsp_perc` (the RPS traceback filters with the length of the first query of a
@@ -46,10 +47,9 @@ pub struct RpsSearch {
     pub(crate) x_drop_final_bits: Option<f64>,
     /// `-sum_stats true`, refused where the search starts (`rps_hooks::rps_search`).
     pub(crate) sum_stats: bool,
-    /// `-use_sw_tback` (rpsblast): the redo of composition-based statistics 1 to 3 is NCBI's
-    /// Smith-Waterman redo (`RpsRedoParams::smith_waterman`); without them NCBI's traceback does
-    /// not read it. rpstblastn leaves it false (it refuses `-use_sw_tback` with them,
-    /// `TranslatedRpsSearch::check_options`).
+    /// `-use_sw_tback`: the redo of composition-based statistics 1 to 3 is NCBI's
+    /// Smith-Waterman redo (`RpsRedoParams::smith_waterman`), of rpstblastn's frames too (series
+    /// PR, item PS12c); without them NCBI's traceback does not read it.
     pub(crate) use_sw_tback: bool,
 }
 
@@ -410,8 +410,8 @@ impl RpsRun<'_> {
         Ok((x_drop_gapped, x_drop_final))
     }
 
-    /// Every query's traced results on the volume `files`, whose consensus letters are
-    /// `consensus` (at the profiles' offsets), in query order, on the scratch of the run's
+    /// Every query's traced results on the volume `files`, whose profiles' `.psq` letters are
+    /// `letters`, in query order, on the scratch of the run's
     /// workers (`workers`): the volume's refusals before the queries' cutoffs (`Err`), else the
     /// queries' results (`RpsVolumeResults`), which a caller reads batch by batch in the order
     /// NCBI's search of a batch meets its errors (the queries search at the same time on several
@@ -419,7 +419,7 @@ impl RpsRun<'_> {
     pub(crate) fn search_volume(
         &self,
         files: &RpsVolumeFiles,
-        consensus: &super::volumes::Consensus<'_>,
+        letters: &super::volumes::ProfileLetters<'_>,
         pool: &crate::utils::threading::SearchPool<'_>,
         workers: &RpsWorkers,
     ) -> Result<RpsVolumeResults> {
@@ -517,10 +517,23 @@ impl RpsRun<'_> {
             .iter()
             .map(|_| std::sync::Mutex::new(None))
             .collect();
+        let redo = self.sbp.filter(|_| self.cbs > 0).map(|sbp| RpsRedoParams {
+            files,
+            sbp,
+            gap_open: files.aux.gap_open,
+            gap_extend: files.aux.gap_extend,
+            x_drop_final_bits: self.x_drop_final_bits,
+            smith_waterman: self.options.use_sw_tback,
+            program: self.program,
+        });
         let traceback = RpsTraceback {
             rows,
             offsets,
-            consensus,
+            // Only the traceback without the redo reads it (`RpsTraceback::row_after`).
+            row_after_rows: redo
+                .is_none()
+                .then(|| super::profile::RowAfter::new(files.row_after_rows())),
+            letters,
             alphabet: files.alphabet,
             scale,
             karlin_k: &files.aux.karlin_k,
@@ -530,15 +543,8 @@ impl RpsRun<'_> {
             gapped: self.gapped,
             expect_value: self.evalue,
             hitlist_size: self.hitlist_size,
-            redo: self.sbp.filter(|_| self.cbs > 0).map(|sbp| RpsRedoParams {
-                files,
-                sbp,
-                gap_open: files.aux.gap_open,
-                gap_extend: files.aux.gap_extend,
-                x_drop_final_bits: self.x_drop_final_bits,
-                smith_waterman: self.options.use_sw_tback,
-                program: self.program,
-            }),
+            redo,
+            program: self.program,
         };
         let prelim_karlin = KarlinParams {
             lambda: self.gapped.lambda / scale,
@@ -696,7 +702,7 @@ impl RpsRun<'_> {
                     .iter()
                     .any(|frame| frame.aa_seq_nomask.is_some())
                 {
-                    formatter_identities(hit_list, query, consensus.letters()?, offsets);
+                    formatter_identities(hit_list, query, |oid| letters.of(oid))?;
                 }
                 finish_volume_list(
                     hit_list,
@@ -734,7 +740,12 @@ impl RpsRun<'_> {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(searched);
             if remaining[q_idx].fetch_sub(1, std::sync::atomic::Ordering::AcqRel) == 1 {
-                let traced = finish_query(scratch, q_idx);
+                // The rest of the query's search, out of line: the unit's search, whose scan is
+                // inlined here, does not take its code, so the scan's registers and stack slots do
+                // not depend on the traceback's code. A change there had moved them and made the
+                // scan's branches mispredict 3-4 % more (CDD searches 0.9-1.3 % slower; series
+                // PR, item PS10e).
+                let traced = out_of_line(|| finish_query(scratch, q_idx));
                 *results[q_idx]
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(traced);

@@ -7,22 +7,41 @@ import { expect, type Page } from '@playwright/test';
 import { describeBrowserThreads } from './browser-threads';
 import { REPOSITORY } from './harness-server';
 import { navigate } from './navigate';
+import { parseShellWords } from '../walk/model';
 
 export type Role = 'query' | 'subject';
 
 /** A FASTA file of LOSAT/tests/fasta. */
 export const fasta = (path: string): Buffer => readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta', path));
 
+/** The panels whose `data-describe` tells whether the engine answered their describe: the search form and the tool tabs. */
+export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-panel' | 'bf-panel';
+
 /**
- * Waits until the engine's describe of the chosen program has come (or failed). It comes after
- * the page opens (the Data worker starts its session and loads the serial reactor first: up to
- * a second in Firefox) or the mode changes, and its help and task move every control below
- * "Task Selection" down. A click on such a control while it moves is lost: Firefox and
- * WebKit press and release some 20-300 ms apart, Playwright checks the target at the press
- * only, and the release lands on the panel (WF1, losat-baselines/web-flaky-20261016).
+ * How long a test waits for the engine to answer a panel's describe (`described`). The first describe of a page starts
+ * the engine (the Data worker's session and the serial reactor fetched and compiled), so its time follows the machine's
+ * load: 30 s ran out for the search form under a local load average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and
+ * WW4c final WebKit) where the same test passed alone, and the tool tabs had waited 60 s.
  */
-export async function described(page: Page): Promise<void> {
-  await expect(page.getByTestId('search-panel')).toHaveAttribute('data-describe', /^(ready|failed)$/, { timeout: 30_000 });
+export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
+
+/**
+ * Waits until the engine has answered the describe of `panel` (the search form's program, or a tool tab's `-xmlhelp`):
+ * `answered` accepts either answer, `ready` or `failed` waits for that one. The one wait for the engine's describe in the
+ * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (the Data worker starts
+ * its session and loads the serial reactor first: up to a second in Firefox) or the mode changes, and its help and task
+ * move every control below "Task Selection" down. A click on such a control while it moves is lost: Firefox and WebKit
+ * press and release some 20-300 ms apart, Playwright checks the target at the press only, and the release lands on the
+ * panel (WF1, losat-baselines/web-flaky-20261016).
+ */
+export async function described(
+  page: Page,
+  panel: DescribedPanel = 'search-panel',
+  answer: 'answered' | 'ready' | 'failed' = 'answered',
+): Promise<void> {
+  await expect(page.getByTestId(panel)).toHaveAttribute('data-describe', answer === 'answered' ? /^(ready|failed)$/ : answer, {
+    timeout: ENGINE_DESCRIBE_TIMEOUT,
+  });
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
@@ -69,6 +88,13 @@ export async function showRecords(page: Page, role: Role, index = 0): Promise<vo
 
 /** Chooses a program, and waits for its describe (`described`). */
 export async function program(page: Page, id: string): Promise<void> {
+  if (id === 'psiblast') {
+    await page.getByTestId('program-blastp').check();
+    await described(page);
+    await page.getByTestId('param-task-psiblast').check();
+    await described(page);
+    return;
+  }
   await page.getByTestId(`program-${id}`).check();
   await described(page);
 }
@@ -176,4 +202,34 @@ export async function storedOutputs(page: Page, run: number): Promise<{ outputs:
   const shown = await page.getByTestId('run-diagnostics').count();
   const warnings = shown === 0 ? '' : ((await page.getByTestId('run-diagnostics').textContent()) ?? '');
   return { outputs: outputs as Record<0 | 6 | 7, Buffer>, warnings };
+}
+
+/** The part of a file's name that is the UTC time of a run's "Run LOSAT" (`20261123T101530Z`). */
+export const RUN_TIME = String.raw`\d{8}T\d{6}Z`;
+
+/**
+ * The source of a regular expression for the name that run `run` of `program` gives a file that the page makes for it (pasted text,
+ * several files, a file with records left out; line WQA's D22, DECISIONS 44): the run's prefix of the names of its outputs, with the task
+ * where the program has one, and the role (`losat-run3-blastn-megablast-20261123T101530Z.query.fa`).
+ */
+export function madeName(run: number, program: string, role: Role): string {
+  return String.raw`losat-run${run}-${program}(?:-[a-z0-9-]+)?-${RUN_TIME}\.${role}\.fa`;
+}
+
+/** The names that a shown command (`losat PROGRAM -query A -subject B ...`, or the argv without `losat`) gives its inputs. */
+export function inputNames(command: string): Record<Role, string> {
+  const words = parseShellWords(command);
+  return { query: words[words.indexOf('-query') + 1]!, subject: words[words.indexOf('-subject') + 1]! };
+}
+
+/** A regular expression that a whole command matches: `parts` are literal text, or `{ source }` for a part that is a regular expression. */
+export function commandPattern(...parts: Array<string | { readonly source: string }>): RegExp {
+  return new RegExp(`^${parts.map((part) => (typeof part === 'string' ? part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') : part.source)).join('')}$`);
+}
+
+/** The names that run `run`'s command (Run details) gives its query and subject: the user's file names, or the run's own for files that the page makes. */
+export async function runInputNames(page: Page, run: number): Promise<Record<Role, string>> {
+  await chooseRun(page, run);
+  await page.getByTestId('results-view-details').click();
+  return inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
 }

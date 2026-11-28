@@ -43,7 +43,7 @@ pub(super) struct CompoHeap {
 
 #[allow(dead_code)] // Source-equivalent heap is exercised by comparison fixtures.
 impl CompoHeap {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:401-419
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:56,417-422
     pub(super) fn new(threshold: usize, ecutoff: f64) -> Result<Self> {
         ensure!(
             threshold > 0,
@@ -59,7 +59,7 @@ impl CompoHeap {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:401-415
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:417
     pub(super) fn len(&self) -> usize {
         self.records.len()
     }
@@ -77,6 +77,24 @@ impl CompoHeap {
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:405-410:
     pub(super) fn filled_to_cutoff(&self) -> bool {
         self.records.len() >= self.threshold && self.worst_evalue <= self.ecutoff
+    }
+
+    /// The heap as `common::database::redo_fetches` reads it at a match's turn, `before` telling
+    /// whether a record's subject came before the match in the redo.
+    pub(super) fn redo_heap(
+        &self,
+        before: impl Fn(i32) -> bool,
+    ) -> crate::algorithm::common::database::RedoHeap {
+        crate::algorithm::common::database::RedoHeap {
+            ecutoff: self.ecutoff,
+            heap_threshold: self.threshold,
+            inserted_before: self
+                .records
+                .iter()
+                .filter(|record| record.best_evalue <= self.ecutoff && before(record.subject_index))
+                .count(),
+            ends_early: true,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:163-211,237-245

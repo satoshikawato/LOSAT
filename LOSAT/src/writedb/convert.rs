@@ -1,67 +1,13 @@
 //! Sequence data of a database volume: the conversions of
 //! `c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp` from a
-//! `CSeq_data` to the bytes of the sequence file, the ambiguity data of a
-//! nucleotide sequence, and the generator (`CRandom`) that picks the base
-//! stored in place of an ambiguous one.
+//! `CSeq_data` to the bytes of the sequence file and the ambiguity data of a
+//! nucleotide sequence (using `utils::random_gen::NcbiRandom` to pick the base
+//! stored in place of an ambiguous one).
 
 use super::bioseq::SeqData;
-
-// NCBI reference (598d8ae6): c++/include/util/random_gen.hpp:159-165
-// NCBI reference (598d8ae6): c++/src/util/random_gen.cpp:98
-const STATE_SIZE: usize = 33;
-const STATE_OFFSET: usize = 12;
-
-/// `CRandom` with the lagged Fibonacci generator (`eGetRand_LFG`).
-#[derive(Debug, Clone)]
-pub(crate) struct Random {
-    state: [u32; STATE_SIZE],
-    rj: usize,
-    rk: usize,
-}
-
-impl Random {
-    // NCBI reference (598d8ae6): c++/src/util/random_gen.cpp:227-231
-    // NCBI reference (598d8ae6): c++/src/util/random_gen.cpp:296-308
-    pub(crate) fn new(seed: u32) -> Self {
-        let mut state = [0u32; STATE_SIZE];
-        state[0] = seed;
-        for i in 1..STATE_SIZE {
-            state[i] = 1_103_515_245u32
-                .wrapping_mul(state[i - 1])
-                .wrapping_add(12345);
-        }
-        let mut random = Self {
-            state,
-            rj: STATE_OFFSET,
-            rk: STATE_SIZE - 1,
-        };
-        for _ in 0..10 * STATE_SIZE {
-            random.get_rand();
-        }
-        random
-    }
-
-    // NCBI reference (598d8ae6): c++/include/util/random_gen.hpp:222-241
-    // `m_RJ` and `m_RK` are never negative at the same step (they start 21
-    // apart and move together), so the unsigned indices wrap one at a time
-    // exactly as the signed ones do.
-    pub(crate) fn get_rand(&mut self) -> u32 {
-        let r = self.state[self.rk].wrapping_add(self.state[self.rj]);
-        self.state[self.rk] = r;
-        if self.rk == 0 {
-            self.rk = STATE_SIZE - 1;
-            self.rj -= 1;
-        } else {
-            self.rk -= 1;
-            self.rj = if self.rj == 0 {
-                STATE_SIZE - 1
-            } else {
-                self.rj - 1
-            };
-        }
-        r >> 1
-    }
-}
+use super::fasta_source::pack::{iupacna_to_ncbi4na, pair_byte};
+use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::utils::random_gen::NcbiRandom;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:141-147
 const MAX_REGION_LENGTH: u32 = 0xFFF;
@@ -93,7 +39,7 @@ impl AmbiguousRegion {
 struct AmbigDataBuilder {
     size: u32,
     regions: Vec<AmbiguousRegion>,
-    random: Random,
+    random: NcbiRandom,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:161-169
@@ -106,7 +52,7 @@ impl AmbigDataBuilder {
         Self {
             size,
             regions: Vec::new(),
-            random: Random::new(size),
+            random: NcbiRandom::new(size),
         }
     }
 
@@ -210,6 +156,157 @@ const NA4_TO_NA2: [u8; 16] = [
     0xFF, 0, 1, 0xFF, 2, 0xFF, 0xFF, 0xFF, 3, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
 ];
 
+/// The number of input bytes (64 bases) that `ncbi4na_to_binary` converts at a time
+/// ([`ncbi4na_blocks_to_binary`]; LOSAT's speed).
+const NCBI4NA_BLOCK: usize = 32;
+
+/// 0 for an NCBI4na base (a value below 16) that `NA4_TO_NA2` maps to a code (`A`, `C`, `G`,
+/// `T`: 1, 2, 4, 8, the powers of two), non-zero for every other base, without a table: a power
+/// of two has no bit in common with the number one below it, and the bit of 16 added to the base
+/// keeps the result for 0 (whose number one below wraps to 255) non-zero.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:434-441
+#[inline(always)]
+const fn ambiguity_bits(base: u8) -> u8 {
+    base.wrapping_sub(1) & (base | 0x10)
+}
+
+/// The NCBI2na code (`NA4_TO_NA2`) of an NCBI4na base for which [`ambiguity_bits`] is 0, without
+/// a table: 1, 2, 4, 8 give 0, 1, 2, 3 (half the base less an eighth of it, in whole numbers).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:434-441
+#[inline(always)]
+const fn ncbi2na_code_of_base(base: u8) -> u8 {
+    (base >> 1) - (base >> 3)
+}
+
+/// The body of `WriteDB_Ncbi4naToBinary`'s loop for the input byte `i` (`inp`): the half of its
+/// two bases, by `NA4_TO_NA2` where both are `A`, `C`, `G` or `T`, otherwise by
+/// [`ncbi4na_ambiguous_half`], ORed into the output byte `i / 2`.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
+#[inline(always)]
+fn ncbi4na_byte_to_binary(
+    seq: &mut [u8],
+    ambiguities: &mut AmbigDataBuilder,
+    i: usize,
+    inp: u8,
+    base_length: u32,
+) {
+    let c1 = NA4_TO_NA2[usize::from(inp >> 4)];
+    let c2 = NA4_TO_NA2[usize::from(inp & 0xF)];
+    let half = if (c1 | c2) & 0x80 == 0 {
+        (c1 << 2) | c2
+    } else {
+        ncbi4na_ambiguous_half(ambiguities, i, inp, base_length)
+    };
+    or_half(seq, i, half);
+}
+
+/// The arm of `WriteDB_Ncbi4naToBinary`'s loop for an input byte `i` (`inp`) with a base that is
+/// not `A`, `C`, `G` or `T`: a gap (0) becomes 15, but not the half byte past the end of an odd
+/// count of bases, and both bases go through `check` (the ambiguity data, and the random base
+/// of an ambiguous one), whose two codes are the half returned.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
+#[inline(always)]
+fn ncbi4na_ambiguous_half(
+    ambiguities: &mut AmbigDataBuilder,
+    i: usize,
+    inp: u8,
+    base_length: u32,
+) -> u8 {
+    let mut b1 = inp >> 4;
+    let mut b2 = inp & 0xF;
+    if b1 == 0 {
+        b1 = 0xF;
+    }
+    let second = (i as u32) * 2 + 1;
+    if b2 == 0 && second < base_length {
+        b2 = 0xF;
+    }
+    (ambiguities.check(b1, second - 1) << 2) | ambiguities.check(b2, second)
+}
+
+/// ORs the half of the input byte `i` into its output byte `i / 2`: an even byte's in the high
+/// four bits, an odd byte's below them.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
+#[inline(always)]
+fn or_half(seq: &mut [u8], i: usize, half: u8) {
+    seq[i / 2] |= if i & 1 == 1 { half } else { half << 4 };
+}
+
+/// `WriteDB_Ncbi4naToBinary`'s loop over the input bytes `read` ([`NCBI4NA_BLOCK`] or more), a
+/// block of [`NCBI4NA_BLOCK`] bytes at a time (LOSAT's speed). Every block takes one pass of
+/// arithmetic: the half of each of its bytes whose two bases are `A`, `C`, `G` or `T`
+/// ([`ncbi2na_code_of_base`]), and a flag for each of its other bytes. A block without a flag
+/// writes its output bytes from these halves ([`pair_byte`]) without a branch a byte. A block
+/// with a flag writes each output byte once, from its two input bytes in order: a flagged byte's
+/// half from [`ncbi4na_ambiguous_half`], the other's from the pass. (Writing a block's output
+/// bytes by vector and then ORing the flagged halves into them made all-N input run above dev:
+/// each OR read a byte just stored by vector, and the processor's memory-ordering machine
+/// clears rose to several times dev's.) NCBI's loop calls `check` for exactly the flagged bytes
+/// and in that order, so the ambiguity data and the random bases are NCBI's.
+/// The bytes after the last block run the loop's body ([`ncbi4na_byte_to_binary`]).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
+#[inline(never)]
+fn ncbi4na_blocks_to_binary(
+    read: &[u8],
+    seq: &mut [u8],
+    ambiguities: &mut AmbigDataBuilder,
+    base_length: u32,
+) {
+    let (blocks, _) = read.as_chunks::<NCBI4NA_BLOCK>();
+    let mut halves = [0u8; NCBI4NA_BLOCK];
+    let mut ambiguous = [0u8; NCBI4NA_BLOCK];
+    for (index, block) in blocks.iter().enumerate() {
+        let start = index * NCBI4NA_BLOCK;
+        let mut any = 0u8;
+        for ((half, flag), &inp) in halves.iter_mut().zip(ambiguous.iter_mut()).zip(block) {
+            let bits = ambiguity_bits(inp >> 4) | ambiguity_bits(inp & 0xF);
+            *flag = bits;
+            any |= bits;
+            let codes = (ncbi2na_code_of_base(inp >> 4) << 2) | ncbi2na_code_of_base(inp & 0xF);
+            *half = if bits == 0 { codes } else { 0 };
+        }
+        // The half of the even byte in the high four bits, that of the odd byte below it.
+        let out = &mut seq[start / 2..(start + NCBI4NA_BLOCK) / 2];
+        if any == 0 {
+            for (byte, &two) in out.iter_mut().zip(halves.as_chunks::<2>().0) {
+                *byte = pair_byte(two);
+            }
+        } else {
+            let pairs = halves
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(ambiguous.as_chunks::<2>().0)
+                .zip(block.as_chunks::<2>().0);
+            for (k, (byte, ((&[high, low], &[high_flag, low_flag]), &[high_inp, low_inp]))) in
+                out.iter_mut().zip(pairs).enumerate()
+            {
+                let i = start + 2 * k;
+                let high = if high_flag != 0 {
+                    ncbi4na_ambiguous_half(ambiguities, i, high_inp, base_length)
+                } else {
+                    high
+                };
+                let low = if low_flag != 0 {
+                    ncbi4na_ambiguous_half(ambiguities, i + 1, low_inp, base_length)
+                } else {
+                    low
+                };
+                *byte = pair_byte([high, low]);
+            }
+        }
+    }
+    for (i, &inp) in read.iter().enumerate().skip(blocks.len() * NCBI4NA_BLOCK) {
+        ncbi4na_byte_to_binary(seq, ambiguities, i, inp, base_length);
+    }
+}
+
 /// The bytes of one sequence in the sequence file, and its ambiguity data.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct BinarySequence {
@@ -221,37 +318,38 @@ pub struct BinarySequence {
     pub ambig: Vec<u8>,
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:456-517
-// `ncbi4na` holds `ceil(base_length / 2)` bytes: the Seq-data of the FASTA
-// source always does (NCBI only prints a line otherwise and reads on).
-/// `WriteDB_Ncbi4naToBinary`.
-pub(crate) fn ncbi4na_to_binary(ncbi4na: &[u8], base_length: u32) -> BinarySequence {
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
+// `byte_length` is the size of the data and `ncbi4na` the bytes that NCBI's pointer reaches (for
+// iupacna, its NCBI4na string and the string's terminating zero). A size other than the
+// `ceil(base_length / 2)` bytes that the loop reads gets a line on the standard output (`cout`,
+// before the debug-only assertion); the loop then reads the bytes it reads, and fewer than that is
+// a read past the data, which makeprofiledb refuses (`short_nucleotide_data`; here the loop stops
+// at the end of `ncbi4na`). The Seq-data of the FASTA source always has its bytes.
+/// `WriteDB_Ncbi4naToBinary`, with its line on the standard output appended to `cout`.
+pub(crate) fn ncbi4na_to_binary(
+    ncbi4na: &[u8],
+    byte_length: usize,
+    base_length: u32,
+    cout: &mut Vec<u8>,
+) -> BinarySequence {
     let inp_bytes = base_length.div_ceil(2) as usize;
     let blast_bytes = (base_length / 4 + 1) as usize;
     let remainder = (base_length & 3) as u8;
     let last_byte = blast_bytes - 1;
     let mut ambiguities = AmbigDataBuilder::new(base_length);
+    if inp_bytes != byte_length {
+        cout.extend_from_slice(format!("ib={inp_bytes},n4sz={byte_length}\n").as_bytes());
+    }
     let mut seq = vec![0u8; blast_bytes];
-    for (i, &inp) in ncbi4na.iter().enumerate().take(inp_bytes) {
-        let mut b1 = inp >> 4;
-        let mut b2 = inp & 0xF;
-        let c1 = NA4_TO_NA2[usize::from(b1)];
-        let c2 = NA4_TO_NA2[usize::from(b2)];
-        let mut half = 0u8;
-        if (c1 | c2) & 0x80 == 0 {
-            half = (c1 << 2) | c2;
-        } else {
-            if b1 == 0 {
-                b1 = 0xF;
-            }
-            let second = (i as u32) * 2 + 1;
-            if b2 == 0 && second < base_length {
-                b2 = 0xF;
-            }
-            half |= ambiguities.check(b1, second - 1) << 2;
-            half |= ambiguities.check(b2, second);
+    let read = &ncbi4na[..inp_bytes.min(ncbi4na.len())];
+    // A sequence shorter than a block runs the loop's body for each byte (the blocks' loop would
+    // take none of its bytes).
+    if read.len() < NCBI4NA_BLOCK {
+        for (i, &inp) in read.iter().enumerate() {
+            ncbi4na_byte_to_binary(&mut seq, &mut ambiguities, i, inp, base_length);
         }
-        seq[i / 2] |= if i & 1 == 1 { half } else { half << 4 };
+    } else {
+        ncbi4na_blocks_to_binary(read, &mut seq, &mut ambiguities, base_length);
     }
     seq[last_byte] &= 255 - 3;
     seq[last_byte] |= remainder;
@@ -261,7 +359,9 @@ pub(crate) fn ncbi4na_to_binary(ncbi4na: &[u8], base_length: u32) -> BinarySeque
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:572-587
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:569-588
+// The first `ceil(base_length / 4)` bytes of the data are copied (bytes past them are not read);
+// fewer bytes is a read past the data, which makeprofiledb refuses (`short_nucleotide_data`).
 /// `WriteDB_Ncbi2naToBinary`: no ambiguity data.
 pub(crate) fn ncbi2na_to_binary(ncbi2na: &[u8], base_length: u32) -> BinarySequence {
     let data_bytes = base_length.div_ceil(4) as usize;
@@ -277,47 +377,6 @@ pub(crate) fn ncbi2na_to_binary(ncbi2na: &[u8], base_length: u32) -> BinarySeque
         seq,
         ambig: Vec::new(),
     }
-}
-
-// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:391-394
-// The table of 256 pairs (the letter as the first and as the second base of
-// a byte) is 0xf0, 0xf (N) for every byte except the letters below, in
-// either case (sequtil_tables.cpp:409-423, the rows of 'A'-'Z' and 'a'-'z'):
-// A 1, B 14, C 2, D 13, G 4, H 11, K 12, M 3, R 5, S 6, T 8, U 8, V 7, W 9,
-// Y 10.
-#[cfg(test)]
-const fn iupacna_to_ncbi4na_table() -> [u8; 256] {
-    let mut table = [0xFu8; 256];
-    let letters = b"ABCDGHKMRSTUVWY";
-    let codes = [1u8, 14, 2, 13, 4, 11, 12, 3, 5, 6, 8, 8, 7, 9, 10];
-    let mut i = 0;
-    while i < letters.len() {
-        table[letters[i] as usize] = codes[i];
-        table[letters[i].to_ascii_lowercase() as usize] = codes[i];
-        i += 1;
-    }
-    table
-}
-#[cfg(test)]
-const IUPACNA_TO_NCBI4NA: [u8; 256] = iupacna_to_ncbi4na_table();
-
-// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:324-339
-/// `CSeqConvert::Convert` from iupacna to ncbi4na: two bases per byte, the
-/// first in the high half.
-#[cfg(test)]
-pub(crate) fn iupacna_to_ncbi4na(iupacna: &[u8]) -> Vec<u8> {
-    let mut na4 = Vec::with_capacity(iupacna.len().div_ceil(2));
-    let mut pairs = iupacna.chunks_exact(2);
-    for pair in &mut pairs {
-        na4.push(
-            (IUPACNA_TO_NCBI4NA[usize::from(pair[0])] << 4)
-                | IUPACNA_TO_NCBI4NA[usize::from(pair[1])],
-        );
-    }
-    if let [last] = pairs.remainder() {
-        na4.push(IUPACNA_TO_NCBI4NA[usize::from(*last)] << 4);
-    }
-    na4
 }
 
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1747-1749
@@ -342,31 +401,202 @@ const fn ncbieaa_to_ncbistdaa_table() -> [u8; 256] {
 }
 const NCBIEAA_TO_NCBISTDAA: [u8; 256] = ncbieaa_to_ncbistdaa_table();
 
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:1674-1707
+// The table is 0xff except the 26 letters of either case, each the code of its capital in
+// `STDAA_OF_LETTER`.
+const fn iupacaa_to_ncbistdaa_table() -> [u8; 256] {
+    let mut table = [0xFFu8; 256];
+    let mut i = 0;
+    while i < 26 {
+        table[b'A' as usize + i] = STDAA_OF_LETTER[i];
+        table[b'a' as usize + i] = STDAA_OF_LETTER[i];
+        i += 1;
+    }
+    table
+}
+const IUPACAA_TO_NCBISTDAA: [u8; 256] = iupacaa_to_ncbistdaa_table();
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:530-567
+/// The NCBIstdaa codes of a protein's `Seq-data` as CWriteDB writes them
+/// (`WriteDB_StdaaToBinary`, `WriteDB_EaaToBinary`, `WriteDB_IupacaaToBinary`: every letter of
+/// the data, whatever `Seq-inst.length` says), `None` for another coding.
+pub(crate) fn protein_codes(seq_data: &SeqData) -> Option<Vec<u8>> {
+    match seq_data {
+        SeqData::Ncbieaa(v) => Some(ncbieaa_codes(v)),
+        SeqData::Iupacaa(v) => Some(iupacaa_codes(v)),
+        SeqData::Ncbistdaa(v) => Some(v.clone()),
+        SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Iupacna(_) | SeqData::Other => None,
+    }
+}
+
+/// `CSeqConvert` from ncbieaa to ncbistdaa (`CEaaToStdaa`): 255 for a byte that is no residue.
+pub(crate) fn ncbieaa_codes(letters: &[u8]) -> Vec<u8> {
+    convert_1_to_1(letters, &NCBIEAA_TO_NCBISTDAA)
+}
+
+/// `CSeqConvert` from iupacaa to ncbistdaa (`CIupacaaToStdaa`): 255 for a byte that is no
+/// letter.
+pub(crate) fn iupacaa_codes(letters: &[u8]) -> Vec<u8> {
+    convert_1_to_1(letters, &IUPACAA_TO_NCBISTDAA)
+}
+
 fn convert_1_to_1(src: &[u8], table: &[u8; 256]) -> Vec<u8> {
     src.iter().map(|&byte| table[usize::from(byte)]).collect()
+}
+
+/// `CSeqConvert`'s exception for a conversion that no function covers (`CSeqUtilException`,
+/// `eInvalidCoding`): one from a nucleotide coding to NCBIstdaa (psiblast's query from an
+/// alignment, `CPsiBlastInputClustalW`; makeprofiledb's query of a profile with frequency ratios
+/// only, `CPssm::GetQuerySequenceData`). NCBI BLAST+ 2.17.0 reports it with `Unknown
+/// conversion.` (PS6 corpus `e.len1`, `n.q`; row PS10d survey `FA_*`).
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:225
+pub(crate) fn unknown_conversion() -> NcbiException {
+    NcbiException::new(
+        ThrowSite {
+            file: "src/util/sequtil/sequtil_convert_imp.cpp",
+            line: 225,
+            kind: "CSeqUtilException::Invalid coding",
+            function: Some("ncbi::CSeqConvert_imp::Convert"),
+        },
+        "Unknown conversion.",
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seqport_util.cpp:6123-6153,6436-6467
+// `CSeqVectorTypes::sx_GetConvertTable` builds the IUPACna -> NCBI8na table from `CSeqportUtil`,
+// whose `iupacna` alphabet covers ASCII 65..=89 (`A`..=`Y`, uppercase only; `U` and every other
+// byte, lowercase included, stay `0xff`).
+const fn seq_vector_iupacna_to_ncbi8na_table() -> [u8; 256] {
+    let mut table = [0xFFu8; 256];
+    table[b'A' as usize] = 1;
+    table[b'B' as usize] = 14;
+    table[b'C' as usize] = 2;
+    table[b'D' as usize] = 13;
+    table[b'G' as usize] = 4;
+    table[b'H' as usize] = 11;
+    table[b'K' as usize] = 12;
+    table[b'M' as usize] = 3;
+    table[b'N' as usize] = 15;
+    table[b'R' as usize] = 5;
+    table[b'S' as usize] = 6;
+    table[b'T' as usize] = 8;
+    table[b'V' as usize] = 7;
+    table[b'W' as usize] = 9;
+    table[b'Y' as usize] = 10;
+    table
+}
+const SEQ_VECTOR_IUPACNA_TO_NCBI8NA: [u8; 256] = seq_vector_iupacna_to_ncbi8na_table();
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seqport_util.cpp:6182-6215,6622-6653
+// `CSeqportUtil`'s `iupacaa` alphabet covers uppercase ASCII 65..=90 only; lowercase stays `0xff`.
+const fn seq_vector_iupacaa_to_ncbistdaa_table() -> [u8; 256] {
+    let mut table = [0xFFu8; 256];
+    let mut i = 0;
+    while i < 26 {
+        table[b'A' as usize + i] = STDAA_OF_LETTER[i];
+        i += 1;
+    }
+    table
+}
+const SEQ_VECTOR_IUPACAA_TO_NCBISTDAA: [u8; 256] = seq_vector_iupacaa_to_ncbistdaa_table();
+
+/// Why `SeqDB_SequenceHash` (`CSeqVector`) cannot hash a Bioseq's `Seq-data` for `length` letters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SequenceHashError {
+    /// `CSeqVector_CI::ThrowOutOfRangeSeq_inst` (`CSeqVectorException::eOutOfRange`).
+    OutOfRange(NcbiException),
+    /// `copy_2bit_any` / `copy_4bit_any` compare the truncating quotient of the block end against
+    /// the byte count, so 1..3 bases (2na) or 1 base (4na) past the data reads one byte past the
+    /// vector (undefined behaviour in NCBI).
+    PastEnd(&'static str),
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:56-62
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_vector_cvt.hpp:47-131
+/// `CSeqVector_CI`'s cache check in blocks of 1024 residues before hashing `length` residues of
+/// a sequence buffer of `bytes` bytes holding `per_byte` residues per byte (1, 2 or 4).
+fn check_seq_vector_bounds(
+    coding: &'static str,
+    bytes: usize,
+    per_byte: usize,
+    length: usize,
+) -> Result<(), SequenceHashError> {
+    const CACHE_SIZE: usize = 1024;
+    let mut pos = 0usize;
+    while pos < length {
+        let end = (pos + CACHE_SIZE).min(length);
+        if end / per_byte > bytes {
+            return Err(SequenceHashError::OutOfRange(NcbiException::new(
+                ThrowSite {
+                    file: "src/objmgr/seq_vector_ci.cpp",
+                    line: 60,
+                    kind: "CSeqVectorException::eOutOfRange",
+                    function: Some("ncbi::objects::ThrowOutOfRangeSeq_inst"),
+                },
+                format!("reference out of range of Seq-inst data: {end}"),
+            )));
+        }
+        if end.div_ceil(per_byte) > bytes {
+            return Err(SequenceHashError::PastEnd(coding));
+        }
+        pos = end;
+    }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbobj.cpp:47-60
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbobj.cpp:100-111
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1709-1712
-// `eCoding_Ncbi` gives a protein's NCBIstdaa codes (the bytes of the sequence file) and a
-// nucleotide's NCBI4na code per base (after `s_FixBioseqDeltas`, whose gaps are 0x0f).
+// `eCoding_Ncbi` gives a protein's NCBIstdaa codes and a nucleotide's NCBI8na codes through
+// `CSeqVector`'s `CSeqportUtil` tables (after `s_FixBioseqDeltas`, whose gaps are 0x0f).
 /// `SeqDB_SequenceHash` of a bioseq: the hash of `-hash_index` over `length` residues of
-/// `seq_data`, `None` for a coding the writer cannot write (it stops before the hash is used).
-pub(crate) fn sequence_hash(seq_data: &SeqData, length: u64) -> Option<u32> {
+/// `seq_data`, `Ok(None)` for a coding the writer cannot write (it stops before the hash is used),
+/// or `Err` when `CSeqVector` throws `eOutOfRange` or reads past the packed bytes.
+pub(crate) fn sequence_hash(
+    seq_data: &SeqData,
+    length: u64,
+) -> Result<Option<u32>, SequenceHashError> {
     let length = length as usize;
-    Some(match seq_data {
-        SeqData::Ncbieaa(v) => hash(
-            v.iter()
-                .take(length)
-                .map(|&b| NCBIEAA_TO_NCBISTDAA[usize::from(b)]),
-        ),
+    let value = match seq_data {
+        SeqData::Ncbieaa(v) => {
+            check_seq_vector_bounds("ncbieaa", v.len(), 1, length)?;
+            hash(
+                v.iter()
+                    .take(length)
+                    .map(|&b| NCBIEAA_TO_NCBISTDAA[usize::from(b)]),
+            )
+        }
+        SeqData::Iupacaa(v) => {
+            check_seq_vector_bounds("iupacaa", v.len(), 1, length)?;
+            hash(
+                v.iter()
+                    .take(length)
+                    .map(|&b| SEQ_VECTOR_IUPACAA_TO_NCBISTDAA[usize::from(b)]),
+            )
+        }
+        SeqData::Ncbistdaa(v) => {
+            check_seq_vector_bounds("ncbistdaa", v.len(), 1, length)?;
+            hash(v.iter().take(length).copied())
+        }
+        SeqData::Iupacna(v) => {
+            check_seq_vector_bounds("iupacna", v.len(), 1, length)?;
+            hash(
+                v.iter()
+                    .take(length)
+                    .map(|&b| SEQ_VECTOR_IUPACNA_TO_NCBI8NA[usize::from(b)]),
+            )
+        }
         SeqData::Ncbi2na(v) => {
+            check_seq_vector_bounds("ncbi2na", v.len(), 4, length)?;
             hash((0..length).map(|i| 1u8 << ((v[i / 4] >> (6 - 2 * (i % 4))) & 3)))
         }
-        SeqData::Ncbi4na(v) => hash((0..length).map(|i| (v[i / 2] >> (4 - 4 * (i % 2))) & 0x0f)),
-        SeqData::Other => return None,
-    })
+        SeqData::Ncbi4na(v) => {
+            check_seq_vector_bounds("ncbi4na", v.len(), 2, length)?;
+            hash((0..length).map(|i| (v[i / 2] >> (4 - 4 * (i % 2))) & 0x0f))
+        }
+        SeqData::Other => return Ok(None),
+    };
+    Ok(Some(value))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbobj.cpp:47-60
@@ -400,29 +630,108 @@ pub(crate) fn raw_sequence_hash(
 pub struct UnprocessableSequence;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1007-1036
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:530-567
-// LOSAT has no counterpart of `WriteDB_StdaaToBinary` and `WriteDB_IupacaaToBinary` (nor of the
-// `e_Ncbistdaa` and `e_Iupacaa` cases of the switch above): LOSAT's FASTA reader never makes these
-// Seq-data choices, so they are not ported (P-V3b).
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:592-609
-// LOSAT has no counterpart of `WriteDB_IupacnaToBinary` (nor of the `e_Iupacna` case of the switch
-// above): LOSAT's FASTA reader never makes this Seq-data choice, so it is not ported (P-V3b).
-/// `CWriteDB_Impl::x_CookSequence` for a `CBioseq` with `Seq-data`: the
-/// sequence bytes and the ambiguity data of a sequence of `length` letters.
+// The six codings that CWriteDB converts, whatever the volume (a protein volume writes the bytes
+// of a nucleotide coding, without its ambiguity data: `volume::write_sequence`); the others stop
+// the publication.
+/// `CWriteDB_Impl::x_CookSequence` for a `CBioseq` with `Seq-data`: the sequence bytes and the
+/// ambiguity data of a sequence of `length` letters, and the line that the conversion of NCBI4na
+/// writes on the standard output, appended to `cout`.
 pub(crate) fn seq_data_to_binary(
     seq_data: &SeqData,
     length: u32,
+    cout: &mut Vec<u8>,
 ) -> Result<BinarySequence, UnprocessableSequence> {
     let protein = |seq: Vec<u8>| BinarySequence {
         seq,
         ambig: Vec::new(),
     };
     Ok(match seq_data {
-        SeqData::Ncbieaa(v) => protein(convert_1_to_1(v, &NCBIEAA_TO_NCBISTDAA)),
+        SeqData::Ncbieaa(_) | SeqData::Iupacaa(_) | SeqData::Ncbistdaa(_) => {
+            protein(protein_codes(seq_data).expect("a protein coding"))
+        }
         SeqData::Ncbi2na(v) => ncbi2na_to_binary(v, length),
-        SeqData::Ncbi4na(v) => ncbi4na_to_binary(v, length),
+        SeqData::Ncbi4na(v) => ncbi4na_to_binary(v, v.len(), length, cout),
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:590-610
+        // Every letter converts (none for empty data: `CSeqConvert`'s template returns before
+        // the conversion), and the conversion of the length reads the NCBI4na string through
+        // its `c_str()`: its bytes, then the terminating zero.
+        SeqData::Iupacna(v) => {
+            let mut na4 = iupacna_to_ncbi4na(v);
+            let byte_length = na4.len();
+            na4.push(0);
+            ncbi4na_to_binary(&na4, byte_length, length, cout)
+        }
         SeqData::Other => return Err(UnprocessableSequence),
     })
+}
+
+/// A nucleotide `Seq-data` with fewer bytes than `x_CookSequence`'s conversion of its length
+/// reads: its coding, how much it holds and the bytes that NCBI reads (of iupacna: its letters,
+/// and the bytes of their NCBI4na form).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ShortNucleotideData {
+    pub(crate) coding: &'static str,
+    /// Whether the data is text (iupacna), whose `held` counts letters, not bytes.
+    pub(crate) text: bool,
+    pub(crate) held: usize,
+    pub(crate) read: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:569-588
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-528
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:590-610
+// The conversions read `ceil(length / 4)` bytes of ncbi2na and `ceil(length / 2)` bytes of
+// ncbi4na from the data (its first byte's address even when it is empty), and of iupacna the
+// `ceil(letters / 2)` bytes of its NCBI4na string and the string's terminating zero; the assertions
+// of the right size are debug-only. NCBI BLAST+ 2.17.0 reads past the data there (valgrind's
+// invalid reads and uninitialised values, bytes that change between runs, SIGSEGV for empty
+// ncbi2na and ncbi4na; row PS10d survey §6). One byte short for iupacna reads the zero (its two
+// bases are N), which is NCBI's defined result.
+/// The data of `length` letters that CWriteDB's conversion reads past; `None` for data of enough
+/// bytes and for another coding.
+pub(crate) fn short_nucleotide_data(
+    seq_data: &SeqData,
+    length: u32,
+) -> Option<ShortNucleotideData> {
+    let (coding, text, held, available, read) = match seq_data {
+        SeqData::Ncbi2na(v) => ("ncbi2na", false, v.len(), v.len(), length.div_ceil(4)),
+        SeqData::Ncbi4na(v) => ("ncbi4na", false, v.len(), v.len(), length.div_ceil(2)),
+        SeqData::Iupacna(v) => (
+            "iupacna",
+            true,
+            v.len(),
+            v.len().div_ceil(2) + 1,
+            length.div_ceil(2),
+        ),
+        _ => return None,
+    };
+    let read = read as usize;
+    (available < read).then_some(ShortNucleotideData {
+        coding,
+        text,
+        held,
+        read,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:590-604
+// NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_convert_imp.cpp:313-339
+// `WriteDB_IupacnaToBinary` converts all `v.size()` bytes of the IUPACna string into NCBI4na. In
+// `x_ConvertIupacnaTo4na`, the pair loop indexes `sm_IupacnaTo4na` with a signed `char` (`*src_i`),
+// so any byte >= 0x80 in positions `0..(v.len() & !1)` reads before the static table (undefined
+// behaviour); the single odd overhang byte casts to `Uint1` and is defined (`0xf0`).
+/// The first byte >= 0x80 (with its 0-based position) in a pair position (`0..(v.len() & !1)`)
+/// of an IUPACna `Seq-data`; `None` for any other coding or when every pair byte is below 0x80.
+pub(crate) fn iupacna_high_byte(seq_data: &SeqData) -> Option<(usize, u8)> {
+    let SeqData::Iupacna(v) = seq_data else {
+        return None;
+    };
+    let pairs_len = v.len() & !1;
+    v[..pairs_len]
+        .iter()
+        .enumerate()
+        .find(|&(_, &byte)| byte >= 0x80)
+        .map(|(index, &byte)| (index, byte))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_general.cpp:80-88

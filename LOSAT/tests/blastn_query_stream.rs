@@ -748,8 +748,8 @@ fn errors_and_refusals_give_the_off_bytes() {
         let (off, numbers) = same_two(what, &args, 4, &extra, None);
         assert_ne!(off.status, Some(0), "{what}: the refusal");
         // The Subject_ id is refused by the report of the batch that reaches it, after the reports
-        // of the batches before; the other two are refused in the first batch's search, where
-        // LOSAT_X_RPTSTREAM keeps the reports after the loop.
+        // of the batches before; the other two are refused in the first batch's search, before
+        // any report, with the reports per batch too.
         assert_eq!(
             off.report.is_empty(),
             what != "Subject_ id",
@@ -955,11 +955,34 @@ fn the_records_are_kept_only_for_a_writer_after_the_loop() {
     };
     assert_eq!(kept(&[SWITCH, RPTSTREAM, STATS]), "0");
 
-    // LOSAT_X_RPTSTREAM on but refusing the search (a `-dbsize` whose search space could
-    // overflow: `off=search_space`) while the switch acts: the reports are written after the
-    // loop from the records it kept, and the bytes are those without the switch.
-    let mut huge = args.to_vec();
-    huge.extend_from_slice(&["-dbsize", "1200000000000000"]);
+    // Scoring options without Karlin-Altschul values stream too (`off=none`; before line RG series
+    // D's follow-up of D1c-1c-b PR 2b, `off=scoring`): NCBI's Karlin-Altschul error of a later batch
+    // comes after the reports of the batches before in both paths (`after_batch_reports`). A first
+    // query of `N` only, longer than `BATCH_SIZE`, is a batch without a valid context, which is
+    // reported, and the next batch meets NCBI's Karlin-Altschul error after that report: the bytes
+    // are those without LOSAT_X_QSTREAM and those without LOSAT_X_RPTSTREAM.
+    let n_first = dir.path("n_first.fa");
+    let mut text = format!(">n1\n{}\n", "N".repeat(5_000)).into_bytes();
+    text.extend_from_slice(&query_text(b""));
+    std::fs::write(&n_first, text).expect("write the queries");
+    let scoring = [
+        "-task",
+        "blastn",
+        "-query",
+        n_first.to_str().unwrap(),
+        "-subject",
+        subject.to_str().unwrap(),
+        "-outfmt",
+        "7",
+        "-reward",
+        "2",
+        "-penalty",
+        "-3",
+        "-gapopen",
+        "1",
+        "-gapextend",
+        "1",
+    ];
     let stats_line = |stderr: &str, name: &str| -> String {
         stderr
             .lines()
@@ -967,12 +990,11 @@ fn the_records_are_kept_only_for_a_writer_after_the_loop() {
             .unwrap_or_else(|| panic!("no {name} line: {stderr}"))
             .to_string()
     };
-    let refused = blastn(&huge, 4, &[SWITCH, RPTSTREAM, STATS], None);
+    let refused = blastn(&scoring, 4, &[SWITCH, RPTSTREAM, STATS], None);
     let stderr = String::from_utf8_lossy(&refused.stderr).into_owned();
     let rpt = stats_line(&stderr, "[X_STATS] RPTSTREAM ");
     assert!(
-        rpt.split_whitespace()
-            .any(|word| word == "off=search_space"),
+        rpt.split_whitespace().any(|word| word == "off=none"),
         "{rpt}"
     );
     let stream = stats_line(&stderr, "[X_STATS] QSTREAM ");
@@ -985,22 +1007,33 @@ fn the_records_are_kept_only_for_a_writer_after_the_loop() {
         .find_map(|word| word.strip_prefix("kept="))
         .and_then(|value| value.parse().ok())
         .unwrap_or_else(|| panic!("{stream}"));
-    assert!(kept_records > 0, "{stream}");
-    let zero = blastn(&huge, 4, &[RPTSTREAM, ("LOSAT_X_QSTREAM", "0")], None);
-    assert_eq!(refused.status, Some(0), "{stderr}");
-    assert!(!refused.report.is_empty(), "{stderr}");
+    // The stream acts, so each batch's records are dropped after its reports.
+    assert_eq!(kept_records, 0, "{stream}");
+    let zero = blastn(&scoring, 4, &[RPTSTREAM, ("LOSAT_X_QSTREAM", "0")], None);
+    let reports_after = blastn(&scoring, 4, &[SWITCH, ("LOSAT_X_RPTSTREAM", "0")], None);
+    assert_eq!(
+        refused.status,
+        Some(3),
+        "NCBI's Karlin-Altschul error: {stderr}"
+    );
+    assert!(
+        String::from_utf8_lossy(&refused.report).contains("# Query: n1"),
+        "the report of the first batch: {stderr}"
+    );
     let without_stats = |stderr: &str| -> String {
         stderr
             .split_inclusive('\n')
             .filter(|line| !line.starts_with("[X_STATS] "))
             .collect()
     };
-    assert_eq!(
-        (refused.status, &refused.report, without_stats(&stderr)),
-        (
-            zero.status,
-            &zero.report,
-            without_stats(&String::from_utf8_lossy(&zero.stderr))
-        )
-    );
+    for other in [&zero, &reports_after] {
+        assert_eq!(
+            (refused.status, &refused.report, without_stats(&stderr)),
+            (
+                other.status,
+                &other.report,
+                without_stats(&String::from_utf8_lossy(&other.stderr))
+            )
+        );
+    }
 }

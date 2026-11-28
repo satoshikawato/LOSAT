@@ -5,6 +5,20 @@
 //! without `tblastx` depending on `tblastn`.
 
 use anyhow::{bail, Result};
+use std::borrow::Cow;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:804-805
+/// The six translated subject reading frames in NCBI's search order (+1, +2, +3, -1, -2, -3).
+pub(crate) const NCBI_FRAMES: [i8; 6] = [1, 2, 3, -1, -2, -3];
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1216-1218
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1299-1308
+/// The number of residues of frame `frame` (+1..+3, -1..-3) of a nucleotide sequence of `len`
+/// bases, or `None` where the sequence has no codon in that frame (or `frame` is invalid).
+pub(crate) fn frame_length(len: usize, frame: i8) -> Option<usize> {
+    let i = usize::from(frame.unsigned_abs()).checked_sub(1)?;
+    (i < 3 && i + 3 <= len).then(|| (len - i) / 3)
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264:
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:54:
@@ -19,6 +33,16 @@ pub(crate) struct TranslatedChunk {
     /// `DBSEQ_CHUNK_OVERLAP` ([`TranslatedChunk::new`] for a frame without hard ranges;
     /// `core::subject_split::HardChunk::overlap` for one with `-db_hard_mask`).
     pub overlap: usize,
+    /// The chunk's length as NCBI's `Int4` (`core::subject_split::HardChunk::length`): negative
+    /// for the inverted range between two masks that overlap in the order of their start, and
+    /// equal to `length` elsewhere.
+    pub ncbi_length: i32,
+    /// Whether NCBI reads the merge overlap past its list of hard ranges
+    /// (`core::subject_split::HardChunk::overlap_past_list`).
+    pub overlap_past_list: bool,
+    /// Whether this chunk took NCBI's "no chunking" branch (`core::subject_split::HardChunk::
+    /// full_range`: offset 0 and the next range starts at the frame's end).
+    pub full_range: bool,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:578-584
@@ -35,12 +59,15 @@ impl TranslatedChunk {
             offset,
             length,
             overlap: if offset == 0 { 0 } else { DBSEQ_CHUNK_OVERLAP },
+            ncbi_length: length as i32,
+            overlap_past_list: false,
+            full_range: false,
         }
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-264:
-// while (backup->next < backup->full_range.right) { s_GetNextSubjectChunk(...); }
+// Advance through overlapping subject chunks via `s_GetNextSubjectChunk` until the full range ends.
 pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedChunk> {
     use crate::core::subject_split::{DBSEQ_CHUNK_OVERLAP, MAX_DBSEQ_LEN};
     let mut chunks = Vec::new();
@@ -59,7 +86,7 @@ pub(crate) fn unmasked_translated_chunks(frame_length: usize) -> Vec<TranslatedC
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:813-826
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:489-502:
-// apply_mask_to_both_strands = true; PackedSeqLocToMaskedQueryRegions(...);
+// Apply lowercase masking to both strands via `PackedSeqLocToMaskedQueryRegions`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:436-454:
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:689-707,825-826:
 // both mask copies enter masked_ranges before BlastSeqBlkSetSeqRanges.
@@ -204,6 +231,61 @@ fn soft_chunk_scan_ranges(
     Ok(calls)
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306 and
+// c++/src/algo/blast/core/blast_aascan.c:76-77
+// NCBI moves each range of a chunk to the chunk's offsets and raises only the first range's left
+// to 0, so with masks stored out of order (a range's left below the one before it) a later range
+// can start before its chunk. NCBI's scan then reads the frame's letters there, at negative
+// offsets of the chunk, which its hits keep (as Uint4).
+/// The letters before its chunk that the scan of a chunk's `ranges` reads: how far the lowest
+/// left lies below the chunk's start (0 for ranges in order). The scans read the frame from that
+/// many letters before the chunk, on the ranges moved by as many, and give their hits back at the
+/// chunk's offsets (`tblastx::blast_engine::word_finder`, `tblastn::search_seed::x_scan_unit_of`).
+pub(crate) fn scan_lead(ranges: &[(i32, i32)]) -> usize {
+    ranges
+        .iter()
+        .map(|&(left, _)| left)
+        .min()
+        .map_or(0, |left| left.min(0).unsigned_abs() as usize)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:1089-1158, :897 and :841
+// NCBI's extensions read the word and start the walks wherever the scan's hit lies, also before
+// the chunk (a later range of masks stored out of order): their subject is the chunk's, so the left
+// walks stop at the chunk's first letter and the right walks at its last, and the word and the
+// letters between are the frame's.
+/// The letters of a chunk's frame around it, as NCBI's extensions read them for a hit that lies
+/// before the chunk: `letters` holds the frame from `lead` letters before the chunk on, at least to
+/// the chunk's end, and the chunk has `length` letters. Offsets are the chunk's, as NCBI's (`Int4`,
+/// below 0 before the chunk).
+#[derive(Clone, Copy)]
+pub(crate) struct ChunkLetters<'a> {
+    pub(crate) letters: &'a [u8],
+    pub(crate) lead: usize,
+    pub(crate) length: usize,
+}
+
+impl<'a> ChunkLetters<'a> {
+    /// The frame's letter at offset `s` of the chunk.
+    #[inline]
+    pub(crate) fn at(self, s: i32) -> u8 {
+        self.letters[(self.lead as i32 + s) as usize]
+    }
+
+    /// The letters from the chunk's first one on: the subject of the left walks, which stop there.
+    #[inline]
+    pub(crate) fn chunk_onward(self) -> &'a [u8] {
+        &self.letters[self.lead..]
+    }
+
+    /// The letters up to the chunk's last one: the subject of the right walks from `lead`
+    /// letters before the chunk, which stop at its end.
+    #[inline]
+    pub(crate) fn to_chunk_end(self) -> &'a [u8] {
+        &self.letters[..self.lead + self.length]
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-321, 398-405 and
 // c++/src/algo/blast/core/blast_engine.c:757-762, 814-830, 476-486, 221-311
 // A database sequence of a search with `-db_soft_mask` or `-db_hard_mask` comes with the complement
@@ -221,6 +303,20 @@ fn soft_chunk_scan_ranges(
 // defect, PD-LOSAT-NCBI-DEFECTS exception 21: the Owner's answers Q1 = B and Q2 = B of M4b,
 // 2026-11-21; NCBI's scan past the chunk gives rows that differ from the near input's, in TBLASTX
 // the same row once for each word it reads in the mask, or a crash).
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:145-215, 264-276
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-500, 525-545
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+// Where the masks leave a frame an empty first part (a mask within the sequence's first two bases
+// for the plus frames, or within the one or two bases after its last whole codon for the minus
+// frames, with no other mask in the frame but at its other end; or an empty mask at 0), the empty
+// part's chunk takes the hard branch, which allocates the subject's list of ranges, and the chunk
+// from 0 after it takes the "no chunking" branch, which points that list at the backup's full
+// range: NCBI searches the frame whole (or, shorter than the frame, as above), then frees that
+// pointer when it restores the subject and crashes, in every run. The empty chunk adds nothing (its
+// one word, if any, is a window or more behind every later hit on its diagonal), so LOSAT searches
+// the frame's chunks as they come, the masked bases masked as for every other mask (an approved
+// NCBI defect, PD-LOSAT-NCBI-DEFECTS exception 27: the Owner's answers Q4 = B of M4b, 2026-11-22,
+// and Q6 = B, 2026-11-23).
 /// The chunks of frame `frame` (+1..+3, -1..-3, of `frame_length` residues) of a database sequence
 /// with the nucleotide ranges `nucleotide_ranges` (the complement of its stored masks,
 /// `core::subject_split::complement_masks`), each with its scan ranges, in a search with
@@ -251,21 +347,83 @@ pub(crate) fn translated_db_mask_chunks(
         // The protein programs' chunks have no residual: the scan starts at the chunk's start. The
         // "no chunking" chunk of a whole frame stops at the frame's end, not on its sentinel.
         let right = if chunk.full_range {
-            chunk.length.min(frame_length)
+            chunk.letters().min(frame_length)
         } else {
-            chunk.length
+            chunk.letters()
         };
         calls.push((
             TranslatedChunk {
                 offset: chunk.offset,
-                length: chunk.length,
+                length: chunk.letters(),
                 overlap: chunk.overlap,
+                ncbi_length: chunk.length,
+                overlap_past_list: chunk.overlap_past_list,
+                full_range: chunk.full_range,
             },
             vec![(0, i32::try_from(right)?)],
         ));
     }
     split.end();
     Ok(calls)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:246-310,478-483,804-830,
+// 1318-1331,1368-1369,1429
+// A subject shorter than three times the word size plus two bases is skipped without entering the
+// frame loop (no word-finder exits). For any other subject, a frame of at most `MAX_DBSEQ_LEN`
+// residues is not chunked (`s_GetNextSubjectChunk` takes the unchunked branch and never returns
+// `SUBJECT_SPLIT_NO_RANGE`), so it always has one exit of its full frame length and no negative
+// scan lead. Longer frames are chunked by `translated_db_mask_chunks` (which omits
+// `SUBJECT_SPLIT_NO_RANGE` chunks) and a chunk whose scan range begins before it has `scan_lead`
+// above zero.
+/// The chunk lengths that NCBI's word finder exits on across the six frames of a `-db_soft_mask`
+/// translated subject of `length` bases in a search of word size `word` (pushed onto `exits`,
+/// cleared first), and whether any chunk's scan reads letters before the chunk (`scan_lead` above
+/// zero).
+///
+/// For a subject shorter than `3 * word + 2` bases, `exits` is left empty and `false` is returned
+/// without calling `nucleotide_ranges`. For a subject whose frame +1 has at most `MAX_DBSEQ_LEN`
+/// (5,000,000) residues, `exits` receives the six frame lengths and `false` is returned without
+/// calling `nucleotide_ranges`. Otherwise `nucleotide_ranges` supplies the complement ranges of
+/// the subject's stored masks (as `XDbStream::mask_ranges`), and each frame's chunks come from
+/// [`translated_db_mask_chunks`].
+pub(crate) fn translated_soft_mask_exits<'a, E>(
+    length: usize,
+    word: usize,
+    exits: &mut Vec<usize>,
+    split: &mut crate::core::subject_split::HardSplitState,
+    nucleotide_ranges: impl FnOnce() -> std::result::Result<Cow<'a, [(i32, i32)]>, E>,
+) -> std::result::Result<bool, E>
+where
+    E: From<anyhow::Error>,
+{
+    exits.clear();
+    let min_length = word.saturating_mul(3).saturating_add(2);
+    if length < min_length {
+        return Ok(false);
+    }
+    let neg_first = length / 3;
+    if neg_first <= crate::core::subject_split::MAX_DBSEQ_LEN {
+        for frame in NCBI_FRAMES {
+            if let Some(fl) = frame_length(length, frame) {
+                exits.push(fl);
+            }
+        }
+        return Ok(false);
+    }
+    let ranges = nucleotide_ranges()?;
+    let mut lead = false;
+    for frame in NCBI_FRAMES {
+        let Some(fl) = frame_length(length, frame) else {
+            continue;
+        };
+        let calls = translated_db_mask_chunks(&ranges, false, frame, fl, neg_first, split)?;
+        for (chunk, scan) in calls {
+            exits.push(chunk.length);
+            lead |= scan_lead(&scan) > 0;
+        }
+    }
+    Ok(lead)
 }
 
 #[cfg(test)]

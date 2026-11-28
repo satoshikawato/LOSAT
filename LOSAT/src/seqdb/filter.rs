@@ -17,11 +17,12 @@ use std::sync::Arc;
 
 use super::file::DbFile;
 use super::isam;
+use super::isam_num;
 use super::lmdb_read::{Db, Env, ReadError};
 use super::seqidlist::{self, SeqidListFile};
 use super::{tax_files, SeqDb, SeqDbError, SeqType};
+use crate::ncbi_exception::NcbiException;
 use crate::seqid::accguide::SeqIdWarning;
-use crate::seqid::model::ObjectId;
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 /// The taxids of a search's list after NCBI's expansion (`s_GetTaxIDList`): `-taxids` and
@@ -47,12 +48,34 @@ pub struct SeqidList {
     pub file: SeqidListFile,
 }
 
+/// The GI list of a search as read from its file (`CSeqDBFileGiList` with `fname` and `eGiList`,
+/// `id_list::read_gi_list`): `-gilist` gives a positive list, `-negative_gilist` a negative one.
+/// A file without a GI is no list at all (`CSearchDatabase::x_InitializeDb` opens the database
+/// without one); [`SeqDb::restrict`] is not called for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiList {
+    pub negative: bool,
+    pub gis: Vec<u32>,
+}
+
+/// The IPG (PIG) list of a search as read from its file (`CSeqDBFileGiList` with `fname` and
+/// `ePigList`, `id_list::read_pig_list`): `-ipglist` gives a positive list, `-negative_ipglist`
+/// a negative one. A file without a PIG is no list at all (`CSearchDatabase::x_InitializeDb` opens
+/// the database without one); [`SeqDb::restrict`] is not called for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PigList {
+    pub negative: bool,
+    pub pigs: Vec<u32>,
+}
+
 /// The list a search restricts its database to: NCBI reads one of them
 /// (`CBlastDatabaseArgs::ExtractAlgorithmOptions`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DbList {
     Taxids(TaxidList),
     Seqids(SeqidList),
+    Gis(GiList),
+    Pigs(PigList),
 }
 
 /// A warning NCBI writes while it applies the list, to be written as it is.
@@ -171,8 +194,7 @@ impl OidFilter {
         self
     }
 
-    /// The iteration range `(begin, end)` (of `SeqDb::included_length`).
-    #[cfg(any(test, feature = "parallel"))]
+    /// The iteration range `(begin, end)` (NCBI's `m_RestrictBegin..m_RestrictEnd`).
     pub(crate) fn range(&self) -> (u32, u32) {
         (self.begin, self.end)
     }
@@ -358,8 +380,13 @@ impl OidWalk {
 // set for them (seqdblmdbset.cpp:315-333, 335-354).
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:997-1010
-// A list of seqids holds no gi and no ti (`HasIdFilters` is its `GetNumSis()` above 0), and the
-// volumes have no lists of their own (alias `GILIST` keys are refused, DI-8 DECISIONS 6).
+// A list of seqids holds no gi and no ti (`HasIdFilters` is its `GetNumSis()` above 0). The
+// lists of the alias files attached to a volume are tested beside this rule ([`line_mask`]).
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:918-922
+// Every list the search opens the database with is a rule, also one left with no id and no taxid
+// that NCBI holds (a version 5 seqid list of gis only, a negative taxid list of none the database
+// holds): its volumes still run the id test (`x_HaveIdFilter` asks only for the list object), so
+// a line without a Seq-id is erased under it (review 2 of line RG D1c, R2).
 /// Which definition lines of an included OID a restricted database keeps.
 #[derive(Debug)]
 pub(crate) enum DeflineRule {
@@ -373,58 +400,180 @@ pub(crate) enum DeflineRule {
     /// A negative seqid list (sorted, unique, as looked up): the lines with a Seq-id that is
     /// not a gi or a ti and not in it (`CSeqDBNegativeList::FindId`).
     NegativeSeqids(Vec<Vec<u8>>),
+    /// A positive GI list (sorted): the lines with a GI in it (`CSeqDBGiList::FindId`).
+    Gis(Vec<i64>),
+    /// A negative GI list (sorted, unique): the lines with a GI not in it
+    /// (`CSeqDBNegativeList::FindId`).
+    NegativeGis(Vec<i64>),
+    /// A positive IPG list: holds no Seq-id filter (`HasIdFilters` false), so every line with at
+    /// least one Seq-id passes while a line without a Seq-id is erased (`x_HaveIdFilter` true).
+    Pigs,
+    /// A negative IPG list: holds no Seq-id filter (`HasIdFilters` false), so every line with at
+    /// least one Seq-id passes while a line without a Seq-id is erased (`x_HaveIdFilter` true).
+    NegativePigs,
 }
 
 impl DeflineRule {
-    /// Whether the rule reads the Seq-ids of a line (a seqid list), not only its taxids.
+    /// Whether the rule reads the Seq-ids of a line (a seqid or GI list), not only its taxids or
+    /// PIGs.
     pub(crate) fn reads_seqids(&self) -> bool {
         matches!(
             self,
-            DeflineRule::Seqids(_) | DeflineRule::NegativeSeqids(_)
+            DeflineRule::Seqids(_)
+                | DeflineRule::NegativeSeqids(_)
+                | DeflineRule::Gis(_)
+                | DeflineRule::NegativeGis(_)
         )
     }
 
-    /// Whether NCBI's filtered header read keeps `defline`.
-    fn keeps(&self, defline: &BlastDefline) -> bool {
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:946-954
+    /// The search list's test of one Seq-id `id` of a line (`x_ListIncludesId`): `None` for a
+    /// list without ids (`HasIdFilters` false: every line passes), else whether the list includes
+    /// `id` or NCBI's exception of its lookup (`super::id_list::find_id`,
+    /// `super::id_list::negative_find_id`).
+    fn includes_id(&self, id: &ParsedSeqId) -> Option<Result<bool, NcbiException>> {
         match self {
-            DeflineRule::Taxids(found) => defline
-                .taxid
-                .into_iter()
-                .chain(defline.links.iter().flatten().copied())
-                .any(|taxid| found.contains(&taxid)),
-            DeflineRule::NegativeTaxids(found) => {
-                defline.tax_ids().iter().any(|taxid| !found.contains(taxid))
+            DeflineRule::Seqids(list) if !list.is_empty() => {
+                Some(super::id_list::find_id(&[], &[], list, id))
             }
-            DeflineRule::Seqids(list) => defline.ids.iter().any(|id| find_id(list, id)),
-            DeflineRule::NegativeSeqids(list) => defline.ids.iter().any(|id| {
-                let (found, match_type) = negative_find_id(list, id);
-                !found && match_type
-            }),
+            DeflineRule::NegativeSeqids(list) if !list.is_empty() => Some(
+                super::id_list::negative_find_id(&[], list, id)
+                    .map(|(found, match_type)| !found && match_type),
+            ),
+            DeflineRule::Gis(list) if !list.is_empty() => {
+                Some(super::id_list::find_id(list, &[], &[], id))
+            }
+            DeflineRule::NegativeGis(list) if !list.is_empty() => Some(
+                super::id_list::negative_find_id(list, &[], id)
+                    .map(|(found, match_type)| !found && match_type),
+            ),
+            _ => None,
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2059-2066
-    // NCBI reads no Seq-id and no title for an OID whose every line is erased (`GetBioseq`
-    // returns null, seqdbvol.cpp:1370-1376): its reports leave the sequence's hits out
-    // without a word, in every format (dropin-survey-20261029/DI8 probe R01-R07, R14, R21:
-    // a seqid list naming a PDB molecule without its chain, a local id in other letters, or
-    // a Swiss-Prot name on a version 4 database selects the OID through the lookup table
-    // but matches none of its lines). makeblastdb writes the taxid lookup files from the
-    // same lines, so an OID of a taxid list has a line of the list; LOSAT keeps every line
-    // of such an OID that would have none, and refuses a seqid list that leaves an OID
-    // without a line (DI-8b DECISIONS 17).
-    /// Which of the definition lines of `set` the read keeps, in order: every one when a
-    /// taxid rule would keep none, `None` when a seqid rule would keep none.
-    pub(crate) fn keep_mask(&self, set: &DeflineSet) -> Option<Vec<bool>> {
-        let mask: Vec<bool> = set.deflines.iter().map(|d| self.keeps(d)).collect();
-        if mask.iter().any(|&keep| keep) {
-            Some(mask)
-        } else if self.reads_seqids() {
-            None
-        } else {
-            Some(vec![true; mask.len()])
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2036-2039
+    /// The positive user taxid test of a line whose ids passed (`s_IncludeDefline_Taxid`): true
+    /// unless the search's list is a positive taxid list whose `GetNumTaxIds` count is positive.
+    fn keeps_positive_taxid(&self, defline: &BlastDefline) -> bool {
+        match self {
+            DeflineRule::Taxids(found) if !found.is_empty() => {
+                super::id_list::defline_matches_taxids(defline, found)
+            }
+            DeflineRule::Taxids(_)
+            | DeflineRule::NegativeTaxids(_)
+            | DeflineRule::Seqids(_)
+            | DeflineRule::NegativeSeqids(_)
+            | DeflineRule::Gis(_)
+            | DeflineRule::NegativeGis(_)
+            | DeflineRule::Pigs
+            | DeflineRule::NegativePigs => true,
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2052-2055
+    /// The negative user taxid test of a line (`s_IncludeDefline_NegativeTaxid`), run after the
+    /// alias files' `TAXIDLIST` rescue: true unless the search's list is a negative taxid list
+    /// whose `GetNumTaxIds` count is positive.
+    fn keeps_negative_taxid(&self, defline: &BlastDefline) -> bool {
+        match self {
+            DeflineRule::NegativeTaxids(found) if !found.is_empty() => {
+                defline.tax_ids().iter().any(|taxid| !found.contains(taxid))
+            }
+            DeflineRule::NegativeTaxids(_)
+            | DeflineRule::Taxids(_)
+            | DeflineRule::Seqids(_)
+            | DeflineRule::NegativeSeqids(_)
+            | DeflineRule::Gis(_)
+            | DeflineRule::NegativeGis(_)
+            | DeflineRule::Pigs
+            | DeflineRule::NegativePigs => true,
+        }
+    }
+
+    #[cfg(test)]
+    fn keeps(&self, defline: &BlastDefline) -> bool {
+        self.keeps_positive_taxid(defline) && self.keeps_negative_taxid(defline)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2016-2055
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-969
+// The id test runs on each line while the volume has a list (`x_HaveIdFilter`: the search's, of
+// any kind, or an alias file's): the line's Seq-ids in their order, each asked of the search's
+// list until one passes it (`have_user`) and of the alias files' lists attached to the volume
+// until one holds one (`have_vol`), the two tests of one id one after the other, until both
+// passed; a line with no Seq-id passes neither. The exceptions of the lookups come in that order.
+// The taxids of a positive user list are tested next, on the lines the ids keep. Then, for any
+// line not yet kept, each alias file's `TAXIDLIST` attached to the volume can rescue the line by
+// matching its `taxid` or `links` (`s_IncludeDefline_Taxid`, seqdbvol.cpp:2041-2049), even when
+// the user list rejected it or the line holds no Seq-id. Finally, a negative user taxid list tests
+// the kept lines (`s_IncludeDefline_NegativeTaxid`, seqdbvol.cpp:2052-2055).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2059-2066
+// NCBI reads no Seq-id and no title for an OID whose every line is erased (`GetBioseq`
+// returns null, seqdbvol.cpp:1370-1376): its reports leave the sequence's hits out
+// without a word, in every format (dropin-survey-20261029/DI8 probe R01-R07, R14, R21:
+// a seqid list naming a PDB molecule without its chain, a local id in other letters, or
+// a Swiss-Prot name on a version 4 database selects the OID through the lookup table
+// but matches none of its lines). Under a taxid list it happens to an OID whose lines lack
+// Seq-ids or whose taxids in the header are not those of the lookup files (makeblastdb writes
+// both from the same lines and gives each line a taxid, 0 where none is known; review 2 of line
+// RG D1c, R2): the hits leave the reports the same way (`SeqDb::drops_lineless_hits`).
+/// Which of the definition lines of `set` NCBI's filtered header read keeps, in order, after
+/// `MEMB_BIT` (`memb_kept`) under the search's list rule `rule` and the alias files' lists
+/// `lists` attached to the volume (none: empty): a line whose `memb_kept` entry is `false` is
+/// dropped before its Seq-ids or taxids are tested (`seqdbvol.cpp:2008-2059`), so no lookup
+/// exception or alias taxid rescue runs on it and it does not count toward `user_passed_any`.
+/// Returns `None` when a seqid rule passes no line and no alias taxid list rescues one, or NCBI's
+/// exception of a lookup.
+pub(crate) fn line_mask(
+    rule: Option<&DeflineRule>,
+    lists: &[Arc<super::id_list::AliasIdList>],
+    set: &DeflineSet,
+    memb_kept: Option<&[bool]>,
+) -> Result<Option<Vec<bool>>, NcbiException> {
+    let mut user_passed_any = false;
+    let has_vol_taxids = lists.iter().any(|list| list.has_taxids());
+    let mut mask = Vec::with_capacity(set.deflines.len());
+    for (index, defline) in set.deflines.iter().enumerate() {
+        if memb_kept.is_some_and(|kept| !kept[index]) {
+            mask.push(false);
+            continue;
+        }
+        // Without a list of its kind a test passes; with one, a line passes it by a Seq-id.
+        let (mut have_user, mut have_vol) = (rule.is_none(), lists.is_empty());
+        for id in &defline.ids {
+            if !have_user {
+                have_user = match rule.and_then(|rule| rule.includes_id(id)) {
+                    Some(includes) => includes?,
+                    None => true,
+                };
+            }
+            if !have_vol {
+                have_vol = super::id_list::lists_hold(lists, id)?;
+            }
+            if have_user && have_vol {
+                break;
+            }
+        }
+        user_passed_any |= have_user;
+        let mut keep = have_user && have_vol;
+        if keep {
+            keep = rule.is_none_or(|rule| rule.keeps_positive_taxid(defline));
+        }
+        if !keep && has_vol_taxids {
+            keep = lists
+                .iter()
+                .any(|list| list.has_taxids() && list.keeps_taxid(defline));
+        }
+        if keep {
+            keep = rule.is_none_or(|rule| rule.keeps_negative_taxid(defline));
+        }
+        mask.push(keep);
+    }
+    if rule.is_some_and(DeflineRule::reads_seqids) && !user_passed_any && !mask.contains(&true) {
+        return Ok(None);
+    }
+    Ok(Some(mask))
 }
 
 /// LOSAT's refusal of an included OID whose every definition line a seqid list removes.
@@ -435,124 +584,15 @@ pub(crate) fn no_line_kept(oid: u32) -> String {
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:733-737
-// `SiToOid` (:745-767) and `CSeqDBNegativeList::FindSi` (:1542-1560) are binary searches of
-// the sorted ids by `std::string` order (bytes).
-/// Whether the sorted list holds `si`.
-fn find_si(list: &[Vec<u8>], si: &[u8]) -> bool {
-    list.binary_search_by(|entry| entry.as_slice().cmp(si))
-        .is_ok()
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2698-2705
-fn blast_seq_id_string(id: &ParsedSeqId, version: bool) -> Vec<u8> {
-    let mut out = Vec::new();
-    match id {
-        ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_) => label::fasta(id, &mut out),
-        _ => label::content(id, version, &mut out),
-    }
-    out
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2264-2419
-// The list lookups call it with no accession string (`acc` null) and read only `str_id`:
-// empty when the id is a number (a gi, a `BL_ORD_ID`, `PIG` or `ti` general id). A `ti`
-// general id with a non-numeric tag throws in NCBI; it gives the empty string here.
-/// `str_id` of `SeqDB_SimplifySeqid` of `id` with no accession, lower-cased as NCBI leaves it.
-fn simplify_seqid_string(id: &ParsedSeqId) -> Vec<u8> {
-    let fasta_lower = |id: &ParsedSeqId| {
-        let mut out = Vec::new();
-        label::fasta(id, &mut out);
-        out.make_ascii_lowercase();
-        out
-    };
-    match id {
-        ParsedSeqId::Gi(_) => Vec::new(),
-        ParsedSeqId::Gibbsq(value) => value.to_string().into_bytes(),
-        ParsedSeqId::General(dbtag) => {
-            if dbtag.db == b"BL_ORD_ID" || dbtag.db == b"PIG" || dbtag.db == b"ti" {
-                return Vec::new();
-            }
-            if dbtag.db.eq_ignore_ascii_case(b"GNOMON") {
-                return fasta_lower(id);
-            }
-            match &dbtag.tag {
-                ObjectId::Str(tag) => tag.to_ascii_lowercase(),
-                ObjectId::Id(_) => fasta_lower(id),
-            }
-        }
-        ParsedSeqId::Local(ObjectId::Str(tag)) => tag.to_ascii_lowercase(),
-        ParsedSeqId::Local(ObjectId::Id(value)) => format!("lcl|{value}").into_bytes(),
-        ParsedSeqId::Embl(text)
-        | ParsedSeqId::Ddbj(text)
-        | ParsedSeqId::Genbank(text)
-        | ParsedSeqId::Tpg(text)
-        | ParsedSeqId::Tpe(text)
-        | ParsedSeqId::Tpd(text)
-        | ParsedSeqId::Other(text)
-        | ParsedSeqId::Swissprot(text)
-        | ParsedSeqId::Gpipe(text)
-        | ParsedSeqId::Pir(text)
-        | ParsedSeqId::Prf(text) => {
-            if let Some(accession) = &text.accession {
-                let mut str_id = accession.to_ascii_lowercase();
-                if let Some(version) = text.version {
-                    str_id.push(b'.');
-                    str_id.extend_from_slice(version.to_string().as_bytes());
-                }
-                str_id
-            } else if let Some(name) = &text.name {
-                name.to_ascii_lowercase()
-            } else {
-                Vec::new()
-            }
-        }
-        _ => fasta_lower(id),
+/// What NCBI's `CSeqDBGiListSet` holds of the seqid list `list` with `ids` Seq-ids after its
+/// processing ([`super::alias::UserList`]): a negative list is none.
+fn user_seqids(list: &SeqidList, ids: usize) -> super::alias::UserList<'static> {
+    if list.negative {
+        super::alias::UserList::None
+    } else {
+        super::alias::UserList::Positive { ids }
     }
 }
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1633-1665
-// A seqid list holds no gi and no ti: `FindGi` and `FindTi` find nothing.
-/// `CSeqDBGiList::FindId` of a list of seqids.
-fn find_id(list: &[Vec<u8>], id: &ParsedSeqId) -> bool {
-    match id {
-        ParsedSeqId::Gi(_) => false,
-        ParsedSeqId::General(dbtag) if dbtag.db == b"ti" => false,
-        _ => find_si_forms(list, id),
-    }
-}
-
-/// The lookups of a Seq-id that is not a gi or a ti: its string with and without version,
-/// then its simplified string with and without version.
-fn find_si_forms(list: &[Vec<u8>], id: &ParsedSeqId) -> bool {
-    if find_si(list, &blast_seq_id_string(id, true))
-        || find_si(list, &blast_seq_id_string(id, false))
-    {
-        return true;
-    }
-    let str_id = simplify_seqid_string(id);
-    if find_si(list, &str_id) {
-        return true;
-    }
-    match str_id.iter().position(|&c| c == b'.') {
-        Some(pos) => find_si(list, &str_id[..pos]),
-        None => false,
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1560-1610
-/// `CSeqDBNegativeList::FindId` of a list of seqids: `(found, match_type)`.
-fn negative_find_id(list: &[Vec<u8>], id: &ParsedSeqId) -> (bool, bool) {
-    match id {
-        ParsedSeqId::Gi(_) => (false, false),
-        ParsedSeqId::General(dbtag) if dbtag.db == b"ti" => (false, false),
-        _ => {
-            let match_type = !list.is_empty();
-            (match_type && find_si_forms(list, id), match_type)
-        }
-    }
-}
-
 /// The definition lines of one sequence in their stored order, as a reader decodes them
 /// (`Volume::deflines`, `defline_taxids`, `defline_set`), shortened by a `DeflineRule`.
 pub(crate) trait DeflineList {
@@ -857,16 +897,23 @@ impl LmdbEntry {
     // duplicates LMDB keeps in a sub-database, makes NCBI's read fail (`Accessions to Oids
     // lookup error`); LOSAT reads its first duplicate like any other key (DI-8 DECISIONS 3,
     // PD-LOSAT-NCBI-DEFECTS).
-    /// The database OID of each of `accs` in this entry (`None`: not found).
-    fn accessions_to_oids(&self, accs: &[Vec<u8>]) -> Result<Vec<Option<u32>>, SeqDbError> {
+    /// Resolves each of `accs` in this entry, passing `(index, database_oid)` for every match to
+    /// `on_oid`.
+    fn visit_accession_oids<S: super::id_list::SeqIdSlice + ?Sized>(
+        &self,
+        accs: &S,
+        mut on_oid: impl FnMut(usize, u32),
+    ) -> Result<(), SeqDbError> {
         self.with_env(|env| {
-            accs.iter()
-                .map(|acc| {
-                    Ok(self
-                        .first_oid(env, acc)?
-                        .and_then(|oid| self.database_oid(oid)))
-                })
-                .collect()
+            for idx in 0..accs.len() {
+                if let Some(oid) = self
+                    .first_oid(env, accs.get(idx))?
+                    .and_then(|oid| self.database_oid(oid))
+                {
+                    on_oid(idx, oid);
+                }
+            }
+            Ok(())
         })
     }
 
@@ -1014,21 +1061,75 @@ fn blast_seq_id_string_plain(id: &ParsedSeqId, with_version: bool) -> Vec<u8> {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:288-300
 /// One OID for each of `accs`, the last LMDB file that has the key deciding. On an error
 /// `oids` keeps the answers of the files before the one that failed.
-pub(super) fn entries_accessions_to_oids(
+pub(super) fn entries_accessions_to_oids<S: super::id_list::SeqIdSlice + ?Sized>(
     entries: &[LmdbEntry],
-    accs: &[Vec<u8>],
+    accs: &S,
     oids: &mut Vec<Option<u32>>,
 ) -> Result<(), SeqDbError> {
     oids.clear();
     oids.resize(accs.len(), None);
-    for entry in entries {
-        for (slot, oid) in oids.iter_mut().zip(entry.accessions_to_oids(accs)?) {
-            if oid.is_some() {
-                *slot = oid;
+    let Some((first, rest)) = entries.split_first() else {
+        return Ok(());
+    };
+    first.visit_accession_oids(accs, |idx, oid| oids[idx] = Some(oid))?;
+    if !rest.is_empty() {
+        let mut tmp = vec![None; accs.len()];
+        for entry in rest {
+            tmp.fill(None);
+            entry.visit_accession_oids(accs, |idx, oid| tmp[idx] = Some(oid))?;
+            for (slot, oid) in oids.iter_mut().zip(&tmp) {
+                if oid.is_some() {
+                    *slot = *oid;
+                }
             }
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:85-89
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:288-300
+/// Resolves each of `accs` across `entries` (the last LMDB file that has a key deciding) and
+/// passes every matched `(index, oid)` to `on_oid`. Streams directly when one entry is present
+/// so large alias `SEQIDLIST`s avoid allocating an intermediate OID buffer.
+fn entries_for_each_accession_oid<S: super::id_list::SeqIdSlice + ?Sized>(
+    entries: &[LmdbEntry],
+    accs: &S,
+    mut on_oid: impl FnMut(usize, u32),
+) -> Result<(), SeqDbError> {
+    match entries {
+        [] => Ok(()),
+        [entry] => entry.visit_accession_oids(accs, on_oid),
+        _ => {
+            let mut oids = Vec::new();
+            entries_accessions_to_oids(entries, accs, &mut oids)?;
+            for (idx, oid) in oids.into_iter().enumerate() {
+                if let Some(oid) = oid {
+                    on_oid(idx, oid);
+                }
+            }
+            Ok(())
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:85-89
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:288-300
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:636-647
+/// Resolves `accs` through `entries` and sets matching non-excluded OIDs below `num_oids` in
+/// `f_bits`.
+pub(super) fn entries_accessions_to_bits<S: super::id_list::SeqIdSlice + ?Sized>(
+    entries: &[LmdbEntry],
+    accs: &S,
+    num_oids: u32,
+    excluded: &[(u32, u32)],
+    f_bits: &mut [u64],
+) -> Result<(), SeqDbError> {
+    entries_for_each_accession_oid(entries, accs, |_, oid| {
+        if oid < num_oids && !excluded.iter().any(|&(s, e)| oid >= s && oid < e) {
+            f_bits[(oid / 64) as usize] |= 1u64 << (oid % 64);
+        }
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:91-96
@@ -1106,16 +1207,7 @@ fn lookup_file_error(error: SeqDbError) -> SeqDbError {
 }
 
 fn missing_file(path: &Path) -> SeqDbError {
-    SeqDbError::NotFound(
-        [
-            b"File ".as_slice(),
-            &crate::utils::os_bytes::path_bytes(path)[..],
-            b" not found. If you renamed any BLAST database files, please use original file \
-         names, and makeblastdb to rename the database. If you deleted any BLAST database files, \
-         you need to recreate the database.",
-        ]
-        .concat(),
-    )
+    super::missing_lmdb_file(path)
 }
 
 /// A lookup file names an OID the database does not have.
@@ -1135,7 +1227,7 @@ const V4_TAXID_LIST_ERROR: &str = "Taxonomy list is not supported in v4 BLAST db
 /// excludes) entry after entry, each entry's ascending, and the taxids of `tax_ids` the
 /// entries hold (`CSeqDBLMDBSet::TaxIdsToOids`; the found taxids are their union, see
 /// `restrict_taxids`).
-fn entries_tax_oids(
+pub(super) fn entries_tax_oids(
     entries: &[LmdbEntry],
     negative: bool,
     tax_ids: &BTreeSet<i32>,
@@ -1190,7 +1282,7 @@ fn entries_oid_tax_ids(
 
 /// NCBI's text when a taxid list selects no OID of `entries` (`CSeqDBLMDBSet::TaxIdsToOids`,
 /// cited at `SeqDb::restrict_taxids`).
-fn tax_ids_not_found(entries: &[LmdbEntry]) -> Vec<u8> {
+pub(super) fn tax_ids_not_found(entries: &[LmdbEntry]) -> Vec<u8> {
     let names: Vec<Vec<u8>> = entries
         .iter()
         .map(|entry| LmdbEntry::base_name(&entry.lmdb))
@@ -1344,6 +1436,15 @@ impl OidMap<'_> {
         })
     }
 
+    /// The ordinal ids whose OIDs are of `from..to` (of the database's OIDs; past the database's
+    /// sequences there are none, which the reader's blocks end).
+    pub(crate) fn ordinals_in(self, from: u32, to: u32) -> std::ops::Range<u32> {
+        match self.0 {
+            Some(filter) => filter.rank(from)..filter.rank(to),
+            None => from..to.max(from),
+        }
+    }
+
     /// Whether an ordinal id has an OID of `from..to` (of the database's OIDs).
     pub(crate) fn any_in(self, from: u32, to: u32) -> bool {
         match self.0 {
@@ -1464,6 +1565,25 @@ impl SeqDb {
             for volume in &mut self.volumes {
                 volume.fail_sequence_reads(failure.clone());
             }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
+    /// Reads the header records under the run's `SERIAL_VERIFY_DATA_READ` (`setting`): where a
+    /// record fails NCBI's check of a mandatory member (NCBI's exception, `SeqDbError::Ncbi`) and
+    /// the setting turns the check off, NCBI posts the member as missing and reads on, which LOSAT
+    /// refuses at that read (`SeqDbError::Setting`, `ReadVerification::refused`). Every program
+    /// that reads the definition lines of a database calls it after the open.
+    pub fn refuse_unchecked_reads(
+        &mut self,
+        setting: &crate::blastinput::ncbi_environment::ReadVerification,
+    ) {
+        if !setting.turns_read_check_off() {
+            return;
+        }
+        let setting = Arc::new(setting.clone());
+        for volume in &mut self.volumes {
+            volume.refuse_unchecked_reads(Arc::clone(&setting));
         }
     }
 
@@ -1691,17 +1811,25 @@ impl SeqDb {
             .iter()
             .copied()
             .collect();
-        let rule = if negative {
-            (!found.is_empty()).then_some(DeflineRule::NegativeTaxids(found))
+        let user = if negative {
+            super::alias::UserList::None
         } else {
-            Some(DeflineRule::Taxids(found))
+            super::alias::UserList::Positive { ids: found.len() }
         };
-        self.apply_filter(words, num_oids, rule)?;
+        // A negative list of taxids the database does not hold excludes no OID and tests no
+        // taxid, but it is still the volumes' list (`DeflineRule`).
+        let rule = if negative {
+            DeflineRule::NegativeTaxids(found)
+        } else {
+            DeflineRule::Taxids(found)
+        };
+        self.apply_filter(Some(words), num_oids, Some(rule), user)?;
         Ok(warning)
     }
 
-    /// Restricts the database to `list` ([`SeqDb::restrict_taxids`], [`SeqDb::restrict_seqids`]);
-    /// the warnings NCBI writes go to `warnings`, before an error too.
+    /// Restricts the database to `list` ([`SeqDb::restrict_taxids`], [`SeqDb::restrict_seqids`],
+    /// [`SeqDb::restrict_gis`], [`SeqDb::restrict_pigs`]); the warnings NCBI writes go to
+    /// `warnings`, before an error too.
     pub fn restrict(
         &mut self,
         list: &DbList,
@@ -1710,6 +1838,8 @@ impl SeqDb {
         self.positive_list = match list {
             DbList::Taxids(list) => matches!(list, TaxidList::Positive(_)),
             DbList::Seqids(list) => !list.negative,
+            DbList::Gis(list) => !list.negative,
+            DbList::Pigs(list) => !list.negative,
         };
         match list {
             DbList::Taxids(list) => {
@@ -1717,7 +1847,177 @@ impl SeqDb {
                 Ok(())
             }
             DbList::Seqids(list) => self.restrict_seqids(list, warnings),
+            DbList::Gis(list) => self.restrict_gis(list),
+            DbList::Pigs(list) => self.restrict_pigs(list),
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2501-2551
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2553-2580
+    /// Opens the numeric ISAM of `kind` (`what`: `"GI"` or `"IPG"`) for volume `at`, or returns
+    /// NCBI's missing-ISAM or batch-mode error (`seqdbvol.cpp:2504-2538`, `2558-2568`).
+    fn numeric_isam(
+        &self,
+        at: usize,
+        kind: isam_num::ListIsam,
+        what: &str,
+    ) -> Result<isam_num::NumericIsam, SeqDbError> {
+        let base = self.volumes[at].base();
+        match isam_num::NumericIsam::open_for_list(
+            base,
+            self.seqtype,
+            kind,
+            self.volumes[at].num_oids(),
+        )? {
+            Some(isam_num::Opened::Ready(isam)) => Ok(isam),
+            Some(isam_num::Opened::Uninitialized) => Err(isam::batch_mode_error()),
+            None => Err(SeqDbError::NotFound(
+                [
+                    format!("{what} list specified but no ISAM file found for {what} in ")
+                        .as_bytes(),
+                    &crate::utils::os_bytes::path_bytes(base),
+                ]
+                .concat(),
+            )),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:265-301
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:345-347
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2504-2514,2558-2568
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:305-321,375-402
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:259-264
+    // Positive GI lists translate volumes largest-first (preserving order on ties) via the GI
+    // ISAM and sort the list in place (`InsureOrder`, keeping duplicates); negative GI lists wrap
+    // a sorted unique copy in `CSeqDBIdSet`, scan every volume's GI ISAM in volume order, and
+    // keep the original file order on `m_NegativeGiList` for archives and search strategies.
+    /// Restricts the database to the OIDs of a GI list (`-gilist`, `-negative_gilist`).
+    pub fn restrict_gis(&mut self, list: &GiList) -> Result<(), SeqDbError> {
+        let num_oids = self.volume_starts[self.volumes.len()];
+        let word_count = (num_oids as usize).div_ceil(64);
+        if list.negative {
+            self.list_gis = list.gis.iter().map(|&gi| i64::from(gi)).collect();
+            let mut sorted = self.list_gis.clone();
+            sorted.sort_unstable();
+            sorted.dedup();
+            let mut out = isam::NegativeOids::new();
+            if !sorted.is_empty() {
+                for at in 0..self.volumes.len() {
+                    self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
+                        .negative_scan(
+                            self.volume_starts[at],
+                            self.volume_starts[at + 1],
+                            &sorted,
+                            &mut out,
+                        )?;
+                }
+            }
+            let mut words = vec![u64::MAX; word_count];
+            let max = out.num_oids().min(num_oids);
+            for oid in 0..num_oids {
+                if oid >= max || !out.get_oid_status(oid) {
+                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
+                }
+            }
+            return self.apply_filter(
+                Some(words),
+                num_oids,
+                Some(DeflineRule::NegativeGis(sorted)),
+                super::alias::UserList::None,
+            );
+        }
+        let mut entries: Vec<isam_num::NumOid> = list
+            .gis
+            .iter()
+            .map(|&gi| isam_num::NumOid {
+                key: i64::from(gi),
+                oid: None,
+            })
+            .collect();
+        entries.sort_by_key(|entry| entry.key);
+        self.list_gis = entries.iter().map(|entry| entry.key).collect();
+        if !entries.is_empty() {
+            let mut order: Vec<usize> = (0..self.volumes.len()).collect();
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            for at in order {
+                self.numeric_isam(at, isam_num::ListIsam::Gi, "GI")?
+                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+            }
+        }
+        let mut words = vec![0u64; word_count];
+        for oid in entries.iter().filter_map(|entry| entry.oid) {
+            if oid < num_oids {
+                words[(oid / 64) as usize] |= 1u64 << (oid % 64);
+            }
+        }
+        let gis = self.list_gis.clone();
+        self.apply_filter(
+            Some(words),
+            num_oids,
+            Some(DeflineRule::Gis(gis)),
+            super::alias::UserList::PositiveGis(&entries),
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:265-301,349-376
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2528-2538
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:305-321,365-374
+    // Positive IPG lists translate volumes largest-first via the PIG ISAM (`.ppi`/`.ppd`).
+    // Negative IPG lists translate a temporary positive PIG list across volumes in volume order
+    // and clear only the resolved OIDs, leaving OIDs without a PIG included.
+    /// Restricts the database to the OIDs of an IPG (PIG) list (`-ipglist`, `-negative_ipglist`).
+    pub fn restrict_pigs(&mut self, list: &PigList) -> Result<(), SeqDbError> {
+        let num_oids = self.volume_starts[self.volumes.len()];
+        let word_count = (num_oids as usize).div_ceil(64);
+        let mut entries: Vec<isam_num::NumOid> = list
+            .pigs
+            .iter()
+            .map(|&pig| isam_num::NumOid {
+                key: i64::from(pig),
+                oid: None,
+            })
+            .collect();
+        entries.sort_by_key(|entry| entry.key);
+        if list.negative {
+            if !entries.is_empty() {
+                for at in 0..self.volumes.len() {
+                    self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
+                        .ids_to_oids(self.volume_starts[at], &mut entries)?;
+                }
+            }
+            let mut words = vec![u64::MAX; word_count];
+            for oid in entries.iter().filter_map(|entry| entry.oid) {
+                if oid < num_oids {
+                    words[(oid / 64) as usize] &= !(1u64 << (oid % 64));
+                }
+            }
+            return self.apply_filter(
+                Some(words),
+                num_oids,
+                Some(DeflineRule::NegativePigs),
+                super::alias::UserList::None,
+            );
+        }
+        if !entries.is_empty() {
+            let mut order: Vec<usize> = (0..self.volumes.len()).collect();
+            order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
+            for at in order {
+                self.numeric_isam(at, isam_num::ListIsam::Pig, "IPG")?
+                    .ids_to_oids(self.volume_starts[at], &mut entries)?;
+            }
+        }
+        let mut words = vec![0u64; word_count];
+        for oid in entries.iter().filter_map(|entry| entry.oid) {
+            if oid < num_oids {
+                words[(oid / 64) as usize] |= 1u64 << (oid % 64);
+            }
+        }
+        self.apply_filter(
+            Some(words),
+            num_oids,
+            Some(DeflineRule::Pigs),
+            super::alias::UserList::PositivePigs,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:235-240
@@ -1776,15 +2076,25 @@ impl SeqDb {
                 SeqDbError::NotFound(invalid.message())
             })?;
             if ids.is_empty() {
+                // The emptied list is still the volumes' list (`DeflineRule`): no OID is
+                // excluded by its ids, and its lines without a Seq-id are erased.
                 warnings.push(ListWarning::Posted(EMPTY_LIST_WARNING.to_string()));
                 let num_oids = self.volume_starts[self.volumes.len()];
-                let kept = if list.negative || self.all_bits_special_set {
-                    u64::MAX
-                } else {
-                    0
-                };
-                let words = vec![kept; (num_oids as usize).div_ceil(64)];
-                return self.apply_filter(words, num_oids, None);
+                if list.negative {
+                    let words = vec![u64::MAX; (num_oids as usize).div_ceil(64)];
+                    return self.apply_filter(
+                        Some(words),
+                        num_oids,
+                        Some(DeflineRule::NegativeSeqids(Vec::new())),
+                        super::alias::UserList::None,
+                    );
+                }
+                return self.apply_filter(
+                    None,
+                    num_oids,
+                    Some(DeflineRule::Seqids(Vec::new())),
+                    super::alias::UserList::Positive { ids: 0 },
+                );
             }
             ids
         } else {
@@ -1799,12 +2109,13 @@ impl SeqDb {
         };
         let num_oids = self.volume_starts[self.volumes.len()];
         let words = self.seqid_words_v5(&ids, list.negative, num_oids)?;
+        let user = user_seqids(list, ids.len());
         let rule = if list.negative {
             DeflineRule::NegativeSeqids(ids)
         } else {
             DeflineRule::Seqids(ids)
         };
-        self.apply_filter(words, num_oids, Some(rule))
+        self.apply_filter(Some(words), num_oids, Some(rule), user)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1580-1586
@@ -1821,15 +2132,14 @@ impl SeqDb {
     // files' `OID_MASK_TYPE` erases the lines of model sequences in the same read (line RG D1b-2):
     // a sequence that the OID list keeps with only such lines is searched, counts, and its hits
     // leave the reports the same way (probes A5, A6 of line RG D1b); it fills no id set, so the
-    // fetches exclude nothing for it.
-    /// Whether the database's reads may keep a sequence without any of its lines (a seqid list,
-    /// positive or negative, or the alias files' erasure of model lines): such a sequence is
+    // fetches exclude nothing for it. A taxid list fills no id set either (`x_InitIdSet`): a
+    // sequence whose lines it erases leaves at the Seq-align alone (review 2 of line RG D1c, R2).
+    /// Whether the database's reads may keep a sequence without any of its lines (a list of any
+    /// kind, or the alias files' erasure of model lines): such a sequence is
     /// searched and counts in the statistics, and its hits that reach NCBI's Seq-aligns leave the
     /// reports there (`keeps_line`, `algorithm::common::database::SeqAligned`).
     pub fn drops_lineless_hits(&self) -> bool {
-        self.volumes
-            .iter()
-            .any(|volume| volume.may_drop_every_line())
+        self.volumes.iter().any(|volume| volume.filters_lines())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:302-313
@@ -1838,11 +2148,15 @@ impl SeqDb {
     // ungapped re-evaluation of a nucleotide subject (blast_hits.c:2651-2665, the subject's
     // HSPs freed) ask for this check.
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1929-1943
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:108-113
     // `x_InitIdSet` (seqdbimpl.cpp:1909-1946) leaves the id set blank for a positive list of
     // Seq-ids (`-seqidlist` reads only strings, `CSeqDBFileGiList::eSiList`, and the branch
     // above it fills the set from a user list's gis or tis only), and fills it from the ids
-    // of a negative list (on a version 5 database those left after `s_ProcessSeqIDsForV5`
-    // drops the gis; a list left empty sets no rule here: `restrict`). The fetches with
+    // of a negative list as read: the constructor makes the set before its first OID list
+    // processes the list (`s_ProcessSeqIDsForV5`, which drops the gis on a version 5
+    // database), so a list of gis only that the processing empties fills it too (review 1 of
+    // line RG D1c-1b, F1), and every negative list does (a list file without an id is no list,
+    // `DbFilterArgs::resolve`). The fetches with
     // `check_oid_exclusion` then exclude a sequence without a line: a negative list's such
     // sequence is searched, takes its place in the preliminary hit lists of a gapped search,
     // and leaves the search at the traceback's or the composition-based redo's fetch, before
@@ -1851,32 +2165,50 @@ impl SeqDb {
     // protein subject of an ungapped search is fetched by none of them and reaches the
     // Seq-align (`drops_lineless_hits`).
     /// Whether NCBI's fetches with `check_oid_exclusion` exclude the sequences that keep no
-    /// line (`keeps_line`): the database's rule is a negative seqid list with at least one id
-    /// (`algorithm::common::database::FetchExcluded`).
+    /// line (`keeps_line`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
+    /// negative seqid list, a positive GI list, or a negative GI list;
+    /// `algorithm::common::database::FetchExcluded`).
     pub fn excludes_lineless_at_fetch(&self) -> bool {
         self.volumes
             .iter()
-            .any(|volume| volume.has_negative_seqid_ids())
+            .any(|volume| volume.has_fetch_exclusion_list())
     }
 
-    /// Whether NCBI turns a hit on `ordinal` into a Seq-align: false where the database's seqid
-    /// list or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but none of its
-    /// definition lines; the reader's error where a tag cannot be read as NCBI's header read
-    /// adjusts it. True without either (a taxid list keeps at least one line of each sequence it
-    /// keeps).
+    /// Whether NCBI turns a hit on `ordinal` into a Seq-align: false where the database's list
+    /// or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but none of its
+    /// definition lines, and where no line it keeps holds a Seq-id (an edited header; the lists
+    /// erase such lines); the reader's error where a tag cannot be read as NCBI's header read
+    /// adjusts it.
     pub fn keeps_line(&self, ordinal: u32) -> Result<bool, SeqDbError> {
-        if self.filter.is_none() {
-            return Ok(true);
-        }
+        self.line_read(ordinal).map(|(kept, _)| kept)
+    }
+
+    /// [`SeqDb::keeps_line`], read as NCBI's `GetSeqIDs` reads the header, with whether the
+    /// record holds a UTF8String where a VisibleString is expected (NCBI's read then posts its
+    /// warning, `Utf8Reads`): false where the volume filters no line, whose walk of the record
+    /// reads no string (`Volume::line_read`).
+    pub fn line_read(&self, ordinal: u32) -> Result<(bool, bool), SeqDbError> {
         let at = self.find_volume(ordinal)?;
-        self.volumes[at.volume].keeps_line(at.vol_oid)
+        self.volumes[at.volume].line_read(at.vol_oid)
+    }
+
+    /// The header file of the volume that holds `ordinal` (`None` outside the database, or where
+    /// the file does not open): LOSAT's refusal of a header that NCBI's fetch cannot read names
+    /// it (`algorithm::common::database::FetchExcluded::refusal`).
+    #[cold]
+    pub fn header_file(&self, ordinal: u32) -> Option<PathBuf> {
+        let at = self.find_volume(ordinal).ok()?;
+        let file = self.volumes[at.volume].hdr_file().ok()?;
+        Some(file.path().to_path_buf())
     }
 
     /// [`SeqDb::keeps_line`] of the sequence of OID `oid`, included or not (the Seq-aligns of an
     /// RPS search read their profiles' headers by OID).
     pub fn keeps_line_of_oid(&self, oid: u32) -> Result<bool, SeqDbError> {
         let at = self.locate_oid(oid)?;
-        self.volumes[at.volume].keeps_line(at.vol_oid)
+        self.volumes[at.volume]
+            .line_read(at.vol_oid)
+            .map(|(kept, _)| kept)
     }
 
     /// Whether the database's reads remove a definition line of the sequence of OID `oid`,
@@ -1909,13 +2241,7 @@ impl SeqDb {
             return Ok(words);
         }
         let mut words = vec![0u64; word_count];
-        let mut oids = Vec::new();
-        entries_accessions_to_oids(&entries, ids, &mut oids)?;
-        for oid in oids.into_iter().flatten() {
-            if oid < num_oids {
-                words[(oid / 64) as usize] |= 1u64 << (oid % 64);
-            }
-        }
+        entries_accessions_to_bits(&entries, ids, num_oids, &[], &mut words)?;
         Ok(words)
     }
 
@@ -1945,7 +2271,7 @@ impl SeqDb {
         let mut ids: Vec<Vec<u8>> = Vec::with_capacity(list.file.ids.len());
         for id in &list.file.ids {
             ids.push(isam::simplify_accession_for_isam(id).map_err(|error| {
-                SeqDbError::Unsupported {
+                SeqDbError::NcbiThrows {
                     path: self.volumes[0].base().to_path_buf(),
                     message: format!(
                         "the id {} of the seqid list throws in NCBI's SeqDB_SimplifyAccession: {}",
@@ -1957,13 +2283,16 @@ impl SeqDb {
         }
         let string_isam = |at: usize| -> Result<isam::StringIsam, SeqDbError> {
             let base = self.volumes[at].base();
-            let name = base.to_string_lossy();
-            if !isam::StringIsam::index_exists(&name, protein) {
+            if !isam::StringIsam::index_exists(base, protein) {
                 return Err(SeqDbError::NotFound(
-                    format!("SI list specified but no ISAM file found for SI in {name}").into(),
+                    [
+                        b"SI list specified but no ISAM file found for SI in ".as_slice(),
+                        &crate::utils::os_bytes::path_bytes(base),
+                    ]
+                    .concat(),
                 ));
             }
-            isam::StringIsam::open_volume(&name, protein)
+            isam::StringIsam::open_volume(base, protein)
         };
         let num_oids = self.volume_starts[self.volumes.len()];
         let word_count = (num_oids as usize).div_ceil(64);
@@ -1988,10 +2317,11 @@ impl SeqDb {
         } else {
             let mut entries: Vec<isam::SiOid> =
                 ids.iter().map(|id| isam::SiOid::new(id.clone())).collect();
+            let mut sorted = false;
             let mut order: Vec<usize> = (0..self.volumes.len()).collect();
             order.sort_by_key(|&at| std::cmp::Reverse(self.volumes[at].num_oids()));
             for at in order {
-                string_isam(at)?.ids_to_oids(self.volume_starts[at], &mut entries)?;
+                string_isam(at)?.ids_to_oids(self.volume_starts[at], &mut entries, &mut sorted)?;
             }
             let mut words = vec![0u64; word_count];
             for oid in entries.iter().filter_map(|entry| entry.oid) {
@@ -2002,12 +2332,13 @@ impl SeqDb {
             words
         };
         ids.sort();
+        let user = user_seqids(list, ids.len());
         let rule = if list.negative {
             DeflineRule::NegativeSeqids(ids)
         } else {
             DeflineRule::Seqids(ids)
         };
-        self.apply_filter(words, num_oids, Some(rule))
+        self.apply_filter(Some(words), num_oids, Some(rule), user)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdboidlist.cpp:100-113
@@ -2020,15 +2351,40 @@ impl SeqDb {
     // file of a `-db` (`OidFilter::walk` of a list not set up), and then the constructor's
     // `SetIterationRange` from 0 to 0 sets the range back to every OID, so the search reads every
     // listed OID (line RG D1a-2, survey A M4, M6).
-    /// Makes `words` (bit `oid` set for an OID the list includes) and the alias files' ranges
-    /// the database's OID list with the iteration range of every OID: the ordinal ids, NCBI's
-    /// scanned totals and the definition lines `rule` keeps.
+    /// Makes `words` (bit `oid` set for an OID the list includes; `None` for a positive list
+    /// left without ids, which clears every OID of NCBI's bit set: every OID stays where that set
+    /// is the special all-set, `restrict_seqids`) and the alias files' ranges and lists under the
+    /// search's positive list `user` and rule `rule` (`SeqDb::translate_alias_lists`) the
+    /// database's OID list with the iteration range of every OID: the ordinal ids, NCBI's scanned
+    /// totals and the definition lines `rule` keeps.
     fn apply_filter(
         &mut self,
-        mut words: Vec<u64>,
+        words: Option<Vec<u64>>,
         num_oids: u32,
         rule: Option<DeflineRule>,
+        user: super::alias::UserList<'_>,
     ) -> Result<(), SeqDbError> {
+        let needs_alias_pass = !matches!(user, super::alias::UserList::None)
+            || matches!(
+                rule,
+                Some(
+                    DeflineRule::Seqids(_)
+                        | DeflineRule::NegativeSeqids(_)
+                        | DeflineRule::Taxids(_)
+                        | DeflineRule::NegativeTaxids(_)
+                )
+            );
+        if needs_alias_pass {
+            self.translate_alias_lists(user, rule.as_ref());
+        }
+        let mut words = words.unwrap_or_else(|| {
+            let kept = if self.all_bits_special_set {
+                u64::MAX
+            } else {
+                0
+            };
+            vec![kept; (num_oids as usize).div_ceil(64)]
+        });
         // The constructor builds the OID list to scan: an alias file's OID list that fails is
         // its error, after the list's own (`CSeqDBGiListSet` resolves the list first).
         self.build_oid_list()?;
@@ -2079,11 +2435,11 @@ impl SeqDb {
             num_seqs: scan.count as i32,
             total_length: scan.total,
             max_length: scan.longest,
-            min_length: scan.shortest as i32,
+            min_length: scan.shortest,
         };
         self.oid_list_set_up.store(true, Ordering::Relaxed);
         // The scan is that of `included_length` when it visited every included OID.
-        self.set_included_length((scan.count == filter.count()).then_some(scan.total));
+        self.set_included_length((scan.count == filter.count()).then_some(scan.searchable_total));
         self.filter = Some(Box::new(filter));
         self.update_first_oid_length()?;
         Ok(scan)
@@ -2102,7 +2458,8 @@ impl SeqDb {
         for oid in (0..num_oids).filter(|&oid| keep(oid)) {
             words[(oid / 64) as usize] |= 1 << (oid % 64);
         }
-        self.apply_filter(words, num_oids, None).unwrap();
+        self.apply_filter(Some(words), num_oids, None, super::alias::UserList::None)
+            .unwrap();
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1569-1593
@@ -2139,12 +2496,18 @@ impl SeqDb {
         let (mut total, mut longest) = (0u64, 0u32);
         for oid in filter.walk(true).oids(filter) {
             let at = self.locate_oid(oid)?;
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
+            // Both protein (`GetSeqLengthProt`) and nucleotide (`GetSeqLengthExact`) lengths are
+            // signed 32-bit `int`s sign-extended into `Uint8` `base_count`, and `max_count` starts
+            // at `0`, so negative lengths wrap `total` and do not raise `longest`.
             let length = match self.seqtype {
-                SeqType::Protein => self.volumes[at.volume].protein_length(at.vol_oid)?,
-                SeqType::Nucleotide => self.nucleotide_length_at(at)? as u32,
+                SeqType::Protein => self.volumes[at.volume].protein_length_i32(at.vol_oid)?,
+                SeqType::Nucleotide => self.nucleotide_length_i32_at(at)?,
             };
-            total += u64::from(length);
-            longest = longest.max(length);
+            total = total.wrapping_add(i64::from(length) as u64);
+            if length > 0 {
+                longest = longest.max(length as u32);
+            }
         }
         Ok((total, longest))
     }
@@ -2181,7 +2544,14 @@ impl SeqDb {
                     if !list.listed(start + oid) {
                         continue;
                     }
-                    totals.add_length(approx_length(self.seqtype, &seq, &amb, i, oid));
+                    match self.seqtype {
+                        SeqType::Protein => {
+                            totals.add_protein(approx_protein_length(&seq, i));
+                        }
+                        SeqType::Nucleotide => {
+                            totals.add_nucleotide(approx_nucleotide_length(&seq, &amb, i, oid));
+                        }
+                    }
                 }
                 first = end;
             }
@@ -2205,7 +2575,7 @@ impl SeqDb {
             return Ok(length);
         }
         let (begin, end) = filter.range();
-        let length = self.scan_totals(filter, begin, end)?.total;
+        let length = self.scan_totals(filter, begin, end)?.searchable_total;
         Ok(*self.included_length.get_or_init(|| length))
     }
 
@@ -2242,7 +2612,11 @@ impl SeqDb {
                     {
                         continue;
                     }
-                    visit(approx_length(self.seqtype, &seq, &amb, i, oid));
+                    let length = match self.seqtype {
+                        SeqType::Protein => approx_protein_length(&seq, i).max(0) as u32,
+                        SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, i, oid),
+                    };
+                    visit(length);
                 }
                 first = end;
             }
@@ -2256,8 +2630,12 @@ impl SeqDb {
 struct ScanTotals {
     count: u32,
     total: u64,
+    /// Non-negative sum of searchable sequence lengths for LOSAT's parallel scheduling
+    /// (`SeqDb::included_length`); differs from `total` only when a protein has `>= 2^31`
+    /// residues and wraps negative in NCBI's `Uint8` `base_count`.
+    searchable_total: u64,
     longest: u32,
-    shortest: u32,
+    shortest: i32,
 }
 
 impl Default for ScanTotals {
@@ -2265,36 +2643,58 @@ impl Default for ScanTotals {
         Self {
             count: 0,
             total: 0,
+            searchable_total: 0,
             longest: 0,
-            shortest: i32::MAX as u32,
+            shortest: i32::MAX,
         }
     }
 }
 
 impl ScanTotals {
-    fn add_length(&mut self, length: u32) {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
+    fn add_protein(&mut self, length: i32) {
+        self.count += 1;
+        self.total = self.total.wrapping_add(i64::from(length) as u64);
+        if length > 0 {
+            let positive = length as u32;
+            self.searchable_total = self.searchable_total.saturating_add(u64::from(positive));
+            self.longest = self.longest.max(positive);
+        }
+        self.shortest = self.shortest.min(length);
+    }
+
+    fn add_nucleotide(&mut self, length: u32) {
         self.count += 1;
         self.total += u64::from(length);
+        self.searchable_total = self.searchable_total.saturating_add(u64::from(length));
         self.longest = self.longest.max(length);
-        self.shortest = self.shortest.min(length);
+        if let Ok(signed) = i32::try_from(length) {
+            self.shortest = self.shortest.min(signed);
+        }
     }
 
     fn add(&mut self, other: ScanTotals) {
         self.count += other.count;
-        self.total += other.total;
+        self.total = self.total.wrapping_add(other.total);
+        self.searchable_total = self.searchable_total.saturating_add(other.searchable_total);
         self.longest = self.longest.max(other.longest);
         self.shortest = self.shortest.min(other.shortest);
     }
 }
 
-/// The length of sequence `i` of a window of the index (`seq`, `amb`: its sequence and
-/// ambiguity offsets; `oid`: its volume-relative OID) as NCBI's scan reads it: exact for a
-/// protein, `GetSeqLengthApprox` for a nucleotide (`scan_totals`).
-fn approx_length(seqtype: SeqType, seq: &[u32], amb: &[u32], i: usize, oid: u32) -> u32 {
-    let length = match seqtype {
-        SeqType::Protein => i64::from(seq[i + 1]) - i64::from(seq[i]) - 1,
-        SeqType::Nucleotide => 4 * (i64::from(amb[i]) - i64::from(seq[i]) - 1) + i64::from(oid & 3),
-    };
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
+/// The signed 32-bit length of protein `i` of a window of the index (`seq`: its sequence offsets)
+/// as NCBI's `GetSeqLengthProt` returns it (`scan_totals`).
+fn approx_protein_length(seq: &[u32], i: usize) -> i32 {
+    let raw = seq[i + 1].wrapping_sub(seq[i]).wrapping_sub(1);
+    super::ncbi_protein_length(raw)
+}
+
+/// The approximate length of nucleotide `i` of a window of the index (`seq`, `amb`: its sequence
+/// and ambiguity offsets; `oid`: its volume-relative OID) as NCBI's `GetSeqLengthApprox` computes
+/// it, widened without signed overflow (`scan_totals`).
+fn approx_nucleotide_length(seq: &[u32], amb: &[u32], i: usize, oid: u32) -> u32 {
+    let length = 4 * (i64::from(amb[i]) - i64::from(seq[i]) - 1) + i64::from(oid & 3);
     u32::try_from(length.max(0)).unwrap_or(u32::MAX)
 }
 

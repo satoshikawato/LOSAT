@@ -15,7 +15,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** A protein FASTA file with `-query` (`-query -` reads the standard input). Several queries are searched in one run. `-query_loc START-STOP` searches part of the query. A query may have up to 5,000,000 letters.
-- **Database.** `-db` names a profile database made by NCBI's `makeprofiledb`, given without file extension. LOSAT reads the `.rps`, `.loo`, `.aux` and `.freq` files of the database. It does not write profile databases.
+- **Database.** `-db` names a profile database made by `makeprofiledb` (NCBI's or [LOSAT's](makeprofiledb.md)), given without file extension. LOSAT reads the `.rps`, `.loo`, `.aux` and `.freq` files of the database.
 - **One volume or several.** A database can be a single volume or many volumes with an alias file (`.pal`) that lists them. Give the alias name, as for NCBI's CDD, which comes in many volumes. The volumes are searched one after the other and the hits are merged for each query.
 - **Where to get CDD.** NCBI publishes CDD at ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/. Download the prebuilt RPS-BLAST database there (at the time of writing, the archive `Cdd_LE.tar.gz`), unpack it, and give the path of its `Cdd` database as `-db`. The database has `.freq` files, so the default composition-based statistics work.
 
@@ -59,7 +59,7 @@ The output is the same at every `-num_threads` value. It is the output of NCBI's
 
 ## Output
 
-Supported `-outfmt` values: 0 to 16, 18 and 20, every format that NCBI's `rpsblast` writes. Formats 6, 7, 10 and 20 take a custom field list. As in NCBI's `rpsblast`, `delim=` is read and checked but the columns keep their tab or comma. Subjects in the report are profile IDs such as `CDD:103`. As in NCBI's `rpsblast`, `positive` and `ppos` count the identities. See [Output formats](../output-formats.md).
+Supported `-outfmt` values: 0 to 16, 18 and 20, every format that NCBI's `rpsblast` writes. Formats 6, 7, 10 and 20 take a custom field list. As in NCBI's `rpsblast`, `delim=` is read and checked but the columns keep their tab or comma. Subjects in the report are profile IDs such as `CDD:103`. As in NCBI's `rpsblast`, `positive` and `ppos` count the identities. The organism report (`-outfmt 18`) lists every hit of a query, which can be more than `-max_target_seqs` when the database has several volumes, as in NCBI. See [Output formats](../output-formats.md).
 
 Every format is the bytes of NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1`, at any thread count, except that LOSAT names its own version where NCBI names its own (`RPSBLAST (LOSAT 0.2.0)` where NCBI writes `RPSBLAST 2.17.0+`, `LOSAT 0.2.0` in the archive's `ident`) and that a message stored in the archive carries LOSAT's wording where LOSAT words it as its own (the same as `blastp`'s archive). The archive is the input that [rpsbproc](rpsbproc.md) reads: `losat rpsblast -query proteins.faa -db Cdd -outfmt 11 | losat rpsbproc -d cdd_data`.
 
@@ -69,7 +69,7 @@ Every format is the bytes of NCBI BLAST+ 2.17.0 `rpsblast -num_threads 1`, at an
 
 ## What LOSAT refuses
 
-Not yet supported: `-html`; `rpsblast` runs on the command line only (not in the Rust library, `pylosat`, or LOSAT Web).
+Not yet supported: `rpsblast` runs on the command line only (not in the Rust library, `pylosat`, or LOSAT Web).
 
 Also refused:
 

@@ -15,14 +15,14 @@ use crate::seqdb::taxdb::SourceNames;
 use crate::seqid::accguide::parse_flags::ANY_RAW;
 use crate::seqid::{DeflineSet, ParsedSeqId};
 
-use super::retrieve::{parse_target_with, Output, Source, Stop};
+use super::retrieve::{parse_target_with, HeaderSet, Output, Source, Stop};
 
 /// What NCBI's two `GetBioseq` calls of one `Write` of `oid`, `config` and `target` read of the
 /// sequence `oid` (`with`): the first `GetBioseq` of `oid`, then `GetBioseq` of `oid`, `gi` and
 /// `seqid` for a `-target_only` target or `GetBioseq` of `oid` again.
-pub(super) struct DbBioseq {
+pub(super) struct DbBioseq<'s> {
     /// `GetHdr` of `oid`: every definition line the database keeps.
-    pub set: DeflineSet,
+    pub set: HeaderSet<'s>,
     /// The user object's header (`x_GetFilteredBinaryHeader`), read for `%b` alone.
     pub header: Vec<u8>,
     /// The lines of the Bioseq's ids and title for a target: the first that holds it.
@@ -33,7 +33,7 @@ pub(super) struct DbBioseq {
     pub length: u32,
 }
 
-impl DbBioseq {
+impl DbBioseq<'_> {
     /// The definition lines of the Bioseq's ids (the first line's) and title: the target's line,
     /// or every line.
     pub fn shown(&self) -> &DeflineSet {
@@ -54,10 +54,10 @@ impl DbBioseq {
         source: &Source,
         oid: u32,
         with_header: bool,
-        target: Option<&str>,
-        target_id: fn(&str) -> Result<ParsedSeqId, Stop>,
+        target: Option<&[u8]>,
+        target_id: fn(&[u8]) -> Result<ParsedSeqId, Stop>,
         out: &mut Output<'a, 'b>,
-        write: impl FnOnce(&DbBioseq, &mut Output<'a, 'b>) -> Result<(), Stop>,
+        write: impl FnOnce(&DbBioseq<'_>, &mut Output<'a, 'b>) -> Result<(), Stop>,
     ) -> Result<(), Stop> {
         let read = if with_header {
             source.deflines_with_header(oid)?
@@ -78,11 +78,14 @@ impl DbBioseq {
         // `GetBioseq` looks the taxids up for a Bioseq it gives, one with definition lines and
         // letters, the first call for `oid` and the second for the target or `oid` again.
         let length = if set.deflines.is_empty() {
-            0
+            0i64
         } else {
             source.length(oid)?
         };
         let made = length >= 1;
+        if !made && !set.deflines.is_empty() {
+            source.check_non_positive_protein_range(oid)?;
+        }
         if made {
             source.post_bioseq_texts(oid, &set, None, out)?;
         }
@@ -100,17 +103,11 @@ impl DbBioseq {
         if made {
             source.post_bioseq_texts(oid, &set, target.as_ref(), out)?;
         }
-        let shown = kept.as_ref().unwrap_or(&set);
-        let Some(defline) = shown.deflines.first() else {
-            return Ok(());
-        };
-        if defline.ids.is_empty() {
-            return Err(Stop::Refused(format!(
-                "a definition line without Seq-ids is not supported by LOSAT's {}",
-                super::PROGRAM
-            )));
-        }
-        if !made {
+        // A front line without Seq-ids (makeblastdb writes none; an edited header) makes a Bioseq
+        // of no ids, as NCBI's: each formatter reads it as NCBI's does (`fasta::short_header`
+        // writes no header line, a range or a mask of it throws, `%b` writes the empty list;
+        // line RG D1c-1c-b).
+        if !made || kept.as_ref().unwrap_or(&set).deflines.is_empty() {
             return Ok(());
         }
         let bioseq = DbBioseq {
@@ -118,7 +115,7 @@ impl DbBioseq {
             header,
             kept,
             target,
-            length,
+            length: length as u32,
         };
         write(&bioseq, out)
     }
@@ -135,6 +132,7 @@ fn target_set(set: &DeflineSet, target_id: &ParsedSeqId) -> Result<DeflineSet, S
     };
     Ok(DeflineSet {
         deflines: vec![set.deflines[index].clone()],
+        utf8: set.utf8,
     })
 }
 
@@ -151,7 +149,7 @@ pub(super) struct BioseqFormatter;
 /// The Seq-id of a `-target_only` target as `CBlastDB_BioseqFormatter` gets it: `CSeq_id` of `text`
 /// (`fParse_AnyRaw`: a number is a GI), whose GI `SeqDB_SimplifySeqid` gives as one
 /// (`GetBioseq` of `oid` and `gi`).
-fn bioseq_target_id(text: &str) -> Result<ParsedSeqId, Stop> {
+fn bioseq_target_id(text: &[u8]) -> Result<ParsedSeqId, Stop> {
     parse_target_with(text, ANY_RAW)
 }
 
@@ -163,7 +161,7 @@ impl BioseqFormatter {
         &self,
         source: &Source,
         oid: u32,
-        target: Option<&str>,
+        target: Option<&[u8]>,
         out: &mut Output<'_, '_>,
     ) -> Result<(), Stop> {
         DbBioseq::with(
@@ -262,36 +260,66 @@ impl AsnTextDocument for BioseqDocument<'_> {
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrasn.cpp:413-444
-/// The ASN.1 text of `document` as NCBI's stream writes it to the output: written whole, or,
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:843-908 (the object stream's buffer
+// writes to the output when it is full and at `Close`, which does not flush the output)
+/// The ASN.1 text of `document` as NCBI's stream writes it to the output: the writes of its
+/// buffer (`Traced::pieces`, each one insertion; a document that fits the buffer is one), or,
 /// where a VisibleString holds a byte that NCBI's stream replaces by `#` (a name of the taxonomy
-/// database outside ' ' ..= '~'), written again through `Traced`, which gives `diag` NCBI's post
+/// database outside ' ' ..= '~'), written again through `Traced`, which gives `post` NCBI's post
 /// of each replaced byte after the bytes NCBI's buffer had written to `out` by then (`cerr` is
-/// tied to `cout`). Err: the closed pipe of a write, or LOSAT's refusal of another error of the
-/// stream.
+/// tied to `cout`; `Err` from `post` where that met a closed pipe). Err: the closed pipe of a
+/// write, or LOSAT's refusal of another error of the stream.
 pub(super) fn write_asn_text<D: AsnTextDocument>(
     document: &D,
     out: &mut dyn std::io::Write,
-    mut post: impl FnMut(&ReplacedChar),
+    mut post: impl FnMut(&ReplacedChar) -> std::io::Result<()>,
 ) -> Result<(), Stop> {
     let mut buf = Vec::new();
     let mut enc = AsnTextEncoder::new(&mut buf);
     document.write(&mut enc);
     match enc.error() {
-        None => return out.write_all(&buf).map_err(Stop::write),
+        None if buf.len() <= OBJECT_BUFFER => return out.write_all(&buf).map_err(Stop::write),
+        None => return write_pieces(document, &buf, out).map_err(Stop::write),
         Some(SerialError::NonVisibleChar(_)) => {}
         Some(error) => return Err(serial_refusal(error)),
     }
     buf.clear();
-    let mut enc =
-        Traced::new(AsnTextEncoder::new(&mut buf), 0).posting(|replaced: &ReplacedChar| {
-            post(replaced);
-            Ok(())
-        });
+    let mut enc = Traced::new(AsnTextEncoder::new(&mut buf), 0)
+        .posting(|replaced: &ReplacedChar| post(replaced));
     document.write(&mut enc);
     if let Some(error) = enc.error() {
         return Err(serial_refusal(error));
     }
     enc.flush_to(out, true).map_err(Stop::write)
+}
+
+/// The size of NCBI's object stream's buffer (`COStreamBuffer`): a document of at most this many
+/// bytes reaches the output in one write, at `Close`.
+const OBJECT_BUFFER: usize = 4096;
+
+/// The document `document`, whose text is `text`, larger than the object stream's buffer: the
+/// writes of NCBI's buffer to `out` (`Traced::pieces`, from a second encoding), then the rest at
+/// `Close`.
+#[cold]
+#[inline(never)]
+fn write_pieces<D: AsnTextDocument>(
+    document: &D,
+    text: &[u8],
+    out: &mut dyn std::io::Write,
+) -> std::io::Result<()> {
+    let mut again = Vec::new();
+    let mut enc = Traced::new(AsnTextEncoder::new(&mut again), 0);
+    document.write(&mut enc);
+    let mut at = 0;
+    for piece in enc.pieces() {
+        let end = (at + piece.size).min(text.len());
+        out.write_all(&text[at..end])?;
+        at = end;
+    }
+    if at < text.len() {
+        out.write_all(&text[at..])?;
+    }
+    Ok(())
 }
 
 /// LOSAT's refusal of an error of the text stream that NCBI's stream does not raise.

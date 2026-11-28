@@ -1,9 +1,11 @@
 //! BLASTX score-block and preliminary parameter setup, using Rust calculations.
-use super::{args::ResolvedOptions, query_setup::PreparedQueryBatch};
-use crate::algorithm::tblastx::ncbi_cutoffs::{
-    cutoff_score_from_evalue, cutoff_score_sum_stats, gap_trigger_raw_score, x_drop_raw_score,
+use super::{
+    args::ResolvedOptions,
+    query_setup::{PreparedQueryBatch, QueryContext},
 };
+use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
+use crate::stats::cutoffs::{cutoff_score, CutoffConversion, SumStatsCutoffs};
 use crate::stats::karlin_calc::{
     apply_check_ideal, compute_aa_composition, compute_karlin_params_ungapped,
     compute_score_freq_profile_for_matrix, compute_std_aa_composition,
@@ -57,11 +59,43 @@ pub fn score_block_for(
     batch: &PreparedQueryBatch,
     matrix: ScoringMatrix,
 ) -> Vec<ContextParameters> {
+    score_block_for_in(batch, matrix, false)
+}
+
+/// `score_block_for`; with `on_pool` (a reader batch searched whole, which is left the threads of
+/// its places, `search::x_bx_mem::whole_batch_threads`) the contexts' blocks are computed on the
+/// pool this thread runs on. Each block reads its own context alone, and the blocks are collected
+/// in context order, so the values and their order are those of the loop. No NCBI counterpart of
+/// its own (scheduling only): NCBI fills the contexts' blocks one after another in this loop.
+pub(crate) fn score_block_for_in(
+    batch: &PreparedQueryBatch,
+    matrix: ScoringMatrix,
+    on_pool: bool,
+) -> Vec<ContextParameters> {
     if matrix == ScoringMatrix::Blosum62 {
-        score_block(batch)
+        score_block_in(batch, on_pool)
     } else {
-        score_block_of(batch, matrix)
+        score_block_of(batch, matrix, on_pool)
     }
+}
+
+/// No NCBI counterpart (scheduling only): `block` of each context of `batch`, in context order;
+/// on the pool this thread runs on where `on_pool` (`score_block_for_in`).
+fn context_blocks(
+    batch: &PreparedQueryBatch,
+    on_pool: bool,
+    block: impl Fn(&QueryContext) -> ContextParameters + Sync + Send,
+) -> Vec<ContextParameters> {
+    // The contexts' blocks are taken by this thread in context order and by the pool's idle
+    // threads (`utils::xitems::x_map`): this thread runs no other job of the pool meanwhile.
+    #[cfg(feature = "parallel")]
+    if on_pool {
+        return crate::utils::xitems::x_map(batch.contexts.len(), |index| {
+            block(&batch.contexts[index])
+        });
+    }
+    let _ = on_pool;
+    batch.contexts.iter().map(block).collect()
 }
 
 /// `score_block` with another matrix than BLOSUM62: the contexts' score profiles over the
@@ -70,7 +104,11 @@ pub fn score_block_for(
 /// Not inlined, so that BLOSUM62's `score_block` keeps its code.
 #[cold]
 #[inline(never)]
-fn score_block_of(batch: &PreparedQueryBatch, matrix: ScoringMatrix) -> Vec<ContextParameters> {
+fn score_block_of(
+    batch: &PreparedQueryBatch,
+    matrix: ScoringMatrix,
+    on_pool: bool,
+) -> Vec<ContextParameters> {
     use crate::algorithm::tblastx::lookup::{ideal_karlin_params_of, matrix_score_bounds};
     let std = compute_std_aa_composition();
     let ideal = ideal_karlin_params_of(matrix);
@@ -80,69 +118,66 @@ fn score_block_of(batch: &PreparedQueryBatch, matrix: ScoringMatrix) -> Vec<Cont
     // The matrix's ungapped row (BLOSUM62's are the computed block's defaults), as TBLASTX's
     // contexts take them (`tblastx/blast_engine/run_impl.rs`).
     let row = crate::stats::tables::lookup_protein_params_ungapped(matrix);
-    batch
-        .contexts
-        .iter()
-        .map(|c| {
-            let mut seq = vec![0];
-            seq.extend_from_slice(&batch.sequence_start[1 + c.offset..1 + c.offset + c.length]);
-            seq.push(0);
-            let comp = compute_aa_composition(&seq, c.length);
-            let profile = compute_score_freq_profile_for_matrix(&comp, &std, low, high, matrix);
-            let ka = compute_karlin_params_ungapped(&profile).ok().map(|p| {
-                let mut ka = apply_check_ideal(p, ideal);
-                ka.alpha = row.alpha;
-                ka.beta = row.beta;
-                ka
-            });
-            ContextParameters {
-                valid: c.is_valid && ka.is_some(),
-                ungapped: ka.unwrap_or_default(),
-                search_space: 0,
-                length_adjustment: 0,
-                word_cutoff: i32::MAX,
-                word_xdrop_init: 0,
-                word_xdrop: 0,
-                hit_cutoff: i32::MAX,
-                hit_cutoff_max: 0,
-            }
-        })
-        .collect()
+    context_blocks(batch, on_pool, |c| {
+        let mut seq = vec![0];
+        seq.extend_from_slice(&batch.sequence_start[1 + c.offset..1 + c.offset + c.length]);
+        seq.push(0);
+        let comp = compute_aa_composition(&seq, c.length);
+        let profile = compute_score_freq_profile_for_matrix(&comp, &std, low, high, matrix);
+        let ka = compute_karlin_params_ungapped(&profile).ok().map(|p| {
+            let mut ka = apply_check_ideal(p, ideal);
+            ka.alpha = row.alpha;
+            ka.beta = row.beta;
+            ka
+        });
+        ContextParameters {
+            valid: c.is_valid && ka.is_some(),
+            ungapped: ka.unwrap_or_default(),
+            search_space: 0,
+            length_adjustment: 0,
+            word_cutoff: i32::MAX,
+            word_xdrop_init: 0,
+            word_xdrop: 0,
+            hit_cutoff: i32::MAX,
+            hit_cutoff_max: 0,
+        }
+    })
 }
 
 pub fn score_block(batch: &PreparedQueryBatch) -> Vec<ContextParameters> {
+    score_block_in(batch, false)
+}
+
+/// `score_block`, on the pool where `on_pool` (`score_block_for_in`).
+fn score_block_in(batch: &PreparedQueryBatch, on_pool: bool) -> Vec<ContextParameters> {
     let std = compute_std_aa_composition();
     let ideal = if ka_once_on() {
         ideal_block()
     } else {
         ideal_block_computed(&std)
     };
-    batch
-        .contexts
-        .iter()
-        .map(|c| {
-            let mut seq = vec![0];
-            seq.extend_from_slice(&batch.sequence_start[1 + c.offset..1 + c.offset + c.length]);
-            seq.push(0);
-            let comp = compute_aa_composition(&seq, c.length);
-            let profile =
-                compute_score_freq_profile_for_matrix(&comp, &std, -4, 11, ScoringMatrix::Blosum62);
-            let ka = compute_karlin_params_ungapped(&profile)
-                .ok()
-                .map(|p| apply_check_ideal(p, ideal));
-            ContextParameters {
-                valid: c.is_valid && ka.is_some(),
-                ungapped: ka.unwrap_or_default(),
-                search_space: 0,
-                length_adjustment: 0,
-                word_cutoff: i32::MAX,
-                word_xdrop_init: 0,
-                word_xdrop: 0,
-                hit_cutoff: i32::MAX,
-                hit_cutoff_max: 0,
-            }
-        })
-        .collect()
+    context_blocks(batch, on_pool, |c| {
+        let mut seq = vec![0];
+        seq.extend_from_slice(&batch.sequence_start[1 + c.offset..1 + c.offset + c.length]);
+        seq.push(0);
+        let comp = compute_aa_composition(&seq, c.length);
+        let profile =
+            compute_score_freq_profile_for_matrix(&comp, &std, -4, 11, ScoringMatrix::Blosum62);
+        let ka = compute_karlin_params_ungapped(&profile)
+            .ok()
+            .map(|p| apply_check_ideal(p, ideal));
+        ContextParameters {
+            valid: c.is_valid && ka.is_some(),
+            ungapped: ka.unwrap_or_default(),
+            search_space: 0,
+            length_adjustment: 0,
+            word_cutoff: i32::MAX,
+            word_xdrop_init: 0,
+            word_xdrop: 0,
+            hit_cutoff: i32::MAX,
+            hit_cutoff_max: 0,
+        }
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:913-920
@@ -272,8 +307,9 @@ pub struct SubjectNumbers {
     /// negative for an alias file's `LENGTH` of 0 or of 2^63 or more), a FASTA set's total.
     pub gumbel_total: i64,
     /// `BlastSeqSrcGetMinSeqLen` (blast_setup.c:969-973): a database's `GetMinLength`
-    /// (`SeqDb::min_length`), a FASTA set's shortest record raised to `BLAST_SEQSRC_MINLENGTH`.
-    pub shortest: usize,
+    /// (`SeqDb::min_length`, signed 32-bit `Int4`), a FASTA set's shortest record raised to
+    /// `BLAST_SEQSRC_MINLENGTH`.
+    pub shortest: i32,
     /// `BlastSeqSrcGetAvgSeqLen` (blast_engine.c:1372-1374, the word parameters): a database's
     /// `GetTotalLength` divided by the larger of 1 and `GetNumSeqs` (`SeqDb::average_length`, no `STATS_*` key), a
     /// FASTA set's total over its records.
@@ -291,7 +327,8 @@ impl SubjectNumbers {
             total: length as i64,
             count: 1,
             gumbel_total: length as i64,
-            shortest: length.max(super::subjects::BLAST_SEQSRC_MINLENGTH),
+            shortest: i32::try_from(length.max(super::subjects::BLAST_SEQSRC_MINLENGTH))
+                .unwrap_or(i32::MAX),
             average: length as i32,
             request_count: 1,
         }
@@ -305,44 +342,14 @@ pub fn subject_parameters(
     numbers: SubjectNumbers,
     fixed_spaces: Option<&[i64]>,
 ) -> Result<i32> {
+    let n = subject_checks(options, numbers)?;
     let SubjectNumbers {
         total: db_length,
         count: db_count,
         gumbel_total,
-        shortest,
         average,
-        request_count: _,
+        ..
     } = numbers;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
-    // BLASTX's subject is not translated, so the shortest length is not divided by 3. Without the
-    // Gumbel block (`ResolvedOptions::has_gumbel_block`: `-ungapped`, `-searchsp`, `OLD_FSC`) the
-    // statistics' average divides by their number of sequences, which an alias file's `NSEQ 0`
-    // makes 0: NCBI crashes there (SIGFPE), LOSAT refuses (`common::database::check_setup_count`,
-    // DECISIONS 14 of line RG). A set of subjects whose average is below one letter fails the
-    // batch's setup: the engine error after the start of the outfmt 0 report, exit status 3, as
-    // every other error of this setup (`native::database_search_error`; NCBI 2.17.0 blastx
-    // `-subject` of three empty records, or of `M`, `` and ``, with `-searchsp`, `OLD_FSC` or
-    // `-ungapped -comp_based_stats 0`, env parity probe f_probe of 2026-11-12).
-    let gumbel_block_used = options.has_gumbel_block();
-    crate::algorithm::common::database::check_setup_count(
-        db_length,
-        db_count,
-        gumbel_block_used,
-        "BLASTX",
-    )?;
-    let Some(n) = crate::stats::setup::setup_subject_length(
-        db_length,
-        db_count,
-        gumbel_block_used.then_some((i32::try_from(shortest).unwrap_or(i32::MAX), false)),
-    ) else {
-        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
-    // `stats::setup::hit_saving_parameters_fail`)
-    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
-        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
-    }
     effective_lengths(
         batch,
         parameters,
@@ -366,6 +373,51 @@ pub fn subject_parameters(
     } else {
         0
     })
+}
+
+/// The checks of `subject_parameters` that read the subjects alone (`numbers`), in NCBI's order:
+/// LOSAT's refusal of a count of 0, the average or shortest subject length, the hit-saving
+/// parameters. The length that the hit-saving parameters read (`min_subject_length`) where they
+/// pass. A batch with a valid context meets them whatever its letters
+/// (`reader_batch::set_up_error`).
+pub(crate) fn subject_checks(options: &ResolvedOptions, numbers: SubjectNumbers) -> Result<i32> {
+    let SubjectNumbers {
+        total: db_length,
+        count: db_count,
+        shortest,
+        ..
+    } = numbers;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
+    // BLASTX's subject is not translated, so the shortest length is not divided by 3. Without the
+    // Gumbel block (`ResolvedOptions::has_gumbel_block`: `-ungapped`, `-searchsp`, `OLD_FSC`) the
+    // statistics' average divides by their number of sequences, which an alias file's `NSEQ 0`
+    // makes 0: NCBI crashes there (SIGFPE), LOSAT refuses (`common::database::check_setup_count`,
+    // DECISIONS 14 of line RG). A set of subjects whose average is below one letter fails the
+    // batch's setup: the engine error after the start of the outfmt 0 report, exit status 3, as
+    // every other error of this setup (`native::database_search_error`; NCBI 2.17.0 blastx
+    // `-subject` of three empty records, or of `M`, `` and ``, with `-searchsp`, `OLD_FSC` or
+    // `-ungapped -comp_based_stats 0`, env parity probe f_probe of 2026-11-12).
+    let gumbel_block_used = options.has_gumbel_block();
+    crate::algorithm::common::database::check_setup_count(
+        db_length,
+        db_count,
+        gumbel_block_used,
+        "BLASTX",
+    )?;
+    let Some(n) = crate::stats::setup::setup_subject_length(
+        db_length,
+        db_count,
+        gumbel_block_used.then_some((shortest, false)),
+    ) else {
+        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
+    // `stats::setup::hit_saving_parameters_fail`)
+    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
+        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    }
+    Ok(n)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-220 and
@@ -456,10 +508,19 @@ fn gap_decay_rate(options: &ResolvedOptions) -> f64 {
     super::linking::link_parameters(options).map_or(0.0, |link| link.gap_decay_rate)
 }
 
+/// `CUTOFF_E_BLASTX`, the e-value of an ungapped search's word cutoff (`s_GetCutoffEvalue`).
+///
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_parameters.h:78
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:143-144
+const CUTOFF_E_BLASTX: f64 = 1.0;
+
 /// The word cutoff of a valid context of `length` residues (`BlastInitialWordParametersUpdate`,
 /// cited above `SubjectNumbers`): the gap trigger of its ungapped block, below it an ungapped
-/// search's `BLAST_Cutoffs` at the subject length `average`, at most the hit-saving cutoff
-/// `p.hit_cutoff_max`.
+/// search's `BLAST_Cutoffs` for `CUTOFF_E_BLASTX` with the gap decay `decay` in the search space
+/// of the shorter of the context and the subject length `average` times `average`, at most the
+/// hit-saving cutoff `p.hit_cutoff_max`. NCBI casts the two lengths to `Uint8`; both are positive
+/// here (a context's length and a subject length that fit `Int4`), so their `Int8` product is
+/// the same.
 fn word_cutoff(
     options: &ResolvedOptions,
     length: usize,
@@ -471,9 +532,16 @@ fn word_cutoff(
     if options.gapped {
         trigger
     } else {
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:143-144 uses CUTOFF_E_BLASTX;
-        // c++/include/algo/blast/core/blast_parameters.h:78:
-        cutoff_score_sum_stats(length as i32, average, decay, &p.ungapped).min(trigger)
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:356-363
+        let searchsp = i64::from((length as i32).min(average)) * i64::from(average);
+        cutoff_score(
+            CUTOFF_E_BLASTX,
+            &p.ungapped,
+            searchsp,
+            Some(decay),
+            CutoffConversion::PROTEIN,
+        )
+        .min(trigger)
     }
     .min(p.hit_cutoff_max)
 }
@@ -532,12 +600,13 @@ pub(crate) fn subject_word_cutoff_min(
             word_xdrop_init: 0,
             word_xdrop: 0,
             hit_cutoff: 0,
-            hit_cutoff_max: cutoff_score_from_evalue(
+            hit_cutoff_max: cutoff_score(
                 options.evalue,
-                lengths.eff_searchsp,
                 &ungapped,
-            )
-            .max(1),
+                lengths.eff_searchsp,
+                None,
+                CutoffConversion::PROTEIN,
+            ),
         };
         let cutoff = word_cutoff(options, query_length, average, decay, &p);
         minimum = Some(minimum.map_or(cutoff, |m| m.min(cutoff)));
@@ -566,6 +635,16 @@ fn context_cutoffs(
     // The average context length is that of the query batch (a reader batch searched in several
     // units has one: `reader_batch.rs`, c++/src/algo/blast/core/blast_parameters.c:954-957).
     let avg_q = i32::try_from(batch.batch_concatenated_length() / batch.batch_context_count())?;
+    // The sum statistics' cutoffs carry their e-value from one valid context to the next
+    // (`stats::cutoffs::SumStatsCutoffs`, blast_parameters.c:949-976), over the query batch: a
+    // unit after a valid context of its reader batch starts where those contexts left the e-value
+    // (`PreparedQueryBatch::batch_valid_before`). They all read the gapped block and the space
+    // of `avg_q` and `n`, so one step gives the state after any number of them
+    // (`SumStatsCutoffs::next_valid_context`).
+    let mut sum_stats = SumStatsCutoffs::new(avg_q, n, decay, CutoffConversion::PROTEIN);
+    if options.gapped && decay != 0.0 && batch.batch_valid_before {
+        sum_stats.next_valid_context(&gapped);
+    }
     for (c, p) in batch.contexts.iter().zip(parameters) {
         if !p.valid {
             continue;
@@ -584,13 +663,17 @@ fn context_cutoffs(
                 n,
             )
         } else {
-            cutoff_score_from_evalue(options.evalue, p.search_space, &ka).max(1)
+            cutoff_score(
+                options.evalue,
+                &ka,
+                p.search_space,
+                None,
+                CutoffConversion::PROTEIN,
+            )
         };
         p.hit_cutoff = p.hit_cutoff_max;
         if options.gapped && decay != 0.0 {
-            p.hit_cutoff = p
-                .hit_cutoff
-                .min(cutoff_score_sum_stats(avg_q, n, decay, &ka));
+            p.hit_cutoff = p.hit_cutoff.min(sum_stats.next_valid_context(&ka));
         }
         p.word_cutoff = word_cutoff(options, c.length, average, decay, p);
         p.word_xdrop_init = x_drop_raw_score(options.x_dropoff, &p.ungapped, 1.0);

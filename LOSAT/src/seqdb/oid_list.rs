@@ -8,18 +8,20 @@
 use std::path::{Path, PathBuf};
 
 use super::file::{mapped_length, DbFile};
-use super::SeqDbError;
+use super::{SeqDbAssert, SeqDbError};
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:5748-5756
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:699-722
 // `CMemoryFileMap` throws this text for a path that is not an existing file (a directory has the
 // length -1, ncbifile.cpp:5886-5890), and `CSeqDBFileMemMap::Init` makes it the message of a
 // `CSeqDBException` of the code `eMemoryMappingFailure` (`SeqDbError::MemoryMap`).
-/// The message of NCBI's error for an OID list file that is not a file.
-fn not_a_file(path: &str) -> Vec<u8> {
+/// The message of NCBI's error for a file it maps that is not a file: an OID list file, or the
+/// GI-mask data file of a volume that is not found, which NCBI maps by the empty name
+/// (`gi_mask::GiMaskFiles::open`).
+pub(super) fn not_a_file(path: &[u8]) -> Vec<u8> {
     [
         b"To be memory mapped the file must exist: '".as_slice(),
-        path.as_bytes(),
+        path,
         b"'",
     ]
     .concat()
@@ -29,11 +31,11 @@ fn not_a_file(path: &str) -> Vec<u8> {
 /// LOSAT's refusal where NCBI crashes.
 /// It is kept with the database where NCBI meets it later (`SeqDb::oid_list_error`), so it is
 /// `Clone` and makes its `SeqDbError` on demand (`OidListError::to_error`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(super) enum OidListError {
     /// The path is not a regular file (missing, a directory, the directory of an empty value):
     /// NCBI's `eMemoryMappingFailure` (`not_a_file`).
-    NotAFile(String),
+    NotAFile(Vec<u8>),
     /// The file holds no byte: NCBI maps nothing and reads the header through a null pointer
     /// (SIGSEGV, probe G5 of line RG D1b).
     Empty(PathBuf),
@@ -60,9 +62,18 @@ pub(super) enum OidListError {
         code: Option<i32>,
         text: String,
     },
+    /// The error of an id list of the alias files (`alias::ListSet`): its file's
+    /// `CSeqDBException` text, the error of a volume's ISAM that translates it, LOSAT's refusal
+    /// (copied each time it is met, `SeqDbError::duplicate`).
+    Reader(std::sync::Arc<SeqDbError>),
 }
 
 impl OidListError {
+    /// `error` of an id list of the alias files, kept ([`OidListError::Reader`]).
+    pub(super) fn reader(error: SeqDbError) -> Self {
+        OidListError::Reader(std::sync::Arc::new(error))
+    }
+
     /// The reader error of this failure: NCBI's text where NCBI has one (`SeqDbError::MemoryMap`,
     /// `SeqDbError::Open`), else LOSAT's (`SeqDbError::Integrity` for NCBI's failed assertion,
     /// `SeqDbError::NcbiCrashes` where NCBI crashes).
@@ -79,6 +90,12 @@ impl OidListError {
                     "the OID list file of an alias file's OIDLIST holds {len} bytes, no bit \
                      after its 4-byte header"
                 ),
+                // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:128
+                assert: Some(SeqDbAssert {
+                    cond: "start < end",
+                    file: "include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp",
+                    line: 128,
+                }),
             },
             OidListError::RangeOutsideBits(path) => SeqDbError::NcbiCrashes {
                 path: path.clone(),
@@ -94,6 +111,7 @@ impl OidListError {
                      OIDLIST, past the memory page after its {len} bytes"
                 ),
             },
+            OidListError::Reader(kept) => kept.duplicate(),
             OidListError::Read {
                 path,
                 open,
@@ -151,10 +169,10 @@ pub(super) struct OidListFile {
 // asserts that the file holds a byte after the 4-byte header.
 /// Reads the OID list file `path` (the path of the alias file's `OIDLIST`, as
 /// `alias::compute_masks` resolved it).
-pub(super) fn read(path: &str) -> Result<OidListFile, OidListError> {
-    let at = Path::new(path);
+pub(super) fn read(path: &[u8]) -> Result<OidListFile, OidListError> {
+    let at = &*crate::utils::os_bytes::path_of_bytes(path);
     if !super::alias::exists(at) {
-        return Err(OidListError::NotAFile(path.to_string()));
+        return Err(OidListError::NotAFile(path.to_vec()));
     }
     let file = DbFile::open(at).map_err(|error| OidListError::read(error, at))?;
     if file.is_empty() {

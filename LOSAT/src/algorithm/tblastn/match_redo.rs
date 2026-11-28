@@ -28,7 +28,7 @@ use crate::core::composition_adjustment::redo_alignment::{
     BlastRedoOneMatchResult,
 };
 use crate::core::composition_adjustment::smith_waterman_match::{
-    redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error,
+    redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error, sw_ungapped_error,
     unadjusted_square_matrix, SwBatchStatus, SwMatchScratch,
 };
 use crate::sequence::packed_subject::SubjectNt;
@@ -237,6 +237,19 @@ pub(super) fn match_outcome<R: MatchRedo, T>(
         .flatten())
 }
 
+/// LOSAT's refusal of `-use_sw_tback` with `-ungapped`, on which NCBI crashes at every query batch
+/// it searches, with IDENTITY too (`smith_waterman_match::sw_ungapped_error`; NCBI BLAST+ 2.17.0
+/// with hits and without, `-subject` and `-db`, line NP item O4c, 2026-11-23;
+/// PD-LOSAT-NCBI-DEFECTS 1.79). The caller refuses at the traceback of the first query batch that
+/// is searched, after the reports of the batches before it (`ErrorAfterBatchReports`): batches
+/// without a valid context, which NCBI reports with a warning and does not search (rows
+/// `db.tn.rej.ungapped.sw.*`).
+#[cold]
+#[inline(never)]
+pub(super) fn sw_ungapped_refusal() -> anyhow::Error {
+    ErrorAfterBatchReports::new(sw_ungapped_error("tblastn")).into()
+}
+
 /// The error of a query batch whose last redone match failed its Smith-Waterman redo: NCBI's
 /// `Traceback failed` (exit 3), or LOSAT's refusal where NCBI's clean-up crashes, when the
 /// batch's first query holds a redone match (`first_query_holds_match`, the heap of the batch's
@@ -252,7 +265,7 @@ pub(super) fn match_outcome<R: MatchRedo, T>(
 #[cold]
 #[inline(never)]
 pub(super) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
-    ErrorAfterBatchReports(sw_batch_failed_error("tblastn", first_query_holds_match)).into()
+    ErrorAfterBatchReports::new(sw_batch_failed_error("tblastn", first_query_holds_match)).into()
 }
 
 /// LOSAT's refusal of a PSSM query's search (`-in_pssm`, the one query batch) whose
@@ -277,7 +290,7 @@ pub(super) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
 #[cold]
 #[inline(never)]
 pub(super) fn sw_pssm_refusal() -> anyhow::Error {
-    ErrorAfterBatchReports(anyhow::anyhow!(
+    ErrorAfterBatchReports::new(anyhow::anyhow!(
         "-use_sw_tback with -in_pssm on a search with hits, on which NCBI BLAST+ 2.17.0's tblastn fails, crashes, does not end or writes rows that differ from run to run, is not supported by LOSAT's TBLASTN"
     ))
     .into()
@@ -298,5 +311,5 @@ fn sw_endless(do_link_hsps: bool) -> anyhow::Error {
     } else {
         "the e-value of a score of 0 passes the threshold, a window of the match has several preliminary HSPs and the first query letter scores the window's first subject letter above 0"
     };
-    ErrorAfterBatchReports(sw_endless_error("tblastn", why)).into()
+    ErrorAfterBatchReports::new(sw_endless_error("tblastn", why)).into()
 }

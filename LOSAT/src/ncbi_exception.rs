@@ -12,18 +12,26 @@
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:370-384
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:397-406
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:5624-5646
+//! NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:5697-5748
 //! `ReportStd` writes the message with `SDiagMessage::x_OldWrite` (ncbidiag.cpp:5612-): the
 //! thread (`T0`: the report is made in the main thread's `catch`), the source file as
 //! `__FILE__` names it in NCBI's build tree, the line, the severity (`Error`), the class and
 //! error code (`GetType()::GetErrCodeString()`), the function (`module::class::function() - `,
-//! when NCBI knows one) and the message (`GetMsg()`). `CStringException` adds its position
-//! (`ReportExtra` of its base `CParseTemplException<CCoreException>`: `m_Pos = <pos>`,
+//! when NCBI knows one; `module:: - ` without one) and the message (`GetMsg()`).
+//! `CStringException` adds its position (`ReportExtra` of its base
+//! `CParseTemplException<CCoreException>`: `m_Pos = <pos>`,
 //! ncbistr.hpp:4435-4439, 4499).
 
 /// The build tree that NCBI's reports name: that of the official Linux x64 release of BLAST+
 /// 2.17.0 (`ncbi-blast-2.17.0+-x64-linux.tar.gz`). Other builds of 2.17.0 name their own tree
 /// and print the same text around it (line NP, M/DECISIONS.md 14).
 pub const NCBI_BUILD_ROOT: &str = "/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../..";
+
+// NCBI reference (598d8ae6): c++/include/corelib/ncbiobj.hpp:965-975
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
+/// The message of NCBI's exception at a read through a `CRef` of no object
+/// (`CObject::ThrowNullPointerException`, `CCoreException::eNullPtr`).
+pub const NULL_POINTER: &str = "Attempt to access NULL pointer.";
 
 /// The build tree that NCBI rpsbproc 0.5.1's reports name: that of its Linux x64 binary of the
 /// 2025-05-13 package (the oracle of `tests/fixtures/rpsbproc`), built apart from BLAST+ on its own
@@ -53,8 +61,9 @@ pub struct ThrowSite {
     /// `GetType()::GetErrCodeString()`: `CStringException::eConvert`.
     pub kind: &'static str,
     /// The module, class and function (`NCBI_CURRENT_FUNCTION`, with `NCBI_MODULE` before it
-    /// where the library is built with one): `ncbi::NStr::StringToInt8`. `None` where NCBI's
-    /// report names none.
+    /// where the library is built with one): `ncbi::NStr::StringToInt8`. A place that names a
+    /// module (or a class) but no function ends with `::` (`BLAST::`, which the report writes
+    /// `BLAST:: - `; `SDiagMessage::x_OldWrite`). `None` where NCBI's report names none.
     pub function: Option<&'static str>,
 }
 
@@ -65,7 +74,8 @@ impl ThrowSite {
     /// source tree, so LOSAT has neither their names and lines nor the function, and leaves
     /// them out (an empty file, line 0, no function). Only the reports that print no place are
     /// made of such an exception ([`NcbiException::report_default_ex`]); its `what()` would not
-    /// name the place that NCBI's names.
+    /// name the place that NCBI's names. A place that a report of BLAST+ 2.17.0 was seen to name
+    /// is a site of its own (`seqdb::isam::OBJECT_ID_GET_ID`).
     pub const fn generated(kind: &'static str) -> ThrowSite {
         ThrowSite {
             file: "",
@@ -77,7 +87,8 @@ impl ThrowSite {
 }
 
 /// An exception of NCBI's C++ Toolkit (`CException`): where it was thrown, its message, the
-/// extra text of its class, and the exception it was thrown for (`NCBI_RETHROW`).
+/// extra text of its class, the exception it was thrown for (`NCBI_RETHROW`, or the copy that
+/// `AddBacklog` keeps), and whether its text is the main one of the chain (`m_MainText`).
 ///
 /// The message is bytes, as NCBI's `std::string`: a name or a word of the input that is not UTF-8
 /// (a member name of a text ASN.1 file, a file name) keeps its bytes in the report.
@@ -88,8 +99,11 @@ impl ThrowSite {
 pub struct NcbiException {
     site: ThrowSite,
     message: Vec<u8>,
-    extra: Option<String>,
+    /// A boxed `str`, so that the exception (and `seqdb::SeqDbError`, which holds one) stays as
+    /// small as before `main_text`.
+    extra: Option<Box<str>>,
     predecessor: Option<Box<NcbiException>>,
+    main_text: bool,
 }
 
 impl NcbiException {
@@ -100,6 +114,7 @@ impl NcbiException {
             message: message.into(),
             extra: None,
             predecessor: None,
+            main_text: true,
         }
     }
 
@@ -110,7 +125,7 @@ impl NcbiException {
     /// adds the position.
     pub fn with_pos(site: ThrowSite, message: impl Into<Vec<u8>>, pos: usize) -> Self {
         let mut exception = Self::new(site, message);
-        exception.extra = Some(format!("m_Pos = {pos}"));
+        exception.extra = Some(format!("m_Pos = {pos}").into_boxed_str());
         exception
     }
 
@@ -124,11 +139,15 @@ impl NcbiException {
 
     // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:749-752
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiexpt.cpp:274-285
-    /// `NCBI_RETHROW_SAME(self, message)` in `function` at `line` of `file`: the same exception
-    /// (its class, code and extra text, such as a `CStringException`'s position) with the new
-    /// place and message, the old one its predecessor: NCBI's serial object stack adds one for
-    /// each frame it leaves (`END_OBJECT_FRAME`: the writer's `report::serial::xml`, the reader's
-    /// `report::serial::asn_types::read`).
+    // `x_Init` sets the place and the message; the error code stays (the class's constructor
+    // sets it), and so does the extra text of the class (a `CSerialException`'s frame stack,
+    // which the frames of the stack that the exception leaves after this call extend,
+    // `seqid::ber`).
+    /// `NCBI_RETHROW_SAME(self, message)` at `site` (`AddBacklog`): the same exception (its class,
+    /// error code and extra text; `site.kind` is not used) with the place of `site` and `message`,
+    /// its predecessor its copy before the call, which keeps the main text of the chain. The one
+    /// owner of the macro: the object frames of NCBI's object streams (`seqid::ber`'s reads,
+    /// `report::serial::xml`'s `END_OBJECT_FRAME`).
     pub fn rethrow_same(
         self,
         file: &'static str,
@@ -145,6 +164,7 @@ impl NcbiException {
             },
             message: message.into(),
             extra: self.extra.clone(),
+            main_text: false,
             predecessor: Some(Box::new(self)),
         }
     }
@@ -153,6 +173,26 @@ impl NcbiException {
     #[cfg(test)]
     pub fn site(&self) -> ThrowSite {
         self.site
+    }
+
+    /// The place of the first throw of the chain (the oldest exception, which every rethrow
+    /// keeps as a predecessor): where the error came from.
+    pub(crate) fn first_site(&self) -> ThrowSite {
+        let mut first = self;
+        while let Some(predecessor) = first.predecessor.as_deref() {
+            first = predecessor;
+        }
+        first.site
+    }
+
+    /// Whether the exception's class (the `C<class>` of `GetErrCodeString`'s `C<class>::e<code>`)
+    /// is `class`: the class that a `catch` of NCBI's matches first (`CEofException`, which
+    /// `NCBI_RETHROW_SAME` keeps).
+    pub fn is_class(&self, class: &str) -> bool {
+        self.site
+            .kind
+            .strip_prefix(class)
+            .is_some_and(|rest| rest.starts_with("::"))
     }
 
     /// `GetType()::GetErrCodeString()` of the exception: `CSeqDBException::eInvalid`, which
@@ -168,23 +208,29 @@ impl NcbiException {
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/exception.cpp:47-61
-    /// `CSerialException::AddFrameInfo` with `frame_info`, which the object stack's `END_OBJECT_FRAME`
-    /// calls with `GetFrameName()` of each frame a `CSerialException` leaves: the frame stack is
-    /// the extra text of the exception's report (`ReportExtra`, ` at <stack>`; a
-    /// `CSerialException` has no other). `NCBI_RETHROW_SAME` (`rethrow_same`) keeps the stack in
-    /// the new exception and freezes a copy in its predecessor, as `AddBacklog` clones it.
-    pub(crate) fn add_frame_info(&mut self, frame_info: &str) {
-        if frame_info.is_empty() {
+    /// `CSerialException::AddFrameInfo` with each of `frame_infos` in turn (the names that the
+    /// object stack's `END_OBJECT_FRAME` gives it, `GetFrameName()`, of the frames a
+    /// `CSerialException` leaves, innermost first): each name that is not empty goes in front of
+    /// the frame stack, after a `.` when the stack has one. The frame stack is the extra text of
+    /// the exception's report (`ReportExtra`, ` at <stack>`; a `CSerialException` has no other).
+    /// `NCBI_RETHROW_SAME` (`rethrow_same`) keeps the stack in the new exception and freezes a copy
+    /// in its predecessor, as `AddBacklog` clones it. The names are added in one pass, in time
+    /// linear in the length of the stack: adding them one by one in front of it, as NCBI does,
+    /// copies the stack once for each frame, quadratic in the depth of a nest.
+    pub(crate) fn add_frame_infos(&mut self, frame_infos: &[&str]) {
+        let mut stack = String::new();
+        for name in frame_infos.iter().rev().filter(|name| !name.is_empty()) {
+            stack.push_str(if stack.is_empty() { " at " } else { "." });
+            stack.push_str(name);
+        }
+        if stack.is_empty() {
             return;
         }
-        let stack = match self.extra.take() {
-            Some(extra) => {
-                let stack = extra.strip_prefix(" at ").unwrap_or(&extra);
-                format!(" at {frame_info}.{stack}")
-            }
-            None => format!(" at {frame_info}"),
-        };
-        self.extra = Some(stack);
+        if let Some(extra) = self.extra.take() {
+            stack.push('.');
+            stack.push_str(extra.strip_prefix(" at ").unwrap_or(&extra));
+        }
+        self.extra = Some(stack.into_boxed_str());
     }
 
     /// `GetMsg()`: the message, without the place or the extra text.
@@ -206,7 +252,10 @@ impl NcbiException {
         );
         if let Some(function) = function {
             out.extend_from_slice(function.as_bytes());
-            out.extend_from_slice(b"() - ");
+            if !function.ends_with("::") {
+                out.extend_from_slice(b"()");
+            }
+            out.extend_from_slice(b" - ");
         }
         out.extend_from_slice(&self.text());
     }
@@ -302,14 +351,18 @@ impl NcbiException {
     // `[DEBUG] MessageFile`, ncbiapp.cpp:1654-1667); each message ends with a line feed. The
     // severity is the exceptions' `Error` (`sm_DefEnabled` is true and `sm_DefHandler` null
     // unless an application changes them, ncbiexpt.cpp:603-605). The main text is the newest
-    // exception's: `rethrow` makes an exception whose predecessor loses it (the constructor's
-    // setting `prev_exception->m_MainText` to false, ncbiexpt.cpp:188-189).
+    // exception of the chain, from the newest, that has it (`HasMainText`), else the oldest: an
+    // exception that `rethrow` makes has it (the constructor sets `m_MainText` to true,
+    // ncbiexpt.cpp:179), one that `rethrow_same` makes has not, so the main text is then its
+    // predecessor's (the exception of NCBI's object stream under a member's
+    // `error while reading <member>`).
     /// `NCBI_REPORT_EXCEPTION_X` with `err_subcode`, `title` and the exception `e`, in a source
     /// file whose `NCBI_USE_ERRCODE_X` is `err_code`, as an application with NCBI's default
     /// diagnostic flags posts it: `Error: (<class>::<code>) <message>` for each exception of the
     /// chain, oldest first, then `Error: (<err_code>.<err_subcode>) <title> (<class>::<code>)
-    /// <message>` of the newest, each line ending with a line feed; in LOSAT's words
-    /// (`crate::wording::losat_text`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
+    /// <message>` of the exception with the main text, each line ending with a line feed; in
+    /// LOSAT's words (`crate::wording::losat_text`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception
+    /// 12).
     pub fn report_default_ex(&self, err_code: u32, err_subcode: u32, title: &str) -> Vec<u8> {
         crate::wording::losat_bytes(&self.ncbi_report_default_ex(err_code, err_subcode, title))
             .into_owned()
@@ -324,13 +377,25 @@ impl NcbiException {
         out.extend(err_post_x_bytes(
             err_code,
             err_subcode,
-            &self.titled_text(title),
+            &self.main_link().titled_text(title),
         ));
         out
     }
 
-    /// `<title> (<class>::<code>) <message>` of the newest exception, the line that ends NCBI's
-    /// report of an exception with a title.
+    /// The exception of the chain whose text the reports' last line shows (`HasMainText`, cited
+    /// at `report_default_ex`): the newest that has the main text, else the oldest.
+    fn main_link(&self) -> &NcbiException {
+        let chain = self.chain();
+        chain
+            .iter()
+            .copied()
+            .find(|e| e.main_text)
+            .or(chain.last().copied())
+            .expect("a chain has its own exception")
+    }
+
+    /// `<title> (<class>::<code>) <message>` of this exception, the line that ends NCBI's report
+    /// of an exception with a title (the reports call it on [`Self::main_link`]).
     fn titled_text(&self, title: &str) -> Vec<u8> {
         [
             format!("{title} ({}) ", self.site.kind).as_bytes(),
@@ -344,8 +409,9 @@ impl NcbiException {
     /// `NCBI_CATCH` with `title`, of this exception in an application whose diagnostic prefix is
     /// `prefix` (`ReportDefaultEx` without an error code, cited at `report_default_ex`): `Error:
     /// (<class>::<code>) [<prefix>] <message>` for each exception of the chain, oldest first, then
-    /// `Error: [<prefix>] <title> (<class>::<code>) <message>` of the newest (NCBI BLAST+ 2.17.0,
-    /// line RG D3-1 `om/` cases t08, t10, t76: the Seq-table checks of the object manager).
+    /// `Error: [<prefix>] <title> (<class>::<code>) <message>` of the exception with the main text
+    /// (`main_link`; NCBI BLAST+ 2.17.0, line RG D3-1 `om/` cases t08, t10, t76: the Seq-table
+    /// checks of the object manager).
     pub(crate) fn report_default(&self, prefix: &str, title: &str) -> Vec<u8> {
         let mut out = Vec::new();
         for e in self.chain().iter().rev() {
@@ -354,7 +420,7 @@ impl NcbiException {
         out.extend(error_post_line(
             None,
             Some(prefix),
-            &self.titled_text(title),
+            &self.main_link().titled_text(title),
         ));
         out
     }
@@ -383,13 +449,15 @@ impl Clone for NcbiException {
                 message: link.message.clone(),
                 extra: link.extra.clone(),
                 predecessor: copy,
+                main_text: link.main_text,
             }));
         }
         *copy.expect("the chain holds the exception itself")
     }
 }
 
-/// Two chains are equal when each link is (its place, message and extra text).
+/// Two chains are equal when each link is (its place, message, extra text and whether its text is
+/// the main one).
 impl PartialEq for NcbiException {
     fn eq(&self, other: &Self) -> bool {
         let (mut a, mut b) = (Some(self), Some(other));
@@ -397,7 +465,11 @@ impl PartialEq for NcbiException {
             match (a, b) {
                 (None, None) => return true,
                 (Some(x), Some(y)) => {
-                    if x.site != y.site || x.message != y.message || x.extra != y.extra {
+                    if x.site != y.site
+                        || x.message != y.message
+                        || x.extra != y.extra
+                        || x.main_text != y.main_text
+                    {
                         return false;
                     }
                     a = x.predecessor.as_deref();
@@ -411,7 +483,8 @@ impl PartialEq for NcbiException {
 
 impl Eq for NcbiException {}
 
-/// The links of the chain, newest first, each with its place, message and extra text.
+/// The links of the chain, newest first, each with its place, message, extra text and whether its
+/// text is the main one.
 impl std::fmt::Debug for NcbiException {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         struct Link<'a>(&'a NcbiException);
@@ -421,6 +494,7 @@ impl std::fmt::Debug for NcbiException {
                     .field("site", &self.0.site)
                     .field("message", &String::from_utf8_lossy(&self.0.message))
                     .field("extra", &self.0.extra)
+                    .field("main_text", &self.0.main_text)
                     .finish()
             }
         }
@@ -490,15 +564,21 @@ pub(crate) fn post_line_in(
     message: &[u8],
     failed: bool,
 ) -> Vec<u8> {
-    let mut line = match severity {
-        Severity::Warning => b"Warning: ".to_vec(),
-        Severity::Error => b"Error: ".to_vec(),
+    let header: &[u8] = match severity {
+        Severity::Warning => b"Warning: ",
+        Severity::Error => b"Error: ",
     };
-    if let Some(id) = id {
-        line.extend_from_slice(format!("({id}) ").as_bytes());
-    }
-    if let Some(prefix) = prefix {
-        line.extend_from_slice(format!("[{prefix}] ").as_bytes());
+    // One buffer of the line's length (a run of many posts makes no growth of each).
+    let length = |part: Option<&str>| part.map_or(0, |part| part.len() + 3);
+    let mut line =
+        Vec::with_capacity(header.len() + length(id) + length(prefix) + message.len() + 1);
+    line.extend_from_slice(header);
+    for (part, open, close) in [(id, b'(', b')'), (prefix, b'[', b']')] {
+        if let Some(part) = part {
+            line.push(open);
+            line.extend_from_slice(part.as_bytes());
+            line.extend_from_slice(&[close, b' ']);
+        }
     }
     if !failed {
         line.extend_from_slice(message);
@@ -506,7 +586,10 @@ pub(crate) fn post_line_in(
     line.push(b'\n');
     // LOSAT's words: an exception's class and code (`id`) and NCBI's exception reports are left
     // out (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
-    crate::wording::losat_bytes(&line).into_owned()
+    match crate::wording::losat_bytes(&line) {
+        std::borrow::Cow::Owned(mapped) => mapped,
+        std::borrow::Cow::Borrowed(_) => line,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:676-697

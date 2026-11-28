@@ -35,6 +35,14 @@ pub struct PreparedQueryBatch {
     /// the batch is searched in several units (`reader_batch.rs`); `None` when the unit is the
     /// whole batch.
     pub(crate) reader_shape: Option<std::sync::Arc<super::reader_batch::ReaderBatchShape>>,
+    /// Whether a context of the reader batch before this unit is valid (`reader_batch::attach`):
+    /// NCBI's sum statistics carry their e-value over all the batch's contexts
+    /// (`parameters::context_cutoffs`). False for a unit that is the whole batch, and in phase 1,
+    /// whose minima over the batch stay exact without it only because every gapped context reads
+    /// one block and one search space: the first valid context's sum cutoff is then the smallest
+    /// (later contexts start from the e-value of a score of 1, so their cutoff is not lower). A
+    /// block per context would need the carry in phase 1 too.
+    pub(crate) batch_valid_before: bool,
     /// EXPERIMENT (LOSAT_X_BXUNGAPSENT): whether `sequence_start` is on the path of the seed
     /// loops' sentinel walks (`blastx/x_ungap_sent.rs`, `query_fits`, another matrix than BLOSUM62
     /// `query_fits_of`; false with the switch off).
@@ -62,6 +70,7 @@ impl PreparedQueryBatch {
             sequence_start_nomask: Vec::new(),
             lookup_segments: Vec::new(),
             reader_shape: self.reader_shape.clone(),
+            batch_valid_before: self.batch_valid_before,
             x_ungap_sent: self.x_ungap_sent,
             subject_option_spaces: self.subject_option_spaces.clone(),
         }
@@ -74,22 +83,88 @@ pub const BATCH_SIZE: usize = 10002;
 /// case; DECISIONS 38 D10): its batches are read with it, never split (`rps_search::translated`).
 pub const RPSTBLASTN_BATCH_SIZE: usize = 10000;
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:139-165
-/// The search units of a reader batch (`records`, NCBI's query batch): parts of at most
-/// `BATCH_SIZE` letters (`batch_ranges`), or, with `-use_sw_tback`, the whole batch. NCBI's
-/// Smith-Waterman redo keeps state over the whole query batch, which a unit cannot see alone:
-/// the status of the batch's last redone match, the heap of its first query, and, in e-value
-/// mode, the heaps that a window's query context indexes among the batch's queries
-/// (`runtime::kappa_batch`). No NCBI counterpart of its own: LOSAT's units are its own
-/// scheduling (`native.rs`, `XUnit`).
+/// The search units of a reader batch (`records`, NCBI's query batch, searched against the
+/// database `db`, `None` for `-subject`): parts that end at the first query that brings them to
+/// `BATCH_SIZE` letters (`batch_ranges`), or the whole batch where a part cannot give NCBI's
+/// result of the batch alone (`searches_batch_whole`). No NCBI counterpart of its own: LOSAT's
+/// units are its own scheduling (`native.rs`, `XUnit`).
 pub(crate) fn unit_ranges(
     records: &[FastaRecord],
     options: &ResolvedOptions,
+    db: Option<&crate::seqdb::SeqDb>,
 ) -> Vec<std::ops::Range<usize>> {
-    if options.use_sw_tback && !records.is_empty() {
+    if !records.is_empty() && searches_batch_whole(options, db) {
         vec![0..records.len()]
     } else {
         batch_ranges(records, BATCH_SIZE)
     }
+}
+
+/// The places a unit of `records` takes (`unit_ranges`; no NCBI counterpart, scheduling only): for
+/// a reader batch searched whole (`searches_batch_whole`), the parts `batch_ranges` would make of
+/// it, whose letters its scan holds at once (a lookup table and the workers' diagonal tables of
+/// all of them); 1 for every other unit. The batch flow keeps the places of the units scanning at
+/// a time to the threads, a unit's places counted until its scan ends (`native.rs`, `x_flow`), and
+/// such a batch is left the threads of its places (`search::x_bx_mem::whole_batch_threads`).
+#[cfg(feature = "parallel")]
+pub(crate) fn unit_places(
+    records: &[FastaRecord],
+    options: &ResolvedOptions,
+    db: Option<&crate::seqdb::SeqDb>,
+) -> usize {
+    if !records.is_empty() && searches_batch_whole(options, db) {
+        batch_ranges(records, BATCH_SIZE).len()
+    } else {
+        1
+    }
+}
+
+/// Whether BLASTX searches each reader batch of a search of `db` (`None`: `-subject`) as one
+/// unit (`unit_ranges`): with `-use_sw_tback`, and where the `-db_hard_mask` walk keeps a database
+/// sequence apart (`keeps_sequences_apart`). NCBI's Smith-Waterman redo keeps state over the whole
+/// query batch, which a unit cannot see alone: the status of the batch's last redone match, the
+/// heap of its first query, and, in e-value mode, the heaps that a window's query context indexes
+/// among the batch's queries (`runtime::kappa_batch`).
+pub(crate) fn searches_batch_whole(
+    options: &ResolvedOptions,
+    db: Option<&crate::seqdb::SeqDb>,
+) -> bool {
+    options.use_sw_tback || keeps_sequences_apart(options, db)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-291
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:46-65
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:519-573
+// NCBI searches each query batch as one: one lookup table, and one diagonal table per thread of
+// the power of two just at least the batch's length plus the window, whose hits count their query
+// offsets from the batch's start. A unit of the batch gives the batch's rows where every entry
+// within reach of a hit was written by the same chunk's scan at a lower query offset of the hit's
+// diagonal (the context test then never wraps and the ring's size changes nothing:
+// `common::hard_chunk_walk::DiagonalWalk::apart`), which holds for every sequence of a search
+// without `-db_hard_mask`. A sequence that the walk keeps apart (one on a new table, whose
+// entries no sequence wrote, or one whose walk reads back to an earlier chunk's entries) meets
+// entries at offsets that depend on its query's place in the batch, and an earlier chunk's hits
+// of every query of the batch: such a database is searched with the batch as one unit (line NP,
+// M4b-3b2; decision 57 of series M).
+/// Whether the search of the database `db` (`None`: `-subject`) with `-db_hard_mask` holds a
+/// sequence that the walk keeps apart (`blastinput::db_mask::ResolvedMask::hard_starts`,
+/// `HardStarts::keeps_apart`: the walk that `check_losat_limits` ran, or the same walk once where
+/// it did not run).
+pub(crate) fn keeps_sequences_apart(
+    options: &ResolvedOptions,
+    db: Option<&crate::seqdb::SeqDb>,
+) -> bool {
+    let Some(mask) = options
+        .db_mask
+        .as_ref()
+        .filter(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+    else {
+        return false;
+    };
+    db.is_some_and(|db| {
+        mask.hard_starts(db, options.word_size, options.window_size)
+            .keeps_apart()
+    })
 }
 
 pub fn batch_ranges(records: &[FastaRecord], batch_size: usize) -> Vec<std::ops::Range<usize>> {
@@ -152,7 +227,8 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// One message per query (`TSearchMessages::ToString`), `Error: ` first (`GetMessage`); a query
 /// without letters keeps its `Sequence contains no data` (blast_setup_cxx.cpp:631-638) after the
 /// error, which `RemoveDuplicates` sorts first (`CSearchMessage::operator<`,
-/// blast_types.hpp:295-304), as TBLASTX's (`tblastx/blast_engine/run_impl.rs`).
+/// blast_types.hpp:295-304), as TBLASTX's (`tblastx/blast_engine/run_impl.rs`) and TBLASTN's
+/// (`tblastn/stage_d_pipeline.rs`): the text of `common::unknown_matrix::unknown_matrix_message_of`.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(records.iter().map(
         |record| {
@@ -182,8 +258,10 @@ pub(crate) fn prepare_unit_queries(
     if records.is_empty() {
         bail!("cannot prepare an empty BLASTX query batch");
     }
-    crate::blastinput::value_parsers::genetic_code(&options.query_gencode.to_string())
-        .map_err(anyhow::Error::msg)?;
+    // A code that a library caller set itself (NCBI's reader allows only its codes).
+    if !crate::ncbi_app::args::is_genetic_code(i32::from(options.query_gencode)) {
+        bail!("unsupported genetic code");
+    }
     let code = GeneticCode::try_from_id(options.query_gencode).map_err(anyhow::Error::msg)?;
     // Diagnostic (LOSAT_TIMING): the contexts' layout and the six-frame translation for the
     // common line (utils/xtiming.rs). No NCBI counterpart.
@@ -285,41 +363,43 @@ pub(crate) fn prepare_unit_queries(
         .x_with_trim_memo()
     });
     // SEG reads only the residues of its own context and the hard masking below writes only there,
-    // so the contexts of a large batch (the six frames of the full query) are filtered on the
-    // search pool before the loop consumes the intervals in context order.
+    // so for a batch searched with a pool of 2+ threads inside (not one batch per thread,
+    // `runtime::x_inner_serial`) the contexts are filtered before the loop consumes the intervals
+    // in context order.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:1280-1290
     // NCBI filters the contexts one after another in this loop. SEG of one context reads only that
-    // context, so with a pool of 2+ threads the contexts of a large batch are filtered in parallel
-    // and the intervals are kept in seg_ready; the loop below still consumes them in context order.
+    // context, so for such a batch this thread filters the contexts in context order and the
+    // pool's idle threads filter the next ones (`utils::xitems::x_map`: this thread runs no other
+    // job of the pool meanwhile, so this step never waits for another batch's search or helper);
+    // the intervals are kept in seg_ready and the loop below still consumes them in context order.
+    // Inside an item (a chunk of a split query, `split.rs`) the set runs its contexts in a loop on
+    // the item's thread (`xitems::in_item`), though `LOSAT_X_REACH` counts this rule's side.
     #[allow(unused_mut)]
     let mut seg_ready: Vec<Option<Vec<(i32, i32)>>> = Vec::new();
     #[cfg(feature = "parallel")]
     if let Some(masker) = seg_masker.as_ref() {
         if super::runtime::x_bx_par_rule(|| {
-            buffer.len() >= 60_000
-                && !super::runtime::x_inner_serial()
+            !super::runtime::x_inner_serial()
                 && rayon::current_thread_index().is_some()
                 && rayon::current_num_threads() > 1
         }) {
-            use rayon::prelude::*;
             let buffer = &buffer;
-            // Diagnostic (LOSAT_TIMING): the parallel SEG's wall time for the common line
+            let contexts = &contexts;
+            // Diagnostic (LOSAT_TIMING): the SEG's wall time for the common line
             // (utils/xtiming.rs). No NCBI counterpart.
             let t_seg = crate::utils::xtiming::clock();
-            seg_ready = contexts
-                .par_iter()
-                .map(|context| {
-                    context.is_valid.then(|| {
-                        masker
-                            .mask_sequence(
-                                &buffer[context.offset + 1..context.offset + 1 + context.length],
-                            )
-                            .into_iter()
-                            .map(|r| (r.start as i32, r.end as i32 - 1))
-                            .collect()
-                    })
+            seg_ready = crate::utils::xitems::x_map(contexts.len(), |index| {
+                let context = &contexts[index];
+                context.is_valid.then(|| {
+                    masker
+                        .mask_sequence(
+                            &buffer[context.offset + 1..context.offset + 1 + context.length],
+                        )
+                        .into_iter()
+                        .map(|r| (r.start as i32, r.end as i32 - 1))
+                        .collect()
                 })
-                .collect();
+            });
             crate::utils::xtiming::add(crate::utils::xtiming::Phase::Seg, t_seg);
         }
     }
@@ -392,6 +472,7 @@ pub(crate) fn prepare_unit_queries(
         sequence_start_nomask: nomask,
         lookup_segments,
         reader_shape: None,
+        batch_valid_before: false,
         x_ungap_sent,
         subject_option_spaces: None,
     })

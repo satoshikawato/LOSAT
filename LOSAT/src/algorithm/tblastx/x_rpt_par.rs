@@ -23,7 +23,9 @@
 //!    before the next window is formatted, so at most one window of rows is held unwritten. The
 //!    warnings before each query, the outfmt 7 headers and the last line stay on the loop's
 //!    thread, in the serial order. With the Web adapter's format observer (`FormatProbe`, which
-//!    flushes around every row) the rows are written by the serial function.
+//!    flushes around every row), or a subject whose load throws or whose id fails (rows that a
+//!    failed lookup leaves as the rows before, or that stop: `report::write_tabular`), the rows are
+//!    written by the serial function.
 //!
 //! With a Seq-align format requested (outfmt 8, 12), the engine counts of the Seq-aligns
 //! (`report::engine_counts`) run over chunks of the final list on the pool as item 1 does.
@@ -46,7 +48,7 @@
 //! windows hold at most `CHUNK` x `WINDOW_CHUNKS` x threads rows formatted (~13 MB at 16
 //! threads for rows of ~100 bytes).
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::blastinput::fasta_reader::FastaRecord;
@@ -94,16 +96,16 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
     pooled.then_some(pool)
 }
 
-/// `report::write_tabular` without a format observer, with the rows of each query formatted on
-/// `pool` (item 3).
+/// `report::write_tabular` without a format observer or a subject whose load throws or whose id
+/// fails, with the rows of each query formatted on `pool` (item 3).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_tabular<W: Write>(
+pub(crate) fn write_tabular<W: crate::report::ostream::ReportWrite>(
     pool: &SearchPool<'_>,
     hits: &[TblastxHsp],
     writer: &mut W,
     comments: bool,
     query_titles: &[&[u8]],
-    database: &str,
+    database: &[u8],
     query_ids: &[Arc<[u8]>],
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     unsearched: &[bool],
@@ -144,6 +146,8 @@ pub(crate) fn write_tabular<W: Write>(
                 }
                 report::write_tabular_row(writer, hsp, query_ids, subject_ids, &config)?;
             }
+            // `~CBlastTabularInfo` of the query's report flushes the stream.
+            writer.ncbi_flush()?;
             continue;
         }
         for window in query_hits.chunks(CHUNK * WINDOW_CHUNKS * pool.threads()) {
@@ -163,6 +167,7 @@ pub(crate) fn write_tabular<W: Write>(
                 )?;
             }
         }
+        writer.ncbi_flush()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
     // The same last line as `report::write_tabular`.
@@ -172,6 +177,7 @@ pub(crate) fn write_tabular<W: Write>(
             "# BLAST processed {} queries",
             queries_before + query_titles.len()
         )?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }
@@ -269,7 +275,8 @@ pub(crate) fn engine_counts<S: TbxScore>(
 }
 
 /// The outfmt 0 rows of `hits` (`report::pairwise_hits`, the Seq-aligns' identities
-/// `seqalign_identities` by HSP) as an indexed map on `pool` (item 2).
+/// `seqalign_identities` by HSP) as an indexed map on `pool` (item 2), under `-html` with each
+/// row's masks added to `html_masks` in the same order.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -279,29 +286,42 @@ pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     rows: &PairwiseRows<'_>,
+    html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     debug_assert!(seqalign_identities.is_none_or(|identities| identities.len() == hits.len()));
+    let init = || {
+        (
+            Vec::new(),
+            crate::report::query_anchored::HspMasks::default(),
+        )
+    };
+    let row = |(window, row_masks): &mut (Vec<u8>, crate::report::query_anchored::HspMasks),
+               (index, hsp): (usize, &TblastxHsp)| {
+        rows.hit(
+            hsp,
+            seqalign_identities.map(|identities| identities[index]),
+            window,
+            row_masks,
+        )
+    };
     pool.install(|| {
-        hits.par_iter()
-            .enumerate()
-            .with_min_len(CHUNK / 4)
-            .map_init(
-                || {
-                    (
-                        Vec::new(),
-                        crate::report::query_anchored::HspMasks::default(),
-                    )
-                },
-                |(window, row_masks), (index, hsp)| {
-                    rows.hit(
-                        hsp,
-                        seqalign_identities.map(|identities| identities[index]),
-                        window,
-                        row_masks,
-                    )
-                },
-            )
-            .collect()
+        let indexed = hits.par_iter().enumerate().with_min_len(CHUNK / 4);
+        match html_masks {
+            None => indexed.map_init(init, row).collect(),
+            Some(table) => {
+                let (rows, masks): (
+                    Vec<PairwiseHit>,
+                    Vec<crate::report::query_anchored::HspMasks>,
+                ) = indexed
+                    .map_init(init, |state, item| {
+                        let hit = row(state, item);
+                        (hit, state.1.copy_rows())
+                    })
+                    .unzip();
+                table.extend(masks);
+                rows
+            }
+        }
     })
 }
 
@@ -314,18 +334,23 @@ pub(crate) fn pairwise_hits(
     hits: &[TblastxHsp],
     seqalign_identities: Option<&[u32]>,
     rows: &PairwiseRows<'_>,
+    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) -> Vec<PairwiseHit> {
     let mut window = Vec::new();
     let mut row_masks = crate::report::query_anchored::HspMasks::default();
     hits.iter()
         .enumerate()
         .map(|(index, hsp)| {
-            rows.hit(
+            let hit = rows.hit(
                 hsp,
                 seqalign_identities.map(|identities| identities[index]),
                 &mut window,
                 &mut row_masks,
-            )
+            );
+            if let Some(table) = html_masks.as_deref_mut() {
+                table.push(row_masks.copy_rows());
+            }
+            hit
         })
         .collect()
 }

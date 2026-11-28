@@ -21,9 +21,11 @@ import {
   REGION_FLAG,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
+  type DirectoryFile,
   type FastaParserKind,
   type FastaReader,
   type InputRole,
+  type PrintedKind,
   type ProgramId,
   type RegistryFile,
   type SequenceKind,
@@ -44,16 +46,56 @@ import {
   type FetchGroup,
   type FetchSourceId,
 } from '../domain/accession';
-import { buildArgv, COMBINED_NAMES, PASTED_NAMES, splitOptions } from '../domain/argv';
-import { includedRecords, type DatasetRecord, type DatasetRevision } from '../domain/dataset';
+import { MOST_LEFT_OUT_IDS } from '../domain/input-parts';
+import {
+  ALL_DB_FILTER_FIELDS,
+  ALL_DB_FILTER_FLAGS,
+  DB_FILE_FILTER_FIELDS,
+  DB_FLAG,
+  DB_HARD_MASK_FLAG,
+  DB_SOFT_MASK_FLAG,
+  FILTERING_DB_FLAG,
+  NO_TAXID_EXPANSION_FLAG,
+  NO_TAXID_EXPANSION_WM_CONFLICT,
+  assembleSearchDirectory,
+  chooseAgainMessage,
+  databasePickKind,
+  databaseTaxonomy,
+  dbMaskMissingMessage,
+  dbMaskState,
+  defaultDatabase,
+  discoverBlastDatabases,
+  isWindowMaskerTaxidActive,
+  matchingDatabases,
+  noMatchingDatabaseMessage,
+  normalizeRunPath,
+  readingDatabaseMessage,
+  rememberedPickKind,
+  type AssembledSearchDirectory,
+  type BlastDbDiscovery,
+  type DatabasePickKind,
+  type DbMaskMode,
+} from '../domain/blast-db';
+import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot } from '../domain/run';
+import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
+import { listNameRefusal } from '../domain/list-flags';
+import {
+  endsInput,
+  excludedIndicesFor,
+  includedRecords,
+  recordExclusionKey,
+  type DatasetRecord,
+  type DatasetRevision,
+} from '../domain/dataset';
 import { parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
 import { describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
-import { fastaParser, programById, PROGRAMS, sequenceKind } from '../domain/programs';
+import { fastaParser, programById, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
 import type { DataGateway, SourceRef } from '../ports/data';
+import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { failureText, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
@@ -63,14 +105,52 @@ import { SourceRefs } from './source-refs';
 import { Store } from './store';
 
 export type InputMode = 'combined' | 'separate';
+export type SubjectSource = 'fasta' | 'database';
+export type { QuerySource };
+
+/** File-based query (`-in_pssm` or `-in_msa`) and MSA-specific options picked in the Query panel. */
+export interface QueryFileDraft {
+  readonly file?: File;
+  readonly msaMasterIdx: string;
+  readonly ignoreMsaMaster: boolean;
+}
+
+/** Local BLAST database folder/files picked in the search form (`-db` or BLASTN `-filtering_db`). */
+export interface DatabasePickDraft {
+  readonly discovery?: BlastDbDiscovery;
+  readonly selected?: string;
+  /** While a pick is read: what the user chose (the words of the status say it). */
+  readonly scanning?: DatabasePickKind;
+  /** Database remembered across a page reload when folder handles could not be retained. */
+  readonly remembered?: RememberedDatabase;
+  /** The files are a makeblastdb run's database (`made`), which a reload cannot open again: never remembered. */
+  readonly made?: true;
+}
+
+/** How files given as a database's folder came: `made` for a makeblastdb run's database ("Use as Database"). */
+export interface DatabaseFilesOptions {
+  readonly made?: boolean;
+}
+
+/** Subject local BLAST database (`-db`) and its database-specific filter values/files. */
+export interface SubjectDatabaseDraft extends DatabasePickDraft {
+  readonly filterValues: Readonly<Record<string, string | boolean>>;
+  readonly filterFiles: Readonly<Record<string, File>>;
+}
+
+/** Result of pressing Run LOSAT on a draft: the queued run IDs, or the refusal message shown to the user. */
+export type SubmitResult = (
+  | { readonly ok: true }
+  | { readonly ok: false; readonly message: string }
+) & { readonly runIds?: readonly string[] };
 
 /** The engine's verdict on a source (losat/ports: input-check.ts). */
 export type SourceCheck =
   | { readonly state: 'pending' }
   /**
    * `readerError`: the reader's error that ends the query's records, the command line's text; a run
-   * reads the records before it and ends with it, as the command line does, so it is a warning, not
-   * a refusal (line WQA's D10, 2026-11-19).
+   * that reads that far fails with it, as the command line does, after the reports of the query
+   * batches before its batch, so it is a warning, not a refusal (line WQA's D10, 2026-11-19).
    */
   | { readonly state: 'ok'; readonly records: number; readonly readerError?: string }
   /** `record` is the index, in the record table, of the record that the message names. */
@@ -81,10 +161,9 @@ export type SourceCheck =
    */
   | { readonly state: 'error'; readonly message: string; readonly unavailable?: true };
 
-/** A record table of a source and the records that runs leave out of it. */
+/** A cached record table of a source under one FASTA reader kind. */
 export interface SourceTable {
   readonly base: DatasetRevision;
-  readonly excluded: readonly number[];
   readonly indexMs?: number;
 }
 
@@ -110,14 +189,20 @@ export interface DraftSource {
   readonly unavailable?: true;
   /** The record table: the revision of the data layer that includes every record. */
   readonly base?: DatasetRevision;
-  /** Indices of the records that runs leave out, ascending. */
+  /** Indices of the records in `base` that runs leave out, ascending. */
   readonly excluded: readonly number[];
+  /**
+   * Exclusion keys (`recordExclusionKey`) of records left out of this source across FASTA reader
+   * kinds: a mode change preserves exclusions for records present under the new reader, while
+   * records newly parsed by the new reader enter as included (line WQA's D16, Owner Q2=B).
+   */
+  readonly excludedKeys: ReadonlySet<string>;
   /** The data layer's id of the source, once it is added (the other kind's index reads the same source). */
   readonly sourceId?: string;
   /**
-   * The record tables of the other FASTA reader kind (the one that `parser` is not), with the
-   * records left out of each: a program that reads the role with another kind puts the current
-   * table here, and another program that reads it with this kind takes it back.
+   * The record tables of the other FASTA reader kind (the one that `parser` is not): a program
+   * that reads the role with another kind puts the current table here, and another program that
+   * reads it with this kind takes it back with the source's current `excludedKeys` applied.
    */
   readonly tables?: Readonly<Partial<Record<FastaParserKind, SourceTable>>>;
   /** The first lines of the source, as text, for its preview. */
@@ -178,7 +263,17 @@ export interface SavedCountsFile {
 export interface DraftState {
   readonly program: ProgramId;
   readonly query: RoleDraft;
+  /** Whether Query searches FASTA (`-query`), a PSSM (`-in_pssm`), or an MSA (`-in_msa`). */
+  readonly querySource: QuerySource;
+  /** Chosen PSSM/MSA query file and MSA options, used when `querySource !== 'fasta'`. */
+  readonly queryFile: QueryFileDraft;
   readonly subject: RoleDraft;
+  /** Whether Subject searches FASTA sequences (`-subject`) or a local BLAST database (`-db`). */
+  readonly subjectSource: SubjectSource;
+  /** Local BLAST database (`-db`) and its database filters, used when `subjectSource === 'database'`. */
+  readonly database: SubjectDatabaseDraft;
+  /** Local nucleotide repeats database for BLASTN `-filtering_db` (RG-D4 W2). */
+  readonly filteringDb: DatabasePickDraft;
   /** The form's values of each program: what the user set, nothing else. */
   readonly values: Readonly<Record<ProgramId, FormValues>>;
   /**
@@ -222,6 +317,13 @@ export interface DraftState {
    */
   readonly dataLoaders: boolean;
   /**
+   * Whether the run of the draft's argv reads deflines as parsed Seq-ids (`-parse_deflines`), as the
+   * latest validation that the engine answered says (off before one): the engine's index scan reads
+   * with it so that the record table matches the run's reading of records whose Seq-id names the other
+   * molecule (line RG-XT item X7-5, 2026-11-25).
+   */
+  readonly parseDeflines: boolean;
+  /**
    * What the engine's start read of the argv of the latest validation (`EngineGateway.start`): the
    * name of its `-conffile`, for which the form asks for a file; undefined before it, or when the
    * engine could not start the argv.
@@ -239,6 +341,7 @@ export interface DraftDeps {
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   readonly fetcher: AccessionFetcher;
+  readonly databaseMemory?: DatabaseMemory;
   readonly now: () => number;
   /** Milliseconds of quiet before a pasted text is indexed and the argv is validated. */
   readonly debounceMs?: number;
@@ -254,6 +357,7 @@ const HEAD_LINE_CHARS = 120;
 const RECORD_IN_MESSAGE = /\b(?:query|subject) record (\d+)\b/;
 
 const emptyRole = (): RoleDraft => ({ paste: '', sources: [], mode: 'combined' });
+const EMPTY_EXCLUDED_KEYS: ReadonlySet<string> = new Set();
 
 export class SearchDraft {
   readonly state: Store<DraftState>;
@@ -285,6 +389,13 @@ export class SearchDraft {
   /** The running fetch of each role's accessions. */
   private readonly fetches = new Map<InputRole, AbortController>();
   private readonly race: SourceRace;
+  /**
+   * What the latest answer of the engine's start says of the argv's print (`prints`), and the program and Additional options'
+   * words (`extraKey`) that it was made for: it is for these words and no others (`runCount`). None before the first answer.
+   */
+  private answered: { readonly key: string; readonly prints: PrintedKind | null } | undefined;
+  /** Whether a start of the engine that `askStart` made is on its way (one at a time; the latest words are asked after it). */
+  private askingStart = false;
   /** The argv of the latest validation that the engine accepted (the prepare hint's argv). */
   private validArgv: readonly string[] | undefined;
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
@@ -303,14 +414,29 @@ export class SearchDraft {
         this.set({ race });
       },
     });
-    const values = Object.fromEntries(PROGRAMS.map((program) => [program.id, Object.freeze({})])) as Record<
-      ProgramId,
-      FormValues
-    >;
+    const rememberedSubject = deps.databaseMemory?.read('subject');
+    const rememberedFiltering = deps.databaseMemory?.read('filtering');
+    const values = Object.fromEntries(
+      PROGRAMS.map((program) => [
+        program.id,
+        Object.freeze<FormValues>(program.id === 'blastn' && rememberedFiltering !== undefined ? { [FILTERING_DB_FLAG]: true } : {}),
+      ]),
+    ) as Record<ProgramId, FormValues>;
     this.state = new Store<DraftState>({
       program: 'blastn',
       query: emptyRole(),
+      querySource: 'fasta',
+      queryFile: Object.freeze({ msaMasterIdx: '', ignoreMsaMaster: false }),
       subject: emptyRole(),
+      subjectSource: rememberedSubject !== undefined ? 'database' : 'fasta',
+      database: Object.freeze({
+        filterValues: Object.freeze({}),
+        filterFiles: Object.freeze({}),
+        ...(rememberedSubject === undefined ? {} : { remembered: rememberedSubject }),
+      }),
+      filteringDb: Object.freeze({
+        ...(rememberedFiltering === undefined ? {} : { remembered: rememberedFiltering }),
+      }),
       values,
       files: Object.fromEntries(PROGRAMS.map((program) => [program.id, Object.freeze({})])) as Record<ProgramId, Readonly<Record<string, File>>>,
       counts: Object.freeze({}),
@@ -322,6 +448,7 @@ export class SearchDraft {
       race: {},
       validation: { state: 'idle' },
       dataLoaders: true,
+      parseDeflines: false,
       submitting: false,
     });
     void this.loadDescription('blastn');
@@ -339,8 +466,21 @@ export class SearchDraft {
       if (sequenceKind(previous, role) !== sequenceKind(next, role)) this.cancelFetch(role);
     }
     const description = this.described.get(program);
+    const currentDb = this.state.get().database;
+    const nextDatabase = reselectDatabaseForKind(currentDb, next.subject);
+    const currentQuerySource = this.state.get().querySource;
+    const nextQuerySource = querySourcesOf(program).includes(currentQuerySource) ? currentQuerySource : 'fasta';
     // The engine's start of the other program's argv is not this program's (its -conffile row goes until the validation).
-    this.set({ program, description, descriptionError: undefined, descriptionUnavailable: undefined, message: undefined, start: undefined });
+    this.set({
+      program,
+      querySource: nextQuerySource,
+      description,
+      database: nextDatabase,
+      descriptionError: undefined,
+      descriptionUnavailable: undefined,
+      message: undefined,
+      start: undefined,
+    });
     void this.loadDescription(program);
     for (const role of ROLES) {
       const parser = fastaParser(next, role);
@@ -363,10 +503,22 @@ export class SearchDraft {
 
   /** Sets several fields at once (NCBI's select of a pair: -reward and -penalty, or the gap costs). */
   setFields(entries: ReadonlyArray<readonly [string, FieldValue]>): void {
+    this.setFieldsForProgram(this.state.get().program, entries);
+  }
+
+  private setFieldForProgram(target: ProgramId, flag: string, value: FieldValue): void {
+    this.setFieldsForProgram(target, [[flag, value]]);
+  }
+
+  private setFieldsForProgram(target: ProgramId, entries: ReadonlyArray<readonly [string, FieldValue]>): void {
     const { program, values, description } = this.state.get();
-    const next = setFields(programById(program), values[program], entries, description?.parameters);
-    this.set({ values: { ...values, [program]: next }, message: undefined });
-    this.scheduleValidation();
+    const described = target === program ? description : this.described.get(target);
+    const next = setFields(programById(target), values[target], entries, described?.parameters);
+    this.set({
+      values: { ...values, [target]: next },
+      ...(target === program ? { message: undefined } : {}),
+    });
+    if (target === program) this.scheduleValidation();
   }
 
   /**
@@ -417,6 +569,26 @@ export class SearchDraft {
   }
 
   /**
+   * Selects a WindowMasker counts file in BLASTN's repeats row ("Use in BLASTN" on a WindowMasker
+   * counts output): switches to BLASTN, chooses "Counts file", and attaches `file`.
+   */
+  useCounts(file: File): void {
+    this.setProgram('blastn');
+    this.setRepeats('file');
+    this.setFile(WINDOW_MASKER_FLAG, file);
+  }
+
+  /**
+   * Selects a taxonomy ID in BLASTN's repeats row ("Use in BLASTN" after saving WindowMasker
+   * counts for that ID): switches to BLASTN, chooses "Taxonomy ID", and fills `taxid`.
+   */
+  useTaxid(taxid: number): void {
+    this.setProgram('blastn');
+    this.setRepeats('taxid');
+    this.setTaxid(String(taxid));
+  }
+
+  /**
    * Clears the values of some fields of the program ("Restore default search parameters"):
    * the engine's defaults apply to them again, and a chosen file is let go.
    */
@@ -428,12 +600,311 @@ export class SearchDraft {
       delete next[flag];
       delete nextFiles[flag];
     }
+    const resetFiltering = program === 'blastn' && flags.includes(FILTERING_DB_FLAG);
+    if (resetFiltering) this.deps.databaseMemory?.write('filtering', undefined);
     this.set({
       values: { ...values, [program]: Object.freeze(next) },
       files: { ...files, [program]: Object.freeze(nextFiles) },
+      ...(resetFiltering ? { filteringDb: Object.freeze({}) } : {}),
       message: undefined,
     });
     this.scheduleValidation();
+  }
+
+  /** Selects an algorithm in BLASTP's Algorithm radiogroup (`psiblast`, or a `blastp` `-task` choice). */
+  selectProteinAlgorithm(choice: string): void {
+    if (choice === 'psiblast') {
+      this.setProgram('psiblast');
+      return;
+    }
+    if (this.state.get().program !== 'blastp') this.setProgram('blastp');
+    this.setField('-task', choice);
+  }
+
+  // --- file-based query (`-in_pssm` and `-in_msa`) ----------------------------------------
+
+  /** Switches Query between FASTA (`-query`), MSA (`-in_msa`), and PSSM (`-in_pssm`). */
+  setQuerySource(querySource: QuerySource): void {
+    const { program, querySource: current } = this.state.get();
+    if (!querySourcesOf(program).includes(querySource) || current === querySource) return;
+    this.set({ querySource, message: undefined });
+    this.scheduleValidation();
+  }
+
+  /** Chooses or clears the PSSM (`-in_pssm`) or MSA (`-in_msa`) query file. */
+  setQueryFile(file: File | undefined): void {
+    const { queryFile } = this.state.get();
+    const { file: _prev, ...rest } = queryFile;
+    void _prev;
+    this.set({
+      queryFile: Object.freeze(file === undefined ? rest : { ...rest, file }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /** Sets `-msa_master_idx` for PSI-BLAST `-in_msa` queries. */
+  setMsaMasterIdx(msaMasterIdx: string): void {
+    const { queryFile } = this.state.get();
+    this.set({
+      queryFile: Object.freeze({ ...queryFile, msaMasterIdx }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /** Sets `-ignore_msa_master` for PSI-BLAST `-in_msa` queries. */
+  setIgnoreMsaMaster(ignoreMsaMaster: boolean): void {
+    const { queryFile } = this.state.get();
+    this.set({
+      queryFile: Object.freeze({ ...queryFile, ignoreMsaMaster }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  // --- local BLAST databases (`-db` and BLASTN `-filtering_db`) ---------------------------
+
+  /** Switches Subject between FASTA sequences (`-subject`) and a local BLAST database (`-db`). */
+  setSubjectSource(subjectSource: SubjectSource): void {
+    if (this.state.get().subjectSource === subjectSource) return;
+    const { database } = this.state.get();
+    if (subjectSource === 'fasta') {
+      this.forgetSubjectDb();
+      const { remembered: _rem, ...rest } = database;
+      void _rem;
+      this.set({ subjectSource, database: Object.freeze(rest), message: undefined });
+    } else {
+      this.rememberDb('subject', database);
+      this.set({ subjectSource, message: undefined });
+    }
+    this.scheduleValidation();
+  }
+
+  /**
+   * Inspects picked folder/files for valid local BLAST databases (`-db`) without reading binary volumes; `relativeNames`
+   * gives the files' paths where a picked file's own does not (the files of a makeblastdb run, "Use as Database (-db)").
+   */
+  async setSubjectDatabaseFiles(files: readonly File[], relativeNames?: readonly string[], options: DatabaseFilesOptions = {}): Promise<void> {
+    if (files.length === 0) return;
+    const rememberedName = this.state.get().database.remembered?.name;
+    const generation = this.nextGeneration('subject-db');
+    this.set({
+      subjectSource: 'database',
+      database: this.subjectDatabaseWith({ scanning: databasePickKind(files) }),
+      message: undefined,
+    });
+    const work = this.scanDatabaseFiles(files, relativeNames).then((outcome) => {
+      if (this.generations.get('subject-db') !== generation) return;
+      if (!outcome.ok) {
+        this.set({
+          database: this.subjectDatabaseWith({}),
+          message: { kind: 'error', text: messageOf(outcome.error) },
+        });
+        this.scheduleValidation();
+        return;
+      }
+      const { discovery } = outcome;
+      const { program, subjectSource } = this.state.get();
+      const matches = matchingDatabases(discovery, programById(program).subject);
+      const selected = defaultDatabase(matches, rememberedName)?.name;
+      const pick = databasePick(discovery, selected, options);
+      if (subjectSource === 'database') this.rememberDb('subject', pick);
+      this.set({ database: this.subjectDatabaseWith(pick), message: undefined });
+      this.scheduleValidation();
+    });
+    this.track(work);
+    await work;
+  }
+
+  /** Selects one discovered database name for `-db`. */
+  selectSubjectDatabase(name: string): void {
+    const { database, program } = this.state.get();
+    const { discovery } = database;
+    if (discovery === undefined) return;
+    if (!matchingDatabases(discovery, programById(program).subject).some((db) => db.name === name)) return;
+    const next = Object.freeze({ ...database, selected: name });
+    this.rememberDb('subject', next);
+    this.set({ database: next, message: undefined });
+    this.scheduleValidation();
+  }
+
+  /** Clears the chosen local BLAST database folder/files and any remembered reload notice. */
+  clearSubjectDatabase(): void {
+    this.nextGeneration('subject-db');
+    this.forgetSubjectDb();
+    this.set({
+      database: this.subjectDatabaseWith({}),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /**
+   * Selects database masking mode (`none`, `soft` -> `-db_soft_mask`, or `hard` -> `-db_hard_mask`).
+   * Enforces NCBI mutual exclusion between `-db_soft_mask` and `-db_hard_mask` and preserves any
+   * entered algorithm ID/name when toggling between soft and hard masking.
+   */
+  setDatabaseMask(mode: DbMaskMode, algorithm?: string): void {
+    const { database } = this.state.get();
+    const current = dbMaskState(database.filterValues);
+    const next: Record<string, string | boolean> = { ...database.filterValues };
+    delete next[DB_SOFT_MASK_FLAG];
+    delete next[DB_HARD_MASK_FLAG];
+    if (mode !== 'none') {
+      const flag = mode === 'soft' ? DB_SOFT_MASK_FLAG : DB_HARD_MASK_FLAG;
+      next[flag] = algorithm !== undefined ? algorithm : current.value;
+    }
+    this.set({
+      database: Object.freeze({ ...database, filterValues: Object.freeze(next) }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /** Edits the algorithm ID or name of the active database masking mode (keeps the mode selected while empty). */
+  setDatabaseMaskAlgorithm(text: string): void {
+    const current = dbMaskState(this.state.get().database.filterValues);
+    if (current.mode === 'none') return;
+    this.setDatabaseMask(current.mode, text);
+  }
+
+  /** Sets or clears a text or boolean database filter (`-taxids`, `-negative_taxids`, `-no_taxid_expansion`). */
+  setDatabaseFilter(flag: string, value: string | boolean): void {
+    const { database } = this.state.get();
+    const next: Record<string, string | boolean> = { ...database.filterValues };
+    if (value === false || (typeof value === 'string' && value.trim() === '')) delete next[flag];
+    else next[flag] = value;
+    this.set({
+      database: Object.freeze({ ...database, filterValues: Object.freeze(next) }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /** Sets or clears a database filter list file (`-seqidlist`, `-negative_seqidlist`, `-taxidlist`, etc.), mounted by `file.name`. */
+  setDatabaseFilterFile(flag: string, file: File | undefined): void {
+    const { database } = this.state.get();
+    const next: Record<string, File> = { ...database.filterFiles };
+    if (file === undefined) delete next[flag];
+    else next[flag] = file;
+    this.set({
+      database: Object.freeze({ ...database, filterFiles: Object.freeze(next) }),
+      message: undefined,
+    });
+    this.scheduleValidation();
+  }
+
+  /** Enables or disables BLASTN `-filtering_db` ("Repeats database"). */
+  setFilteringDbEnabled(enabled: boolean): void {
+    if (!enabled) {
+      this.resetFilteringDbPick();
+      this.setFieldForProgram('blastn', FILTERING_DB_FLAG, '');
+      return;
+    }
+    this.setFilteringDbField(this.state.get().filteringDb.selected);
+  }
+
+  /** Inspects picked folder/files for a nucleotide repeats database for BLASTN `-filtering_db` (`relativeNames`: as `setSubjectDatabaseFiles`). */
+  async setFilteringDbFiles(files: readonly File[], relativeNames?: readonly string[], options: DatabaseFilesOptions = {}): Promise<void> {
+    if (files.length === 0) return;
+    const rememberedName = this.state.get().filteringDb.remembered?.name;
+    const generation = this.nextGeneration('filtering-db');
+    this.set({
+      filteringDb: Object.freeze({ scanning: databasePickKind(files) }),
+      ...(this.state.get().program === 'blastn' ? { message: undefined } : {}),
+    });
+    this.setFieldForProgram('blastn', FILTERING_DB_FLAG, true);
+    const scan = this.scanDatabaseFiles(files, relativeNames).then((outcome) => {
+      if (this.generations.get('filtering-db') !== generation) return;
+      const onBlastn = this.state.get().program === 'blastn';
+      if (!outcome.ok) {
+        this.set({
+          filteringDb: Object.freeze({}),
+          ...(onBlastn ? { message: { kind: 'error', text: messageOf(outcome.error) } } : {}),
+        });
+        this.setFilteringDbField(undefined);
+        return;
+      }
+      const { discovery } = outcome;
+      const matches = matchingDatabases(discovery, 'nucleotide');
+      const selected = defaultDatabase(matches, rememberedName)?.name;
+      const pick = databasePick(discovery, selected, options);
+      this.rememberDb('filtering', pick);
+      this.set({ filteringDb: pick, ...(onBlastn ? { message: undefined } : {}) });
+      this.setFilteringDbField(selected);
+    });
+    this.track(scan);
+    await scan;
+  }
+
+  /**
+   * The option's value for the repeats database chosen: its name, or `true` (on, no database) when none is chosen or its
+   * name cannot be written in `-filtering_db` (`filteringDbRefusal`, which "Run LOSAT" and the picker then show).
+   */
+  private setFilteringDbField(selected: string | undefined): void {
+    const written = selected !== undefined && filteringDbRefusal(selected) === undefined;
+    this.setFieldForProgram('blastn', FILTERING_DB_FLAG, written ? selected : true);
+  }
+
+  /** Selects one discovered nucleotide database name for BLASTN `-filtering_db`. */
+  selectFilteringDb(name: string): void {
+    const { filteringDb } = this.state.get();
+    if (filteringDb.discovery === undefined) return;
+    if (!matchingDatabases(filteringDb.discovery, 'nucleotide').some((db) => db.name === name)) return;
+    const next = Object.freeze({ ...filteringDb, selected: name });
+    this.rememberDb('filtering', next);
+    this.set({ filteringDb: next });
+    this.setFilteringDbField(name);
+  }
+
+  /** Clears the chosen BLASTN `-filtering_db` folder/files while keeping the option ready to pick again. */
+  clearFilteringDb(): void {
+    this.resetFilteringDbPick();
+    const current = this.state.get().values.blastn[FILTERING_DB_FLAG];
+    if (current !== undefined && current !== '') this.setFieldForProgram('blastn', FILTERING_DB_FLAG, true);
+  }
+
+  private subjectDatabaseWith(pick: DatabasePickDraft): SubjectDatabaseDraft {
+    const { filterValues, filterFiles } = this.state.get().database;
+    return Object.freeze({ filterValues, filterFiles, ...pick });
+  }
+
+  /**
+   * The one rule of what a reload offers again: the selected database of a folder or files that the user picked is
+   * remembered; a made database (a makeblastdb run's files, "Use as Database"), which a reload cannot open again, never
+   * is, and it clears the slot's memory, so that a reload does not offer a database that the made one replaced.
+   */
+  private rememberDb(slot: 'subject' | 'filtering', pick: DatabasePickDraft): void {
+    const memory = this.deps.databaseMemory;
+    if (memory === undefined) return;
+    if (pick.made === true) {
+      memory.write(slot, undefined);
+      return;
+    }
+    const { discovery, selected } = pick;
+    if (discovery === undefined || selected === undefined) return;
+    memory.write(slot, discovery.folder === undefined ? { name: selected } : { name: selected, folder: discovery.folder });
+  }
+
+  private forgetSubjectDb(): void {
+    this.deps.databaseMemory?.write('subject', undefined);
+  }
+
+  private scanDatabaseFiles(
+    files: readonly File[],
+    relativeNames?: readonly string[],
+  ): Promise<{ readonly ok: true; readonly discovery: BlastDbDiscovery } | { readonly ok: false; readonly error: unknown }> {
+    return discoverBlastDatabases(files, relativeNames).then(
+      (discovery) => ({ ok: true as const, discovery }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+  }
+
+  private resetFilteringDbPick(): void {
+    this.nextGeneration('filtering-db');
+    this.deps.databaseMemory?.write('filtering', undefined);
+    this.set({ filteringDb: Object.freeze({}) });
   }
 
   /** The program's "Additional options": words of other options, after the form's in the argv. */
@@ -494,6 +965,7 @@ export class SearchDraft {
       status: 'indexing',
       parser: this.parserOf(role),
       excluded: [],
+      excludedKeys: EMPTY_EXCLUDED_KEYS,
     };
     // A newer text supersedes an index of the older one that is still running.
     this.nextGeneration(`${role}:${PASTE_KEY}`);
@@ -561,6 +1033,7 @@ export class SearchDraft {
       status: 'indexing',
       parser,
       excluded: [],
+      excludedKeys: EMPTY_EXCLUDED_KEYS,
     };
     this.updateRole(role, (draft) => ({ ...draft, sources: [...draft.sources, source] }));
     this.track(this.index(role, key, file, parser));
@@ -579,6 +1052,10 @@ export class SearchDraft {
    * source. The other sources and the regions go.
    */
   useExample(example: ExampleId, query: string, subject: File): void {
+    this.forgetSubjectDb();
+    const { remembered: _rem, ...restDb } = this.state.get().database;
+    void _rem;
+    this.set({ querySource: 'fasta', subjectSource: 'fasta', database: Object.freeze(restDb) });
     for (const role of ROLES) {
       for (const source of this.role(role).sources) {
         if (source.key !== PASTE_KEY) this.dropSource(role, source.key);
@@ -802,12 +1279,27 @@ export class SearchDraft {
   /** Includes or leaves out records of a source (by their index in its record table). */
   setIncluded(role: InputRole, key: string, indices: readonly number[], included: boolean): void {
     this.updateSource(role, key, (source) => {
+      if (source.base === undefined) return source;
       const excluded = new Set(source.excluded);
+      const excludedKeys = new Set(source.excludedKeys);
       for (const index of indices) {
-        if (included) excluded.delete(index);
-        else excluded.add(index);
+        const record = source.base.records[index];
+        if (record === undefined) continue;
+        const recordKey = recordExclusionKey(record);
+        if (included) {
+          excluded.delete(index);
+          excludedKeys.delete(recordKey);
+        } else {
+          excluded.add(index);
+          excludedKeys.add(recordKey);
+        }
       }
-      return { ...source, excluded: [...excluded].sort((a, b) => a - b), check: { state: 'pending' } };
+      return {
+        ...source,
+        excluded: [...excluded].sort((a, b) => a - b),
+        excludedKeys,
+        check: { state: 'pending' },
+      };
     });
     this.set({ message: undefined });
     this.scheduleCheck(role, key);
@@ -856,11 +1348,38 @@ export class SearchDraft {
     return only === undefined ? undefined : `${only.source.key}|${only.source.base!.revisionId}|${only.record.index}`;
   }
 
-  /** The parameters of the argv: the form's and the regions'. */
+  /** The parameters of the argv: the form's, MSA options (in MSA mode), database filters (in Database mode), and the regions'. */
   parameters(): Array<readonly [string, string | true]> {
-    const { program, values, description } = this.state.get();
+    const { program, values, description, querySource, queryFile, subjectSource, database } = this.state.get();
     const parameters = formParameters(programById(program), values[program], description?.parameters);
+    const described = description === undefined ? undefined : new Set(description.parameters.map((option) => option.flag));
+    if (program === 'psiblast' && querySource === 'msa') {
+      if (queryFile.ignoreMsaMaster && (described === undefined || described.has('-ignore_msa_master'))) {
+        parameters.push(['-ignore_msa_master', true]);
+      } else if (
+        queryFile.msaMasterIdx.trim() !== '' &&
+        (described === undefined || described.has('-msa_master_idx'))
+      ) {
+        parameters.push(['-msa_master_idx', queryFile.msaMasterIdx.trim()]);
+      }
+    }
+    if (subjectSource === 'database') {
+      for (const field of ALL_DB_FILTER_FIELDS) {
+        if (described !== undefined && !described.has(field.flag)) continue;
+        if (field.kind === 'file') {
+          const file = database.filterFiles[field.flag];
+          if (file !== undefined) parameters.push([field.flag, normalizeRunPath(file.name) ?? file.name]);
+        } else if (field.kind === 'flag') {
+          if (database.filterValues[field.flag] === true) parameters.push([field.flag, true]);
+        } else {
+          const value = database.filterValues[field.flag];
+          if (typeof value === 'string' && value.trim() !== '') parameters.push([field.flag, value.trim()]);
+        }
+      }
+    }
     for (const role of ROLES) {
+      if (role === 'query' && querySource !== 'fasta') continue;
+      if (role === 'subject' && subjectSource === 'database') continue;
       const region = this.region(role);
       const record = this.regionRecord(role);
       if (region === undefined || record === undefined) continue;
@@ -874,10 +1393,22 @@ export class SearchDraft {
    * option that the form sets (`formControlOf`) or a role's subrange, which are set there.
    */
   extraWords(): readonly string[] {
-    const { program, extra, description } = this.state.get();
+    const { program, extra, description, querySource, subjectSource } = this.state.get();
+    const described = description === undefined ? undefined : new Set(description.parameters.map((option) => option.flag));
     const words = splitOptions(extra[program]);
     for (const word of words) {
       const flag = word.split('=', 1)[0]!;
+      if (
+        program === 'psiblast' &&
+        querySource === 'msa' &&
+        (flag === '-msa_master_idx' || flag === '-ignore_msa_master') &&
+        (described === undefined || described.has(flag))
+      ) {
+        throw new Error(`${flag} is set in the form: Query`);
+      }
+      if (subjectSource === 'database' && ALL_DB_FILTER_FLAGS.has(flag) && (described === undefined || described.has(flag))) {
+        throw new Error(`${flag} is set in the form: Database masking and filters`);
+      }
       const role = ROLES.find((r) => REGION_FLAG[r] === flag);
       const control =
         role === undefined ? formControlOf(programById(program), description?.parameters, flag) : `${role === 'query' ? 'Query' : 'Subject'} subrange`;
@@ -886,33 +1417,104 @@ export class SearchDraft {
     return words;
   }
 
-  /** The name of the role's input in the argv of a combined search (plan §5.3). */
+  /**
+   * The name of the role's input in the argv that the form validates (plan §5.3): the user's file name for the user's file as
+   * given (D21); for a file that LOSAT makes (pasted text, several files, a file with records left out) a placeholder, because
+   * the run names it after its number and time, which the run has only when "Run LOSAT" starts it (Coordinator.enqueueAll;
+   * line WQA's D22, DECISIONS 44).
+   */
   inputName(role: InputRole): string {
     const sources = this.role(role).sources.filter((source) => source.status !== 'failed');
-    if (sources.length === 1) return nameOf(sources[0]!, role);
-    return sources.length === 0 ? PASTED_NAMES[role] : COMBINED_NAMES[role];
+    return isFileAsGiven(sources) ? readSources(sources)[0]!.file.name : PASTED_NAMES[role];
   }
 
-  /** The runs that "Run LOSAT" would make now. */
+  /**
+   * The runs that "Run LOSAT" would make now: the runs that `submit` starts (one `inputGroups` for both). A draft whose argv
+   * prints the command line's help or version starts the one run that prints it, whatever the inputs (line WQA's D20, S3-2,
+   * 2026-11-23). It reads the engine's answer for the program and Additional options' words that the draft has now (`answered`;
+   * the words that make an argv print are the user's own, the form builds the others), whatever the validation does with the
+   * files. Until the engine has answered for these words (`askStart` asks at once on an edit: a round trip) whether the run
+   * prints is not known, so it says 1, which the button shows as no number, and never the count of an older argv (line WQA's D33,
+   * S4-8 and R1's M1, M2, 2026-11-28).
+   */
   runCount(): number {
-    return ROLES.map((role) => this.inputGroups(role).length).reduce((a, b) => a * Math.max(1, b), 1);
+    const { querySource, subjectSource } = this.state.get();
+    const queryCount = querySource !== 'fasta' ? 1 : Math.max(1, this.inputGroups('query').length);
+    const subjectCount = subjectSource === 'database' ? 1 : Math.max(1, this.inputGroups('subject').length);
+    const searches = queryCount * subjectCount;
+    if (searches === 1) return 1;
+    const key = this.extraKey();
+    // Words that cannot be read are no argv: no run starts, and the label says what the inputs make.
+    if (key === undefined) return searches;
+    return this.answered?.key === key && this.answered.prints === null ? searches : 1;
+  }
+
+  /**
+   * Asks the engine's start (a cheap answer, no files read: the validation follows after its pause) what the argv of the
+   * words now prints, when it has not answered for them yet, so that the count of runs (`runCount`) waits a round trip for an
+   * edit and not the form's pause. One ask at a time; when it answers, the latest words are asked if they changed meanwhile.
+   */
+  private askStart(): void {
+    if (this.askingStart) return;
+    const key = this.extraKey();
+    if (key === undefined || key === this.answered?.key) return;
+    let argv: readonly string[];
+    try {
+      argv = this.currentArgv();
+    } catch {
+      // Words that the argv cannot be built with (a word that the form sets, `--`) start no run and print nothing: the
+      // answer for them, so that the line, the label and the press read one answer (the check says why; R3 M1).
+      this.noteStart(key, null);
+      return;
+    }
+    this.askingStart = true;
+    this.deps.engine.start(argv).then(
+      (started) => this.noteStart(key, started.ok ? started.start.prints : null),
+      // A part of LOSAT that could not be loaded answers nothing: the label says what the inputs make.
+      () => this.noteStart(key, null),
+    ).finally(() => {
+      this.askingStart = false;
+      this.askStart();
+    });
+  }
+
+  /**
+   * What the line under Run LOSAT says the run of the draft's words prints in place of a search (help or version), or null
+   * for a search: the engine's latest answer of its start (`answered`), the answer that the count of runs (`runCount`) reads,
+   * so that the line and the button's label change in one render (line WQA's D33, R2 L-c; `printsKind` waits for the
+   * validation's pause). Between an edit and its answer the older answer stands, as it does for `printsKind` (D20 round 4);
+   * words that cannot be read, or that the argv cannot be built with (`askStart`), print nothing (no run starts; the check
+   * says why).
+   */
+  shownPrintsKind(): PrintedKind | null {
+    return this.extraKey() === undefined ? null : (this.answered?.prints ?? null);
+  }
+
+  /** Records the engine's answer of the start for the program and words `key`, if the draft still has them. */
+  private noteStart(key: string, prints: PrintedKind | null): void {
+    if (key !== this.extraKey() || (this.answered?.key === key && this.answered.prints === prints)) return;
+    this.answered = { key, prints };
+    this.set({});
   }
 
   // --- submit -----------------------------------------------------------------------------
 
   /** Freezes the draft into runs (one, or a group of separate searches) and starts them. */
-  async submit(): Promise<EnqueueAllResult> {
+  async submit(): Promise<SubmitResult> {
     if (this.state.get().submitting) return { ok: false, message: 'The search is being started already.' };
     this.set({ submitting: true, message: undefined });
     try {
-      let result: EnqueueAllResult;
+      let result: SubmitResult;
       try {
         result = await this.prepareAndEnqueue();
       } catch (error) {
         result = { ok: false, message: isUnavailable(error) ? failureText(error) : `The search could not be started: ${messageOf(error)}` };
       }
       // A started search shows itself: the page moves to the run (stop-describing-ui rule 6).
-      if (!result.ok) this.set({ message: { kind: 'error', text: result.message } });
+      if (!result.ok) {
+        this.set({ message: { kind: 'error', text: result.message } });
+        return { ok: false, message: result.message };
+      }
       return result;
     } finally {
       this.refs.release('submit');
@@ -944,9 +1546,12 @@ export class SearchDraft {
     await this.race.idle();
   }
 
-  private async prepareAndEnqueue(): Promise<EnqueueAllResult> {
+  private async prepareAndEnqueue(): Promise<SubmitResult> {
     // Run never fetches, nor waits for a fetch that is running (fetchAccessions). A run that prints the command line's
-    // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20).
+    // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20): it is read once the
+    // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before
+    // Run, or taken out, decides as the engine's answer for the argv says (line WQA's D20 round 4, 2026-11-23).
+    await this.validationSettled();
     for (const role of ROLES) {
       const problem = this.printsText() ? undefined : this.accessionProblem(role);
       if (problem !== undefined) return { ok: false, message: problem };
@@ -962,7 +1567,7 @@ export class SearchDraft {
       void this.askAgain();
       await this.idle();
     }
-    const { program, threads, title } = this.state.get();
+    const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
       const problem = this.inputProblem(role);
@@ -971,11 +1576,14 @@ export class SearchDraft {
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
     // Everything from one state, before any wait.
-    const groups = { query: this.inputGroups('query'), subject: this.inputGroups('subject') };
+    const groups = {
+      query: querySource !== 'fasta' ? [] : this.inputGroups('query'),
+      subject: subjectSource === 'database' ? [] : this.inputGroups('subject'),
+    };
     // Their sources stay until the runs have their inputs, also when the form lets them go meanwhile.
     this.refs.set(
       'submit',
-      [...groups.query, ...groups.subject].flatMap((group) => group.sources.map((source) => source.sourceId!)),
+      [...groups.query, ...groups.subject].flatMap((sources) => sources.map((source) => source.sourceId!)),
     );
     const parameters = this.parameters();
     // The file of -window_masker_db, when the argv has it (a file chosen and then unchecked is not in the form).
@@ -993,25 +1601,98 @@ export class SearchDraft {
     // The file of the argv's -conffile, which the engine's start named at the validation (idle).
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
-    const resolved = {
-      query: await Promise.all(groups.query.map((group) => this.resolveGroup(group))),
-      subject: await Promise.all(groups.subject.map((group) => this.resolveGroup(group))),
+
+    // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
+    const activeFilterFiles = this.activeDatabaseFilterFiles(state);
+    const filterFileSnapshots: DatabaseFilterFileSnapshot[] = Object.entries(activeFilterFiles).map(([flag, file]) =>
+      Object.freeze({ flag, name: normalizeRunPath(file.name) ?? file.name, size: file.size }),
+    );
+    const usesFilteringDb = program === 'blastn' && parameters.some(([flag]) => flag === FILTERING_DB_FLAG);
+    let assembled: AssembledSearchDirectory;
+    try {
+      assembled = this.assembleRunDirectory(state, activeFilterFiles, usesFilteringDb);
+    } catch (error) {
+      return { ok: false, message: messageOf(error) };
+    }
+    const runFiles: readonly DirectoryFile[] = assembled.files;
+    let dbSnapshot: DatabaseSnapshot | undefined;
+    if (subjectSource === 'database' && database.discovery !== undefined && database.selected !== undefined) {
+      const tax = databaseTaxonomy(database.discovery, database.selected);
+      dbSnapshot = Object.freeze({
+        name: database.selected,
+        ...(database.discovery.folder === undefined ? {} : { folder: database.discovery.folder }),
+        kind: programById(program).subject,
+        fileCount: database.discovery.files.length,
+        totalBytes: database.discovery.totalBytes,
+        taxdb: tax.taxdb,
+        sqlite: tax.sqlite,
+        ...(assembled.blastdbEnv === undefined ? {} : { blastdbEnv: assembled.blastdbEnv }),
+        ...(filterFileSnapshots.length === 0 ? {} : { filterFiles: Object.freeze(filterFileSnapshots) }),
+      });
+      this.rememberDb('subject', database);
+    }
+    let filteringSnapshot: DatabaseSnapshot | undefined;
+    if (usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined) {
+      const fTax = databaseTaxonomy(filteringDb.discovery, filteringDb.selected);
+      filteringSnapshot = Object.freeze({
+        name: filteringDb.selected,
+        ...(filteringDb.discovery.folder === undefined ? {} : { folder: filteringDb.discovery.folder }),
+        kind: 'nucleotide' as const,
+        fileCount: filteringDb.discovery.files.length,
+        totalBytes: filteringDb.discovery.totalBytes,
+        taxdb: fTax.taxdb,
+        sqlite: fTax.sqlite,
+      });
+      this.rememberDb('filtering', filteringDb);
+    }
+
+    let queryFileSnapshot: QueryFileSnapshot | undefined;
+    if (querySource !== 'fasta' && queryFile.file !== undefined) {
+      const name = normalizeRunPath(queryFile.file.name);
+      if (name === undefined) return { ok: false, message: `Invalid file name: "${queryFile.file.name}".` };
+      queryFileSnapshot = Object.freeze({
+        flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const),
+        name,
+        size: queryFile.file.size,
+      });
+    }
+
+    const common = {
+      program,
+      ...(filteringSnapshot === undefined ? {} : { filteringDb: filteringSnapshot }),
+      ...(runFiles.length === 0 ? {} : { files: runFiles }),
+      parameters,
+      ...(extra.length === 0 ? {} : { extra }),
+      requestedThreads: threads,
+      ...(windowMasker === undefined ? {} : { windowMasker }),
+      ...(kept === undefined ? {} : { windowMaskerOrigin: kept.origin }),
+      ...(conffile === undefined ? {} : { conffile }),
+      ...(title.trim() === '' ? {} : { title }),
     };
+
     const requests: SearchRequest[] = [];
-    for (const query of resolved.query) {
-      for (const subject of resolved.subject) {
-        requests.push({
-          program,
-          query: { dataset: query },
-          subject: { dataset: subject },
-          parameters,
-          ...(extra.length === 0 ? {} : { extra }),
-          requestedThreads: threads,
-          ...(windowMasker === undefined ? {} : { windowMasker }),
-          ...(kept === undefined ? {} : { windowMaskerOrigin: kept.origin }),
-          ...(conffile === undefined ? {} : { conffile }),
-          ...(title.trim() === '' ? {} : { title }),
-        });
+    if (queryFileSnapshot !== undefined) {
+      if (dbSnapshot !== undefined) {
+        requests.push({ ...common, queryFile: queryFileSnapshot, database: dbSnapshot });
+      } else {
+        const resolvedSubjects = await Promise.all(groups.subject.map((sources) => this.resolveGroup(sources)));
+        for (const subject of resolvedSubjects) {
+          requests.push({ ...common, queryFile: queryFileSnapshot, subject: { dataset: subject } });
+        }
+      }
+    } else {
+      const resolvedQueries = await Promise.all(groups.query.map((sources) => this.resolveGroup(sources)));
+      if (dbSnapshot !== undefined) {
+        for (const query of resolvedQueries) {
+          requests.push({ ...common, query: { dataset: query }, database: dbSnapshot });
+        }
+      } else {
+        const resolvedSubjects = await Promise.all(groups.subject.map((sources) => this.resolveGroup(sources)));
+        for (const query of resolvedQueries) {
+          for (const subject of resolvedSubjects) {
+            requests.push({ ...common, query: { dataset: query }, subject: { dataset: subject } });
+          }
+        }
       }
     }
     return this.deps.enqueueAll(requests);
@@ -1023,15 +1704,27 @@ export class SearchDraft {
    * line reads none for it.
    */
   private printsText(): boolean {
+    return this.printsKind() !== null;
+  }
+
+  /**
+   * What the run of the draft's argv prints in place of a search (`printsText`): help or version, or null for a search, as the
+   * engine's latest answer says (`start.prints`, validation ok). Run LOSAT reads it once the validation is idle. Between an
+   * edit and its answer the older answer stands (the app cannot know before the engine answers that a word makes the argv
+   * print or not); it is not set aside at every edit, which would flip the line on each edit of an ordinary search (line
+   * WQA's D20 round 4, 2026-11-23). The run count does not take the older answer for other words (`runCount`); the line
+   * under the button reads the answer that the count reads (`shownPrintsKind`, line WQA's D33 R2 L-c).
+   */
+  printsKind(): PrintedKind | null {
     const { start, validation } = this.state.get();
-    return validation.state === 'ok' && (start?.prints ?? null) !== null;
+    return validation.state === 'ok' ? (start?.prints ?? null) : null;
   }
 
   /**
    * The one run of an argv that prints the command line's help or version (`printsText`): without inputs (the
    * coordinator gives it none), with the registry file of its -conffile, which the command line reads before the help.
    */
-  private enqueuePrinting(): Promise<EnqueueAllResult> {
+  private enqueuePrinting(): Promise<SubmitResult> {
     const { program, threads, title } = this.state.get();
     let extra: readonly string[];
     try {
@@ -1079,12 +1772,36 @@ export class SearchDraft {
    * downloaded: the sentence that asks for it; undefined when there is none.
    */
   private fileProblem(): string | undefined {
-    const { program, values, description, counts } = this.state.get();
+    const state = this.state.get();
+    const { program, values, description, counts, filteringDb, subjectSource, database, validation } = state;
+    const noTaxidExpansion = subjectSource === 'database' && database.filterValues[NO_TAXID_EXPANSION_FLAG] === true;
+    const wmTaxidConflict = noTaxidExpansion && isWindowMaskerTaxidActive(program, values[program]);
+    if (subjectSource === 'database') {
+      const mask = dbMaskState(database.filterValues);
+      if (mask.mode !== 'none' && mask.value.trim() === '') return dbMaskMissingMessage(mask.mode);
+    }
+    if (wmTaxidConflict && validation.state !== 'invalid') return NO_TAXID_EXPANSION_WM_CONFLICT;
     for (const section of describedSections(programById(program), description?.parameters)) {
       for (const field of section.fields) {
+        if (field.kind === 'database') {
+          if (values[program][field.flag] === true) {
+            if (filteringDb.scanning !== undefined) return readingDatabaseMessage('repeats database', filteringDb.scanning);
+            const refusal = repeatsRefusal(state);
+            if (refusal !== undefined) return refusal;
+            if (filteringDb.discovery !== undefined && filteringDb.selected === undefined) {
+              return noMatchingDatabaseMessage(filteringDb.discovery, field.database?.kind ?? 'nucleotide', field.label);
+            }
+            if (filteringDb.remembered !== undefined) return chooseAgainMessage(rememberedPickKind(filteringDb.remembered));
+            return field.database?.missing ?? `Choose a database for ${field.label}.`;
+          }
+          continue;
+        }
         if (field.kind !== 'file') continue;
         if (values[program][field.flag] === true) return field.file?.missing ?? `Choose the file for ${field.label}`;
         // The taxonomy ID of the same row: typed, and its counts downloaded.
+        // Skip prompting to download counts when the real engine already rejected `-window_masker_taxid`
+        // as incompatible with `-no_taxid_expansion`, so submit reports the engine's exact refusal.
+        if (wmTaxidConflict) continue;
         const taxid = field.file?.taxid;
         const typed = taxid === undefined ? undefined : values[program][taxid.flag];
         if (taxid === undefined || (typed !== true && (typeof typed !== 'string' || typed.trim() === ''))) continue;
@@ -1093,11 +1810,49 @@ export class SearchDraft {
         if (counts[id] === undefined) return `Download the counts for ${id}.`;
       }
     }
+    const usesFilteringDb =
+      program === 'blastn' && typeof values.blastn[FILTERING_DB_FLAG] === 'string' && values.blastn[FILTERING_DB_FLAG] !== '';
+    try {
+      this.assembleRunDirectory(state, this.activeDatabaseFilterFiles(state), usesFilteringDb);
+    } catch (error) {
+      return messageOf(error);
+    }
     return undefined;
+  }
+
+  private activeDatabaseFilterFiles(state: DraftState): Readonly<Record<string, File>> {
+    if (state.subjectSource !== 'database') return {};
+    const described = state.description === undefined ? undefined : new Set(state.description.parameters.map((option) => option.flag));
+    const active: Record<string, File> = {};
+    for (const field of DB_FILE_FILTER_FIELDS) {
+      if (described !== undefined && !described.has(field.flag)) continue;
+      const file = state.database.filterFiles[field.flag];
+      if (file !== undefined) active[field.flag] = file;
+    }
+    return active;
+  }
+
+  private assembleRunDirectory(
+    state: DraftState,
+    activeFilterFiles: Readonly<Record<string, File>>,
+    usesFilteringDb: boolean,
+  ): AssembledSearchDirectory {
+    const { querySource, queryFile, subjectSource, database, filteringDb } = state;
+    return assembleSearchDirectory({
+      ...(subjectSource === 'database' && database.discovery !== undefined && database.selected !== undefined
+        ? { subjectDb: { discovery: database.discovery, selectedName: database.selected }, filterFiles: activeFilterFiles }
+        : {}),
+      ...(usesFilteringDb && filteringDb.discovery !== undefined && filteringDb.selected !== undefined
+        ? { filteringDb: { discovery: filteringDb.discovery, selectedName: filteringDb.selected } }
+        : {}),
+      ...(querySource !== 'fasta' && queryFile.file !== undefined ? { queryFile: queryFile.file } : {}),
+    });
   }
 
   /** A box of accessions only, fetched or not yet: it is not searched. */
   private accessionProblem(role: InputRole): string | undefined {
+    if (role === 'query' && this.state.get().querySource !== 'fasta') return undefined;
+    if (role === 'subject' && this.state.get().subjectSource === 'database') return undefined;
     const accessions = accessionLines(this.role(role).paste);
     if (accessions === undefined) return undefined;
     const title = role === 'query' ? 'query' : 'subject';
@@ -1109,6 +1864,43 @@ export class SearchDraft {
   }
 
   private problemOf(role: InputRole): { readonly message: string; readonly short: string } | undefined {
+    if (role === 'query' && this.state.get().querySource !== 'fasta') {
+      const { querySource, queryFile } = this.state.get();
+      if (queryFile.file === undefined) {
+        const message =
+          querySource === 'pssm'
+            ? 'Choose a PSSM checkpoint file (-in_pssm).'
+            : 'Choose a multiple sequence alignment file (-in_msa).';
+        return { message, short: message };
+      }
+      if (normalizeRunPath(queryFile.file.name) === undefined) {
+        const message = `Invalid file name: "${queryFile.file.name}".`;
+        return { message, short: message };
+      }
+      return undefined;
+    }
+    if (role === 'subject' && this.state.get().subjectSource === 'database') {
+      const { database, program } = this.state.get();
+      if (database.scanning !== undefined) {
+        const message = readingDatabaseMessage('database', database.scanning);
+        return { message, short: message };
+      }
+      if (database.discovery === undefined) {
+        const message =
+          database.remembered !== undefined
+            ? chooseAgainMessage(rememberedPickKind(database.remembered))
+            : 'Choose a local BLAST database folder or files.';
+        return { message, short: message };
+      }
+      if (database.selected === undefined) {
+        const desc = programById(program);
+        const message = noMatchingDatabaseMessage(database.discovery, desc.subject, desc.label);
+        return { message, short: message };
+      }
+      const refusal = dbRefusal(this.state.get());
+      if (refusal !== undefined) return { message: refusal, short: refusal };
+      return undefined;
+    }
     const draft = this.role(role);
     const title = role === 'query' ? 'query' : 'subject';
     const label = role === 'query' ? 'Query' : 'Subject';
@@ -1174,21 +1966,27 @@ export class SearchDraft {
   }
 
   /** The inputs of the role's runs: all sources together, or one per source (Separate). */
-  private inputGroups(role: InputRole): ReadonlyArray<{ readonly name: string; readonly sources: readonly DraftSource[] }> {
+  private inputGroups(role: InputRole): ReadonlyArray<readonly DraftSource[]> {
     const draft = this.role(role);
     const usable = draft.sources.filter((source) => source.status === 'ready');
     if (draft.mode === 'separate' && usable.length > 1) {
       // A source whose records are all excluded has nothing to search alone.
       return usable
         .filter((source) => includedOf(source).length > 0 || (source.base?.records.length ?? 0) === 0)
-        .map((source) => ({ name: nameOf(source, role), sources: [source] }));
+        .map((source) => [source]);
     }
-    return usable.length === 0 ? [] : [{ name: this.inputName(role), sources: usable }];
+    return usable.length === 0 ? [] : [usable];
   }
 
-  private async resolveGroup(group: { readonly name: string; readonly sources: readonly DraftSource[] }) {
-    const revisionIds = await Promise.all(group.sources.map((source) => this.revisionFor(source)));
-    return { name: group.name, revisionIds };
+  /**
+   * An input of a run, from its sources: the user's file name where it is the user's file as given, otherwise (it is a file that
+   * LOSAT makes) what it is made of, and the revisions. The name of a made input is the run's, given by the coordinator. What it
+   * is made of is made here, when the run is resolved, not when the runs are counted (runCount): it reads the record tables.
+   */
+  private async resolveGroup(sources: readonly DraftSource[]) {
+    const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
+    const from = fromOf(sources);
+    return from === undefined ? { name: readSources(sources)[0]!.file.name, revisionIds } : { revisionIds, from };
   }
 
   // --- asynchronous work ------------------------------------------------------------------
@@ -1287,43 +2085,63 @@ export class SearchDraft {
     return fastaParser(programById(this.state.get().program), role);
   }
 
-  /** The engine's reader of the role's input now: the program's, with the data loaders of the latest validation. */
+  /** The engine's reader of the role's input now: the program's, with the data loaders and `-parse_deflines` of the latest validation. */
   private readerOf(role: InputRole): FastaReader {
-    const { program, dataLoaders } = this.state.get();
-    return { program, role, dataLoaders };
+    const { program, dataLoaders, parseDeflines } = this.state.get();
+    return { program, role, dataLoaders, parseDeflines };
   }
 
   /**
-   * The validation says that the run reads its inputs with the data loaders on or off (`dataLoaders`), as the CLI
-   * reads them under the argv's registry (line WQA's D16, 2026-11-20): where that changes, the sources that the reader
-   * refused are read again (a first line that may be a Seq-id is data with the loaders off), and the rest checked again.
+   * Applies the reader settings (`dataLoaders` and `parseDeflines`) reported by validation. When
+   * `parseDeflines` changes, every source's cached record tables are cleared and every source is
+   * reindexed (record lengths and stops can change for records whose Seq-id names the other
+   * molecule). When only `dataLoaders` changes (line WQA's D16, 2026-11-20), failed sources are
+   * read again and the rest checked again.
    */
-  private setDataLoaders(dataLoaders: boolean): void {
-    if (this.state.get().dataLoaders === dataLoaders) return;
-    this.set({ dataLoaders });
+  private setReaderSettings(dataLoaders: boolean | undefined, parseDeflines: boolean | undefined): void {
+    const current = this.state.get();
+    const loadersChanged = dataLoaders !== undefined && current.dataLoaders !== dataLoaders;
+    const parseChanged = parseDeflines !== undefined && current.parseDeflines !== parseDeflines;
+    if (!loadersChanged && !parseChanged) return;
+    this.set({
+      ...(loadersChanged ? { dataLoaders } : {}),
+      ...(parseChanged ? { parseDeflines } : {}),
+    });
     for (const role of ROLES) {
       for (const source of this.role(role).sources) {
-        if (source.status === 'failed') this.reindex(role, source.key, this.parserOf(role));
+        if (parseChanged) this.reindex(role, source.key, this.parserOf(role), true);
+        else if (source.status === 'failed') this.reindex(role, source.key, this.parserOf(role));
         else this.scheduleCheck(role, source.key, 0);
       }
     }
   }
 
-  /** Reads a source again with `parser`; settles once it is read (or once its table of that kind is back). */
-  private reindex(role: InputRole, key: string, parser: FastaParserKind): Promise<void> {
+  /** Reads a source again with `parser`; settles once it is read (or once its table of that kind is back). When `fresh` is true, cached tables are discarded and the source is rescanned while exclusions stay in the source's `excludedKeys`. */
+  private reindex(role: InputRole, key: string, parser: FastaParserKind, fresh = false): Promise<void> {
     const source = this.role(role).sources.find((s) => s.key === key);
     if (source === undefined) return Promise.resolve();
+    const task = `${role}:${key}`;
     // A pending index of the pasted text would read it again after this one (and drop the exclusions made since).
     if (key === PASTE_KEY) this.cancelTask(`paste:${role}`);
-    // The table of the kind that the source leaves is kept, with its exclusions, for a program that reads it again.
-    const tables: Partial<Record<FastaParserKind, SourceTable>> = { ...source.tables };
-    if (source.base !== undefined) {
-      tables[source.parser] = { base: source.base, excluded: source.excluded, ...(source.indexMs === undefined ? {} : { indexMs: source.indexMs }) };
+    // Cache the table of the kind the source leaves unless `fresh` clears all cached tables
+    // (a `-parse_deflines` change invalidates every cached table); exclusions belong to the
+    // source (`excludedKeys`) so they survive mode changes while newly parsed records enter
+    // as included (line WQA's D16, Owner Q2=B).
+    const tables: Partial<Record<FastaParserKind, SourceTable>> = fresh ? {} : { ...source.tables };
+    if (!fresh && source.base !== undefined) {
+      tables[source.parser] = { base: source.base, ...(source.indexMs === undefined ? {} : { indexMs: source.indexMs }) };
     }
-    const kept = tables[parser];
+    const kept = fresh ? undefined : tables[parser];
     delete tables[parser];
     this.updateSource(role, key, (s) => {
-      const next: DraftSource = { ...s, parser, tables, ...(kept === undefined ? { status: 'indexing', excluded: [] } : { status: 'ready', base: kept.base, excluded: kept.excluded }) };
+      const next: DraftSource = {
+        ...s,
+        parser,
+        tables,
+        ...(kept === undefined
+          ? { status: 'indexing', excluded: [] }
+          : { status: 'ready', base: kept.base, excluded: excludedIndicesFor(kept.base.records, s.excludedKeys) }),
+      };
       if (kept === undefined) delete (next as { base?: unknown }).base;
       delete (next as { check?: unknown }).check;
       delete (next as { error?: unknown }).error;
@@ -1334,8 +2152,9 @@ export class SearchDraft {
     });
     if (kept !== undefined) {
       // An index of the kind that was left, still running, must not replace this table.
-      this.nextGeneration(`${role}:${key}`);
+      this.nextGeneration(task);
       this.scheduleCheck(role, key, 0);
+      this.recheckReaderErrors(role, key);
       return Promise.resolve();
     }
     const read = this.index(role, key, source.file, parser, source.sourceId);
@@ -1380,7 +2199,7 @@ export class SearchDraft {
         sourceId: id,
         status: 'ready',
         base,
-        excluded: [],
+        excluded: excludedIndicesFor(base.records, source.excludedKeys),
         check: { state: 'pending' },
         indexMs: this.deps.now() - started,
         ...(head === undefined ? {} : { head }),
@@ -1421,7 +2240,12 @@ export class SearchDraft {
     first: { ref: SourceRef | undefined; sourceId: string | undefined; head: string | undefined; lead: InputLead | undefined },
   ): boolean {
     const inForce = this.readerOf(role);
-    if (inForce.program === reader.program && inForce.dataLoaders === reader.dataLoaders) return false;
+    if (
+      inForce.program === reader.program &&
+      inForce.dataLoaders === reader.dataLoaders &&
+      inForce.parseDeflines === reader.parseDeflines
+    )
+      return false;
     const { ref, sourceId, head, lead } = first;
     this.updateSource(role, key, (source) => ({
       ...source,
@@ -1463,14 +2287,14 @@ export class SearchDraft {
       return;
     }
     const reader = this.readerOf(role);
-    const { program, dataLoaders } = reader;
+    const { program, dataLoaders, parseDeflines } = reader;
     const started = this.deps.now();
     let check: SourceCheck;
     try {
       const revisionId = await this.revisionFor(source);
       // A source removed meanwhile is not checked (nor cached).
       if (source.sourceId === undefined || !this.formSources.has(source.sourceId)) return;
-      const key = `${program}|${role}|${dataLoaders}|${revisionId}`;
+      const key = `${program}|${role}|${dataLoaders}|${parseDeflines}|${revisionId}`;
       let verdict = this.verdicts.get(key);
       if (verdict === undefined) {
         verdict = this.deps.data.checkInput(reader, [revisionId]);
@@ -1490,7 +2314,13 @@ export class SearchDraft {
     } catch (error) {
       check = { state: 'error', message: messageOf(error), ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
-    if (this.generations.get(task) !== generation || this.state.get().program !== program || this.state.get().dataLoaders !== dataLoaders) return;
+    if (
+      this.generations.get(task) !== generation ||
+      this.state.get().program !== program ||
+      this.state.get().dataLoaders !== dataLoaders ||
+      this.state.get().parseDeflines !== parseDeflines
+    )
+      return;
     const checkMs = this.deps.now() - started;
     this.updateSource(role, key, (s) =>
       s.excluded === source.excluded && s.base === source.base ? { ...s, check, checkMs } : s,
@@ -1501,7 +2331,7 @@ export class SearchDraft {
   /**
    * The sources that a Combined run of the query reads before `source`: every source of the run's
    * input before it, whose bytes the run passes as they are, those without records too
-   * (`DataService.runInputBytes`; review L-a, 2026-11-20). None otherwise, and none when a source
+   * (`DataService.assembleRunInput`; review L-a, 2026-11-20). None otherwise, and none when a source
    * before ends the input with its reader's error, or `source` cannot follow them: a run then does
    * not read `source` after them, and its own check stands.
    */
@@ -1510,7 +2340,7 @@ export class SearchDraft {
     if (role !== 'query' || draft.mode !== 'combined' || cannotFollow(draft.sources, source)) return [];
     const at = draft.sources.findIndex((s) => s.key === source.key);
     const before = draft.sources.slice(0, Math.max(0, at)).filter((s) => s.status === 'ready');
-    return before.some((s) => s.base?.readerError !== undefined) ? [] : before;
+    return before.some((s) => endsInput(s.base)) ? [] : before;
   }
 
   /**
@@ -1545,6 +2375,7 @@ export class SearchDraft {
   }
 
   private scheduleValidation(): void {
+    this.askStart();
     // A validation of an older argv that is still running is not shown.
     this.nextGeneration('validate');
     this.debounce('validate', () => this.track(this.validateInTurn()));
@@ -1577,20 +2408,58 @@ export class SearchDraft {
     return turn;
   }
 
+  /** The program and the words of the Additional options as one key; undefined where they cannot be read (an unclosed quote, a word that the form sets). */
+  private extraKey(): string | undefined {
+    try {
+      return JSON.stringify([this.state.get().program, this.extraWords()]);
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** The argv that the draft would validate and run now (names of the inputs as the argv gives them); throws where it cannot be built. */
+  private currentArgv(): readonly string[] {
+    const state = this.state.get();
+    const { program, querySource, queryFile, subjectSource } = state;
+    const querySpec =
+      querySource !== 'fasta'
+        ? {
+            queryFile: {
+              flag: querySource === 'pssm' ? ('-in_pssm' as const) : ('-in_msa' as const),
+              name:
+                (queryFile.file === undefined ? undefined : normalizeRunPath(queryFile.file.name)) ??
+                (querySource === 'pssm' ? 'query.pssm' : 'query.msa'),
+            },
+          }
+        : { queryName: this.inputName('query') };
+    return buildArgv({
+      program,
+      ...querySpec,
+      ...(subjectSource === 'database'
+        ? { databaseName: argvDatabaseName(state) }
+        : { subjectName: this.inputName('subject') }),
+      // A repeats database that -filtering_db cannot name is not in the parameters: the option is on without it.
+      parameters: this.parameters(),
+      extra: this.extraWords(),
+    });
+  }
+
   private async validate(): Promise<void> {
     const generation = this.generations.get('validate');
-    const { program } = this.state.get();
+    const extraKey = this.extraKey();
+    const state = this.state.get();
+    const { program } = state;
+    // A database that its option's list cannot carry (-db, -filtering_db): the argv asked about leaves its name out
+    // (`argvDatabaseName`; no writer writes a list that the command line cannot read back), and the check says why unless
+    // the words print help or the version, which read no database, as in the tool tabs and on the command line (NCBI
+    // BLAST+ 2.17.0 prints its help for `blastn -db 'q"d/ndb' -help`; line WW, WW4d R2).
+    const refusal = databaseNameRefusal(state);
     let argv: readonly string[];
     try {
-      argv = buildArgv({
-        program,
-        queryName: this.inputName('query'),
-        subjectName: this.inputName('subject'),
-        parameters: this.parameters(),
-        extra: this.extraWords(),
-      });
+      argv = this.currentArgv();
     } catch (error) {
-      // No argv, so no start of one: the -conffile row goes with the words that named the file.
+      // No argv, so no start of one: the -conffile row goes with the words that named the file, and the words print nothing.
+      if (extraKey !== undefined) this.noteStart(extraKey, null);
       this.set({ validation: { state: 'invalid', message: messageOf(error) }, start: undefined });
       return;
     }
@@ -1598,8 +2467,9 @@ export class SearchDraft {
     let validation: Validation;
     let start: StartInfo | undefined;
     let registry: ChosenRegistryFile | undefined;
-    // The data loaders of the argv's run, where the engine found the argv valid.
+    // The reader settings of the argv's run, where the engine read them.
     let dataLoaders: boolean | undefined;
+    let parseDeflines: boolean | undefined;
     // Whether the engine answered (its start did), whatever the verdict.
     let answered = false;
     try {
@@ -1608,9 +2478,12 @@ export class SearchDraft {
       // ABI v2 does not run) has the engine's message, as validate gives it.
       const started = await this.deps.engine.start(argv);
       answered = true;
+      if (extraKey !== undefined) this.noteStart(extraKey, started.ok ? started.start.prints : null);
       // A newer change came meanwhile: its validation follows, and this one reads no file.
       if (this.generations.get('validate') !== generation) return;
-      if (!started.ok) {
+      if (refusal !== undefined && !(started.ok && started.start.prints !== null)) {
+        validation = { state: 'invalid', message: refusal };
+      } else if (!started.ok) {
         validation = { state: 'invalid', message: started.message };
       } else {
         start = started.start;
@@ -1620,6 +2493,7 @@ export class SearchDraft {
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
         if (result.dataLoaders !== undefined) dataLoaders = result.dataLoaders;
+        if (result.parseDeflines !== undefined) parseDeflines = result.parseDeflines;
       }
     } catch (error) {
       // The chosen file changed or went after it was chosen: the browser no longer reads it.
@@ -1631,7 +2505,7 @@ export class SearchDraft {
     if (this.generations.get('validate') !== generation) return;
     this.validArgv = validation.state === 'ok' ? argv : undefined;
     this.set({ validation, start });
-    if (dataLoaders !== undefined) this.setDataLoaders(dataLoaders);
+    this.setReaderSettings(dataLoaders, parseDeflines);
     this.prepareEngine();
     if (answered) void this.askOptionsAgain();
   }
@@ -1650,13 +2524,24 @@ export class SearchDraft {
    * that of the largest run.
    */
   private prepareEngine(): void {
-    const { threads, validation } = this.state.get();
+    const { threads, validation, querySource, queryFile, subjectSource, database } = this.state.get();
     if (this.deps.engine.prepare === undefined || validation.state !== 'ok') return;
     let inputBytes = 0;
-    for (const role of ROLES) {
-      const groups = this.inputGroups(role);
-      if (groups.length === 0) return;
-      inputBytes += Math.max(...groups.map((group) => group.sources.reduce((sum, source) => sum + source.size, 0)));
+    if (querySource !== 'fasta') {
+      if (queryFile.file === undefined) return;
+      inputBytes += queryFile.file.size;
+    } else {
+      const queryGroups = this.inputGroups('query');
+      if (queryGroups.length === 0) return;
+      inputBytes += Math.max(...queryGroups.map((sources) => sources.reduce((sum, source) => sum + source.size, 0)));
+    }
+    if (subjectSource === 'database') {
+      if (database.discovery === undefined || database.selected === undefined) return;
+      inputBytes += database.discovery.totalBytes;
+    } else {
+      const subjectGroups = this.inputGroups('subject');
+      if (subjectGroups.length === 0) return;
+      inputBytes += Math.max(...subjectGroups.map((sources) => sources.reduce((sum, source) => sum + source.size, 0)));
     }
     this.deps.engine.prepare({ requestedThreads: threads, inputBytes, ...(this.validArgv === undefined ? {} : { argv: this.validArgv }) });
   }
@@ -1791,9 +2676,34 @@ interface ChosenRegistryFile extends RegistryFile {
   readonly file: File;
 }
 
-/** Whether the form holds inputs: a pasted text (accessions too) or a source of either role. */
+/** The pick of a database read from files: its discovery, the selected database and whether a makeblastdb run made it. */
+function databasePick(discovery: BlastDbDiscovery, selected: string | undefined, options: DatabaseFilesOptions): DatabasePickDraft {
+  return Object.freeze({
+    discovery,
+    ...(selected === undefined ? {} : { selected }),
+    ...(options.made === true ? { made: true as const } : {}),
+  });
+}
+
+/** Re-evaluates the selected subject database when switching to a program with a different subject molecule type. */
+function reselectDatabaseForKind(database: SubjectDatabaseDraft, kind: SequenceKind): SubjectDatabaseDraft {
+  if (database.discovery === undefined) return database;
+  const matches = matchingDatabases(database.discovery, kind);
+  if (database.selected !== undefined && matches.some((db) => db.name === database.selected)) return database;
+  const nextSelected = defaultDatabase(matches)?.name;
+  const { selected: _prev, ...rest } = database;
+  void _prev;
+  return Object.freeze(nextSelected === undefined ? rest : { ...rest, selected: nextSelected });
+}
+
+/** Whether the form holds inputs: a pasted text (accessions too), a FASTA source, or a chosen local database. */
 export function holdsInputs(state: DraftState): boolean {
-  return ROLES.some((role) => state[role].paste !== '' || state[role].sources.length > 0);
+  return (
+    ROLES.some((role) => state[role].paste !== '' || state[role].sources.length > 0) ||
+    state.queryFile?.file !== undefined ||
+    state.database?.discovery !== undefined ||
+    state.filteringDb?.discovery !== undefined
+  );
 }
 
 /** The included records of a ready source. */
@@ -1804,18 +2714,27 @@ export function includedOf(source: DraftSource): readonly DatasetRecord[] {
 /**
  * The sources whose records a Combined run reads, in order: those with included records or the
  * reader's error, up to the first with the error, which ends the run's input
- * (`DataService.runInputBytes`, line WQA's D10, 2026-11-19).
+ * (`DataService.assembleRunInput`, line WQA's D10, 2026-11-19).
  */
 function combinedSources(sources: readonly DraftSource[]): readonly DraftSource[] {
-  const read: DraftSource[] = [];
-  for (const source of sources) {
-    if (source.status !== 'ready') continue;
-    const stops = source.base?.readerError !== undefined;
-    if (includedOf(source).length === 0 && !stops) continue;
-    read.push(source);
-    if (stops) break;
-  }
-  return read;
+  return readSources(sources.filter((source) => source.status === 'ready')).filter(
+    (source) => includedOf(source).length > 0 || endsInput(source.base),
+  );
+}
+
+/**
+ * The sources that a run's input reads, in order: up to and with the first whose reading ends with the reader's error, which
+ * ends the input, the engine reading no record after it (`DataService.assembleRunInput`, line WQA's D10, 2026-11-19). The one
+ * place in the draft that cuts a list of sources there: the readiness of a source after it (combinedSources), the name of the
+ * input (inputName) and the words that say what it is made of (fromOf, line WQA's D22) take their sources from it, so that the name
+ * and the words name what the bytes hold. `sourcesBefore` and `queryEndBefore` ask the same question of one source, with
+ * `endsInput`, the one test of it (domain/dataset.ts). `DataService.assembleRunInput` is the data layer's own reading of the same
+ * revisions: it needs the error's offset to keep the bytes after the records, and it is outside the draft (a layer, and held by
+ * D17), so it tests the same field there.
+ */
+function readSources(sources: readonly DraftSource[]): readonly DraftSource[] {
+  const stop = sources.findIndex((source) => endsInput(source.base));
+  return stop < 0 ? sources : sources.slice(0, stop + 1);
 }
 
 /** Whether what a run reads of a source starts without a defline (review M2, 2026-11-20). */
@@ -1842,13 +2761,13 @@ export function cannotFollowText(source: DraftSource): string {
 
 /**
  * The source before `source` whose reader's error ends a Combined query input, after which the run
- * reads nothing (`DataService.runInputBytes`): `source` is not searched (review L2, 2026-11-20). A
+ * reads nothing (`DataService.assembleRunInput`): `source` is not searched (review L2, 2026-11-20). A
  * source that cannot follow another input ends no run: no run starts (review L-c, 2026-11-20).
  */
 export function queryEndBefore(sources: readonly DraftSource[], source: DraftSource): DraftSource | undefined {
   for (const before of sources) {
     if (before.key === source.key) return undefined;
-    if (before.status === 'ready' && before.base?.readerError !== undefined && !cannotFollow(sources, before)) return before;
+    if (before.status === 'ready' && endsInput(before.base) && !cannotFollow(sources, before)) return before;
   }
   return undefined;
 }
@@ -1875,8 +2794,47 @@ export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefin
   return records.some((record) => record.length > 0) ? 'excluded' : 'none';
 }
 
-function nameOf(source: DraftSource, role: InputRole): string {
-  return source.origin === 'paste' ? PASTED_NAMES[role] : source.name;
+/** Whether the sources are one file of the user's, with every record in: the bytes of the run's input are the file's own. */
+function isFileAsGiven(sources: readonly DraftSource[]): boolean {
+  // Of the sources that the run reads: a Combined input whose first file ends with the reader's error is that file.
+  const read = readSources(sources);
+  return read.length === 1 && read[0]!.origin === 'file' && read[0]!.excluded.length === 0;
+}
+
+/**
+ * What an input made of `sources` is made of, for the run's snapshot; undefined where it is the user's file as given. Only the
+ * sources that the run reads (readSources), and of the records left out the first few IDs and their number: a file with a
+ * million records and ten kept has a million left out, which the page names three of.
+ */
+function fromOf(sources: readonly DraftSource[]): readonly InputPart[] | undefined {
+  if (isFileAsGiven(sources)) return undefined;
+  return readSources(sources).map((source) => ({
+    // The user's file by its own name (a compressed file by the name that the user gave), pasted text as such.
+    name: source.origin === 'paste' ? 'pasted text' : source.file.name,
+    records: includedOf(source).length,
+    leftOut: leftOutIdsOf(source),
+    leftOutCount: source.excluded.length,
+  }));
+}
+
+/**
+ * The IDs of the first records that a source leaves out, as the page names them: a record without a title by its place in the
+ * file (`record 3`), a record whose ID another record has too by its place (`r1 (#2)`, the number of the card's list).
+ */
+function leftOutIdsOf(source: DraftSource): readonly string[] {
+  const table = source.base?.records ?? [];
+  const named = source.excluded.slice(0, MOST_LEFT_OUT_IDS);
+  // How many records have the ID of each, in one pass over the table.
+  const counts = new Map<string, number>(named.map((index) => [table[index]?.id ?? '', 0]));
+  for (const record of table) {
+    const count = counts.get(record.id);
+    if (count !== undefined) counts.set(record.id, count + 1);
+  }
+  return named.map((index) => {
+    const id = table[index]?.id ?? '';
+    if (id === '') return `record ${index + 1}`;
+    return (counts.get(id) ?? 0) > 1 ? `${id} (#${index + 1})` : id;
+  });
 }
 
 function describeSource(source: DraftSource): string {
@@ -1904,4 +2862,44 @@ function headText(bytes: Uint8Array): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Why a repeats database cannot be BLASTN's `-filtering_db`: a name that the option's list cannot carry (`listNameRefusal`). */
+function filteringDbRefusal(name: string): string | undefined {
+  return listNameRefusal({ flag: FILTERING_DB_FLAG }, name, 'database');
+}
+
+/** Why the database chosen cannot be `-db`: a name that the option's list cannot carry (`listNameRefusal`). */
+function dbRefusal(state: Pick<DraftState, 'subjectSource' | 'database'>): string | undefined {
+  const { subjectSource, database } = state;
+  if (subjectSource !== 'database' || database.selected === undefined) return undefined;
+  return listNameRefusal({ flag: DB_FLAG }, database.selected, 'database');
+}
+
+/**
+ * Why a database chosen cannot be written in its option's list (`-db`, then BLASTN's `-filtering_db`): what the check
+ * says unless the words print help or the version (line WW, WW4d R2), and what "Run LOSAT" says.
+ */
+function databaseNameRefusal(state: Pick<DraftState, 'program' | 'values' | 'filteringDb' | 'subjectSource' | 'database'>): string | undefined {
+  return dbRefusal(state) ?? repeatsRefusal(state);
+}
+
+/**
+ * The `-db` name of the argv that the check asks about: the database chosen, or `database` while none is chosen or the
+ * one chosen cannot be written (`dbRefusal`; the check then refuses, unless the words print help or the version, whose
+ * run reads no database and has no `-db`).
+ */
+function argvDatabaseName(state: Pick<DraftState, 'subjectSource' | 'database'>): string {
+  const selected = state.database.selected;
+  return selected === undefined || dbRefusal(state) !== undefined ? 'database' : selected;
+}
+
+/**
+ * Why the repeats database chosen cannot be the program's `-filtering_db` while the option is on (`filteringDbRefusal`;
+ * the option is then written without a database): what the check, the line above "Run LOSAT" and "Run LOSAT" say.
+ */
+function repeatsRefusal(state: Pick<DraftState, 'program' | 'values' | 'filteringDb'>): string | undefined {
+  const { program, values, filteringDb } = state;
+  if (values[program][FILTERING_DB_FLAG] !== true || filteringDb.selected === undefined) return undefined;
+  return filteringDbRefusal(filteringDb.selected);
 }

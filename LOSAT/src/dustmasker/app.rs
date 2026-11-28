@@ -26,20 +26,22 @@ pub(super) fn run(
         Ok(output) => output,
         Err(error) => return diag.run_arg_exception(error),
     };
+    // LOSAT Web's refusal of an output that it does not write (`OpenFiles::create`), as soon as
+    // `-out` is opened (windowmasker's place and words).
+    if let Some(reason) = output.refusal() {
+        return diag.refuse(&work::unsupported(reason));
+    }
     let integer = |name| args.integer(name).expect("an integer key with a default");
     let options = Options {
-        input: args.value("in").expect("-in has a default"),
-        infmt: args.value("infmt").expect("-infmt has a default"),
+        input: args.os_value("in").expect("-in has a default"),
+        infmt: args.bytes("infmt").expect("-infmt has a default"),
         outfmt: args.value("outfmt").expect("-outfmt has a default"),
         window: integer("window"),
         level: integer("level"),
         linker: integer("linker"),
         parse_seqids: args.flag("parse_seqids"),
         hard_masking: args.flag("hard_masking"),
-        blastdb_registry: match &settings.blastdb {
-            Ok(value) => Ok(value.as_deref()),
-            Err(reason) => Err(reason.as_str()),
-        },
+        database: settings.database(),
     };
     match work::run(&options, stdin, &mut output, diag) {
         Ok(()) => 0,

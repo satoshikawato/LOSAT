@@ -1,0 +1,1360 @@
+import { describe, expect, it } from 'vitest';
+import { sha256Hex } from 'losat';
+import type { EngineRunRequest } from 'losat/ports';
+import { Coordinator } from '../../src/application/coordinator';
+import { holdsInputs, SearchDraft } from '../../src/application/draft';
+import { ResultsBrowser } from '../../src/application/results';
+import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
+import {
+  assembleSearchDirectory,
+  chooseAgainMessage,
+  databasePickKind,
+  databaseTaxonomy,
+  DB_HARD_MASK_FLAG,
+  defaultDatabase,
+  DB_SOFT_MASK_FLAG,
+  dbMaskMissingMessage,
+  dbMaskPlaceholder,
+  dbMaskState,
+  discoverBlastDatabaseNames,
+  discoverBlastDatabases,
+  duplicateRunFileMessage,
+  FILTERING_DB_FLAG,
+  isWindowMaskerTaxidActive,
+  matchingDatabases,
+  NO_TAXID_EXPANSION_FLAG,
+  NO_TAXID_EXPANSION_WM_CONFLICT,
+  noMatchingDatabaseMessage,
+  noTaxidExpansionConflicts,
+  normalizeRunPath,
+  parseAliasMetadata,
+  pickedFilePath,
+  pickedFolder,
+  primaryBlastDbName,
+  readingDatabaseMessage,
+  rememberedPickKind,
+} from '../../src/domain/blast-db';
+import { commandWords, toShellCommand, userArgv } from '../../src/domain/argv';
+import { hspTable } from '../../src/domain/hsp-table';
+import { outfmtOption } from '../../src/domain/output-format';
+import { approvedExceptions } from '../../src/domain/verification';
+import { DataService } from '../../src/infra/data/data-service';
+import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
+import { FakeEngine } from '../../src/infra/fake/fake-engine';
+import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import type { DatabaseMemory, DatabaseSlot, RememberedDatabase } from '../../src/ports/db-memory';
+import { NodeInflater } from './support/node-inflater';
+import { runEnd } from './support/run-end';
+
+const TEST_MTIME = 1_764_100_000_000;
+
+function diskFile(name: string, content: BlobPart, lastModified = TEST_MTIME): File {
+  return new File([content], name, { lastModified });
+}
+
+function fileWithRelPath(relPath: string, content: BlobPart = 'data', lastModified = TEST_MTIME): File {
+  const base = relPath.slice(relPath.lastIndexOf('/') + 1);
+  const f = new File([content], base, { type: 'application/octet-stream', lastModified });
+  Object.defineProperty(f, 'webkitRelativePath', { value: relPath, configurable: true });
+  return f;
+}
+
+function memoryStore(initial: Partial<Record<DatabaseSlot, RememberedDatabase>> = {}): DatabaseMemory & {
+  readonly data: Partial<Record<DatabaseSlot, RememberedDatabase>>;
+} {
+  const data: Partial<Record<DatabaseSlot, RememberedDatabase>> = { ...initial };
+  return {
+    data,
+    read: (slot) => data[slot],
+    write: (slot, value) => {
+      if (value === undefined) delete data[slot];
+      else data[slot] = value;
+    },
+  };
+}
+
+
+/**
+ * Makes the read of `file` that discovery does (its bytes: an alias file is read with its byte order mark) wait; the
+ * function returned gives the file's text.
+ */
+function delayRead(file: File): (text: string) => void {
+  let give: ((text: string) => void) | undefined;
+  let given: string | undefined;
+  file.arrayBuffer = () =>
+    new Promise<ArrayBuffer>((resolve) => {
+      give = (text) => resolve(new TextEncoder().encode(text).buffer as ArrayBuffer);
+      if (given !== undefined) give(given);
+    });
+  return (text) => {
+    given = text;
+    give?.(text);
+  };
+}
+describe('blast-db domain discovery & directory assembly', () => {
+  it('normalizes safe relative paths and rejects unsafe segments', () => {
+    expect(pickedFilePath(fileWithRelPath('mydb/nt.nin'))).toBe('mydb/nt.nin');
+    expect(pickedFilePath(fileWithRelPath('mydb\\sub\\nt.nin'))).toBe('mydb/sub/nt.nin');
+    expect(pickedFilePath(new File(['x'], 'plain.nin'))).toBe('plain.nin');
+    expect(normalizeRunPath('./sub/nt.nin')).toBe('sub/nt.nin');
+    expect(normalizeRunPath('/leading/nt.nin')).toBe('leading/nt.nin');
+    expect(pickedFilePath(fileWithRelPath('../escape.nin'))).toBeUndefined();
+    expect(pickedFilePath(fileWithRelPath('a/../b.nin'))).toBeUndefined();
+    expect(pickedFilePath(fileWithRelPath('a/./b.nin'))).toBeUndefined();
+    expect(pickedFilePath(fileWithRelPath('bad\0name.nin'))).toBeUndefined();
+  });
+
+  it('keeps spaces at the start and the end of a name: the file is mounted and named as it is called (S4-3)', () => {
+    expect(normalizeRunPath('ids.txt ')).toBe('ids.txt ');
+    expect(normalizeRunPath(' ids.txt')).toBe(' ids.txt');
+    expect(normalizeRunPath('./ my db / nt.nin ')).toBe(' my db / nt.nin ');
+    expect(normalizeRunPath('')).toBeUndefined();
+    expect(pickedFilePath(fileWithRelPath(' db/nt.nin '))).toBe(' db/nt.nin ');
+  });
+
+  it('uses case-sensitive NCBI FindBlastDBs extensions in sync discovery and primaryBlastDbName', () => {
+    expect(discoverBlastDatabaseNames(['db/nt.nin', 'db/NT.NIN', 'db/prot.pin', 'db/PROT.PIN'])).toEqual([
+      { name: 'db/nt', kind: 'nucleotide', entry: 'volume' },
+      { name: 'db/prot', kind: 'protein', entry: 'volume' },
+    ]);
+    expect(primaryBlastDbName(['db/vol.00.nin', 'db/vol.01.nin', 'db/all.nal'])).toBe('db/all');
+    expect(primaryBlastDbName(['db/ONLY.NIN'])).toBeUndefined();
+  });
+
+  it('parses TITLE and quoted/unquoted DBLIST from alias files', () => {
+    const meta = parseAliasMetadata('# comment\nTITLE Test Multi Volume DB\nDBLIST "vol 00" vol_01\n');
+    expect(meta).toEqual({ title: 'Test Multi Volume DB', dblist: ['vol 00', 'vol_01'] });
+  });
+
+  // Line WW, WW4d R1 (review finding 2): the lines of an alias file as NCBI's SeqDB reads them (LOSAT seqdb/alias.rs
+  // read_values: a key is the line's first word exactly, a tab is a space, a key given again replaces its value), and
+  // DBLIST's value as the one reader of a SeqDB name list (seqdbNames: only a space separates, a double quote quotes).
+  it('reads an alias file as SeqDB does: DBLIST split at spaces only, quotes inside a word, the last line of a key, the key exactly (line WW, WW4d R1)', () => {
+    expect(parseAliasMetadata('DBLIST vol\u3000a.00 vol\u3000a.01\n').dblist).toEqual(['vol\u3000a.00', 'vol\u3000a.01']);
+    expect(parseAliasMetadata('DBLIST a"b c"\n').dblist).toEqual(['a', 'b c']);
+    expect(parseAliasMetadata('DBLIST a\nDBLIST b\n').dblist).toEqual(['b']);
+    expect(parseAliasMetadata('DBLISTX a\n').dblist).toEqual([]);
+    expect(parseAliasMetadata('DBLIST\ta\tb \r\n').dblist).toEqual(['a', 'b']);
+    expect(parseAliasMetadata('  # DBLIST a\n  DBLIST "my vol.00" "my vol.01"\n').dblist).toEqual(['my vol.00', 'my vol.01']);
+    expect(parseAliasMetadata('DBLIST sub\\x\n').dblist).toEqual(['sub/x']);
+    expect(parseAliasMetadata('TITLE one\nTITLEX two\nDBLIST a\n')).toEqual({ title: 'one', dblist: ['a'] });
+    expect(parseAliasMetadata('TITLE one\nTITLE  two  words \n')).toEqual({ title: 'two  words', dblist: [] });
+  });
+
+  // Line WW, WW4d R2 (review N4): SeqDB reads an alias file's bytes as they are: a UTF-8 byte order mark is part of the
+  // first line's key, which is then no key it knows (NCBI BLAST+ 2.17.0 and native LOSAT, blastdbcmd -info, probe
+  // alias-r2: a first line `<BOM>TITLE t` gives no title, `<BOM>DBLIST a` no database list).
+  it('reads an alias file that starts with a byte order mark as SeqDB does: the mark is part of the first key (line WW, WW4d R2)', async () => {
+    const files = [
+      fileWithRelPath('db/t.nal', '﻿TITLE t\nDBLIST a\n'),
+      fileWithRelPath('db/m.nal', '﻿DBLIST m.00 m.01\n'),
+      ...['a', 'm.00', 'm.01'].flatMap((stem) => ['nin', 'nhr', 'nsq'].map((ext) => fileWithRelPath(`db/${stem}.${ext}`, ext))),
+    ];
+    const discovery = await discoverBlastDatabases(files);
+    const t = discovery.databases.find((db) => db.name === 'db/t');
+    expect(t).toBeDefined();
+    expect(t!.title).toBeUndefined();
+    // No DBLIST: the volumes of `m` are not hidden behind it (the alias lists nothing).
+    expect(discovery.databases.map((db) => db.name)).toEqual(['db/a', 'db/m', 'db/m.00', 'db/m.01', 'db/t']);
+  });
+
+  // Line WW (dev defect found by the WW4d R2 review): the database that an option reads is of one molecule kind.
+  it('names the primary database of the kind asked for, and of either kind when none is asked for (line WW, WW4d R2)', () => {
+    const names = ['db/p.pin', 'db/p.psq', 'db/nuc.nin', 'db/nuc.nsq'];
+    expect(primaryBlastDbName(names)).toBe('db/p');
+    expect(primaryBlastDbName(names, 'nucleotide')).toBe('db/nuc');
+    expect(primaryBlastDbName(names, 'protein')).toBe('db/p');
+    expect(primaryBlastDbName(['db/p.pin'], 'nucleotide')).toBeUndefined();
+  });
+
+  it('offers a multi-volume database whose volume names hold a non-ASCII space as one alias of its volumes (line WW, WW4d R1)', async () => {
+    const files = [
+      fileWithRelPath('db/vol\u3000a.nal', 'TITLE wide\nDBLIST vol\u3000a.00 vol\u3000a.01\n'),
+      ...['00', '01'].flatMap((n) => ['nin', 'nhr', 'nsq'].map((ext) => fileWithRelPath(`db/vol\u3000a.${n}.${ext}`, ext))),
+    ];
+    const discovery = await discoverBlastDatabases(files);
+    expect(discovery.databases).toEqual([
+      { name: 'db/vol\u3000a', kind: 'nucleotide', entry: 'alias', title: 'wide', volumes: ['vol\u3000a.00', 'vol\u3000a.01'] },
+    ]);
+  });
+
+  it('discovers single-volume, multi-volume aliases, molecule types, and folder-scoped taxonomy aux files without reading binary volumes', async () => {
+    let nsqReads = 0;
+    const nsq = fileWithRelPath('dbdir/multi.00.nsq', 'BINARY');
+    nsq.text = () => {
+      nsqReads++;
+      return Promise.resolve('BINARY');
+    };
+    nsq.arrayBuffer = () => {
+      nsqReads++;
+      return Promise.resolve(new ArrayBuffer(0));
+    };
+    const files = [
+      fileWithRelPath('dbdir/multi.nal', 'TITLE Multi Nuc\nDBLIST multi.00 multi.01\n'),
+      fileWithRelPath('dbdir/multi.00.nin', 'idx0'),
+      fileWithRelPath('dbdir/multi.00.nhr', 'hdr0'),
+      nsq,
+      fileWithRelPath('dbdir/multi.01.nin', 'idx1'),
+      fileWithRelPath('dbdir/multi.01.nhr', 'hdr1'),
+      fileWithRelPath('dbdir/multi.01.nsq', 'seq1'),
+      fileWithRelPath('dbdir/prot.pin', 'pidx'),
+      fileWithRelPath('dbdir/prot.phr', 'phdr'),
+      fileWithRelPath('dbdir/prot.psq', 'pseq'),
+      fileWithRelPath('dbdir/taxdb.bti', 'bti'),
+      fileWithRelPath('dbdir/taxdb.btd', 'btd'),
+      fileWithRelPath('dbdir/taxonomy4blast.sqlite3', 'sql'),
+    ];
+
+    const discovery = await discoverBlastDatabases(files);
+    expect(nsqReads).toBe(0);
+    expect(discovery.folder).toBe('dbdir');
+    expect(databaseTaxonomy(discovery, 'dbdir/multi')).toMatchObject({ taxdb: true, sqlite: true });
+    expect(discovery.databases).toEqual([
+      { name: 'dbdir/multi', kind: 'nucleotide', entry: 'alias', title: 'Multi Nuc', volumes: ['multi.00', 'multi.01'] },
+      { name: 'dbdir/prot', kind: 'protein', entry: 'volume' },
+    ]);
+    expect(matchingDatabases(discovery, 'nucleotide').map((d) => d.name)).toEqual(['dbdir/multi']);
+    expect(matchingDatabases(discovery, 'protein').map((d) => d.name)).toEqual(['dbdir/prot']);
+  });
+
+  it('offers every database an alias lists in its DBLIST, and hides only the numbered volumes of one database (S4-1)', async () => {
+    const files = [
+      fileWithRelPath('alias/na.nin', 'x'),
+      fileWithRelPath('alias/nb.nin', 'x'),
+      fileWithRelPath('alias/nab.nal', 'TITLE both\nDBLIST na nb\n'),
+      fileWithRelPath('alias/multi.00.nin', 'x'),
+      fileWithRelPath('alias/multi.01.nin', 'x'),
+      fileWithRelPath('alias/multi.nal', 'TITLE m\nDBLIST multi.00 multi.01\n'),
+    ];
+    const discovery = await discoverBlastDatabases(files);
+    expect(discovery.databases.map((db) => db.name)).toEqual(['alias/multi', 'alias/na', 'alias/nab', 'alias/nb']);
+    expect(discovery.databases.find((db) => db.name === 'alias/nab')).toMatchObject({ entry: 'alias', volumes: ['na', 'nb'] });
+    expect(matchingDatabases(discovery, 'nucleotide').map((db) => db.name)).toEqual(['alias/multi', 'alias/na', 'alias/nab', 'alias/nb']);
+    // The alias, not a database it lists, is what the pick starts with (as before the members were choices).
+    expect(defaultDatabase(matchingDatabases(discovery, 'nucleotide'))?.name).toBe('alias/multi');
+    expect(discovery.databases.filter((db) => db.listed).map((db) => db.name)).toEqual(['alias/na', 'alias/nb']);
+    // A files pick (no folder in the paths) gives the same choices.
+    const flat = await discoverBlastDatabases([
+      diskFile('na.nin', 'x'),
+      diskFile('nb.nin', 'x'),
+      diskFile('nab.nal', 'DBLIST na nb\n'),
+    ]);
+    expect(flat.databases.map((db) => db.name)).toEqual(['na', 'nab', 'nb']);
+    expect(defaultDatabase(flat.databases)?.name).toBe('nab');
+    // A database an alias lists by a path in another folder stays a choice as well.
+    const nested = await discoverBlastDatabases([
+      fileWithRelPath('d/sub/na.nin', 'x'),
+      fileWithRelPath('d/top.nal', 'DBLIST sub/na\n'),
+    ]);
+    expect(nested.databases.map((db) => db.name)).toEqual(['d/sub/na', 'd/top']);
+  });
+
+  it('hides only the volumes makeblastdb writes: a DBLIST of A.00 ... A.(n-1) (S4-1 R2)', async () => {
+    const nin = (path: string) => fileWithRelPath(path, 'x');
+    const discovery = await discoverBlastDatabases([
+      // makeblastdb's own output (losat makeblastdb -max_file_sz): `DBLIST mv.00 mv.01 mv.02`, with the header lines.
+      fileWithRelPath('d/mv.nal', '#\n# Alias file created: Nov 28, 2026  1:50 AM\n#\nTITLE big.fa\nDBLIST mv.00 mv.01 mv.02\n'),
+      nin('d/mv.00.nin'),
+      nin('d/mv.01.nin'),
+      nin('d/mv.02.nin'),
+      // three digits, as core_nt.000 shows
+      fileWithRelPath('d/core_nt.nal', 'DBLIST core_nt.000 core_nt.001\n'),
+      nin('d/core_nt.000.nin'),
+      nin('d/core_nt.001.nin'),
+      // years are not volumes: not consecutive from 0
+      fileWithRelPath('d/refseq.nal', 'DBLIST refseq.2023 refseq.2024\n'),
+      nin('d/refseq.2023.nin'),
+      nin('d/refseq.2024.nin'),
+      // a gap, a mixed width, and other names among the numbered ones: choices
+      fileWithRelPath('d/gap.nal', 'DBLIST gap.00 gap.02\n'),
+      nin('d/gap.00.nin'),
+      nin('d/gap.02.nin'),
+      fileWithRelPath('d/wide.nal', 'DBLIST wide.00 wide.001\n'),
+      nin('d/wide.00.nin'),
+      nin('d/wide.001.nin'),
+      fileWithRelPath('d/mixed.nal', 'DBLIST mixed.00 mixed.01 other\n'),
+      nin('d/mixed.00.nin'),
+      nin('d/mixed.01.nin'),
+      nin('d/other.nin'),
+    ]);
+    expect(discovery.databases.map((db) => db.name)).toEqual([
+      'd/core_nt',
+      'd/gap',
+      'd/gap.00',
+      'd/gap.02',
+      'd/mixed',
+      'd/mixed.00',
+      'd/mixed.01',
+      'd/mv',
+      'd/other',
+      'd/refseq',
+      'd/refseq.2023',
+      'd/refseq.2024',
+      'd/wide',
+      'd/wide.00',
+      'd/wide.001',
+    ]);
+    expect(defaultDatabase(discovery.databases)?.name).toBe('d/core_nt');
+  });
+
+  it('hides a numbered volume only when its alias lists it; unlisted foo.NN and databases other aliases list stay choices (S4-1 R1)', async () => {
+    const discovery = await discoverBlastDatabases([
+      fileWithRelPath('d/foo.nal', 'DBLIST bar\n'),
+      fileWithRelPath('d/bar.nin', 'x'),
+      fileWithRelPath('d/foo.01.nin', 'x'),
+      fileWithRelPath('d/other.nal', 'DBLIST bar.07 foo.01\n'),
+      fileWithRelPath('d/bar.07.nin', 'x'),
+    ]);
+    expect(discovery.databases.map((db) => db.name)).toEqual(['d/bar', 'd/bar.07', 'd/foo', 'd/foo.01', 'd/other']);
+    expect(discovery.databases.filter((db) => db.listed).map((db) => db.name)).toEqual(['d/bar', 'd/bar.07', 'd/foo.01']);
+    expect(defaultDatabase(discovery.databases)?.name).toBe('d/foo');
+  });
+
+  it('keeps dev\'s default for an alias that another alias lists (S4-1 R1)', async () => {
+    const discovery = await discoverBlastDatabases([
+      diskFile('a.nin', 'x'),
+      diskFile('b.nin', 'x'),
+      diskFile('ab.nal', 'DBLIST a b\n'),
+      diskFile('zall.nal', 'DBLIST ab\n'),
+    ]);
+    expect(discovery.databases.map((db) => db.name)).toEqual(['a', 'ab', 'b', 'zall']);
+    expect(defaultDatabase(discovery.databases)?.name).toBe('ab');
+  });
+
+  it('starts on the database chosen before a reload when the pick has it', () => {
+    const matches = [
+      { name: 'x/a', kind: 'nucleotide' as const, entry: 'volume' as const },
+      { name: 'x/b', kind: 'nucleotide' as const, entry: 'volume' as const, listed: true as const },
+    ];
+    expect(defaultDatabase(matches, 'x/b')?.name).toBe('x/b');
+    expect(defaultDatabase(matches, 'x/zzz')?.name).toBe('x/a');
+    expect(defaultDatabase(matches)?.name).toBe('x/a');
+  });
+
+  it('says what the user picked: a folder or files (S4-5)', () => {
+    expect(pickedFolder([fileWithRelPath('nuc5/a.nin'), fileWithRelPath('nuc5/b.nhr')])).toBe('nuc5');
+    expect(pickedFolder([fileWithRelPath('nuc5/a.nin'), fileWithRelPath('other/b.nhr')])).toBeUndefined();
+    expect(pickedFolder([diskFile('a.nin', 'x')])).toBeUndefined();
+    expect(databasePickKind([fileWithRelPath('nuc5/a.nin')])).toBe('folder');
+    expect(databasePickKind([diskFile('a.nin', 'x')])).toBe('files');
+    expect(rememberedPickKind({ folder: 'nuc5' })).toBe('folder');
+    expect(rememberedPickKind({})).toBe('files');
+    expect(chooseAgainMessage('folder')).toBe('Choose the folder again.');
+    expect(chooseAgainMessage('files')).toBe('Choose the files again.');
+    expect(readingDatabaseMessage('database', 'files')).toBe('Reading the database files.');
+    expect(readingDatabaseMessage('repeats database', 'folder')).toBe('Reading the repeats database folder.');
+  });
+
+  it('reports clear molecule-type mismatch or missing database messages', async () => {
+    const protOnly = await discoverBlastDatabases([fileWithRelPath('pdir/p.pin', 'x')]);
+    expect(noMatchingDatabaseMessage(protOnly, 'nucleotide', 'BLASTN')).toBe(
+      'Found protein database (pdir/p), not a nucleotide database for BLASTN.',
+    );
+
+    const empty = await discoverBlastDatabases([fileWithRelPath('notes/readme.txt', 'hello')]);
+    expect(noMatchingDatabaseMessage(empty, 'protein', 'BLASTP')).toBe(
+      'No protein BLAST database (.pal or .pin) was found in the chosen files.',
+    );
+  });
+
+  it('mounts DB files, root aliases for selected-folder taxonomy files with blastdbEnv, filter lists by name, and deduplicates identical Files', async () => {
+    const dbFiles = [
+      fileWithRelPath('mydb/nt.nin', 'nin'),
+      fileWithRelPath('mydb/nt.nhr', 'nhr'),
+      fileWithRelPath('mydb/nt.nsq', 'nsq'),
+      fileWithRelPath('mydb/taxdb.bti', 'bti'),
+      fileWithRelPath('mydb/taxdb.btd', 'btd'),
+      fileWithRelPath('mydb/taxonomy4blast.sqlite3', 'sqlite'),
+    ];
+    const discovery = await discoverBlastDatabases(dbFiles);
+    const seqidList = new File(['seq1\n'], 'keep.ids', { type: 'text/plain' });
+
+    const assembled = assembleSearchDirectory({
+      subjectDb: { discovery, selectedName: 'mydb/nt' },
+      filteringDb: { discovery, selectedName: 'mydb/nt' },
+      filterFiles: { '-seqidlist': seqidList, '-negative_seqidlist': seqidList },
+    });
+    expect(assembled.blastdbEnv).toBe('mydb');
+    const names = assembled.files.map((entry) => entry.name).sort();
+    expect(names).toEqual([
+      'keep.ids',
+      'mydb/nt.nhr',
+      'mydb/nt.nin',
+      'mydb/nt.nsq',
+      'mydb/taxdb.btd',
+      'mydb/taxdb.bti',
+      'mydb/taxonomy4blast.sqlite3',
+      'taxdb.btd',
+      'taxdb.bti',
+      'taxonomy4blast.sqlite3',
+    ]);
+  });
+
+  it('aliases taxonomy files ONLY from the selected DB folder and omits blastdbEnv for root picks or folders without taxonomy files (F1)', async () => {
+    const nested = await discoverBlastDatabases([
+      fileWithRelPath('root/subA/a.pin', 'a'),
+      fileWithRelPath('root/subB/b.pin', 'b'),
+      fileWithRelPath('root/subB/taxdb.bti', 'bti'),
+      fileWithRelPath('root/subB/taxdb.btd', 'btd'),
+      fileWithRelPath('root/subB/taxonomy4blast.sqlite3', 'sql'),
+    ]);
+    // Selecting subA/a must NOT pick up subB's taxonomy files.
+    const forA = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subA/a' } });
+    expect(forA.blastdbEnv).toBeUndefined();
+    expect(forA.files.some((f) => f.name === 'taxonomy4blast.sqlite3' || f.name === 'taxdb.bti')).toBe(false);
+    expect(databaseTaxonomy(nested, 'root/subA/a')).toMatchObject({ taxdb: false, sqlite: false });
+
+    // Selecting subB/b aliases subB's taxonomy files to root and sets blastdbEnv = 'root/subB'.
+    const forB = assembleSearchDirectory({ subjectDb: { discovery: nested, selectedName: 'root/subB/b' } });
+    expect(forB.blastdbEnv).toBe('root/subB');
+    expect(forB.files.map((f) => f.name)).toEqual(
+      expect.arrayContaining(['taxdb.bti', 'taxdb.btd', 'taxonomy4blast.sqlite3']),
+    );
+
+    // Multi-file root pick already has taxonomy files at root, so blastdbEnv is omitted.
+    const rootPick = await discoverBlastDatabases([
+      new File(['p'], 'tfp.pin'),
+      new File(['s'], 'taxonomy4blast.sqlite3'),
+    ]);
+    const forRoot = assembleSearchDirectory({ subjectDb: { discovery: rootPick, selectedName: 'tfp' } });
+    expect(forRoot.blastdbEnv).toBeUndefined();
+  });
+
+  it('refuses when two different files claim the same mount path (F2 / G1)', async () => {
+    const db = await discoverBlastDatabases([fileWithRelPath('mydb/nt.nin', 'nin')]);
+    const subjectDb = { discovery: db, selectedName: 'mydb/nt' };
+    const listA = diskFile('ids.txt', 'seq1\n');
+    const listDiffMtime = diskFile('ids.txt', 'seq2\n', TEST_MTIME + 1);
+    const listDiffSize = diskFile('ids.txt', 'seq11\n');
+    const expectDup = (fn: () => unknown, name: string) => expect(fn).toThrow(duplicateRunFileMessage(name));
+
+    // Same name and size, different lastModified -> refused.
+    expectDup(
+      () => assembleSearchDirectory({ subjectDb, filterFiles: { '-seqidlist': listA, '-negative_seqidlist': listDiffMtime } }),
+      'ids.txt',
+    );
+
+    // Same name and lastModified, different size -> refused.
+    expectDup(
+      () => assembleSearchDirectory({ subjectDb, filterFiles: { '-seqidlist': listA, '-negative_seqidlist': listDiffSize } }),
+      'ids.txt',
+    );
+
+    // Filter file colliding with a multi-file root DB file of different size.
+    const flatDb = await discoverBlastDatabases([diskFile('nt.nin', 'nin'), diskFile('ids.txt', 'old')]);
+    expectDup(
+      () => assembleSearchDirectory({ subjectDb: { discovery: flatDb, selectedName: 'nt' }, filterFiles: { '-seqidlist': listA } }),
+      'ids.txt',
+    );
+
+    // -db and -filtering_db having the same path with different sizes.
+    const otherDb = await discoverBlastDatabases([fileWithRelPath('mydb/nt.nin', 'different')]);
+    expectDup(
+      () => assembleSearchDirectory({ subjectDb, filteringDb: { discovery: otherDb, selectedName: 'mydb/nt' } }),
+      'mydb/nt.nin',
+    );
+
+    // Filter list file named like the DB folder (file vs. directory collision).
+    expectDup(
+      () => assembleSearchDirectory({ subjectDb, filterFiles: { '-seqidlist': diskFile('mydb', 's1\n') } }),
+      'mydb',
+    );
+  });
+
+  it('resolves database masking state, placeholders, and -no_taxid_expansion conflicts (WW4)', () => {
+    expect(dbMaskState({})).toEqual({ mode: 'none', value: '' });
+    expect(dbMaskState({ [DB_SOFT_MASK_FLAG]: true })).toEqual({ mode: 'soft', flag: DB_SOFT_MASK_FLAG, value: '' });
+    expect(dbMaskState({ [DB_SOFT_MASK_FLAG]: '' })).toEqual({ mode: 'soft', flag: DB_SOFT_MASK_FLAG, value: '' });
+    expect(dbMaskState({ [DB_SOFT_MASK_FLAG]: ' ' })).toEqual({ mode: 'soft', flag: DB_SOFT_MASK_FLAG, value: ' ' });
+    expect(dbMaskState({ [DB_SOFT_MASK_FLAG]: '11' })).toEqual({ mode: 'soft', flag: DB_SOFT_MASK_FLAG, value: '11' });
+    expect(dbMaskState({ [DB_HARD_MASK_FLAG]: 'seg' })).toEqual({ mode: 'hard', flag: DB_HARD_MASK_FLAG, value: 'seg' });
+    // Soft takes precedence if both were somehow present (matching NCBI DbMaskArgs::option).
+    expect(dbMaskState({ [DB_SOFT_MASK_FLAG]: 'dust', [DB_HARD_MASK_FLAG]: '11' })).toEqual({
+      mode: 'soft',
+      flag: DB_SOFT_MASK_FLAG,
+      value: 'dust',
+    });
+    expect(dbMaskPlaceholder('nucleotide')).toBe('11 or dust');
+    expect(dbMaskPlaceholder('protein')).toBe('21 or seg');
+    expect(dbMaskMissingMessage('soft')).toBe('Enter a database soft mask algorithm ID or name.');
+    expect(dbMaskMissingMessage('hard')).toBe('Enter a database hard mask algorithm ID or name.');
+
+    expect(isWindowMaskerTaxidActive('blastn', {})).toBe(false);
+    expect(isWindowMaskerTaxidActive('blastn', { [WINDOW_MASKER_TAXID_FLAG]: true })).toBe(true);
+    expect(isWindowMaskerTaxidActive('blastn', { [WINDOW_MASKER_TAXID_FLAG]: '562' })).toBe(true);
+    expect(isWindowMaskerTaxidActive('blastn', { [WINDOW_MASKER_FLAG]: 'counts.obinary' })).toBe(false);
+    expect(isWindowMaskerTaxidActive('blastp', { [WINDOW_MASKER_TAXID_FLAG]: '562' })).toBe(false);
+
+    expect(
+      noTaxidExpansionConflicts({ program: 'blastn', values: { [WINDOW_MASKER_TAXID_FLAG]: '562' }, filterFiles: {} }),
+    ).toEqual([WINDOW_MASKER_TAXID_FLAG]);
+    expect(
+      noTaxidExpansionConflicts({ program: 'blastp', values: { [WINDOW_MASKER_TAXID_FLAG]: '562' }, filterFiles: {} }),
+    ).toEqual([]);
+    expect(
+      noTaxidExpansionConflicts({
+        program: 'blastn',
+        values: {},
+        filterFiles: { '-seqidlist': diskFile('s.txt', '1'), '-taxidlist': diskFile('t.txt', '9606'), '-ipglist': diskFile('i.txt', '1') },
+      }),
+    ).toEqual(['-seqidlist']);
+  });
+});
+
+describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db', () => {
+  function setup(memory?: DatabaseMemory) {
+    const engine = new FakeEngine();
+    const runCalls: EngineRunRequest[] = [];
+    const origRun = engine.run.bind(engine);
+    engine.run = (req, out, onPhase) => {
+      runCalls.push(req);
+      return origRun(req, out, onPhase);
+    };
+    let token = 0;
+    const data = new DataService({
+      store: new MemoryBlockStore(),
+      scanner: new FakeScanner(),
+      inflater: new NodeInflater(),
+      checker: new FakeInputChecker(),
+      digest: sha256Hex,
+      newToken: () => `token-${++token}`,
+      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
+    });
+    const coordinator = new Coordinator({
+      engine,
+      data,
+      downloader: { save: () => undefined },
+      now: () => 1_700_000_000_000,
+      newRunId: (() => {
+        let n = 1;
+        return () => `run-${n++}`;
+      })(),
+      digest: sha256Hex,
+    });
+    const draft = new SearchDraft({
+      engine,
+      data,
+      enqueueAll: (requests) => coordinator.enqueueAll(requests),
+      fetcher: { fetch: async () => ({ ok: false, reason: 'not-found' }) },
+      ...(memory === undefined ? {} : { databaseMemory: memory }),
+      now: () => 0,
+      debounceMs: 0,
+    });
+    const results = new ResultsBrowser({
+      data,
+      describe: (program) => engine.describe(program),
+      runs: coordinator.state,
+      verification: { ncbi: '2.17.0', sources: [], programs: {} },
+    });
+    return { draft, coordinator, results, runCalls, engine };
+  }
+
+  const pasteQuery = (draft: SearchDraft) => draft.setPaste('query', '>q1\nACGTACGTACGTACGTACGTACGT\n');
+  const pasteSubject = (draft: SearchDraft) => draft.setPaste('subject', '>s1\nACGTACGTACGTACGTACGTACGT\n');
+  const expectReady = (draft: SearchDraft) => expect(draft.readiness()).toBeUndefined();
+  const pickNucDb = (draft: SearchDraft) => draft.setSubjectDatabaseFiles([fileWithRelPath('nucdb/nt.nin', 'nin')]);
+  const submitAndWait = async (draft: SearchDraft, coordinator: Coordinator): Promise<string> => {
+    const submitted = await draft.submit();
+    expect(submitted.ok).toBe(true);
+    const runId = submitted.runIds![0]!;
+    await runEnd(coordinator, runId);
+    return runId;
+  };
+  const mountedNames = (req: EngineRunRequest) => req.files?.map((f) => f.name).sort();
+  const expectBlastnTail = (req: EngineRunRequest, tail: readonly string[]) => {
+    expect(req.argv[0]).toBe('blastn');
+    expect(req.argv.slice(3)).toEqual(tail);
+  };
+  const submitSingle = async (ctx: ReturnType<typeof setup>): Promise<EngineRunRequest> => {
+    await submitAndWait(ctx.draft, ctx.coordinator);
+    expect(ctx.runCalls).toHaveLength(1);
+    return ctx.runCalls[0]!;
+  };
+
+  it('runs a local -db search with filter list files, mounts directory read-only, records blastdbEnv, omits FASTA subject, and reads subjectLength in ResultsBrowser', async () => {
+    const memory = memoryStore();
+    const { draft, coordinator, results, runCalls } = setup(memory);
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([
+      fileWithRelPath('nucdb/nt.nin', 'nin'),
+      fileWithRelPath('nucdb/nt.nhr', 'nhr'),
+      fileWithRelPath('nucdb/nt.nsq', 'nsq'),
+      fileWithRelPath('nucdb/taxdb.bti', 'bti'),
+      fileWithRelPath('nucdb/taxdb.btd', 'btd'),
+    ]);
+    draft.setDatabaseFilter('-taxids', '9606');
+    draft.setDatabaseFilter('-no_taxid_expansion', true);
+    draft.setDatabaseFilterFile('-seqidlist', new File(['s1\n'], 'subset.ids'));
+    await draft.idle();
+
+    expect(holdsInputs(draft.state.get())).toBe(true);
+    expectReady(draft);
+    expect(memory.data.subject).toEqual({ name: 'nucdb/nt', folder: 'nucdb' });
+
+    const runId = await submitAndWait(draft, coordinator);
+
+    const runView = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
+    expect(runView.snapshot.kind !== 'tool' && runView.snapshot.database?.blastdbEnv).toBe('nucdb');
+
+    expect(runCalls).toHaveLength(1);
+    const req = runCalls[0]!;
+    expect(req.subject).toBeUndefined();
+    expect(req.argv[0]).toBe('blastn');
+    expect(req.argv[3]).toBe('-db');
+    expect(req.argv[4]).toBe('nucdb/nt');
+    expect(req.argv.slice(5)).toEqual(['-taxids', '9606', '-no_taxid_expansion', '-seqidlist', 'subset.ids']);
+    expect(req.files?.map((f) => f.name).sort()).toEqual([
+      'nucdb/nt.nhr',
+      'nucdb/nt.nin',
+      'nucdb/nt.nsq',
+      'nucdb/taxdb.btd',
+      'nucdb/taxdb.bti',
+      'subset.ids',
+      'taxdb.btd',
+      'taxdb.bti',
+    ]);
+
+    // ResultsBrowser reads subject lengths from HspTable even though snapshot.subject has 0 FASTA records.
+    await results.open(runId);
+    const rs = results.state.get();
+    expect(rs.phase).toBe('ready');
+    expect(rs.subjects.length).toBeGreaterThan(0);
+    expect(rs.subjects[0]!.length).toBe(500);
+    expect(rs.subjects[0]!.recordId).toBe('db_seq_1');
+  });
+
+  it('refuses submit when two filter list flags pick different files with the same name (F2 / G1)', async () => {
+    const { draft } = setup();
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await pickNucDb(draft);
+    draft.setDatabaseFilterFile('-seqidlist', diskFile('ids.txt', 's1\n'));
+    draft.setDatabaseFilterFile('-negative_seqidlist', diskFile('ids.txt', 's2\n', TEST_MTIME + 1));
+    await draft.idle();
+
+    expect(draft.readiness()).toBe(duplicateRunFileMessage('ids.txt'));
+    const submitted = await draft.submit();
+    expect(submitted).toEqual({ ok: false, message: duplicateRunFileMessage('ids.txt') });
+  });
+
+  it('allows picking the same folder twice for -db and -filtering_db and mounts each file once (G1)', async () => {
+    const ctx = setup();
+    const pickSharedFolder = () =>
+      ['nt.nin', 'nt.nhr', 'nt.nsq', 'repeats.nin', 'repeats.nhr', 'repeats.nsq'].map((name) =>
+        fileWithRelPath(`blastdb/${name}`, name, TEST_MTIME),
+      );
+    pasteQuery(ctx.draft);
+    ctx.draft.setSubjectSource('database');
+    await ctx.draft.setSubjectDatabaseFiles(pickSharedFolder());
+    ctx.draft.selectSubjectDatabase('blastdb/nt');
+    ctx.draft.setFilteringDbEnabled(true);
+    await ctx.draft.setFilteringDbFiles(pickSharedFolder());
+    ctx.draft.selectFilteringDb('blastdb/repeats');
+    await ctx.draft.idle();
+
+    expectReady(ctx.draft);
+    const req = await submitSingle(ctx);
+    expectBlastnTail(req, ['-db', 'blastdb/nt', FILTERING_DB_FLAG, 'blastdb/repeats']);
+    expect(mountedNames(req)).toEqual([
+      'blastdb/nt.nhr',
+      'blastdb/nt.nin',
+      'blastdb/nt.nsq',
+      'blastdb/repeats.nhr',
+      'blastdb/repeats.nin',
+      'blastdb/repeats.nsq',
+    ]);
+  });
+
+  it('allows picking the same disk file in a multi-file DB and a -seqidlist filter (G1)', async () => {
+    const runCtx = setup();
+    pasteQuery(runCtx.draft);
+    runCtx.draft.setSubjectSource('database');
+    await runCtx.draft.setSubjectDatabaseFiles([diskFile('nt.nin', 'nin'), diskFile('ids.txt', 's1\n')]);
+    runCtx.draft.setDatabaseFilterFile('-seqidlist', diskFile('ids.txt', 's1\n'));
+    await runCtx.draft.idle();
+
+    expectReady(runCtx.draft);
+    const req = await submitSingle(runCtx);
+    expectBlastnTail(req, ['-db', 'nt', '-seqidlist', 'ids.txt']);
+    expect(mountedNames(req)).toEqual(['ids.txt', 'nt.nin']);
+  });
+
+  it('writes -filtering_db explicitly to BLASTN when the user switches program during folder scan (F4)', async () => {
+    const env = setup();
+    const { draft, coordinator, runCalls } = env;
+    pasteQuery(draft);
+    pasteSubject(draft);
+
+    const delayedAlias = fileWithRelPath('rep/repeats.nal', 'TITLE Delayed\nDBLIST repeats.00\n');
+    const resolveAlias = delayRead(delayedAlias);
+    const vol = fileWithRelPath('rep/repeats.00.nin', 'nin');
+
+    const scanPromise = draft.setFilteringDbFiles([delayedAlias, vol]);
+    // Switch to BLASTP while the repeats DB alias is still being read.
+    draft.setProgram('blastp');
+    resolveAlias('TITLE Delayed\nDBLIST repeats.00\n');
+    await scanPromise;
+
+    expect(draft.state.get().values.blastp[FILTERING_DB_FLAG]).toBeUndefined();
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe('rep/repeats');
+
+    // Switching back to BLASTN must allow Run immediately.
+    draft.setProgram('blastn');
+    await draft.idle();
+    expectReady(draft);
+    const f4RunId = await submitAndWait(draft, coordinator);
+    expect(f4RunId).toMatch(/^run-/);
+    expect(runCalls[0]!.argv.slice(-2)).toEqual([FILTERING_DB_FLAG, 'rep/repeats']);
+  });
+
+  it('clears remembered subject DB when switching back to FASTA or loading an example so reload opens in FASTA mode (F5)', async () => {
+    const memory = memoryStore();
+    const { draft } = setup(memory);
+    const expectReloadedFasta = async () => {
+      expect(memory.data.subject).toBeUndefined();
+      const fresh = setup(memory).draft;
+      await fresh.idle();
+      expect(fresh.state.get().subjectSource).toBe('fasta');
+      expect(fresh.state.get().database.remembered).toBeUndefined();
+    };
+    const nucFile = fileWithRelPath('nucdb/nt.nin', 'nin');
+    const remembered = { name: 'nucdb/nt', folder: 'nucdb' };
+
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([nucFile]);
+    await draft.idle();
+    expect(memory.data.subject).toEqual(remembered);
+
+    // Switch back to FASTA -> memory clears -> a fresh draft (simulating reload) opens in FASTA mode.
+    draft.setSubjectSource('fasta');
+    await expectReloadedFasta();
+
+    // Also verify useExample clears remembered subject DB.
+    draft.setSubjectSource('database');
+    expect(memory.data.subject).toStrictEqual(remembered);
+    draft.useExample('ecoli-k12-genome', '>q\nACGT\n', new File(['>s\nACGT\n'], 'subject.fa'));
+    await expectReloadedFasta();
+  });
+
+  it('re-validates molecule type on program switch and restores reload prompt from DatabaseMemory', async () => {
+    const memory = memoryStore({ subject: { name: 'nucdb/nt', folder: 'nucdb' } });
+    const { draft } = setup(memory);
+    await draft.idle();
+    expect(draft.state.get().subjectSource).toBe('database');
+    expect(draft.state.get().database.remembered).toEqual({ name: 'nucdb/nt', folder: 'nucdb' });
+    pasteQuery(draft);
+    await draft.idle();
+    expect(draft.readiness()).toBe('Choose the folder again.');
+
+    await pickNucDb(draft);
+    await draft.idle();
+    expect(draft.state.get().database.remembered).toBeUndefined();
+    expect(draft.state.get().database.selected).toBe('nucdb/nt');
+
+    // Switching to BLASTP requires a protein database: nucleotide selection clears with clear mismatch.
+    draft.setProgram('blastp');
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBeUndefined();
+    expect(draft.readiness()).toBe('Found nucleotide database (nucdb/nt), not a protein database for BLASTP.');
+  });
+
+  it("searches two makeblastdb runs' databases of one name as -db and -filtering_db, each in its run's folder, and remembers neither (line WW, WW4b2 R1 findings 3 and 5)", async () => {
+    const memory = memoryStore({ subject: { name: 'nucdb/nt', folder: 'nucdb' }, filtering: { name: 'rep/repeats', folder: 'rep' } });
+    const { draft, coordinator, runCalls } = setup(memory);
+    // A made database's files: the File's own name is the base name; the run's folder comes in the names given.
+    const made = (run: number) => ({
+      files: ['nin', 'nhr', 'nsq'].map((ext) => diskFile(`input.fa.${ext}`, `${ext}${run}`)),
+      names: ['nin', 'nhr', 'nsq'].map((ext) => `run${run}/input.fa.${ext}`),
+    });
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    const first = made(1);
+    const second = made(2);
+    await draft.setSubjectDatabaseFiles(first.files, first.names, { made: true });
+    draft.setFilteringDbEnabled(true);
+    await draft.setFilteringDbFiles(second.files, second.names, { made: true });
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBe('run1/input.fa');
+    expect(draft.state.get().filteringDb.selected).toBe('run2/input.fa');
+    expect(memory.data).toEqual({});
+    draft.selectSubjectDatabase('run1/input.fa');
+    draft.selectFilteringDb('run2/input.fa');
+    expect(memory.data).toEqual({});
+    expectReady(draft);
+
+    await submitAndWait(draft, coordinator);
+    const req = runCalls[0]!;
+    expect(req.argv).toEqual(expect.arrayContaining(['-db', 'run1/input.fa', FILTERING_DB_FLAG, 'run2/input.fa']));
+    expect(mountedNames(req)).toEqual([...first.names, ...second.names].sort());
+    expect(memory.data).toEqual({});
+
+    // A folder that the user picks is remembered again.
+    await pickNucDb(draft);
+    await draft.idle();
+    expect(memory.data.subject).toEqual({ name: 'nucdb/nt', folder: 'nucdb' });
+  });
+
+  it('remembers no made database after the subject source goes to FASTA and back, and a reload offers none (line WW, WW4b2 R3 F1)', async () => {
+    const memory = memoryStore({ subject: { name: 'nucdb/nt', folder: 'nucdb' } });
+    const { draft } = setup(memory);
+    const files = ['nin', 'nhr', 'nsq'].map((ext) => diskFile(`mydb.${ext}`, ext));
+    const names = ['nin', 'nhr', 'nsq'].map((ext) => `run1/db/mydb.${ext}`);
+    // "Use as Database (-db)": the made database replaces the remembered folder's.
+    await draft.setSubjectDatabaseFiles(files, names, { made: true });
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBe('run1/db/mydb');
+    expect(memory.data.subject).toBeUndefined();
+    // "FASTA sequences", then "Database -db" again, then the made database chosen in the list.
+    draft.setSubjectSource('fasta');
+    draft.setSubjectSource('database');
+    draft.selectSubjectDatabase('run1/db/mydb');
+    expect(draft.state.get().database.selected).toBe('run1/db/mydb');
+    expect(memory.data.subject).toBeUndefined();
+
+    const reloaded = setup(memory).draft;
+    await reloaded.idle();
+    expect(reloaded.state.get().subjectSource).toBe('fasta');
+    expect(reloaded.state.get().database.remembered).toBeUndefined();
+  });
+
+  it('asks for the files again after a reload when files were chosen, in Run LOSAT and while reading (S4-5)', async () => {
+    const memory = memoryStore({ subject: { name: 'nuc5' } });
+    const { draft } = setup(memory);
+    await draft.idle();
+    pasteQuery(draft);
+    await draft.idle();
+    expect(draft.state.get().database.remembered).toEqual({ name: 'nuc5' });
+    expect(draft.readiness()).toBe('Choose the files again.');
+
+    const alias = diskFile('nuc5.nal', 'DBLIST nuc5\n');
+    const release = delayRead(alias);
+    const picking = draft.setSubjectDatabaseFiles([diskFile('nuc5.nin', 'x'), alias]);
+    expect(draft.state.get().database.scanning).toBe('files');
+    expect(draft.readiness()).toBe('Reading the database files.');
+    release('DBLIST nuc5\n');
+    await picking;
+  });
+
+  it('selects the database chosen before the reload again after the re-pick (S4-5 R1)', async () => {
+    const memory = memoryStore({ subject: { name: 'alias/nb', folder: 'alias' } });
+    const { draft } = setup(memory);
+    await draft.idle();
+    await draft.setSubjectDatabaseFiles([
+      fileWithRelPath('alias/na.nin', 'x'),
+      fileWithRelPath('alias/nb.nin', 'x'),
+      fileWithRelPath('alias/nab.nal', 'DBLIST na nb\n'),
+    ]);
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBe('alias/nb');
+    expect(memory.data.subject).toEqual({ name: 'alias/nb', folder: 'alias' });
+    // A pick without the remembered name starts on the default.
+    await draft.setSubjectDatabaseFiles([diskFile('na.nin', 'x'), diskFile('other.nin', 'x')]);
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBe('na');
+  });
+
+  it('says files or folder for the repeats database after a reload and while it is read (S4-5 R1)', async () => {
+    const cases = [
+      { remembered: { name: 'rep' }, again: 'Choose the files again.', reading: 'Reading the repeats database files.', pick: [diskFile('rep.nin', 'x'), diskFile('rep.nal', 'DBLIST x\n')] },
+      {
+        remembered: { name: 'rep/r', folder: 'rep' },
+        again: 'Choose the folder again.',
+        reading: 'Reading the repeats database folder.',
+        pick: [fileWithRelPath('rep/r.nin', 'x'), fileWithRelPath('rep/r.nal', 'DBLIST x\n')],
+      },
+    ];
+    for (const { remembered, again, reading, pick } of cases) {
+      const { draft } = setup(memoryStore({ filtering: remembered }));
+      pasteQuery(draft);
+      pasteSubject(draft);
+      await draft.idle();
+      expect(draft.state.get().filteringDb.remembered).toEqual(remembered);
+      expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe(true);
+      expect(draft.readiness()).toBe(again);
+
+      const release = delayRead(pick[1]!);
+      const picking = draft.setFilteringDbFiles(pick);
+      expect(draft.readiness()).toBe(reading);
+      release('DBLIST x\n');
+      await picking;
+    }
+  });
+
+  it('selects the repeats database chosen before the reload again after the re-pick (S4-5 R2)', async () => {
+    const memory = memoryStore({ filtering: { name: 'rep/b', folder: 'rep' } });
+    const { draft } = setup(memory);
+    pasteQuery(draft);
+    pasteSubject(draft);
+    await draft.idle();
+    await draft.setFilteringDbFiles([
+      fileWithRelPath('rep/a.nin', 'x'),
+      fileWithRelPath('rep/b.nin', 'x'),
+      fileWithRelPath('rep/ab.nal', 'DBLIST a b\n'),
+    ]);
+    await draft.idle();
+    expect(draft.state.get().filteringDb.selected).toBe('rep/b');
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe('rep/b');
+    expect(memory.data.filtering).toEqual({ name: 'rep/b', folder: 'rep' });
+  });
+
+  it('says folder in the same places when a folder was chosen (S4-5)', async () => {
+    const memory = memoryStore({ subject: { name: 'nuc5/nuc5', folder: 'nuc5' }, filtering: { name: 'rep/r', folder: 'rep' } });
+    const { draft } = setup(memory);
+    await draft.idle();
+    pasteQuery(draft);
+    await draft.idle();
+    expect(draft.readiness()).toBe('Choose the folder again.');
+  });
+
+  it('supports BLASTN -filtering_db with both -subject and -db and clears on resetFields', async () => {
+    const { draft, coordinator, runCalls } = setup();
+    pasteQuery(draft);
+    pasteSubject(draft);
+    draft.setFilteringDbEnabled(true);
+    await draft.idle();
+    expect(draft.readiness()).toBe('Choose a repeats database folder or files.');
+
+    await draft.setFilteringDbFiles([
+      fileWithRelPath('rep/repeats.nin', 'nin'),
+      fileWithRelPath('rep/repeats.nhr', 'nhr'),
+      fileWithRelPath('rep/repeats.nsq', 'nsq'),
+    ]);
+    await draft.idle();
+    expectReady(draft);
+
+    await submitAndWait(draft, coordinator);
+    expect(runCalls[0]!.argv).toContain(FILTERING_DB_FLAG);
+    expect(runCalls[0]!.argv).toContain('rep/repeats');
+    expect(runCalls[0]!.files?.map((f) => f.name).sort()).toEqual(['rep/repeats.nhr', 'rep/repeats.nin', 'rep/repeats.nsq']);
+
+    draft.resetFields([FILTERING_DB_FLAG]);
+    expect(draft.state.get().filteringDb.discovery).toBeUndefined();
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBeUndefined();
+  });
+
+  it('stores subject_length in HspTable and omits local -subject -db_gencode exception for -db runs', () => {
+    const table = hspTable([
+      {
+        index: 0,
+        q_idx: 0,
+        s_idx: 0,
+        rank: 0,
+        raw_score: 50,
+        bit_score: 25,
+        e_value: 1e-3,
+        q_start: 1,
+        q_end: 20,
+        s_start: 1,
+        s_end: 20,
+        query_frame: null,
+        subject_frame: null,
+        subject_length: 12345,
+        out6: [0, 10],
+        out0: null,
+        out0_subject: null,
+      },
+    ]);
+    expect(table.subjectLength[0]).toBe(12345);
+    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-db_gencode', '4'])).toHaveLength(1);
+    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-db', 'mydb/nt', '-db_gencode', '4'])).toEqual([]);
+  });
+
+  it('wires -db_soft_mask and -db_hard_mask exclusively and preserves algorithm across mode switch (WW4)', async () => {
+    const { draft, coordinator, runCalls } = setup();
+    const maskPair = () => {
+      const fv = draft.state.get().database.filterValues;
+      return [fv[DB_SOFT_MASK_FLAG], fv[DB_HARD_MASK_FLAG]] as const;
+    };
+    pasteQuery(draft);
+    await pickNucDb(draft);
+    await draft.idle();
+    expectReady(draft);
+
+    // Turning on soft mask without an algorithm blocks run until filled.
+    const expectSoftMissing = () => expect(draft.readiness()).toBe(dbMaskMissingMessage('soft'));
+    draft.setDatabaseMask('soft');
+    await draft.idle();
+    expect(maskPair()).toEqual(['', undefined]);
+    expectSoftMissing();
+
+    // Typing a leading space keeps the raw text in the draft while still blocking run and omitting argv.
+    draft.setDatabaseMaskAlgorithm(' ');
+    await draft.idle();
+    expect(maskPair()).toEqual([' ', undefined]);
+    expect(dbMaskState(draft.state.get().database.filterValues).value).toBe(' ');
+    expectSoftMissing();
+    expect(draft.parameters().some(([flag]) => flag === DB_SOFT_MASK_FLAG)).toBe(false);
+
+    draft.setDatabaseMaskAlgorithm(' 11 ');
+    await draft.idle();
+    expectReady(draft);
+    expect(maskPair()).toEqual([' 11 ', undefined]);
+    expect(draft.parameters()).toContainEqual([DB_SOFT_MASK_FLAG, '11']);
+
+    // Switching to hard mask moves the value and removes -db_soft_mask.
+    draft.setDatabaseMask('hard');
+    await draft.idle();
+    expectReady(draft);
+    expect(maskPair()).toEqual([undefined, ' 11 ']);
+
+    // Submitting passes -db_hard_mask 11 (trimmed) in argv and never -db_soft_mask.
+    const runSearch = () => submitAndWait(draft, coordinator);
+    await runSearch();
+    expect(runCalls[0]!.argv).toContain(DB_HARD_MASK_FLAG);
+    expect(runCalls[0]!.argv).toContain('11');
+    expect(runCalls[0]!.argv).not.toContain(' 11 ');
+    expect(runCalls[0]!.argv).not.toContain(DB_SOFT_MASK_FLAG);
+
+    // Switching to FASTA mode omits DB masking flags from argv while keeping draft values.
+    draft.setSubjectSource('fasta');
+    pasteSubject(draft);
+    await draft.idle();
+    expectReady(draft);
+    await runSearch();
+    expect(runCalls[1]!.argv).not.toContain(DB_HARD_MASK_FLAG);
+    expect(runCalls[1]!.argv).not.toContain(DB_SOFT_MASK_FLAG);
+
+    // Returning to database mode restores -db_hard_mask; setting mode 'none' clears both.
+    draft.setSubjectSource('database');
+    draft.setDatabaseMask('none');
+    await draft.idle();
+    expectReady(draft);
+    expect(maskPair()).toEqual([undefined, undefined]);
+  });
+
+  it('handles BLASTN -db with -window_masker_db + -no_taxid_expansion and blocks -window_masker_taxid + -no_taxid_expansion (WW4)', async () => {
+    const ctx = setup();
+    const { draft, coordinator } = ctx;
+    const setNoExp = (on: boolean) => draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, on);
+    pasteQuery(draft);
+    await pickNucDb(draft);
+    setNoExp(true);
+    await draft.idle();
+    expectReady(draft);
+
+    // Compatible: -window_masker_db (file) + -no_taxid_expansion with -db.
+    draft.setFile(WINDOW_MASKER_FLAG, diskFile('mg1655_u9.obinary', 'WM'));
+    await draft.idle();
+    expectReady(draft);
+    await submitAndWait(draft, coordinator);
+    expect(ctx.runCalls[0]!.argv.slice(3)).toEqual([
+      '-db',
+      'nucdb/nt',
+      '-window_masker_db',
+      'mg1655_u9.obinary',
+      '-no_taxid_expansion',
+    ]);
+    expect(ctx.runCalls[0]!.windowMasker?.name).toBe('mg1655_u9.obinary');
+
+    // Incompatible: -window_masker_taxid + -no_taxid_expansion in -db mode.
+    draft.setFile(WINDOW_MASKER_FLAG, undefined);
+    draft.setField(WINDOW_MASKER_TAXID_FLAG, '562');
+    await draft.idle();
+    expect(draft.readiness()).toBe(NO_TAXID_EXPANSION_WM_CONFLICT);
+
+    // Clearing -no_taxid_expansion restores the normal WindowMasker taxid readiness check.
+    setNoExp(false);
+    await draft.idle();
+    expect(draft.readiness()).toBe('Download the counts for 562.');
+  });
+
+  it('lets engine validation refusal take precedence over missing counts when -window_masker_taxid conflicts with -no_taxid_expansion (WW4)', async () => {
+    const { draft, engine } = setup();
+    // Simulate a real-engine incompatibility refusal from validate().
+    const origValidate = engine.validate.bind(engine);
+    engine.validate = async (argv) => {
+      if (argv.includes(WINDOW_MASKER_TAXID_FLAG) && argv.includes(NO_TAXID_EXPANSION_FLAG)) {
+        return {
+          ok: false,
+          message: 'Error: Argument "window_masker_taxid". Incompatible with argument:  \'no_taxid_expansion\'',
+        };
+      }
+      return origValidate(argv);
+    };
+    pasteQuery(draft);
+    await pickNucDb(draft);
+    draft.setField(WINDOW_MASKER_TAXID_FLAG, '9606');
+    draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, true);
+    await draft.idle();
+    const validation = draft.state.get().validation;
+    expect(validation.state).toBe('invalid');
+    if (validation.state === 'invalid') {
+      expect(validation.message).toContain("Incompatible with argument:  'no_taxid_expansion'");
+    }
+    // readiness() does not hijack the engine refusal with "Download the counts for 562."
+    expect(draft.readiness()).toBeUndefined();
+    const submitted = await draft.submit();
+    expect(submitted.ok).toBe(false);
+    if (!submitted.ok) {
+      expect(submitted.message).toContain("Incompatible with argument:  'no_taxid_expansion'");
+    }
+    expect(draft.state.get().message?.text).toContain("Incompatible with argument:  'no_taxid_expansion'");
+  });
+
+  it('names every list file as the file is called, also with a space at its start or end, in the argv and in the run directory (S4-3)', async () => {
+    const names = new Map<string, string>([
+      ['-seqidlist', 'seq.txt '],
+      ['-negative_seqidlist', ' neg seq.txt'],
+      ['-taxidlist', ' tax.txt '],
+      ['-negative_taxidlist', 'neg_tax.txt '],
+      ['-gilist', ' gi.txt'],
+      ['-negative_gilist', 'neg_gi.txt '],
+      ['-ipglist', ' ipg.txt'],
+      ['-negative_ipglist', 'neg_ipg.txt '],
+    ]);
+    const { draft, runCalls, coordinator } = setup();
+    draft.setProgram('blastp');
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([fileWithRelPath('protdb/p.pin', 'pin'), fileWithRelPath('protdb/p.phr', 'phr'), fileWithRelPath('protdb/p.psq', 'psq')]);
+    for (const [flag, name] of names) draft.setDatabaseFilterFile(flag, diskFile(name, `${name}\n`));
+    await draft.idle();
+    for (const [flag, name] of names) expect(draft.parameters(), flag).toContainEqual([flag, name]);
+    draft.setPaste('query', '>q1\nMKVLAAGIVGLLLAQPSWA\n');
+    await submitAndWait(draft, coordinator);
+    const request = runCalls[0]!;
+    for (const [flag, name] of names) {
+      const at = request.argv.indexOf(flag);
+      expect(request.argv[at + 1], flag).toBe(name);
+      expect(request.files?.map((f) => f.name), flag).toContain(name);
+    }
+  });
+
+  it('pins explicit argv order of all database filter text, boolean, and list-file flags in parameters() (WW4)', async () => {
+    const { draft } = setup();
+    draft.setProgram('blastp');
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([fileWithRelPath('protdb/p.pin', 'pin')]);
+    for (const [flag, val] of [
+      ['-taxids', '9606'],
+      ['-negative_taxids', '10090'],
+      [NO_TAXID_EXPANSION_FLAG, true],
+    ] as const) {
+      draft.setDatabaseFilter(flag, val);
+    }
+    draft.setDatabaseMask('soft', '21');
+    for (const [flag, name] of [
+      ['-negative_ipglist', 'neg_ipg.txt'],
+      ['-ipglist', 'ipg.txt'],
+      ['-negative_gilist', 'neg_gi.txt'],
+      ['-gilist', 'gi.txt'],
+      ['-negative_taxidlist', 'neg_tax.txt'],
+      ['-taxidlist', 'tax.txt'],
+      ['-negative_seqidlist', 'neg_seq.txt'],
+      ['-seqidlist', 'seq.txt'],
+    ] as const) {
+      draft.setDatabaseFilterFile(flag, diskFile(name, `${name}\n`));
+    }
+    await draft.idle();
+
+    expect(draft.parameters()).toEqual([
+      ['-taxids', '9606'],
+      ['-negative_taxids', '10090'],
+      ['-db_soft_mask', '21'],
+      ['-no_taxid_expansion', true],
+      ['-seqidlist', 'seq.txt'],
+      ['-negative_seqidlist', 'neg_seq.txt'],
+      ['-taxidlist', 'tax.txt'],
+      ['-negative_taxidlist', 'neg_tax.txt'],
+      ['-gilist', 'gi.txt'],
+      ['-negative_gilist', 'neg_gi.txt'],
+      ['-ipglist', 'ipg.txt'],
+      ['-negative_ipglist', 'neg_ipg.txt'],
+    ]);
+  });
+
+  // Line WW, WW4d: a database whose path holds a space is written as the command line reads it ("my dbs/ndb", what
+  // NCBI BLAST+ 2.17.0 and native LOSAT search; unquoted they look for "my"), and found by its real name everywhere else.
+  it('searches a picked folder with a space as -db "my dbs/ndb", mounts and records it by its real name, and shows a command that pastes (line WW, WW4d)', async () => {
+    const memory = memoryStore();
+    const { draft, coordinator, results, runCalls } = setup(memory);
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([
+      fileWithRelPath('my dbs/ndb.nin', 'nin'),
+      fileWithRelPath('my dbs/ndb.nhr', 'nhr'),
+      fileWithRelPath('my dbs/ndb.nsq', 'nsq'),
+      fileWithRelPath('my dbs/taxdb.bti', 'bti'),
+    ]);
+    await draft.idle();
+    expect(draft.state.get().database.selected).toBe('my dbs/ndb');
+    expect(draft.state.get().validation.state).toBe('ok');
+    expectReady(draft);
+    expect(memory.data.subject).toEqual({ name: 'my dbs/ndb', folder: 'my dbs' });
+
+    const runId = await submitAndWait(draft, coordinator);
+    const req = runCalls[0]!;
+    expect(req.argv.slice(3, 5)).toEqual(['-db', '"my dbs/ndb"']);
+    expect(mountedNames(req)).toEqual(['my dbs/ndb.nhr', 'my dbs/ndb.nin', 'my dbs/ndb.nsq', 'my dbs/taxdb.bti', 'taxdb.bti']);
+    const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
+    expect(run.status).toBe('completed');
+    const snapshot = run.snapshot.kind === 'tool' ? undefined : run.snapshot;
+    expect(snapshot?.database?.name).toBe('my dbs/ndb');
+    expect(snapshot?.database?.blastdbEnv).toBe('my dbs');
+    // Run details and the outputs' command: the CLI command that works when pasted.
+    const argv = userArgv(snapshot!);
+    expect(toShellCommand(argv, 0)).toContain(`-db '"my dbs/ndb"'`);
+    expect(commandWords(argv, 6, { blastdb: 'my dbs' }).slice(0, 7)).toEqual(['BLASTDB=my dbs', 'losat', 'blastn', '-query', argv[2], '-db', '"my dbs/ndb"']);
+    expect(outfmtOption([...argv, '-outfmt', '7'])).toEqual({ at: argv.length, words: 2, value: '7' });
+    expect(approvedExceptions('tblastn', ['tblastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-db_gencode', '4'])).toEqual([]);
+    await results.open(runId);
+    expect(results.state.get().phase).toBe('ready');
+  });
+
+  it('searches a repeats database with a space as -filtering_db "rep dbs/repeats" and keeps its real name (line WW, WW4d)', async () => {
+    const { draft, coordinator, runCalls } = setup();
+    pasteQuery(draft);
+    pasteSubject(draft);
+    draft.setFilteringDbEnabled(true);
+    await draft.setFilteringDbFiles([
+      fileWithRelPath('rep dbs/repeats.nin', 'nin'),
+      fileWithRelPath('rep dbs/repeats.nhr', 'nhr'),
+      fileWithRelPath('rep dbs/repeats.nsq', 'nsq'),
+    ]);
+    await draft.idle();
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe('rep dbs/repeats');
+    expect(draft.parameters()).toEqual([[FILTERING_DB_FLAG, '"rep dbs/repeats"']]);
+    expectReady(draft);
+
+    const runId = await submitAndWait(draft, coordinator);
+    const req = runCalls[0]!;
+    expect(req.argv.slice(-2)).toEqual([FILTERING_DB_FLAG, '"rep dbs/repeats"']);
+    expect(mountedNames(req)).toEqual(['rep dbs/repeats.nhr', 'rep dbs/repeats.nin', 'rep dbs/repeats.nsq']);
+    const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
+    expect(run.snapshot.kind !== 'tool' && run.snapshot.filteringDb?.name).toBe('rep dbs/repeats');
+  });
+
+  it('refuses a database named with a double quote, picked or handed over, for -db and -filtering_db, with the reason (line WW, WW4d)', async () => {
+    const reason = 'a double quote there starts or ends a name';
+    const { draft, runCalls } = setup();
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([fileWithRelPath('q"d/ndb.nin', 'nin'), fileWithRelPath('q"d/ndb.nsq', 'nsq')]);
+    await draft.idle();
+    const refused = `A database named "q"d/ndb" cannot be in -db: ${reason}.`;
+    expect(draft.state.get().database.selected).toBe('q"d/ndb');
+    expect(draft.readiness()).toBe(refused);
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refused });
+    expect(await draft.submit()).toEqual({ ok: false, message: refused });
+
+    // A made database handed over ("Use as Database"): its run's folder and the -out name.
+    const names = ['nin', 'nhr', 'nsq'].map((ext) => `run3/q"new.${ext}`);
+    await draft.setSubjectDatabaseFiles(names.map((name) => diskFile(name.slice(5), name)), names, { made: true });
+    await draft.idle();
+    expect(draft.readiness()).toBe(`A database named "run3/q"new" cannot be in -db: ${reason}.`);
+
+    // The repeats database: the option stays on without a database, and Run LOSAT says why.
+    pasteSubject(draft);
+    draft.setSubjectSource('fasta');
+    draft.setFilteringDbEnabled(true);
+    await draft.setFilteringDbFiles([fileWithRelPath('q"r/rep.nin', 'nin'), fileWithRelPath('q"r/rep.nsq', 'nsq')]);
+    await draft.idle();
+    expect(draft.state.get().filteringDb.selected).toBe('q"r/rep');
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe(true);
+    expect(draft.parameters()).toEqual([]);
+    const refusedRepeats = `A database named "q"r/rep" cannot be in -filtering_db: ${reason}.`;
+    expect(draft.readiness()).toBe(refusedRepeats);
+    // The check says it too, as it says -db's (line WW, WW4d R1, review finding 1).
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refusedRepeats });
+    expect(await draft.submit()).toEqual({ ok: false, message: refusedRepeats });
+    draft.selectFilteringDb('q"r/rep');
+    expect(draft.state.get().values.blastn[FILTERING_DB_FLAG]).toBe(true);
+    expect(runCalls).toHaveLength(0);
+  });
+
+  // Line WW, WW4d R2 (review L1): words that print help or the version read no database, so a database name that its
+  // list cannot carry refuses nothing, as in the tool tabs and on the command line (NCBI BLAST+ 2.17.0 prints its help
+  // for `blastn -db 'q"d/ndb' -help`). The argv that the check asks about leaves the refused name out; the run prints.
+  it('runs help or the version with a refused -db or Repeats database, as the command line prints them (line WW, WW4d R2)', async () => {
+    const reason = 'a double quote there starts or ends a name';
+    const { draft, coordinator, runCalls, engine } = setup();
+    const asked: (readonly string[])[] = [];
+    const start = engine.start.bind(engine);
+    engine.start = async (argv: readonly string[] = []) => {
+      asked.push(argv);
+      const started = await start(argv);
+      return started.ok && argv.includes('-help') ? { ok: true, start: { ...started.start, prints: 'help' } } : started;
+    };
+    // The engine's check of an argv that prints help, as the real engine answers it (the fake knows no -help of a search).
+    const validate = engine.validate.bind(engine);
+    engine.validate = async (argv: readonly string[]) => (argv.includes('-help') ? { ok: true, dataLoaders: false, parseDeflines: false } : validate(argv));
+    pasteQuery(draft);
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([fileWithRelPath('q"d/ndb.nin', 'nin'), fileWithRelPath('q"d/ndb.nsq', 'nsq')]);
+    await draft.idle();
+    const refused = `A database named "q"d/ndb" cannot be in -db: ${reason}.`;
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refused });
+    draft.setExtra('-help');
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    expect(draft.printsKind()).toBe('help');
+    expect(draft.readiness()).toBeUndefined();
+    expect(asked.every((argv) => !argv.join(' ').includes('q"'))).toBe(true);
+    const first = await draft.submit();
+    expect(first).toMatchObject({ ok: true });
+    await runEnd(coordinator, (first as { runIds: readonly string[] }).runIds[0]!);
+    expect(runCalls[0]!.argv).toContain('-help');
+    expect(runCalls[0]!.argv.join(' ')).not.toContain('q"');
+    // Without the words, the search reads the database again: refused.
+    draft.setExtra('');
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refused });
+    expect(await draft.submit()).toEqual({ ok: false, message: refused });
+
+    // The Repeats database (-filtering_db).
+    draft.setSubjectSource('fasta');
+    pasteSubject(draft);
+    draft.setFilteringDbEnabled(true);
+    await draft.setFilteringDbFiles([fileWithRelPath('q"r/rep.nin', 'nin'), fileWithRelPath('q"r/rep.nsq', 'nsq')]);
+    await draft.idle();
+    const refusedRepeats = `A database named "q"r/rep" cannot be in -filtering_db: ${reason}.`;
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refusedRepeats });
+    draft.setExtra('-help');
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    expect(draft.readiness()).toBeUndefined();
+    const second = await draft.submit();
+    expect(second).toMatchObject({ ok: true });
+    await runEnd(coordinator, (second as { runIds: readonly string[] }).runIds[0]!);
+    expect(runCalls[1]!.argv).toContain('-help');
+    expect(runCalls[1]!.argv.join(' ')).not.toContain('q"');
+  });
+
+  it('counts and runs one version print with a refused -db and two queries Separate, and the line says it (line WQA, D33 with WW4d)', async () => {
+    const reason = 'a double quote there starts or ends a name';
+    const { draft, coordinator, runCalls, engine } = setup();
+    const asked: (readonly string[])[] = [];
+    const start = engine.start.bind(engine);
+    engine.start = async (argv: readonly string[] = []) => {
+      asked.push(argv);
+      const started = await start(argv);
+      return started.ok && argv.includes('-version') ? { ok: true, start: { ...started.start, prints: 'version' } } : started;
+    };
+    // The engine's check of an argv that prints the version, as the real engine answers it (the fake knows no -version of a search).
+    const validate = engine.validate.bind(engine);
+    engine.validate = async (argv: readonly string[]) =>
+      argv.includes('-version') ? { ok: true, dataLoaders: false, parseDeflines: false } : validate(argv);
+    const fasta = (name: string, text: string) => new File([text], name, { type: 'text/plain' });
+    draft.addFiles('query', [fasta('a.fa', '>a\nACGTACGTACGTACGT\n'), fasta('b.fa', '>b\nACGTACGTACGTACGT\n')]);
+    draft.setMode('query', 'separate');
+    draft.setSubjectSource('database');
+    await draft.setSubjectDatabaseFiles([fileWithRelPath('q"d/ndb.nin', 'nin'), fileWithRelPath('q"d/ndb.nsq', 'nsq')]);
+    await draft.idle();
+    const refused = `A database named "q"d/ndb" cannot be in -db: ${reason}.`;
+    // The start answers for the argv with the refused name left out: a search of each query, refused by the check.
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: refused });
+    expect([draft.runCount(), draft.shownPrintsKind()]).toEqual([2, null]);
+    draft.setExtra('-version');
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    expect([draft.runCount(), draft.shownPrintsKind(), draft.printsKind()]).toEqual([1, 'version', 'version']);
+    expect(asked.every((argv) => !argv.join(' ').includes('q"'))).toBe(true);
+    const submitted = await draft.submit();
+    expect(submitted).toMatchObject({ ok: true });
+    expect((submitted as { runIds: readonly string[] }).runIds).toHaveLength(1);
+    await runEnd(coordinator, (submitted as { runIds: readonly string[] }).runIds[0]!);
+    expect(runCalls).toHaveLength(1);
+    expect(runCalls[0]!.argv).toContain('-version');
+    expect(runCalls[0]!.argv.join(' ')).not.toContain('q"');
+  });
+});

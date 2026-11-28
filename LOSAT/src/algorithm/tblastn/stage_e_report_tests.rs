@@ -138,6 +138,7 @@ fn initial_tabular_oracle_bytes() {
                 subject_besthit: false,
                 pssm: None,
                 fetch_excluded: None,
+                query_cov_hsp_perc: 0.0,
             },
             if mode == 2 {
                 BlastCompoAdjustMode::CompositionMatrixAdjust
@@ -153,11 +154,12 @@ fn initial_tabular_oracle_bytes() {
         let mut diagnostics = Vec::new();
         let mut outputs = ReportOutputs {
             other_outfmts: &[],
+            html_posts: None,
             formats: FORMATS
                 .iter()
                 .zip(outputs_bytes.iter_mut())
                 .map(|(outfmt, bytes)| FormatOutput {
-                    outfmt,
+                    outfmt: outfmt.as_bytes(),
                     refusal: crate::api::local_blast::FormatRefusal::FailsCall,
                     sink: OutputSink::Writer(bytes),
                 })
@@ -167,6 +169,19 @@ fn initial_tabular_oracle_bytes() {
             hits: None,
             observer: None,
         };
+        // The outfmt 0 prolog comes before the search, as in `search` (line RG item T4b-f).
+        super::super::tblastn_app::write_first_batch_prologs(
+            &mut outputs,
+            Some(subject_path),
+            subjects.len(),
+            crate::algorithm::tblastn::x_subject_store::SubjectLetters::Records(&subject_seqs),
+            None,
+            false,
+            "TBLASTN",
+            None,
+            true,
+        )
+        .unwrap();
         render(
             &mut outputs,
             &queries,
@@ -196,6 +211,7 @@ fn initial_tabular_oracle_bytes() {
                 queries: &Default::default(),
                 subjects: &Default::default(),
                 epilog: true,
+                query_scopes: None,
             },
             super::super::blast_xml::XmlValues {
                 expect: 10.0,
@@ -205,6 +221,7 @@ fn initial_tabular_oracle_bytes() {
                 db_gencode: 1,
                 identity_warned: 0,
                 filtered_empty: false,
+                pssm: false,
             },
             Default::default(),
             None,

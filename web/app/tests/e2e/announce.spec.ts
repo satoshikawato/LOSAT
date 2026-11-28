@@ -184,13 +184,13 @@ test("the engine's check of an input, its warnings and a refusal to read it are 
   await expect
     .poll(() => told(page, 'status'))
     .toContainEqual(expect.stringContaining('1 record looks like protein sequences, but BLASTN reads the query as nucleotide.'));
-  // The reader's error before the first record: a run ends with it, as the command line does, so the
-  // card warns (line WQA's D10, 2026-11-19; review M-a, 2026-11-20).
+  // The reader's error before the first record: a run fails with it, as the command line does, so the
+  // card warns (line WQA's D10, 2026-11-19; review M-a, 2026-11-20; D28, 2026-11-27).
   await page.getByTestId('query-input').fill(`\uFEFF>q1\n${dna(3, 60)}\n`);
   await expect(page.getByTestId('query-source-0-check')).toHaveAttribute('data-reader-error', '');
   await expect
     .poll(() => told(page, 'status'))
-    .toContainEqual(expect.stringContaining('A run of this input ends with this error, as the command line does, and gives no results: '));
+    .toContainEqual(expect.stringContaining('A run that reaches this error fails there, as the command line does: '));
   // A subject that the engine refuses for that error: its card's hint of the byte order mark is told too
   // (review L1, 2026-11-20).
   await paste(page, 'subject', `\uFEFF>s1\n${dna(5, 60)}\n`);
@@ -390,8 +390,12 @@ test('the output text of the Outputs view is a Tab stop and scrolls with the key
   await expect(output).toHaveAttribute('data-shown', '1:0');
   await expect(page.getByRole('region', { name: 'outfmt 0 output' })).toBeVisible();
   await expect(output).toHaveAttribute('tabindex', '0');
+  // Between the format tabs and the text, the run's made inputs (here the pasted query and subject) each have their
+  // Download button (line WQA's D22): the text is the Tab stop after them.
+  await expect(page.getByTestId('outputs-query-download')).toBeVisible();
+  await expect(page.getByTestId('outputs-subject-download')).toBeVisible();
   await page.getByTestId('format-7').focus();
-  expect(await tabTo(page, 'result-output', 1)).toBe(true);
+  expect(await tabTo(page, 'result-output', 3)).toBe(true);
   await pressUntilScrolled(page, 'PageDown', output, 'scrollTop');
   expect(await focused(page)).toBe('result-output');
 });

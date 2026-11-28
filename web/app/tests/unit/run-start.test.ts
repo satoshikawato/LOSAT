@@ -40,6 +40,13 @@ import {
 } from '../../../packages/losat/src/infra/reactor/abi';
 import type { MainLinks } from '../../../packages/losat/src/infra/engine-worker/link';
 
+/** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
+function words(argv: string): string[] {
+  const split = argv.split('\0');
+  if (split.at(-1) === '') split.pop();
+  return split;
+}
+
 /** The runtime's links to the main thread (link.ts): these tests start no threaded instance. */
 const NO_LINKS: MainLinks = {
   link: () => {
@@ -63,12 +70,12 @@ function crc(bytes: Uint8Array): number {
 }
 
 /** An archive laid out as the adapter writes it (web/adapter/src/zip.rs): stored entries, the central directory, the end record. */
-function storedZip(entries: ReadonlyArray<readonly [string, Uint8Array]>): Uint8Array {
+function storedZip(entries: ReadonlyArray<readonly [string, Uint8Array, string?]>): Uint8Array {
   const parts: number[] = [];
   const u16 = (value: number) => parts.push(value & 0xff, (value >>> 8) & 0xff);
   const u32 = (value: number) => parts.push(value & 0xff, (value >>> 8) & 0xff, (value >>> 16) & 0xff, (value >>> 24) & 0xff);
-  const central: Array<{ name: Uint8Array; crc: number; size: number; offset: number }> = [];
-  for (const [text, bytes] of entries) {
+  const central: Array<{ name: Uint8Array; comment: Uint8Array; crc: number; size: number; offset: number }> = [];
+  for (const [text, bytes, label] of entries) {
     const name = encode(text);
     const offset = parts.length;
     u32(0x04034b50);
@@ -79,7 +86,7 @@ function storedZip(entries: ReadonlyArray<readonly [string, Uint8Array]>): Uint8
     u16(name.length);
     u16(0);
     parts.push(...name, ...bytes);
-    central.push({ name, crc: crc(bytes), size: bytes.length, offset });
+    central.push({ name, comment: encode(label ?? ''), crc: crc(bytes), size: bytes.length, offset });
   }
   const start = parts.length;
   for (const entry of central) {
@@ -88,10 +95,10 @@ function storedZip(entries: ReadonlyArray<readonly [string, Uint8Array]>): Uint8
     u32(entry.crc);
     u32(entry.size);
     u32(entry.size);
-    [entry.name.length, 0, 0, 0, 0].forEach(u16);
+    [entry.name.length, 0, entry.comment.length, 0, 0].forEach(u16);
     u32(0);
     u32(entry.offset);
-    parts.push(...entry.name);
+    parts.push(...entry.name, ...entry.comment);
   }
   const size = parts.length - start;
   u32(0x06054b50);
@@ -110,6 +117,33 @@ describe("the reader of the engine's archive of a run's files", () => {
       { name: 'ü.log', bytes: new Uint8Array() },
     ]);
     expect(readStoredZip(storedZip([]))).toEqual([]);
+  });
+
+  it("labels each entry by its comment, the option whose file the engine says it is, and refuses a comment that names none or an archive that labels some entries only", () => {
+    const files = readStoredZip(
+      storedZip([
+        ['X', encode('Blast4-request ::= {'), 'export_search_strategy'],
+        ['run.log', encode('Warning: one\n'), 'logfile'],
+        ['p.asn', encode('PssmWithParameters ::= {'), 'out_pssm'],
+        ['p.txt', encode('\nLast position-specific'), 'out_ascii_pssm'],
+      ]),
+    );
+    expect(files.map((file) => [file.name, file.label])).toEqual([
+      ['X', 'export_search_strategy'],
+      ['run.log', 'logfile'],
+      ['p.asn', 'out_pssm'],
+      ['p.txt', 'out_ascii_pssm'],
+    ]);
+    expect(() => readStoredZip(storedZip([['run.log', encode('Warning: one\n'), '-logfile']]))).toThrow(
+      /cannot be read: entry 1 has the comment "-logfile", which is no option of a run's file/,
+    );
+    // The engine labels every file, an earlier module none: an archive that labels some is the archive's error.
+    expect(() => readStoredZip(storedZip([['X', encode('Blast4-request ::= {'), 'export_search_strategy'], ['run.log', encode('Warning: one\n')]]))).toThrow(
+      /cannot be read: it labels entry 1 and not entry 2$/,
+    );
+    expect(() => readStoredZip(storedZip([['run.log', encode('Warning: one\n')], ['X', encode('Blast4-request ::= {'), 'export_search_strategy']]))).toThrow(
+      /cannot be read: it labels entry 2 and not entry 1$/,
+    );
   });
 
   it('refuses what the adapter does not write, naming the engine: a wrong CRC-32, a method, a data descriptor, a cut, a wrong directory, bytes after the end', () => {
@@ -172,7 +206,7 @@ function fakeExports(
     },
     losat_web2_last_error_len: () => encode(error).length,
     losat_web2_start: (ptr: number, len: number) => {
-      log.push(`start ${text(ptr, len).split('\0').join(' ')}`);
+      log.push(`start ${words(text(ptr, len)).join(' ')}`);
       if (options.start === 'fail') {
         error = 'psiblast is not available in the browser (ABI v2)';
         return -1;
@@ -181,10 +215,10 @@ function fakeExports(
       return 0;
     },
     losat_web2_validate: (ptr: number, len: number) => {
-      log.push(`validate ${text(ptr, len).split('\0').join(' ')}`);
+      log.push(`validate ${words(text(ptr, len)).join(' ')}`);
       if (options.trapValidate) throw new WebAssembly.RuntimeError('unreachable');
       if (options.validate === undefined) {
-        respond('{"data_loaders":true}');
+        respond('{"data_loaders":true,"parse_deflines":false}');
         return 0;
       }
       // The *validation* that the engine sends before an option check refuses the argv (line WQA's D13 round 3, L1).
@@ -220,13 +254,42 @@ function fakeExports(
 
 describe('the ABI binding of the start and of a registry file', () => {
   it('reads the start JSON of an argv, or the CLI message of one that the engine cannot start', () => {
-    expect(fakeExports().abi.start(['tblastx', '-dryrun'])).toEqual({ ok: true, start: { conffile: 'c.ini', logFile: 'run.log', dryRun: true, registerInputs: false, prints: null, database: false } });
-    // -parse_deflines: the run's inputs are read together (line WQA's sweep, D7, 2026-11-19).
-    expect(fakeExports({ start: '{"conffile":null,"log_file":null,"dry_run":false,"register_inputs":true,"prints":null,"database":false}' }).abi.start(['blastn', '-parse_deflines'])).toEqual({
+    expect(fakeExports().abi.start(['tblastx', '-dryrun'])).toEqual({
       ok: true,
-      start: { conffile: null, logFile: null, dryRun: false, registerInputs: true, prints: null, database: false },
+      start: {
+        conffile: 'c.ini',
+        logFile: 'run.log',
+        logFileName: null,
+        strategyFile: null,
+        dryRun: true,
+        registerInputs: false,
+        prints: null,
+        database: false,
+        queryFile: null,
+        outPssm: null,
+        outAsciiPssm: null,
+        saveEachPssm: false,
+      },
     });
-    expect(fakeExports({ start: 'fail' }).abi.start(['psiblast'])).toEqual({ ok: false, message: 'psiblast is not available in the browser (ABI v2)' });
+    // -parse_deflines: the run's inputs are read together (line WQA's sweep, D7, 2026-11-19).
+    expect(fakeExports({ start: '{"conffile":null,"log_file":"logs/","log_file_name":"logs","dry_run":false,"register_inputs":true,"prints":null,"database":false}' }).abi.start(['blastn', '-parse_deflines', '-logfile', 'logs/'])).toEqual({
+      ok: true,
+      start: {
+        conffile: null,
+        logFile: 'logs/',
+        logFileName: 'logs',
+        strategyFile: null,
+        dryRun: false,
+        registerInputs: true,
+        prints: null,
+        database: false,
+        queryFile: null,
+        outPssm: null,
+        outAsciiPssm: null,
+        saveEachPssm: false,
+      },
+    });
+    expect(fakeExports({ start: 'fail' }).abi.start(['rpsblast'])).toEqual({ ok: false, message: 'psiblast is not available in the browser (ABI v2)' });
   });
 
   it('loads a file as kind 2: begin with its size, its bytes, end; a file that the engine refuses is released', async () => {
@@ -330,7 +393,7 @@ function fakeInstance(label: string, log: string[]): ReactorAbi {
     freeChunkBuffer: () => undefined,
     validate: (argv: readonly string[]) => {
       log.push(`${label} validate ${argv.join(' ')} held=[${[...held].join(',')}]`);
-      return { ok: true, dataLoaders: true };
+      return { ok: true, dataLoaders: true, parseDeflines: false };
     },
     describe: () => {
       log.push(`${label} describe held=[${[...held].join(',')}]`);
@@ -349,8 +412,8 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
     const shared = fakeInstance('shared', log);
     let opened = 0;
     const control = reactorControl(async () => shared, async () => fakeInstance(`own${++opened}`, log));
-    expect(await control.validate(['blastp', '-conffile', 'c.ini'], { name: 'c.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true });
-    expect(await control.validate(['blastp', '-conffile', 'c.ini'], { name: 'c.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true });
+    expect(await control.validate(['blastp', '-conffile', 'c.ini'], { name: 'c.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
+    expect(await control.validate(['blastp', '-conffile', 'c.ini'], { name: 'c.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     // Without a file, the shared instance validates.
     await control.validate(['blastp']);
     expect(log).toEqual([
@@ -368,15 +431,31 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
       ok: false,
       message: 'LOSAT query/options error: bad',
     });
-    expect(await engine.start(['blastp', '-dryrun'])).toEqual({ ok: true, start: { conffile: 'c.ini', logFile: 'run.log', dryRun: true, registerInputs: false, prints: null, database: false } });
+    expect(await engine.start(['blastp', '-dryrun'])).toEqual({
+      ok: true,
+      start: {
+        conffile: 'c.ini',
+        logFile: 'run.log',
+        logFileName: null,
+        strategyFile: null,
+        dryRun: true,
+        registerInputs: false,
+        prints: null,
+        database: false,
+        queryFile: null,
+        outPssm: null,
+        outAsciiPssm: null,
+        saveEachPssm: false,
+      },
+    });
   });
 
   // line WQA's D13 round 3, L1, 2026-11-20: the engine sends the data loaders of the argv's registry before its option
   // checks; a refused argv gives them with its message, which the host reads after them.
   it("gives the data loaders of a refused argv's registry with its message", async () => {
-    const refused = fakeExports({ validate: 'Unexpected extra argument: -x', validation: '{"data_loaders":false}' });
+    const refused = fakeExports({ validate: 'Unexpected extra argument: -x', validation: '{"data_loaders":false,"parse_deflines":true}' });
     const engine = reactorControl(async () => refused.abi, async () => refused.abi);
-    expect(await engine.validate(['blastp', '-x'])).toEqual({ ok: false, message: 'Unexpected extra argument: -x', dataLoaders: false });
+    expect(await engine.validate(['blastp', '-x'])).toEqual({ ok: false, message: 'Unexpected extra argument: -x', dataLoaders: false, parseDeflines: true });
     // An argv whose start failed before the registry has none.
     const failed = fakeExports({ validate: 'BLAST query/options error: bad' });
     expect(await reactorControl(async () => failed.abi, async () => failed.abi).validate(['blastp'])).toEqual({
@@ -408,7 +487,7 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
       control.validate(['blastn', '-conffile', '.ncbirc'], { name: '.ncbirc', file }),
       control.validate(['blastn']),
     ]);
-    expect(results.filter((result) => 'ok' in result)).toEqual(Array(5).fill({ ok: true, dataLoaders: true }));
+    expect(results.filter((result) => 'ok' in result)).toEqual(Array(5).fill({ ok: true, dataLoaders: true, parseDeflines: false }));
     const of = (label: string) => log.filter((line) => line.startsWith(`${label} `)).sort();
     expect(of('shared')).toEqual(['shared describe held=[]', 'shared validate blastn held=[]', 'shared validate blastn held=[]']);
     expect([of('own1'), of('own2'), of('own3')].flat().sort()).toEqual(
@@ -477,6 +556,12 @@ function placeSignal(place: number): Uint8Array {
   return bytes;
 }
 
+/** The value of `option` in `argv`, as the engine's *start* gives it (null when the argv has none). */
+function valueOf(argv: readonly string[], option: string): string | null {
+  const at = argv.indexOf(option);
+  return at < 0 || at + 1 >= argv.length ? null : argv[at + 1]!;
+}
+
 function fakeAbi(
   options: {
     runFiles?: Uint8Array;
@@ -488,6 +573,8 @@ function fakeAbi(
     messages?: Uint8Array | 'none';
     /** The run prints this text in place of a search (its start says `prints: 'help'`). */
     printed?: Uint8Array;
+    /** Normalized host file name of `-logfile` (`StartInfo.logFileName`), when different from the argv value. */
+    logFileName?: string | null;
     /** The data loaders that `validate` finds in the argv's registry (on when not given). */
     dataLoaders?: () => boolean;
   } = {},
@@ -510,15 +597,25 @@ function fakeAbi(
     freeChunkBuffer: () => void calls.push('free buffer'),
     validate: (argv: readonly string[]) => {
       calls.push(`validate ${argv.join(' ')}`);
-      return { ok: true, dataLoaders: options.dataLoaders?.() ?? true };
+      return { ok: true, dataLoaders: options.dataLoaders?.() ?? true, parseDeflines: argv.includes('-parse_deflines') };
     },
-    // The start of an argv: -parse_deflines reads the inputs of the run together (line WQA's sweep, D7, 2026-11-19).
+    // The start of an argv: -parse_deflines reads the inputs of the run together (line WQA's sweep, D7, 2026-11-19); the
+    // names of -logfile and -export_search_strategy name the files of stream 8 (line RG item F1w).
     start: (argv: readonly string[]) => ({
       ok: true,
-      start: { conffile: null, logFile: null, dryRun: false, registerInputs: argv.includes('-parse_deflines'), prints: options.printed === undefined ? null : 'help', database: argv.includes('-db') },
+      start: {
+        conffile: null,
+        logFile: valueOf(argv, '-logfile'),
+        logFileName: options.logFileName !== undefined ? options.logFileName : valueOf(argv, '-logfile'),
+        strategyFile: valueOf(argv, '-export_search_strategy'),
+        dryRun: false,
+        registerInputs: argv.includes('-parse_deflines'),
+        prints: options.printed === undefined ? null : 'help',
+        database: argv.includes('-db'),
+      },
     }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, bytes: Uint8Array) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: Uint8Array) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
       return { handle: ++handle, records: [{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.length }] };
     },
@@ -657,6 +754,60 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect('runFiles' in (await runtimeWith(plain.abi).run(next.run, () => undefined))).toBe(false);
     expect(plain.calls.some((call) => call.startsWith('begin') || call.startsWith('file release'))).toBe(false);
     next.close();
+  });
+
+  // line RG item F1w: the file of -export_search_strategy is a file of stream 8 too; the *start* of the argv names
+  // which option made each file, and a file that the argv does not name is the engine's error.
+  it('names each file of stream 8 by the option of the argv that names it', async () => {
+    const strategy = encode('Blast4-request ::= {\n}\n');
+    const both = fakeAbi({ runFiles: storedZip([['out/s.asn', strategy], [LOG.name, LOG.bytes]]) });
+    const run = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'run.log']);
+    expect((await runtimeWith(both.abi).run(run.run, () => undefined)).runFiles).toEqual([
+      { name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' },
+      LOG,
+    ]);
+    run.close();
+    const failed = fakeAbi({ runFiles: storedZip([['out/s.asn', strategy]]), fail: 'LOSAT engine error: x' });
+    const second = workerRun(['-export_search_strategy', 'out/s.asn']);
+    const error = await runtimeWith(failed.abi)
+      .run(second.run, () => undefined)
+      .catch((e: unknown) => e);
+    expect(runFilesOf(error)).toEqual([{ name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' }]);
+    second.close();
+    const unnamed = fakeAbi({ runFiles: storedZip([['other.asn', strategy]]) });
+    const third = workerRun(['-export_search_strategy', 'out/s.asn']);
+    await expect(runtimeWith(unnamed.abi).run(third.run, () => undefined)).rejects.toThrow('has a file that the argv does not name: "other.asn"');
+    third.close();
+    // Normalized -logfile host names (logs/ -> logs, ./run.log -> run.log) match `logFileName`, and
+    // win over `strategyFile` when both would give the same normalized name.
+    const normalized = fakeAbi({ logFileName: 'logs', runFiles: storedZip([['out/s.asn', strategy], ['logs', LOG.bytes]]) });
+    const fourth = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'logs/']);
+    expect((await runtimeWith(normalized.abi).run(fourth.run, () => undefined)).runFiles).toEqual([
+      { name: 'out/s.asn', bytes: strategy, option: 'export_search_strategy' },
+      { name: 'logs', bytes: LOG.bytes },
+    ]);
+    fourth.close();
+    const sameName = fakeAbi({ logFileName: 'logs', runFiles: storedZip([['logs', LOG.bytes]]) });
+    const fifth = workerRun(['-export_search_strategy', 'logs', '-logfile', 'logs/']);
+    expect((await runtimeWith(sameName.abi).run(fifth.run, () => undefined)).runFiles).toEqual([
+      { name: 'logs', bytes: LOG.bytes },
+    ]);
+    fifth.close();
+    // The engine's label of each file (the comment of its entry), which the start's name of its option gives: the one
+    // name of `-logfile sub/../X -export_search_strategy X` without a folder `sub` is the strategy file, which the run
+    // makes (line RG item F1w-r2, review 3 S1), and a label that the start's name does not give is the engine's error.
+    const labeled = fakeAbi({ logFileName: 'X', runFiles: storedZip([['X', strategy, 'export_search_strategy']]) });
+    const sixth = workerRun(['-export_search_strategy', 'X', '-logfile', 'sub/../X']);
+    expect((await runtimeWith(labeled.abi).run(sixth.run, () => undefined)).runFiles).toEqual([
+      { name: 'X', bytes: strategy, option: 'export_search_strategy' },
+    ]);
+    sixth.close();
+    const mislabeled = fakeAbi({ runFiles: storedZip([['run.log', LOG.bytes, 'export_search_strategy']]) });
+    const seventh = workerRun(['-export_search_strategy', 'out/s.asn', '-logfile', 'run.log']);
+    await expect(runtimeWith(mislabeled.abi).run(seventh.run, () => undefined)).rejects.toThrow(
+      'has a file of -export_search_strategy that the argv names otherwise: "run.log"',
+    );
+    seventh.close();
   });
 
   // line WQA's sweep, D7, 2026-11-19: a run of -parse_deflines reads its inputs together for its argv, releases the
@@ -1037,12 +1188,14 @@ describe('the name of a downloaded file of a run', () => {
     // A file named as an output's file (-logfile outfmt6.txt) is not saved under that output's name.
     expect(runFileName(run, 'outfmt6.txt')).not.toBe(outputFileName(run, 6));
     expect(runFileName(run, 'outfmt6.txt')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.outfmt6.txt');
-    // A name with a directory is saved as a name: each `/` is `_` (line WQA's sweep, D11, 2026-11-20).
+    // A name with a directory is saved as a name: each `/` is `_`; the engine already strips trailing `/`s (`logs/` -> `logs`).
     expect(runFileName(run, 'logs/run.log')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.logs_run.log');
     expect(runFileName(run, '/tmp/run.log')).toBe('losat-run3-tblastx-20261104T111530Z.logfile._tmp_run.log');
     expect(runFileName(run, '/dev/stdout')).toBe('losat-run3-tblastx-20261104T111530Z.logfile._dev_stdout');
-    expect(runFileName(run, 'logs/')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.logs');
-    expect(runFileName(run, 'a/b//')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.a_b');
+    expect(runFileName(run, 'logs')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.logs');
+    expect(runFileName(run, 'a/b')).toBe('losat-run3-tblastx-20261104T111530Z.logfile.a_b');
+    // The file of -export_search_strategy is named by its option (line RG item F1w).
+    expect(runFileName(run, 'out/s.asn', 'export_search_strategy')).toBe('losat-run3-tblastx-20261104T111530Z.export_search_strategy.out_s.asn');
   });
 });
 
@@ -1057,8 +1210,8 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
 
   /** The streams of a TBLASTX run of `words` on the inputs of the adapter's tests (run_start_tests.rs). */
   function run(abi: ReactorAbi, words: readonly string[], subject = fasta('arch_tbx_s.fna')) {
-    const q = abi.register('tblastx', ROLE_QUERY, true, fasta('arch_tbx_q.fna'));
-    const s = abi.register('tblastx', ROLE_SUBJECT, true, subject);
+    const q = abi.register('tblastx', ROLE_QUERY, true, false, fasta('arch_tbx_q.fna'));
+    const s = abi.register('tblastx', ROLE_SUBJECT, true, false, subject);
     const streams = new Map<number, Uint8Array[]>();
     let error: unknown;
     try {
@@ -1088,11 +1241,42 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
     const { abi } = await instantiateSerial(module!);
     expect(abi.start(['tblastx', '-conffile', 'a.ini', '-conffile=c.ini', '-logfile', 'x.log', '-dryrun'])).toEqual({
       ok: true,
-      start: { conffile: 'c.ini', logFile: 'x.log', dryRun: true, registerInputs: false, prints: null, database: false },
+      start: {
+        conffile: 'c.ini',
+        logFile: 'x.log',
+        logFileName: 'x.log',
+        strategyFile: null,
+        dryRun: true,
+        registerInputs: false,
+        prints: null,
+        database: false,
+        queryFile: null,
+        outPssm: null,
+        outAsciiPssm: null,
+        saveEachPssm: false,
+      },
     });
-    expect(abi.start(['psiblast'])).toMatchObject({ ok: false });
+    expect(abi.start(['tblastx', '-logfile', 'logs/'])).toMatchObject({ ok: true, start: { logFile: 'logs/', logFileName: 'logs' } });
+    expect(abi.start(['psiblast'])).toMatchObject({ ok: true });
+    expect(abi.start(['rpsblast'])).toMatchObject({ ok: false });
     // The command line's help and version are printed in place of a search (line WQA's D14, 2026-11-20).
-    expect(abi.start(['blastn', '-version', '-dryrun'])).toEqual({ ok: true, start: { conffile: null, logFile: null, dryRun: false, registerInputs: false, prints: 'version', database: false } });
+    expect(abi.start(['blastn', '-version', '-dryrun'])).toEqual({
+      ok: true,
+      start: {
+        conffile: null,
+        logFile: null,
+        logFileName: null,
+        strategyFile: null,
+        dryRun: false,
+        registerInputs: false,
+        prints: 'version',
+        database: false,
+        queryFile: null,
+        outPssm: null,
+        outAsciiPssm: null,
+        saveEachPssm: false,
+      },
+    });
     expect(abi.start(['tblastx', '-dryrun', '-h'])).toMatchObject({ ok: true, start: { dryRun: false, prints: 'help' } });
     // -parse_deflines reads the inputs of a run together, but not those of a dry run (line WQA's sweep, D7, 2026-11-19).
     expect(abi.start(['blastn', '-query', 'q', '-subject', 's', '-parse_deflines'])).toMatchObject({ ok: true, start: { registerInputs: true } });
@@ -1100,7 +1284,9 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
 
     const warned = run(abi, ['-outfmt', '6', '-max_target_seqs', '1', '-logfile', 'run.log']);
     expect(warned.error).toBeUndefined();
-    expect(readStoredZip(warned.joined(RUN_FILES_STREAM))).toEqual([{ name: 'run.log', bytes: encode('Warning: [tblastx] Examining 5 or more matches is recommended\n') }]);
+    expect(readStoredZip(warned.joined(RUN_FILES_STREAM))).toEqual([
+      { name: 'run.log', bytes: encode('Warning: [tblastx] Examining 5 or more matches is recommended\n'), label: 'logfile' },
+    ]);
     expect(warned.streams.has(3)).toBe(false);
 
     // A subject record without residues: NCBI's error ends the run, and TBLASTX writes it into the file.
@@ -1128,14 +1314,16 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
     const missing = { ok: false, message: 'Critical: (106.23) Registry file "settings.ini" not found, aborting.' };
     expect(await control.validate(argv)).toEqual(missing);
     const before = shared.memoryBytes();
-    expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true });
+    expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     // The registry's `[BLAST] DATA_LOADERS=none` turns the data loaders off, as the CLI reads it (line WQA's D16, 2026-11-20).
-    expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\nDATA_LOADERS=none\n']) })).toEqual({ ok: true, dataLoaders: false });
+    expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\nDATA_LOADERS=none\n']) })).toEqual({ ok: true, dataLoaders: false, parseDeflines: false });
+    expect(await control.validate([...argv, '-parse_deflines'], { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: true });
+    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     expect((await control.validate(argv, { name: 'settings.ini', file: new Blob(['[x\n']) })).ok).toBe(false);
     // A file of 24 MiB and 26 bytes (four chunks, the last of 26 bytes): a section and comment lines.
     const large = new Blob(['[BLAST]\n', '; a comment line of the registry file\n'.repeat(Math.ceil((24 * 1024 * 1024) / 38))]);
     expect(large.size).toBe(3 * FILE_CHUNK_BYTES + 26);
-    expect(await control.validate(argv, { name: 'settings.ini', file: large })).toEqual({ ok: true, dataLoaders: true });
+    expect(await control.validate(argv, { name: 'settings.ini', file: large })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     expect(shared.memoryBytes()).toBe(before);
     expect(await control.validate(argv)).toEqual(missing);
   }, 120_000);

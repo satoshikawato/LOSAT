@@ -76,16 +76,16 @@ fn rows_text(query: &str, subject: &str, q_start: usize, s_start: usize, line: u
         &hit,
         query,
         subject,
-        [&[], &[]],
         Default::default(),
         None,
         &config,
+        &PlainRows,
     )
     .unwrap();
     String::from_utf8(out).unwrap()
 }
 
-// showalign.cpp:1209-1216 and 1497-1502 (cited at `end_gap_span` and
+// showalign.cpp:1209-1216 and 1497-1502 (cited at `row_spans` and
 // `write_alignment_with_sequences`): a row's end gaps are spaces, a chunk without the row's
 // letters leaves the row out (the Query row with its middle line), and the next chunk's row
 // shows its first residue's number.
@@ -172,6 +172,7 @@ fn tblastx_hit(sum_n: i32) -> PairwiseHit {
         query_stored_gaps: Vec::new(),
         query_case: Default::default(),
         seqalign_num_ident: 60,
+        edge: crate::report::pairwise::PairwiseEdge::Normal,
     }
 }
 
@@ -205,7 +206,6 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         })
         .collect();
     let report = TblastxPairwiseReport {
-        version: "2.17.0+".to_string(),
         database_name: b"subjects".to_vec(),
         database_num_sequences: 3,
         database_total_letters: 900,
@@ -217,11 +217,23 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         // Query 1 is not searched (a batch without a valid context).
         unsearched: vec![false, true, false, false],
         epilog: true,
-        prolog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
         sum_stats: true,
     };
+    // The prolog, which the search writes before the first query batch (`run_impl`'s
+    // `write_pairwise_prologs`), then the reports.
+    let mut prolog = Vec::new();
+    write_tblastx_pairwise_prolog(
+        &mut prolog,
+        "2.17.0+",
+        &report.database_name,
+        report.database_num_sequences,
+        report.database_total_letters,
+        None,
+        None,
+    )
+    .unwrap();
     // Query 0: subjects 1 (2 HSPs) and 2; query 1: no hits; queries 2 and 3: subject 1.
     let hits: Vec<PairwiseHit> = [(0, 1, 4), (0, 1, 4), (0, 2, 1), (2, 1, 1), (3, 1, 1)]
         .into_iter()
@@ -276,13 +288,14 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     )),
                     x_pool,
                     None,
+                    None,
                     &crate::report::db_subject::HitLoads::default(),
                 )
                 .unwrap();
                 (written, diagnostics)
             };
             let (whole, whole_warnings) = write(0..queries.len());
-            let text = String::from_utf8(whole.clone()).unwrap();
+            let text = String::from_utf8([prolog.as_slice(), &whole].concat()).unwrap();
             assert!(text.starts_with("TBLASTX 2.17.0+"), "{text}");
             assert_eq!(text.matches("Query= ").count(), queries.len(), "{text}");
             assert!(text.contains("No hits found"), "{text}");
@@ -294,7 +307,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
                 "Warning: [tblastx] Query_1 q0: a warning\nWarning: [tblastx] Query_3 q2: a warning\n"
             );
             for cuts in [vec![1], vec![2], vec![3], vec![1, 2, 3], vec![1, 3]] {
-                let mut joined = Vec::new();
+                let mut joined = prolog.clone();
                 let mut joined_warnings = Vec::new();
                 let mut start = 0;
                 for end in cuts.into_iter().chain([queries.len()]) {
@@ -336,7 +349,14 @@ fn tblastx_hsp_info_prints_the_linked_set_and_both_frames() {
 fn tblastx_rows_step_three_nucleotides_in_each_frame_direction() {
     let mut out = Vec::new();
     // The query's record has 300 nucleotides (frame -2 at 200).
-    write_tblastx_alignment(&mut out, &tblastx_hit(1), 300, &PairwiseConfig::default()).unwrap();
+    write_tblastx_alignment(
+        &mut out,
+        &tblastx_hit(1),
+        None,
+        300,
+        &PairwiseConfig::default(),
+    )
+    .unwrap();
     let text = String::from_utf8(out).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     let row = "ACDEFGHIKL".repeat(6);
@@ -347,6 +367,98 @@ fn tblastx_rows_step_three_nucleotides_in_each_frame_direction() {
     assert_eq!(lines[4], "Query  20   M  18");
     assert_eq!(lines[5], "             ");
     assert_eq!(lines[6], "Sbjct  183  N  185");
+}
+
+// D5: NCBI BLAST+ 2.17.0's description rows of `-subject` records without parsed ids
+// (`blastp -subject ps_spec.faa -outfmt 0 -html`, probes `bp.s.f0.h` and, with
+// `T/t4/rc/localid/.ncbirc`, `bp.s.f0.rc_localid.h`): the title encoded after the cut on raw
+// bytes, the padding of raw bytes, the score link of `Subject_N`, and the local-id link.
+#[test]
+fn html_description_rows_are_ncbis() {
+    let mut first = tblastx_hit(1);
+    first.hit.bit_score = 313.0;
+    first.hit.e_value = 2e-109;
+    let mut third = tblastx_hit(1);
+    third.hit.s_idx = 2;
+    third.hit.bit_score = 247.0;
+    third.hit.e_value = 2e-87;
+    let hits: std::collections::HashMap<u32, Vec<&PairwiseHit>> =
+        [(0, vec![&first]), (2, vec![&third])].into_iter().collect();
+    let titles: std::collections::HashMap<u32, Vec<u8>> = [
+        (
+            0,
+            b"s1 a<b>c & d \"e\" &amp; &lt;f&gt; &#62; &auml; short".to_vec(),
+        ),
+        (
+            2,
+            [
+                &b"s3 "[..],
+                &[b'x'; 70],
+                b" & tail after a word of seventy letters",
+            ]
+            .concat(),
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let rows = |file: Option<&[u8]>| {
+        let registry = crate::report::formatter_registry::InitConfig::of(
+            "blastp",
+            file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
+            false,
+        )
+        .unwrap();
+        let links = Arc::new(crate::report::html_ids::HtmlLinks {
+            registry,
+            db_name: Vec::new(),
+            nucleotide: false,
+            ncbirc: Default::default(),
+        });
+        let report = crate::report::html_ids::HtmlReport::new(&links, []);
+        let mut out = Vec::new();
+        write_blastn_description_table(
+            &mut out,
+            &[0, 2],
+            true,
+            &hits,
+            &titles,
+            &[],
+            &[],
+            false,
+            true,
+            None,
+            &mut crate::report::query_warnings::no_places,
+            Some((
+                &report,
+                crate::report::db_subject::AfterThrow::SkipsAlignment { html: true },
+            )),
+            &crate::report::db_subject::HitLoads::default(),
+            None,
+        )
+        .unwrap();
+        String::from_utf8(out)
+            .unwrap()
+            .lines()
+            .skip(3)
+            .take(2)
+            .map(String::from)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows(None),
+        [
+            "s1 a&lt;b&gt;c &amp; d &quot;e&quot; &amp; &lt;f&gt; &gt; ä short                                     <a href=#Subject_1>313</a>     2e-109",
+            "s3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...  <a href=#Subject_3>247</a>     2e-87 ",
+        ]
+    );
+    let file: &[u8] = b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?db=<@db_name@>&taxid=<@taxid@>&p=<@protocol@>&t=<@title@>\n";
+    assert_eq!(
+        rows(Some(file)),
+        [
+            "http://local.example/Subject_1?db=&taxid=0&p=https:&t=Subject_1</a>s1 a&lt;b&gt;c &amp; d &quot;e&quot; &amp; &lt;f&gt; &gt; ä short                                     <a href=#Subject_1>313</a>     2e-109",
+            "http://local.example/Subject_3?db=&taxid=0&p=https:&t=Subject_3</a>s3 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...  <a href=#Subject_3>247</a>     2e-87 ",
+        ]
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:829-836,961-965: the N column of
@@ -378,8 +490,10 @@ fn description_table_shows_the_linked_set_column() {
         true,
         false,
         None,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &crate::report::db_subject::HitLoads::default(),
+        None,
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -445,8 +559,10 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         false,
         true,
         columns,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &crate::report::db_subject::HitLoads::default(),
+        None,
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -494,8 +610,10 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         true,
         false,
         columns,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &crate::report::db_subject::HitLoads::default(),
+        None,
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -538,8 +656,10 @@ fn sorthits_adds_the_total_cover_and_identity_columns() {
         false,
         true,
         columns,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &crate::report::db_subject::HitLoads::default(),
+        None,
     )
     .unwrap();
     let text = String::from_utf8(out).unwrap();
@@ -587,8 +707,10 @@ fn sorthits_refuses_a_last_total_wider_than_its_column() {
             false,
             true,
             columns,
-            &mut crate::report::query_warnings::no_subject_reads,
+            &mut crate::report::query_warnings::no_places,
+            None,
             &crate::report::db_subject::HitLoads::default(),
+            None,
         )
         .map(|()| out)
     };
@@ -640,7 +762,9 @@ fn blastx_description_row_is_the_highest_bit_score() {
             &ids,
             show_sum_n,
             None,
-            &mut crate::report::query_warnings::no_subject_reads,
+            &mut crate::report::query_warnings::no_places,
+            None,
+            None,
         )
         .unwrap();
         let text = String::from_utf8(out).unwrap();
@@ -659,7 +783,7 @@ fn blastx_description_row_is_the_highest_bit_score() {
 // (`x_pairwise_par::write`): a query's warning comes after the reports written before it,
 // also from a writer that holds its bytes until it is flushed (LOSAT's buffer of the command
 // line, `cli::NcbiOstream::buffered`); a query whose description table reads an HSP with empty
-// rows stops after its `Length=` (`EmptyRowsStop::RowIsEmpty`): its error comes after the
+// rows stops after its `Length=` (`EmptyRowsStop::RowRange`): its error comes after the
 // report's last bytes, and nothing is written after it, no text of a later read either
 // (`QueryWarnings::end_run`); the parallel writer (`x_pairwise_par::write` given a pool, which
 // `LOSAT_X_PAIRWISEPAR` does not turn off here) writes the same bytes.
@@ -692,6 +816,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
             self.1.write_all(&std::mem::take(&mut self.0))
         }
     }
+    impl crate::report::ostream::ReportWrite for Held {}
     let first = tblastx_hit(1);
     let mut empty = tblastx_hit(1);
     empty.hit.q_idx = 2;
@@ -718,6 +843,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         gapped_karlin: Default::default(),
         gumbel: None,
         gapped: true,
+        show_linked_set_size: false,
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
     };
@@ -767,6 +893,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
             0,
             None,
             pool,
+            None,
             &crate::report::db_subject::HitLoads::default(),
         )
         .unwrap_err();
@@ -786,7 +913,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         (text, error.to_string())
     };
     let (serial, error) = run(None);
-    assert_eq!(error, "RowIsEmpty");
+    assert_eq!(error, "RowRange(Empty)");
     let warning = serial.find("W1\n").expect("query 1's warning");
     assert!(
         serial[..warning].contains("Query= q0")
@@ -884,7 +1011,7 @@ fn query_lines_and_headings_wrap_bytes_as_ncbi() {
     ] {
         let title = reader_title(&defline);
         let mut out = Vec::new();
-        write_blastp_query_header(&mut out, &title, 330).unwrap();
+        write_blastp_query_header(&mut out, &title, 330, false).unwrap();
         assert_eq!(
             out,
             [&b"Query= "[..], &query_block, b"\nLength=330\n"].concat(),
@@ -944,8 +1071,10 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         false,
         false,
         None,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &crate::report::db_subject::HitLoads::default(),
+        None,
     )
     .unwrap();
     let row = out.split(|&byte| byte == b'\n').nth(3).unwrap().to_vec();
@@ -961,7 +1090,9 @@ fn a_title_of_unknown_encoding_is_unknown_and_its_alignments_are_skipped() {
         &hits[&0],
         &[0, 1],
         0..hits[&0].len(),
-        |_, _| panic!("no HSP is written"),
+        None,
+        &mut crate::report::query_warnings::no_places,
+        |_, _, _| panic!("no HSP is written"),
     )
     .unwrap();
     assert_eq!(
@@ -993,6 +1124,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
                 )],
                 ..Default::default()
             }],
+            utf8: false,
         })
         .unwrap();
         Some(Arc::new(if throws {
@@ -1014,7 +1146,10 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
             aligned: 2,
         });
     let loads = HitLoads::of(
-        Some(RunThrow::every_row(AfterThrow::SkipsAlignment)),
+        crate::report::db_subject::LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::SkipsAlignment {
+            html: false,
+        })),
         [(true, reads)],
         |key| parsed[key].as_deref(),
         |_, _| 0,
@@ -1046,8 +1181,10 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         false,
         false,
         None,
-        &mut crate::report::query_warnings::no_subject_reads,
+        &mut crate::report::query_warnings::no_places,
+        None,
         &loads,
+        None,
     )
     .unwrap();
     let rows: Vec<&[u8]> = out.split(|&byte| byte == b'\n').skip(3).take(2).collect();
@@ -1061,16 +1198,58 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
         "{:?}",
         String::from_utf8_lossy(rows[1])
     );
+    // With `-html` the row's link loads the subject again in the `catch` (`HtmlRows::end`):
+    // the run ends at the second row with the load's exception, after the first row.
+    let registry =
+        crate::report::formatter_registry::InitConfig::of("blastn", None, false).unwrap();
+    let links = Arc::new(crate::report::html_ids::HtmlLinks {
+        registry,
+        db_name: Vec::new(),
+        nucleotide: true,
+        ncbirc: Default::default(),
+    });
+    let report = crate::report::html_ids::HtmlReport::new(&links, []);
+    let mut html = Vec::new();
+    let error = write_blastn_description_table(
+        &mut html,
+        &[0, 1],
+        true,
+        &hits,
+        &titles,
+        &parsed,
+        &[],
+        false,
+        false,
+        None,
+        &mut crate::report::query_warnings::no_places,
+        Some((&report, AfterThrow::SkipsAlignment { html: true })),
+        &loads,
+        None,
+    )
+    .unwrap_err();
+    let exception = crate::ncbi_exception::NcbiException::of_io_error(&error).unwrap();
+    assert_eq!(exception.what(), loads.thrown(1).unwrap().what());
+    // The two header lines, the blank line and the first row; nothing of the second.
+    let text = String::from_utf8(html).unwrap();
+    let lines: Vec<&str> = text.split_terminator('\n').collect();
+    assert_eq!(lines.len(), 4, "{text:?}");
+    assert!(lines[3].contains("NM_100000.1"), "{text:?}");
+    assert!(!text.contains("NM_100001"), "{text:?}");
     let mut out = Vec::new();
     write_database_subject_alignments_part(
         &mut out,
         None,
         DatabaseHeading::loaded(parsed[1].as_deref().unwrap(), false, 2, true),
         false,
+        &parsed,
+        None,
+        1,
         &hits[&1],
         &[1, 2],
         0..2,
-        |_, _| panic!("no HSP is written"),
+        None,
+        &mut crate::report::query_warnings::no_places,
+        |_, _, _| panic!("no HSP is written"),
     )
     .unwrap();
     assert_eq!(
@@ -1081,9 +1260,9 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
 }
 
 /// A BLASTP pairwise report written a window of queries at a time (the rows of a caller that
-/// makes them window by window) is the report written at once: the prolog with the first
-/// window, the epilog with the last, the query indices global. So is a psiblast round's report
-/// (`psiblast_round`, the prolog with the first window, no epilog), also in two parts.
+/// makes them window by window) is the report written at once: the epilog with the last
+/// window, the query indices global (the prolog is the search's, written before). So is a
+/// psiblast round's report (`psiblast_round`, no epilog), also in two parts.
 #[test]
 fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
     let karlin = KarlinParams {
@@ -1153,6 +1332,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         gapped_karlin: karlin,
         gumbel: None,
         gapped: true,
+        show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
     };
@@ -1164,6 +1344,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         sort: Default::default(),
         view: PairwiseView::Pairwise,
         unreadable_query: None,
+        html: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
     let write = |range: std::ops::Range<usize>, rows: &[PairwiseHit], out: &mut Vec<u8>| {
@@ -1183,7 +1364,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
             None,
             None,
             true,
-            true,
+            None,
             None,
             None,
             &crate::report::db_subject::HitLoads::default(),
@@ -1233,11 +1414,11 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
                 None,
                 None,
                 None,
-                true,
                 psiblast_round::ReportRound {
                     number: 2,
                     found_before,
                 },
+                None,
             )
             .unwrap();
         };
@@ -1330,6 +1511,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         gapped_karlin: karlin,
         gumbel: None,
         gapped: true,
+        show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
     };
@@ -1355,11 +1537,11 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
             None,
             None,
             None,
-            true,
             psiblast_round::ReportRound {
                 number,
                 found_before: None,
             },
+            None,
         )
         .unwrap();
         String::from_utf8(out).unwrap()
@@ -1407,5 +1589,329 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     assert!(
         lines(&readable).is_empty() && readable.contains(" Score = "),
         "{readable}"
+    );
+}
+
+// NCBI BLAST+ 2.17.0 psiblast two-part description table (`psiblast_round::write_part`) uses the
+// same shown-HSP rule as the main description table (`shown_hsp` / `table_scores`): start from 0.0,
+// keep the first HSP with a strictly higher bit score, and show 0.0 / 0.0 when every HSP of a
+// subject has bit score <= 0 or NaN (PR #1638 review item 1).
+#[test]
+fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
+    let karlin = KarlinParams {
+        lambda: 0.267,
+        k: 0.041,
+        h: 0.14,
+        ..KarlinParams::default()
+    };
+    let queries = [BlastpPairwiseQuery {
+        query_name: Vec::new(),
+        query_length: 61,
+        ungapped_karlin: karlin,
+        effective_search_space: 1_000_000,
+        valid: true,
+        batch_skipped: false,
+    }];
+    let query_titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"q"[..])];
+    let subject_titles: Vec<Arc<[u8]>> = vec![
+        Arc::from(&b"neg_repeat"[..]),
+        Arc::from(&b"neg_new"[..]),
+        Arc::from(&b"pos_new"[..]),
+    ];
+    let parsed: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>> = vec![None, None, None];
+    let hit = |s_idx: u32, bit_score: f64, e_value: f64| {
+        let mut pairwise = PairwiseHit::from(Hit {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value,
+            bit_score,
+            num_ident: 10,
+            query_frame: 0,
+            query_length: 61,
+            q_idx: 0,
+            s_idx,
+            raw_score: 50,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 10,
+        });
+        pairwise.query_seq = Some("MKVLAAGIVG".to_string());
+        pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
+        pairwise.subject_length = Some(185);
+        pairwise
+    };
+    let hits = [
+        hit(0, -1.0, 1e-5),
+        hit(0, -1.0, 2e-3),
+        hit(1, -1.0, 3e-4),
+        hit(2, 42.5, 1e-9),
+    ];
+    let report = BlastpPairwiseReport {
+        version: "PSIBLAST (test)".to_string(),
+        database_name: b"db".to_vec(),
+        database_num_sequences: 3,
+        database_total_letters: 555,
+        matrix_name: Some("BLOSUM62".to_string()),
+        gap_open: 11,
+        gap_extend: 1,
+        word_threshold: 0.0,
+        window_size: 40,
+        gapped_karlin: karlin,
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 250,
+    };
+    let config = PairwiseConfig {
+        program: "psiblast".to_string(),
+        ..PairwiseConfig::default()
+    };
+    let mut out = Vec::new();
+    psiblast_round::write_psiblast_round_report(
+        &hits,
+        0..1,
+        &mut out,
+        &config,
+        &queries,
+        &query_titles,
+        &subject_titles,
+        &parsed,
+        &[],
+        &crate::report::db_subject::HitLoads::default(),
+        &report,
+        None,
+        None,
+        None,
+        psiblast_round::ReportRound {
+            number: 2,
+            found_before: Some(&[true, false, false]),
+        },
+        None,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    let row = |name: &str| -> String {
+        text.lines()
+            .find(|line| line.starts_with(name))
+            .unwrap_or_else(|| panic!("missing row for {name} in:\n{text}"))
+            .to_string()
+    };
+    fn tokens(line: &str) -> Vec<&str> {
+        line.split_whitespace().collect()
+    }
+    assert_eq!(tokens(&row("neg_repeat")), vec!["neg_repeat", "0.0", "0.0"]);
+    assert_eq!(tokens(&row("neg_new")), vec!["neg_new", "0.0", "0.0"]);
+    assert_eq!(tokens(&row("pos_new")), vec!["pos_new", "42.5", "1e-09"]);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:578-602
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:678-681, 697-720
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2281-2292
+// Line RG T4c2: psiblast's -html two-part description table reads ./.ncbirc once per part (also
+// when a part has no rows), restarts blast_rank from 1 in the new part, and write_psiblast_epilog
+// ends with D9 (</PRE>\n</BODY>\n</HTML>\n) only when html is set.
+#[test]
+fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_html() {
+    use crate::report::db_subject::{HitLoads, ParsedSubject};
+    use crate::report::formatter_registry::{FormatterNcbirc, InitConfig};
+    use crate::report::html_ids::{HtmlLinks, HtmlReport};
+    use crate::report::query_warnings::QueryWarnings;
+
+    let karlin = KarlinParams {
+        lambda: 0.267,
+        k: 0.041,
+        h: 0.14,
+        ..KarlinParams::default()
+    };
+    let queries = [BlastpPairwiseQuery {
+        query_name: Vec::new(),
+        query_length: 61,
+        ungapped_karlin: karlin,
+        effective_search_space: 1_000_000,
+        valid: true,
+        batch_skipped: false,
+    }];
+    let query_titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"q"[..])];
+    let subject = |acc: &[u8]| {
+        Some(Arc::new(
+            ParsedSubject::new(crate::seqid::DeflineSet {
+                deflines: vec![crate::seqid::BlastDefline {
+                    title: Some(b"protein".to_vec()),
+                    ids: vec![crate::seqid::ParsedSeqId::Other(
+                        crate::seqid::model::TextseqId {
+                            accession: Some(acc.to_vec()),
+                            version: Some(1),
+                            ..Default::default()
+                        },
+                    )],
+                    ..Default::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        ))
+    };
+    let parsed = vec![
+        subject(b"XP_000001"),
+        subject(b"XP_000002"),
+        subject(b"XP_000003"),
+        subject(b"XP_000004"),
+    ];
+    let subject_titles: Vec<Arc<[u8]>> = (0..4)
+        .map(|i| Arc::from(format!("s{i}").into_bytes()))
+        .collect();
+    let hit = |s_idx: u32, bit_score: f64| {
+        let mut pairwise = PairwiseHit::from(Hit {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value: 1e-5,
+            bit_score,
+            num_ident: 10,
+            query_frame: 0,
+            query_length: 61,
+            q_idx: 0,
+            s_idx,
+            raw_score: 50,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: 10,
+        });
+        pairwise.query_seq = Some("MKVLAAGIVG".to_string());
+        pairwise.subject_seq = Some("MKVLAAGIVG".to_string());
+        pairwise.subject_length = Some(100);
+        pairwise
+    };
+    let hits = [hit(0, 120.0), hit(1, 110.0), hit(2, 100.0), hit(3, 90.0)];
+    let report = BlastpPairwiseReport {
+        version: "PSIBLAST (test)".to_string(),
+        database_name: b"db".to_vec(),
+        database_num_sequences: 4,
+        database_total_letters: 400,
+        matrix_name: Some("BLOSUM62".to_string()),
+        gap_open: 11,
+        gap_extend: 1,
+        word_threshold: 0.0,
+        window_size: 40,
+        gapped_karlin: karlin,
+        gumbel: None,
+        gapped: true,
+        show_linked_set_size: false,
+        num_descriptions: 500,
+        num_alignments: 0,
+    };
+    let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
+    let run_round = |found_before: &[bool]| -> (String, usize) {
+        let links = Arc::new(HtmlLinks {
+            registry: InitConfig::of(
+                "psiblast",
+                Some((".ncbirc".into(), repeated.to_vec())),
+                false,
+            )
+            .unwrap(),
+            db_name: b"db".to_vec(),
+            nucleotide: false,
+            ncbirc: FormatterNcbirc::of("psiblast", Some(repeated.to_vec())).unwrap(),
+        });
+        let config = PairwiseConfig {
+            program: "psiblast".to_string(),
+            html: Some(HtmlReport::new(&links, [])),
+            ..PairwiseConfig::default()
+        };
+        let mut out = Vec::new();
+        let mut diag = Vec::new();
+        let mut warnings = QueryWarnings::of_posts(&[], None, &mut diag);
+        psiblast_round::write_psiblast_round_report(
+            &hits,
+            0..1,
+            &mut out,
+            &config,
+            &queries,
+            &query_titles,
+            &subject_titles,
+            &parsed,
+            &[],
+            &HitLoads::default(),
+            &report,
+            None,
+            None,
+            Some(&mut warnings),
+            psiblast_round::ReportRound {
+                number: 2,
+                found_before: Some(found_before),
+            },
+            None,
+        )
+        .unwrap();
+        drop(warnings);
+        let posts = String::from_utf8(diag)
+            .unwrap()
+            .lines()
+            .filter(|line| line.contains("[psiblast] Found multiple [BLASTFMTUTIL] PROTOCOL"))
+            .count();
+        (String::from_utf8(out).unwrap(), posts)
+    };
+
+    // 2 repeat rows + 2 new rows: ranks restart at 1 in the new part; 2 part reads + 1 InitConfig.
+    let (both_parts, both_posts) = run_round(&[true, true, false, false]);
+    assert_eq!(both_posts, 3, "{both_parts}");
+    let (repeat_part, new_part) = both_parts
+        .split_once("Sequences not found previously or not previously below threshold:")
+        .expect("two-part table");
+    assert!(
+        repeat_part.contains("XP_000001.1?report=genbank&log$=prottop&blast_rank=1&RID="),
+        "{repeat_part}"
+    );
+    assert!(
+        repeat_part.contains("XP_000002.1?report=genbank&log$=prottop&blast_rank=2&RID="),
+        "{repeat_part}"
+    );
+    assert!(
+        new_part.contains("XP_000003.1?report=genbank&log$=prottop&blast_rank=1&RID="),
+        "{new_part}"
+    );
+    assert!(
+        new_part.contains("XP_000004.1?report=genbank&log$=prottop&blast_rank=2&RID="),
+        "{new_part}"
+    );
+
+    // 4 repeat rows + 0 new rows: the empty new part still makes its own ./.ncbirc read.
+    let (_, empty_new_posts) = run_round(&[true, true, true, true]);
+    assert_eq!(empty_new_posts, 3);
+
+    // Epilog ends with HTML_SUFFIX (D9) only when html is true.
+    let mut html_epilog = Vec::new();
+    psiblast_round::write_psiblast_epilog(&mut html_epilog, &report, None, true).unwrap();
+    assert!(
+        html_epilog.ends_with(HTML_SUFFIX),
+        "{}",
+        String::from_utf8_lossy(&html_epilog)
+    );
+    let mut plain_epilog = Vec::new();
+    psiblast_round::write_psiblast_epilog(&mut plain_epilog, &report, None, false).unwrap();
+    assert!(
+        !plain_epilog.ends_with(HTML_SUFFIX),
+        "{}",
+        String::from_utf8_lossy(&plain_epilog)
     );
 }

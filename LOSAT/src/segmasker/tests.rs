@@ -14,7 +14,7 @@ fn run_words(line: &[&str], input: &[u8]) -> (i32, String, String) {
 
 #[test]
 fn the_short_usage_is_the_head_of_the_help() {
-    let usage = crate::ncbi_app::short_usage(HELP);
+    let usage = crate::ncbi_app::short_usage(&TOOL);
     assert_eq!(usage.len(), 431);
     assert!(usage.starts_with("USAGE\n  segmasker [-h] [-help] [-xmlhelp] [-in input_file_name]"));
     assert_eq!(HELP.len(), 1582);
@@ -57,14 +57,16 @@ fn the_standard_input_is_masked() {
 // (`StringToDoublePosix` reads the mark), a comma is no decimal point.
 #[test]
 fn the_keys_read_as_ncbis() {
-    let words =
-        |line: &[&str]| -> Vec<String> { line.iter().map(|word| word.to_string()).collect() };
+    let words = |line: &[&str]| -> Vec<OsString> { line.iter().map(OsString::from).collect() };
     let args = crate::ncbi_app::args::parse(&TOOL, &words(&[])).unwrap();
     assert_eq!(args.integer("window"), Some(12));
     assert_eq!(args.double("locut"), Some(2.2));
     assert_eq!(args.double("hicut"), Some(2.5));
-    assert_eq!(args.value("infmt"), Some("fasta"));
-    assert_eq!(args.value("outfmt"), Some("interval"));
+    assert_eq!(args.bytes("infmt").as_deref(), Some(b"fasta".as_slice()));
+    assert_eq!(
+        args.bytes("outfmt").as_deref(),
+        Some(b"interval".as_slice())
+    );
     let args = crate::ncbi_app::args::parse(
         &TOOL,
         &words(&["-window", "0x10", "-locut", "2e", "-hicut=-nan"]),
@@ -86,8 +88,7 @@ fn an_extended_precision_value_is_read_as_ncbi_reads_it() {
     let input = b">seq1 low complexity test\n\
             MKVLAAGIVALLLAAQQQQQQQQQQQQQQQQPPPPPPPPGSGSGSGSGSGSAEDKLMNVWY\n\
             RTSHCFIPKLEDGHKLMNRSTVWY\n";
-    let words =
-        |line: &[&str]| -> Vec<String> { line.iter().map(|word| word.to_string()).collect() };
+    let words = |line: &[&str]| -> Vec<OsString> { line.iter().map(OsString::from).collect() };
     for (locut, bits, masks) in [
         (
             "1.23456789012345678901e",

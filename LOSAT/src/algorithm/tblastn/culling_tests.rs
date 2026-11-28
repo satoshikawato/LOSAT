@@ -143,7 +143,6 @@ fn payload(bit_score: f64) -> KappaHspPayload {
         num_ident: 0,
         num_positives: 0,
         report_num_ident: 0,
-        report_num_positives: 0,
         report_mismatches: 0,
         align_length: 0,
         mismatches: 0,
@@ -151,6 +150,8 @@ fn payload(bit_score: f64) -> KappaHspPayload {
         gap_letters: 0,
         edit_script: Vec::new(),
         matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+        query_left_out: 0,
+        nullb: None,
     }
 }
 

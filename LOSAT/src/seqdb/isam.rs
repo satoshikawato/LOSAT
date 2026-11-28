@@ -31,7 +31,8 @@
 //!   [`check_versions`]; the string case of `CSeqDBVol::x_StringToOids`:
 //!   [`StringIsam::string_id_to_oids`].
 //! - `IdsToOids` of a `CSeqDBGiList` (`x_TranslateGiList<string>`): [`StringIsam::ids_to_oids`];
-//!   `CSeqDBGiList::InsureOrder` for the string list: [`insure_order`].
+//!   `CSeqDBGiList::InsureOrder` for the string list, with the list's order flag: [`insure_order`];
+//!   `SiToOid`: `filter::find_si`.
 //! - `IdsToOids` of a `CSeqDBNegativeList` (`x_SearchNegativeMultiSeq`):
 //!   [`StringIsam::negative_scan`]; `CSeqDBNegativeList` and `CSeqDBBitVector`: [`NegativeOids`].
 //! - `SeqDB_SimplifyAccession`, `SeqDB_SimplifySeqid`, `PreprocessIdsForISAMSiLookup`:
@@ -100,23 +101,30 @@
 //! - A damaged file: NCBI reads past its mapping (undefined behaviour); every such read is an
 //!   `Err(SeqDbError::Format)` here, and so are an index that holds no sample, a page size or
 //!   count that does not fit the sample count, offsets outside the files, and an index
-//!   shorter than its offset tables. `s_AdvanceKeyList` can step to `-1` on an unsorted data
-//!   file (NCBI indexes `keys[-1]`): `Err` here.
+//!   shorter than its offset tables.
+//! - `s_AdvanceKeyList` steps to `-1` where the walk of a list meets a key below the first
+//!   sample key or below the first key of the page it loads: a list out of order (NCBI walks a
+//!   list in the order its flag leaves it, [`insure_order`]) or a data file out of order. NCBI
+//!   then reads the entry before the start of its vector of offsets or keys (undefined
+//!   behaviour): LOSAT's refusal ([`walk_before_start`]).
 //! - A volume whose files fail `x_InitSearch` (wrong version, type or data length) is opened as
 //!   NCBI does, uninitialised: lookups find nothing, and the batch calls fail with NCBI's
 //!   "Error: Unable to use ISAM index in batch mode.". NCBI's `x_FindIndexBounds` still reads the
 //!   index of such a volume; its result is never used and is not computed.
 //! - The warnings that `CSeq_id` posts while parsing a user's id (`ERR_POST` to the diagnostics
 //!   stream) are dropped.
-//! - Exceptions of `SeqDB_SimplifyAccession` that are not a `CSeqIdException` (a `ti` tag that is
-//!   not a number, a string tag of `BL_ORD_ID` or `PIG`) are [`SimplifyError::Exception`] with
-//!   the message NCBI's exception holds.
+//! - Exceptions of `SeqDB_SimplifyAccession` and `SeqDB_SimplifySeqid` that are not a
+//!   `CSeqIdException` (a `ti` tag that is not a number, a string tag of `BL_ORD_ID` or `PIG`)
+//!   are [`SimplifyError::Exception`] with NCBI's exception (`ncbi_str::string_to_int8`'s, or
+//!   `CObject_id::GetId()`'s `CInvalidChoiceSelection`, thrown in code that NCBI's `datatool`
+//!   generates, at the place that BLAST+ 2.17.0's report of it names: `OBJECT_ID_GET_ID`).
 //! - The functions assume the C locale (`tolower`, `toupper`, `isdigit`, `atoi`).
 
 use std::path::{Path, PathBuf};
 
 use super::file::DbFile;
 use super::SeqDbError;
+use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::ncbi_str::{string_to_int, string_to_int8, string_to_uint, ALLOW_TRAILING_SYMBOLS};
 use crate::seqid::accguide::{parse_flags, SeqIdWarning, SEQID_NOT_SET};
 use crate::seqid::label;
@@ -287,12 +295,14 @@ pub(super) fn index_exists(index: &Path, data: &Path) -> bool {
 pub(super) fn open_files(index: &Path, data: &Path) -> Result<(DbFile, DbFile), SeqDbError> {
     let message = || {
         SeqDbError::NotFound(
-            format!(
-                "Error: Could not open input file ({}/{})",
-                index.display(),
-                data.display()
-            )
-            .into(),
+            [
+                b"Error: Could not open input file (".as_slice(),
+                &crate::utils::os_bytes::path_bytes(index),
+                b"/",
+                &crate::utils::os_bytes::path_bytes(data),
+                b")",
+            ]
+            .concat(),
         )
     };
     let index_file = DbFile::open(index).map_err(|_| message())?;
@@ -337,22 +347,24 @@ pub struct StringIsam {
 impl StringIsam {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1173-1210
     /// `CSeqDBIsam::x_MakeFilenames` (`file_ext_char` is `s`): `<dbname>.ps?` or `.ns?`, the index
-    /// file ending in `i` and the data file in `d`.
-    pub fn file_names(dbname: &str, protein: bool) -> Result<(PathBuf, PathBuf), SeqDbError> {
-        if dbname.is_empty() {
+    /// file ending in `i` and the data file in `d`. The volume's path `dbname` is the bytes of
+    /// NCBI's `std::string`.
+    pub fn file_names(dbname: &Path, protein: bool) -> Result<(PathBuf, PathBuf), SeqDbError> {
+        if dbname.as_os_str().is_empty() {
             return Err(SeqDbError::NotFound(
                 "Error: argument not valid".to_string().into(),
             ));
         }
-        let mut index = format!("{dbname}.{}s", if protein { 'p' } else { 'n' });
+        let mut index = dbname.as_os_str().to_os_string();
+        index.push(if protein { ".ps" } else { ".ns" });
         let mut data = index.clone();
-        index.push('i');
-        data.push('d');
+        index.push("i");
+        data.push("d");
         Ok((PathBuf::from(index), PathBuf::from(data)))
     }
 
     /// `CSeqDBIsam::IndexExists` for the string index ([`index_exists`]: two regular files).
-    pub fn index_exists(dbname: &str, protein: bool) -> bool {
+    pub fn index_exists(dbname: &Path, protein: bool) -> bool {
         match Self::file_names(dbname, protein) {
             Ok((index, data)) => index_exists(&index, &data),
             Err(_) => false,
@@ -360,14 +372,14 @@ impl StringIsam {
     }
 
     /// The string index of the volume `dbname` (its path without extension).
-    pub fn open_volume(dbname: &str, protein: bool) -> Result<Self, SeqDbError> {
+    pub fn open_volume(dbname: &Path, protein: bool) -> Result<Self, SeqDbError> {
         let (index, data) = Self::file_names(dbname, protein)?;
         Self::open(&index, &data)
     }
 
     /// `x_OpenStrFile`: the string index of the volume `dbname` (its path without extension, a
     /// volume with sequences), `None` where it has none ([`open_if_exists`]).
-    pub fn open_existing(dbname: &str, protein: bool) -> Result<Option<Self>, SeqDbError> {
+    pub fn open_existing(dbname: &Path, protein: bool) -> Result<Option<Self>, SeqDbError> {
         let (index, data) = Self::file_names(dbname, protein)?;
         open_if_exists(&index, &data)?
             .map(|(index, data)| Self::from_files(index, data))
@@ -1020,25 +1032,33 @@ impl StringIsam {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2540-2550
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1388-1419
     // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:548-623
+    // The list is walked in the order it has after `InsureOrder` (`insure_order`): sorted where
+    // its order flag was not set yet, else as it is. A list whose ids changed after the flag was
+    // set (the alias files' `SEQIDLIST`, simplified again for each volume, `alias::ListSet`) can
+    // be out of order: the walk then skips the ids below a key it has passed, as NCBI's does,
+    // and where it meets an id below the key it starts from it is refused (`walk_before_start`).
     /// `IdsToOids` with `vol_start`, `vol_end` and a `CSeqDBGiList` for the string list
     /// (`x_TranslateGiList<string>`): sets `oid` of every entry of `ids` whose `si` (lower-cased,
     /// simplified: [`simplify_accession_for_isam`]) is a key of the volume, to the OID of the
-    /// line plus `vol_start`. An entry that has an `oid` already is left as it is.
-    pub fn ids_to_oids(&self, vol_start: u32, ids: &mut [SiOid]) -> Result<(), SeqDbError> {
+    /// line plus `vol_start`. An entry that has an `oid` already is left as it is. `sorted` is
+    /// the list's order flag (`m_CurrentOrder` at `eGi`), which [`insure_order`] sets.
+    pub fn ids_to_oids(
+        &self,
+        vol_start: u32,
+        ids: &mut [SiOid],
+        sorted: &mut bool,
+    ) -> Result<(), SeqDbError> {
         let gilist_size = ids.len();
         if gilist_size == 0 {
             return Ok(());
         }
-        insure_order(ids);
+        insure_order(ids, sorted);
         if !self.initialized {
             return Err(batch_mode_error());
         }
         let (page_offs, sample_keys) = self.load_index(true)?;
         let num_samples = self.num_samples as usize;
-        let order_error = || SeqDbError::Format {
-            path: self.data.path().to_path_buf(),
-            message: "string ISAM keys are not in order".to_string(),
-        };
+        let order_error = || walk_before_start(self.data.path());
         let mut gilist_index = 0;
         let mut sample_index: i64 = 0;
         while gilist_index < gilist_size && (sample_index as usize) < num_samples {
@@ -1209,9 +1229,22 @@ impl ScanChunk {
     }
 }
 
+/// LOSAT's refusal where the walk of a list over the string ISAM of `path` steps before the
+/// first sample key or the first key of a page (`s_AdvanceKeyList` at -1): NCBI reads the entry
+/// before the start of its vector there.
+fn walk_before_start(path: &Path) -> SeqDbError {
+    SeqDbError::Unsupported {
+        path: path.to_path_buf(),
+        message: "NCBI's walk of an id list over the string ISAM meets an id below the key it \
+                  starts from (a list out of order, or keys out of order) and reads before the \
+                  start of its keys"
+            .to_string(),
+    }
+}
+
 /// NCBI's `CSeqDBException` of kind `eArgErr` with the message
 /// `"Error: Unable to use ISAM index in batch mode."`.
-fn batch_mode_error() -> SeqDbError {
+pub(super) fn batch_mode_error() -> SeqDbError {
     SeqDbError::NotFound(
         "Error: Unable to use ISAM index in batch mode."
             .to_string()
@@ -1240,13 +1273,21 @@ impl SiOid {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:574-586
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:589-606
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:616-651
-/// `CSeqDBGiList::InsureOrder` with `eGi` for the string list: sorts by `si` (`std::string` order:
-/// unsigned bytes, then length) unless it is sorted already.
-pub fn insure_order(ids: &mut [SiOid]) {
+// The flag is NCBI's `m_CurrentOrder`: once it is `eGi`, `InsureOrder` leaves the list as it is,
+// whatever changed it since. NCBI's `std::sort` is not stable, which no result here shows: the
+// entries it sorts have no OID yet, and equal ids are then equal entries.
+/// `CSeqDBGiList::InsureOrder` with `eGi` for the string list: where the flag `sorted` is not set,
+/// sorts by `si` (`std::string` order: unsigned bytes, then length) unless it is sorted already,
+/// and sets the flag.
+pub fn insure_order(ids: &mut [SiOid], sorted: &mut bool) {
+    if *sorted {
+        return;
+    }
     let already = ids.windows(2).all(|w| w[1].si >= w[0].si);
     if !already {
         ids.sort_by(|a, b| a.si.cmp(&b.si));
     }
+    *sorted = true;
 }
 
 // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbisam.hpp:50-75
@@ -1490,30 +1531,49 @@ pub struct SimplifiedAccession {
 pub enum SimplifyError {
     /// A `CSeqIdException` that `CSeq_id` throws for `element` or for the `db:tag` id.
     SeqId(SeqIdError),
-    /// Another exception, with its message: a string tag read as a number, an integer read from
-    /// a string tag.
-    Exception(Vec<u8>),
+    /// Another exception of NCBI's: a string tag read as a number, an integer read from a string
+    /// tag.
+    Exception(NcbiException),
 }
 
 impl std::fmt::Display for SimplifyError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             SimplifyError::SeqId(error) => f.write_str(&String::from_utf8_lossy(&error.what())),
-            SimplifyError::Exception(message) => f.write_str(&String::from_utf8_lossy(message)),
+            SimplifyError::Exception(exception) => {
+                f.write_str(&String::from_utf8_lossy(exception.get_msg()))
+            }
         }
     }
 }
 
 impl std::error::Error for SimplifyError {}
 
+// NCBI reference (598d8ae6): c++/src/serial/datatool/choicestr.cpp:887-893 (cited at
+// `ThrowSite::generated`: the generated `C<type>_Base::ThrowInvalidSelection`)
+/// The place of `CObject_id::GetId()`'s throw in the file that NCBI's `datatool` generates for
+/// the CHOICE, as BLAST+ 2.17.0's `what()` of it names it: `src/objects/general/Object_id_.cpp`,
+/// line 96, no function (`Error: NCBI C++ Exception:` of a search whose Seq-align id is
+/// `gnl|PIG|abc`, exit status 255; probe t7 of line DBID pfoff-7,
+/// `blastdb-ids-20261021/R/pf7/t7`).
+pub(crate) const OBJECT_ID_GET_ID: ThrowSite = ThrowSite {
+    file: "src/objects/general/Object_id_.cpp",
+    line: 96,
+    kind: "CInvalidChoiceSelection::eFail",
+    function: None,
+};
+
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:122-150
 /// `CObject_id::GetId()`: a string tag is NCBI's `CInvalidChoiceSelection` (probe D11 of line
-/// BDC).
+/// BDC), thrown by the code that NCBI's `datatool` generates for the CHOICE
+/// ([`OBJECT_ID_GET_ID`]).
 fn object_id_id(tag: &ObjectId) -> Result<i64, SimplifyError> {
     match tag {
         ObjectId::Id(n) => Ok(i64::from(*n)),
-        ObjectId::Str(_) => Err(SimplifyError::Exception(
-            b"CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str".to_vec(),
-        )),
+        ObjectId::Str(_) => Err(SimplifyError::Exception(NcbiException::new(
+            OBJECT_ID_GET_ID,
+            "CObject_id::GetId(): Invalid choice selection: NCBI-General::Object-id.str",
+        ))),
     }
 }
 
@@ -1562,8 +1622,9 @@ fn simplify_seqid(bestid: &ParsedSeqId, acc: &[u8]) -> Result<SimplifiedAccessio
             if dbt.db == b"ti" {
                 out.simpler = true;
                 out.num_id = match &dbt.tag {
-                    ObjectId::Str(text) => string_to_int8(text, 0)
-                        .map_err(|error| SimplifyError::Exception(error.get_msg().to_vec()))?,
+                    ObjectId::Str(text) => {
+                        string_to_int8(text, 0).map_err(SimplifyError::Exception)?
+                    }
                     ObjectId::Id(n) => i64::from(*n),
                 };
                 out.id_type = SeqDbIdType::Ti;

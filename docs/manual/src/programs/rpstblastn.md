@@ -16,7 +16,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 
 - **Query.** A nucleotide FASTA file with `-query` (`-query -` reads the standard input). Several queries are searched in one run. `-query_loc START-STOP` searches part of the query. Queries are translated as in [blastx](blastx.md), with the genetic code of `-query_gencode` (default 1).
 - **Strand.** `-strand both` (the default), `plus` or `minus` selects which strands of the query are translated.
-- **Database.** `-db` names a profile database made by NCBI's `makeprofiledb`, given without file extension, in one volume or in several volumes listed by an alias file (`.pal`). It is the kind of database that [rpsblast](rpsblast.md) reads, and CDD is the usual choice. NCBI publishes CDD at ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/. Download the prebuilt RPS-BLAST database there (at the time of writing, the archive `Cdd_LE.tar.gz`), unpack it, and give the path of its `Cdd` database as `-db`. LOSAT does not write profile databases.
+- **Database.** `-db` names a profile database made by `makeprofiledb` (NCBI's or [LOSAT's](makeprofiledb.md)), given without file extension, in one volume or in several volumes listed by an alias file (`.pal`). It is the kind of database that [rpsblast](rpsblast.md) reads, and CDD is the usual choice. NCBI publishes CDD at ftp.ncbi.nlm.nih.gov/pub/mmdb/cdd/. Download the prebuilt RPS-BLAST database there (at the time of writing, the archive `Cdd_LE.tar.gz`), unpack it, and give the path of its `Cdd` database as `-db`.
 
 ## Common options
 
@@ -28,6 +28,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `-query_gencode N` | 1 | Genetic code used to translate the query |
 | `-evalue E` | 10 | Report hits with an E-value up to this |
 | `-comp_based_stats MODE` | 1 | Composition-based statistics (see below) |
+| `-use_sw_tback` | off | Align each profile's matches again with Smith-Waterman (with `-comp_based_stats` 1 to 3) |
 | `-outfmt FORMAT` | 0 | Output format |
 | `-out FILE` | standard output | Output file |
 | `-max_target_seqs N` | 500 | Number of profiles to keep per query |
@@ -70,17 +71,16 @@ Every format is the bytes of NCBI BLAST+ 2.17.0 `rpstblastn -num_threads 1`, at 
 
 ## What LOSAT refuses
 
-Not yet supported: `-html`; `rpstblastn` in the library API and in LOSAT Web.
+Not yet supported: `rpstblastn` in the library API and in LOSAT Web.
 
 Also refused:
 
-- `-use_sw_tback` with composition-based statistics.
 - `-query_gencode 32`.
 - `-ungapped` without composition-based statistics, where NCBI's `rpstblastn` crashes after the search. With them, you get NCBI's own error.
 - `-sum_stats true`, because NCBI's result then depends on memory contents or crashes.
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
 - Profile databases with the problems that `rpsblast` refuses.
-- `-subject`, which is not an `rpstblastn` option (exit status 2).
+- `-subject`, which is not an `rpstblastn` option (NCBI's argument error, exit status 1).
 
 NCBI's errors for a missing `.aux`, `.loo` or `.rps` file and for an empty `.aux` come as in NCBI, with exit status 3. For the full list, see [What LOSAT refuses](../refusals.md).
 

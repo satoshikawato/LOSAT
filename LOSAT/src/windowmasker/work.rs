@@ -2,11 +2,12 @@
 //! of `-outfmt`, the id lists, and the masks of each nucleotide sequence (WindowMasker, then
 //! DUST with `-dust T`).
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::ncbi_app::files::Ostream;
+use crate::algorithm::common::database::TaxdbRun;
+use crate::ncbi_app::files::OutputFile;
 use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{err_post_x, NcbiException, ThrowSite};
 use crate::seqdb::mask::FilterProgram;
@@ -28,8 +29,10 @@ use super::sdust::{merge_mask_info, SDustMasker};
 
 /// The settings of the masking run, as `CWinMaskConfig` reads them from NCBI's `CArgs`.
 pub(super) struct Options<'a> {
-    pub ustat: &'a str,
-    pub input: &'a str,
+    /// `-ustat`: the counts file's name (its bytes).
+    pub ustat: &'a std::ffi::OsStr,
+    /// `-in`: the bytes of a FASTA file's name or of a database's.
+    pub input: &'a std::ffi::OsStr,
     pub infmt: &'a str,
     pub outfmt: &'a str,
     pub parse_seqids: bool,
@@ -37,8 +40,8 @@ pub(super) struct Options<'a> {
     pub pct: PctSettings,
     /// `-dust_level` when `-dust` is true (`eGenerateMasksWithDuster`).
     pub dust_level: Option<i32>,
-    /// The `BLASTDB` of the configuration (`ApplicationSettings::blastdb`).
-    pub blastdb_registry: Result<Option<&'a str>, &'a str>,
+    /// The settings of the database reader (`ApplicationSettings::database`).
+    pub database: crate::blastinput::ncbi_environment::DatabaseSettings<'a>,
 }
 
 /// One sequence of the input (`CBioseq`).
@@ -128,7 +131,7 @@ pub(super) fn config_exception(
     line: u32,
     kind: &'static str,
     function: &'static str,
-    message: &str,
+    message: impl Into<Vec<u8>>,
 ) -> NcbiException {
     NcbiException::new(
         ThrowSite {
@@ -147,16 +150,19 @@ pub(super) const INCONSISTENT: &str = "CWinMaskConfigException::inconsistent pro
 /// The function of the `CWinMaskConfig` constructor in NCBI's reports.
 pub(super) const CONFIG: &str = "ncbi::CWinMaskConfig::CWinMaskConfig";
 
-/// `CMaskReader::GetNextSequence` of a source of sequences; `out` is the output, which comes
-/// out before a post of the reader (NCBI's `cerr` is tied to `cout`).
+/// `CMaskReader::GetNextSequence` of a source of sequences; a post of the reader comes after
+/// NCBI's writes of the output so far (NCBI's `cerr` is tied to `cout`, `Diag`).
 pub(super) trait SequenceSource {
-    fn next_record(
-        &mut self,
-        out: &mut Ostream<'_>,
-        diag: &mut Diag,
-    ) -> Result<Option<Record>, Failure>;
+    fn next_record(&mut self, diag: &mut Diag) -> Result<Option<Record>, Failure>;
     /// From now on the records carry their titles (`Record::get_title`).
     fn make_titles(&mut self);
+    /// The taxonomy database of a database's reads (`MaskBdbReader::taxonomy`).
+    fn taxonomy(&self) -> Option<&TaxdbRun> {
+        None
+    }
+    /// The reads look names up in the taxonomy database `previous` of the process
+    /// (`MaskBdbReader::follow_taxonomy_of`).
+    fn follow_taxonomy_of(&mut self, _previous: &TaxdbRun) {}
 }
 
 /// The reader of `-infmt` (`CWinMaskConfig`'s `reader`): `CMaskFastaReader` of the opened input
@@ -171,8 +177,8 @@ pub(super) fn reader<'a, R: Read + 'a>(
     match (options.infmt, input) {
         ("fasta", Some(input)) => fasta_source(input, options.parse_seqids).map(Some),
         ("blastdb", _) => database_source(
-            options.input,
-            options.blastdb_registry,
+            &crate::utils::os_bytes::os_str_bytes(options.input),
+            options.database,
             prints_title(options.outfmt),
         )
         .map(Some),
@@ -193,16 +199,16 @@ pub(super) fn fasta_source<'a, R: Read + 'a>(
     }))
 }
 
-/// `CMaskBDBReader` of the nucleotide database `name` on the search path of `registry`
-/// (`Options::blastdb_registry`); `title_printed` as `MaskBdbReader::open`'s.
+/// `CMaskBDBReader` of the nucleotide database `name` with the reader's settings `database`
+/// (`Options::database`); `title_printed` as `MaskBdbReader::open`'s.
 pub(super) fn database_source(
-    name: &str,
-    registry: Result<Option<&str>, &str>,
+    name: &[u8],
+    database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
     title_printed: bool,
 ) -> Result<Box<dyn SequenceSource>, Failure> {
     Ok(Box::new(DatabaseSource::open(
         name,
-        registry,
+        database,
         title_printed,
     )?))
 }
@@ -221,18 +227,12 @@ struct FastaSource<R: Read> {
 impl<R: Read> SequenceSource for FastaSource<R> {
     // windowmasker posts at the level Warning (`SetDiagPostLevel` to `eDiag_Warning`,
     // win_mask_app.cpp:118): the reader's warnings are written, each on its line (the line
-    // warnings, `LOG_POST`) or as `ERR_POST_X` of the Seq-id parser (error code 1306). The
-    // output written so far comes out first, whatever its last byte (`cerr` is tied to `cout`);
-    // a closed pipe ends the run there, as SIGPIPE ends NCBI's.
-    fn next_record(
-        &mut self,
-        out: &mut Ostream<'_>,
-        diag: &mut Diag,
-    ) -> Result<Option<Record>, Failure> {
+    // warnings, `LOG_POST`) or as `ERR_POST_X` of the Seq-id parser (error code 1306). NCBI's
+    // writes of the output so far come first (`cerr` is tied to `cout`, `Diag`); a closed pipe
+    // ends the run there, as SIGPIPE ends NCBI's.
+    fn next_record(&mut self, diag: &mut Diag) -> Result<Option<Record>, Failure> {
         let mut closed = false;
         let record = self.reader.next(&mut |warning| {
-            let _ = out.flush();
-            closed |= out.closed();
             if closed {
                 return;
             }
@@ -240,6 +240,7 @@ impl<R: Read> SequenceSource for FastaSource<R> {
                 ReaderWarning::Line(line) => diag.post_bytes(line),
                 ReaderWarning::SeqId(warning) => post_seq_id_warning(diag, &warning),
             }
+            closed = diag.closed();
         });
         if closed {
             return Err(Failure::closed_pipe());
@@ -248,7 +249,11 @@ impl<R: Read> SequenceSource for FastaSource<R> {
             MaskReadError::Ncbi(exception) => Failure::Ncbi(exception),
             MaskReadError::Read(error) => read_failure(error),
             MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
+            MaskReadError::Std(what) => Failure::Std(what),
             MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+            MaskReadError::SeqMap { error, .. } => {
+                Failure::Ncbi(crate::seqmasks_io::fasta_reader::seq_map_exception(error))
+            }
         })?;
         let titles = self.titles;
         Ok(record.map(|record| Record {
@@ -284,14 +289,14 @@ struct DatabaseSource {
 
 impl DatabaseSource {
     fn open(
-        name: &str,
-        registry: Result<Option<&str>, &str>,
+        name: &[u8],
+        database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
         title_printed: bool,
     ) -> Result<Self, Failure> {
         let reader = MaskBdbReader::open(
             name,
             SeqType::Nucleotide,
-            registry,
+            database,
             title_printed,
             super::PROGRAM,
         )
@@ -311,11 +316,7 @@ fn database_failure(error: BdbError) -> Failure {
 }
 
 impl SequenceSource for DatabaseSource {
-    fn next_record(
-        &mut self,
-        _out: &mut Ostream<'_>,
-        _diag: &mut Diag,
-    ) -> Result<Option<Record>, Failure> {
+    fn next_record(&mut self, _diag: &mut Diag) -> Result<Option<Record>, Failure> {
         let record = self.reader.next_record().map_err(database_failure)?;
         Ok(record.map(|record| Record {
             ids: record.ids,
@@ -331,6 +332,14 @@ impl SequenceSource for DatabaseSource {
     fn make_titles(&mut self) {
         self.reader.ask_get_title();
     }
+
+    fn taxonomy(&self) -> Option<&TaxdbRun> {
+        Some(self.reader.taxonomy())
+    }
+
+    fn follow_taxonomy_of(&mut self, previous: &TaxdbRun) {
+        self.reader.follow_taxonomy_of(previous);
+    }
 }
 
 /// `CWinMaskConfig::x_GetWriter`: the writer of `-outfmt`.
@@ -345,9 +354,7 @@ pub(super) fn writer(outfmt: &str) -> MaskWriter {
         |serial| MaskWriter::mask_info(Some(serial), 3, FilterProgram::Windowmasker, Vec::new());
     match outfmt {
         "interval" => MaskWriter::Interval,
-        "fasta" => MaskWriter::Fasta {
-            hard_masking: false,
-        },
+        "fasta" => MaskWriter::fasta(false),
         "seqloc_asn1_bin" => MaskWriter::SeqLoc(Serial::AsnBinary),
         "seqloc_asn1_text" => MaskWriter::SeqLoc(Serial::AsnText),
         "seqloc_xml" => MaskWriter::SeqLoc(Serial::Xml),
@@ -369,10 +376,9 @@ pub(super) fn run(
     source: Option<Box<dyn SequenceSource + '_>>,
     writer: MaskWriter,
     lists: &IdLists,
-    out: &mut dyn Write,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<i32, Failure> {
-    let mut out = Ostream::new(out);
     let mut writer = writer;
     let (result, status) = match source {
         None => {
@@ -380,18 +386,11 @@ pub(super) fn run(
             (Ok(()), 1)
         }
         Some(mut source) => (
-            mask_input(options, &mut *source, &mut writer, lists, &mut out, diag),
+            mask_input(options, &mut *source, &mut writer, lists, out, diag),
             0,
         ),
     };
-    finish(
-        writer,
-        &mut out,
-        diag,
-        result,
-        options.outfmt,
-        super::PROGRAM,
-    )?;
+    finish(writer, out, diag, result, options.outfmt, super::PROGRAM)?;
     Ok(status)
 }
 
@@ -401,7 +400,7 @@ pub(super) fn run(
 ///
 /// NCBI reference (598d8ae6): c++/src/app/winmasker/win_mask_app.cpp:208-232
 fn masker(options: &Options<'_>, diag: &mut Diag) -> Result<SeqMasker, Failure> {
-    let file = format!("-ustat {}", options.ustat);
+    let file = format!("-ustat {}", options.ustat.to_string_lossy());
     let counts = open_counts(options.ustat, &file, &options.params, &options.pct, diag)?;
     SeqMasker::new(Arc::new(counts), &options.params).map_err(|error| winmask_failure(&file, error))
 }
@@ -410,7 +409,7 @@ fn masker(options: &Options<'_>, diag: &mut Diag) -> Result<SeqMasker, Failure> 
 /// percentages `pct`, its warnings posted as NCBI posts them: the factory's at once, the
 /// readers' after. `file` names the file in LOSAT's refusals (`-ustat <name>`).
 pub(super) fn open_counts(
-    name: &str,
+    name: &std::ffi::OsStr,
     file: &str,
     params: &MaskerParams,
     pct: &PctSettings,
@@ -467,19 +466,22 @@ fn mask_input(
     source: &mut (dyn SequenceSource + '_),
     writer: &mut MaskWriter,
     lists: &IdLists,
-    out: &mut Ostream<'_>,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let masker = masker(options, diag)?;
     let mut duster = options.dust_level.map(SDustMasker::new);
-    while let Some(record) = source.next_record(out, diag)? {
-        post_read_texts::<Failure>(&record.texts, out, diag)?;
+    while let Some(record) = source.next_record(diag)? {
+        post_read_texts::<Failure>(&record.texts, diag)?;
         if record.iupac.is_empty() || !lists.consider(&record) {
             continue;
         }
-        let mut mask = masker
-            .mask(&record.iupac)
-            .map_err(|error| winmask_failure(&format!("-ustat {}", options.ustat), error))?;
+        let mut mask = masker.mask(&record.iupac).map_err(|error| {
+            winmask_failure(
+                &format!("-ustat {}", options.ustat.to_string_lossy()),
+                error,
+            )
+        })?;
         if let Some(duster) = duster.as_mut() {
             let dust = duster.mask(&record.iupac, &mask);
             merge_mask_info(&mut mask, &dust);

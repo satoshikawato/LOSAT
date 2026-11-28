@@ -9,30 +9,28 @@
 //! part 2) `FIRST_OID` / `LAST_OID` of 2^31 or more and the iteration range of the only alias file
 //! of a `-db`, as each sub-command reads NCBI's OID list (`make_d1a2a_fixtures.py`), and (D1b-1)
 //! `OIDLIST` (`make_d1b_blastdbcmd.py`, 2026-11-21) and (D1b-2) `OID_MASK_TYPE`
-//! (`make_d1b2_blastdbcmd.py`, 2026-11-21). The
+//! (`make_d1b2_blastdbcmd.py`, 2026-11-21), and (D1c-1) `GILIST`, `TILIST` and `SEQIDLIST`
+//! over the databases of `tests/db_search/idlist` and the lists over `db/pz4`'s header of no
+//! bytes (`db/pzl*`, `make_d1c_blastdbcmd.py`, 2026-11-22; review 1 of D1c-1: string tags of
+//! `PIG` and `BL_ORD_ID` under a list, TI and GI ISAMs NCBI does not initialise, a `SEQIDLIST`
+//! over two volumes, A382-A389), and (D1c-1b, 2026-11-23) `-taxids -target_only` over headers
+//! whose lines the list erases (A390-A394, A395), and (D1c-1c-b, 2026-11-24) sequences with lines
+//! without a Seq-id in a database without a list (`idlist/ln`, `lnn`, `lm`: the FASTA headers, and
+//! NCBI's null pointer of a range, a mask, `%a` or `%i` of such a line, A420-A446). The
 //! expected bytes are NCBI BLAST+ 2.17.0 blastdbcmd's (the release build on the developer machine,
 //! 2026-11-12 and 2026-11-13, `remaining-gaps-20261112/D/fixtures/make_d1a_blastdbcmd.py` and
 //! `make_d1a2_blastdbcmd.py`); the alias files are in `tests/blastdbcmd/db/ak/`, the batch files
-//! in `tests/blastdbcmd/in/`. `{R}` stands for the directory of the runs (`tests/blastdbcmd`). NCBI
-//! is not run here.
+//! in `tests/blastdbcmd/in/`. `{R}` stands for the directory of the runs (`tests/blastdbcmd`), `{T}`
+//! for the directory `tests`. NCBI is not run here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// `fs::canonicalize` without the `\\\\?\\` prefix that Windows puts on its result (as
-/// `blastdbcmd_retrieve.rs`).
-fn canonical(path: &Path) -> PathBuf {
-    let path = fs::canonicalize(path).unwrap();
-    #[cfg(windows)]
-    if let Some(plain) = path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
-        if plain.as_bytes().get(1) == Some(&b':') {
-            return PathBuf::from(plain);
-        }
-    }
-    path
-}
+use crate::ncbi_windows_paths::{
+    alias_list_path_on_windows, blastdbcmd_bytes_on_platform, canonical,
+};
 
 fn run_dir() -> PathBuf {
     canonical(
@@ -94,24 +92,64 @@ fn frozen(name: &str) -> Vec<u8> {
     fs::read(run_dir().join("expected").join(name)).unwrap()
 }
 
-/// `text` with `{R}` placed, in LOSAT's words (NCBI's bytes through `losat::wording`, AGENTS.md
-/// rule 8).
+/// `text` with `{R}` and `{T}` placed, in LOSAT's words (NCBI's bytes through `losat::wording`,
+/// AGENTS.md rule 8).
 fn placed(text: &[u8]) -> Vec<u8> {
     let root = run_dir();
-    let root = root.to_str().unwrap().as_bytes();
+    let tests = root.parent().unwrap().to_str().unwrap().as_bytes().to_vec();
+    let root = root.to_str().unwrap().as_bytes().to_vec();
     let mut placed = Vec::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.windows(3).position(|window| window == b"{R}") {
+    while let Some(at) = rest
+        .windows(3)
+        .position(|window| window == b"{R}" || window == b"{T}")
+    {
         placed.extend_from_slice(&rest[..at]);
-        placed.extend_from_slice(root);
+        placed.extend_from_slice(if rest[at + 1] == b'R' { &root } else { &tests });
         rest = &rest[at + 3..];
     }
     placed.extend_from_slice(rest);
     losat::wording::losat_output_bytes(&placed).into_owned()
 }
 
-fn holds_root(text: &[u8]) -> bool {
-    text.windows(3).any(|window| window == b"{R}")
+/// The cases whose messages quote the path of an alias file's list key: the ids, the directory
+/// NCBI joins the value to and the value (`alias_list_path_on_windows`).
+const LIST_PATHS: &[(&[&str], &str, &str)] = &[
+    (
+        &["A205", "A206", "A207", "A219", "A220"],
+        "{R}/db/ak/or",
+        "/losat-oidlist-fixture-missing/none.msk",
+    ),
+    (
+        &["A234"],
+        "{R}/db/m",
+        "/losat-oidlist-fixture-missing/none.msk",
+    ),
+    (&["A230"], "{R}/db/ak/or", "../zz/none.msk"),
+    (
+        &[
+            "A296", "A298", "A364", "A465", "A466", "A468", "A490", "A494",
+        ],
+        "{T}/db_search/idlist",
+        "/losat-idlist-fixture-missing/none.txt",
+    ),
+    (&["A358"], "{T}/db_search/idlist", "sub/none.txt"),
+];
+
+/// NCBI's bytes `text` of the case `id` with the command line `words`, frozen on Linux, as
+/// NCBI's code writes them on the platform of the run (`blastdbcmd_bytes_on_platform`,
+/// `LIST_PATHS`).
+fn on_platform(text: &[u8], id: &str, words: &[&str]) -> Vec<u8> {
+    let text = blastdbcmd_bytes_on_platform(text, &["{R}", "{T}"], words);
+    let Some(&(_, dir, value)) = LIST_PATHS.iter().find(|(ids, ..)| ids.contains(&id)) else {
+        return text;
+    };
+    match std::str::from_utf8(&text) {
+        Ok(text) if cfg!(windows) && text.contains("must exist") => {
+            alias_list_path_on_windows(text, dir, value).into_bytes()
+        }
+        _ => text,
+    }
 }
 
 /// The cases: id, words, exit status.
@@ -427,6 +465,225 @@ const CASES: &[(&str, &[&str], i32)] = &[
     ("A268", &["-db", "../db_search/oidmask/j1", "-entry", "all", "-outfmt", "%o|%a|%t"], 0),
     ("A269", &["-db", "../db_search/oidmask/tover", "-entry", "all", "-outfmt", "%o"], 255),
     ("A270", &["-db", "../db_search/oidmask/tall", "-entry", "all", "-outfmt", "%o|%a|%l|%s", "-line_length", "20"], 0),
+    ("A272", &["-db", "../db_search/idlist/g_gi", "-info"], 0),
+    ("A273", &["-db", "../db_search/idlist/g_gi", "-info", "-exact_length"], 0),
+    ("A274", &["-db", "../db_search/idlist/g_gi", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A275", &["-db", "../db_search/idlist/g_gi", "-entry", "NP_000101.1", "-outfmt", "%o|%a|%t"], 0),
+    ("A276", &["-db", "../db_search/idlist/g_gi", "-entry", "NP_000103.1", "-outfmt", "%o|%a"], 1),
+    ("A277", &["-db", "../db_search/idlist/g_gi", "-entry", "P10102.1,AAA00108.1", "-outfmt", "%o|%a|%g"], 0),
+    ("A278", &["-db", "../db_search/idlist/g_gil", "-info"], 0),
+    ("A279", &["-db", "../db_search/idlist/g_gil", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A280", &["-db", "../db_search/idlist/g_gib", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A281", &["-db", "../db_search/idlist/g_nonl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A282", &["-db", "../db_search/idlist/g_cr", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A283", &["-db", "../db_search/idlist/g_wrap", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A284", &["-db", "../db_search/idlist/g_unk", "-info"], 0),
+    ("A285", &["-db", "../db_search/idlist/g_unk", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A286", &["-db", "../db_search/idlist/g_hash", "-info"], 2),
+    ("A287", &["-db", "../db_search/idlist/g_hashl", "-info"], 0),
+    ("A288", &["-db", "../db_search/idlist/g_hashl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A289", &["-db", "../db_search/idlist/g_alpha", "-info"], 2),
+    ("A290", &["-db", "../db_search/idlist/g_nl1", "-info"], 2),
+    ("A291", &["-db", "../db_search/idlist/g_empty", "-info"], 2),
+    ("A292", &["-db", "../db_search/idlist/g_badcnt", "-info"], 2),
+    ("A293", &["-db", "../db_search/idlist/g_short", "-info"], 2),
+    ("A294", &["-db", "../db_search/idlist/g_miss", "-info"], 2),
+    ("A295", &["-db", "../db_search/idlist/g_missl", "-info"], 0),
+    ("A296", &["-db", "../db_search/idlist/g_missl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A297", &["-db", "../db_search/idlist/g_rel", "-info"], 2),
+    ("A298", &["-db", "../db_search/idlist/g_miss", "-info", "-dbtype", "prot"], 2),
+    ("A299", &["-db", "../db_search/idlist/g_multi", "-info"], 2),
+    ("A300", &["-db", "../db_search/idlist/g_multil", "-info"], 2),
+    ("A301", &["-db", "../db_search/idlist/g_multil", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 2),
+    ("A302", &["-db", "../db_search/idlist/g_gr", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A303", &["-db", "../db_search/idlist/g_go", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A304", &["-db", "../db_search/idlist/g_nest", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A305", &["-db", "../db_search/idlist/g_nest", "-info"], 0),
+    ("A306", &["-db", "../db_search/idlist/g_sib", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A307", &["-db", "../db_search/idlist/g_bare", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A308", &["-db", "../db_search/idlist/g_bare", "-info"], 0),
+    ("A309", &["-db", "../db_search/idlist/g_bare", "-entry", "NP_000103.1", "-outfmt", "%o|%a"], 0),
+    ("A310", &["-db", "../db_search/idlist/g_bare", "-entry", "NP_000101.1", "-outfmt", "%o|%a"], 0),
+    ("A311", &["-db", "../db_search/idlist/g_ti", "-info"], 2),
+    ("A312", &["-db", "../db_search/idlist/g_til", "-info"], 0),
+    ("A313", &["-db", "../db_search/idlist/g_til", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A314", &["-db", "../db_search/idlist/gt_ti", "-info"], 0),
+    ("A315", &["-db", "../db_search/idlist/gt_ti", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A316", &["-db", "../db_search/idlist/gt_ti4", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A317", &["-db", "../db_search/idlist/gt_ti8", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A318", &["-db", "../db_search/idlist/gt_tib", "-info"], 2),
+    ("A319", &["-db", "../db_search/idlist/gt_sib", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A320", &["-db", "../db_search/idlist/gt_sib", "-entry", "gnl|ti|1020", "-outfmt", "%o|%a"], 0),
+    ("A321", &["-db", "../db_search/idlist/gu_gi", "-info"], 2),
+    ("A322", &["-db", "../db_search/idlist/gu_gil", "-info"], 0),
+    ("A323", &["-db", "../db_search/idlist/gu_gil", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A324", &["-db", "../db_search/idlist/g4_sq", "-info"], 0),
+    ("A325", &["-db", "../db_search/idlist/g4_sq", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A326", &["-db", "../db_search/idlist/g4_sqc", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A327", &["-db", "../db_search/idlist/g4_sqd", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A328", &["-db", "../db_search/idlist/g4_sqe", "-info"], 0),
+    ("A329", &["-db", "../db_search/idlist/g4_sqe", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A330", &["-db", "../db_search/idlist/g4_sqm", "-info"], 2),
+    ("A331", &["-db", "../db_search/idlist/g4_gs", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A332", &["-db", "../db_search/idlist/g4_gsu", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A333", &["-db", "../db_search/idlist/g4_gi", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A334", &["-db", "../db_search/idlist/g4_tx", "-info"], 0),
+    ("A335", &["-db", "../db_search/idlist/g4_tx", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A336", &["-db", "../db_search/idlist/g4_txm", "-info"], 0),
+    ("A337", &["-db", "../db_search/idlist/gm_gi", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A338", &["-db", "../db_search/idlist/gm_v0", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A339", &["-db", "../db_search/idlist/gm_v1", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A340", &["-db", "../db_search/idlist/gm_v01", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A341", &["-db", "../db_search/idlist/gm_mix", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A342", &["-db", "../db_search/idlist/gm_mix", "-info"], 0),
+    ("A343", &["-db", "../db_search/idlist/gm_fr", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A344", &["-db", "../db_search/idlist/n_gi", "-dbtype", "nucl", "-info"], 0),
+    ("A345", &["-db", "../db_search/idlist/n_gi", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A346", &["-db", "../db_search/idlist/n_gi", "-dbtype", "nucl", "-info", "-exact_length"], 0),
+    ("A347", &["-db", "../db_search/idlist/n4_sq", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A348", &["-db", "../db_search/idlist/n4_gi", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A349", &["-db", "../db_search/idlist/g_gi", "-taxids", "9606", "-no_taxid_expansion", "-outfmt", "%o|%a|%T"], 0),
+    ("A350", &["-db", "../db_search/idlist/g_gi", "-taxids", "10090", "-no_taxid_expansion", "-outfmt", "%o|%a|%T"], 0),
+    ("A351", &["-db", "../db_search/idlist/g_bare", "-taxids", "9606", "-no_taxid_expansion", "-outfmt", "%o|%a|%T"], 0),
+    ("A352", &["-db", "../db_search/idlist/g_hash", "-dbtype", "prot", "-info"], 2),
+    ("A353", &["-db", "../db_search/idlist/g_alpha", "-dbtype", "prot", "-info"], 2),
+    ("A354", &["-db", "../db_search/idlist/g_nl1", "-dbtype", "prot", "-info"], 2),
+    ("A355", &["-db", "../db_search/idlist/g_empty", "-dbtype", "prot", "-info"], 2),
+    ("A356", &["-db", "../db_search/idlist/g_badcnt", "-dbtype", "prot", "-info"], 2),
+    ("A357", &["-db", "../db_search/idlist/g_short", "-dbtype", "prot", "-info"], 2),
+    ("A358", &["-db", "../db_search/idlist/g_rel", "-dbtype", "prot", "-info"], 2),
+    ("A359", &["-db", "../db_search/idlist/g_multi", "-dbtype", "prot", "-info"], 2),
+    ("A360", &["-db", "../db_search/idlist/g_multil", "-dbtype", "prot", "-info"], 2),
+    ("A361", &["-db", "../db_search/idlist/g_ti", "-dbtype", "prot", "-info"], 2),
+    ("A362", &["-db", "../db_search/idlist/gt_tib", "-dbtype", "prot", "-info"], 2),
+    ("A363", &["-db", "../db_search/idlist/gu_gi", "-dbtype", "prot", "-info"], 2),
+    ("A364", &["-db", "../db_search/idlist/g4_sqm", "-dbtype", "prot", "-info"], 2),
+    ("A365", &["-db", "../db_search/idlist/g_multil", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 2),
+    ("A366", &["-db", "../db_search/idlist/g_hashl", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A367", &["-db", "db/pzlg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%a"], 0),
+    ("A368", &["-db", "db/pzlgs", "-dbtype", "prot", "-entry", "all", "-outfmt", "%a"], 0),
+    ("A369", &["-db", "db/pzlgs", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o"], 0),
+    ("A370", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%a"], 1),
+    ("A371", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o"], 0),
+    ("A372", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%d"], 1),
+    ("A373", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "all"], 1),
+    ("A374", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%b"], 1),
+    ("A375", &["-db", "db/pzlrg", "-dbtype", "prot", "-entry", "5001", "-outfmt", "%o|%a"], 0),
+    ("A376", &["-db", "db/pzlrn", "-dbtype", "prot", "-entry", "all", "-outfmt", "%a"], 1),
+    ("A377", &["-db", "db/pzlrn", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o"], 0),
+    ("A378", &["-db", "../db_search/idlist/tz_rg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 1),
+    ("A379", &["-db", "../db_search/idlist/tz_rg", "-dbtype", "prot", "-entry", "all"], 1),
+    ("A380", &["-db", "../db_search/idlist/tz_g", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A381", &["-db", "../db_search/idlist/tz_rg", "-dbtype", "prot", "-entry", "gnl|ti|77", "-outfmt", "%o|%a"], 0),
+    ("A382", &["-db", "../db_search/idlist/pz_rg", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 1),
+    ("A383", &["-db", "../db_search/idlist/pz_og", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 1),
+    ("A384", &["-db", "../db_search/idlist/gtx_ti", "-dbtype", "prot", "-info"], 0),
+    ("A385", &["-db", "../db_search/idlist/gtx_ti", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A386", &["-db", "../db_search/idlist/gd_gi", "-dbtype", "prot", "-info"], 2),
+    ("A387", &["-db", "../db_search/idlist/gd_gi", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 2),
+    ("A388", &["-db", "../db_search/idlist/cv_sq", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a"], 0),
+    ("A389", &["-db", "../db_search/idlist/cv_sq", "-dbtype", "prot", "-info"], 0),
+    // D1c-1b: -taxids -target_only reads the headers through the list, which erases the lines without a Seq-id
+    // (ln) and those whose taxids are not the lookup files' (lx); a sequence left without a line is not written.
+    ("A390", &["-db", "../db_search/idlist/lx", "-dbtype", "prot", "-taxids", "10090", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T|%t"], 0),
+    ("A391", &["-db", "../db_search/idlist/lx", "-dbtype", "prot", "-taxids", "10090", "-no_taxid_expansion", "-target_only"], 0),
+    ("A392", &["-db", "../db_search/idlist/lx", "-dbtype", "prot", "-taxids", "10090", "-no_taxid_expansion", "-outfmt", "%o|%a|%T|%t"], 0),
+    ("A393", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-taxids", "9606", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T|%t"], 0),
+    ("A394", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-taxids", "10090", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T|%t"], 0),
+    ("A420", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all"], 0),
+    ("A421", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-ctrl_a"], 0),
+    ("A422", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-long_seqids"], 0),
+    ("A423", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-target_only"], 0),
+    ("A424", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-outfmt", "%f"], 0),
+    ("A425", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000006.1"], 0),
+    ("A426", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000006.1", "-target_only"], 0),
+    ("A427", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000006.1", "-range", "1-10"], 1),
+    ("A428", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000002.1", "-range", "1-10"], 0),
+    ("A429", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-range", "1-10"], 1),
+    ("A430", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-outfmt", "%a"], 1),
+    ("A431", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-outfmt", "%i"], 1),
+    ("A432", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%t|%g"], 0),
+    ("A433", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-outfmt", "%b"], 0),
+    ("A434", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000002.1", "-outfmt", "%o %a %t"], 1),
+    ("A435", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "NP_000006.1", "-long_seqids"], 0),
+    ("A436", &["-db", "../db_search/idlist/ln", "-dbtype", "prot", "-entry", "all", "-range", "200-300"], 0),
+    ("A437", &["-db", "../db_search/idlist/lnn", "-dbtype", "nucl", "-entry", "all"], 0),
+    ("A438", &["-db", "../db_search/idlist/lnn", "-dbtype", "nucl", "-entry", "all", "-strand", "minus"], 0),
+    ("A439", &["-db", "../db_search/idlist/lnn", "-dbtype", "nucl", "-entry", "all", "-range", "1-10"], 1),
+    ("A440", &["-db", "../db_search/idlist/lnn", "-dbtype", "nucl", "-entry", "all", "-long_seqids"], 0),
+    ("A441", &["-db", "../db_search/idlist/lnn", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%a"], 1),
+    ("A442", &["-db", "../db_search/idlist/lm", "-dbtype", "prot", "-entry", "all", "-mask_sequence_with", "21"], 1),
+    ("A443", &["-db", "../db_search/idlist/lm", "-dbtype", "prot", "-entry", "NP_000006.1", "-mask_sequence_with", "21"], 1),
+    ("A444", &["-db", "../db_search/idlist/lm", "-dbtype", "prot", "-entry", "NP_000006.1", "-mask_sequence_with", "21", "-target_only"], 0),
+    ("A445", &["-db", "../db_search/idlist/lm", "-dbtype", "prot", "-entry", "NP_000002.1", "-mask_sequence_with", "21"], 0),
+    ("A446", &["-db", "../db_search/idlist/lm", "-dbtype", "prot", "-entry", "all", "-mask_sequence_with", "21", "-long_seqids"], 1),
+    // D1c-2: version 5 alias SEQIDLIST and TAXIDLIST through LMDB (A447-A512).
+    ("A447", &["-db", "../db_search/idlist/g_sq", "-info"], 0),
+    ("A448", &["-db", "../db_search/idlist/g_sq", "-info", "-exact_length"], 0),
+    ("A449", &["-db", "../db_search/idlist/g_sq", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A450", &["-db", "../db_search/idlist/g_sq", "-entry", "NP_000101.1", "-outfmt", "%o|%a|%t"], 0),
+    ("A451", &["-db", "../db_search/idlist/g_sq", "-entry", "P10102.1,NP_000103.1", "-outfmt", "%o|%a|%g"], 0),
+    ("A452", &["-db", "../db_search/idlist/g_sq", "-metadata"], 0),
+    ("A453", &["-db", "../db_search/idlist/g_sq", "-tax_info"], 0),
+    ("A454", &["-db", "../db_search/idlist/g_sql", "-info"], 0),
+    ("A455", &["-db", "../db_search/idlist/g_sql", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A456", &["-db", "../db_search/idlist/g_sqb", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A457", &["-db", "../db_search/idlist/g_sqc", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A458", &["-db", "../db_search/idlist/g_sqd", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A459", &["-db", "../db_search/idlist/g_sqver", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A460", &["-db", "../db_search/idlist/g_squnp", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A461", &["-db", "../db_search/idlist/g_sqe", "-info"], 2),
+    ("A462", &["-db", "../db_search/idlist/g_sqe", "-dbtype", "prot", "-info"], 2),
+    ("A463", &["-db", "../db_search/idlist/g_sqbe", "-info"], 0),
+    ("A464", &["-db", "../db_search/idlist/g_sqbe", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A465", &["-db", "../db_search/idlist/g_sqm", "-info"], 255),
+    ("A466", &["-db", "../db_search/idlist/g_sqm", "-dbtype", "prot", "-info"], 255),
+    ("A467", &["-db", "../db_search/idlist/g_sqml", "-info"], 0),
+    ("A468", &["-db", "../db_search/idlist/g_sqml", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A469", &["-db", "../db_search/idlist/g_sq_gi", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A470", &["-db", "../db_search/idlist/g_sq_tx", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A471", &["-db", "../db_search/idlist/g_sq_sib", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A472", &["-db", "../db_search/idlist/g_sq_bare", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A473", &["-db", "../db_search/idlist/g_tx", "-info"], 0),
+    ("A474", &["-db", "../db_search/idlist/g_tx", "-info", "-exact_length"], 0),
+    ("A475", &["-db", "../db_search/idlist/g_tx", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A476", &["-db", "../db_search/idlist/g_tx", "-metadata"], 0),
+    ("A477", &["-db", "../db_search/idlist/g_tx", "-tax_info"], 0),
+    ("A478", &["-db", "../db_search/idlist/g_txl", "-info"], 0),
+    ("A479", &["-db", "../db_search/idlist/g_txl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A480", &["-db", "../db_search/idlist/g_txbig", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A481", &["-db", "../db_search/idlist/g_tx_gr", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A482", &["-db", "../db_search/idlist/g_tx_go", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A483", &["-db", "../db_search/idlist/g_tx_nest", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A484", &["-db", "../db_search/idlist/g_tx_sib", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A485", &["-db", "../db_search/idlist/g_tx_bare", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A486", &["-db", "../db_search/idlist/g_txunk", "-dbtype", "prot", "-info"], 2),
+    ("A487", &["-db", "../db_search/idlist/g_txe", "-dbtype", "prot", "-info"], 2),
+    ("A488", &["-db", "../db_search/idlist/g_txalpha", "-dbtype", "prot", "-info"], 2),
+    ("A489", &["-db", "../db_search/idlist/g_txhash", "-dbtype", "prot", "-info"], 2),
+    ("A490", &["-db", "../db_search/idlist/g_txm", "-dbtype", "prot", "-info"], 255),
+    ("A491", &["-db", "../db_search/idlist/g_txel", "-info"], 0),
+    ("A492", &["-db", "../db_search/idlist/g_txel", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A493", &["-db", "../db_search/idlist/g_txml", "-info"], 0),
+    ("A494", &["-db", "../db_search/idlist/g_txml", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 1),
+    ("A495", &["-db", "../db_search/idlist/gm_sq", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A496", &["-db", "../db_search/idlist/gm_sq_v01", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A497", &["-db", "../db_search/idlist/gm_sq_mix", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A498", &["-db", "../db_search/idlist/gm_tx", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A499", &["-db", "../db_search/idlist/gm_tx_mix", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A500", &["-db", "../db_search/idlist/gu_sq", "-dbtype", "prot", "-info"], 2),
+    ("A501", &["-db", "../db_search/idlist/gu_tx", "-dbtype", "prot", "-info"], 2),
+    ("A502", &["-db", "../db_search/idlist/ln_tx", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a|%T|%t"], 1),
+    ("A503", &["-db", "../db_search/idlist/ln_tx", "-dbtype", "prot", "-entry", "all"], 0),
+    ("A504", &["-db", "../db_search/idlist/lx_tx", "-dbtype", "prot", "-entry", "all", "-outfmt", "%o|%a|%T|%t"], 0),
+    ("A505", &["-db", "../db_search/idlist/n_sq", "-dbtype", "nucl", "-info"], 0),
+    ("A506", &["-db", "../db_search/idlist/n_sq", "-dbtype", "nucl", "-info", "-exact_length"], 0),
+    ("A507", &["-db", "../db_search/idlist/n_sq", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A508", &["-db", "../db_search/idlist/n_tx", "-dbtype", "nucl", "-info"], 0),
+    ("A509", &["-db", "../db_search/idlist/n_tx", "-dbtype", "nucl", "-info", "-exact_length"], 0),
+    ("A510", &["-db", "../db_search/idlist/n_tx", "-dbtype", "nucl", "-entry", "all", "-outfmt", "%o|%a|%g|%T"], 0),
+    ("A511", &["-db", "../db_search/idlist/g_sq", "-taxids", "9606", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T"], 0),
+    ("A512", &["-db", "../db_search/idlist/g_tx", "-taxids", "10090", "-no_taxid_expansion", "-target_only", "-outfmt", "%o|%a|%T"], 1),
 ];
 
 /// A range outside the bit array of the union of the ranges below it, where NCBI clears bits
@@ -486,21 +743,46 @@ fn ranges_outside_the_bit_array_below_them_are_refused() {
     }
 }
 
+/// A string tag of `BL_ORD_ID` on a line of a volume after the first that a taxid list then erases
+/// (`idlist/lt`, review 2 G1 of line RG D1c-1b): NCBI's header read adjusts the tags of every line
+/// before the taxid test and fails on it (NCBI BLAST+ 2.17.0: its exception of the tag, exit 1).
+/// LOSAT refuses it there, as it refuses such a tag in every read (rows db.ordsl.bp.tagq.6 and
+/// db.il.bp.lt.*.rej.6).
+#[test]
+fn a_string_tag_that_a_taxid_list_erases_is_refused() {
+    let config = TestDir::new("taxid-string-tag");
+    let words = [
+        "-db",
+        "../db_search/idlist/lt",
+        "-dbtype",
+        "prot",
+        "-taxids",
+        "10090",
+        "-no_taxid_expansion",
+        "-target_only",
+        "-outfmt",
+        "%o|%a|%T|%t",
+    ];
+    let (stdout, stderr, code) = blastdbcmd(&words, &config.0);
+    let stderr = String::from_utf8_lossy(&stderr);
+    assert_eq!(stdout, b"", "A395: {stderr}");
+    assert_eq!(code, 1, "A395: {stderr}");
+    assert!(
+        stderr.contains("BL_ORD_ID of sequence 1 has a string tag"),
+        "A395: {stderr}"
+    );
+}
+
 #[test]
 fn alias_keys_are_ncbi_s_bytes() {
     let config = TestDir::new("cases");
     for &(id, words, status) in CASES {
-        let (want_out, want_err) = (
-            frozen(&format!("{id}.stdout")),
-            frozen(&format!("{id}.stderr")),
-        );
         // A path in the lines is written with the platform's separators, and `-metadata` cuts
-        // a name at the platform's separator alone.
-        if cfg!(windows)
-            && (words.contains(&"-metadata") || holds_root(&want_out) || holds_root(&want_err))
-        {
-            continue;
-        }
+        // a name at the platform's separator alone (`blastdbcmd_bytes_on_platform`).
+        let (want_out, want_err) = (
+            on_platform(&frozen(&format!("{id}.stdout")), id, words),
+            on_platform(&frozen(&format!("{id}.stderr")), id, words),
+        );
         let (stdout, stderr, code) = blastdbcmd(words, &config.0);
         assert_eq!(
             String::from_utf8_lossy(&stdout),

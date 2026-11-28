@@ -29,6 +29,7 @@ fn subject_set_database_lines_print_totals_of_2_to_the_32_letters_or_more() {
         2,
         6_000_000_000,
         None,
+        None,
     )
     .unwrap();
     let prolog = String::from_utf8(prolog).unwrap();
@@ -47,27 +48,36 @@ fn subject_set_database_lines_print_totals_of_2_to_the_32_letters_or_more() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:395 (cited at
 // `write_prolog`): the prolog's two `NcbiEndl`, each a newline and a flush.
-// Which programs' prologs flush after each of these two newlines (`write_prolog`'s
-// `endl_flushes`, each program's flushes of dev; review note N3 of line RG T4a1): the prologs
-// of blastx, rpstblastn, tblastn (also with `-in_pssm`), tblastx and the blastn tasks other
-// than megablast do; those of blastp's driver (blastp, psiblast, rpsblast) and of megablast
-// flush nowhere in the prolog.
+// Every program's prolog makes NCBI's flush after each of these two newlines
+// (`ReportWrite::ncbi_flush`, line RG item T6a; line RG T4a1's review note N3 had kept each
+// program's flushes of dev): blastp's driver (blastp, psiblast, rpsblast), megablast and the
+// other blastn tasks, blastx, rpstblastn, tblastn (also with `-in_pssm`) and tblastx, the plain
+// prolog and the `-html` one (line RG T4a2 review B4: blastp's `-html -out /dev/full` with
+// `GETURL_DEBUG` wrote `REGISTRY: .ncbirc` before NCBI's write error).
 #[test]
-fn the_prologs_that_flush_after_their_two_newlines() {
-    /// Keeps what is written and the number of bytes written at each flush.
+fn every_prolog_flushes_after_its_two_newlines() {
+    /// Keeps what is written and the number of bytes written at each flush of NCBI's, and at
+    /// each of LOSAT's (`std::io::Write::flush`).
     #[derive(Default)]
-    struct Flushes(Vec<u8>, Vec<usize>);
+    struct Flushes(Vec<u8>, Vec<usize>, Vec<usize>);
     impl Write for Flushes {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
             self.0.extend_from_slice(bytes);
             Ok(bytes.len())
         }
         fn flush(&mut self) -> io::Result<()> {
+            self.2.push(self.0.len());
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for Flushes {
+        fn ncbi_flush(&mut self) -> io::Result<()> {
             self.1.push(self.0.len());
             Ok(())
         }
     }
-    type Prolog<'a> = Box<dyn Fn(&mut Flushes) -> io::Result<()> + 'a>;
+    type Html<'h> = Option<(&'h crate::report::html_ids::HtmlLinks, &'h mut dyn Write)>;
+    type Prolog<'a> = Box<dyn for<'h> Fn(&mut Flushes, Html<'h>) -> io::Result<()> + 'a>;
     let version = "2.17.0+";
     let report = BlastpPairwiseReport {
         version: version.into(),
@@ -82,64 +92,93 @@ fn the_prologs_that_flush_after_their_two_newlines() {
         gapped_karlin: Default::default(),
         gumbel: None,
         gapped: true,
+        show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
     };
     let blastp = |program: &'static str| -> Prolog<'_> {
-        Box::new(move |out: &mut Flushes| {
-            write_blastp_pairwise_prolog(out, version, program, b"d", 1, 10, None)
+        Box::new(move |out: &mut Flushes, html: Html<'_>| {
+            write_blastp_pairwise_prolog(out, version, program, b"d", 1, 10, None, html)
         })
     };
     let blastn = |megablast: bool| -> Prolog<'_> {
-        Box::new(move |out: &mut Flushes| {
+        Box::new(move |out: &mut Flushes, html: Html<'_>| {
             let intro = BlastnIntro {
                 megablast,
                 indexed_megablast: false,
                 matrix_only: false,
             };
-            write_blastn_pairwise_prolog(out, version, intro, b"d", 1, 10, None)
+            write_blastn_pairwise_prolog(out, version, intro, b"d", 1, 10, None, html)
         })
     };
     let tblastn = |program: &'static str| -> Prolog<'_> {
-        Box::new(move |out: &mut Flushes| {
-            write_tblastn_pairwise_prolog(out, program, version, b"d", 1, 10, None)
+        Box::new(move |out: &mut Flushes, html: Html<'_>| {
+            write_tblastn_pairwise_prolog(out, program, version, b"d", 1, 10, None, html)
         })
     };
     let blastx = |program: &'static str| -> Prolog<'_> {
         let report = &report;
-        Box::new(move |out: &mut Flushes| write_blastx_prolog(out, program, report, None))
+        Box::new(move |out: &mut Flushes, html: Html<'_>| {
+            write_blastx_prolog(out, program, report, None, html)
+        })
     };
-    let prologs: [(&str, Prolog<'_>, bool); 10] = [
-        ("blastp", blastp("blastp"), false),
-        ("psiblast", blastp("psiblast"), false),
-        ("rpsblast", blastp("rpsblast"), false),
-        ("megablast", blastn(true), false),
-        ("blastn", blastn(false), true),
+    let prologs: [(&str, Prolog<'_>); 10] = [
+        ("blastp", blastp("blastp")),
+        ("psiblast", blastp("psiblast")),
+        ("rpsblast", blastp("rpsblast")),
+        ("megablast", blastn(true)),
+        ("blastn", blastn(false)),
         (
             "tblastx",
-            Box::new(|out: &mut Flushes| {
-                write_tblastx_pairwise_prolog(out, version, b"d", 1, 10, None)
+            Box::new(|out: &mut Flushes, html: Html<'_>| {
+                write_tblastx_pairwise_prolog(out, version, b"d", 1, 10, None, html)
             }),
-            true,
         ),
-        ("tblastn", tblastn("TBLASTN"), true),
-        ("psitblastn", tblastn("PSITBLASTN"), true),
-        ("blastx", blastx("BLASTX"), true),
-        ("rpstblastn", blastx("RPSTBLASTN"), true),
+        ("tblastn", tblastn("TBLASTN")),
+        ("psitblastn", tblastn("PSITBLASTN")),
+        ("blastx", blastx("BLASTX")),
+        ("rpstblastn", blastx("RPSTBLASTN")),
     ];
-    for (program, prolog, endl_flushes) in &prologs {
+    let links = html_links_with(None);
+    for (program, prolog) in &prologs {
         let mut out = Flushes::default();
-        prolog(&mut out).unwrap();
-        // The version line, then the two newlines.
+        prolog(&mut out, None).unwrap();
+        // The version line, then the two newlines, each flushed.
         let line = out.0.iter().position(|&byte| byte == b'\n').unwrap() + 1;
         assert_eq!(&out.0[line..line + 2], b"\n\n", "{program}");
-        let flushes = if *endl_flushes {
-            vec![line + 1, line + 2]
-        } else {
-            Vec::new()
-        };
-        assert_eq!(out.1, flushes, "{program}");
+        assert_eq!(out.1, vec![line + 1, line + 2], "{program}");
+        // `-html`: the bold version line after the HTML head, then the two newlines, each flushed
+        // (no `./.ncbirc`: the references post nothing and flush nowhere).
+        let mut out = Flushes::default();
+        let mut diagnostics = Vec::new();
+        prolog(&mut out, Some((&links, &mut diagnostics))).unwrap();
+        let line = HTML_PREFIX.len()
+            + out.0[HTML_PREFIX.len()..]
+                .iter()
+                .position(|&byte| byte == b'\n')
+                .unwrap()
+            + 1;
+        assert!(out.0[..line].ends_with(b"</b>\n"), "{program}");
+        assert_eq!(&out.0[line..line + 2], b"\n\n", "{program}");
+        assert_eq!(out.1, [line + 1, line + 2], "{program}");
+        assert!(out.2.is_empty(), "{program}");
+        assert!(diagnostics.is_empty());
     }
+    // A reference that posts hands the report written so far to its stream first (LOSAT's flush,
+    // `query_warnings::write_html_post`), where NCBI's `cerr`, tied to `cout`, flushes it
+    // (`ostream::cerr_post`), so the posts follow the bytes before them; NCBI's own flushes are
+    // the `NcbiEndl` pair alone.
+    let posting = html_links_with(Some(b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n"));
+    let mut out = Flushes::default();
+    let mut diagnostics = Vec::new();
+    (prologs[0].1)(&mut out, Some((&posting, &mut diagnostics))).unwrap();
+    assert_eq!(
+        String::from_utf8(diagnostics).unwrap(),
+        "Warning: (110.8) [blastp] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3\n"
+            .repeat(2)
+    );
+    assert_eq!(out.1.len(), 2);
+    assert_eq!(out.2.len(), 2);
 }
 
 /// `write_flatfile_wrapped_with` finds the break of a line without newlines or backspaces from the window's
@@ -189,6 +228,7 @@ fn a_description_label_in_parts_writes_the_joined_line() {
         DescriptionLabel {
             id: id.to_vec(),
             title: title.to_vec(),
+            caught: false,
         }
         .write_cut(&mut out)
         .unwrap();
@@ -221,7 +261,7 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
     let mut unnamed = Vec::new();
     let error = write_matrix_line(&mut unnamed, None).unwrap_err();
     assert_eq!(unnamed, b"Matrix: ");
-    assert!(crate::cli::BadbitInsertion::is(&anyhow::Error::from(error)));
+    assert!(crate::report::ostream::is_report_write_failure(&error));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,
@@ -407,10 +447,15 @@ fn heading_of(title: &[u8]) -> String {
         None,
         DatabaseHeading::Title(title, &crate::report::defline::UNNAMED_SOURCE),
         true,
+        &[],
+        None,
+        0,
         &[&hit],
         &[0],
         0..1,
-        |writer: &mut Vec<u8>, _| writer.write_all(b"<hsp>\n"),
+        None,
+        &mut crate::report::query_warnings::no_places,
+        |writer: &mut Vec<u8>, _, _| writer.write_all(b"<hsp>\n"),
     )
     .unwrap();
     String::from_utf8(written).unwrap()
@@ -479,7 +524,7 @@ fn k_bits_follows_ctoolkit_compatible() {
 
 #[test]
 fn ka_value_matches_c_percent_hash_8_3g() {
-    // Expected strings from C's sprintf(buffer, "%#8.3g ", value) semantics
+    // Expected strings from C's `sprintf` `"%#8.3g "` formatting semantics
     // (Python's '%#.3g' % value gives the same strings).
     let cases: [(f64, &str); 32] = [
         (0.0, "0.00"),
@@ -559,7 +604,7 @@ fn make_hit() -> Hit {
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:5088-5340
-// enum EScore { eForced, ePunct, eComma, eSpace, eNewline };
+// Break-priority tiers (`EScore`): `eForced`, `ePunct`, `eComma`, `eSpace`, `eNewline`.
 #[test]
 fn flatfile_wrapping_preserves_ncbi_break_boundaries() {
     for (input, width, expected) in [
@@ -615,10 +660,10 @@ fn alignment_rows_of_one_column_step_one_letter() {
             &hit,
             "ACDeF",
             "ACDEW",
-            [&[], &[]],
             Default::default(),
             None,
             &config,
+            &PlainRows,
         )
         .unwrap();
         String::from_utf8(output).unwrap()
@@ -665,10 +710,10 @@ fn alignment_rows_of_one_column_step_one_letter() {
         &hit,
         "MQ",
         "MQ",
-        [&[], &[]],
         Default::default(),
         None,
         &config,
+        &PlainRows,
     )
     .unwrap();
     assert_eq!(
@@ -712,19 +757,19 @@ fn translated_alignment_rows_of_one_column_hide_only_a_letter_row_at_1() {
     };
     let blastx = hit(6, 2, Some(1), None);
     assert_eq!(
-        text(&|out| write_blastx_alignment(out, &blastx, &config)),
+        text(&|out| write_blastx_alignment(out, &blastx, None, &config)),
         "Query  1  M  3\n          M\nSbjct     M  \n\n\
              Query  4  R  6\n          R\nSbjct  2  R  2\n\n"
     );
     let tblastn = hit(2, 6, None, Some(1));
     assert_eq!(
-        text(&|out| write_tblastn_alignment(out, &tblastn, &config)),
+        text(&|out| write_tblastn_alignment(out, &tblastn, None, &config)),
         "Query     M  \n          M\nSbjct  1  M  3\n\n\
              Query  2  R  2\n          R\nSbjct  4  R  6\n\n"
     );
     let tblastx = hit(6, 6, Some(1), Some(1));
     assert_eq!(
-        text(&|out| write_tblastx_alignment(out, &tblastx, 6, &config)),
+        text(&|out| write_tblastx_alignment(out, &tblastx, None, 6, &config)),
         "Query  1  M  3\n          M\nSbjct  1  M  3\n\n\
              Query  4  R  6\n          R\nSbjct  4  R  6\n\n"
     );
@@ -733,7 +778,7 @@ fn translated_alignment_rows_of_one_column_hide_only_a_letter_row_at_1() {
     let mut minus = hit(1, 2, Some(-1), None);
     (minus.hit.q_start, minus.hit.query_length) = (6, 6);
     assert_eq!(
-        text(&|out| write_blastx_alignment(out, &minus, &config)),
+        text(&|out| write_blastx_alignment(out, &minus, None, &config)),
         "Query  6  M  4\n          M\nSbjct     M  \n\n\
              Query  3  R  1\n          R\nSbjct  2  R  2\n\n"
     );
@@ -779,7 +824,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
     blastx.hit.query_length = 2707;
     for (line_length, end) in [(1431655765, 2693), (1431655766, 2706), (1431655767, 2703)] {
         assert_eq!(
-            text(&|out| write_blastx_alignment(out, &blastx, &config(line_length))),
+            text(&|out| write_blastx_alignment(out, &blastx, None, &config(line_length))),
             format!("Query  2707  MRKVL  {end}\n             MRKVL\nSbjct  4     MRKVL  8\n\n"),
             "-line_length {line_length}"
         );
@@ -787,7 +832,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
     let tblastn = hit((1, 5), (574, 588), None, Some(1));
     for (line_length, end) in [(1431655765, 588), (1431655766, 575), (1431655767, 578)] {
         assert_eq!(
-            text(&|out| write_tblastn_alignment(out, &tblastn, &config(line_length))),
+            text(&|out| write_tblastn_alignment(out, &tblastn, None, &config(line_length))),
             format!("Query  1    MRKVL  5\n            MRKVL\nSbjct  574  MRKVL  {end}\n\n"),
             "-line_length {line_length}"
         );
@@ -801,7 +846,7 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
         (2147483647, (16, 584)),
     ] {
         assert_eq!(
-            text(&|out| write_tblastx_alignment(out, &tblastx, 16, &config(line_length))),
+            text(&|out| write_tblastx_alignment(out, &tblastx, None, 16, &config(line_length))),
             format!(
                 "Query  2    MRKVL  {}\n            MRKVL\nSbjct  598  MRKVL  {}\n\n",
                 ends.0, ends.1
@@ -818,13 +863,13 @@ fn a_translated_row_ends_where_ncbi_s_wrapped_screen_ends() {
                 &blastp.hit,
                 "MRKVL",
                 "MRKVL",
-                [&[], &[]],
                 Default::default(),
                 None,
                 &PairwiseConfig {
                     program: "blastp".into(),
                     ..config(line_length)
                 },
+                &PlainRows,
             )
         })
     };
@@ -869,7 +914,6 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
             &hit,
             &letters,
             &letters,
-            [&[], &[]],
             Default::default(),
             None,
             &PairwiseConfig {
@@ -877,6 +921,7 @@ fn the_writer_s_estimate_of_an_hsp_holds_at_every_line_length() {
                 program: "blastp".into(),
                 ..PairwiseConfig::default()
             },
+            &PlainRows,
         )
         .unwrap();
         let estimate = crate::report::x_pairwise_par::hit_estimate(300, line_length);
@@ -1118,6 +1163,7 @@ fn matrix_only_prolog_is_rmblastns() {
             1,
             100_000,
             None,
+            None,
         )
         .unwrap();
         String::from_utf8(prolog).unwrap()
@@ -1203,7 +1249,6 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         })
         .collect();
     let report = BlastnPairwiseReport {
-        version: "2.17.0+".to_string(),
         intro: BlastnIntro {
             megablast: true,
             indexed_megablast: false,
@@ -1224,10 +1269,24 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         num_alignments: 250,
         unsearched: vec![false; queries.len()],
         epilog: true,
-        prolog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
     };
+    // The prolog, which the search writes before the first query batch (`run`'s
+    // `write_pairwise_prologs`), then the reports.
+    let mut prolog = Vec::new();
+    write_blastn_pairwise_prolog(
+        &mut prolog,
+        "2.17.0+",
+        report.intro,
+        &report.database_name,
+        report.database_num_sequences,
+        report.database_total_letters,
+        None,
+        None,
+    )
+    .unwrap();
     // Query 0: subjects 1 (2 HSPs) and 2; query 1: no hits; queries 2 and 3: subject 1.
     let hits: Vec<PairwiseHit> = [(0, 1), (0, 1), (0, 2), (2, 1), (3, 1)]
         .into_iter()
@@ -1268,18 +1327,19 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
                     None,
                     x_pool,
                     None,
+                    None,
                     &crate::report::db_subject::HitLoads::default(),
                 )
                 .unwrap();
                 written
             };
             let whole = write(0..queries.len());
-            let text = String::from_utf8(whole.clone()).unwrap();
+            let text = String::from_utf8([prolog.as_slice(), &whole].concat()).unwrap();
             assert!(text.starts_with("BLASTN 2.17.0+"), "{text}");
             assert_eq!(text.matches("Query= ").count(), queries.len(), "{text}");
             assert!(text.contains("No hits found"), "{text}");
             for cuts in [vec![1], vec![2], vec![3], vec![1, 2, 3], vec![1, 3]] {
-                let mut joined = Vec::new();
+                let mut joined = prolog.clone();
                 let mut start = 0;
                 for end in cuts.into_iter().chain([queries.len()]) {
                     joined.extend(write(start..end));
@@ -1290,5 +1350,620 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         }
         Ok(())
     })
+    .unwrap();
+}
+
+/// The run's `-html` data with `./.ncbirc` `ncbirc` (`None`: no file) for the references and
+/// no file for the id links.
+fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
+    crate::report::html_ids::HtmlLinks {
+        registry: crate::report::formatter_registry::InitConfig::of("blastp", None, false).unwrap(),
+        db_name: Vec::new(),
+        nucleotide: false,
+        ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(
+            "blastp",
+            ncbirc.map(<[u8]>::to_vec),
+        )
+        .unwrap(),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:371-373 (cited at
+// `HTML_PREFIX`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292 (cited at
+// `HTML_SUFFIX`)
+/// The `-html` prolog and epilog end of formats 0-4 are NCBI BLAST+ 2.17.0's in LOSAT's words
+/// (line RG T4 probe `bp.s.f0.h`, `T/t4/out`: its bytes before `Database:` and its last five
+/// lines): the HTML head and `<PRE>`, the version line in bold, the linked references, and after
+/// the epilog's last line the end of `<PRE>`, body and document. The plain forms are unchanged.
+#[test]
+fn the_html_prolog_and_epilog_end_are_ncbis() {
+    const NCBI_PROLOG: &str = "<HTML>\n\
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>\n\
+<BODY BGCOLOR=\"#FFFFFF\" LINK=\"#0000FF\" VLINK=\"#660099\" ALINK=\"#660099\">\n\
+<PRE>\n\
+\n\
+<b>BLASTP 2.17.0+</b>\n\
+\n\
+\n\
+<b><a\n\
+href=\"https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R\n\
+etrieve&list_uids=9254694&dopt=Citation\">Reference</a>:</b>\n\
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,\n\
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),\n\
+\"Gapped BLAST and PSI-BLAST: a new generation of protein database\n\
+search programs\", Nucleic Acids Res. 25:3389-3402.\n\
+\n\
+\n\
+<b><a\n\
+href=\"https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R\n\
+etrieve&list_uids=11452024&dopt=Citation\">Reference for\n\
+composition-based statistics</a>:</b>\n\
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei\n\
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and\n\
+Stephen F. Altschul (2001), \"Improving the accuracy of PSI-BLAST\n\
+protein database searches with composition-based statistics and\n\
+other refinements\", Nucleic Acids Res. 29:2994-3005.\n\
+\n\
+\n\
+\n\
+";
+    const NCBI_EPILOG_END: &str = "Neighboring words threshold: 11\n\
+Window for multiple hits: 40\n\
+</PRE>\n\
+</BODY>\n\
+</HTML>\n\
+";
+    let links = html_links_with(None);
+    let mut out = Vec::new();
+    write_prolog(
+        &mut out,
+        "blastp",
+        crate::wording::REPORT_VERSION,
+        false,
+        false,
+        false,
+        Some((&links, &mut Vec::new())),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        crate::wording::losat_text(NCBI_PROLOG)
+    );
+    let mut plain = Vec::new();
+    write_prolog(
+        &mut plain,
+        "blastp",
+        crate::wording::REPORT_VERSION,
+        false,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+    assert!(plain.starts_with(
+        format!("BLASTP {}\n\n\nReference: ", crate::wording::REPORT_VERSION).as_bytes()
+    ));
+    let mut end = Vec::new();
+    write_epilog_end(&mut end, 11.0, 40, true).unwrap();
+    assert_eq!(String::from_utf8(end).unwrap(), NCBI_EPILOG_END);
+    let mut end = Vec::new();
+    write_epilog_end(&mut end, 11.0, 40, false).unwrap();
+    assert_eq!(
+        end,
+        b"Neighboring words threshold: 11\nWindow for multiple hits: 40\n"
+    );
+    // Matrix-only scoring names `rmblastn` in the same bold version line
+    // (`BlastPrintVersionInfo` with `m_IsHTML`, blast_format.cpp:376-381).
+    let mut rmblastn = Vec::new();
+    write_prolog(
+        &mut rmblastn,
+        "blastn",
+        crate::wording::REPORT_VERSION,
+        false,
+        false,
+        true,
+        Some((&links, &mut Vec::new())),
+    )
+    .unwrap();
+    let head = format!(
+        "{}<b>RMBLASTN {}</b>\n\n\nReference: Robert M. Hubley",
+        std::str::from_utf8(HTML_PREFIX).unwrap(),
+        crate::wording::REPORT_VERSION
+    );
+    assert!(rmblastn.starts_with(head.as_bytes()));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:96-99 (cited at
+// `formatter_registry::FormatterNcbirc`)
+/// A malformed `./.ncbirc` ends the `-html` prolog after the version line and its two newlines
+/// with NCBI's exception (NCBI BLAST+ 2.17.0, line RG T4 probe `bp.di.f0.rc_bad.h`: the first 159
+/// bytes of `bp.s.f0.h`'s prolog, exit status 255); the plain prolog does not read the file.
+#[test]
+fn a_malformed_ncbirc_ends_the_html_prolog_after_the_version_line() {
+    let links = html_links_with(Some(b"this line has no equals sign\n"));
+    let mut out = Vec::new();
+    let error = write_prolog(
+        &mut out,
+        "blastp",
+        crate::wording::REPORT_VERSION,
+        false,
+        false,
+        false,
+        Some((&links, &mut Vec::new())),
+    )
+    .unwrap_err();
+    assert!(crate::ncbi_exception::NcbiException::of_io_error(&error).is_some());
+    let mut expected = HTML_PREFIX.to_vec();
+    expected.extend_from_slice(
+        format!("<b>BLASTP {}</b>\n\n\n", crate::wording::REPORT_VERSION).as_bytes(),
+    );
+    assert_eq!(out, expected);
+    assert_eq!(
+        expected.len() - crate::wording::REPORT_VERSION.len() + crate::wording::NCBI_VERSION.len(),
+        159
+    );
+    let mut plain = Vec::new();
+    write_prolog(
+        &mut plain,
+        "blastp",
+        crate::wording::REPORT_VERSION,
+        false,
+        false,
+        false,
+        None,
+    )
+    .unwrap();
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2485-2573 (cited at
+// `query_anchored::output_seq`): under `-html` the rows' masks (`HtmlRowMasks`, from the rows'
+// builder) put each mask's columns on a line in a `<font color="#000000">` span. NCBI BLAST+
+// 2.17.0's rows of `blastp -seg yes -lcase_masking -soft_masking true -outfmt 0 -html` of a query
+// of 70 Q with the letters 70-79 in lower case (line RG survey T4 §1.9, `mk.bp.segadj.f0.h`): the
+// SEG mask 0-69 starts at the HSP's first column and runs past the first line, so that line has
+// no span; the lower-case mask that touches it is a mask of its own (NCBI's list is not merged),
+// with its span back to back. Without `-html` the same rows hold the masks in lower case only.
+#[test]
+fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
+    const TAIL: &str = "AEVCLNSHCYPLCPDTSPYSITYRIVVIAWPQTAFFYFIE\
+                        ELLDLEQNTLFHRGEDEWKVQLNYADVVIRPGINGINCHAVEQREHIFTPVCFLNKNDCG\
+                        YKLMAHGSIYIWIGHHDINCSVYDASQLAPYWCWVYARRVLEFSWCHLCDGGRVYYETAC\
+                        DPPCGRPATYTNNETYPWRV";
+    let query = format!("{}vplqwyrgpk{TAIL}", "q".repeat(70));
+    let subject = format!("{}VPLQWYRGPK{TAIL}", "Q".repeat(70))
+        .replacen("SITY", "SVTY", 1)
+        .replacen("CHAVE", "CHAFE", 1)
+        .replacen("RRVLE", "RRVVE", 1);
+    assert_eq!(query.len(), 260);
+    let hit = Hit {
+        length: 260,
+        q_start: 1,
+        q_end: 260,
+        s_start: 1,
+        s_end: 260,
+        ..make_hit()
+    };
+    let config = PairwiseConfig {
+        program: "blastp".to_string(),
+        show_frame: false,
+        ..PairwiseConfig::default()
+    };
+    let mut masks = crate::report::query_anchored::HspMasks::default();
+    masks.set_row(
+        0,
+        0,
+        query.as_bytes(),
+        |_| true,
+        (0, 259),
+        true,
+        1,
+        [(0, 69, 0), (70, 79, 0)],
+    );
+    let rows = |masks: Option<&crate::report::query_anchored::HspMasks>| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            &query,
+            &subject,
+            Default::default(),
+            masks,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let html = rows(Some(&masks));
+    const OPEN: &str = "<font color=\"#000000\">";
+    const CLOSE: &str = "</font>";
+    let lines: Vec<&str> = html.lines().collect();
+    assert_eq!(lines[0], format!("Query  1    {}  60", "q".repeat(60)));
+    assert_eq!(
+        lines[4],
+        format!(
+            "Query  61   {OPEN}qqqqqqqqqq{CLOSE}{OPEN}vplqwyrgpk{CLOSE}\
+             AEVCLNSHCYPLCPDTSPYSITYRIVVIAWPQTAFFYFIE  120"
+        )
+    );
+    assert_eq!(
+        lines[5],
+        "            QQQQQQQQQQVPLQWYRGPKAEVCLNSHCYPLCPDTSPYS+TYRIVVIAWPQTAFFYFIE"
+    );
+    assert_eq!(html.matches(OPEN).count(), 2);
+    // The spans are all that `-html` adds.
+    assert_eq!(html.replace(OPEN, "").replace(CLOSE, ""), rows(None));
+    // The table of the spans gives the masks of an HSP by its index in the run's hits.
+    let table = [masks.copy_rows()];
+    let of = HtmlRowMasks::new(Some(&table[..]), 4);
+    assert!(of.of(3).is_none() && of.of(5).is_none());
+    assert_eq!(rows(of.of(4)), html);
+    assert!(HtmlRowMasks::new(None, 0).of(0).is_none());
+}
+
+// Line PS item PS7c (review B3): the HSP whose values the description table and `-sorthits`'
+// identity show is the first that raises the highest bit score from 0 (`GetSeqAlignSetCalcParams`):
+// a first HSP of a NaN or negative bit score does not hide a later one above 0, and a subject
+// without one shows 0.0 and 0.0 and an identity of 0 over 1.
+#[test]
+fn the_shown_hsp_raises_the_highest_bit_score_from_zero() {
+    let hit = |bit_score: f64, num_ident: usize| {
+        PairwiseHit::from(Hit {
+            bit_score,
+            num_ident,
+            ..make_hit()
+        })
+    };
+    let (nan, negative, five, five_again) =
+        (hit(f64::NAN, 1), hit(-1.0, 2), hit(5.0, 3), hit(5.0, 4));
+    let shown = |hits: &[&PairwiseHit]| shown_hsp(hits).map(|hit| hit.hit.num_ident);
+    assert_eq!(shown(&[&nan, &five]), Some(3));
+    assert_eq!(shown(&[&negative, &five, &five_again]), Some(3));
+    assert_eq!(shown(&[&nan, &negative]), None);
+    assert_eq!(table_scores(shown_hsp(&[&nan, &negative])), (0.0, 0.0));
+    assert_eq!(table_scores(shown_hsp(&[&nan, &five])), (5.0, 1e-50));
+}
+
+// Review R2 finding 4: with `-html` and a skipped database heading, a later part of a subject
+// (`LOSAT_X_PAIRWISEPAR`) that opens with class N HSPs must write their `alignment skipped` lines
+// before retrying the heading and placing its HTML posts at the part's first non-class-N HSP; a
+// later part holding only class N HSPs must place no heading posts at all.
+#[test]
+fn later_part_html_posts_wait_for_first_shown_hsp_with_class_n() {
+    use crate::report::defline::SourceTaxname;
+    use crate::report::html_ids::{HtmlHeading, HtmlPost, HtmlReport};
+    use crate::report::query_warnings::ReportPlace;
+
+    let bad_source = SourceTaxname::Named(Arc::from(&b"Bad \x81 name"[..]))
+        .of_stored(|| b"BL_ORD_ID:0".to_vec());
+    let links = Arc::new(html_links_with(None));
+    let report = HtmlReport::new(&links, [crate::seqdb::Oid::of_unrestricted(0)]);
+
+    let make = |left_of_record: bool| {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.subject_length = Some(100);
+        hit.edge = if left_of_record {
+            PairwiseEdge::QueryLeftOfRecord
+        } else {
+            PairwiseEdge::Normal
+        };
+        hit
+    };
+    // 0: shown (starts heading, skipped + 1 InitConfig post)
+    // 1: class N (skipped, no post)
+    // 2: class N (skipped, no post)
+    // 3: shown (retries heading, skipped + 1 InitConfig post)
+    // 4: class N (skipped, no post)
+    // 5: class N (skipped, no post)
+    let owned = [
+        make(false),
+        make(true),
+        make(true),
+        make(false),
+        make(true),
+        make(true),
+    ];
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+
+    let run_parts = |parts: &[std::ops::Range<usize>]| -> (Vec<u8>, Vec<(usize, HtmlPost)>) {
+        let mut out = Vec::new();
+        let mut placed = Vec::new();
+        for part in parts {
+            let posts = std::cell::RefCell::new(Vec::new());
+            let html = HtmlHeading {
+                report: &report,
+                s_idx: 0,
+                rank: 1,
+                posts: &posts,
+            };
+            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+                if let ReportPlace::Html(post) = place {
+                    placed.push((writer.len(), post));
+                }
+                Ok(())
+            };
+            write_database_subject_alignments_part(
+                &mut out,
+                None,
+                DatabaseHeading::Title(&[], &bad_source),
+                false,
+                &[],
+                Some(&[0]),
+                0,
+                &hits,
+                &indices,
+                part.clone(),
+                Some(html),
+                &mut hook,
+                |writer, _, _| writer.write_all(b"<hsp>\n"),
+            )
+            .unwrap();
+        }
+        (out, placed)
+    };
+
+    let (serial_out, serial_posts) = run_parts(&[0..6]);
+    // Part 0..1 has first_shown; part 1..4 opens with 2 class N HSPs before shown idx 3;
+    // part 4..6 has ONLY class N HSPs (must emit no posts).
+    let (split_out, split_posts) = run_parts(&[0..1, 1..4, 4..6]);
+    assert_eq!(split_out, serial_out);
+    assert_eq!(split_posts, serial_posts);
+    // Exactly two InitConfig posts: before idx 0 (byte 0) and before idx 3 (after 3 lines).
+    assert_eq!(split_posts.len(), 2);
+    assert_eq!(split_posts[0].0, 0);
+    assert!(split_posts[1].0 > 0);
+    let prefix = std::str::from_utf8(&split_out[..split_posts[1].0]).unwrap();
+    assert_eq!(prefix.lines().count(), 3);
+}
+
+/// The `Gaps =` of an HSP's header, the tables' counts and the library's `HspRecord` count the
+/// columns inside the query row's aligned range (`PairwiseHit::query_range_lengths`, NCBI's
+/// `x_GetNumGaps` and `GetAlignLengths`): a Smith-Waterman alignment's end gaps in the query's
+/// row are left out, the subject row's and an X-drop script's inner gaps stay.
+#[test]
+fn header_gaps_leave_out_the_query_rows_end_gaps() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    use crate::report::serial::seqalign::AlignLengths;
+    let counts = |length: usize, gapopen: usize, ops: Vec<crate::common::GapEditOp>| {
+        let AlignLengths {
+            length,
+            gaps,
+            gap_opens,
+        } = PairwiseHit::from(Hit {
+            length,
+            mismatch: 5,
+            gapopen,
+            gap_info: Some(ops),
+            ..make_hit()
+        })
+        .query_range_lengths();
+        (length, gaps, gap_opens)
+    };
+    // 95 identities and 5 mismatches in each: the rest of `length` are gap columns.
+    assert_eq!(counts(195, 1, vec![Del(95), Sub(100)]), (100, 0, 0));
+    assert_eq!(
+        counts(105, 2, vec![Sub(60), Ins(2), Sub(40), Del(3)]),
+        (102, 2, 1)
+    );
+    assert_eq!(counts(104, 1, vec![Ins(4), Sub(100)]), (104, 4, 1));
+    assert_eq!(counts(103, 1, vec![Sub(50), Del(3), Sub(50)]), (103, 3, 1));
+    let plain = PairwiseHit::from(make_hit());
+    assert_eq!(plain.query_range_lengths().gaps, 0);
+    assert_eq!(plain.query_range_lengths().length, plain.hit.length);
+}
+
+#[test]
+fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
+    use crate::report::html_ids::{HtmlPost, HtmlReport};
+    use crate::report::query_warnings::ReportPlace;
+
+    let links = Arc::new(html_links_with(None));
+    let db_report = HtmlReport::new(&links, [crate::seqdb::Oid::of_unrestricted(0)]);
+    let subj_report = HtmlReport::new(&links, []);
+
+    let make = |edge: PairwiseEdge| {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.subject_length = Some(59);
+        hit.edge = edge;
+        hit
+    };
+    // 0: skipped (NullbSkipTranslate)
+    // 1: shown (emits heading once)
+    // 2: skipped (NullbSkipTranslate)
+    // 3: shown (no duplicate heading)
+    let owned = [
+        make(PairwiseEdge::NullbSkipTranslate),
+        make(PairwiseEdge::Normal),
+        make(PairwiseEdge::NullbSkipTranslate),
+        make(PairwiseEdge::Normal),
+    ];
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+
+    let run_parts = |report: &HtmlReport,
+                     parts: &[std::ops::Range<usize>],
+                     is_db: bool|
+     -> (Vec<u8>, Vec<(usize, HtmlPost)>) {
+        let source = crate::report::defline::SourceTaxname::default();
+        let mut out = Vec::new();
+        let mut placed = Vec::new();
+        for part in parts {
+            let posts = std::cell::RefCell::new(Vec::new());
+            let html = HtmlHeading {
+                report,
+                s_idx: 0,
+                rank: 1,
+                posts: &posts,
+            };
+            let mut hook = |place: ReportPlace, writer: &mut Vec<u8>| -> io::Result<()> {
+                if let ReportPlace::Html(post) = place {
+                    placed.push((writer.len(), post));
+                }
+                Ok(())
+            };
+            if is_db {
+                write_database_subject_alignments_part(
+                    &mut out,
+                    None,
+                    DatabaseHeading::Title(b"a0_r2", &source),
+                    false,
+                    &[],
+                    Some(&[0]),
+                    0,
+                    &hits,
+                    &indices,
+                    part.clone(),
+                    Some(html),
+                    &mut hook,
+                    |writer, _, _| writer.write_all(b"<hsp>\n"),
+                )
+                .unwrap();
+            } else {
+                write_subject_alignments_part(
+                    &mut out,
+                    None,
+                    0,
+                    &[],
+                    b"a0_r2",
+                    false,
+                    &hits,
+                    &indices,
+                    part.clone(),
+                    Some(html),
+                    &mut hook,
+                    |writer, _, _| writer.write_all(b"<hsp>\n"),
+                )
+                .unwrap();
+            }
+        }
+        (out, placed)
+    };
+
+    // Record (-subject) heading across split parts (including -html):
+    let (rec_serial, rec_posts_s) = run_parts(&subj_report, &[0..4], false);
+    let (rec_split, rec_posts_p) = run_parts(&subj_report, &[0..1, 1..2, 2..4], false);
+    assert_eq!(rec_split, rec_serial);
+    assert_eq!(rec_posts_p, rec_posts_s);
+    let rec_str = std::str::from_utf8(&rec_serial).unwrap();
+    assert_eq!(rec_str.matches("alignment skipped").count(), 2);
+    assert_eq!(rec_str.matches("<a name=Subject_1></a>").count(), 1);
+    assert_eq!(rec_str.matches("<hsp>").count(), 2);
+
+    // Database (-db) heading across split parts (including -html):
+    let (db_serial, db_posts_s) = run_parts(&db_report, &[0..4], true);
+    let (db_split, db_posts_p) = run_parts(&db_report, &[0..1, 1..2, 2..4], true);
+    assert_eq!(db_split, db_serial);
+    assert_eq!(db_posts_p, db_posts_s);
+    let db_str = std::str::from_utf8(&db_serial).unwrap();
+    assert_eq!(db_str.matches("BL_ORD_ID:0").count(), 3);
+    assert_eq!(db_str.matches("alignment skipped").count(), 2);
+    assert_eq!(db_str.matches("<a name=BL_ORD_ID:0></a>").count(), 1);
+    assert_eq!(db_str.matches("<hsp>").count(), 2);
+}
+
+#[test]
+fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
+    use crate::report::x_pairwise_par::{QueryGroup, QuerySections};
+
+    assert_eq!(std::mem::size_of::<PairwiseEdge>(), 1);
+    assert_eq!(
+        subject_alignment_id_texts(&[], Some(&[7]), 0),
+        [b"BL_ORD_ID:7".to_vec(), b"BL_ORD_ID:7".to_vec()]
+    );
+    assert_eq!(
+        subject_alignment_id_texts(&[], None, 0),
+        [b"Subject_1".to_vec(), b"Subject_1".to_vec()]
+    );
+
+    let check = |view: PairwiseView, left: bool| -> io::Result<()> {
+        let mut hit = PairwiseHit::from(make_hit());
+        hit.edge = PairwiseEdge::NullbEmptySubjectRow { left };
+        let queries = [BlastpPairwiseQuery {
+            query_name: Vec::new(),
+            query_length: 30,
+            ungapped_karlin: Default::default(),
+            effective_search_space: 0,
+            valid: true,
+            batch_skipped: false,
+        }];
+        let query_titles = [Arc::<[u8]>::from(&b"q"[..])];
+        let subject_titles = [Arc::<[u8]>::from(&b"s"[..])];
+        let report = BlastpPairwiseReport {
+            version: String::new(),
+            database_name: Vec::new(),
+            database_num_sequences: 1,
+            database_total_letters: 57,
+            matrix_name: None,
+            gap_open: 11,
+            gap_extend: 1,
+            word_threshold: 1.0,
+            window_size: 0,
+            gapped_karlin: Default::default(),
+            gumbel: None,
+            gapped: true,
+            show_linked_set_size: false,
+            num_descriptions: 0,
+            num_alignments: 1,
+        };
+        let config = PairwiseConfig {
+            view,
+            ..Default::default()
+        };
+        let loads = crate::report::db_subject::HitLoads::default();
+        let oids = [0u32];
+        let sections = TblastnSections {
+            config: &config,
+            queries: &queries,
+            query_titles: &query_titles,
+            query_validity: &[true],
+            query_batch_skipped: &[false],
+            parsed_subjects: &[],
+            subject_sources: &[],
+            report: &report,
+            database: None,
+            anchored: None,
+            row_masks: HtmlRowMasks::new(None, 0),
+            loads: &loads,
+            subject_oids: Some(&oids),
+            has_nullb_denseg_edge: true,
+        };
+        let group = QueryGroup::for_sections(&[(0, &hit)], &subject_titles, &sections).unwrap();
+        let mut out = Vec::new();
+        sections.subject_densegs(&mut out, &group, 0)
+    };
+
+    // Outfmt 0 `-html` (`!merges_alignments`): throws alnmap.cpp:753 (left=false) or :732 (left=true).
+    let err_right = check(PairwiseView::Pairwise, false).unwrap_err();
+    let exc_right = crate::ncbi_exception::NcbiException::of_io_error(&err_right).unwrap();
+    assert_eq!(exc_right.site().line, 753);
+    assert!(exc_right
+        .to_string()
+        .contains("CAlnVec::x_GetSeqRightSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+
+    let err_left = check(PairwiseView::Pairwise, true).unwrap_err();
+    let exc_left = crate::ncbi_exception::NcbiException::of_io_error(&err_left).unwrap();
+    assert_eq!(exc_left.site().line, 732);
+    assert!(exc_left
+        .to_string()
+        .contains("CAlnVec::x_GetSeqLeftSeg(): Invalid Dense-seg: Row 1 contains gaps only."));
+
+    // Outfmt 1-4 (`merges_alignments`): `CreateDensegFromStdseg` succeeds without reading row 1's start.
+    check(
+        PairwiseView::QueryAnchored {
+            identity: true,
+            anchored: true,
+        },
+        false,
+    )
+    .unwrap();
+    check(
+        PairwiseView::QueryAnchored {
+            identity: true,
+            anchored: true,
+        },
+        true,
+    )
     .unwrap();
 }

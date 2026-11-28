@@ -2,7 +2,16 @@
 // Its outputs are not search results and say so on every line. It exists so that the
 // application layer and UI can be built and tested against the EngineGateway contract.
 import { RunOutputWriter, sha256Hex, toProgramDescription } from 'losat';
-import { CUSTOM_OUTPUT, OUTPUT_FORMATS, recordMismatch, type ProgramId, type RunOutput } from 'losat/domain';
+import {
+  CUSTOM_OUTPUT,
+  OUTPUT_FORMATS,
+  parseToolDescription,
+  recordMismatch,
+  type ProgramId,
+  type RecordKey,
+  type RunOutput,
+  type ToolDescription,
+} from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   HITS_STREAM,
@@ -16,12 +25,40 @@ import {
   type ProgramDescription,
   type RuntimeInfo,
   type StartResult,
+  type ToolEngine,
+  type ToolFile,
+  type ToolRunOptions,
+  type ToolRunResult,
+  type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
+import { optionValue } from '../../domain/argv';
+import { seqdbNames } from '../../domain/list-flags';
 import { customOutfmt, OUTFMT_FLAG, outfmtOption } from '../../domain/output-format';
 import { PROGRAMS } from '../../domain/programs';
+import { isStandardOutputName, runFileName, toolOptionValue } from '../../domain/tool-argv';
+import { toolHelpFlag, toolPrintsKind } from '../../domain/tools';
 import DESCRIBE from './describe.json';
+import BLAST_FORMATTER_XMLHELP_DOC from './blast_formatter-xmlhelp.json';
+import CONVERT2BLASTMASK_XMLHELP_DOC from './convert2blastmask-xmlhelp.json';
+import DUSTMASKER_XMLHELP_DOC from './dustmasker-xmlhelp.json';
+import MAKEBLASTDB_XMLHELP_DOC from './makeblastdb-xmlhelp.json';
+import SEGMASKER_XMLHELP_DOC from './segmasker-xmlhelp.json';
+import WINDOWMASKER_XMLHELP_DOC from './windowmasker-xmlhelp.json';
 import { fakeReaderError, fakeRecordKeys } from './fake-fasta';
+
+/**
+ * Each tool's `-xmlhelp`, as the engine prints it (file snapshots of tests/unit/engine-runtime.test.ts:
+ * compared with the reactor when one is built, and written again with `vitest -u`).
+ */
+const TOOL_XMLHELP: Readonly<Record<string, string>> = {
+  windowmasker: WINDOWMASKER_XMLHELP_DOC.xml,
+  blast_formatter: BLAST_FORMATTER_XMLHELP_DOC.xml,
+  makeblastdb: MAKEBLASTDB_XMLHELP_DOC.xml,
+  dustmasker: DUSTMASKER_XMLHELP_DOC.xml,
+  segmasker: SEGMASKER_XMLHELP_DOC.xml,
+  convert2blastmask: CONVERT2BLASTMASK_XMLHELP_DOC.xml,
+};
 
 export const FAKE_MARKER = 'FAKE ENGINE OUTPUT - not a LOSAT search result';
 
@@ -30,9 +67,10 @@ export interface FakeEngineOptions {
   readonly phaseDelayMs?: number;
 }
 
-export class FakeEngine implements EngineGateway {
+export class FakeEngine implements EngineGateway, ToolEngine {
   private readonly cancelled = new Set<string>();
   private readonly phaseDelayMs: number;
+  private readonly toolDescriptions = new Map<string, ToolDescription>();
 
   constructor(options: FakeEngineOptions = {}) {
     this.phaseDelayMs = options.phaseDelayMs ?? 0;
@@ -50,14 +88,263 @@ export class FakeEngine implements EngineGateway {
     return toProgramDescription(json);
   }
 
+  async describeTool(tool: string): Promise<ToolDescription> {
+    const xml = Object.hasOwn(TOOL_XMLHELP, tool) ? TOOL_XMLHELP[tool] : undefined;
+    if (xml === undefined) throw new Error(`unknown tool: ${tool}`);
+    let description = this.toolDescriptions.get(tool);
+    if (description === undefined) {
+      description = parseToolDescription(xml);
+      this.toolDescriptions.set(tool, description);
+    }
+    return description;
+  }
+
+  /**
+   * Refuses an unknown tool, a word that is not an option of the tool's `-xmlhelp`, a value outside its
+   * list or range, options that exclude each other, and a required option left out (NCBI's message);
+   * the engine's other checks are not imitated.
+   */
+  async validateTool(argv: readonly string[]): Promise<ToolValidation> {
+    const tool = argv[0];
+    if (tool === undefined || !Object.hasOwn(TOOL_XMLHELP, tool)) return { ok: false, message: `unknown tool: ${tool}` };
+    const description = await this.describeTool(tool);
+    const byFlag = new Map(description.parameters.map((param) => [param.flag, param]));
+    const seen = new Set<string>();
+    const values = new Map<string, string>();
+    for (let i = 1; i < argv.length; i++) {
+      const word = argv[i]!;
+      const [flag, inline] = word.split(/=(.*)/s, 2);
+      if (toolPrintsKind([tool, flag!]) !== null) return { ok: true };
+      const param = byFlag.get(flag!);
+      const extraValued = flag === '-logfile' || flag === '-conffile' || (tool === 'blast_formatter' && flag === '-rid');
+      if (param === undefined && !extraValued) {
+        return { ok: false, message: `Argument error: Unknown argument: "${word}"` };
+      }
+      seen.add(flag!);
+      const takesValue = param?.takesValue ?? extraValued;
+      if (takesValue) {
+        let value = inline;
+        if (value === undefined) {
+          if (i + 1 >= argv.length) return { ok: false, message: `Argument error: Missing value for "${flag}"` };
+          value = argv[++i]!;
+        }
+        values.set(flag!, value);
+        if (param?.choices !== undefined && !param.choices.includes(value)) {
+          return { ok: false, message: `Argument error: Invalid value "${value}" for "${flag}"` };
+        }
+        if (param?.kind === 'Integer' || param?.kind === 'Int8') {
+          if (!/^-?\d+$/.test(value)) {
+            return { ok: false, message: `Argument error: Invalid integer "${value}" for "${flag}"` };
+          }
+          const num = Number(value);
+          if (param.range !== undefined && (num < param.range.min || num > param.range.max)) {
+            return { ok: false, message: `Argument error: Value ${value} for "${flag}" is out of range` };
+          }
+        }
+        if (param?.kind === 'Boolean' && !/^(?:true|false|t|f|1|0)$/i.test(value)) {
+          return { ok: false, message: `Argument error: Invalid boolean "${value}" for "${flag}"` };
+        }
+      }
+    }
+    for (const [first, second] of description.excludes) {
+      if (seen.has(first) && seen.has(second)) {
+        return { ok: false, message: `Argument error: ${first} and ${second} are mutually exclusive` };
+      }
+    }
+    for (const param of description.parameters) {
+      if (param.mandatory && !seen.has(param.flag)) {
+        const name = param.flag.slice(1);
+        return {
+          ok: false,
+          message: `Error: (CArgException::eNoArg) Argument "${name}". Mandatory value is missing:  \`${param.kind}'`,
+        };
+      }
+    }
+    if (tool === 'windowmasker' && !seen.has('-mk_counts') && !seen.has('-convert') && !seen.has('-ustat')) {
+      return { ok: false, message: 'Argument error: One of -mk_counts, -convert, or -ustat must be specified' };
+    }
+    if (tool === 'makeblastdb' && !seen.has('-dbtype')) {
+      return { ok: false, message: "Command line argument error: Argument \"dbtype\". Mandatory value is missing:  `String, `nucl', `prot'" };
+    }
+    if (tool === 'blast_formatter') {
+      if (seen.has('-rid') && seen.has('-archive')) {
+        return { ok: false, message: 'Argument error: -rid and -archive are mutually exclusive' };
+      }
+      if (!seen.has('-archive')) {
+        if (!seen.has('-rid')) {
+          return { ok: false, message: 'Command line argument error: Argument "rid". The argument has no value' };
+        }
+        if ((values.get('-rid') ?? '') === '') {
+          return { ok: false, message: 'LOSAT engine error: Empty RID string specified' };
+        }
+        return { ok: false, message: "Error: -rid (the results of a search on NCBI's servers) is not supported by LOSAT's BLAST_FORMATTER" };
+      }
+    }
+    return { ok: true };
+  }
+
+  async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    const runId = `fake-tool:${crypto.randomUUID()}`;
+    const checkAborted = () => {
+      if (options.signal?.aborted === true) throw new RunCancelledError(runId);
+    };
+    const pause = () => this.pauseAbortable(options.signal);
+    checkAborted();
+    await pause();
+    checkAborted();
+
+    const encoder = new TextEncoder();
+    const stdoutParts: BlobPart[] = [];
+    const stderrParts: BlobPart[] = [];
+    const collectedFiles: ToolFile[] = [];
+    const finish = (status: number): ToolRunResult => ({
+      status,
+      stdout: new Blob(stdoutParts),
+      stderr: new Blob(stderrParts),
+      files: collectedFiles,
+    });
+    const writeStdout = async (text: string) => {
+      const bytes = encoder.encode(text);
+      if (options.sinks?.onStdout !== undefined) await options.sinks.onStdout(bytes);
+      else stdoutParts.push(bytes);
+    };
+    const writeStderr = async (text: string) => {
+      const bytes = encoder.encode(text);
+      if (options.sinks?.onStderr !== undefined) await options.sinks.onStderr(bytes);
+      else stderrParts.push(bytes);
+    };
+    const verdict = await this.validateTool(argv);
+    if (!verdict.ok) {
+      await writeStderr(`${verdict.message}\n`);
+      return finish(1);
+    }
+
+    const toolName = argv[0] ?? 'windowmasker';
+    const prints = toolPrintsKind(argv);
+    if (prints === 'version') {
+      await writeStdout(`${toolName}: 0.2.0 (${FAKE_MARKER})\n`);
+      return finish(0);
+    }
+    if (prints === 'help') {
+      if (toolHelpFlag(argv) === '-xmlhelp') await writeStdout(TOOL_XMLHELP[toolName] ?? '');
+      else await writeStdout(`USAGE\n  ${toolName} ... (${FAKE_MARKER})\n`);
+      return finish(0);
+    }
+
+    const outName = toolOptionValue(argv, '-out');
+    const logName = toolOptionValue(argv, '-logfile');
+    const bodyText = `# ${FAKE_MARKER}\n# losat ${argv.join(' ')}\n`;
+    const logText = `Warning: ${FAKE_MARKER}\n`;
+    // The run's files are named as the engine names them (`runFileName`), in the run's directory (`options.directory`;
+    // none given is an empty directory, as the engine's): `-out sub/../m.asnb` makes `m.asnb` where the run has a folder
+    // `sub`, and fails where it has none (WW4h, 2026-11-28).
+    const directory = (options.directory ?? []).map((file) => file.name);
+    // The file of -logfile; without one, the messages go to the standard error (`-`, a name that opens no file), or
+    // nowhere for NCBI's names that keep none (`""`, `/dev/null`).
+    const logFile = logName === undefined ? undefined : runFileName('-logfile', logName, directory);
+    const logLost = logName === '' || logName === '/dev/null';
+
+    const writeFile = async (name: string, chunks: readonly string[]) => {
+      const sink = options.sinks?.onFile !== undefined ? await options.sinks.onFile(name) : undefined;
+      if (sink !== undefined) {
+        let offset = 0;
+        for (const text of chunks) {
+          const bytes = encoder.encode(text);
+          await sink.write(bytes, offset);
+          offset += bytes.length;
+        }
+        await sink.close();
+      } else {
+        collectedFiles.push({ name, file: new Blob([...chunks], { type: 'text/plain' }) });
+      }
+    };
+
+    await pause();
+    checkAborted();
+
+    if (toolName === 'makeblastdb') {
+      // makeblastdb also opens its log as an output file, the name as the system opens it (`AsOutputFile`): where that
+      // opens no file, the run ends with NCBI's error, in the file of -logfile where NCBI's reading of the name made one
+      // (`run.log/`), else on the standard error (the engine's run, WW4h probe).
+      if (logName !== undefined && logName !== '-' && logName !== '/dev/null' && !isStandardOutputName(logName) && runFileName('-out', logName, directory) === undefined) {
+        const error = `Command line argument error: Argument "logfile". File is not accessible:  \`${logName}'\n`;
+        if (logFile !== undefined) await writeFile(logFile, [error]);
+        else if (!logLost) await writeStderr(error);
+        return finish(1);
+      }
+      // The volume's three files under `-out` (or the first name of `-in`'s list, `seqdbNames`), each the marker: no
+      // database is made. They are named by their path in the run's directory (`runFileName`); makeblastdb makes the
+      // folders that the name gives (`nosub/db`), so none is looked up, and reads the name without its `/`s at the end
+      // (`db/` is `db`).
+      const db = outName ?? seqdbNames(toolOptionValue(argv, '-in') ?? '')[0] ?? 'db';
+      const base = db === '/' ? db : db.replace(/\/+$/, '');
+      const letter = toolOptionValue(argv, '-dbtype') === 'prot' ? 'p' : 'n';
+      for (const ext of ['hr', 'in', 'sq']) {
+        const volume = `${base}.${letter}${ext}`;
+        await writeFile(runFileName('-out', volume) ?? volume, [bodyText]);
+      }
+      if (logFile !== undefined) await writeFile(logFile, [logText]);
+      await writeStdout(`\n\nBuilding a new DB, current time: (${FAKE_MARKER})\nNew DB name:   ${db}\n`);
+      return finish(0);
+    }
+
+    const toStdout = outName === undefined || outName === '-' || isStandardOutputName(outName);
+    const outFile = toStdout ? undefined : runFileName('-out', outName, directory);
+    if (!toStdout && outFile === undefined) {
+      const error = outputNotAccessible(argv, outName);
+      if (error !== undefined) {
+        await writeStderr(error);
+        return finish(1);
+      }
+    }
+    if (outFile !== undefined && outFile === logFile) {
+      await writeFile(outFile, [bodyText, logText]);
+    } else {
+      if (outFile !== undefined) await writeFile(outFile, [bodyText]);
+      else if (toStdout) await writeStdout(bodyText);
+      if (logFile !== undefined) await writeFile(logFile, [logText]);
+      else if (!logLost) await writeStderr(logText);
+    }
+
+    return finish(0);
+  }
+
   /**
    * NCBI's application start is not imitated: no registry file, no file of the run, no dry run (its
    * `validate` refuses `-conffile`, `-logfile` and `-dryrun`, which `describe` does not list), no
    * inputs read together (a run of `-parse_deflines` reads its records as one without it), and no help
    * or version printed (`validate` refuses their words, which `describe` does not list either).
    */
-  async start(): Promise<StartResult> {
-    return { ok: true, start: { conffile: null, logFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
+  async start(argv: readonly string[] = []): Promise<StartResult> {
+    const database = argv.some((word) => word === '-db' || word.startsWith('-db='));
+    const valueOf = (flag: string): string | null => {
+      for (let i = argv.length - 1; i >= 1; i--) {
+        const w = argv[i]!;
+        if (w === flag) return argv[i + 1] ?? null;
+        if (w.startsWith(`${flag}=`)) return w.slice(flag.length + 1);
+      }
+      return null;
+    };
+    const queryFile = valueOf('-in_pssm') ?? valueOf('-in_msa');
+    const outPssm = valueOf('-out_pssm');
+    const outAsciiPssm = valueOf('-out_ascii_pssm');
+    const saveEachPssm = argv.includes('-save_each_pssm');
+    return {
+      ok: true,
+      start: {
+        conffile: null,
+        logFile: null,
+        strategyFile: null,
+        dryRun: false,
+        registerInputs: false,
+        prints: null,
+        database,
+        queryFile,
+        outPssm,
+        outAsciiPssm,
+        saveEachPssm,
+      },
+    };
   }
 
   /**
@@ -78,22 +365,23 @@ export class FakeEngine implements EngineGateway {
       }
       const [flag, value] = word.split(/=(.*)/s, 2);
       const option = parameters.find((p) => p.flag === flag);
-      if (option === undefined) return { ok: false, message: `error: unknown option or argument '${word}'; use -help to list the options\n` };
+      if (option === undefined) return { ok: false, message: unknownArgument(program as ProgramId, word) };
       if (option.takesValue && value === undefined) i++;
     }
-    // The fake reads no registry: its runs have the data loaders on, as the CLI's without one.
-    return { ok: true, dataLoaders: true };
+    // The fake reads no registry and parses no deflines: its runs have data loaders on and parseDeflines off.
+    return { ok: true, dataLoaders: true, parseDeflines: false };
   }
 
   async run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     const { runId } = request;
+    let readRecords: RuntimeInfo['readRecords'];
     for (const phase of ['preparing', 'running', 'finalizing'] as const) {
       await this.pause();
       if (this.cancelled.delete(runId)) throw new RunCancelledError(runId);
       onPhase(phase);
-      if (phase === 'preparing') this.register(request);
+      if (phase === 'preparing') readRecords = this.register(request);
     }
-    if (request.query.bytes.length === 0 || request.subject?.bytes.length === 0) {
+    if ((request.query !== undefined && request.query.bytes.length === 0) || request.subject?.bytes.length === 0) {
       // A failed run keeps the warnings written before its error, as the engine's does (stream 3,
       // then `fail`; line WQA's sweep, D3, 2026-11-19), and the output that the CLI leaves before its error, the
       // argv's own, with the others dropped (line WQA's sweep, D15, 2026-11-20): here marked lines.
@@ -115,8 +403,17 @@ export class FakeEngine implements EngineGateway {
     const writer = new RunOutputWriter(output);
     this.writeOutputs(request, writer);
     writer.end();
+    const runFiles = fakePssmRunFiles(request.argv);
     // Its warning goes to the diagnostics (stream 3), as without -logfile.
-    return { path: 'fake', threads: 1, engineBuild: 'fake-engine', messages: 'diagnostics', ...(windowMasker === undefined ? {} : { windowMasker }) };
+    return {
+      path: 'fake',
+      threads: 1,
+      engineBuild: 'fake-engine',
+      messages: 'diagnostics',
+      ...(windowMasker === undefined ? {} : { windowMasker }),
+      ...(readRecords === undefined ? {} : { readRecords }),
+      ...(runFiles.length === 0 ? {} : { runFiles }),
+    };
   }
 
   cancel(runId: string): void {
@@ -124,18 +421,32 @@ export class FakeEngine implements EngineGateway {
   }
 
   /** Reads the inputs as the Engine worker's `register` does and checks the record tables. */
-  private register(request: EngineRunRequest): void {
+  private register(request: EngineRunRequest): RuntimeInfo['readRecords'] {
+    let query: readonly RecordKey[] | undefined;
+    let subject: readonly RecordKey[] | undefined;
     for (const role of ['query', 'subject'] as const) {
       const input = request[role];
       // A run of -db has no subject.
       if (input === undefined) continue;
-      const mismatch = recordMismatch(input.records, fakeRecordKeys(input.bytes, programOf(request), role));
-      if (mismatch !== undefined) throw new InputMismatchError(role, mismatch);
+      const actual = fakeRecordKeys(input.bytes, programOf(request), role);
+      const mismatch = recordMismatch(input.records, actual);
+      if (mismatch !== undefined) {
+        if (input.assembled === true) {
+          if (role === 'query') query = actual;
+          else subject = actual;
+        } else {
+          throw new InputMismatchError(role, mismatch);
+        }
+      }
     }
     // A reader's error ends the run, as the engine's run does after the query batches before it
     // (line WQA's D10, 2026-11-19): the fake writes nothing first.
-    const readerError = fakeReaderError(request.query.bytes, programOf(request), 'query');
-    if (readerError !== undefined) throw new Error(readerError);
+    if (request.query !== undefined) {
+      const readerError = fakeReaderError(request.query.bytes, programOf(request), 'query');
+      if (readerError !== undefined) throw new Error(readerError);
+    }
+    if (query === undefined && subject === undefined) return undefined;
+    return { ...(query === undefined ? {} : { query }), ...(subject === undefined ? {} : { subject }) };
   }
 
   /**
@@ -148,8 +459,17 @@ export class FakeEngine implements EngineGateway {
   private writeOutputs(request: EngineRunRequest, writer: RunOutputWriter): void {
     const encoder = new TextEncoder();
     const program = request.argv[0] ?? '';
-    const queries = fakeRecordKeys(request.query.bytes, programOf(request), 'query').slice(0, 200);
-    const subjects = fakeRecordKeys(request.subject?.bytes ?? new Uint8Array(0), programOf(request), 'subject').slice(0, 3);
+    const queries =
+      request.query !== undefined
+        ? fakeRecordKeys(request.query.bytes, programOf(request), 'query').slice(0, 200)
+        : [{ id: fakeQueryFileId(request.argv), length: 120 }];
+    const subjects =
+      request.subject !== undefined
+        ? fakeRecordKeys(request.subject.bytes, programOf(request), 'subject').slice(0, 3)
+        : [
+            { id: 'db_seq_1', length: 500 },
+            { id: 'db_seq_2', length: 320 },
+          ];
     const nucleotide = { query: ['blastn', 'blastx', 'tblastx'].includes(program), subject: ['blastn', 'tblastn', 'tblastx'].includes(program) };
     const translated = { query: program === 'blastx' || program === 'tblastx', subject: program === 'tblastn' || program === 'tblastx' };
     let out0 = `${FAKE_MARKER}\nProgram: ${program}\n`;
@@ -158,6 +478,10 @@ export class FakeEngine implements EngineGateway {
     let out6 = `# ${FAKE_MARKER}\n`;
     let out7 = `# ${FAKE_MARKER}\n`;
     let hits = '';
+    const iterations =
+      program === 'psiblast'
+        ? Math.max(1, Math.min(5, Number.parseInt(optionValue(request.argv, '-num_iterations') ?? '1', 10) || 1))
+        : 1;
     let index = 0;
     const length = (text: string) => encoder.encode(text).length;
     queries.forEach((query, qIdx) => {
@@ -166,54 +490,59 @@ export class FakeEngine implements EngineGateway {
         out0 += '\n***** No hits found ***** (FAKE)\n';
         return;
       }
-      let rank = 0;
-      subjects.forEach((subject, sIdx) => {
-        const shown = sIdx < 2;
-        const heading = `> ${subject.id}\nLength=${subject.length}\n\n`;
-        const headingStart = length(out0);
-        if (shown) out0 += heading;
-        const count = 1 + ((qIdx + sIdx) % 2);
-        for (let j = 0; j < count; j++) {
-          const single = program === 'blastn' && qIdx === 2 && sIdx === 0 && j === 0;
-          const span = (total: number) => (single ? 1 : Math.max(1, Math.floor(total / 2)));
-          const qStart = 1 + j;
-          const qEnd = Math.min(query.length, qStart + span(query.length) - 1);
-          const reverse = nucleotide.subject && j === 1;
-          const sFrom = 1 + j;
-          const sTo = Math.min(subject.length, sFrom + span(subject.length) - 1);
-          const [sStart, sEnd] = reverse ? [sTo, sFrom] : [sFrom, sTo];
-          const row = [query.id, subject.id, 'FAKE', String(qEnd - qStart + 1), '0', '0', qStart, qEnd, sStart, sEnd, 'FAKE', 'FAKE'].join('\t') + '\n';
-          const out6Start = length(out6);
-          out6 += row;
-          out7 += row;
-          const sectionStart = length(out0);
-          if (shown) out0 += ` Score = FAKE, Expect = FAKE (${FAKE_MARKER})\n Strand=Plus/${reverse ? 'Minus' : 'Plus'}\n\n`;
-          const hit: HspRecord = {
-            index,
-            q_idx: qIdx,
-            s_idx: sIdx,
-            rank,
-            raw_score: 100 - index,
-            bit_score: 50 - index / 2,
-            e_value: index * 1e-5,
-            q_start: qStart,
-            q_end: qEnd,
-            s_start: sStart,
-            s_end: sEnd,
-            query_frame: translated.query ? 1 : null,
-            subject_frame: translated.subject ? (reverse ? -1 : 1) : null,
-            subject_length: subject.length,
-            query_aligned: null,
-            subject_aligned: null,
-            out6: [out6Start, length(out6)],
-            out0: shown ? [sectionStart, length(out0)] : null,
-            out0_subject: shown ? [headingStart, headingStart + length(heading)] : null,
-          };
-          hits += `${JSON.stringify(hit)}\n`;
-          index++;
-          rank++;
-        }
-      });
+      for (let round = 1; round <= iterations; round++) {
+        if (program === 'psiblast' && iterations > 1) out0 += `\nResults from round ${round}\n`;
+        let rank = 0;
+        subjects.forEach((subject, sIdx) => {
+          const shown = sIdx < 2;
+          const heading = `> ${subject.id}\nLength=${subject.length}\n\n`;
+          const headingStart = length(out0);
+          if (shown) out0 += heading;
+          const count = 1 + ((qIdx + sIdx) % 2);
+          for (let j = 0; j < count; j++) {
+            const single = program === 'blastn' && qIdx === 2 && sIdx === 0 && j === 0;
+            const span = (total: number) => (single ? 1 : Math.max(1, Math.floor(total / 2)));
+            const qStart = 1 + j;
+            const qEnd = Math.min(query.length, qStart + span(query.length) - 1);
+            const reverse = nucleotide.subject && j === 1;
+            const sFrom = 1 + j;
+            const sTo = Math.min(subject.length, sFrom + span(subject.length) - 1);
+            const [sStart, sEnd] = reverse ? [sTo, sFrom] : [sFrom, sTo];
+            const row = [query.id, subject.id, 'FAKE', String(qEnd - qStart + 1), '0', '0', qStart, qEnd, sStart, sEnd, 'FAKE', 'FAKE'].join('\t') + '\n';
+            const out6Start = length(out6);
+            out6 += row;
+            out7 += row;
+            const sectionStart = length(out0);
+            if (shown) out0 += ` Score = FAKE, Expect = FAKE (${FAKE_MARKER})\n Strand=Plus/${reverse ? 'Minus' : 'Plus'}\n\n`;
+            const hit: HspRecord = {
+              index,
+              q_idx: qIdx,
+              s_idx: sIdx,
+              rank,
+              raw_score: 100 - index,
+              bit_score: 50 - index / 2,
+              e_value: index * 1e-5,
+              q_start: qStart,
+              q_end: qEnd,
+              s_start: sStart,
+              s_end: sEnd,
+              query_frame: translated.query ? 1 : null,
+              subject_frame: translated.subject ? (reverse ? -1 : 1) : null,
+              query_length: query.length,
+              subject_length: subject.length,
+              query_aligned: null,
+              subject_aligned: null,
+              out6: [out6Start, length(out6)],
+              out0: shown ? [sectionStart, length(out0)] : null,
+              out0_subject: shown ? [headingStart, headingStart + length(heading)] : null,
+              ...(program === 'psiblast' ? { round } : {}),
+            };
+            hits += `${JSON.stringify(hit)}\n`;
+            index++;
+            rank++;
+          }
+        });
+      }
     });
     writer.write(0, encoder.encode(out0));
     writer.write(6, encoder.encode(out6));
@@ -229,6 +558,85 @@ export class FakeEngine implements EngineGateway {
   private pause(): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, this.phaseDelayMs));
   }
+
+  private pauseAbortable(signal: AbortSignal | undefined): Promise<void> {
+    if (this.phaseDelayMs <= 0) return Promise.resolve();
+    return new Promise((resolve) => {
+      if (signal?.aborted === true) {
+        resolve();
+        return;
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, this.phaseDelayMs);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+}
+
+/**
+ * The engine's argument error for a word that the fake does not read, in its form: a short usage,
+ * a line of 72 `=`, an empty line and the two posts (the second with two spaces after `Error:`).
+ * An option word is `Unknown argument` without its first dash and without a value joined by `=`
+ * (`-foo=3` is `"foo"`, as NCBI's reader splits the word at its first `=`); a word that is not one
+ * is a positional argument, of which the programs take none.
+ */
+function unknownArgument(program: ProgramId, word: string): string {
+  const post = word.startsWith('-') ? `Unknown argument: "${word.slice(1).split('=')[0]!}"` : `Too many positional arguments (1), the offending value: ${word}`;
+  return [
+    'USAGE',
+    `  ${program} [-h] [-help] [-query input_file] [-subject subject_input_file] [-out output_file]`,
+    '',
+    'DESCRIPTION',
+    '   Fake engine',
+    '',
+    "Use '-help' to print detailed descriptions of command line arguments",
+    '='.repeat(72),
+    '',
+    `Error: ${post}`,
+    `Error:  ${post}`,
+    '',
+  ].join('\n');
+}
+
+/**
+ * What a tool's run writes to its standard error when its `-out` opens no file (`runFileName`: through a folder that the
+ * run's directory does not have, a name ending in `/`, a folder), with exit status 1, as the engine's run (WW4h probe,
+ * 2026-11-28: the reactors of Web run 46124737526): NCBI's "File is not accessible" after a short usage, a line of 72
+ * `=` and an empty line for dustmasker and windowmasker's mask (`-ustat`; the engine prints the tool's usage there),
+ * alone for segmasker and convert2blastmask, as a command line argument error for blast_formatter. Undefined for
+ * windowmasker's `-mk_counts` and `-convert`, which open `-out` without checking it, write no file and end as usual.
+ */
+function outputNotAccessible(argv: readonly string[], name: string): string | undefined {
+  const post = `Argument "out". File is not accessible:  \`${name}'`;
+  const tool = argv[0]!;
+  switch (tool) {
+    case 'segmasker':
+    case 'convert2blastmask':
+      return `${post}\n\n`;
+    case 'blast_formatter':
+      return `Command line argument error: ${post}\n`;
+    case 'dustmasker':
+    case 'windowmasker':
+      if (tool === 'windowmasker' && toolOptionValue(argv, '-ustat') === undefined) return undefined;
+      return [
+        'USAGE',
+        `  ${tool} [-h] [-help] [-in input_file_name] [-out output_file_name] (${FAKE_MARKER})`,
+        '='.repeat(72),
+        '',
+        `Error: ${post}`,
+        "Error: Application's execution failed",
+        `Error:  ${post}`,
+        '',
+      ].join('\n');
+    default:
+      return undefined;
+  }
 }
 
 /** The output that the CLI's run of the argv writes: the argv's own -outfmt output, else the format of its number (0 without one). */
@@ -242,4 +650,31 @@ function ownOutput(argv: readonly string[]): RunOutput {
 /** The program of a run: the first word of its argv. */
 function programOf(request: EngineRunRequest): ProgramId {
   return request.argv[0] as ProgramId;
+}
+
+function fakeArgValue(argv: readonly string[], flag: string): string | undefined {
+  for (let i = argv.length - 1; i >= 1; i--) {
+    const word = argv[i]!;
+    if (word === flag) return argv[i + 1];
+    if (word.startsWith(`${flag}=`)) return word.slice(flag.length + 1);
+  }
+  return undefined;
+}
+
+function fakeQueryFileId(argv: readonly string[]): string {
+  return fakeArgValue(argv, '-in_pssm') ?? fakeArgValue(argv, '-in_msa') ?? 'query_pssm';
+}
+
+function fakePssmRunFiles(argv: readonly string[]): readonly { readonly name: string; readonly bytes: Uint8Array; readonly option: 'out_pssm' | 'out_ascii_pssm' }[] {
+  const encoder = new TextEncoder();
+  const files: { readonly name: string; readonly bytes: Uint8Array; readonly option: 'out_pssm' | 'out_ascii_pssm' }[] = [];
+  const outPssm = fakeArgValue(argv, '-out_pssm');
+  if (outPssm !== undefined && outPssm !== '') {
+    files.push({ name: outPssm, bytes: encoder.encode(`PssmWithParameters ::= {\n  -- ${FAKE_MARKER}\n}\n`), option: 'out_pssm' });
+  }
+  const outAscii = fakeArgValue(argv, '-out_ascii_pssm');
+  if (outAscii !== undefined && outAscii !== '') {
+    files.push({ name: outAscii, bytes: encoder.encode(`Last position-specific scoring matrix computed (${FAKE_MARKER})\n`), option: 'out_ascii_pssm' });
+  }
+  return files;
 }

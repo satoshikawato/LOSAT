@@ -8,15 +8,17 @@
 // its outputs (the file of -logfile; line RG E1w-3b) are a tab of their own (RunFiles). A run that printed the command line's help or
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, ref, useId, watch } from 'vue';
-import { CUSTOM_OUTPUT, type RunOutput } from 'losat/domain';
-import type { Coordinator, RunView } from '../application/coordinator';
-import { OutputReader } from '../application/outputs';
+import { CUSTOM_OUTPUT, runFileOption, type RunOutput } from 'losat/domain';
+import { sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { OutputReader, OutputSaver } from '../application/outputs';
 import { failedOutput, keptOutputs } from '../application/results';
 import { commandWords } from '../domain/argv';
+import { fromText } from '../domain/input-parts';
 import { isBinaryOutput, outfmtOf } from '../domain/output-format';
 import CommandText from './CommandText.vue';
 import { placeParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
+import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
 import PrintedText from './PrintedText.vue';
 import RunFiles from './RunFiles.vue';
@@ -28,6 +30,7 @@ import { useStore } from './useStore';
  * (line WQA's sweep, D15, 2026-11-20), where the results page shows its `-logfile` file and warnings apart (`files` false).
  */
 const props = withDefaults(defineProps<{ coordinator: Coordinator; run: RunView; files?: boolean }>(), { files: true });
+const emit = defineEmits<{ 'format-archive': [entry: SessionArchiveEntry] }>();
 /** The tab of the run's files, after the formats. */
 const FILES = 'run-files';
 /** The tab of the text that the run printed in place of a search, its one output. */
@@ -44,6 +47,9 @@ const runFiles = computed(() => (props.files ? (props.run.record.runFiles ?? [])
 /** The output shown: the one chosen, or outfmt 6 for a run that does not keep it, else the first that it kept. */
 const format = computed(() => (outputs.value.includes(chosen.value) ? chosen.value : outputs.value.includes(6) ? 6 : (outputs.value[0] ?? 6)));
 const binary = computed(() => isBinaryOutput(props.run.snapshot.argv, format.value));
+const commandEnv = computed(() =>
+  props.run.snapshot.database?.blastdbEnv ? { blastdb: props.run.snapshot.database.blastdbEnv } : undefined,
+);
 /** Where the error of the output shown is, in words, when the run could not write it, as the engine said (it is empty); undefined where it was written. */
 const notWritten = computed(() => {
   const error = failedOutput(props.run, format.value);
@@ -85,7 +91,7 @@ const tabs = computed(() => [
     : [
         {
           value: FILES as Tab,
-          label: `-logfile ${runFiles.value.map((file) => file.name).join(', ')}`,
+          label: runFiles.value.map((file) => `-${runFileOption(file)} ${file.name}`).join(', '),
           testid: 'format-run-files',
           id: `${ids}-tab-${FILES}`,
           panel: `${ids}-panel`,
@@ -93,7 +99,23 @@ const tabs = computed(() => [
         },
       ]),
 ]);
+/** The archive that "Format archive…" opens in Format Archive: the `-outfmt 11` output of a completed search, when it is the one shown. */
+const archive = computed(() => (format.value === CUSTOM_OUTPUT ? sessionArchiveOf(props.run) : undefined));
+
 const reader = new OutputReader(props.coordinator);
+/**
+ * The query and subject that are files of LOSAT's (pasted text, several files, records left out): the command names them, and the
+ * user needs them to run it. A failed run keeps its inputs too, so its Outputs offer them as well (line WQA's D22, 2026-11-23;
+ * the failed run: its review of round 5, L1).
+ */
+const madeInputs = computed(() =>
+  (['query', 'subject'] as const).flatMap((role) => {
+    const input = props.run.snapshot[role];
+    return input.from !== undefined ? [{ role, name: input.name, from: fromText(input.from) }] : [];
+  }),
+);
+const inputSaver = new OutputSaver(props.coordinator);
+const inputProblem = useStore(inputSaver.problem);
 const output = useStore(reader.state);
 // The reader keeps the latest choice: a later one may be read first.
 // A run that printed a text in place of a search has no output to read.
@@ -119,8 +141,14 @@ watch(
     <div v-else :id="`${ids}-panel`" role="tabpanel" :aria-labelledby="`${ids}-tab-${format}`" class="outputs-panel">
       <p class="command">
         <!-- The command as Run details shows it: a line does not break after an option's leading hyphen (line WQA's sweep, D7, 2026-11-20). -->
-        Command: <code data-testid="result-command"><CommandText :words="commandWords(run.snapshot.argv, format)" /></code>
+        Command: <code data-testid="result-command"><CommandText :words="commandWords(run.snapshot.argv, format, commandEnv)" /></code>
       </p>
+      <!-- Where the command names a file that LOSAT made, the user needs it to run the command (line WQA's D22, 2026-11-23). -->
+      <p v-for="made in madeInputs" :key="made.role" class="command" :data-testid="`outputs-${made.role}-file`">
+        <OptionName :name="`-${made.role}`" /> {{ made.name }} is {{ made.from }}.
+        <button type="button" class="link" :data-testid="`outputs-${made.role}-download`" @click="inputSaver.saveInput(run, made.role)">Download {{ made.name }}</button>
+      </p>
+      <p v-if="inputProblem" class="results-message error" role="alert" data-testid="outputs-input-problem">{{ inputProblem }}</p>
       <p v-if="notWritten !== undefined" class="results-message" data-testid="outputs-not-written">
         outfmt {{ outfmtOf(run.snapshot.argv, format) }} could not be written: its error is <PlaceWords :parts="notWritten" />.
       </p>
@@ -135,6 +163,9 @@ watch(
       <p v-if="output.problem" class="results-message error" role="alert" data-testid="outputs-problem" :data-failed="output.failed">{{ output.problem }}</p>
       <button data-testid="export-output" @click="reader.export(run, format)">
         Export outfmt {{ outfmtOf(run.snapshot.argv, format) }}
+      </button>
+      <button v-if="archive" type="button" class="primary-action" data-testid="format-archive-action" @click="emit('format-archive', archive)">
+        Format archive…
       </button>
     </div>
   </div>

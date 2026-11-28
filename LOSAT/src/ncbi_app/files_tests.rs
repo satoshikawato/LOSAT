@@ -68,13 +68,18 @@ fn the_standard_input_is_the_reader_given() {
     let mut stdin: &[u8] = b"a\nb\n";
     let mut cin = Cin::new(&mut stdin);
     let mut bytes = Vec::new();
-    open_input_file("in", "-", &mut cin)
+    open_input_file("in", std::ffi::OsStr::new("-"), &mut cin)
         .unwrap()
         .read_to_end(&mut bytes)
         .unwrap();
     assert_eq!(bytes, b"a\nb\n");
     assert_eq!(
-        read_input_file("entry_batch", "-", &mut Cin::new(&mut &b"x\n"[..])).unwrap(),
+        read_input_file(
+            "entry_batch",
+            std::ffi::OsStr::new("-"),
+            &mut Cin::new(&mut &b"x\n"[..])
+        )
+        .unwrap(),
         b"x\n"
     );
 }
@@ -141,8 +146,14 @@ fn a_text_reader_reads_the_text_mode_of_its_platform() {
 fn the_standard_input_reads_nothing_after_its_end() {
     let mut terminal = Terminal(vec![b"1\n", b"", b"2\n"]);
     let mut cin = Cin::new(&mut terminal);
-    assert_eq!(read_input_file("taxidlist", "-", &mut cin).unwrap(), b"1\n");
-    assert_eq!(read_input_file("ipg_batch", "-", &mut cin).unwrap(), b"");
+    assert_eq!(
+        read_input_file("taxidlist", std::ffi::OsStr::new("-"), &mut cin).unwrap(),
+        b"1\n"
+    );
+    assert_eq!(
+        read_input_file("ipg_batch", std::ffi::OsStr::new("-"), &mut cin).unwrap(),
+        b""
+    );
 }
 
 /// A writer that takes `room` bytes, then fails.
@@ -163,19 +174,66 @@ impl Write for Room {
     }
 }
 
+/// The caller's writer `out` as NCBI's stream (`OutputFile::Caller`).
+fn caller(out: &mut dyn Write) -> OutputFile<'_> {
+    OutputFile::Caller(CallerOutput {
+        out,
+        bad: false,
+        closed: false,
+        cut_aware: false,
+    })
+}
+
+/// Counts flush calls on a library caller's writer to verify `CallerOutput::write_all` does not
+/// flush after every insertion (review S3).
+struct CountFlushes<'a> {
+    bytes: Vec<u8>,
+    flushes: &'a std::cell::Cell<usize>,
+}
+
+impl Write for CountFlushes<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.bytes.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.flushes.set(self.flushes.get() + 1);
+        Ok(())
+    }
+}
+
+#[test]
+fn caller_output_flushes_at_ncbi_flush_not_every_insertion() {
+    let flushes = std::cell::Cell::new(0);
+    let mut sink = CountFlushes {
+        bytes: Vec::new(),
+        flushes: &flushes,
+    };
+    let mut out = caller(&mut sink);
+    out.write_all(b"first").unwrap();
+    out.write_all(b"second").unwrap();
+    assert_eq!(flushes.get(), 0);
+    out.ncbi_flush().unwrap();
+    assert_eq!(flushes.get(), 1);
+    drop(out);
+    assert_eq!(sink.bytes, b"firstsecond");
+}
+
 // NCBI's `ostream` after a failed write: `badbit`, and later writes, even ones that would
 // fit, do nothing; nothing reports it.
 #[test]
 fn an_ostream_drops_every_write_after_the_first_that_fails() {
     let mut room = Room(4, Vec::new());
-    let mut out = Ostream::new(&mut room);
+    let mut out = caller(&mut room);
     out.write_all(b"abc").unwrap();
-    assert!(!out.bad());
+    assert!(!out.bad().unwrap());
     out.write_all(b"de").unwrap();
-    assert!(out.bad());
+    assert!(out.bad().unwrap());
     out.write_all(b"f").unwrap();
     out.flush().unwrap();
-    assert!(out.bad() && !out.closed());
+    assert!(out.bad().unwrap() && !out.closed());
+    drop(out);
     assert_eq!(room.1, b"abc");
 }
 
@@ -197,23 +255,50 @@ impl Write for ClosedPipe {
 #[test]
 fn a_closed_pipe_ends_the_writes_where_sigpipe_ends_ncbi() {
     let mut pipe = ClosedPipe;
-    let mut out = Ostream::new(&mut pipe);
+    let mut out = caller(&mut pipe);
     let first = out.write_all(b"a");
     let later = out.write_all(b"b");
-    assert!(out.bad());
     if cfg!(windows) {
         assert!(first.is_ok() && later.is_ok() && !out.closed());
+        assert!(out.bad().unwrap());
     } else {
         assert!(out.closed() && ends_like_sigpipe(&first.unwrap_err()));
         assert!(ends_like_sigpipe(&later.unwrap_err()));
     }
 }
 
+// The tool's stream of a file (`ReportStream::tool_file`): NCBI's buffer holds what it takes
+// (`NcbiStdio::File`), the run's end writes it (`OpenFiles::finish_streams`); a closed pipe met
+// there ends the run (exit status 0), any other failed write leaves the stream bad.
+#[test]
+fn a_tool_stream_writes_at_its_end_and_reports_a_closed_pipe() {
+    let files = OpenFiles::disk();
+    let pipe = ReportStream::tool_file(Box::new(ClosedPipe), "");
+    files.keep_stream(pipe.share());
+    let mut out = OutputFile::Stream(pipe);
+    out.write_all(b"held").unwrap();
+    assert!(!out.closed());
+    assert_eq!(files.finish_streams(), cfg!(not(windows)));
+    assert_eq!(out.closed(), cfg!(not(windows)));
+
+    let files = OpenFiles::disk();
+    let full = ReportStream::tool_file(Box::new(Room(4, Vec::new())), "");
+    files.keep_stream(full.share());
+    let mut out = OutputFile::Stream(full);
+    out.write_all(b"abc").unwrap();
+    out.write_all(b"de").unwrap();
+    assert!(!files.finish_streams());
+    assert!(out.bad().unwrap() && !out.closed());
+    out.write_all(b"f").unwrap();
+}
+
 #[test]
 fn a_stream_that_does_not_open_is_ncbi_s_exception() {
     let mut empty = std::io::empty();
     let mut cin = Cin::new(&mut empty);
-    let error = open_input_file("in", "", &mut cin).err().unwrap();
+    let error = open_input_file("in", std::ffi::OsStr::new(""), &mut cin)
+        .err()
+        .unwrap();
     assert_eq!(
         error,
         ArgException::new(
@@ -223,22 +308,32 @@ fn a_stream_that_does_not_open_is_ncbi_s_exception() {
     );
     let missing = "no/such/dir/x.fa";
     assert_eq!(
-        open_input_file("in", missing, &mut cin)
+        open_input_file("in", std::ffi::OsStr::new(missing), &mut cin)
             .err()
             .unwrap()
-            .message(),
+            .message_text(),
         "Argument \"in\". File is not accessible:  `no/such/dir/x.fa'"
     );
     let mut stdout = Vec::new();
     assert!(matches!(
-        open_output_file("out", "-", &mut stdout),
-        Ok(OutputFile::Stdout(_))
+        open_output_file(
+            "out",
+            std::ffi::OsStr::new("-"),
+            &mut stdout,
+            &OpenFiles::disk()
+        ),
+        Ok(OutputFile::Caller(_))
     ));
     assert_eq!(
-        open_output_file("out", "/no/such/dir/x.out", &mut stdout)
-            .err()
-            .unwrap()
-            .message(),
+        open_output_file(
+            "out",
+            std::ffi::OsStr::new("/no/such/dir/x.out"),
+            &mut stdout,
+            &OpenFiles::disk()
+        )
+        .err()
+        .unwrap()
+        .message_text(),
         "Argument \"out\". File is not accessible:  `/no/such/dir/x.out'"
     );
 }

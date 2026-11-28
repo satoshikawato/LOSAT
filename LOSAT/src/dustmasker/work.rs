@@ -1,9 +1,7 @@
 //! `CDustMaskApplication::Run`: the writer of `-outfmt`, the reader of `-infmt`, and the masks of
 //! each nucleotide sequence.
 
-use std::io::Write;
-
-use crate::ncbi_app::files::{open_input_file, Cin, Ostream};
+use crate::ncbi_app::files::{open_input_file, Cin, OutputFile};
 use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{err_post_x, NcbiException, ThrowSite};
 use crate::seqdb::mask::FilterProgram;
@@ -20,17 +18,20 @@ use super::masker::dust_masks_skip_ns;
 /// The arguments of the run, as NCBI's `CArgs` gives them (`AsInteger`, `AsString`,
 /// `AsBoolean`).
 pub(super) struct Options<'a> {
-    pub input: &'a str,
-    pub infmt: &'a str,
+    /// `-in`: the bytes of a FASTA file's name or of a database's.
+    pub input: &'a std::ffi::OsStr,
+    /// `-infmt`, which NCBI compares as its bytes.
+    pub infmt: std::borrow::Cow<'a, [u8]>,
     pub outfmt: &'a str,
     pub window: i32,
     pub level: i32,
     pub linker: i32,
     pub parse_seqids: bool,
     pub hard_masking: bool,
-    /// The `BLASTDB` of the configuration (`[BLAST] BLASTDB`), for `CSeqDB`'s search path
-    /// (`ApplicationSettings::blastdb`: `Err` when LOSAT does not read the entry as NCBI does).
-    pub blastdb_registry: Result<Option<&'a str>, &'a str>,
+    /// The settings of the database reader (`ApplicationSettings::database`): the `BLASTDB` of
+    /// the configuration (`[BLAST] BLASTDB`) for `CSeqDB`'s search path, and the checks of its
+    /// reads.
+    pub database: crate::blastinput::ncbi_environment::DatabaseSettings<'a>,
 }
 
 /// One sequence of the input (`CBioseq`): its Seq-ids, its title descriptor, its IUPAC letters.
@@ -60,7 +61,7 @@ pub(super) enum Failure {
     Refused(String),
     /// A `CArgException` of `AsInputFile` in `Run` (the reader's report of it).
     Arg(crate::ncbi_app::args::ArgException),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`Ostream::closed`): the
+    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
     /// run ends at once, exit status 0, no message.
     ClosedPipe,
 }
@@ -158,9 +159,7 @@ fn writer(options: &Options<'_>) -> Result<MaskWriter, Failure> {
     Ok(match options.outfmt {
         "interval" => MaskWriter::Interval,
         "acclist" => MaskWriter::Tabular,
-        "fasta" => MaskWriter::Fasta {
-            hard_masking: options.hard_masking,
-        },
+        "fasta" => MaskWriter::fasta(options.hard_masking),
         "seqloc_asn1_bin" => MaskWriter::SeqLoc(Serial::AsnBinary),
         "seqloc_asn1_text" => MaskWriter::SeqLoc(Serial::AsnText),
         "seqloc_xml" => MaskWriter::SeqLoc(Serial::Xml),
@@ -179,29 +178,21 @@ fn writer(options: &Options<'_>) -> Result<MaskWriter, Failure> {
 pub(super) fn run(
     options: &Options<'_>,
     stdin: &mut Cin<'_>,
-    out: &mut dyn Write,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let mut writer = writer(options)?;
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
-    let mut out = Ostream::new(out);
-    let result = masks_of_input(options, stdin, &mut writer, &mut out, diag);
-    finish(
-        writer,
-        &mut out,
-        diag,
-        result,
-        options.outfmt,
-        super::PROGRAM,
-    )
+    let result = masks_of_input(options, stdin, &mut writer, out, diag);
+    finish(writer, out, diag, result, options.outfmt, super::PROGRAM)
 }
 
 fn masks_of_input(
     options: &Options<'_>,
     stdin: &mut Cin<'_>,
     writer: &mut MaskWriter,
-    out: &mut Ostream<'_>,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let mut source = reader(options, stdin)?;
@@ -209,7 +200,7 @@ fn masks_of_input(
     let window = options.window as u32;
     let linker = options.linker as u32;
     while let Some(record) = source.next_record()? {
-        post_read_texts::<Failure>(&record.texts, out, diag)?;
+        post_read_texts::<Failure>(&record.texts, diag)?;
         if record.iupac.is_empty() {
             continue;
         }
@@ -240,14 +231,14 @@ fn reader<'a>(
     options: &Options<'_>,
     stdin: &'a mut Cin<'_>,
 ) -> Result<Box<dyn SequenceSource + 'a>, Failure> {
-    match options.infmt {
-        "fasta" => {
+    match &*options.infmt {
+        b"fasta" => {
             let input = open_input_file("in", options.input, stdin).map_err(Failure::Arg)?;
             super::fasta::source(input, options.parse_seqids)
         }
-        "blastdb" => Ok(Box::new(DatabaseSource::open(
-            options.input,
-            options.blastdb_registry,
+        b"blastdb" => Ok(Box::new(DatabaseSource::open(
+            &crate::utils::os_bytes::os_str_bytes(options.input),
+            options.database,
             prints_title(options.outfmt),
         )?)),
         _ => Err(Failure::Std("Unknown input format".to_string())),
@@ -261,14 +252,14 @@ struct DatabaseSource {
 
 impl DatabaseSource {
     fn open(
-        name: &str,
-        registry: Result<Option<&str>, &str>,
+        name: &[u8],
+        database: crate::blastinput::ncbi_environment::DatabaseSettings<'_>,
         title_printed: bool,
     ) -> Result<Self, Failure> {
         let reader = MaskBdbReader::open(
             name,
             SeqType::Nucleotide,
-            registry,
+            database,
             title_printed,
             super::PROGRAM,
         )

@@ -4,19 +4,18 @@
 //! Function: Blast_HSPListPurgeHSPsWithCommonEndpoints
 //!
 //! NCBI's endpoint purging has two modes:
-//! - purge=FALSE: Trim overlapping HSPs using gap_info (edit script)
-//! - purge=TRUE: Delete HSPs with common endpoints entirely
+//! - `purge` disabled: Trim overlapping HSPs using gap_info (edit script)
+//! - `purge` enabled: Delete HSPs with common endpoints entirely
 //!
 //! The blastn traceback flow is:
-//! 1. Call with purge=FALSE first (trim overlapping HSPs)
+//! 1. Call with `purge` disabled first (trim overlapping HSPs)
 //! 2. Re-evaluate trimmed fragments
-//! 3. Call with purge=TRUE for final cleanup
+//! 3. Call with `purge` enabled for final cleanup
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:637-669
 
 use super::super::alignment::ContextQuery;
 use super::super::hsp::{adjust_blastn_offsets, BlastnHsp};
-use crate::utils::glibc_fma_libm::GlibcLibm;
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:153-166
 use super::super::tracing as blastn_trace;
 use crate::common::GapEditOp;
@@ -29,7 +28,7 @@ fn blastn_hsp_context(hsp: &BlastnHsp) -> u32 {
     hsp.q_idx * 2 + if hsp.query_frame < 0 { 1 } else { 0 }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2285-2318
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2286-2320
 fn compare_query_offset_hsps_for_common_endpoint(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
     blastn_hsp_context(a)
         .cmp(&blastn_hsp_context(b))
@@ -40,7 +39,7 @@ fn compare_query_offset_hsps_for_common_endpoint(a: &BlastnHsp, b: &BlastnHsp) -
         .then_with(|| b.internal_s_end_0.cmp(&a.internal_s_end_0))
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2350-2384
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2351-2386
 fn compare_query_end_hsps_for_common_endpoint(a: &BlastnHsp, b: &BlastnHsp) -> Ordering {
     blastn_hsp_context(a)
         .cmp(&blastn_hsp_context(b))
@@ -101,7 +100,7 @@ pub fn cut_off_gap_edit_script(
     let mut s_end_0 = hit.internal_s_end_0;
 
     // Convert absolute cut positions to relative (within HSP)
-    // NCBI: q_cut -= hsp->query.offset; s_cut -= hsp->subject.offset;
+    // Subtract the HSP's starting query and subject offsets from `q_cut` and `s_cut`.
     // NCBI's `Int4` difference; one below 0 tests as 0 (`qid` and `sid` are at least 0 when
     // they are tested).
     let q_cut_rel = (q_cut - q_offset_0).max(0) as usize;
@@ -115,20 +114,20 @@ pub fn cut_off_gap_edit_script(
     let mut found_index: usize = 0;
     let mut found_opid: usize = 0;
 
-    // NCBI: for (index=0; index < esp->size; index++)
+    // Iterate over every run in the edit script.
     'outer: for (index, op) in gap_info.iter().enumerate() {
         let num = op.num() as usize;
 
-        // NCBI: for(opid=0; opid < esp->num[index];)
+        // Advance through the operations in the current edit-script run.
         match op {
             GapEditOp::Sub(_) => {
                 // Sub: iterate position by position to find exact cut point
-                // NCBI: qid++; sid++; opid++;
+                // Increment `qid`, `sid`, and `opid` once per aligned substitution base.
                 for opid in 0..num {
                     qid += 1;
                     sid += 1;
 
-                    // NCBI: if (qid >= q_cut && sid >= s_cut) found = TRUE;
+                    // Stop as soon as both `qid` and `sid` reach or pass their cut targets.
                     if qid >= q_cut_rel && sid >= s_cut_rel {
                         found = true;
                         found_index = index;
@@ -139,7 +138,7 @@ pub fn cut_off_gap_edit_script(
             }
             GapEditOp::Del(n) => {
                 // Del: gap in query, consumes only subject
-                // NCBI: sid+=esp->num[index]; opid+=esp->num[index];
+                // Advance both `sid` and `opid` by the full deletion run length.
                 sid += *n as usize;
 
                 // Check if cut point reached after this run
@@ -152,7 +151,7 @@ pub fn cut_off_gap_edit_script(
             }
             GapEditOp::Ins(n) => {
                 // Ins: gap in subject, consumes only query
-                // NCBI: qid+=esp->num[index]; opid+=esp->num[index];
+                // Advance both `qid` and `opid` by the full insertion run length.
                 qid += *n as usize;
 
                 // Check if cut point reached after this run
@@ -186,7 +185,7 @@ pub fn cut_off_gap_edit_script(
         }
 
         // Update HSP coordinates
-        // NCBI: hsp->query.offset += qid; hsp->subject.offset += sid;
+        // Advance the HSP's query and subject starting offsets by `qid` and `sid`.
         q_offset_0 += qid as i32;
         s_offset_0 = s_offset_0.saturating_add(sid);
     } else {
@@ -324,7 +323,7 @@ pub fn purge_hsps_with_common_endpoints(hits: Vec<BlastnHsp>) -> Vec<BlastnHsp> 
 type HspHandle = Option<NonZeroUsize>;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2482-2487
-// hsp_array[i] && hsp_array[i+j] && hsp_array[i]->context == hsp_array[i+j]->context
+// Both slots in `hsp_array` must be live and belong to the same query `context`.
 #[inline]
 fn hsp_for_handle(hsp_storage: &[Option<BlastnHsp>], handle: HspHandle) -> Option<&BlastnHsp> {
     handle.map(|index| {
@@ -634,7 +633,7 @@ fn purge_hsps_for_subject_ex(hits: Vec<BlastnHsp>, purge: bool) -> (Vec<BlastnHs
     (hits, extra_start)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2268-2387
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2278-2283,2343-2348
 // NCBI's qsort callbacks sort NULL HSP pointers after real HSPs. The active
 // prefix normally contains only real HSPs, but preserve the NULL ordering when
 // mirroring Blast_HSPListPurgeHSPsWithCommonEndpoints exactly.
@@ -839,7 +838,7 @@ fn stats_from_edit_ops(
 /// Update identity/length stats and apply Blast_HSPTestIdentityAndLength filtering.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:656-663
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-818
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836,1003-1025
 pub fn blast_hsp_test_identity_and_length(
     hit: &mut BlastnHsp,
     query_nomask: ContextQuery<'_>,
@@ -881,7 +880,7 @@ pub fn blast_hsp_test_identity_and_length(
     hit.length = align_length;
     hit.mismatch = mismatches;
     hit.gapopen = gap_opens;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-824
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:745-836
     hit.num_ident = matches;
     hit.num_positives = matches;
     hit.identity = if align_length > 0 {
@@ -894,19 +893,14 @@ pub fn blast_hsp_test_identity_and_length(
     crate::core::blast_hits::hsp_test(matches as i64, align_length as i64, percent_identity, 0)
 }
 
-/// Parameters needed for E-value and bit score recalculation after re-evaluation.
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:234-250 s_HSPListPostTracebackUpdate
-pub struct ReevalParams {
-    pub lambda: f64,
-    pub k: f64,
-    pub eff_searchsp: i64,
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1864-1870
-    pub round_down_evalue_score: bool,
-}
-
-/// Extended version with optional Karlin parameters for E-value recalculation.
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:234-250 Blast_HSPListGetEvalues, Blast_HSPListGetBitScores
-pub fn reevaluate_hsp_with_ambiguities_gapped_ex(
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:479-647
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:440-470
+/// `Blast_HSPReevaluateWithAmbiguitiesGapped`: the score, offsets and edit script of a trimmed
+/// HSP, scored again with the ambiguities (`s_UpdateReevaluatedHSP`); `true` deletes it. NCBI
+/// computes no e-value or bit score here: both come after the final purge, in
+/// `s_HSPListPostTracebackUpdate` (blast_traceback.c:199-253; LOSAT's
+/// `traceback_finish::traceback_final_list`).
+pub fn reevaluate_hsp_with_ambiguities_gapped(
     hit: &mut BlastnHsp,
     query: ContextQuery<'_>,
     s_seq: &[u8],
@@ -916,7 +910,6 @@ pub fn reevaluate_hsp_with_ambiguities_gapped_ex(
     gap_extend: i32,
     cutoff_score: i32,
     score_matrix: &[i32; BLASTNA_SIZE * BLASTNA_SIZE],
-    reeval_params: Option<&ReevalParams>,
 ) -> bool {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:539-540
     let gap_ops = match hit.gap_info.as_mut() {
@@ -1053,7 +1046,7 @@ pub fn reevaluate_hsp_with_ambiguities_gapped_ex(
                                     let s = i8x16_extract_lane::<$lane>($sv) as u8;
                                     let q_code = (q & 0x0f) as usize;
                                     let s_code = (s & 0x0f) as usize;
-                                    // NCBI kResidueMask = 0x0f -> indices 0..15
+                                    // NCBI `kResidueMask` is `0x0f`, giving indices 0..15.
                                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:510-511
                                     // SAFETY: `q_code` and `s_code` are `& 0x0f`, so the index
                                     // `q_code * 16 + s_code` is at most 255, inside `matrix`
@@ -1231,32 +1224,6 @@ pub fn reevaluate_hsp_with_ambiguities_gapped_ex(
 
     if let Some(new_gap_info) = new_gap_info {
         hit.gap_info = Some(new_gap_info);
-    }
-
-    // Recalculate bit_score and e_value if Karlin parameters are provided
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:234-250 Blast_HSPListGetEvalues, Blast_HSPListGetBitScores
-    if let Some(params) = reeval_params {
-        const LN2: f64 = std::f64::consts::LN_2; // NCBIMATH_LN2 (ncbi_math.h:161), the same f64
-
-        // Bit score calculation
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c BLAST_KarlinStoE_simple
-        let log_k = params.k.glibc_ln();
-        hit.bit_score = ((params.lambda * (score as f64)) - log_k) / LN2;
-
-        // E-value calculation
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1864-1870
-        let evalue_score = if params.round_down_evalue_score {
-            score & !1
-        } else {
-            score
-        };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4157-4171
-        // E = K * searchsp * exp(-lambda * score)
-        if params.eff_searchsp > 0 {
-            hit.e_value = params.k
-                * (params.eff_searchsp as f64)
-                * (-params.lambda * (evalue_score as f64)).glibc_exp();
-        }
     }
 
     false

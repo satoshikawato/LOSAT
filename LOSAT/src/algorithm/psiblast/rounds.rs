@@ -43,6 +43,7 @@ impl PsiRoundPlan {
             save_each: options.save_each_pssm,
             pseudocount: options.pseudocount,
             versions: options.versions.clone(),
+            run_files: options.run_files.clone(),
         };
         let input = file.map(|file| super::in_pssm_files::rounds_input(file, &request));
         Some(Self {
@@ -272,11 +273,19 @@ impl PsiRoundIo {
             .as_ref()
             .is_some_and(|outcome| outcome.next.is_some())
     }
+
+    /// Whether the round can make a PSSM, whatever its inclusion set: another round can follow it
+    /// (`-num_iterations` 0, or a round before the last) or the last PSSM is saved. Before the
+    /// round's outcome (`makes_next`), a round that cannot reads no letter of its subjects from
+    /// NCBI's scope (`report::query_bioseq`).
+    pub(crate) fn may_make_next(&self) -> bool {
+        self.save_last || self.state.total == 0 || self.state.done + 1 < self.state.total
+    }
 }
 
 /// The outcome of a round: whether it has alignments (`HasAlignments`), its inclusion set
 /// (`GetSeqIds`), the PSSM made from its Seq-aligns where NCBI makes one (after `Advance`,
-/// `itr || save_last`), with NCBI's error of the PSSM engine, which comes after the round's
+/// when `itr` continues or `save_last` is set), with NCBI's error of the PSSM engine, which comes after the round's
 /// report, and for a round that searched a PSSM the blocks that NCBI writes back into it
 /// (`kbp_psi[0]`, `kbp_gap_psi[0]`; `in_pssm_files::InPssmRounds::written_back`).
 pub(crate) struct RoundOutcome {
@@ -298,6 +307,7 @@ pub(crate) struct RoundFiles {
     asn: Option<OutputFileReset>,
     ascii: Option<OutputFileReset>,
     check: PssmFileCheck,
+    run_files: crate::report::run_files::RunFiles,
 }
 
 impl RoundFiles {
@@ -307,6 +317,7 @@ impl RoundFiles {
             asn,
             ascii,
             check: PssmFileCheck::new(out),
+            run_files: request.run_files.clone(),
         }
     }
 
@@ -316,6 +327,57 @@ impl RoundFiles {
     /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an ASCII file that cannot be opened gets nothing, as
     /// NCBI's unchecked `ofstream`.
     pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
+        use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+        if let RunFiles::Receiver(receiver) = &self.run_files {
+            let deliver = |option: RunFileOption,
+                           path: &std::path::Path,
+                           bytes: &[u8],
+                           checked: bool|
+             -> Result<()> {
+                let flag = option.flag();
+                let cannot_write = |error: std::io::Error| {
+                    anyhow::anyhow!(
+                            "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
+                            path.display()
+                        )
+                };
+                match self.run_files.pssm_target(flag, path.as_os_str()) {
+                    PssmTarget::File(host_name) => {
+                        if checked {
+                            receiver
+                                .receive_run_file(option, &host_name, bytes)
+                                .map_err(cannot_write)?;
+                        } else {
+                            let _ = receiver.receive_run_file(option, &host_name, bytes);
+                        }
+                    }
+                    PssmTarget::Discard => {}
+                    PssmTarget::Full if checked => {
+                        return Err(cannot_write(std::io::Error::from(
+                            std::io::ErrorKind::StorageFull,
+                        )));
+                    }
+                    PssmTarget::Unopened if checked => {
+                        return Err(cannot_write(std::io::Error::new(
+                            std::io::ErrorKind::NotFound,
+                            "cannot open file",
+                        )));
+                    }
+                    PssmTarget::Full | PssmTarget::Unopened => {}
+                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
+                }
+                Ok(())
+            };
+            if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
+                let file = stream.next_file();
+                deliver(RunFileOption::OutPssm, &file.path, bytes, true)?;
+            }
+            if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+                let file = stream.next_file();
+                deliver(RunFileOption::OutAsciiPssm, &file.path, bytes, false)?;
+            }
+            return Ok(());
+        }
         if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
             let file = stream.next_file();
             self.check.check("-out_pssm", &file.path)?;

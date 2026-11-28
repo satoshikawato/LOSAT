@@ -1,5 +1,5 @@
 use super::*;
-use crate::api::local_blast::FormatOutput;
+use crate::api::local_blast::{FormatOutput, OutputSink};
 use crate::blastinput::seq_range::RecordPlacement;
 
 // EXPERIMENT (LOSAT_X_RPTSTREAM): a batch's part of the query input numbers its queries from
@@ -43,18 +43,9 @@ fn a_batch_input_is_the_batch_part_numbered_from_zero() {
 
 /// The arguments of a `blastn` command line (`extra` after `-query q -subject s`).
 fn args(extra: &[&str]) -> BlastnArgs {
-    use clap::Parser;
-    #[derive(Parser)]
-    struct Options {
-        #[command(flatten)]
-        blastn: BlastnArgs,
-    }
-    impl crate::cli::ProgramParser for Options {}
-    let mut argv = vec!["test", "-query", "q", "-subject", "s"];
+    let mut argv = vec!["losat", "blastn", "-query", "q", "-subject", "s"];
     argv.extend_from_slice(extra);
-    crate::cli::try_parse_from::<Options, _, _>(argv)
-        .unwrap()
-        .blastn
+    crate::cli::try_parse_from(argv).unwrap().blastn()
 }
 
 fn record(
@@ -111,7 +102,6 @@ fn checked_as(
         .map(|index| record(index, b"q", 1000))
         .collect();
     let query_input = QueryInput::whole(&query_records);
-    let lengths: Vec<usize> = query_records.iter().map(|q| q.sequence.len()).collect();
     let prepared = super::super::PreparedSubjects {
         records: subjects,
         stores: None,
@@ -121,7 +111,7 @@ fn checked_as(
         packed: Vec::new(),
     };
     let batching = QueryBatching {
-        fixed_batch_size: batch_size as i32,
+        fixed: Some(batch_size),
         batch_size,
         split,
     };
@@ -136,15 +126,14 @@ fn checked_as(
             records: None,
         },
         &query_input,
-        &lengths,
         batching,
     )
 }
 
 // EXPERIMENT (LOSAT_X_RPTSTREAM): where the switch acts, and why not elsewhere: one format of
 // the command line's kind only; with one batch no refusal is checked (and nothing is made
-// ahead); with more, the refusals of the options and the query lengths that could come after
-// the first batch are, and a subject set's refused ids are left to the batches' reports.
+// ahead); with more, a subject set's refused ids are left to the batches' reports, and the
+// refusals of the options and the query lengths come after the reports of the batches before.
 #[test]
 fn the_switch_acts_where_the_outputs_and_options_allow() {
     use crate::algorithm::blastn::query_split::SplitSizes;
@@ -182,7 +171,7 @@ fn the_switch_acts_where_the_outputs_and_options_allow() {
     let mut errors2 = Vec::<u8>::new();
     let mut outputs = ReportOutputs::single("6", OutputSink::Writer(&mut one), &mut errors2);
     outputs.formats.push(FormatOutput {
-        outfmt: "7",
+        outfmt: b"7",
         refusal: crate::api::local_blast::FormatRefusal::FailsCall,
         sink: OutputSink::Writer(&mut two),
     });
@@ -218,8 +207,8 @@ fn the_switch_acts_where_the_outputs_and_options_allow() {
     let ready = checked(true, &[], &refused, 10, 4000, plain, &mut outputs).expect("acts");
     assert!(!ready.one_batch);
     assert!(ready.cache.is_some_and(|cache| cache.ids.is_none()));
-    // Several batches: the refusals of the options and the query lengths that could come
-    // after the first batch.
+    // Several batches: scoring options without Karlin-Altschul values stream (their error comes
+    // after the reports of the batches before in both paths, `after_batch_reports`).
     let scoring = [
         "-task",
         "blastn",
@@ -232,36 +221,33 @@ fn the_switch_acts_where_the_outputs_and_options_allow() {
         "-gapextend",
         "1",
     ];
-    assert_eq!(
-        checked(true, &scoring, &good, 10, 4000, plain, &mut outputs).err(),
-        Some(Off::Scoring)
-    );
-    assert_eq!(
-        checked(
-            true,
-            &["-dbsize", "9000000000000000000"],
-            &good,
-            10,
-            4000,
-            plain,
-            &mut outputs
-        )
-        .err(),
-        Some(Off::SearchSpace)
-    );
-    assert_eq!(
-        checked(
-            true,
-            &[],
-            &good,
-            10,
-            4000,
-            SplitSizes::new(false, Some(-5), Some(-10)),
-            &mut outputs
-        )
-        .err(),
-        Some(Off::ChunkSize)
-    );
+    let ready = checked(true, &scoring, &good, 10, 4000, plain, &mut outputs).expect("acts");
+    assert!(!ready.one_batch);
+    // A `-dbsize` whose product could overflow 64-bit search space still streams: search space
+    // overflow fails the batch after earlier reports (`setup_failure` -> `ErrorAfterBatchReports`)
+    // in both stream on and stream off paths.
+    assert!(checked(
+        true,
+        &["-dbsize", "9000000000000000000"],
+        &good,
+        10,
+        4000,
+        plain,
+        &mut outputs
+    )
+    .is_ok_and(|ready| !ready.one_batch));
+    // A negative CHUNK_SIZE streams: its refusals come after the reports of the batches before in
+    // both paths (line RG items X-short-bat-2 and X-chunk).
+    assert!(checked(
+        true,
+        &[],
+        &good,
+        10,
+        4000,
+        SplitSizes::new(false, Some(-5), Some(-10)),
+        &mut outputs
+    )
+    .is_ok_and(|ready| !ready.one_batch));
     // BLAST XML, XML2 and JSON (outfmt 5, 16 and 15) are never streamed, with one batch
     // (20,000 letters) or several.
     for batch_size in [20_000, 4000] {

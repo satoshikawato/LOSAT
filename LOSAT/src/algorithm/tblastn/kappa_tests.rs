@@ -49,7 +49,7 @@ use crate::common::GapEditOp;
 use crate::utils::genetic_code::GeneticCode;
 use crate::utils::matrix::BLASTAA_SIZE;
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:770-803,1896-1957,3577-3689
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:769-814,1898-1950,3577-3661
 #[test]
 fn hard_seg_preliminary_hsp_redoes_to_ncbi_alignment() {
     use crate::core::composition_adjustment::adjust_scores::read_aa_composition;
@@ -174,6 +174,7 @@ fn hard_seg_preliminary_hsp_redoes_to_ncbi_alignment() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: (subject_nt.len() / 3) as i32,
@@ -206,6 +207,7 @@ fn hard_seg_preliminary_hsp_redoes_to_ncbi_alignment() {
         gap_xdrop: 38,
         gapped_cutoff: &hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     };
     let stage_c_hsps =
@@ -298,8 +300,8 @@ fn hard_seg_preliminary_hsp_redoes_to_ncbi_alignment() {
     assert!(params.gapping_params.context.get().is_none());
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1460-1466;
-// core/blast_kappa.c:1475-1552,3577-3736;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1462-1465;
+// core/blast_kappa.c:1474-1553,3577-3733;
 // composition_adjustment/compo_heap.c:252-275
 #[test]
 fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
@@ -427,6 +429,7 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: 120,
@@ -464,6 +467,7 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
         gap_xdrop: 38,
         gapped_cutoff: &hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     };
     let stage_c_hsps =
@@ -540,8 +544,8 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
         (gapped.lambda / 32.0).to_bits(),
         redo[4].parse::<f64>().unwrap().to_bits()
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1219-1254;
-    // composition_adjustment/composition_adjustment.c:1414-1530
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:1236-1251;
+    // composition_adjustment/composition_adjustment.c:1413-1531
     let comp_trace = std::fs::read_to_string(format!("{root}/code32_composition.trace")).unwrap();
     let query_composition = read_aa_composition(&query);
     for which in ["query", "subject"] {
@@ -690,7 +694,7 @@ fn code32_local_api_subject_translation_redo_and_scores_match_ncbi() {
     assert!(params.gapping_params.context.get().is_none());
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:770-803,3577-3689;
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:769-814,3577-3733;
 // composition_adjustment/redo_alignment.c:1101-1292
 #[test]
 fn multi_query_preliminary_hsps_redo_to_ncbi_alignment_order() {
@@ -799,6 +803,7 @@ fn multi_query_preliminary_hsps_redo_to_ncbi_alignment_order() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: 2_125,
@@ -833,6 +838,7 @@ fn multi_query_preliminary_hsps_redo_to_ncbi_alignment_order() {
         gap_xdrop: 38,
         gapped_cutoff: &hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:614-625;
@@ -1251,7 +1257,7 @@ fn postredo_containment_keeps_ncbi_score_frame_and_endpoint_order() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1924-1948;
-// core/gapinfo.h:44-65
+// c++/include/algo/blast/core/gapinfo.h:44-61
 #[test]
 fn kappa_traceback_matches_ncbi_saved_inputs_and_edit_scripts() {
     fn decode(hex: &str) -> Vec<u8> {
@@ -1519,6 +1525,7 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
             scale_factor: 1.0,
             gumbel: Some(&gumbel),
             eff_searchsp_override: None,
+            ungapped: None,
         },
         LocalParameterCall::Initial {
             min_subject_length: 120,
@@ -1548,6 +1555,7 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
         gap_xdrop: 38,
         gapped_cutoff: &hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     };
     let mut retained: Vec<(usize, LinkedHspList)> = Vec::new();
@@ -1638,8 +1646,8 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3577-3736;
-    // c++/src/algo/blast/composition_adjustment/compo_heap.c:252-275,330-391,439-466
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2509-2511,3577-3733;
+    // c++/src/algo/blast/composition_adjustment/compo_heap.c:251-276,329-400,443-468
     use crate::algorithm::tblastn::kappa_heap::{CompoHeap, CompoHeapRecord};
     use crate::algorithm::tblastn::stage_d_linking::score_compare;
     use crate::algorithm::tblastn::stage_d_results::{
@@ -1853,7 +1861,6 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
             num_ident: i32::try_from(stats.0).unwrap(),
             num_positives: stats.1,
             report_num_ident: stats.0,
-            report_num_positives: stats.1,
             report_mismatches: i64::try_from(stats.3).unwrap(),
             align_length: stats.2,
             mismatches: stats.3,
@@ -1861,6 +1868,8 @@ fn multi_subject_stage_c_lists_enter_kappa_in_ncbi_stream_order() {
             gap_letters: stats.5,
             edit_script: converted.edit_script,
             matrix_adjust_rule: converted.matrix_adjust_rule,
+            query_left_out: 0,
+            nullb: None,
         };
         postredo_by_oid.insert(*oid as i32, (postredo, vec![report]));
         assert!(params.gapping_params.context.get().is_none());
@@ -2046,4 +2055,84 @@ fn test_tblastn_fence_signed_caller_matches_pinned_ncbi() {
         )
         .unwrap();
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:983-1021
+// The reports compare the rows' letters: a codon of D/N (RAT) or E/Q (SAR) is X in the search
+// and B or Z in the rows, an all-N codon X in both. Query X against the B is identical in the
+// search and in no report; query E against the Z is positive in the reports (BLOSUM62 E/Z 4)
+// and not in the search (E/X -1). Both strands.
+#[test]
+fn report_counts_compare_an_ambiguous_codon_as_the_rows_show_it() {
+    use crate::utils::matrix::aa_char_to_ncbistdaa;
+    let code = GeneticCode::try_from_id(1).unwrap();
+    let query: Vec<u8> = b"MXEXM"
+        .iter()
+        .map(|&aa| aa_char_to_ncbistdaa(aa))
+        .collect();
+    for (subject, frame) in [
+        (&b"ATGRATSARNNNATG"[..], 1i8),
+        (&b"CATNNNYTSATYCAT"[..], -1i8),
+    ] {
+        let converted = ConvertedKappaHsp {
+            context: 0,
+            hsp: GappedHsp {
+                frame,
+                score: 10,
+                q_start: 0,
+                q_end: 5,
+                q_gapped_start: 0,
+                s_start: 0,
+                s_end: 5,
+                s_gapped_start: 0,
+            },
+            edit_script: vec![GapEditOp::Sub(5)],
+            matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+        };
+        let mut target = TargetTranslation::new(subject, &code);
+        let ((ident, positives, length, mismatches, _, _), shown) =
+            report_converted_stats(&converted, &query, &mut target, ScoringMatrix::Blosum62)
+                .unwrap();
+        assert_eq!(
+            (ident, positives, length, mismatches),
+            (4, 4, 5, 1),
+            "frame {frame}"
+        );
+        assert_eq!(shown, (3, 2), "frame {frame}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4650-4653
+// A one-hit alignment that starts on the frame's trailing NULLB with a single `Sub(1)`
+// leaves `s_end == s_start - 1` (`found_end` false); `report_converted_stats` must not fail
+// on the negative `s_end - s_start` span.
+#[test]
+fn report_converted_stats_handles_single_column_nullb_start() {
+    use crate::utils::matrix::aa_char_to_ncbistdaa;
+    let code = GeneticCode::try_from_id(1).unwrap();
+    let query: Vec<u8> = b"MKT".iter().map(|&aa| aa_char_to_ncbistdaa(aa)).collect();
+    let subject = b"ATGAAAACGATGAAA"; // 15 nt -> 5 aa, trailing NULLB at offset 5
+    let converted = ConvertedKappaHsp {
+        context: 0,
+        hsp: GappedHsp {
+            frame: 1,
+            score: 50,
+            q_start: 1,
+            q_end: 0,
+            q_gapped_start: 1,
+            s_start: 5,
+            s_end: 4,
+            s_gapped_start: 5,
+        },
+        edit_script: vec![GapEditOp::Sub(1)],
+        matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+    };
+    let mut target = TargetTranslation::new(subject, &code);
+    let ((ident, positives, length, mismatches, gap_opens, gap_letters), shown) =
+        report_converted_stats(&converted, &query, &mut target, ScoringMatrix::Blosum62).unwrap();
+    assert_eq!(
+        (ident, positives, length, mismatches, gap_opens, gap_letters),
+        (0, 0, 1, 1, 0, 0)
+    );
+    assert_eq!(shown, (0, 1));
 }

@@ -30,6 +30,7 @@
 //! the 16 values of the hit they read crossed a struct on every hit and cost `-task blastn
 //! -ungapped` 0.3 % more instructions even inlined.
 
+use super::neg_window::NegSteps;
 use super::prelim_subject::ScanBatch;
 use super::x_bn_ext_first;
 use super::{
@@ -97,8 +98,10 @@ pub(super) struct WordExtend<'a> {
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1058-1059 (`s_BlastNaExtend`),
 /// :641-642 (`s_BlastnDiagTableExtendInitialHit`) and :809 (`s_BlastnDiagHashExtendInitialHit`)
-/// The counters have no NCBI counterpart (diagnostics only).
-pub(super) struct PairExtendState<'s> {
+/// The counters have no NCBI counterpart (diagnostics only). `N` is where the batches' steps go
+/// (`neg_window::NegSteps`), fixed for the search: `()`, a field of no size, for a window of 0 or
+/// more.
+pub(super) struct PairExtendState<'s, N> {
     /// The chunk's initial hits (NCBI's `init_hitlist`).
     pub(super) ungapped_hits: &'s mut Vec<UngappedHit>,
     /// The diagonal array (a query block of at most 8000 letters) or the diagonal hash.
@@ -112,6 +115,9 @@ pub(super) struct PairExtendState<'s> {
     pub(super) dbg_ungapped_ext_calls: &'s mut usize,
     pub(super) dbg_ungapped_low: &'s mut usize,
     pub(super) dbg_gapped_attempted: &'s mut usize,
+    /// Where the batches' steps go (`neg_window::NegSteps`): `()` for a window of 0 or more (this
+    /// module's steps), the diagonal table of a window below 0 (`neg_window.rs`' steps).
+    pub(super) neg: N,
 }
 
 /// The steps of the offset pairs that the scan of one chunk with a two-stage table
@@ -135,15 +141,29 @@ pub(super) struct PairExtendState<'s> {
 /// (`extend_pairs_in`'s `EXT_FIRST`): a lookup hit's word extension before its context, for a
 /// megablast table whose lookup width is below the word size (a word to extend) and none of the
 /// diagnostics that print or count a hit before its extension; else the order before the switch.
-pub(super) fn extend_offset_pairs(
+pub(super) fn extend_offset_pairs<N: NegSteps>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
-    state: &mut PairExtendState<'_>,
+    state: &mut PairExtendState<'_, N>,
     offset_pairs: &[OffsetPair],
     offset_pairs_len: &mut usize,
     scan_pause_ns: &mut u64,
     track_scan_pause: bool,
 ) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:631-775,799-944
+    // A window below 0: the one-hit steps of its diagonal table (`neg_window.rs`); for `()` the
+    // test is none (`NegSteps::table` is `None`).
+    if let Some(neg) = state.neg.table() {
+        super::neg_window::extend_offset_pairs(
+            scan,
+            x,
+            neg,
+            &mut *state.ungapped_hits,
+            offset_pairs,
+            offset_pairs_len,
+        );
+        return;
+    }
     let ext_first = x_bn_ext_first() && {
         let form = x.small_na_word.is_none()
             && scan.word_length > scan.lut_word_length
@@ -152,7 +172,7 @@ pub(super) fn extend_offset_pairs(
         form
     };
     if ext_first {
-        extend_pairs_in::<true>(
+        extend_pairs_in::<true, N>(
             scan,
             x,
             state,
@@ -162,7 +182,7 @@ pub(super) fn extend_offset_pairs(
             track_scan_pause,
         );
     } else {
-        extend_pairs_in::<false>(
+        extend_pairs_in::<false, N>(
             scan,
             x,
             state,
@@ -176,10 +196,10 @@ pub(super) fn extend_offset_pairs(
 
 /// `extend_offset_pairs` in the form `EXT_FIRST` (LOSAT_X_BNEXTFIRST, there).
 #[inline(always)]
-fn extend_pairs_in<const EXT_FIRST: bool>(
+fn extend_pairs_in<const EXT_FIRST: bool, N>(
     scan: &ScanBatch<'_>,
     x: &PairExtendInputs<'_>,
-    state: &mut PairExtendState<'_>,
+    state: &mut PairExtendState<'_, N>,
     offset_pairs: &[OffsetPair],
     offset_pairs_len: &mut usize,
     scan_pause_ns: &mut u64,
@@ -464,7 +484,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-683
         // After word_length verification, call type_of_word for two-hit mode
-        //     word_type = s_TypeOfWord(...);
+        // Classify the seed via `s_TypeOfWord` for two-hit handling.
         let mut q_off = q_ext_start;
         let mut s_off = s_ext_start;
         let mut s_end = s_ext_start + word_length;
@@ -533,7 +553,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
             !two_stage.contains_hit(kmer, q_off_1)
         };
 
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674-676
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:674
         let s_end_pos_i32 = s_end_pos as i32;
         let window_end = last_hit + window_size as i32;
         if two_hits && (hit_saved || s_end_pos_i32 > window_end) {
@@ -547,7 +567,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
                 s_range,
                 word_length,
                 lut_word_length,
-                true, // check_double = TRUE
+                true, // check for double-word extension
                 &mut is_seed_masked,
             );
             word_type = wt;
@@ -556,14 +576,13 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
             q_off = q_off_adj;
             s_off = s_off_adj;
 
-            // NCBI: if (!word_type) return 0;
+            // Skip this seed when `s_TypeOfWord` classifies it as a non-word (zero).
             if word_type == 0 {
                 // Non-word, skip this hit
                 continue;
             }
 
-            // NCBI: s_end += extended;
-            // NCBI: s_end_pos += extended;
+            // Advance `s_end` and `s_end_pos` by the extra bases covered by `extended`.
             s_end += extended;
             s_end_pos += extended;
 
@@ -588,7 +607,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
                     s_end_pos,
                 });
 
-                // NCBI: if (!off_found) {
+                // Mark the hit as not ready for extension when no off-diagonal partner is found.
                 if !off_found {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:713-716
                     hit_ready = false;
@@ -607,7 +626,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
                 s_range,
                 word_length,
                 lut_word_length,
-                false, // check_double = FALSE (not in two-hit block)
+                false, // skip double-word check (not in two-hit block)
                 &mut is_seed_masked,
             );
             if wt == 0 {
@@ -617,8 +636,7 @@ fn extend_pairs_in<const EXT_FIRST: bool>(
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:718-725
             q_off = q_off_adj;
             s_off = s_off_adj;
-            // NCBI: s_end += extended;
-            // NCBI: s_end_pos += extended;
+            // Advance `s_end` and `s_end_pos` by the extra bases covered by `extended`.
             s_end += ext;
             s_end_pos += ext;
             // hit_ready remains true (default) - extension will proceed
@@ -991,7 +1009,7 @@ pub(super) fn word_extend_pair(
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1120-1136
         let mut ext_right = 0usize;
         if ext_left < ext_to {
-            // NCBI BLAST: if (s_off + ext_to - ext_left > s_range) continue;
+            // Skip the seed if extending to the right would pass `s_range`.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1122-1124
             let mut s_off = kmer_start + lut_word_length;
             if s_off + (ext_to - ext_left) > s_range {
@@ -1013,7 +1031,7 @@ pub(super) fn word_extend_pair(
                 if debug_enabled {
                     *dbg_right_ext_iters += 1;
                 }
-                // NCBI BLAST: if (base mismatch) break;
+                // Stop right extension at the first mismatching base.
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1129-1131
                 // SAFETY: s_idx tracks s_off / COMPRESSION_RATIO within bounds: `s_off + (ext_to -
                 // ext_left) <= s_range` (tested above) and `s_range` is at most the subject's length
@@ -1034,7 +1052,7 @@ pub(super) fn word_extend_pair(
                 }
             }
 
-            // NCBI BLAST: if (ext_left + ext_right < ext_to) continue;
+            // Reject the seed if the combined left and right extensions do not reach `ext_to`.
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1139-1140
             if ext_left + ext_right < ext_to {
                 // Word_length match failed, skip this seed
@@ -1043,7 +1061,7 @@ pub(super) fn word_extend_pair(
         }
 
         // Adjust positions for type_of_word and ungapped extension
-        // NCBI BLAST: q_offset -= ext_left; s_offset -= ext_left;
+        // Shift both query and subject seed starts left by `ext_left`.
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/na_ungapped.c:1143-1144
         (
             q_off0 - ext_left,
@@ -1166,7 +1184,7 @@ pub(super) fn off_diagonal_found(od: OffDiagonal<'_>) -> bool {
                     (0, 0)
                 }
             };
-            // NCBI: off_s_end >= s_a (signed comparison)
+            // Signed comparison checking that `off_s_end` is at least `s_a` (matching NCBI).
             // Convert to signed for comparison to match NCBI behavior
             if off_s_l > 0
                 && (off_s_end as isize) >= s_a

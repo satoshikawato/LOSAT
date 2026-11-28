@@ -4,7 +4,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
-import type { AppState, RunView } from '../../src/application/coordinator';
+import type { AppState, RunView, ToolRunView } from '../../src/application/coordinator';
 import { keptOutputs, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
@@ -24,12 +24,15 @@ import {
 import {
   approvedExceptions,
   optionKey,
+  toolOptionGrammar,
+  toolOptionKey,
   verificationBadge,
   RANGE_VALUE,
   type BadgeInput,
   type VerificationTable,
 } from '../../src/domain/verification';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
+import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
@@ -39,6 +42,7 @@ import { NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceTe
 interface Spec {
   readonly q: number;
   readonly s: number;
+  readonly round?: number;
   readonly bits: number;
   readonly e: number;
   readonly coords: readonly [number, number, number, number];
@@ -46,6 +50,8 @@ interface Spec {
   readonly frames?: readonly [number | null, number | null];
   /** The outfmt 6 texts of the E value and the bit score, where they are not the numbers as JavaScript writes them. */
   readonly text?: { readonly e?: string; readonly bits?: string };
+  /** The outfmt 0 text of the subject's heading and of the HSP's section, where they are not the plain ones. */
+  readonly out0?: { readonly heading?: string; readonly section?: string };
 }
 
 const SPECS: readonly Spec[] = [
@@ -59,7 +65,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
   let out6 = '';
   let out0 = 'header\n';
   const records: HspRecord[] = [];
-  const ranks = new Map<number, number>();
+  const ranks = new Map<string, number>();
   const headings = new Map<string, [number, number]>();
   specs.forEach((spec, index) => {
     const [qs, qe, ss, se] = spec.coords;
@@ -67,16 +73,18 @@ function makeRun(specs: readonly Spec[] = SPECS) {
     const out6Start = out6.length;
     out6 += row;
     const shown = spec.shown ?? true;
-    const key = `${spec.q}:${spec.s}`;
+    const round = spec.round ?? 0;
+    const key = `${spec.q}:${round}:${spec.s}`;
     if (shown && !headings.has(key)) {
-      const heading = `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
+      const heading = spec.out0?.heading ?? `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
       headings.set(key, [out0.length, out0.length + heading.length]);
       out0 += heading;
     }
     const sectionStart = out0.length;
-    if (shown) out0 += ` Score = ${spec.bits} bits\n\nQuery  ${qs}  ACGT  ${qe}\n`;
-    const rank = ranks.get(spec.q) ?? 0;
-    ranks.set(spec.q, rank + 1);
+    if (shown) out0 += spec.out0?.section ?? ` Score = ${spec.bits} bits\n\nQuery  ${qs}  ACGT  ${qe}\n`;
+    const rankKey = `${spec.q}:${round}`;
+    const rank = ranks.get(rankKey) ?? 0;
+    ranks.set(rankKey, rank + 1);
     records.push({
       index,
       q_idx: spec.q,
@@ -97,6 +105,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       out6: [out6Start, out6.length],
       out0: shown ? [sectionStart, out0.length] : null,
       out0_subject: shown ? headings.get(key)! : null,
+      ...(spec.round === undefined ? {} : { round: spec.round }),
     });
   });
   return { records, out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
@@ -222,15 +231,30 @@ describe('the HSP table and its index', () => {
 });
 
 describe('hitLimits', () => {
+  // The hit list options have no default in NCBI's argument table (BLAST+ tells them given from not
+  // given): describe's `defaults` give the values that the engine resolves, by task.
+  const resolved = (value: string) => ({ resolvedDefault: { byTask: { blastp: value, 'blastp-short': value } } });
   const described = [
-    { flag: '-max_target_seqs', help: 'Maximum number of aligned sequences to keep [default: 500]' },
-    { flag: '-max_hsps', help: 'Maximum number of HSPs per subject' },
+    { flag: '-task', defaultValue: 'blastp' },
+    { flag: '-max_target_seqs', ...resolved('500') },
+    { flag: '-max_hsps' },
   ];
 
   it('reads the limits of the argv, or the default that the engine describes', () => {
     expect(hitLimits(['blastp', '-query', 'q', '-subject', 's'], described)).toEqual({ maxTargetSeqs: 500 });
     expect(hitLimits(['blastp', '-max_target_seqs', '5', '-max_hsps', '2'], described)).toEqual({ maxTargetSeqs: 5, maxHsps: 2 });
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', help: 'x', defaultValue: '100' }])).toEqual({ maxTargetSeqs: 100 });
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', defaultValue: '100' }])).toEqual({ maxTargetSeqs: 100 });
+    // The run's task chooses the resolved value: its -task, else the default task; '' for a program without -task.
+    const byTask = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', resolvedDefault: { byTask: { blastp: '500', 'blastp-short': '7' } } }];
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], byTask)).toEqual({ maxTargetSeqs: 500 });
+    expect(hitLimits(['tblastx'], [{ flag: '-max_target_seqs', resolvedDefault: { byTask: { '': '500' } } }])).toEqual({ maxTargetSeqs: 500 });
+    // -task=blastp-short is the engine's blastp-short (runTask), and the engine's value for the task comes before
+    // NCBI's default, as in the search form (taskDefault).
+    expect(hitLimits(['blastp', '-task=blastp-short'], byTask)).toEqual({ maxTargetSeqs: 7 });
+    const both = [{ flag: '-task', defaultValue: 'blastp' }, { flag: '-max_target_seqs', defaultValue: '500', resolvedDefault: { byTask: { 'blastp-short': '7' } } }];
+    expect(hitLimits(['blastp', '-task', 'blastp-short'], both)).toEqual({ maxTargetSeqs: 7 });
+    expect(hitLimits(['blastp'], both)).toEqual({ maxTargetSeqs: 500 });
   });
 
   // The tabular formats keep -max_target_seqs, else -num_alignments, else the default of -max_target_seqs;
@@ -239,8 +263,8 @@ describe('hitLimits', () => {
   it('reads the hit list sizes of -num_descriptions and -num_alignments', () => {
     const sized = [
       ...described,
-      { flag: '-num_descriptions', help: 'Number of descriptions [default: 500]' },
-      { flag: '-num_alignments', help: 'Number of alignments [default: 250]' },
+      { flag: '-num_descriptions', ...resolved('500') },
+      { flag: '-num_alignments', ...resolved('250') },
     ];
     const limits = (...words: string[]) => hitLimits(['blastp', '-query', 'q', '-subject', 's', ...words], sized);
     // -num_alignments is the tabular formats' hit list; outfmt 0 keeps 500 (the larger of 500 and 3).
@@ -278,7 +302,8 @@ describe('hitLimits', () => {
   });
 
   it('claims no limit that it cannot read', () => {
-    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs', help: 'Maximum number' }])).toEqual({});
+    // NCBI's help text states a default (Default = `500'), but the limits read no help text.
+    expect(hitLimits(['blastp'], [{ flag: '-max_target_seqs' }])).toEqual({});
     expect(hitLimits(['blastp', '-max_target_seqs', '1e3'], [])).toEqual({});
   });
 });
@@ -416,7 +441,12 @@ const DESCRIPTION: ProgramDescription = {
   formats: [0, 6, 7],
   parameters: [
     { flag: '-task', help: 'Task', takesValue: true, defaultValue: 'megablast' },
-    { flag: '-max_target_seqs', help: 'Maximum number of aligned sequences to keep (default: 500)', takesValue: true },
+    {
+      flag: '-max_target_seqs',
+      help: "Maximum number of aligned sequences to keep \n(value of 5 or more is recommended)\nDefault = `500'",
+      takesValue: true,
+      resolvedDefault: { byTask: { megablast: '500' } },
+    },
     { flag: '-max_hsps', help: 'Maximum number of HSPs per subject', takesValue: true },
   ],
 };
@@ -498,6 +528,38 @@ function setup(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('ResultsBrowser', () => {
+  it('uses RunRecord.readRecords for query and subject metadata when an assembled input read differently (D17)', async () => {
+    const { results } = setup({
+      record: {
+        readRecords: {
+          query: [
+            { id: 'q0', length: 120 },
+            { id: 'q1', length: 180 },
+            { id: 'q2', length: 90 },
+          ],
+          subject: [
+            { id: 's0', length: 300 },
+            { id: 's1', length: 310 },
+            { id: 's2', length: 320 },
+          ],
+        },
+      },
+    });
+    await results.open('r1');
+    await settle();
+    const state = results.state.get();
+    expect(state.queries.map((q) => [q.id, q.length])).toEqual([
+      ['q0', 120],
+      ['q1', 180],
+      ['q2', 90],
+    ]);
+    expect(state.subjects.map((s) => [s.recordId, s.length])).toEqual([
+      ['s1', 310],
+      ['s0', 300],
+      ['s2', 320],
+    ]);
+  });
+
   it('opens a run on its first query with hits, its first subject and HSP, and reads the HSP as written', async () => {
     const { results } = setup();
     await results.open('r1');
@@ -513,7 +575,7 @@ describe('ResultsBrowser', () => {
       [0, 's0', '70', 1, true],
       [2, 's2', '70', 1, false],
     ]);
-    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.hsps.map((h) => [h.id.rank, h.orientation])).toEqual([
       [0, 'forward'],
       [1, 'reverse'],
@@ -523,13 +585,13 @@ describe('ResultsBrowser', () => {
     expect(state.detail!.row).toBe('q0\ts1\t99.000\t50\t0\t0\t1\t50\t101\t150\t1e-20\t90\n');
     expect(state.outfmt0Subjects).toBe(2);
     expect(state.atSubjectLimit).toBe(false);
-    expect(state.loaded!.badge.level).toBe('outside');
+    expect(state.loaded!.badge!.level).toBe('outside');
   });
 
   it('follows an HSP of another subject, and shows a query without hits', async () => {
     const { results } = setup();
     await results.open('r1');
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 3 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 3 });
     await settle();
     let state = results.state.get();
     expect(state.sIdx).toBe(2);
@@ -548,14 +610,14 @@ describe('ResultsBrowser', () => {
     await results.open('r1');
     await settle();
     hold(true);
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     // The reads for rank 2 answer first: rank 1's detail arrives last, and is dropped.
     release(true);
     await settle();
     hold(false);
     const { detail, hsp } = results.state.get();
-    expect(hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 2 });
+    expect(hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     expect(detail!.id).toEqual(hsp);
     expect(detail!.section).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
   });
@@ -590,11 +652,11 @@ describe('ResultsBrowser', () => {
   it('keeps the selected HSP through a filter that shows it, and moves off one that hides it', async () => {
     const { results } = setup();
     await results.open('r1');
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     results.setFilters({ maxEValue: 1e-4 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 1 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     results.setFilters({ maxEValue: 1e-10 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(results.state.get().hidden).toEqual({ subjects: 0, hsps: 1 });
     results.setFilters({ minBitScore: 1000 });
     const state = results.state.get();
@@ -613,7 +675,7 @@ describe('ResultsBrowser', () => {
     let state = results.state.get();
     expect(state.queries.map((q) => q.id)).toEqual(['q0']);
     expect(state.qIdx).toBe(0);
-    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 0 });
+    expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.queryTotals).toEqual({ subjects: 3, hsps: 4 });
 
     results.setFilters({ queryText: 'none' });
@@ -688,6 +750,21 @@ describe('ResultsBrowser', () => {
     await logged.results.open('r1');
     expect(logged.results.state.get().message).toBe(
       'Run 1 failed: LOSAT engine error: The average subject length is too short. It keeps the file of its -logfile, run.log.',
+    );
+    // ...and its search strategy file, each under its option (line RG item F1w).
+    const both = setup({
+      status: 'failed',
+      error: 'LOSAT engine error: x',
+      record: {
+        runFiles: [
+          { name: 'out/s.asn', bytes: new Uint8Array(), option: 'export_search_strategy' },
+          { name: 'run.log', bytes: new Uint8Array([65]) },
+        ],
+      },
+    });
+    await both.results.open('r1');
+    expect(both.results.state.get().message).toBe(
+      'Run 1 failed: LOSAT engine error: x. It keeps the file of its -export_search_strategy, out/s.asn. It keeps the file of its -logfile, run.log.',
     );
     // A failed run keeps the warnings written before its error (line WQA's sweep, D3, 2026-11-19); white space alone is none.
     const warned = setup({
@@ -815,6 +892,18 @@ describe('ResultsBrowser', () => {
     const emptyRun = empty.results.state.get().loaded!.run;
     expect(warningsPlaceText('logfile', '', emptyRun)).toBe(NO_WARNINGS);
     expect(warningsPlaceText('logfile', 'Error: x\n', emptyRun)).toBeUndefined();
+    // The search strategy file is not the file of -logfile: an empty one beside a log that holds warnings says nothing,
+    // and its name is not the log's (line RG item F1w).
+    const strategy = { name: 's.asn', bytes: new Uint8Array(0), option: 'export_search_strategy' } as const;
+    const withStrategy = setup({ record: { messages: 'logfile', runFiles: [strategy, { name: 'run.log', bytes: warning }] } });
+    await withStrategy.results.open('r1');
+    const strategyRun = withStrategy.results.state.get().loaded!.run;
+    expect(warningsPlaceText('logfile', '', strategyRun)).toBe("The run's warnings are in the file of the run's -logfile, run.log, under Outputs.");
+    const strategyOnly = setup({ record: { messages: 'logfile', runFiles: [strategy] } });
+    await strategyOnly.results.open('r1');
+    expect(warningsPlaceText('logfile', '', strategyOnly.results.state.get().loaded!.run)).toBe(
+      "The run's warnings are in the file of the run's -logfile under Outputs.",
+    );
     // Files that are not kept say nothing of what they held.
     const unkept = setup({ record: { messages: 'logfile' } });
     await unkept.results.open('r1');
@@ -856,6 +945,19 @@ describe('ResultsBrowser', () => {
     }
     expect(NO_HSP_TEXT['printed-help']).toBe("This run printed the command line's help and ran no search. The text is in Outputs.");
     expect(NO_HSP_TEXT['printed-version']).toBe("This run printed the command line's version and ran no search. The text is in Outputs.");
+  });
+
+  // Line WQA's D20, S3-1, 2026-11-23: a run that printed the command line's help or version compared no options: no badge.
+  it('gives no support badge to a run that printed the command line\'s help or version', async () => {
+    for (const prints of ['help', 'version'] as const) {
+      const { results } = setup({ specs: [], snapshot: { prints } });
+      await results.open('r1');
+      expect(results.state.get().phase).toBe('ready');
+      expect(results.state.get().loaded!.badge).toBeUndefined();
+    }
+    const { results } = setup({ specs: [] });
+    await results.open('r1');
+    expect(results.state.get().loaded!.badge).toBeDefined();
   });
 
   // WA-FM-07: the command of a run without results is read with the grammar too.
@@ -960,22 +1062,24 @@ describe('ResultsBrowser', () => {
     await settle();
     // The selected HSP's detail has read its section: the Range reads none.
     const reads = rangeReads();
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
     expect(rangeReads()).toBe(reads);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 1 })).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 1 })).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
+    const secondHsp = { runId: 'r1', qIdx: 0, round: 0, rank: 1 };
+    for (let i = 0; i < 2; i++) {
+      expect(await results.readSection(secondHsp)).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
+    }
     expect(rangeReads()).toBe(reads + 1);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, rank: 3 })).toBeUndefined();
-    expect(await results.readSection({ runId: 'r2', qIdx: 0, rank: 1 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 1 })).toBeUndefined();
     expect(rangeReads()).toBe(reads + 1);
     // Another run reads its own sections.
     await results.open('r2');
     await settle();
     const before = rangeReads();
     failRanges(true);
-    await expect(results.readSection({ runId: 'r2', qIdx: 0, rank: 2 })).rejects.toThrow('the stored output is gone');
+    await expect(results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 2 })).rejects.toThrow('the stored output is gone');
     failRanges(false);
-    expect(await results.readSection({ runId: 'r2', qIdx: 0, rank: 2 })).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
+    expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 2 })).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
     expect(rangeReads()).toBe(before + 2);
   });
 
@@ -990,18 +1094,100 @@ describe('ResultsBrowser', () => {
     expect([...results.state.get().headings]).toEqual([[1, '> s1 subject number 1\nLength=500\n\n']]);
     expect(rangeReads()).toBe(2);
     // Another HSP of the subject reads only its section.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 1 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 1 });
     await settle();
     expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: '> s1 subject number 1\nLength=500\n\n' });
     expect(rangeReads()).toBe(3);
     // An HSP of another subject: its query's rank finds its row.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
     await settle();
     expect(results.state.get()).toMatchObject({ sIdx: 0, detail: { state: 'ready', heading: '> s0 subject number 0\nLength=500\n\n' } });
     // A rank that the query does not have selects nothing.
-    results.selectHsp({ runId: 'r1', qIdx: 0, rank: 9 });
-    results.selectHsp({ runId: 'r1', qIdx: 1, rank: 0 });
-    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, rank: 2 });
+    results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 9 });
+    results.selectHsp({ runId: 'r1', qIdx: 1, round: 0, rank: 0 });
+    expect(results.state.get().hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 2 });
+  });
+
+  it('separates multi-round PSI-BLAST HSPs by round, defaults to the last round, and switches rounds cleanly', async () => {
+    const multiRoundSpecs: readonly Spec[] = [
+      // Round 1: s0 is top hit (e=1.35e-19), s1 is second (e=2.76e-18)
+      { q: 0, s: 0, round: 1, bits: 63.9, e: 1.35e-19, coords: [1, 30, 1, 30], text: { e: '1.35e-19', bits: '63.9' }, out0: { section: ' Score = 63.9 bits (R1 s0)\n' } },
+      { q: 0, s: 1, round: 1, bits: 60.5, e: 2.76e-18, coords: [1, 30, 1, 30], text: { e: '2.76e-18', bits: '60.5' }, out0: { section: ' Score = 60.5 bits (R1 s1)\n' } },
+      // Round 2: s1 becomes top hit (e=5.59e-18), s0 is second (e=8.24e-18)
+      { q: 0, s: 1, round: 2, bits: 59.7, e: 5.59e-18, coords: [1, 30, 1, 30], text: { e: '5.59e-18', bits: '59.7' }, out0: { section: ' Score = 59.7 bits (R2 s1)\n' } },
+      { q: 0, s: 0, round: 2, bits: 59.3, e: 8.24e-18, coords: [1, 30, 1, 30], text: { e: '8.24e-18', bits: '59.3' }, out0: { section: ' Score = 59.3 bits (R2 s0)\n' } },
+    ];
+    const index = buildResultIndex(hspTable(makeRun(multiRoundSpecs).records));
+    const q0 = index.queries.get(0)!;
+    expect(q0.rounds.map((r) => [r.round, r.subjects.map((s) => s.sIdx), r.hspCount])).toEqual([
+      [1, [0, 1], 2],
+      [2, [1, 0], 2],
+    ]);
+    expect(q0.subjects.map((s) => s.sIdx)).toEqual([1, 0]);
+    expect(q0.hspCount).toBe(2);
+
+    const expectRound = (
+      round: number,
+      subjects: [number, number, string][],
+      section: string,
+    ) => {
+      const state = results.state.get();
+      expect(state.round).toBe(round);
+      expect(state.queryTotals).toEqual({ subjects: 2, hsps: 2 });
+      expect(state.subjects.map((s) => [s.sIdx, s.hspCount, s.first.evalue])).toEqual(subjects);
+      expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round, rank: 0 });
+      expect(state.detail?.section).toBe(section);
+    };
+
+    const { results } = setup({ specs: multiRoundSpecs, argv: ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-num_iterations', '2'] });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().rounds).toEqual([1, 2]);
+    expectRound(2, [[1, 1, '5.59e-18'], [0, 1, '8.24e-18']], ' Score = 59.7 bits (R2 s1)\n');
+
+    results.selectRound(1);
+    await settle();
+    expectRound(1, [[0, 1, '1.35e-19'], [1, 1, '2.76e-18']], ' Score = 63.9 bits (R1 s0)\n');
+    expect(await Promise.all([
+      results.readSection({ runId: 'r1', qIdx: 0, round: 2, rank: 0 }),
+      results.readSection({ runId: 'r1', qIdx: 0, round: 1, rank: 0 }),
+    ])).toEqual([' Score = 59.7 bits (R2 s1)\n', ' Score = 63.9 bits (R1 s0)\n']);
+  });
+
+  describe('outfmt 0 of a run made with -html', () => {
+    // NCBI's HTML: a report link and an anchor in the heading, a font tag on a masked row, and the title
+    // encoded with &quot; &amp; &lt; &gt; only.
+    const HEADING = '><a title="Show report for s1" href="https://www.ncbi.nlm.nih.gov/protein/s1?a=1&b=2" >s1</a><a name=s1></a> subject &lt;one&gt; &amp;lt; &quot;q&quot;\nLength=500\n\n';
+    const SECTION = ' Score = 90 bits\n\nQuery  1  <font color="#000000">acgt</font>  50\n';
+    const specs: readonly Spec[] = [{ q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150], out0: { heading: HEADING, section: SECTION } }];
+    const PLAIN_HEADING = '>s1 subject <one> &lt; "q"\nLength=500\n\n';
+
+    it('shows the text that the HTML displays in the detail, the lists and the Range read, and keeps the stored bytes', async () => {
+      const { results } = setup({ specs, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
+      await results.open('r1');
+      // The first range read of such a run also loads the module that reads its HTML (domain/outfmt0-html.ts).
+      await expect.poll(() => results.state.get().detail?.state, { timeout: 10_000 }).toBe('ready');
+      const state = results.state.get();
+      expect(state.detail).toMatchObject({ state: 'ready', heading: PLAIN_HEADING });
+      expect(state.detail!.section).toBe(' Score = 90 bits\n\nQuery  1  acgt  50\n');
+      // The subject list's title and the readers of the Alignments: one decoding for all of them.
+      expect(headingTitle(state.detail!.heading!)).toBe('s1 subject <one> &lt; "q"');
+      expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  acgt  50\n');
+      results.requestHeadings([1]);
+      await expect.poll(() => results.state.get().headings.get(1)).toBe(PLAIN_HEADING);
+    });
+
+    it('shows a run without -html as written, a plain title with a literal &lt; included', async () => {
+      const plain: readonly Spec[] = [
+        { q: 0, s: 1, bits: 90, e: 1e-20, coords: [1, 50, 101, 150], out0: { heading: '> s1 a &lt;b&gt; <i>\nLength=500\n\n', section: ' Score = 90 bits\n\nQuery  1  <b>  50\n' } },
+      ];
+      const { results } = setup({ specs: plain });
+      await results.open('r1');
+      await settle();
+      const state = results.state.get();
+      expect(state.detail).toMatchObject({ heading: '> s1 a &lt;b&gt; <i>\nLength=500\n\n' });
+      expect(state.detail!.section).toBe(' Score = 90 bits\n\nQuery  1  <b>  50\n');
+    });
   });
 
   it("names the task of a run: the argv's, else the engine's default", async () => {
@@ -1011,5 +1197,77 @@ describe('ResultsBrowser', () => {
     const given = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-task', 'blastn'] });
     await given.results.open('r1');
     expect(given.results.state.get().loaded!.task).toBe('blastn');
+  });
+
+  it('gives no tool badge when describeTool rejects or is absent, and shows Supported once describeTool succeeds', async () => {
+    // cases.tsv k_obinary_file argv: Supported with -xmlhelp grammar, no key with fallback grammar.
+    const argv = ['windowmasker', '-mk_counts', '-in', 'genome.fa', '-unit', '5', '-sformat', 'obinary', '-out', 'c.counts'];
+    const description = await new FakeEngine().describeTool('windowmasker');
+    const key = toolOptionKey(argv, toolOptionGrammar(description))!;
+    const toolRun: ToolRunView = {
+      snapshot: {
+        kind: 'tool',
+        runId: 't1',
+        number: 1,
+        tool: 'windowmasker',
+        stage: 'mk_counts',
+        argv,
+        directory: [{ name: 'genome.fa', size: 100, origin: { kind: 'pasted' } }],
+        queuedAt: 0,
+      },
+      status: 'completed',
+      record: { runtimePath: 'serial', exitStatus: 0 },
+    };
+    const runs = new Store<AppState>({ runs: [toolRun] });
+    const verification: VerificationTable = {
+      ncbi: '2.17.0',
+      sources: [],
+      programs: {},
+      tools: { windowmasker: { optionSets: [key] } },
+    };
+    const data: ResultsDeps['data'] = {
+      readHitTable: async () => hspTable([]),
+      readOutput: async () => new Uint8Array(),
+      readOutputRange: async () => new Uint8Array(),
+      readDiagnostics: async () => '',
+    };
+
+    let describeCalls = 0;
+    const results = new ResultsBrowser({
+      data,
+      describe: async () => DESCRIPTION,
+      describeTool: async () => {
+        describeCalls++;
+        if (describeCalls === 1) throw new Error('engine busy');
+        return description;
+      },
+      runs,
+      verification,
+    });
+
+    // Rejected describeTool: fallback grammar formats CommandText, but no badge is shown and the rejection is not cached.
+    await results.open('t1');
+    await settle();
+    expect(results.state.get().phase).toBe('ready');
+    expect(results.state.get().grammar).toBeDefined();
+    expect(results.state.get().toolBadge).toBeUndefined();
+
+    // Opening again asks describeTool again; once it resolves with -xmlhelp, the badge is Supported.
+    await results.open('t1');
+    await settle();
+    expect(describeCalls).toBe(2);
+    expect(results.state.get().toolBadge).toMatchObject({ level: 'certified', label: 'Supported' });
+
+    // Without describeTool at all, no badge is shown either.
+    const noDescribe = new ResultsBrowser({
+      data,
+      describe: async () => DESCRIPTION,
+      runs,
+      verification,
+    });
+    await noDescribe.open('t1');
+    await settle();
+    expect(noDescribe.state.get().grammar).toBeDefined();
+    expect(noDescribe.state.get().toolBadge).toBeUndefined();
   });
 });

@@ -1,19 +1,27 @@
 // Composition root: the only module that chooses implementations for the ports.
 import { ENGINE_ASSETS } from 'virtual:losat-engine';
 import { VERIFICATION_TABLE } from 'virtual:losat-verification';
-import { sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
-import type { EngineGateway } from 'losat/ports';
+import { engineBuildName, sha256Hex, WasmEngine, type RenewalLimits, type RuntimeEnd } from 'losat';
+import type { EngineGateway, ToolEngine } from 'losat/ports';
+import { CUSTOM_OUTPUT } from 'losat/domain';
 import { Attention } from './application/attention';
 import { Availability } from './application/availability';
+import { BlastFormatterDraft } from './application/blast-formatter-draft';
 import { Coordinator } from './application/coordinator';
 import { SearchDraft } from './application/draft';
 import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
+import { MakeblastdbDraft } from './application/makeblastdb-draft';
+import { MaskingDraft } from './application/masking-draft';
 import { ResultsBrowser } from './application/results';
+import { SessionFiles } from './application/session-files';
+import { ToolDraft } from './application/tool-draft';
 import type { Downloader } from './ports/download';
 import { BrowserAccessionFetcher } from './infra/browser/accession-fetcher';
-import { browserCountsDeletions } from './infra/browser/counts-deletions';
+import { browserCountsChanges } from './infra/browser/counts-changes';
+import { browserCountsLocks } from './infra/browser/counts-locks';
 import { BrowserCountsDownloader } from './infra/browser/counts-downloader';
+import { browserDatabaseMemory } from './infra/browser/db-memory';
 import { browserExampleDeletions } from './infra/browser/example-deletions';
 import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
@@ -25,6 +33,14 @@ export interface App {
   readonly coordinator: Coordinator;
   /** The job being edited on the search screen. */
   readonly draft: SearchDraft;
+  /** The WindowMasker job being edited on the WindowMasker tab. */
+  readonly toolDraft: ToolDraft;
+  /** The dustmasker, segmasker or convert2blastmask job being edited on the Masking tab (WW4c). */
+  readonly maskingDraft: MaskingDraft;
+  /** The Format Archive (`blast_formatter`) job being edited on the Format Archive tab. */
+  readonly blastFormatterDraft: BlastFormatterDraft;
+  /** The makeblastdb job being edited on the makeblastdb tab (line WW, WW4b2). */
+  readonly makeblastdbDraft: MakeblastdbDraft;
   /** The Example sets that load into the draft (line WF-2). */
   readonly examples: ExampleLoader;
   /** The WindowMasker counts of the taxonomy IDs, downloaded when the user asks (line WW2). */
@@ -56,7 +72,7 @@ export function createApp(options: AppOptions = {}): App {
   let dataWorkerEnd: (error: Error) => void = () => undefined;
   const dataWorkerEnded = new Promise<Error>((resolve) => (dataWorkerEnd = resolve));
   const data = startDataWorker((error) => dataWorkerEnd(error));
-  const engine: EngineGateway =
+  const engine: EngineGateway & ToolEngine =
     ENGINE_ASSETS === null
       ? new FakeEngine({ phaseDelayMs: 50 })
       : new WasmEngine({
@@ -65,6 +81,12 @@ export function createApp(options: AppOptions = {}): App {
           ...(options.renewal === undefined ? {} : { renewal: options.renewal }),
           ...(options.onRuntimeEnd === undefined ? {} : { onRuntimeEnd: options.onRuntimeEnd }),
         });
+  const sessionFiles = new SessionFiles((token) => void data.dropSessionFile(token).catch(() => undefined));
+  const countsLocks = browserCountsLocks();
+  const toolRuntime =
+    ENGINE_ASSETS === null
+      ? { path: 'fake' as const, engineBuild: 'fake-engine' }
+      : { path: 'serial' as const, engineBuild: engineBuildName('serial', ENGINE_ASSETS.serial) };
   const coordinator = new Coordinator({
     engine,
     data,
@@ -73,15 +95,52 @@ export function createApp(options: AppOptions = {}): App {
     newRunId: () => crypto.randomUUID(),
     digest: sha256Hex,
     dataWorkerEnded,
+    toolRuntime,
+    sessionFiles,
+    ...(countsLocks === undefined ? {} : { countsLocks }),
   });
   const draft = new SearchDraft({
     engine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
     fetcher: new BrowserAccessionFetcher(),
+    databaseMemory: browserDatabaseMemory(),
     now: () => performance.now(),
   });
-  const availability = new Availability({ draft, dataWorkerEnded });
+  const counts = new CountsLoader({
+    downloader: new BrowserCountsDownloader({ store: data }),
+    store: data,
+    draft,
+    changes: browserCountsChanges(),
+  });
+  const toolDraft = new ToolDraft({
+    engine,
+    data,
+    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    isBusy: () => coordinator.isBusy(),
+    readSavedCounts: async (taxid) => (await counts.readSavedFile(taxid))?.file,
+    sessionFiles,
+  });
+  const maskingDraft = new MaskingDraft({
+    engine,
+    data,
+    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    isBusy: () => coordinator.isBusy(),
+    sessionFiles,
+  });
+  const blastFormatterDraft = new BlastFormatterDraft({
+    engine,
+    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    getSessionArchiveFile: (runId, fileName) => coordinator.getOutputFile(runId, CUSTOM_OUTPUT, fileName),
+    isBusy: () => coordinator.isBusy(),
+  });
+  const makeblastdbDraft = new MakeblastdbDraft({
+    engine,
+    enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests),
+    isBusy: () => coordinator.isBusy(),
+  });
+  const tools = [toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft];
+  const availability = new Availability({ draft, tools, dataWorkerEnded });
   const examples = new ExampleLoader({
     downloader: new BrowserFileDownloader({ inflater: data }),
     store: data,
@@ -90,15 +149,10 @@ export function createApp(options: AppOptions = {}): App {
     deletions: browserExampleDeletions(),
     saver: browserFileSaver,
   });
-  const counts = new CountsLoader({
-    downloader: new BrowserCountsDownloader({ store: data }),
-    store: data,
-    draft,
-    deletions: browserCountsDeletions(),
-  });
   const results = new ResultsBrowser({
     data,
     describe: (program) => engine.describe(program),
+    describeTool: (tool) => engine.describeTool(tool),
     runs: coordinator.state,
     verification: VERIFICATION_TABLE,
   });
@@ -106,9 +160,23 @@ export function createApp(options: AppOptions = {}): App {
     page: browserPage,
     runs: coordinator.state,
     draft: draft.state,
+    tools,
     probe: () => data.storageInfo(),
     checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
   });
-  return { coordinator, draft, examples, counts, results, attention, availability, usesFakeEngine: ENGINE_ASSETS === null };
+  return {
+    coordinator,
+    draft,
+    toolDraft,
+    maskingDraft,
+    blastFormatterDraft,
+    makeblastdbDraft,
+    examples,
+    counts,
+    results,
+    attention,
+    availability,
+    usesFakeEngine: ENGINE_ASSETS === null,
+  };
 }

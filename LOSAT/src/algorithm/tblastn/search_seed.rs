@@ -128,7 +128,7 @@ pub(super) fn tblastn_report_mask_intervals(
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_def.h:141-150
-//     struct { Uint4 q_off; Uint4 s_off; } qs_offsets;
+// Pairs the query and subject seed offsets (`q_off`, `s_off`) of `qs_offsets`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:808-812:
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -248,12 +248,15 @@ fn x_build_compressed(
                 "-word_size {word_length} (the compressed lookup table) is not supported by LOSAT's TBLASTN"
             )
         })?
-        .map_err(|()| {
-            anyhow::anyhow!(
+        .map_err(|_| {
+            // NCBI builds the table of each query batch in its search (`CLocalBlast`), after it
+            // has printed the reports of the batches before: the refusal of its heap's corruption
+            // comes after them (`blastinput::app::ErrorAfterBatchReports`).
+            anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
                 "-threshold {} with the compressed lookup table of -word_size {} is not supported by LOSAT's TBLASTN: the neighboring words of a query batch fill NCBI BLAST+'s 1024 overflow banks, past which NCBI BLAST+ 2.17.0 writes and corrupts its heap",
                 f64::from(threshold) / 100.0,
                 word_length
-            )
+            )))
         })
 }
 
@@ -842,17 +845,20 @@ pub(super) fn x_scan_plan(
 /// Scan one unit and hand every filled offset
 /// array to `on_pairs` in scan order, as NCBI c++/src/algo/blast/core/
 /// aa_ungapped.c:492-516 consumes it (a loop of `i` from 0 while it is below `hits`).
-/// `subject` holds the unit's frame from the chunk's first residue on (the frame's `aa_seq`
-/// from `1 + chunk.offset`, or the residues the unit translated, `x_unit_residues`).
+/// `subject` holds the unit's frame from `lead` residues before the chunk's first one on (the
+/// frame's `aa_seq` from `1 + chunk.offset - lead`, or the residues the unit translated,
+/// `x_unit_residues`), `lead` being `common::translated_chunks::scan_lead` of the unit's ranges
+/// (0 for ranges in order); the pairs are at the chunk's offsets.
 #[inline(always)]
 pub(super) fn x_scan_unit(
     plan: &XScanPlan,
     unit: usize,
     subject: &[u8],
+    lead: usize,
     pairs: &mut Vec<BlastOffsetPair>,
     on_pairs: impl FnMut(&[BlastOffsetPair]),
 ) {
-    x_scan_unit_of::<true>(plan, unit, subject, pairs, on_pairs)
+    x_scan_unit_of::<true>(plan, unit, subject, lead, pairs, on_pairs)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:494-502 and 760-764
@@ -864,9 +870,27 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     plan: &XScanPlan,
     unit: usize,
     subject: &[u8],
+    lead: usize,
     pairs: &mut Vec<BlastOffsetPair>,
     mut on_pairs: impl FnMut(&[BlastOffsetPair]),
 ) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306 and
+    // c++/src/algo/blast/core/blast_aascan.c:76-77, :110
+    // A later range of masks stored out of order can start before the chunk: NCBI scans the
+    // frame's letters there and keeps the hits at the chunk's offsets (below 0, as Uint4). The
+    // scan reads `subject` from `lead` residues before the chunk on the ranges moved by `lead`,
+    // and the pairs are moved back (`x_pairs_at_chunk`) before `on_pairs` takes them.
+    debug_assert_eq!(
+        lead,
+        crate::algorithm::common::translated_chunks::scan_lead(&plan.subject.units[unit].2)
+    );
+    let lead_i32 = lead as i32;
+    let mut on_pairs = |pairs: &mut [BlastOffsetPair]| {
+        if lead > 0 {
+            crate::algorithm::tblastx::blast_aascan::x_pairs_at_chunk(pairs, lead);
+        }
+        on_pairs(&*pairs)
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1018-1019
     // The scan variant of the unit is chosen once per table, as NCBI picks one scansub: the
     // compressed table's (`x_scan_compressed_call`, range by range as below), or one of the
@@ -881,6 +905,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
             let pair_capacity = plan.pair_capacity as i32;
             let word_length = x_compressed_word_length(table);
             for (range_index, &(left, right)) in ranges.iter().enumerate() {
+                let (left, right) = (left + lead_i32, right + lead_i32);
                 let mut end = right - word_length;
                 if range_index == 0 && end < left {
                     if !CLAMP {
@@ -898,7 +923,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
                         pair_capacity,
                         &mut scan_range,
                     );
-                    on_pairs(&pairs[..hits as usize]);
+                    on_pairs(&mut pairs[..hits as usize]);
                 }
             }
             return;
@@ -935,11 +960,12 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
     // The scan calls of the unit, for LOSAT_X_STATS.
     let mut x_calls = 0u64;
     for (range_index, &(left, right)) in ranges.iter().enumerate() {
+        let (left, right) = (left + lead_i32, right + lead_i32);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:496-501
         let mut end = right - lookup.word_length;
         if range_index == 0 && end < left {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-765 and
-            // c++/src/algo/blast/core/masksubj.inl:58-59
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:762-769 and
+            // c++/src/algo/blast/core/masksubj.inl:50-57
             // The one-hit word finder's loop does not start on a first range shorter than a
             // word, so `scansub`, which would step to the next ranges, is never called: the unit
             // has no hit.
@@ -955,7 +981,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
             // the six frames. NULLB is NCBIstdaa '-', whose scores are BLAST_SCORE_MIN, so no
             // neighbor word holds it, and no query word does (NCBI's FASTA reader drops hyphens;
             // TBLASTN takes no PSSM): NCBI's scan finds no hit, and the word is not scanned here
-            // (TBLASTX does the same, tblastx/blast_engine/run_impl.rs).
+            // (TBLASTX does the same, tblastx/blast_engine/word_finder.rs).
             if left as usize + lookup.word_length as usize > subject.len() {
                 continue;
             }
@@ -994,7 +1020,7 @@ pub(super) fn x_scan_unit_of<const CLAMP: bool>(
                     &mut scan_range,
                 )
             };
-            on_pairs(&pairs[..hits as usize]);
+            on_pairs(&mut pairs[..hits as usize]);
             x_calls += 1;
         }
     }
@@ -1030,6 +1056,56 @@ fn x_scan_compressed_call(
             table.scan_subject::<X_TBLASTN>(subject, &range, pairs, pair_capacity, scan_range)
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-505
+/// Scans the single word at the start of a hard chunk shorter than the word (`word_letters` holds
+/// `word_size` residues followed by a sentinel 0) against `lookup` and returns the matching query
+/// offsets in NCBI's scan order.
+#[cold]
+#[inline(never)]
+pub(super) fn x_one_word_hits(
+    lookup: &XPlanLookup,
+    word_letters: &[u8],
+    word_size: i32,
+    pairs: &mut Vec<BlastOffsetPair>,
+    pair_capacity: usize,
+) -> Vec<i32> {
+    let min_cap = match lookup {
+        XPlanLookup::Aa(aa) => pair_capacity.max(aa.longest_chain.max(1) as usize),
+        XPlanLookup::Compressed(_) => pair_capacity.max(1),
+    };
+    if pairs.len() < min_cap {
+        pairs.resize(min_cap, BlastOffsetPair::default());
+    }
+    let cap_i32 = min_cap as i32;
+    let mut out = Vec::new();
+    let range = [(0i32, word_size)];
+    let mut scan_range = [0i32, 0, 0];
+    while scan_range[1] <= scan_range[2] {
+        let hits = match lookup {
+            XPlanLookup::Aa(aa) => {
+                crate::algorithm::tblastx::blast_aascan::s_blast_aa_scan_subject(
+                    aa,
+                    word_letters,
+                    &range,
+                    pairs,
+                    cap_i32,
+                    &mut scan_range,
+                )
+            }
+            XPlanLookup::Compressed(table) => x_scan_compressed_call(
+                table,
+                word_letters,
+                (0, word_size),
+                pairs,
+                cap_i32,
+                &mut scan_range,
+            ),
+        };
+        out.extend(pairs[..hits as usize].iter().map(|p| p.q_off as i32));
+    }
+    out
 }
 
 #[cfg(test)]

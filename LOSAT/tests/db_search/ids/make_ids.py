@@ -115,7 +115,33 @@ sequence data` where it fails): `ntag_t5.*` from `nordtag.fna`, `nlook_t4.*` (ve
 tests/seqdb/taxdb/offset_last_past_end; `pfw_weak_v5.*` from `pfw_weak.faa` (`sp||NAMEY`, `sp|P00042.1|NAMEY`, which
 the query `pfw_q6.faa` matches exactly, `gb|FFF00099.1|` and `gnl|BL_ORD_ID|0` with a text tag, whose hit psiblast ranks
 last); and `pfw_bad/ntag_t5.*`, a copy of `ntag_t5` whose accession table's leaf page (page 6 of the `.ndb`) has its
-flags zeroed, so that the lookup of an accession fails on the file. `--pfwarn-only` builds only these. Line DBID
+flags zeroed, so that the lookup of an accession fails on the file. `--pfwarn-only` builds only these. Line NP
+item O4b2-10 (a lookup that throws on its id ends NCBI's prefetch loads in the order of the batch's Seq-id handles):
+`ntagx_t5.*` from `nordtagx.fna` (`gnl|BL_ORD_ID|x002`, a packed text tag whose lookup fails, with `gb|FFF00093.1|`,
+and `gb|FFF00094.1|`, whose handle comes after it), `ntagc_t5.*` from `nordtagc.fna` (`gb|FFF00010.1|` before
+`gnl|BL_ORD_ID|x050`, `gb|FFF00090.1|` after it) with the taxids of `nordtagc.taxid_map` (99990, and 150 for
+`gb|FFF00090.1|`: the slot of 99990 in a volume's taxonomy cache), and their protein copies `ptagx_t5.*` from
+`pordtagx.faa` and `ptagc_t5.*` from `pordtagc.faa` (`pordtagc.taxid_map`); every other sequence with taxid 99990.
+For the loads that a failed lookup leaves to NCBI's data source's cache of 10 (query `pordslot_q.faa`):
+`pslot11_t5.*` from `pordslot11.faa` (`gb|FFF00090.1|` taxid 150, the best hit, then `gb|FFF00011.1|` to
+`gb|FFF00001.1|` taxid 99990, then the failing `gnl|BL_ORD_ID|x050`, the worst hit), `pslot12_t5.*` and `pslot10_t5.*`
+the same with 12 and 10 loads before the failure (`pordslot12.faa`, `pordslot10.faa`), `pslotc_t5.*` the control with
+`gb|FFF00050.1|` in place of the failing id (`pordslotc.faa`), and `pslotr_t5.*` and `pslotm_t5.*` (`pordslotr.faa`,
+`pordslotm.faa`, the taxids of `pordslot11.taxid_map`) with `gb|FFF00011.1|` and `gb|FFF00001.1|` the best hit, for
+the order in which the cache takes them; `ptie_t5.*` and `ptie150_t5.*` from `pordtie.faa` (`gb|FFF00010.1|`,
+`gb|FFF00050.1|` of the failing tag's packed number, the failing `gnl|BL_ORD_ID|x050`, `gb|FFF00090.1|` taxid 150),
+`gb|FFF00050.1|` with taxid 99990 (`pordtie.taxid_map`) or 150 (`pordtie150.taxid_map`); and the aliases
+`pvab_t5.pal` (`pva_t5` from `pordva.faa`: a load before the failing tag and the tag, `pvb_t5` from `pordvb.faa`: a
+load after it) and `pvcd_t5.pal` (`pvc_t5`, `pvd_t5` from `pordvc.faa`, `pordvd.faa`: the tag and a load after it, a
+load before it), taxid 99990. For the loads of other slots that the cache counts (re-review of item O4b2-10, R2-1):
+`pslotmix_t5.*` from `pordslotmix.faa` (as `pslot11_t5`, with `gb|FFF00001.1|` of taxid 9606) and `pslotmix12_t5.*`
+from `pordslotmix12.faa` (`gb|FFF00011.1|` of taxid 9606, then `gb|FFF00010.1|` to `gb|FFF00001.1|` of 99990); for a
+load of the failure's key after which the cache drops it (R2-2): `pslottie_t5.*` from `pordslottie.faa`
+(`gb|FFF00010.1|` to `gb|FFF00001.1|` and `gb|FFF00050.1|` of 99990, the failing `gnl|BL_ORD_ID|x050`); for a scope that
+resolves such a load (R2-1): `pslotscope_t5.*` from `pordslotscope.faa` (as `pslotmix_t5`, but `gb|FFF00001.1|` is half
+the first query of `pordslotscope_q.faa`, whose only hit it is, so that a batch of that query alone reads it before the
+second query's batch); each with the taxids of its `.taxid_map`. `nordtag_rc.fna` is the reverse complement of `nordtag_q.fna` (every BLASTN alignment
+on the query's minus strand). `--pfworder-only` builds only these. Line DBID
 weakbatch (psiblast's rounds read the sequences before the cut for the next PSSM): `wkb_e3_v5.*` from `wkb_e3.faa`
 (`gb|FFF00043.1|`, `gb|ZZZ00001.1|`, then `gb|FFF00043|`, which the lookup finds as the first) and `wkb_p1_v5.*` from
 `wkb_p1.faa` (the same with `gb|FFF00043|` a weak hit above -inclusion_ethresh and `gb|WWW00001.1|` before it), for the
@@ -137,7 +163,10 @@ through `prd_zunf.pal` (the lookup gives Y, whose kept definition line does not 
 (`gnl|BL_ORD_ID|0` stored with a text tag, which makes the lookup throw: NCBI warns and goes on) and its version 4 copy
 `prd_otag_4`; `prd_wk5` (Y `ref|AAA00001.1|` kept by nothing, C `gb|AAA00001.2|` read first and matched weakly to A) and
 `prd_ah4` (Y `lcl|AAA00001.1`, A `gb|AAA00001.1|`, Z `gb|ZZZ00001.1|` with `emb|AAA00001.1|` in its second definition
-line: another sequence also holds A's id); `prd_txself` (A itself, `gb|AAA00001.1|`, with taxid 99990 by
+line: another sequence also holds A's id), with `prd_ahz1` and `prd_aha1` (review 1 of line DBID holdrec, H3: the same shape with
+the packed numbers apart, Z `gb|ZZZ00001.1|` before A `gb|AAA00002.1|` in the prefetch's order, so that Z's second line
+registers A's id first and NCBI reads Z, and A `gb|AAA00001.1|` before Z `gb|ZZZ00002.1|`, so that A's lookup gives Y and
+NCBI warns); `prd_txself` (A itself, `gb|AAA00001.1|`, with taxid 99990 by
 `-taxid_map prd_txself.map`, B without; the PSSM's own load reads the taxonomy database).
 Review 2 of that line: `prd_xg0y` (Y `gnl|DB|OTHER ^A gnl|DB|SEQA`) and `prd_xga` (A `gnl|DB|SEQA`, B) through
 `prd_xg.pal` (NCBI's scope reads Y's second definition line, which holds A's id); `prd_tw0y` (Y
@@ -303,6 +332,44 @@ def build_pfwarn(args: argparse.Namespace) -> None:
         (bad / path.name).write_bytes(bytes(data))
 
 
+def build_pfworder(args: argparse.Namespace) -> None:
+    for name, fasta, dbtype, taxids in (("ntagx_t5", "nordtagx.fna", "nucl", None),
+                                        ("ntagc_t5", "nordtagc.fna", "nucl", "nordtagc.taxid_map"),
+                                        ("ptagx_t5", "pordtagx.faa", "prot", None),
+                                        ("ptagc_t5", "pordtagc.faa", "prot", "pordtagc.taxid_map"),
+                                        ("pslot11_t5", "pordslot11.faa", "prot", "pordslot11.taxid_map"),
+                                        ("pslot12_t5", "pordslot12.faa", "prot", "pordslot12.taxid_map"),
+                                        ("pslot10_t5", "pordslot10.faa", "prot", "pordslot10.taxid_map"),
+                                        ("pslotc_t5", "pordslotc.faa", "prot", "pordslotc.taxid_map"),
+                                        ("pslotr_t5", "pordslotr.faa", "prot", "pordslot11.taxid_map"),
+                                        ("pslotm_t5", "pordslotm.faa", "prot", "pordslot11.taxid_map"),
+                                        ("ptie_t5", "pordtie.faa", "prot", "pordtie.taxid_map"),
+                                        ("ptie150_t5", "pordtie.faa", "prot", "pordtie150.taxid_map"),
+                                        ("pslotmix_t5", "pordslotmix.faa", "prot", "pordslotmix.taxid_map"),
+                                        ("pslotmix12_t5", "pordslotmix12.faa", "prot", "pordslotmix12.taxid_map"),
+                                        ("pslottie_t5", "pordslottie.faa", "prot", "pordslottie.taxid_map"),
+                                        ("pslotscope_t5", "pordslotscope.faa", "prot", "pordslotscope.taxid_map"),
+                                        ("pva_t5", "pordva.faa", "prot", None), ("pvb_t5", "pordvb.faa", "prot", None),
+                                        ("pvc_t5", "pordvc.faa", "prot", None), ("pvd_t5", "pordvd.faa", "prot", None)):
+        if taxids is None:
+            taxid_args, title = ["-taxid", "99990"], "taxid 99990"
+        else:
+            # The map's taxids, the largest first ("taxids 99990 and 150", "taxids 99990, 9606 and 150").
+            named = sorted({int(line.split()[1]) for line in (HERE / taxids).read_text().splitlines() if line.strip()},
+                           reverse=True)
+            listed = ", ".join(str(taxid) for taxid in named[:-1]) + f" and {named[-1]}"
+            taxid_args, title = ["-taxid_map", str(HERE / taxids)], f"taxids {listed}"
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / fasta), "-dbtype", dbtype, "-parse_seqids",
+             "-blastdb_version", "5", *taxid_args, "-title", f"{name} (parsed Seq-ids, {title})",
+             "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
+    for alias, names in (("pvab_t5", "pva_t5 pvb_t5"), ("pvcd_t5", "pvc_t5 pvd_t5")):
+        (args.out / f"{alias}.pal").write_text(
+            f"#\n# Alias file of line NP, item O4b2-10\n#\nTITLE {alias} (two databases, parsed Seq-ids, taxid 99990)\n"
+            f"DBLIST {names}\n")
+
+
 def build_weakbatch(args: argparse.Namespace) -> None:
     for name, fasta in (("wkb_e3_v5", "wkb_e3.faa"), ("wkb_p1_v5", "wkb_p1.faa")):
         subprocess.run(
@@ -335,6 +402,7 @@ def build_pssmread(args: argparse.Namespace) -> None:
                                  ("prd_zunf0y", "prd_zunf0y.faa", "5"), ("prd_zunfa", "prd_zunfa.faa", "5"),
                                  ("prd_otag", "prd_otag.faa", "5"), ("prd_otag_4", "prd_otag.faa", "4"),
                                  ("prd_wk5", "prd_wk5.faa", "5"), ("prd_ah4", "prd_ah4.faa", "5"),
+                                 ("prd_ahz1", "prd_ahz1.faa", "5"), ("prd_aha1", "prd_aha1.faa", "5"),
                                  ("prd_txself", "prd_txself.faa", "5"),
                                  ("prd_xg0y", "prd_xg0y.faa", "5"), ("prd_xga", "prd_xga.faa", "5"),
                                  ("prd_tw0y", "prd_tw0y.faa", "5"), ("prd_twa", "prd_twa.faa", "5"),
@@ -417,6 +485,16 @@ def build_join(args: argparse.Namespace) -> None:
             f"DBLIST {names}\n")
 
 
+def build_lru(args: argparse.Namespace) -> None:
+    """Line DBID hr-1 f1 (review 1, M1): CBlastDbDataLoader::m_Ids 1,000-handle LRU eviction."""
+    for name in ("lru12x100", "lru9x100", "lru12x1"):
+        subprocess.run(
+            [str(args.ncbi_bin / "makeblastdb"), "-in", str(HERE / f"{name}.faa"),
+             "-dbtype", "prot", "-parse_seqids", "-blastdb_version", "5",
+             "-title", f"{name} (parsed Seq-ids)", "-out", str(args.out / name)],
+            check=True, stdout=subprocess.DEVNULL)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--ncbi-bin", required=True, type=Path)
@@ -429,11 +507,13 @@ def main() -> int:
     ap.add_argument("--tabfields-only", action="store_true", help="build only the database of line DBID tabfields")
     ap.add_argument("--pfbatch-only", action="store_true", help="build only the database of line DBID pfbatch")
     ap.add_argument("--pfwarn-only", action="store_true", help="build only the databases of line DBID pfwarn")
+    ap.add_argument("--pfworder-only", action="store_true", help="build only the databases of line NP item O4b2-10")
     ap.add_argument("--weakbatch-only", action="store_true", help="build only the databases of line DBID weakbatch")
     ap.add_argument("--pssmrows-only", action="store_true", help="build only the databases of line DBID pssmrows")
     ap.add_argument("--pssmread-only", action="store_true", help="build only the databases of line DBID pssmread")
     ap.add_argument("--taxrow-only", action="store_true", help="build only the databases of line DBID taxrow")
     ap.add_argument("--pircase-only", action="store_true", help="build only the databases of line DBID pircase")
+    ap.add_argument("--lru-only", action="store_true", help="build only the databases of line DBID hr-1 f1 (m_Ids LRU)")
     args = ap.parse_args()
     if args.weak_only:
         build_weak(args)
@@ -459,6 +539,9 @@ def main() -> int:
     if args.pfwarn_only:
         build_pfwarn(args)
         return 0
+    if args.pfworder_only:
+        build_pfworder(args)
+        return 0
     if args.weakbatch_only:
         build_weakbatch(args)
         return 0
@@ -473,6 +556,9 @@ def main() -> int:
         return 0
     if args.pircase_only:
         build_pircase(args)
+        return 0
+    if args.lru_only:
+        build_lru(args)
         return 0
     variants = [r for r in records(SEQID / "variants.fa") if r[1:].split()[0] not in DROPPED_VARIANTS]
     all_records = (records(SEQID / "prot_ids.fa") + records(SEQID / "prot_extra.fa") + variants
@@ -602,9 +688,11 @@ def main() -> int:
     build_tabfields(args)
     build_pfbatch(args)
     build_pfwarn(args)
+    build_pfworder(args)
     build_weakbatch(args)
     build_pssmrows(args)
     build_pssmread(args)
+    build_lru(args)
     return 0
 
 

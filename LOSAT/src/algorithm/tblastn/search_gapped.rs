@@ -12,9 +12,9 @@ use crate::algorithm::blastp::encoding::encode_protein_query_frame_with_seg;
 use crate::algorithm::blastp::gapalign::{
     gapped_start_window, protein_identities_from_edit_ops, GapAlignScratch,
 };
-use crate::algorithm::common::translated_chunks::TranslatedChunk;
+use crate::algorithm::common::translated_chunks::{frame_length, ChunkLetters, TranslatedChunk};
 use crate::algorithm::tblastx::translation::{
-    frame_length, translate_frame_into, x_codon_residues, x_codons_into, QueryFrame,
+    translate_frame_into, x_codon_residues, x_codons_into, QueryFrame,
 };
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -25,8 +25,8 @@ use crate::utils::seg::SegParams;
 use anyhow::{bail, Context, Result};
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:96-103,126-143:
-// typedef struct BlastSeg { Int2 frame; Int4 offset, end, gapped_start; } BlastSeg;
-// typedef struct BlastHSP { Int4 score; ... BlastSeg query, subject; } BlastHSP;
+// Mirrors `BlastSeg` (frame, offset, end, and gapped start) and `BlastHSP` (score with
+// query and subject segments).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct GappedHsp {
     pub frame: i8,
@@ -37,6 +37,50 @@ pub(super) struct GappedHsp {
     pub s_start: i32,
     pub s_end: i32,
     pub s_gapped_start: i32,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1464-1537,2857-3035
+impl crate::core::blast_hits::ChunkMergeHsp for GappedHsp {
+    fn merge_context(&self) -> i32 {
+        0
+    }
+    fn merge_subject_frame(&self) -> i32 {
+        i32::from(self.frame)
+    }
+    fn merge_q_start(&self) -> i32 {
+        self.q_start
+    }
+    fn merge_q_end(&self) -> i32 {
+        self.q_end
+    }
+    fn merge_s_start(&self) -> i32 {
+        self.s_start
+    }
+    fn merge_s_end(&self) -> i32 {
+        self.s_end
+    }
+    fn merge_score(&self) -> i32 {
+        self.score
+    }
+    fn merge_q_gapped_start(&self) -> i32 {
+        self.q_gapped_start
+    }
+    fn merge_s_gapped_start(&self) -> i32 {
+        self.s_gapped_start
+    }
+    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+        self.q_start = q_start;
+        self.q_end = q_end;
+        self.s_start = s_start;
+        self.s_end = s_end;
+    }
+    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+        self.q_gapped_start = q_gapped_start;
+        self.s_gapped_start = s_gapped_start;
+    }
+    fn set_merge_score(&mut self, score: i32) {
+        self.score = score;
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-536,583-605;
@@ -95,7 +139,7 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
             .then(a.q_start.cmp(&b.q_start))
     });
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500:
-    // if (init_hitlist->total == 0) continue; GetGappedScore is skipped.
+    // Skip `GetGappedScore` when the initial hit list is empty.
     if frame_initial.is_empty() {
         return Ok(Vec::new());
     }
@@ -117,8 +161,8 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
     for hit in frame_initial {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2371-2468:
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:212-229:
-        // s_GetQueryStrandOffset(query_info, context) returns the protein context's
-        // query_offset, which is also used by containment and insertion.
+        // `s_GetQueryStrandOffset` returns the protein context's `query_offset`,
+        // which is also used by containment and insertion.
         let context = context_offsets.partition_point(|&offset| offset <= hit.q_seed as i32) - 1;
         let context_offset = context_offsets[context];
         let query_sequence = &query_frames[context].aa_seq[1..1 + queries[context].len()];
@@ -138,41 +182,49 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
         }
         let q_start = usize::try_from(hit.q_start - context_offset)
             .context("negative context-local initial query start")?;
-        let s_start = usize::try_from(hit.s_start).context("negative initial subject start")?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3936-3953:
-        //     subject->sequence, gap_align->sbp, q_start, length, s_start, length);
-        // status = s_BlastProtGappedAlignment(...);
-        // A negative Int4 length comes only from the one-hit word finder (`-window_size 0`,
-        // aa_ungapped.c:1054,1083); NCBI reads it as Uint4 (`gapped_start_int4`), and its window
-        // may read past the context and the chunk (`x_gapped_start_negative`).
-        let q_gapped_start = if ONE_HIT && hit.length < 0 {
-            x_gapped_start_negative(
-                score,
-                one_hit,
-                query_sequence,
-                frame,
-                chunk,
-                subject_frame,
-                q_start,
-                s_start,
-                hit.length,
-                matrix,
-            )?
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3404,3936-3953:
+        // Selects the gapped alignment start and runs `s_BlastProtGappedAlignment`.
+        // An initial alignment starting before its chunk (`-db_soft_mask` with masks stored out of
+        // order) reaches here only with length in 0 to HSP_MAX_WINDOW and its middle in the chunk
+        // (`x_crashes_ncbi` refused the rest): NCBI sets its gapped start to its middle without
+        // reading a letter. A negative Int4 length comes only from the one-hit word finder
+        // (`-window_size 0`, aa_ungapped.c:1054,1083); NCBI reads it as Uint4
+        // (`gapped_start_int4`), and its window may read past the context and the chunk
+        // (`x_gapped_start_negative`).
+        let q_gapped_start = if hit.s_start < 0 {
+            x_gapped_start_before_chunk_middle(q_start, hit)?
         } else {
-            let length = usize::try_from(hit.length).context("negative initial HSP length")?;
-            score.gapped_start(
-                query_sequence,
-                subject_sequence,
-                q_start,
-                length,
-                s_start,
-                matrix,
-            )
+            let s_start = hit.s_start as usize;
+            if ONE_HIT && hit.length < 0 {
+                x_gapped_start_negative(
+                    score,
+                    one_hit,
+                    query_sequence,
+                    frame,
+                    chunk,
+                    subject_frame,
+                    q_start,
+                    s_start,
+                    hit.length,
+                    matrix,
+                )?
+            } else {
+                let length = usize::try_from(hit.length).context("negative initial HSP length")?;
+                score.gapped_start(
+                    query_sequence,
+                    subject_sequence,
+                    q_start,
+                    length,
+                    s_start,
+                    matrix,
+                )
+            }
         };
-        let s_gapped_start = i64::from(hit.s_seed) + i64::try_from(q_gapped_start)?
-            - i64::from(hit.q_seed - u32::try_from(context_offset)?);
-        let s_gapped_start =
-            usize::try_from(s_gapped_start).context("negative gapped subject start")?;
+        let s_gapped_start = x_gapped_subject_start(
+            hit.s_seed,
+            i32::try_from(q_gapped_start)?,
+            i32::try_from(hit.q_seed)? - context_offset,
+        )?;
         let gapped = if ONE_HIT && s_gapped_start >= chunk.length {
             // Only the window of a negative length reaches past the chunk (`q_gapped_start` is
             // then `q_start + 5`: inside the frame's letters, or with a PSSM, for a chunk that ends
@@ -206,7 +258,7 @@ fn score_gapped_chunk<S: super::score::TbnScore, const ONE_HIT: bool>(
                 scratch,
             )
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3924-3927,4058:
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3924-3927,4058-4091:
         if gapped.score >= cutoff_scores[context] {
             let saved = GappedHsp {
                 frame: frame.frame,
@@ -407,7 +459,9 @@ impl XOneHitBuffers {
 /// which never straddles a node's middle: two of them split `[p, p]` the same way. The search
 /// stops where that first node would be made (`BlastIntervalTree::try_add_hsp`). Ranges in order
 /// inside the tree's bounds never make such a node, and only this word finder's HSPs are out of
-/// order or leave the bounds, so the other searches keep `add_hsp`.
+/// order or leave the bounds, so the other searches keep `add_hsp`. NCBI stops there in the search
+/// of a query batch, after it has printed the reports of the batches before: the refusal comes
+/// after them (`blastinput::app::ErrorAfterBatchReports`).
 #[cold]
 #[inline(never)]
 fn x_add_one_hit_hsp(
@@ -416,9 +470,11 @@ fn x_add_one_hit_hsp(
     context_offset: i32,
 ) -> Result<()> {
     if !tree.try_add_hsp(hsp, context_offset) {
-        bail!(
-            "TBLASTN -window_size 0: two one-hit alignments of negative length whose gapped starts lie at the end of their subject chunk or past it (alignments past the chunk, or of score 0 and no letters) make NCBI BLAST+ split a node of its interval tree without end (it does not finish the search there), which LOSAT does not support"
-        );
+        return Err(anyhow::Error::new(
+            crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
+                "TBLASTN -window_size 0: two one-hit alignments of negative length whose gapped starts lie at the end of their subject chunk or past it (alignments past the chunk, or of score 0 and no letters) make NCBI BLAST+ split a node of its interval tree without end (it does not finish the search there), which LOSAT does not support"
+            )),
+        ));
     }
     Ok(())
 }
@@ -538,6 +594,87 @@ fn x_score_only_past_chunk<S: super::score::TbnScore>(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3404,3942-3945,
+// 4300-4333
+// An initial alignment starting before its chunk crashes NCBI BLAST+ when:
+// - its length read as Uint4 exceeds HSP_MAX_WINDOW (11), including a negative one-hit length
+//   (`BlastGetStartForGappedAlignment` reads the subject at the start taken as Uint4, about 4 GiB
+//   past the frame); or
+// - its length is at most 11 (so the gapped start is the alignment's middle without reading a
+//   letter), and the subject gapped start still lies before the chunk (`Blast_SemiGappedAlign`
+//   reads the right extension from the subject at that start taken as Uint4).
+/// Whether a gapped search of `hit` crashes NCBI BLAST+ because `hit` starts before its chunk and
+/// either exceeds `HSP_MAX_WINDOW` (11, as `Uint4`, so negative lengths too) or has its middle
+/// before the chunk (PD-LOSAT-NCBI-DEFECTS, rule 3; series NP, M4b-T3).
+pub(super) fn x_crashes_ncbi(hit: &InitHsp) -> bool {
+    hit.s_start < 0
+        && (hit.length < 0
+            || hit.length > HSP_MAX_WINDOW as i32
+            || hit.s_start + hit.length / 2 < 0)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3401-3404
+/// The gapped query start (middle of the initial alignment, read from no letter, matrix and PSSM
+/// alike) of a non-crashing initial alignment that starts before its chunk. Out of line so the
+/// common gapped path keeps its code.
+#[cold]
+#[inline(never)]
+fn x_gapped_start_before_chunk_middle(q_start: usize, hit: &InitHsp) -> Result<usize> {
+    if hit.length < 0 || hit.length > HSP_MAX_WINDOW as i32 {
+        bail!(
+            "LOSAT internal error: negative-start initial alignment of length {} reached gapped scoring",
+            hit.length
+        );
+    }
+    Ok(q_start + (hit.length as usize) / 2)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3413,3936-3953,
+// 4300-4333 and c++/src/algo/blast/core/blast_itree.c:822-831
+/// The refusal (PD-LOSAT-NCBI-DEFECTS, rule 3; series NP, M4b-T3) of a gapped search of a unit
+/// that saved an initial HSP meeting [`x_crashes_ncbi`]: starting before its chunk (`-db_soft_mask`
+/// with masks stored out of order on a frame longer than 5,000,000 residues) and either longer
+/// than `HSP_MAX_WINDOW` (11, as `Uint4`) or with its middle before the chunk. Every gapped HSP
+/// saved in a chunk starts in the chunk, so none contains it; NCBI BLAST+ reads past its buffer
+/// (`BlastGetStartForGappedAlignment` or `Blast_SemiGappedAlign`) and ends with SIGSEGV. LOSAT
+/// stops the search there and names the sequence and frame.
+#[cold]
+#[inline(never)]
+fn x_gapped_start_before_chunk(
+    subject: super::x_subject_store::XPrelimSubject<'_>,
+    frame: i8,
+    chunk_offset: usize,
+) -> anyhow::Error {
+    let name = match subject {
+        super::x_subject_store::XPrelimSubject::Stream(stream, ordinal, _) => {
+            format!("database sequence {}", stream.seqdb().oid(ordinal as u32))
+        }
+        super::x_subject_store::XPrelimSubject::Nt(_) => "the subject".to_owned(),
+    };
+    anyhow::anyhow!(
+        "TBLASTN: {name}, frame {frame}: an initial alignment of the chunk from residue {} starts before the chunk (-db_soft_mask with masks stored out of order on a frame longer than 5,000,000 residues) and is longer than 11 residues or has its middle before the chunk, where NCBI BLAST+ reads past its buffer (a segmentation fault), which LOSAT does not support",
+        chunk_offset + 1
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3942-3945 and
+// c++/src/algo/blast/core/blast_aascan.c:110-113
+/// The subject's gapped start of an initial HSP: its seed (`s_seed`, the chunk's `Uint4` offset,
+/// which holds a seed before the chunk wrapped below 0) moved by the gapped start's distance from
+/// the query's seed, in NCBI's wrapping 32-bit sum, read as `Int4`. Both a seed at -1 whose HSP
+/// starts in the chunk and a short HSP starting before the chunk whose middle lies in the chunk
+/// (`x_gapped_start_before_chunk_middle`) give a start in the chunk (`>= 0`); a start below 0 is
+/// an internal error (such alignments are refused before by [`x_crashes_ncbi`] and
+/// [`x_gapped_start_before_chunk`]).
+pub(super) fn x_gapped_subject_start(
+    s_seed: u32,
+    q_gapped_start: i32,
+    q_seed: i32,
+) -> Result<usize> {
+    let start = s_seed.wrapping_add(q_gapped_start.wrapping_sub(q_seed) as u32) as i32;
+    usize::try_from(start).context("negative gapped subject start")
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058-1101 and
 // c++/src/algo/blast/core/blast_gapalign.c:4251-4258,4266-4281
 /// The refusal (PD-LOSAT-NCBI-DEFECTS, rule 3) of a gapped start past the NULLB after frame -3,
@@ -547,12 +684,15 @@ fn x_score_only_past_chunk<S: super::score::TbnScore>(
 /// (`TbnScore::GAPPED_START_PAST_FRAME`). NCBI's preliminary gapped alignment then reads the
 /// subject back from that start: the byte after the NULLB, which the buffer allocates and never
 /// sets, or memory past the buffer. Exception 3 covers the window's letters, not this alignment's.
+/// NCBI reads there in the search, after its prolog: the refusal comes after it
+/// (`blastinput::app::ErrorAfterBatchReports`, as every refusal of a step where NCBI's search
+/// crashes).
 #[cold]
 #[inline(never)]
 fn x_gapped_start_past_translation() -> anyhow::Error {
-    anyhow::anyhow!(
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
         "TBLASTN -in_pssm with -window_size 0: the gapped start of a one-hit alignment of negative length lies past the end of the subject's translation (NCBI BLAST+ reads past its buffer there), which LOSAT does not support"
-    )
+    )))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4609 and :569-575,
@@ -566,12 +706,14 @@ fn x_gapped_start_past_translation() -> anyhow::Error {
 /// (PD-LOSAT-NCBI-DEFECTS, rule 3). An HSP dropped before its traceback (below the cutoff,
 /// purged, contained, or cut by the hit list) leaves the search to go on, as does a start on the
 /// NULLB (defined: the fence, then the whole frame's NULLB, scored with the PSSM's '-' column).
+/// NCBI reads there in the search, after its prolog: the refusal comes after it
+/// (`blastinput::app::ErrorAfterBatchReports`).
 #[cold]
 #[inline(never)]
 fn x_traceback_start_past_frame() -> anyhow::Error {
-    anyhow::anyhow!(
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
         "TBLASTN -in_pssm with -window_size 0: the traceback of a one-hit alignment of negative length starts after the NULLB after its frame (NCBI BLAST+ reads a byte its translation does not set there), which LOSAT does not support"
-    )
+    )))
 }
 
 /// The refusal of `x_traceback_start_past_frame` for a gapped start at letter `s_start` of the window
@@ -612,6 +754,10 @@ pub(super) struct PreliminaryProfile<'a> {
     pub(super) gap_xdrop: i32,
     pub(super) gapped_cutoff: &'a [i32],
     pub(super) hsp_num_max: usize,
+    /// `score_options->gapped_calculation`: false for `-ungapped`, whose units save the initial
+    /// HSPs as they are (`BLAST_GetUngappedHSPList`, `ungapped_chunk_hsps`) and merge the chunks
+    /// of a frame on their diagonals only.
+    pub(super) gapped: bool,
     /// `-subject_besthit`: each frame's list is filtered after each merge of a chunk.
     pub(super) subject_besthit: bool,
 }
@@ -641,30 +787,32 @@ pub(super) fn preliminary_protein_hsps_for_search<S: super::score::TbnScore>(
 ) -> Result<Vec<(usize, GappedHsp)>> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:137 and
     // aa_ungapped.c:214-224 (cited at the units' word finder)
-    // Dispatch point: `-window_size 0` (no `multiple_hits`) takes the one-hit word finder, in an
-    // instance of its own (`ONE_HIT`), so that the two-hit units keep their code.
-    if profile.window == 0 {
-        x_preliminary_protein_hsps_by_unit::<S, true>(
-            queries,
-            subject,
-            db_gencode,
-            profile,
-            pool,
-            x_query_side,
-            x_subject,
-            score,
-        )
-    } else {
-        x_preliminary_protein_hsps_by_unit::<S, false>(
-            queries,
-            subject,
-            db_gencode,
-            profile,
-            pool,
-            x_query_side,
-            x_subject,
-            score,
-        )
+    // Dispatch point: `-window_size 0` or below (no `multiple_hits`) takes the one-hit word finder,
+    // in an instance of its own (`ONE_HIT`), so that the two-hit units keep their code.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:503,560-563
+    // NCBI extends the initial HSPs with gaps only in a gapped search; an ungapped search keeps
+    // them as the unit's HSPs (`ungapped_chunk_hsps`).
+    // Dispatch point: `-ungapped` takes the units that save the initial HSPs, in instances of
+    // their own (`UNGAPPED`), so that the gapped units keep their code.
+    macro_rules! units {
+        ($one_hit:literal, $ungapped:literal) => {
+            x_preliminary_protein_hsps_by_unit::<S, $one_hit, $ungapped>(
+                queries,
+                subject,
+                db_gencode,
+                profile,
+                pool,
+                x_query_side,
+                x_subject,
+                score,
+            )
+        };
+    }
+    match (profile.window <= 0, profile.gapped) {
+        (true, true) => units!(true, false),
+        (false, true) => units!(false, false),
+        (true, false) => units!(true, true),
+        (false, false) => units!(false, true),
     }
 }
 
@@ -761,6 +909,10 @@ pub(super) struct XQuerySide {
     /// EXPERIMENT (LOSAT_X_TBNUNITXLATE): the buffers of the units of the batch's plans without
     /// residues.
     unit_residues: XUnitResiduesPool,
+    /// The diagonal table of a window below 0 (`-window_size` of a hand-edited search strategy),
+    /// made by the batch's first unit and carried through all its units, as NCBI's one search
+    /// thread carries its table (`NegDiagonals`). Empty for a window of 0 or above.
+    negative_window: std::sync::Mutex<Option<super::search_init::NegDiagonals>>,
 }
 
 // No NCBI counterpart: the methods below create the shared query-side state and build its frames
@@ -774,6 +926,7 @@ impl XQuerySide {
             lookup: OnceLock::new(),
             compressed: Default::default(),
             unit_residues: XUnitResiduesPool::new(),
+            negative_window: std::sync::Mutex::new(None),
         }
     }
 
@@ -968,7 +1121,11 @@ impl Drop for XUnitResidues<'_> {
 // (lines 572-586) and the per-frame append (840-850) depend on the order, and
 // they run here afterwards, in that order, on one thread.  The offset pairs are
 // consumed straight from the scan buffer, so no per-frame seed list is kept.
-fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: bool>(
+fn x_preliminary_protein_hsps_by_unit<
+    S: super::score::TbnScore,
+    const ONE_HIT: bool,
+    const UNGAPPED: bool,
+>(
     queries: &[&[u8]],
     subject: super::x_subject_store::XPrelimSubject<'_>,
     db_gencode: u8,
@@ -1050,14 +1207,27 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
         scratch: M,
     }
     // The units end with NCBI's offset step instead of starting on a cleared table, and the
-    // sequential path below runs on this thread's kept buffers.
-    let state_on = |kept: Option<XUnitBuffers>| {
+    // sequential path below runs on this thread's kept buffers. `x_in_order`: a new table of
+    // `(last_hit, flag)` cells (below).
+    let state_on = |kept: Option<XUnitBuffers>, x_in_order: bool| {
         let (table, pairs, hits, scratch) = match kept {
             Some(kept) => (Some(kept.diagonals), kept.pairs, kept.hits, kept.scratch),
             None => (None, Vec::new(), Vec::new(), GapAlignScratch::new()),
         };
-        UnitState {
-            two_hit: S::x_two_hit(XTwoHit::with_table(
+        let two_hit = if x_in_order {
+            XTwoHit::x_with_layout(
+                false,
+                None,
+                query_sequence,
+                init_context_offsets,
+                profile.word_xdrop,
+                profile.word_cutoff,
+                profile.matrix,
+                profile.window,
+                profile.word_size,
+            )
+        } else {
+            XTwoHit::with_table(
                 table,
                 query_sequence,
                 init_context_offsets,
@@ -1066,26 +1236,54 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                 profile.matrix,
                 profile.window,
                 profile.word_size,
-            )),
+            )
+        };
+        UnitState {
+            two_hit: S::x_two_hit(two_hit),
             pairs,
             hits,
             scratch: S::unit_scratch(scratch),
         }
     };
     #[cfg(feature = "parallel")]
-    let new_state = || state_on(None);
+    let new_state = || state_on(None, false);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306,478-498,1377 and
+    // c++/src/algo/blast/core/aa_ungapped.c:516-547 and
+    // c++/src/algo/blast/core/blast_extend.c:87-107,162-173
+    // A unit whose scan reads letters before its chunk (`-db_soft_mask` masks stored out of order,
+    // `scan_lead`) or a `-db_hard_mask` subject recorded by `translated_walk` (`hard_start`:
+    // overlapping masks or a sequence that meets unwritten entries / clears inside it) runs all
+    // six frames' units in order on a fresh `(last_hit, flag)` diagonal table initialized to its
+    // `TableStart::New` offset.
+    let walked = match subject {
+        super::x_subject_store::XPrelimSubject::Stream(stream, ordinal, _) => {
+            stream.hard_start(ordinal)
+        }
+        super::x_subject_store::XPrelimSubject::Nt(_) => None,
+    };
+    let hard_start = if ONE_HIT && profile.window < 0 {
+        None
+    } else {
+        walked
+    };
+    let x_in_order = hard_start.is_some()
+        || plan.subject.units.iter().any(|(_, _, ranges)| {
+            crate::algorithm::common::translated_chunks::scan_lead(ranges) > 0
+        });
     let run_unit = |state: &mut UnitState<'_, S::Scratch>,
                     unit: usize|
      -> Result<Vec<(usize, GappedHsp)>> {
-        let (frame_index, chunk, _) = &plan.subject.units[unit];
+        let (frame_index, chunk, ranges) = &plan.subject.units[unit];
         let frame = &plan.subject.frames[*frame_index];
         let chunk = *chunk;
+        // The letters before the chunk that the unit's scan reads (masks stored out of order).
+        let x_lead = crate::algorithm::common::translated_chunks::scan_lead(ranges);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812
-        // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from the chunk's first residue on: the
-        // plan's, or for a plan without residues those the unit reads, translated into a buffer
-        // of the query batch (`XUnitResiduesPool`).
+        // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from `x_lead` residues before the chunk's
+        // first one on: the plan's, or for a plan without residues those the unit reads,
+        // translated into a buffer of the query batch (`XUnitResiduesPool`).
         let mut x_held = None;
-        let subject_residues: &[u8] = if frame.aa_seq.is_empty() {
+        let x_residues: &[u8] = if frame.aa_seq.is_empty() {
             let XPrelimSubject::Nt(SubjectNt::Packed(store)) = subject else {
                 bail!("TBLASTN: a plan without residues of a subject that is not packed");
             };
@@ -1094,17 +1292,30 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                 store,
                 db_gencode,
                 frame,
-                chunk,
+                TranslatedChunk {
+                    offset: chunk.offset - x_lead,
+                    length: chunk.length + x_lead,
+                    ..chunk
+                },
                 &mut held.1,
             )?;
             &held.1[range]
         } else {
-            &frame.aa_seq[1 + chunk.offset..]
+            &frame.aa_seq[1 + chunk.offset - x_lead..]
         };
+        let subject_residues = &x_residues[x_lead..];
         let subject_sequence = &subject_residues[..chunk.length];
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306
+        // The letters around the chunk for the extensions of the hits before it (a word past the
+        // chunk's last letter is never extended: `XTwoHit::pairs_on`).
+        let x_around = (x_lead > 0).then(|| ChunkLetters {
+            letters: &x_residues[..x_lead + chunk.length],
+            lead: x_lead,
+            length: chunk.length,
+        });
         // The buffers that the one-hit word finder's HSPs of negative length read (`-window_size
-        // 0` only).
-        let x_one_hit = if ONE_HIT {
+        // 0` only, in the gapped score).
+        let x_one_hit = if ONE_HIT && !UNGAPPED {
             Some(XOneHitBuffers::new(
                 &plan.subject.frames,
                 *frame_index,
@@ -1123,6 +1334,9 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
             scratch,
         } = state;
         hits.clear();
+        if x_around.is_some() {
+            two_hit.x_set_around(x_around);
+        }
         #[cfg(test)]
         probe_begin_unit(unit, frame.frame, chunk.offset);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:214-224
@@ -1133,8 +1347,41 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
         // their code), else the matrix's (BLOSUM62's or another's table).
         // An extension that cannot run (`x_pairs_one_hit`), reported after the table's exit.
         let mut x_one_hit_failed = None;
-        if ONE_HIT {
-            x_scan_unit_of::<false>(&plan, unit, subject_residues, pairs, |filled| {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157,162-175
+        // Dispatch point: a window below 0 (only a hand-edited search strategy gives one) takes
+        // the one-hit word finder on the batch's one table, which every unit of the batch
+        // finds as the unit before it left it (`NegDiagonals`; the units run in NCBI's order of
+        // one thread, `parallel` below). The two-hit and the other one-hit loops keep their code.
+        if ONE_HIT && profile.window < 0 {
+            let mut carried = x_query_side
+                .negative_window
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let table = carried.get_or_insert_with(|| {
+                super::search_init::NegDiagonals::new(
+                    query_sequence.len().saturating_sub(1),
+                    profile.window,
+                )
+            });
+            x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
+                #[cfg(test)]
+                probe_seeds(unit, frame.frame, chunk_offset, filled);
+                if let Err(error) = two_hit.x_pairs_one_hit_negative(
+                    table,
+                    score,
+                    frame.frame,
+                    chunk_offset,
+                    subject_sequence,
+                    filled,
+                    hits,
+                ) {
+                    x_one_hit_failed.get_or_insert(error);
+                }
+            });
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:805-807:
+            table.exit(chunk.ncbi_length);
+        } else if ONE_HIT {
+            x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
                 #[cfg(test)]
                 probe_seeds(unit, frame.frame, chunk_offset, filled);
                 if let Err(error) = two_hit.x_pairs_one_hit(
@@ -1150,7 +1397,7 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
             })
         } else {
             match (score.x_walks(), two_hit.x_ungap_matrix()) {
-                (Some(walks), _) => x_scan_unit(&plan, unit, subject_residues, pairs, |filled| {
+                (Some(walks), _) => x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
                     two_hit.x_pairs_bf_walks(
@@ -1162,7 +1409,7 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                         hits,
                     )
                 }),
-                (None, None) => x_scan_unit(&plan, unit, subject_residues, pairs, |filled| {
+                (None, None) => x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
                     // The two-hit loop of the units without a branch on the common outcomes
@@ -1172,7 +1419,7 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                 // Another matrix's byte-table walks (`XTwoHit::x_pairs_bf_of`), in a scan of its own
                 // so that BLOSUM62's keeps its code.
                 (None, Some(table)) => {
-                    x_scan_unit(&plan, unit, subject_residues, pairs, |filled| {
+                    x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
                         #[cfg(test)]
                         probe_seeds(unit, frame.frame, chunk_offset, filled);
                         two_hit.x_pairs_bf_of(
@@ -1187,10 +1434,15 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                 }
             }
         }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:608-609:
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:614,807:
         // Right after the scan, before anything that can fail, so that the table is ready for the
         // next unit whatever this one returns.
-        two_hit.exit(chunk.length);
+        if !(ONE_HIT && profile.window < 0) {
+            two_hit.exit(chunk.ncbi_length);
+        }
+        if x_around.is_some() {
+            two_hit.x_set_around(None);
+        }
         if ONE_HIT {
             if let Some(error) = x_one_hit_failed {
                 return Err(error);
@@ -1204,6 +1456,21 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500:
         if hits.is_empty() {
             return Ok(Vec::new());
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3404,3942-3945,
+        // 4300-4333 and c++/src/algo/blast/core/blast_itree.c:822-831
+        // Every gapped alignment saved in a chunk starts in the chunk, so an initial alignment
+        // starting before it is never skipped as contained; refuse exactly the alignments on which
+        // NCBI BLAST+ crashes (`x_crashes_ncbi`), in unit order, after the scan with NCBI's table.
+        if !UNGAPPED && x_lead > 0 && hits.iter().any(x_crashes_ncbi) {
+            return Err(x_gapped_start_before_chunk(
+                subject,
+                frame.frame,
+                chunk.offset,
+            ));
+        }
+        if UNGAPPED {
+            return Ok(ungapped_chunk_hsps(context_offsets, frame.frame, hits));
         }
         let gapped = score_gapped_chunk::<S, ONE_HIT>(
             queries,
@@ -1239,7 +1506,14 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
     // parallel (map_init gives each thread its own state); without one the loop below runs them in
     // order. The results are collected by unit index.
     let unit_count = plan.subject.units.len();
-    let parallel = pool.is_some_and(crate::utils::threading::SearchPool::enabled) && unit_count > 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175
+    // A window below 0 carries the diagonal table from unit to unit, so its units run in order on
+    // this thread, as the one search thread of NCBI's `-num_threads 1` does (`NegDiagonals`); so do
+    // the units of a subject whose scan reads letters before a chunk (`x_in_order`).
+    let parallel = pool.is_some_and(crate::utils::threading::SearchPool::enabled)
+        && unit_count > 1
+        && !x_in_order
+        && !(ONE_HIT && profile.window < 0);
     // No NCBI counterpart: stage report for the thread-use statistics; it does not change any value
     // NCBI computes.
     crate::utils::threading::report_stage("tblastn", "prelim_units", unit_count, parallel);
@@ -1259,22 +1533,83 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
         });
     }
     if purged.is_empty() {
-        let mut state = state_on(X_UNIT_STATE.take());
-        for unit in 0..unit_count {
-            purged.push(run_unit(&mut state, unit));
+        let mut state = state_on(
+            if x_in_order {
+                None
+            } else {
+                X_UNIT_STATE.take()
+            },
+            x_in_order,
+        );
+        if let Some(start) = hard_start {
+            use crate::algorithm::common::hard_chunk_walk::{ChunkWork, DiagonalWalk, TableStart};
+            state.two_hit.apply_table_start(TableStart::New(start))?;
+            let mut walk = DiagonalWalk::new(profile.word_size as i32, profile.window, 0, false);
+            walk.start_on_ncbi_table(start);
+            let mut walk_frame: Option<usize> = None;
+            for unit in 0..unit_count {
+                let (frame_index, chunk, _) = &plan.subject.units[unit];
+                if walk_frame != Some(*frame_index) {
+                    walk.frame(plan.subject.frames[*frame_index].aa_len);
+                    walk_frame = Some(*frame_index);
+                }
+                let clears = state.two_hit.offset() >= i32::MAX / 4;
+                let res = match walk.chunk(chunk.offset, chunk.ncbi_length) {
+                    ChunkWork::Words { .. } => run_unit(&mut state, unit),
+                    ChunkWork::OneWord => x_run_one_word_unit::<S, UNGAPPED>(
+                        &plan,
+                        unit,
+                        subject,
+                        queries,
+                        query_frames,
+                        query_sequence,
+                        context_offsets,
+                        total_query_length,
+                        profile,
+                        score,
+                        &mut state.two_hit,
+                        &mut state.pairs,
+                        &mut state.hits,
+                        &mut state.scratch,
+                    ),
+                    ChunkWork::Nothing => {
+                        state.two_hit.exit(chunk.ncbi_length);
+                        Ok(Vec::new())
+                    }
+                };
+                if clears {
+                    walk.clear();
+                }
+                purged.push(res);
+            }
+        } else {
+            if x_in_order && !(ONE_HIT && profile.window < 0) {
+                if let super::x_subject_store::XPrelimSubject::Stream(stream, ordinal, _) = subject
+                {
+                    let start = stream.lead_start(ordinal, profile.word_size, profile.window)?;
+                    state.two_hit.apply_table_start(
+                        crate::algorithm::common::hard_chunk_walk::TableStart::New(start),
+                    )?;
+                }
+            }
+            for unit in 0..unit_count {
+                purged.push(run_unit(&mut state, unit));
+            }
         }
-        let UnitState {
-            two_hit,
-            pairs,
-            hits,
-            scratch,
-        } = state;
-        X_UNIT_STATE.set(Some(XUnitBuffers {
-            diagonals: two_hit.into_table(),
-            pairs,
-            hits,
-            scratch: S::kept_scratch(scratch),
-        }));
+        if !x_in_order {
+            let UnitState {
+                two_hit,
+                pairs,
+                hits,
+                scratch,
+            } = state;
+            X_UNIT_STATE.set(Some(XUnitBuffers {
+                diagonals: two_hit.into_table(),
+                pairs,
+                hits,
+                scratch: S::kept_scratch(scratch),
+            }));
+        }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:581-584,844
     // Replay in NCBI order: the units of a frame are merged one by one (Blast_HSPListsMerge), then
@@ -1294,7 +1629,18 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
                 continue;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586:
-            per_frame = merge_adjusted_chunk(per_frame, unit_hsps, chunk, profile.hsp_num_max)?;
+            if walked.is_some() && chunk.overlap_past_list && !per_frame.is_empty() {
+                x_check_hard_merge_overlap(subject, chunk, &per_frame, &unit_hsps)?;
+            }
+            per_frame = merge_adjusted_chunk(
+                per_frame,
+                unit_hsps,
+                chunk,
+                profile.hsp_num_max,
+                !UNGAPPED,
+                x_subject_oid_value(subject),
+                plan.subject.frames[frame_index].frame,
+            )?;
             #[cfg(test)]
             probe_push(|| {
                 PreliminaryEvent::Merged(
@@ -1326,6 +1672,257 @@ fn x_preliminary_protein_hsps_by_unit<S: super::score::TbnScore, const ONE_HIT: 
         });
     }
     Ok(combined)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-505, 516-614
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3827-3953, 4246-4295
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:510-795
+/// Cold two-hit scan and gapped/ungapped stage for a `-db_hard_mask` chunk shorter than the word
+/// (`ChunkWork::OneWord`): scans the single word at the chunk's offset from the frame's stored
+/// letters through `common::hard_chunk_scan::OneWord` on TBLASTN's `(last_hit, flag)` table,
+/// advances the diagonal offset by `chunk.ncbi_length`, and runs either the ungapped list or the
+/// short-chunk gapped stage (refusing with `short_chunk_tree_refusal` where NCBI's interval tree
+/// splits without end).
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn x_run_one_word_unit<S: super::score::TbnScore, const UNGAPPED: bool>(
+    plan: &super::search_seed::XScanPlan,
+    unit: usize,
+    subject: super::x_subject_store::XPrelimSubject<'_>,
+    queries: &[&[u8]],
+    query_frames: &[QueryFrame],
+    query_sequence: &[u8],
+    context_offsets: &[i32],
+    total_query_length: i32,
+    profile: PreliminaryProfile<'_>,
+    score: S,
+    two_hit: &mut super::search_init::XTwoHit<'_>,
+    pairs: &mut Vec<crate::algorithm::tblastx::blast_aascan::BlastOffsetPair>,
+    hits: &mut Vec<InitHsp>,
+    scratch: &mut S::Scratch,
+) -> Result<Vec<(usize, GappedHsp)>> {
+    use crate::algorithm::common::hard_chunk_scan::{
+        short_chunk_tree_refusal, OneWord, WordContext,
+    };
+    let (frame_index, chunk, _) = &plan.subject.units[unit];
+    let frame = &plan.subject.frames[*frame_index];
+    let chunk = *chunk;
+    let chunk_offset = u32::try_from(chunk.offset)?;
+    let word_size_i32 = i32::try_from(profile.word_size)?;
+    anyhow::ensure!(
+        !frame.aa_seq.is_empty(),
+        "TBLASTN: one-word hard chunk reached a frame without residues"
+    );
+    let stored = &frame.aa_seq[1..1 + frame.aa_len];
+    let mut word_letters = Vec::with_capacity(profile.word_size + 1);
+    if chunk.offset < stored.len() {
+        let end = (chunk.offset + profile.word_size).min(stored.len());
+        word_letters.extend_from_slice(&stored[chunk.offset..end]);
+    }
+    word_letters.resize(profile.word_size + 1, 0);
+
+    let lookup_hits = super::search_seed::x_one_word_hits(
+        &plan.lookup,
+        &word_letters,
+        word_size_i32,
+        pairs,
+        plan.pair_capacity,
+    );
+    hits.clear();
+    let (mut ring, offset) = two_hit
+        .pair_ring()
+        .context("TBLASTN: one-word hard chunk requires a Pair diagonal table")?;
+    let test = OneWord {
+        query: query_sequence,
+        letters: &word_letters[..profile.word_size],
+        length: chunk.ncbi_length,
+        word: word_size_i32,
+        window: profile.window,
+        scores: crate::utils::matrix::protein_score_rows(profile.matrix),
+    };
+    test.test_on_with(
+        &mut ring,
+        &lookup_hits,
+        offset,
+        total_query_length,
+        |q, s_letter| score.residue_score(query_sequence, q, s_letter, profile.matrix),
+        |q| {
+            let ctx = context_offsets.partition_point(|&o| o <= q) - 1;
+            WordContext {
+                start: context_offsets[ctx],
+                x_drop: profile.word_xdrop[ctx],
+                cutoff: profile.word_cutoff[ctx],
+            }
+        },
+        |q, seed| {
+            hits.push(InitHsp {
+                frame: frame.frame,
+                chunk_offset,
+                q_seed: q as u32,
+                s_seed: 0,
+                q_start: seed.q_start,
+                s_start: seed.s_start,
+                length: seed.length,
+                score: seed.score,
+            });
+        },
+    );
+    two_hit.exit(chunk.ncbi_length);
+    super::search_init::XTwoHit::sort(hits);
+    if hits.is_empty() {
+        return Ok(Vec::new());
+    }
+    if UNGAPPED {
+        return Ok(ungapped_chunk_hsps(context_offsets, frame.frame, hits));
+    }
+    let s_max = chunk.ncbi_length.saturating_add(1);
+    let mut tree = BlastIntervalTree::new(0, total_query_length + 1, 0, s_max);
+    tree.reset_with_bounds_cells(
+        0,
+        total_query_length + 1,
+        0,
+        s_max,
+        x_grid_cells(hits.len()),
+    );
+    let mut results = Vec::new();
+    let subject_frame_sign = i32::from(frame.frame.signum());
+    for hit in hits.iter() {
+        let context = context_offsets.partition_point(|&o| o <= hit.q_seed as i32) - 1;
+        let context_offset = context_offsets[context];
+        let query_length = i32::try_from(queries[context].len())?;
+        let ctx_query = &query_frames[context].aa_seq[1..1 + queries[context].len()];
+        let initial_tree_hsp = TreeHsp {
+            query_offset: hit.q_start - context_offset,
+            query_end: hit.q_start - context_offset + hit.length,
+            subject_offset: hit.s_start,
+            subject_end: hit.s_start + hit.length,
+            score: hit.score,
+            query_frame: 0,
+            query_length,
+            query_context_offset: context_offset,
+            subject_frame_sign,
+        };
+        if tree.contains_hsp(&initial_tree_hsp, context_offset, 0) {
+            continue;
+        }
+        let q_start = usize::try_from(hit.q_start - context_offset)
+            .context("negative context-local initial query start")?;
+        let s_start = usize::try_from(hit.s_start).context("negative one-word subject start")?;
+        let length = usize::try_from(hit.length).context("negative one-word HSP length")?;
+        let q_gapped_start = score.gapped_start(
+            ctx_query,
+            &word_letters[..profile.word_size],
+            q_start,
+            length,
+            s_start,
+            profile.matrix,
+        );
+        let s_gapped_start = x_gapped_subject_start(
+            hit.s_seed,
+            i32::try_from(q_gapped_start)?,
+            i32::try_from(hit.q_seed)? - context_offset,
+        )?;
+        let letters = usize::try_from(chunk.ncbi_length)
+            .unwrap_or(0)
+            .max(s_gapped_start + 1)
+            .min(word_letters.len());
+        let gapped = score.score_only(
+            ctx_query,
+            &word_letters[..letters],
+            q_gapped_start,
+            s_gapped_start,
+            profile.matrix,
+            profile.gap_open,
+            profile.gap_extend,
+            profile.gap_xdrop,
+            scratch,
+        );
+        if gapped.score >= profile.gapped_cutoff[context] {
+            let saved = GappedHsp {
+                frame: frame.frame,
+                score: gapped.score,
+                q_start: gapped.query_start,
+                q_end: gapped.query_stop,
+                q_gapped_start: i32::try_from(q_gapped_start)?,
+                s_start: gapped.subject_start,
+                s_end: gapped.subject_stop,
+                s_gapped_start: i32::try_from(s_gapped_start)?,
+            };
+            let saved_tree_hsp = TreeHsp {
+                query_offset: saved.q_start,
+                query_end: saved.q_end,
+                subject_offset: saved.s_start,
+                subject_end: saved.s_end,
+                score: saved.score,
+                query_frame: 0,
+                query_length,
+                query_context_offset: context_offset,
+                subject_frame_sign,
+            };
+            if !tree.try_add_hsp(saved_tree_hsp, context_offset) {
+                return Err(short_chunk_tree_refusal(
+                    x_subject_oid(subject),
+                    "TBLASTN",
+                    chunk.ncbi_length,
+                ));
+            }
+            results.push((context, saved));
+        }
+    }
+    Ok(purge_preliminary_common_endpoints(results))
+}
+
+/// Database OID of `target` for refusal messages (`0` for in-memory subjects).
+fn x_subject_oid_value(target: super::x_subject_store::XPrelimSubject<'_>) -> u32 {
+    match target {
+        super::x_subject_store::XPrelimSubject::Stream(stream, ordinal, _) => {
+            stream.seqdb().oid(ordinal as u32).get()
+        }
+        super::x_subject_store::XPrelimSubject::Nt(_) => 0,
+    }
+}
+
+/// Database OID label of `target` for refusal messages (`"0"` for in-memory subjects).
+fn x_subject_oid(target: super::x_subject_store::XPrelimSubject<'_>) -> String {
+    x_subject_oid_value(target).to_string()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2873-2911
+/// Refuses a hard-chunk merge whose overlap NCBI reads past its list of ranges
+/// (`overlap_past_list`) when `merge_joins` would enter NCBI's join loop.
+#[cold]
+#[inline(never)]
+fn x_check_hard_merge_overlap(
+    prelim_subject: super::x_subject_store::XPrelimSubject<'_>,
+    chunk: TranslatedChunk,
+    per_frame: &[(usize, GappedHsp)],
+    unit_hsps: &[(usize, GappedHsp)],
+) -> Result<()> {
+    let hard = crate::core::subject_split::HardChunk {
+        offset: chunk.offset,
+        length: chunk.ncbi_length,
+        residual: 0,
+        full_range: chunk.full_range,
+        range: 0,
+        overlap: chunk.overlap,
+        overlap_past_list: true,
+    };
+    let offset = i32::try_from(chunk.offset)?;
+    if crate::algorithm::common::hard_chunk_scan::merge_joins(
+        &hard,
+        per_frame.iter().map(|(_, h)| h.s_end),
+        unit_hsps.iter().map(|(_, h)| h.s_start + offset),
+    ) {
+        return Err(
+            crate::algorithm::common::hard_chunk_scan::short_chunk_merge_refusal(
+                x_subject_oid(prelim_subject),
+                "TBLASTN",
+            ),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1417,8 +2014,8 @@ fn probe_event(unit: usize, event: impl FnOnce() -> PreliminaryEvent) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:525-552:
-// GetGappedScore returns hsp_list; immediately afterward the same list is
-// passed to Blast_HSPListPurgeHSPsWithCommonEndpoints(..., TRUE).
+// `GetGappedScore` returns the HSP list; immediately afterward the same list is
+// passed to `Blast_HSPListPurgeHSPsWithCommonEndpoints` with endpoint purging enabled.
 // The hook edits that input for comparison-only artificial NCBI input states.
 /// Records `Gapped`, applies the purge-input hook, and returns the (edited) gapped list for the
 /// search's purge.
@@ -1660,6 +2257,7 @@ pub(super) fn word_finder_profile<'a>(
         gap_xdrop: 38,
         gapped_cutoff: &TEST_NEVER[..word_xdrop.len()],
         hsp_num_max: i32::MAX as usize,
+        gapped: true,
         subject_besthit: false,
     }
 }
@@ -1689,6 +2287,45 @@ pub(super) fn scan_profile(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4742-4772
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:2371-2394
+/// The HSPs of an ungapped search's (frame, chunk) unit (`BLAST_GetUngappedHSPList`): each initial
+/// HSP of `hits` (sorted by `XTwoHit::sort`, as NCBI's word finder leaves them) in its query
+/// context (the context of its word's query offset), with the query offsets made the context's
+/// and its word's offsets as the gapped start, then sorted by score. The subject offsets stay the
+/// chunk's (`merge_adjusted_chunk` adds the chunk's offset). The search's `hsp_num_max` is
+/// `INT4_MAX` (`PreliminaryProfile::hsp_num_max`), so every HSP is saved.
+fn ungapped_chunk_hsps(
+    context_offsets: &[i32],
+    frame: i8,
+    hits: &[InitHsp],
+) -> Vec<(usize, GappedHsp)> {
+    let mut hsps: Vec<(usize, GappedHsp)> = hits
+        .iter()
+        .map(|hit| {
+            let q_off = hit.q_seed as i32;
+            let context = context_offsets.partition_point(|&offset| offset <= q_off) - 1;
+            let query_start = context_offsets[context];
+            let q_start = hit.q_start - query_start;
+            (
+                context,
+                GappedHsp {
+                    frame,
+                    score: hit.score,
+                    q_start,
+                    q_end: hit.length + q_start,
+                    q_gapped_start: q_off - query_start,
+                    s_start: hit.s_start,
+                    s_end: hit.length + hit.s_start,
+                    s_gapped_start: hit.s_seed as i32,
+                },
+            )
+        })
+        .collect();
+    sort_preliminary_by_score(&mut hsps);
+    hsps
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1382:
 // ScoreCompareHSPs sorts score DESC, then subject offset ASC,
 // subject end DESC, query offset ASC, query end DESC.
@@ -1707,14 +2344,14 @@ fn sort_preliminary_by_score(hsps: &mut [(usize, GappedHsp)]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2268-2379,2455-2537:
-// qsort(hsp_array, ..., s_QueryOffsetCompareHSPs); delete equal starts;
-// qsort(hsp_array, ..., s_QueryEndCompareHSPs); delete equal ends.
+// Sorts `hsp_array` by `s_QueryOffsetCompareHSPs` and deletes duplicate starts,
+// then sorts by `s_QueryEndCompareHSPs` and deletes duplicate ends.
 // Context and subject frame must also agree before deletion.
 fn purge_preliminary_common_endpoints(
     mut incoming: Vec<(usize, GappedHsp)>,
 ) -> Vec<(usize, GappedHsp)> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2268-2323,2455-2492:
-    // qsort(..., s_QueryOffsetCompareHSPs) returns 0 for identical score,
+    // `s_QueryOffsetCompareHSPs` returns 0 for identical score,
     // query/subject starts and ends. The pinned NCBI oracle retains the first
     // score-355 HSP's gapped_start (192, 47944) on that exact comparator tie.
     incoming.sort_by(|a, b| {
@@ -1766,7 +2403,7 @@ fn purge_preliminary_common_endpoints(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2762-2864:
-// if (!combined) adopt incoming; otherwise combine by ScoreCompareHSPs
+// If there is no existing combined list, adopt incoming; otherwise combine by `ScoreCompareHSPs`
 // up to hsp_num_max, preferring the existing list on a comparator tie.
 fn append_preliminary_hsps(
     mut combined: Vec<(usize, GappedHsp)>,
@@ -1808,14 +2445,60 @@ fn append_preliminary_hsps(
     selected
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2857-3035
+impl crate::core::blast_hits::ChunkMergeHsp for (usize, GappedHsp) {
+    fn merge_context(&self) -> i32 {
+        self.0 as i32
+    }
+    fn merge_subject_frame(&self) -> i32 {
+        self.1.merge_subject_frame()
+    }
+    fn merge_q_start(&self) -> i32 {
+        self.1.merge_q_start()
+    }
+    fn merge_q_end(&self) -> i32 {
+        self.1.merge_q_end()
+    }
+    fn merge_s_start(&self) -> i32 {
+        self.1.merge_s_start()
+    }
+    fn merge_s_end(&self) -> i32 {
+        self.1.merge_s_end()
+    }
+    fn merge_score(&self) -> i32 {
+        self.1.merge_score()
+    }
+    fn merge_q_gapped_start(&self) -> i32 {
+        self.1.merge_q_gapped_start()
+    }
+    fn merge_s_gapped_start(&self) -> i32 {
+        self.1.merge_s_gapped_start()
+    }
+    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+        self.1.set_merge_bounds(q_start, q_end, s_start, s_end);
+    }
+    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+        self.1
+            .set_merge_gapped_start(q_gapped_start, s_gapped_start);
+    }
+    fn set_merge_score(&mut self, score: i32) {
+        self.1.set_merge_score(score);
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586:
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3037-3050:
 // Adjust subject offset, end and gapped_start before merging.
+// `allow_gap` is `score_options->gapped_calculation` (blast_engine.c:584): an ungapped search
+// merges the HSPs of a diagonal only.
 fn merge_adjusted_chunk(
     per_frame: Vec<(usize, GappedHsp)>,
     mut incoming: Vec<(usize, GappedHsp)>,
     chunk: TranslatedChunk,
     hsp_num_max: usize,
+    allow_gap: bool,
+    subject_oid: u32,
+    frame: i8,
 ) -> Result<Vec<(usize, GappedHsp)>> {
     let offset = i32::try_from(chunk.offset)?;
     for (_, hsp) in &mut incoming {
@@ -1835,140 +2518,24 @@ fn merge_adjusted_chunk(
     // The chunk's overlap (`TranslatedChunk::overlap`: 0 where it starts the hard range at
     // `hm_index`, else DBSEQ_CHUNK_OVERLAP).
     let overlap = i32::try_from(chunk.overlap)?;
-    Ok(merge_subject_chunk_hsps(
-        per_frame,
-        incoming,
+    let mut per_frame = per_frame;
+    crate::core::blast_hits::merge_subject_chunk_hsps(
+        &mut per_frame,
+        &mut incoming,
         offset,
         overlap,
         hsp_num_max,
-        true,
-    ))
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1465-1537:
-// start_diag = query.offset - subject.offset;
-// end_diag = query.end - subject.end;
-// if either new endpoint is inside the old HSP, score_density is
-// (old.score + new.score) / (old.query length + new.query length);
-// merged score = MAX((int)(score_density * merged query length), old.score).
-pub(super) fn merge_two_chunk_hsps(old: &mut GappedHsp, new: &GappedHsp, allow_gap: bool) -> bool {
-    if !allow_gap && old.s_start - new.s_start - old.q_start + new.q_start != 0 {
-        return false;
-    }
-    if old.frame != new.frame {
-        return false;
-    }
-    let contained =
-        |q: i32, s: i32| old.q_start <= q && q <= old.q_end && old.s_start <= s && s <= old.s_end;
-    if !contained(new.q_start, new.s_start) && !contained(new.q_end, new.s_end) {
-        return false;
-    }
-    let density = f64::from(old.score + new.score)
-        / f64::from((old.q_end - old.q_start) + (new.q_end - new.q_start));
-    old.q_start = old.q_start.min(new.q_start);
-    old.s_start = old.s_start.min(new.s_start);
-    old.q_end = old.q_end.max(new.q_end);
-    old.s_end = old.s_end.max(new.s_end);
-    if new.score > old.score {
-        old.q_gapped_start = new.q_gapped_start;
-        old.s_gapped_start = new.s_gapped_start;
-        old.score = new.score;
-    }
-    old.score = ((density * f64::from(old.q_end - old.q_start)) as i32).max(old.score);
-    true
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:572-586:
-// overlap = backup.offset == hard_range.left ? 0 : DBSEQ_CHUNK_OVERLAP;
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2857-3035:
-// move overlap HSPs to the front, match equal contexts whose diagonals
-// differ by less than 10, merge, purge the consumed new HSPs, combine by score.
-// Input HSP coordinates must already include the chunk offset.
-#[allow(dead_code)]
-fn merge_subject_chunk_hsps(
-    mut old: Vec<(usize, GappedHsp)>,
-    mut incoming: Vec<(usize, GappedHsp)>,
-    split_offset: i32,
-    overlap: i32,
-    hsp_num_max: usize,
-    allow_gap: bool,
-) -> Vec<(usize, GappedHsp)> {
-    if incoming.is_empty() {
-        return old;
-    }
-    if old.is_empty() {
-        return incoming;
-    }
-    let mut old_overlap = 0;
-    for index in 0..old.len() {
-        if old[index].1.s_end > split_offset {
-            old.swap(old_overlap, index);
-            old_overlap += 1;
-        }
-    }
-    let mut new_overlap = 0;
-    for index in 0..incoming.len() {
-        if incoming[index].1.s_start < split_offset + overlap {
-            incoming.swap(new_overlap, index);
-            new_overlap += 1;
-        }
-    }
-    let mut incoming: Vec<Option<(usize, GappedHsp)>> = incoming.into_iter().map(Some).collect();
-    for old_index in 0..old_overlap {
-        for new_index in 0..new_overlap {
-            let Some((context, candidate)) = incoming[new_index] else {
-                continue;
-            };
-            if old[old_index].0 != context {
-                continue;
-            }
-            let old_end_diag = old[old_index].1.q_end - old[old_index].1.s_end;
-            let new_start_diag = candidate.q_start - candidate.s_start;
-            if (old_end_diag - new_start_diag).abs() < 10
-                && merge_two_chunk_hsps(&mut old[old_index].1, &candidate, allow_gap)
-            {
-                incoming[new_index] = None;
-            }
-        }
-    }
-    let mut incoming: Vec<_> = incoming.into_iter().flatten().collect();
-    let retained = old.len().saturating_add(incoming.len()).min(hsp_num_max);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2762-2807, 1330-1382:
-    // on no cap, append then SortByScore if out of order;
-    // on cap, sort both lists and merge score order, preferring old on ties.
-    let sorted = |hsps: &mut Vec<(usize, GappedHsp)>| {
-        if hsps
-            .windows(2)
-            .any(|pair| compare_gapped_score(&pair[0].1, &pair[1].1).is_gt())
-        {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1379-1382
-            // Stable, as glibc's qsort under the pinned NCBI BLAST+ (TN-5).
-            hsps.sort_by(|a, b| compare_gapped_score(&a.1, &b.1));
-        }
-    };
-    if retained == old.len() + incoming.len() {
-        old.extend(incoming);
-        sorted(&mut old);
-        return old;
-    }
-    sorted(&mut old);
-    sorted(&mut incoming);
-    let mut selected = Vec::with_capacity(retained);
-    let mut old_index = 0;
-    let mut new_index = 0;
-    while selected.len() < retained {
-        if old_index < old.len()
-            && (new_index >= incoming.len()
-                || compare_gapped_score(&old[old_index].1, &incoming[new_index].1).is_le())
-        {
-            selected.push(old[old_index]);
-            old_index += 1;
-        } else {
-            selected.push(incoming[new_index]);
-            new_index += 1;
-        }
-    }
-    selected
+        allow_gap,
+        |a, b| compare_gapped_score(&a.1, &b.1),
+    )
+    .map_err(|_| {
+        crate::algorithm::common::hard_chunk_scan::chunk_merge_undefined_refusal(
+            subject_oid,
+            Some(frame),
+            "TBLASTN",
+        )
+    })?;
+    Ok(per_frame)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1268-1317:
@@ -1981,6 +2548,10 @@ struct TargetFrameTranslation {
     /// starts at the first residue.
     base: isize,
     sequence: Vec<u8>,
+    /// The request (`get`'s window of bases and whether it is fenced) that made `sequence`. The
+    /// same request again (the report counts after the search's counts of one HSP) reads it as
+    /// it is: a translation depends only on its window. No NCBI counterpart.
+    made_from: Option<(usize, usize, bool)>,
 }
 
 /// The index in a translated window (`TargetTranslation::get`, whose subject position of the
@@ -1997,20 +2568,25 @@ pub(super) fn window_index(position: i32, base: isize) -> Option<usize> {
 // next: the traceback's gapped start and ALIGN_EX
 // (blast_traceback.c:429-440,509-512), the identities after the composition-based redo
 // (blast_kappa.c:527-528, after its E-value purge, :3677-3700), the ungapped re-evaluation
-// (blast_hits.c:2700-2705; LOSAT's TBLASTN refuses `-ungapped`, TBLASTX refuses there,
-// PD-LOSAT-NCBI-DEFECTS 1.51). NCBI BLAST+ 2.17.0 dies there with
+// (blast_hits.c:2700-2705; LOSAT's TBLASTN `-ungapped` and TBLASTX refuse there,
+// PD-LOSAT-NCBI-DEFECTS 1.79 and 1.51). NCBI BLAST+ 2.17.0 dies there with
 // SIGSEGV (probes on ws, 2026-11-17: `-subject`, `-subject_loc` and `-db`, frames + and -, a matrix
 // query at `-comp_based_stats` 0 to 3, `-in_pssm`): no result is defined (PD-LOSAT-NCBI-DEFECTS
 // 1.46, rule 3). A subject that leaves no HSP to that point (cut by a cutoff, the redo's purge or
 // the hit list; at the default word size 3, any of 9 or 10 bases in the probes; with `-word_size 2`
-// they reach it too) lets the search go on, in NCBI and LOSAT alike.
+// they reach it too) lets the search go on, in NCBI and LOSAT alike. NCBI dies in the search of a
+// query batch, after it has printed the reports of the batches before (tblastn_app.cpp:275-302):
+// the refusal comes after them (`blastinput::app::ErrorAfterBatchReports`, line RG item
+// X-short-bat).
 /// The refusal of a read of the translation of a frame of a subject of fewer than 12 bases
 /// (`TargetTranslation::get`): NCBI BLAST+ never makes that translation and reads from address 1
 /// on (NULL + 1). The message is TBLASTX's too (`core::blast_hits::x_untranslated_frame_refusal`).
 #[cold]
 #[inline(never)]
 fn x_traceback_of_an_untranslated_frame() -> anyhow::Error {
-    crate::core::blast_hits::x_untranslated_frame_refusal("TBLASTN", "the traceback")
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(
+        crate::core::blast_hits::x_untranslated_frame_refusal("TBLASTN", "the traceback"),
+    ))
 }
 
 pub(super) struct TargetTranslation<'a> {
@@ -2049,7 +2625,7 @@ impl<'a> TargetTranslation<'a> {
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1154-1228:
-    //     length = BLAST_GetTranslation(...);
+    // Translates the requested subject window via `BLAST_GetTranslation`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:428-455:
     pub(super) fn get(
         &mut self,
@@ -2084,7 +2660,10 @@ impl<'a> TargetTranslation<'a> {
             let nucl_length = nucl_end - nucl_start;
             let translation_length = 1 + nucl_length / 3;
             let start_shift = nucl_start / 3;
-            if start_shift < target.start || start_shift + translation_length > target.stop {
+            let request = (nucl_start, nucl_end, offset >= 0);
+            if (start_shift < target.start || start_shift + translation_length > target.stop)
+                && target.made_from != Some(request)
+            {
                 let nucl_shift = if frame < 0 { n - nucl_end } else { nucl_start };
                 let window = (nucl_shift, nucl_shift + nucl_length);
                 let letters = match self.subject {
@@ -2119,6 +2698,7 @@ impl<'a> TargetTranslation<'a> {
                 target.sequence.push(if offset >= 0 { 201 } else { 0 });
                 target.start = start_shift;
                 target.stop = start_shift + aa_len;
+                target.made_from = Some(request);
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1224-1228
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1235:
                 // The Rust slice begins at the left fence and `base` restores NCBI's
@@ -2143,6 +2723,31 @@ impl<'a> TargetTranslation<'a> {
             return Err(x_traceback_of_an_untranslated_frame());
         }
         Ok((&target.sequence, target.stop, target.base))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:911-918
+    // The reports translate the subject's codons again with the display's table (the rows of
+    // `stage_e_report::aligned_sequences`), where an ambiguous codon whose residues are D/N, E/Q or
+    // I/L is B, Z or J; the search's translation (`get`) reads X there.
+    /// The residue that the reports show at residue `offset` of frame `frame` of the subject (its
+    /// codon translated by `DisplayCode`), as an NCBIstdaa code; `buffer` holds the codon's
+    /// letters of a packed subject.
+    pub(super) fn shown_residue(
+        &self,
+        frame: i8,
+        offset: usize,
+        buffer: &mut Vec<u8>,
+    ) -> Result<u8> {
+        let n = self.subject.len();
+        let first = 3 * offset + usize::from(frame.unsigned_abs()) - 1;
+        anyhow::ensure!(first + 3 <= n, "TBLASTN shown residue outside the subject");
+        // The codon's three bases, read from its start on the plus strand and from its end on the
+        // minus strand (`DisplayCode::residue` of offset 0 in a frame of the same sign).
+        let start = if frame > 0 { first } else { n - first - 3 };
+        let codon = self.subject.fetch(start, start + 3, buffer);
+        let display = crate::algorithm::tblastx::report::DisplayCode::new(self.code);
+        let letter = display.residue(codon, frame.signum(), 0);
+        Ok(crate::utils::matrix::aa_char_to_ncbistdaa(letter))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1648-1677
@@ -2222,6 +2827,7 @@ impl<'a> TargetTranslation<'a> {
             target.sequence.push(if to == length { 0 } else { 201 });
             target.start = from;
             target.stop = to;
+            target.made_from = None;
             target.base = if from > 0 { from as isize - 1 } else { 0 };
         }
         Ok((&target.sequence, length, target.base))
@@ -2257,7 +2863,7 @@ fn sort_gapped_score_if_needed(hsps: &mut [GappedHsp]) {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_itree.c:537,817-838,931-995:
-// return s_HSPIsContained(hsp, query_start, node->hsp, node->leftptr,
+// Delegates containment checks to `s_HSPIsContained` using the node's HSP and bounds.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:352-360:
 fn traceback_tree_hsp(hsp: &GappedHsp, query_length: i32) -> TreeHsp {
     TreeHsp {
@@ -2275,8 +2881,8 @@ fn traceback_tree_hsp(hsp: &GappedHsp, query_length: i32) -> TreeHsp {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2268-2379,2455-2537:
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1382:
-// BLAST_CMP(hsp2->score, hsp1->score), then subject.offset ASC,
-// subject.end DESC, query.offset ASC, query.end DESC.
+// Orders by descending score, then ascending subject offset, descending subject end,
+// ascending query offset, and descending query end.
 // This internal Stage C list has one protein query context; multi-query
 // context offsets remain a separate Stage C boundary.
 fn purge_traceback_common_endpoints(mut hsps: Vec<TracebackOwnedHsp>) -> Vec<TracebackOwnedHsp> {
@@ -2337,9 +2943,9 @@ fn purge_traceback_common_endpoints(mut hsps: Vec<TracebackOwnedHsp>) -> Vec<Tra
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:303-312,408-440,503-536,
 // 709-721,1644-1684:
-// if (fence_hit) { /* refetch whole subject */
+// When a fence sentinel is hit, refetches the whole subject and retries traceback.
 // The NCBI endpoint purge and interval-tree pass follow traceback; ambiguity
-// reevaluation has no HSPs in this non-greedy, purge=TRUE profile.
+// reevaluation has no HSPs in this non-greedy, `purge`-enabled profile.
 #[allow(dead_code)]
 pub(super) fn full_translation_traceback_blosum62(
     query: &[u8],
@@ -2368,9 +2974,9 @@ pub(super) fn full_translation_traceback_blosum62(
 const HSP_MAX_WINDOW: usize = 11;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3248-3321:
-//     *s_retval = s_start + q_length/2; return TRUE; }
-// if (score > max_score) { max_score = score; max_offset = index1; }
-//     *s_retval = max_offset - q_start + s_start; return TRUE; }
+// When the query span fits one window, both starts advance by `q_length / 2`; otherwise
+// slide the window and keep the first position whose score is strictly greater than the
+// best so far, then place the subject start on the same diagonal (`max_offset - q_start + s_start`).
 pub(super) fn blast_get_offsets_for_gapped_alignment_protein(
     query: &[u8],
     subject: &[u8],
@@ -2521,7 +3127,7 @@ fn full_translation_traceback_with_matrix_and_events_with_mask_mode(
     containment_events: Option<&mut Vec<(bool, i8, i32, i32, i32, i32)>>,
     identity_events: Option<&mut Vec<(usize, usize)>>,
 ) -> Result<Vec<(GappedHsp, bool)>> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:539-552,840-850:
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:555,844:
     // The Stage C observers pass one subject's preliminary HSPs, which reach the
     // traceback in this score order.
     let mut ordered = gapped.to_vec();
@@ -2555,7 +3161,7 @@ fn full_translation_traceback_with_matrix_and_events_with_mask_mode(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-536,583-605,675-693:
-// Blast_HSPListSortByScore(hsp_list); purge contained HSPs afterward.
+// Sorts the HSP list by score (`Blast_HSPListSortByScore`) and purges contained HSPs afterward.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:294,425-433,717-719;
 // core/blast_hits.c:1231-1235: the last translated_length returned while
 // visiting input HSPs becomes the posttraceback statistical subject length.
@@ -2712,12 +3318,11 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
         let mut retry = false;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:352-360,401-405,
         // 583-605:
-        // tree = Blast_IntervalTreeInit(...);
+        // Initializes the traceback interval tree (`Blast_IntervalTreeInit`).
         let mut tree = BlastIntervalTree::new(0, query_length + 1, 0, subject_limit);
         for hit in &ordered {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:403-405,607-609:
-            // if (... || !BlastIntervalTreeContainsHSP(tree, hsp, ...)) { ... }
-            // Test containment before
+            // Checks interval-tree containment (`BlastIntervalTreeContainsHSP`) before
             // obtaining target translation or attempting traceback.
             let contained = tree.contains_hsp(&traceback_tree_hsp(hit, query_length), 0, 0);
             if let Some(events) = containment_events.as_deref_mut() {
@@ -2743,8 +3348,8 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
                 stat_length = i32::try_from(translated_length)?;
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:436-449:
-            //   retval = BlastGetOffsetsForGappedAlignment(...);
-            //   if (!retval) { hsp_array[index] = Blast_HSPFree(hsp); continue; }
+            // Recomputes starting offsets via `BlastGetOffsetsForGappedAlignment`; when
+            // none is found, frees the HSP (`Blast_HSPFree`) and skips to the next entry.
             let (q_start, s_start) = if hit.q_gapped_start == 0 && hit.s_gapped_start == 0 {
                 let q_offset = usize::try_from(hit.q_start)?;
                 let q_end = usize::try_from(hit.q_end)?;
@@ -2823,7 +3428,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
                 .map(|op| op.num() as usize)
                 .sum();
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:583-596:
-            //     adjusted_subject, hsp, score_options, &align_length, sbp);
+            // Computes identity and alignment length from the adjusted subject, HSP, and edit script.
             let num_ident = protein_identities_from_edit_ops(
                 query_nomask,
                 subject_sequence,

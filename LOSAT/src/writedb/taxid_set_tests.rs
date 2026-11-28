@@ -91,6 +91,7 @@ fn map_lines_follow_ncbi_s_split() {
             defline(vec![refseq("NP_000003", 1)]),
             defline(vec![refseq("NP_000004", 2)]),
         ],
+        utf8: false,
     };
     set.fix_tax_id(&mut deflines);
     let taxids: Vec<Option<i32>> = deflines.deflines.iter().map(|d| d.taxid).collect();
@@ -120,6 +121,7 @@ fn deflines_take_the_taxid_of_their_first_matching_id() {
             defline(vec![ParsedSeqId::Local(ObjectId::Str(b"seq.5".to_vec()))]),
             defline(vec![ParsedSeqId::Gi(777)]),
         ],
+        utf8: false,
     };
     set.fix_tax_id(&mut deflines);
     let taxids: Vec<Option<i32>> = deflines.deflines.iter().map(|d| d.taxid).collect();
@@ -129,6 +131,7 @@ fn deflines_take_the_taxid_of_their_first_matching_id() {
     let mut none = map("unknown_id 5555\n").unwrap();
     let mut deflines = DeflineSet {
         deflines: vec![defline(vec![refseq("NP_9", 1)])],
+        utf8: false,
     };
     none.fix_tax_id(&mut deflines);
     assert_eq!(deflines.deflines[0].taxid, Some(0));
@@ -216,4 +219,54 @@ fn the_map_keeps_the_last_taxid_of_a_key_in_little_memory() {
     // 19-byte keys: the bytes, one length byte, the 4-byte value and the slots.
     let per_entry = set.map.heap_bytes() as f64 / f64::from(n);
     assert!(per_entry < 50.0, "{per_entry} bytes per entry");
+}
+
+#[test]
+fn fix_tax_id_checked_dereferences_null_seqid_only_when_map_is_active() {
+    let make_deflines = || DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                ids: vec![ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(
+                    b"id1".to_vec(),
+                ))],
+                taxid: Some(7),
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                ids: Vec::new(),
+                taxid: None,
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let nulls = [(1, 0)];
+
+    // Empty map and no global taxid: GetDeflineKeys is not called.
+    let mut empty = TaxIdSet::default();
+    let mut deflines = make_deflines();
+    assert_eq!(empty.fix_tax_id_checked(&mut deflines, &nulls), Ok(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(7));
+    assert_eq!(deflines.deflines[1].taxid, Some(0));
+
+    // Global taxid: GetDeflineKeys is not called.
+    let mut global = TaxIdSet::with_global(9606);
+    let mut deflines = make_deflines();
+    assert_eq!(global.fix_tax_id_checked(&mut deflines, &nulls), Ok(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(9606));
+    assert_eq!(deflines.deflines[1].taxid, Some(9606));
+
+    // Non-empty map: GetDeflineKeys runs and stops at the NULL Seq-id (even when an earlier
+    // Seq-id on the same line would match the map).
+    let mut mapped = map("lcl|id1 10090\n").unwrap();
+    let mut deflines = make_deflines();
+    assert_eq!(mapped.fix_tax_id_checked(&mut deflines, &nulls), Err(()));
+    assert_eq!(deflines.deflines[0].taxid, Some(10090));
+
+    let mut mapped_same_line = map("lcl|id1 10090\n").unwrap();
+    let mut deflines = make_deflines();
+    assert_eq!(
+        mapped_same_line.fix_tax_id_checked(&mut deflines, &[(0, 1)]),
+        Err(())
+    );
 }

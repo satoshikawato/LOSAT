@@ -23,7 +23,7 @@ fn compute_eff_searchsp_tblastx(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:734-847;
-// blast_stat.c:5042-5126: BLAST_ComputeLengthAdjustment(...).
+// blast_stat.c:5042-5126 (`BLAST_ComputeLengthAdjustment`).
 // Expected numbers were evaluated from the extracted NCBI C functions.
 #[test]
 fn complete_subject_set_effective_lengths() {
@@ -58,43 +58,13 @@ fn blosum62_ungapped() -> KarlinParams {
     }
 }
 
-/// BLOSUM62 gapped params (11/1) (kbp_gap)
-fn blosum62_gapped() -> KarlinParams {
-    KarlinParams {
-        lambda: 0.267,
-        k: 0.041,
-        h: 0.14,
-        alpha: 1.9,
-        beta: -30.0,
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:965-973
-// `BLAST_Cutoffs` starts from a cutoff of 1 and only raises it. With `-db` SeqDB's shortest
-// length 10 makes TBLASTN's subject length 3: a search space of 3 x 3 gives a score below 1
-// for E = 0.9, and the cutoff is 1 (NCBI 2.17.0's `cutoff_s` 1 and 32 of line RG X4b's
-// survey, section 1.6).
-#[test]
-fn the_sum_statistics_cutoff_is_at_least_one() {
-    let gapped = blosum62_gapped();
-    assert!(cutoff_score_from_evalue(0.9, 9, &gapped) <= 0);
-    assert_eq!(cutoff_score_sum_stats(160, 3, 0.1, &gapped), 1);
-    // A search space large enough keeps the computed score.
-    let computed = cutoff_score_from_evalue(0.9, 160 * 2500, &gapped);
-    assert!(computed > 1);
-    assert_eq!(cutoff_score_sum_stats(160, 2500, 0.1, &gapped), computed);
-}
-
 #[test]
 fn test_gap_trigger_raw_score() {
     let ungapped = blosum62_ungapped();
 
-    // NCBI: gap_trigger = (Int4)((22.0 * LN2 + ln(0.134)) / 0.3176)
-    // = (Int4)((22.0 * 0.693147 + (-2.0099)) / 0.3176)
-    // = (Int4)((15.249 - 2.0099) / 0.3176)
-    // = (Int4)(13.239 / 0.3176)
-    // = (Int4)(41.69)
-    // = 41 (truncated)
+    // Expected gap_trigger for 22.0 bits with Lambda = 0.3176 and K = 0.134:
+    // (22.0 * ln(2) + ln(0.134)) / 0.3176 = (15.249 - 2.0099) / 0.3176 = 13.239 / 0.3176 = 41.69,
+    // which truncates toward zero to 41.
     let gap_trigger = gap_trigger_raw_score(22.0, &ungapped);
     assert_eq!(gap_trigger, 41, "gap_trigger should be 41 (truncated)");
 }
@@ -128,55 +98,10 @@ fn test_gap_trigger_past_int4_is_int_min() {
 }
 
 #[test]
-fn test_cutoff_score_from_evalue_uses_ceil() {
-    let gapped = blosum62_gapped();
-
-    // Test that ceil is used (not trunc)
-    // For a large search space, the cutoff should be positive
-    let cutoff = cutoff_score_from_evalue(10.0, 1_000_000, &gapped);
-    assert!(
-        cutoff > 0,
-        "cutoff should be positive for reasonable search space"
-    );
-}
-
-// blast_stat.c:4059-4061 (line PS DECISIONS 28): a quotient `K searchsp / E` past the
-// double takes `ln K + ln searchsp - ln E`; a finite one keeps NCBI's order of operations.
-#[test]
-fn a_cutoff_whose_quotient_overflows_the_double_is_finite() {
-    let gapped = blosum62_gapped();
-    // 0.041 * (2^63 - 1) / 1e-297 = 3.8e314: past f64::MAX. E below kSmallFloat is
-    // raised to it. ceil((ln 0.041 + ln 9.223372036854775807e18 + 297 ln 10) / 0.267).
-    let expected = ((0.041f64.glibc_ln() + (i64::MAX as f64).glibc_ln() - 1.0e-297f64.glibc_ln())
-        / 0.267)
-        .ceil();
-    assert_eq!(expected, 2713.0);
-    for evalue in [1e-300, 1e-297] {
-        assert_eq!(cutoff_score_from_evalue(evalue, i64::MAX, &gapped), 2713);
-    }
-    // The edge: the largest search space whose quotient at E = 1e-297 is finite, and the
-    // next one.
-    let last_finite = (f64::MAX * 1.0e-297 / 0.041) as i64;
-    assert!((0.041 * last_finite as f64 / 1.0e-297).is_finite());
-    let finite = cutoff_score_from_evalue(1e-297, last_finite, &gapped);
-    assert_eq!(
-        finite,
-        ((0.041 * last_finite as f64 / 1.0e-297).glibc_ln() / 0.267).ceil() as i32
-    );
-    let past = (last_finite as f64 * (1.0 + 1e-9)) as i64;
-    assert!(!(0.041 * past as f64 / 1.0e-297).is_finite());
-    let overflowed = cutoff_score_from_evalue(1e-297, past, &gapped);
-    assert!(
-        (finite..=finite + 1).contains(&overflowed),
-        "{finite} {overflowed}"
-    );
-}
-
-#[test]
 fn test_x_drop_raw_score_blosum62() {
     let ungapped = blosum62_ungapped();
 
-    // NCBI: x_dropoff_init = (Int4)(sbp->scale_factor * ceil(word_options->x_dropoff * NCBIMATH_LN2 / kbp->Lambda))
+    // Initial ungapped X-drop scales `ceil` of `x_dropoff` in bits times `NCBIMATH_LN2` over `Lambda` by `scale_factor`.
     // For BLOSUM62: ceil(7.0 * 0.693147 / 0.3176) = ceil(15.27) = 16
     let x_drop = x_drop_raw_score(7.0, &ungapped, 1.0);
     assert_eq!(x_drop, 16, "x_drop should be 16 for BLOSUM62 with 7.0 bits");
@@ -230,7 +155,7 @@ fn test_cutoff_score_for_update_tblastx() {
     let ungapped = blosum62_ungapped();
 
     // NCBI BlastInitialWordParametersUpdate for tblastx ungapped path
-    // Uses CUTOFF_E_TBLASTX = 1e-300 and searchsp = MIN(q_aa, s_nucl) * s_nucl
+    // Uses `CUTOFF_E_TBLASTX` (1e-300) and search space min(`q_aa`, `s_nucl`) times `s_nucl`.
     let query_len_aa = 500;
     let subject_len_nucl = 3000; // NUCLEOTIDE length, NOT AA!
     let gap_trigger = gap_trigger_raw_score(22.0, &ungapped); // 41
@@ -374,7 +299,7 @@ fn test_cutoff_score_max_long_sequence() {
     // For long sequences, cutoff_score_max should typically be > gap_trigger (41)
     // because eff_searchsp is very large
     // Note: cutoff_score_max may be > gap_trigger for very long sequences
-    // The final cutoff will be MIN(update_cutoff, gap_trigger, cutoff_score_max)
+    // The final cutoff is the minimum of `update_cutoff`, `gap_trigger`, and `cutoff_score_max`.
 }
 
 #[test]
@@ -498,7 +423,7 @@ fn test_db_length_integer_division_edge_cases() {
 #[test]
 fn test_db_length_matches_ncbi_integer_division() {
     // Verify that Rust's integer division matches C's integer division behavior
-    // NCBI: Int8 db_length; db_length = db_length/3;
+    // NCBI divides `db_length` (an `Int8`) by 3 using integer division.
     // C integer division truncates toward zero (same as Rust for positive values)
     let test_values = vec![
         600_000i64,   // 200000
@@ -540,8 +465,8 @@ fn test_cutoff_for_update_very_long_sequence() {
     let cutoff_score_max = cutoff_score_max_for_tblastx(eff_lengths.eff_searchsp, 10.0, &ungapped);
 
     // Verify searchsp calculation doesn't overflow
-    // searchsp = MIN(query_len_aa, subject_len_nucl) * subject_len_nucl
-    // = MIN(3,333,333, 10,000,000) * 10,000,000
+    // Search space is `min(query_len_aa, subject_len_nucl) * subject_len_nucl`
+    // = min(3,333,333, 10,000,000) * 10,000,000
     // = 3,333,333 * 10,000,000 = 33,333,330,000,000
     let min_len = (query_len_aa as u64).min(subject_len_nucl as u64);
     let searchsp = min_len * (subject_len_nucl as u64);

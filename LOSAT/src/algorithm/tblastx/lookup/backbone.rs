@@ -1421,9 +1421,13 @@ fn x_count_tbn_lut(which: usize) {
 }
 
 /// The `[X_STATS] TBNLUTLEAN lean= chain=` line (printed by `main` at exit) with `LOSAT_X_STATS`,
-/// when TBLASTN built any table.
+/// when TBLASTN built any table (the counters count only with `LOSAT_X_STATS`; the test here is
+/// the one `utils/xexit.rs` asks of every report).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn x_tbn_lut_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
     let [lean, chain] = X_TBN_LUT_BUILDS
         .each_ref()
         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
@@ -1935,7 +1939,8 @@ fn blast_aa_add_word_hits(
     let query_residue = query_word[0] as usize;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:492-496
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:492-496:
-    // score = matrix[w[0]][w[0]]; then add each matrix[w[i]][w[i]].
+    // Start the self-score with the diagonal matrix entry for the first residue, then sum the
+    // diagonal matrix entries for each remaining residue of the word.
     let mut self_score = lookup_matrix_score(matrix, query_residue, query_residue);
     for residue in query_word.iter().take(word_length).skip(1) {
         let residue = *residue as usize;

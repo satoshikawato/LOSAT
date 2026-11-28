@@ -4,10 +4,10 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import type { MessagePlace, OutputPlace, ProgramId, RecordKey, RunOutput, SequenceKind } from 'losat/domain';
+import { runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
 import { recordName } from '../domain/dataset';
-import { optionValue } from '../domain/argv';
+import { runTask } from '../domain/argv';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt, runOutputs } from '../domain/output-format';
@@ -15,9 +15,11 @@ import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
   filterQuery,
+  flagGiven,
   hitLimits,
   NO_FILTERS,
   orientation,
+  queryRound,
   sortHsps,
   sortSubjects,
   type HitLimits,
@@ -29,20 +31,31 @@ import {
   type SubjectSortKey,
   type ViewFilters,
 } from '../domain/result-index';
-import { verificationBadge, type Badge, type OptionGrammar, type VerificationTable } from '../domain/verification';
+import { isTerminal, runInputRecords } from '../domain/run';
+import { toolTakesValue } from '../domain/tools';
+import {
+  toolOptionGrammar,
+  toolVerificationBadge,
+  verificationBadge,
+  type Badge,
+  type OptionGrammar,
+  type ToolOptionGrammar,
+  type VerificationTable,
+} from '../domain/verification';
 import type { RunStore } from '../ports/data';
-import type { AppState, RunView } from './coordinator';
+import { isToolRun, type AnyRunView, type AppState, type RunView, type ToolRunView } from './coordinator';
 import { Store } from './store';
 
-/** The identity of an HSP: its run, its query record and its rank among the query's HSPs. */
+/** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
 export interface HspId {
   readonly runId: string;
   readonly qIdx: number;
+  readonly round: number;
   readonly rank: number;
 }
 
 export const sameHsp = (a: HspId | undefined, b: HspId | undefined): boolean =>
-  a !== undefined && b !== undefined && a.runId === b.runId && a.qIdx === b.qIdx && a.rank === b.rank;
+  a !== undefined && b !== undefined && a.runId === b.runId && a.qIdx === b.qIdx && a.round === b.round && a.rank === b.rank;
 
 export interface QueryEntry {
   readonly qIdx: number;
@@ -97,7 +110,7 @@ export interface Detail {
   readonly state: 'loading' | 'ready' | 'failed';
   /** The outfmt 6 row, as written. */
   readonly row?: string;
-  /** The subject heading of outfmt 0 (defline and Length=), as written. */
+  /** The subject heading of outfmt 0 (defline and Length=), as written (with -html: the text that the HTML shows). */
   readonly heading?: string;
   /** The HSP's section of outfmt 0 (score lines and alignment), as written. */
   readonly section?: string;
@@ -127,7 +140,8 @@ export interface LoadedRun {
    * outfmt 6 was written.
    */
   readonly tabularError: OutputPlace | undefined;
-  readonly badge: Badge;
+  /** The support badge of the run's options; none for a run that printed the command line's help or version (`RunSnapshot.prints`). */
+  readonly badge?: Badge;
   /** The run's diagnostics (stream 3): the lines that the CLI writes to its standard error. */
   readonly diagnostics: string;
   /**
@@ -148,6 +162,10 @@ export interface ResultsState {
   /** Why the run has no results to show (not completed, cancelled, failed, or a read error). */
   readonly message?: string;
   readonly loaded?: LoadedRun;
+  /** The selected tool run (WindowMasker), when a tool run is open in Results. */
+  readonly toolRun?: ToolRunView;
+  /** The support badge of the selected completed tool run; none for help/version or failed runs. */
+  readonly toolBadge?: Badge;
   /**
    * The options' grammar of the run's mode (`describe`: which options take a value), for its
    * command; also for a run without results. Undefined until the engine has described it.
@@ -159,6 +177,10 @@ export interface ResultsState {
   /** The queries listed, after the query filters. */
   readonly queries: readonly QueryEntry[];
   readonly qIdx?: number;
+  /** 1-based PSI-BLAST iteration rounds available for the selected query (empty for searches without rounds). */
+  readonly rounds: readonly number[];
+  /** Selected round of the selected query (1-based for PSI-BLAST, 0 for searches without rounds). */
+  readonly round?: number;
   /** Subjects of the query that pass the view filters, in the subject sort order. */
   readonly subjects: readonly SubjectEntry[];
   /** The selected query's subjects and HSPs before the view filters. */
@@ -181,6 +203,7 @@ export interface ResultsState {
 export interface ResultsDeps {
   readonly data: Pick<RunStore, 'readHitTable' | 'readOutput' | 'readOutputRange' | 'readDiagnostics'>;
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
+  readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
   readonly verification: VerificationTable;
 }
@@ -191,6 +214,7 @@ const INITIAL: ResultsState = Object.freeze<ResultsState>({
   subjectSort: { key: 'order', descending: false },
   hspSort: { key: 'rank', descending: false },
   queries: [],
+  rounds: [],
   subjects: [],
   hidden: { subjects: 0, hsps: 0 },
   atSubjectLimit: false,
@@ -207,10 +231,11 @@ export class ResultsBrowser {
   /** Outfmt 6 rows already split, by table row, for the loaded run. */
   private rows = new Map<number, Outfmt6Row>();
   /**
-   * Table rows of the loaded run by rank, per query, made when an HSP of the query is first looked
-   * up: a map of every HSP built at each opening cost about 20 ms for 150,000 HSPs (W4b F1).
+   * Table rows of the loaded run by rank, per `${qIdx}:${round}`, made when an HSP of the query
+   * round is first looked up: a map of every HSP built at each opening cost about 20 ms for
+   * 150,000 HSPs (W4b F1).
    */
-  private rowsByRank = new Map<number, Int32Array>();
+  private rowsByRank = new Map<string, Int32Array>();
   /** The E values and bit scores that the outfmt 6 rows of the loaded run show, made at the first filter on them. */
   private scores: Pick<HspTable, 'eValue' | 'bitScore'> | undefined;
   private loadToken = 0;
@@ -218,12 +243,13 @@ export class ResultsBrowser {
   private readonly headingQueue: number[] = [];
   /** The load token of the heading reader that runs, if one does. */
   private headingReader: number | undefined;
-  /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${rank}`; another run drops them. */
+  /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${round}:${rank}`; another run drops them. */
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
   private headingReads = new Map<number, Promise<string | undefined>>();
   /** The options' grammar of each mode that the engine has described (one engine build: it does not change). */
   private readonly grammars = new Map<ProgramId, OptionGrammar>();
+  private readonly toolGrammars = new Map<string, ToolOptionGrammar>();
 
   /** The table the verification badges come from (generated at build time). */
   get verification(): VerificationTable {
@@ -235,10 +261,23 @@ export class ResultsBrowser {
     // run whose results could not be read ('failed') is not read again at each change of the runs.
     deps.runs.subscribe((app) => {
       const { runId, phase } = this.state.get();
-      if (runId === undefined || phase !== 'unavailable') return;
+      if (runId === undefined) return;
       const run = app.runs.find((r) => r.snapshot.runId === runId);
-      if (run?.status === 'completed') void this.open(runId);
-      else if (run !== undefined) this.set({ message: unavailableMessage(run) });
+      if (run === undefined) return;
+      if (isToolRun(run)) {
+        const hasOutputs = run.status === 'completed' || (run.status === 'failed' && run.record.exitStatus !== undefined);
+        if (phase === 'unavailable' && hasOutputs) void this.open(runId);
+        else if (phase === 'unavailable') this.set({ toolRun: run, message: unavailableMessage(run) });
+        else if (phase === 'ready') {
+          const grammar = this.toolGrammars.get(run.snapshot.tool);
+          const toolBadge = grammar === undefined ? undefined : this.computeToolBadge(run, grammar);
+          this.set({ toolRun: run, toolBadge });
+        }
+        return;
+      }
+      if (phase !== 'unavailable') return;
+      if (run.status === 'completed') void this.open(runId);
+      else this.set({ message: unavailableMessage(run) });
     });
   }
 
@@ -258,6 +297,25 @@ export class ResultsBrowser {
     this.headingQueue.length = 0;
     if (run === undefined) return;
     const filters = this.state.get().runId === runId ? this.state.get().filters : NO_FILTERS;
+    if (isToolRun(run)) {
+      const grammar = this.toolGrammars.get(run.snapshot.tool);
+      const ready =
+        isTerminal(run.status) &&
+        (run.status === 'completed' || (run.status === 'failed' && run.record.exitStatus !== undefined));
+      const toolBadge = ready && grammar !== undefined ? this.computeToolBadge(run, grammar) : undefined;
+      this.state.set({
+        ...INITIAL,
+        filters,
+        runId,
+        phase: ready ? 'ready' : 'unavailable',
+        toolRun: run,
+        ...(toolBadge === undefined ? {} : { toolBadge }),
+        ...(ready ? {} : { message: unavailableMessage(run) }),
+        ...(grammar === undefined ? {} : { grammar }),
+      });
+      if (grammar === undefined) this.describeToolGrammar(token, run.snapshot.tool);
+      return;
+    }
     const grammar = this.grammars.get(run.snapshot.program);
     if (run.status !== 'completed') {
       this.state.set({ ...INITIAL, filters, runId, phase: 'unavailable', message: unavailableMessage(run), ...(grammar === undefined ? {} : { grammar }) });
@@ -286,18 +344,23 @@ export class ResultsBrowser {
         limits,
         outfmt0Error: failedOutput(run, 0),
         tabularError: failedOutput(run, 6),
-        badge: verificationBadge(
-          {
-            program: run.snapshot.program,
-            argv: run.snapshot.argv,
-            formats: description.formats,
-            custom: customOutfmt(run.snapshot.argv),
-            runtimePath: run.record.runtimePath,
-            threads: run.record.threads,
-            grammar: this.grammarOf(run.snapshot.program, description),
-          },
-          this.deps.verification,
-        ),
+        // A run that printed the command line's help or version compared no options (line WQA's D20, S3-1, 2026-11-23).
+        ...(run.snapshot.prints !== undefined
+          ? {}
+          : {
+              badge: verificationBadge(
+                {
+                  program: run.snapshot.program,
+                  argv: run.snapshot.argv,
+                  formats: description.formats,
+                  custom: customOutfmt(run.snapshot.argv),
+                  runtimePath: run.record.runtimePath,
+                  threads: run.record.threads,
+                  grammar: this.grammarOf(run.snapshot.program, description),
+                },
+                this.deps.verification,
+              ),
+            }),
         diagnostics,
         messages,
         kinds,
@@ -337,10 +400,66 @@ export class ResultsBrowser {
     );
   }
 
+  private computeToolBadge(run: ToolRunView, grammar: ToolOptionGrammar): Badge | undefined {
+    if (run.status !== 'completed' || run.snapshot.prints !== undefined) return undefined;
+    return toolVerificationBadge(
+      {
+        tool: run.snapshot.tool,
+        argv: run.snapshot.argv,
+        runtimePath: run.record.runtimePath,
+        grammar,
+      },
+      this.deps.verification,
+    );
+  }
+
+  private describeToolGrammar(token: number, tool: string): void {
+    const fallback: ToolOptionGrammar = { takesValue: toolTakesValue(undefined) };
+    const apply = (grammar: ToolOptionGrammar, fromDescribe: boolean): void => {
+      if (token !== this.loadToken) return;
+      const run = this.state.get().toolRun;
+      // Only a grammar built from the engine's -xmlhelp (`toolOptionGrammar`) knows which options
+      // take values and their defaults; the fallback is for CommandText only and gives no badge.
+      const toolBadge =
+        fromDescribe && run !== undefined && this.state.get().phase === 'ready'
+          ? this.computeToolBadge(run, grammar)
+          : undefined;
+      this.set({ grammar, toolBadge });
+    };
+    if (this.deps.describeTool === undefined) {
+      apply(fallback, false);
+      return;
+    }
+    this.deps.describeTool(tool).then(
+      (description) => {
+        const grammar = toolOptionGrammar(description);
+        this.toolGrammars.set(tool, grammar);
+        apply(grammar, true);
+      },
+      () => apply(fallback, false),
+    );
+  }
+
   selectQuery(qIdx: number): void {
     const state = this.state.get();
     if (state.loaded === undefined) return;
-    this.set({ qIdx, sIdx: undefined, hsp: undefined, detail: undefined });
+    const group = state.loaded.index.queries.get(qIdx);
+    const rounds = group === undefined ? [] : group.rounds.map((entry) => entry.round).filter((round) => round > 0);
+    const round = group?.rounds[group.rounds.length - 1]?.round;
+    this.set({ qIdx, rounds, round, sIdx: undefined, hsp: undefined, detail: undefined });
+    this.refresh();
+    const subject = this.state.get().subjects[0];
+    if (subject !== undefined) this.selectSubject(subject.sIdx);
+  }
+
+  /** Switches the shown PSI-BLAST iteration round for the selected query. */
+  selectRound(round: number): void {
+    const state = this.state.get();
+    if (state.loaded === undefined || state.qIdx === undefined) return;
+    const group = state.loaded.index.queries.get(state.qIdx);
+    if (group === undefined || !group.rounds.some((entry) => entry.round === round)) return;
+    if (state.round === round) return;
+    this.set({ round, sIdx: undefined, hsp: undefined, detail: undefined });
     this.refresh();
     const subject = this.state.get().subjects[0];
     if (subject !== undefined) this.selectSubject(subject.sIdx);
@@ -353,19 +472,21 @@ export class ResultsBrowser {
     this.selectHsp(first?.id);
   }
 
-  /** Selects an HSP of the loaded run; its query and subject follow. */
+  /** Selects an HSP of the loaded run; its query, round, and subject follow. */
   selectHsp(id: HspId | undefined): void {
     const state = this.state.get();
     if (id === undefined || state.loaded === undefined || id.runId !== state.runId) {
       this.set({ hsp: undefined, detail: undefined });
       return;
     }
-    const row = this.rowOf(state.loaded, id.qIdx, id.rank);
+    const row = this.rowOf(state.loaded, id.qIdx, id.round, id.rank);
     if (row === undefined) return;
     const table = state.loaded.index.table;
     const sIdx = table.sIdx[row]!;
-    if (state.qIdx !== id.qIdx || state.sIdx !== sIdx) {
-      this.set({ qIdx: id.qIdx, sIdx });
+    if (state.qIdx !== id.qIdx || state.round !== id.round || state.sIdx !== sIdx) {
+      const group = state.loaded.index.queries.get(id.qIdx);
+      const rounds = group === undefined ? [] : group.rounds.map((entry) => entry.round).filter((round) => round > 0);
+      this.set({ qIdx: id.qIdx, rounds, round: id.round, sIdx });
       this.refresh();
     }
     if (sameHsp(this.state.get().hsp, id) && this.state.get().detail !== undefined) return;
@@ -389,7 +510,7 @@ export class ResultsBrowser {
       const first = queries[0];
       if (first !== undefined) this.selectQuery(first.qIdx);
       else {
-        this.set({ qIdx: undefined, sIdx: undefined, hsp: undefined, detail: undefined });
+        this.set({ qIdx: undefined, rounds: [], round: undefined, sIdx: undefined, hsp: undefined, detail: undefined });
         this.refresh();
       }
       return;
@@ -409,10 +530,9 @@ export class ResultsBrowser {
   }
 
   /** The outfmt 6 row of a table row of the loaded run, split into its fields. */
-  row(row: number): Outfmt6Row {
+  row(row: number, loaded: LoadedRun = this.state.get().loaded!): Outfmt6Row {
     let fields = this.rows.get(row);
     if (fields === undefined) {
-      const loaded = this.state.get().loaded!;
       const range = out6Range(loaded.index.table, row);
       if (range === undefined) throw new Error(`HSP row ${row} has no outfmt 6 row`);
       fields = splitOutfmt6Row(decoder.decode(loaded.out6.subarray(range[0], range[1])));
@@ -422,7 +542,8 @@ export class ResultsBrowser {
   }
 
   /**
-   * The outfmt 0 section of an HSP of the loaded run (its score lines and alignment), as written;
+   * The outfmt 0 section of an HSP of the loaded run (its score lines and alignment), as written (a run
+   * made with `-html`: the text that the HTML shows, `readOutfmt0`);
    * undefined for an HSP that outfmt 0 does not show, or of another run. Each section is read once
    * per run (the Alignments read the Ranges that come into view); a read that fails is tried again
    * at the next request.
@@ -431,16 +552,16 @@ export class ResultsBrowser {
     const state = this.state.get();
     const loaded = state.loaded;
     if (loaded === undefined || id.runId !== state.runId) return Promise.resolve(undefined);
-    const key = `${id.qIdx}:${id.rank}`;
+    const key = `${id.qIdx}:${id.round}:${id.rank}`;
     let read = this.sections.get(key);
     if (read === undefined) {
       const sections = this.sections;
-      const row = this.rowOf(loaded, id.qIdx, id.rank);
+      const row = this.rowOf(loaded, id.qIdx, id.round, id.rank);
       const range = row === undefined ? undefined : out0Range(loaded.index.table, row);
       read =
         range === undefined
           ? Promise.resolve(undefined)
-          : this.deps.data.readOutputRange(loaded.run.snapshot.runId, 0, range[0], range[1]).then((bytes) => decoder.decode(bytes));
+          : this.readOutfmt0(loaded, range);
       sections.set(key, read);
       read.catch(() => {
         if (sections.get(key) === read) sections.delete(key);
@@ -470,12 +591,12 @@ export class ResultsBrowser {
         const batch = this.headingQueue.splice(0, 40);
         const state = this.state.get();
         const loaded = state.loaded;
-        const query = state.qIdx === undefined ? undefined : loaded?.index.queries.get(state.qIdx);
-        if (loaded === undefined || query === undefined) break;
+        const roundGroup = state.qIdx === undefined ? undefined : queryRound(loaded?.index.queries.get(state.qIdx), state.round);
+        if (loaded === undefined || roundGroup === undefined) break;
         const read = new Map<number, string>();
         for (const sIdx of batch) {
           if (token !== this.loadToken) break;
-          const subject = query.subjects.find((s) => s.sIdx === sIdx);
+          const subject = roundGroup.subjects.find((s) => s.sIdx === sIdx);
           const heading = subject === undefined ? undefined : await this.readHeading(loaded, sIdx, subject.rows[0]!);
           if (heading !== undefined) read.set(sIdx, heading);
         }
@@ -492,21 +613,35 @@ export class ResultsBrowser {
     }
   }
 
-  /** The table row of an HSP of the loaded run (its query's rows by rank, made once), or undefined. */
-  private rowOf(loaded: LoadedRun, qIdx: number, rank: number): number | undefined {
+  /** The table row of an HSP of the loaded run (its query round's rows by rank, made once), or undefined. */
+  private rowOf(loaded: LoadedRun, qIdx: number, round: number, rank: number): number | undefined {
     const table = loaded.index.table;
-    let rows = this.rowsByRank.get(qIdx);
+    const key = `${qIdx}:${round}`;
+    let rows = this.rowsByRank.get(key);
     if (rows === undefined) {
-      const query = loaded.index.queries.get(qIdx);
-      if (query === undefined) return undefined;
-      rows = new Int32Array(query.hspCount).fill(-1);
-      for (const subject of query.subjects) {
+      const roundGroup = loaded.index.queries.get(qIdx)?.rounds.find((entry) => entry.round === round);
+      if (roundGroup === undefined) return undefined;
+      rows = new Int32Array(roundGroup.hspCount).fill(-1);
+      for (const subject of roundGroup.subjects) {
         for (const row of subject.rows) if (table.rank[row]! >= 0 && table.rank[row]! < rows.length) rows[table.rank[row]!] = row;
       }
-      this.rowsByRank.set(qIdx, rows);
+      this.rowsByRank.set(key, rows);
     }
     const row = rank >= 0 && rank < rows.length ? rows[rank]! : -1;
-    return row >= 0 && table.qIdx[row] === qIdx && table.rank[row] === rank ? row : undefined;
+    return row >= 0 && table.qIdx[row] === qIdx && table.round[row] === round && table.rank[row] === rank ? row : undefined;
+  }
+
+  /**
+   * The outfmt 0 bytes of a range of the loaded run as text. A run made with `-html` has NCBI's HTML there;
+   * the viewer shows the text that a browser displays (as its HTML tokenizer reads it: `htmlShownText`), the
+   * one place that reads outfmt 0 ranges. The stored bytes and the export stay as written. `htmlShownText`
+   * and its table of named character references are loaded here, while the range is read, so that only a
+   * run made with `-html` loads them (domain/outfmt0-html.ts).
+   */
+  private readOutfmt0(loaded: LoadedRun, range: readonly [number, number]): Promise<string> {
+    const read = this.deps.data.readOutputRange(loaded.run.snapshot.runId, 0, range[0], range[1]).then((bytes) => decoder.decode(bytes));
+    if (!flagGiven(loaded.run.snapshot.argv, '-html')) return read;
+    return Promise.all([read, import('../domain/outfmt0-html')]).then(([text, { htmlShownText }]) => htmlShownText(text));
   }
 
   /**
@@ -522,7 +657,7 @@ export class ResultsBrowser {
     let read = this.headingReads.get(sIdx);
     if (read === undefined) {
       const reads = this.headingReads;
-      read = this.deps.data.readOutputRange(loaded.run.snapshot.runId, 0, range[0], range[1]).then((bytes) => decoder.decode(bytes));
+      read = this.readOutfmt0(loaded, range);
       reads.set(sIdx, read);
       // A read that fails is tried again at the next request.
       read.catch(() => {
@@ -541,7 +676,7 @@ export class ResultsBrowser {
       return;
     }
     const { table } = loaded.index;
-    const query = loaded.index.queries.get(state.qIdx);
+    const query = queryRound(loaded.index.queries.get(state.qIdx), state.round);
     if (query === undefined) {
       this.set({
         subjects: [],
@@ -554,7 +689,7 @@ export class ResultsBrowser {
       });
       return;
     }
-    const subjectRecords = loaded.run.snapshot.subject.records;
+    const subjectRecords = runInputRecords(loaded.run, 'subject');
     const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
     if (byScore) this.scores ??= shownScores(table, loaded.out6);
     const filtered = filterQuery(query, state.filters, this.scores ?? table, (subject) => [
@@ -569,7 +704,12 @@ export class ResultsBrowser {
       filtered.subjects.map((subject) => unfiltered.get(subject.sIdx)!),
       state.subjectSort,
       table,
-      (sIdx) => subjectRecords[sIdx]?.length ?? 0,
+      (sIdx) => {
+        const recordLength = subjectRecords[sIdx]?.length;
+        if (recordLength !== undefined) return recordLength;
+        const first = unfiltered.get(sIdx)?.rows[0];
+        return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
+      },
     );
     const subjects = sorted.map((all) => this.subjectEntry(loaded, shown.get(all.sIdx)!, all, order.get(all.sIdx)!, state.hspSort));
     const selected = subjects.find((s) => s.sIdx === state.sIdx);
@@ -605,14 +745,15 @@ export class ResultsBrowser {
     order: number,
     hspSort: SortSpec<HspSortKey>,
   ): SubjectEntry {
-    const record: RecordKey | undefined = loaded.run.snapshot.subject.records[shown.sIdx];
+    const record: RecordKey | undefined = runInputRecords(loaded.run, 'subject')[shown.sIdx];
     const first = all.rows[0]!;
+    const firstRow = this.row(first);
     return {
       sIdx: shown.sIdx,
-      recordId: record?.id ?? '',
-      length: record?.length ?? 0,
+      recordId: record?.id ?? firstRow.sseqid,
+      length: record?.length ?? loaded.index.table.subjectLength[first] ?? 0,
       order,
-      first: this.row(first),
+      first: firstRow,
       hspCount: all.rows.length,
       rows: sortHsps(shown.rows, hspSort, loaded.index.table),
       inOutfmt0: out0SubjectRange(loaded.index.table, first) !== undefined,
@@ -627,7 +768,16 @@ export class ResultsBrowser {
     return subject.rows.flatMap((row, i) => {
       if (!shown.has(row)) return [];
       const [from, to] = subjectSpan(table, row);
-      return [{ id: { runId, qIdx: table.qIdx[row]!, rank: table.rank[row]! }, row, n: i + 1, from, to, inOutfmt0: out0Range(table, row) !== undefined }];
+      return [
+        {
+          id: { runId, qIdx: table.qIdx[row]!, round: table.round[row]!, rank: table.rank[row]! },
+          row,
+          n: i + 1,
+          from,
+          to,
+          inOutfmt0: out0Range(table, row) !== undefined,
+        },
+      ];
     });
   }
 
@@ -640,7 +790,7 @@ export class ResultsBrowser {
     const subjectFrame = translated(loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
     return {
       row,
-      id: { runId: loaded.run.snapshot.runId, qIdx: table.qIdx[row]!, rank: table.rank[row]! },
+      id: { runId: loaded.run.snapshot.runId, qIdx: table.qIdx[row]!, round: table.round[row]!, rank: table.rank[row]! },
       fields: this.row(row),
       orientation: orientation(table, row, loaded.kinds),
       ...(queryFrame === undefined ? {} : { queryFrame }),
@@ -652,13 +802,33 @@ export class ResultsBrowser {
   private queryEntries(loaded: LoadedRun, filters: ViewFilters): readonly QueryEntry[] {
     const text = (filters.queryText ?? '').toLowerCase();
     const entries: QueryEntry[] = [];
-    loaded.run.snapshot.query.records.forEach((record, qIdx) => {
-      const group = loaded.index.queries.get(qIdx);
-      if (filters.queriesWithHitsOnly && group === undefined) return;
-      const id = recordName(record.id, 'query', qIdx, loaded.run.record.shownIds);
-      if (text !== '' && !id.toLowerCase().includes(text)) return;
-      entries.push({ qIdx, id, length: record.length, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
-    });
+    const records = runInputRecords(loaded.run, 'query');
+    if (records.length > 0) {
+      records.forEach((record, qIdx) => {
+        const group = loaded.index.queries.get(qIdx);
+        if (filters.queriesWithHitsOnly && group === undefined) return;
+        const id = recordName(record.id, 'query', qIdx, loaded.run.record.shownIds);
+        if (text !== '' && !id.toLowerCase().includes(text)) return;
+        entries.push({ qIdx, id, length: record.length, subjects: group?.subjects.length ?? 0, hsps: group?.hspCount ?? 0 });
+      });
+      return entries;
+    }
+    const queryFile = loaded.run.snapshot.queryFile;
+    if (queryFile === undefined) return entries;
+    if (loaded.index.queries.size === 0) {
+      if (filters.queriesWithHitsOnly) return entries;
+      const id = queryFile.name;
+      if (text !== '' && !id.toLowerCase().includes(text)) return entries;
+      entries.push({ qIdx: 0, id, length: 0, subjects: 0, hsps: 0 });
+      return entries;
+    }
+    for (const [qIdx, group] of loaded.index.queries) {
+      const first = group.subjects[0]?.rows[0];
+      const id = first === undefined ? queryFile.name : this.row(first, loaded).qseqid;
+      if (text !== '' && !id.toLowerCase().includes(text)) continue;
+      const length = first === undefined ? 0 : (loaded.index.table.queryLength[first] ?? 0);
+      entries.push({ qIdx, id, length, subjects: group.subjects.length, hsps: group.hspCount });
+    }
     return entries;
   }
 
@@ -700,7 +870,8 @@ export class ResultsBrowser {
  * Where the error of the output `output` of a run is when the run could not write it, as the engine said
  * (`ResultSetRef.failed`); undefined where the run wrote it, or has no result.
  */
-export function failedOutput(run: RunView, output: RunOutput): OutputPlace | undefined {
+export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | undefined {
+  if (isToolRun(run)) return undefined;
   return run.result?.failed.find((failed) => failed.output === output)?.error;
 }
 
@@ -727,7 +898,7 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   if (loaded === undefined) return undefined;
   if (loaded.run.snapshot.prints !== undefined) return `printed-${loaded.run.snapshot.prints}`;
   if (loaded.run.snapshot.dryRun === true) return 'dry-run';
-  if (loaded.run.snapshot.query.records.length === 0) return 'empty-query';
+  if (loaded.run.snapshot.queryFile === undefined && runInputRecords(loaded.run, 'query').length === 0) return 'empty-query';
   if (loaded.limits.maxTargetSeqs === 0) return 'no-tabular-hits';
   if (loaded.tabularError !== undefined) return 'no-tabular-output';
   if (state.queries.length === 0) return 'no-queries';
@@ -736,9 +907,9 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   return state.subjects.length === 0 ? 'filtered-out' : undefined;
 }
 
-/** The task of a run: the argv's -task, else the default that the engine describes (none for a program without tasks). */
+/** The task of a run (`runTask`): the argv's -task, else the default that the engine describes (none for a program without tasks). */
 export function taskOf(argv: readonly string[], description: ProgramDescription): { task?: string } {
-  const task = optionValue(argv, '-task') ?? description.parameters.find((p) => p.flag === '-task')?.defaultValue;
+  const task = runTask(argv, description.parameters);
   return task === undefined ? {} : { task };
 }
 
@@ -753,7 +924,7 @@ export function optionGrammar(description: ProgramDescription): OptionGrammar {
  * Why the stored results of a completed run could not be read: opening the results, and reading
  * one of its outputs in the Outputs, say it alike (WA2-BR-01).
  */
-export function unreadableResults(run: RunView, error: unknown): string {
+export function unreadableResults(run: AnyRunView, error: unknown): string {
   return `The results of run ${run.snapshot.number} could not be read: ${errorMessage(error)}`;
 }
 
@@ -763,8 +934,23 @@ export function unreadableResults(run: RunView, error: unknown): string {
  * sweep, D15, 2026-11-20), the warnings that it wrote before it (D3, 2026-11-19) and the file of its `-logfile` (line
  * RG E1w-3b), and the page shows them under the sentence (ResultsPanel, OutputsView, RunFiles).
  */
-export function unavailableMessage(run: RunView): string {
+export function unavailableMessage(run: AnyRunView): string {
   const n = run.snapshot.number;
+  if (isToolRun(run)) {
+    switch (run.status) {
+      case 'cancelled':
+        return `Run ${n} was cancelled. A cancelled run keeps no results.`;
+      case 'failed':
+        if (run.record.exitStatus !== undefined) {
+          return `Run ${n} failed with exit status ${run.record.exitStatus}.`;
+        }
+        return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')} It keeps no outputs.`;
+      case 'completed':
+        return '';
+      default:
+        return `Run ${n} has not finished yet. Its outputs appear when it completes.`;
+    }
+  }
   switch (run.status) {
     case 'cancelled':
       return `Run ${n} was cancelled. A cancelled run keeps no results.`;
@@ -772,7 +958,7 @@ export function unavailableMessage(run: RunView): string {
       const files = run.record.runFiles ?? [];
       const written = keptOutputsWritten(run) ? ' It keeps the outputs written before the error.' : '';
       const warned = run.record.diagnostics?.trim() ? ' It keeps the warnings written before the error.' : '';
-      const kept = files.length === 0 ? '' : ` It keeps the file of its -logfile, ${files.map((file) => file.name).join(', ')}.`;
+      const kept = files.map((file) => ` It keeps the file of its -${runFileOption(file)}, ${file.name}.`).join('');
       const nothing = `${written}${warned}${kept}` === '' ? ' It keeps no outputs.' : '';
       return `Run ${n} failed: ${endSentence(run.record.error?.trim() ? run.record.error : 'no reason was recorded')}${written}${warned}${kept}${nothing}`;
     }
@@ -788,12 +974,14 @@ export function unavailableMessage(run: RunView): string {
  * the output that the CLI's run of the argv leaves before its error, from which the engine dropped the others (place
  * `run`, ABI v2 §5). None for a run that kept none (`RunView.result`).
  */
-export function keptOutputs(run: RunView): readonly RunOutput[] {
+export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
+  if (isToolRun(run)) return [];
   return run.result === undefined ? [] : runOutputs(run.snapshot.argv).filter((output) => failedOutput(run, output) !== 'run');
 }
 
 /** Whether a kept output of the run has bytes: an empty file is nothing that the run wrote before its error. */
-export function keptOutputsWritten(run: RunView): boolean {
+export function keptOutputsWritten(run: AnyRunView): boolean {
+  if (isToolRun(run)) return false;
   return keptOutputs(run).some((output) => (run.result?.byteLengths[output] ?? 0) > 0);
 }
 

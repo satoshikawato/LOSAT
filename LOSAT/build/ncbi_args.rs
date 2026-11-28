@@ -19,12 +19,12 @@
 //! `optional="true"` for an optional argument or a flag, then one line for each of its parts,
 //! and a `<constraint>` element of the usage text and the constraint's own lines.)
 //!
-//! Four things the XML cannot carry are taken on trust. Each holds for the 15 BLAST+ XMLs LOSAT
-//! embeds: checked against the 598d8ae6 source of the programs on 2026-11-21 (line RG K4i review
-//! L1), and to be checked again whenever an XML is replaced. rpsbproc's XML is RpsbProc 0.5.1's,
-//! whose source is not in that tree: (a) and (d) cannot apply to it (its XML has no real bound and
-//! no integer key with permissible values); (b) and (c) are to be checked against RpsbProc's source
-//! when rpsbproc moves onto this reader (line RG K4i-2).
+//! Four things the XML cannot carry are taken on trust. Each holds for the 16 XMLs LOSAT embeds,
+//! and is to be checked again whenever an XML is replaced: for the 15 BLAST+ XMLs against the
+//! 598d8ae6 source of the programs (2026-11-21, line RG K4i review L1), for rpsbproc's against
+//! RpsbProc 0.5.1's source (2026-11-22, line RG K4i-2a). (a) and (d) cannot apply to rpsbproc (its
+//! XML has no real bound and no integer key with permissible values); (b) and (c) hold for it as
+//! said below.
 //!
 //! (a) A real bound is read back from its text, `%g` with six significant digits: the `<min>` and
 //! `<max>` of `<Doubles>` and the numbers of BLAST's usage texts. A bound with more digits would
@@ -34,14 +34,23 @@
 //!
 //! (b) A constraint whose usage text is empty (an integer range from the least to the greatest
 //! `int`, say) has no `<constraint>` element, so its table has no constraint, though NCBI's reader
-//! checks it. No argument of these programs has one.
+//! checks it. No argument of these programs has one. rpsbproc constrains `-m` and `-t` alone, each
+//! to the names of an enumeration (a set of strings, whose usage text is not empty), and passes no
+//! constraint for its other arguments.
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:1032-1043
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:211
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:227
 //!
 //! (c) `<default>` is the display value of a default, which is the default itself unless the
 //! program gives another (a display value, or a default read from the environment): the table
-//! takes it as the default. No argument of these programs gives one.
+//! takes it as the default. No argument of these programs gives one. rpsbproc's wrapper of
+//! `AddDefaultKey` passes the default as its display value, and none of the arguments it installs
+//! names an environment variable.
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:1093-1095
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:1368-1371
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/argwrapper.cpp:33-34
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:152-279
+//! NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/rpsbproc_main.cpp:395
 //!
 //! (d) A usage text of permissible values on an integer key is read as BLAST's set of integers,
 //! which compares numbers; BLAST's set of strings on such a key would write the same text and
@@ -97,6 +106,138 @@ const HELP_FLAGS: [&str; 4] = ["h", "help", "help-full", "xmlhelp"];
 /// `-conffile` before the reader (`ncbi_environment::preparse`).
 const FILE_ARGUMENTS: [(&str, &str); 2] = [("logfile", "OutputFile"), ("conffile", "InputFile")];
 
+/// How LOSAT refuses one of NCBI's arguments that it does not run (`ncbi_app::args::Refusal`).
+enum Refused {
+    /// By name, where its reader meets the argument: the refusal names the program and, if any,
+    /// says why in parentheses after it.
+    Read(Option<&'static str>),
+    /// Where NCBI starts the search, whatever the value: NCBI's reader reads the argument, so that
+    /// NCBI's own errors about it and the other arguments come first; the refusal says what the
+    /// argument is.
+    Run(&'static str),
+}
+
+/// The arguments of NCBI's programs that LOSAT refuses (AGENTS.md rule 2: explicit unsupported
+/// errors): the program, the name and how (`Refused`). The one list of them (line RG DECISIONS
+/// K4i-2): the readers' refusals and the run's (`cli::named_refusal`, `cli::run_refusal`) and
+/// `-xmlhelp`, which leaves them out of NCBI's XML (`cli::xml_help_text`), read it. Un-refusing an
+/// argument is deleting its row. The build checks that each row names an argument of its program's
+/// XML, once.
+const REFUSED: &[(&str, &str, Refused)] = &[
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:123-129
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:530-545
+    // blast_formatter's `-rid` fetches the results of a search from NCBI's servers (line RG
+    // DECISIONS F3-5): refused where NCBI asks for them, after NCBI's errors of the argument without
+    // a value and of the empty value (`blast_formatter::refusals::Refusal::Rid`).
+    (
+        "blast_formatter",
+        "rid",
+        Refused::Run("the results of a search on NCBI's servers"),
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastn_args.cpp:63-70
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:63-125
+    // `-db` and `-dbsize` are implemented (`blastn/args.rs`), as are the X-drops,
+    // `-window_size`, `-off_diagonal_range`, `-no_greedy` (DI-6), `-min_raw_gapped_score`
+    // (DI-6b), the database masks (`blastinput::db_mask`, series NP M4a-2), `-filtering_db`
+    // (`algorithm::blastn::repeat_filter`, line RG item D4) and `-best_hit_overhang` /
+    // `-best_hit_score_edge` (series NP O6a).
+    ("blastn", "entrez_query", Refused::Read(None)),
+    ("blastn", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastp_args.cpp:44-50
+    // `-best_hit_overhang` / `-best_hit_score_edge` are implemented (series NP O6a-2, psiblast's
+    // too).
+    ("blastp", "entrez_query", Refused::Read(None)),
+    ("blastp", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blastx_args.cpp:62-66
+    // `-best_hit_overhang` / `-best_hit_score_edge` are implemented (series NP O6a-3), as is
+    // `-use_sw_tback` (line RG item X4b-2, #1500).
+    ("blastx", "entrez_query", Refused::Read(None)),
+    ("blastx", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1156-1164
+    // The arguments that blastp's engine does not run either (blastp's rows; psiblast has no
+    // database masks, NCBI's unknown arguments of its parser, and no `-mt_mode`). The ASCII and
+    // ASN.1 PSSM files are PS2's and PS3's (`algorithm::psiblast::pssm`), `-in_pssm` PS4's
+    // (`algorithm::psiblast::in_pssm`), the MSA inputs PS6's (`algorithm::psiblast::in_msa`) and
+    // `-phi_pattern` PS8a's (`algorithm::phi_search`). The search strategy file is written, of a
+    // FASTA query and of `-in_pssm` (items F1b-1 and F1b-2 of line RG).
+    ("psiblast", "entrez_query", Refused::Read(None)),
+    ("psiblast", "import_search_strategy", Refused::Read(None)),
+    ("psiblast", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:917-918 (cited at
+    // blastp's check, `validate_requested_blastp_support`)
+    (
+        "psiblast",
+        "use_sw_tback",
+        Refused::Run("the Smith-Waterman traceback"),
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:85-127 (cited at
+    // `algorithm::rpsblast::args`)
+    // The remote options and `-import_search_strategy` (which the five search programs run, line
+    // RG item F2).
+    ("rpsblast", "entrez_query", Refused::Read(None)),
+    ("rpsblast", "import_search_strategy", Refused::Read(None)),
+    ("rpsblast", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpstblastn_args.cpp:44-110 (cited
+    // at `algorithm::rpstblastn::args`)
+    // The remote options and `-import_search_strategy` (which the five search programs run, line
+    // RG item F2). The composition-based statistics of a later item are refused once per run
+    // (`rpstblastn::search::TranslatedRpsSearch::check_options`).
+    ("rpstblastn", "entrez_query", Refused::Read(None)),
+    ("rpstblastn", "import_search_strategy", Refused::Read(None)),
+    ("rpstblastn", "remote", Refused::Read(None)),
+    (
+        "rpstblastn",
+        "ungapped",
+        Refused::Run("NCBI BLAST+ 2.17.0's rpstblastn crashes after an ungapped search"),
+    ),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:44-50
+    // `-best_hit_overhang` / `-best_hit_score_edge` are implemented (series NP O6a-3), as is
+    // `-use_sw_tback` (line RG item X4b-1, #1481).
+    ("tblastn", "entrez_query", Refused::Read(None)),
+    ("tblastn", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastx_args.cpp:44-50
+    // `-best_hit_overhang` / `-best_hit_score_edge` are implemented (series NP O6a-3).
+    ("tblastx", "entrez_query", Refused::Read(None)),
+    ("tblastx", "remote", Refused::Read(None)),
+];
+
+// No NCBI counterpart: PD-TLOSAN-LOCAL-GENCODE-32. NCBI's constraint allows the codes of its usage
+// text (c++/src/algo/blast/blastinput/blast_args.cpp:998-1012, cited at `Constraint::GeneticCode`).
+/// The keys whose genetic codes LOSAT widens by code 32 (gc.prt ID 32), keeping NCBI's usage text:
+/// tblastn's `-db_gencode` (PD-TLOSAN-LOCAL-GENCODE-32, LOSAT's TBLASTN translates with it). The
+/// build checks that each is a key of `CArgAllowGeneticCodeInteger`.
+const GENETIC_CODE_32: [(&str, &str); 1] = [("tblastn", "db_gencode")];
+
+// No NCBI counterpart: line RG DECISIONS K4i-2b-1 (2). The values of a set (`CArgAllow_Strings`,
+// `CArgAllowStringSet`) in the order in which LOSAT's descriptions of a program (`api::describe`,
+// LOSAT Web's) list them, where it is not the XML's: blastn's `-task` and `-template_type` in the
+// order of NCBI's Web page (docs/web/ncbi_ui_mapping.md), the search programs' `-strand` as LOSAT
+// listed it. NCBI's reader and usage keep the XML's order. The build checks that each row is a
+// permutation of the set of the key of each of its programs.
+const DISPLAY_ORDER: [(&[&str], &str, &[&str]); 3] = [
+    (
+        &["blastn"],
+        "task",
+        &[
+            "megablast",
+            "dc-megablast",
+            "blastn",
+            "blastn-short",
+            "rmblastn",
+        ],
+    ),
+    (
+        &["blastn", "blastx", "tblastx"],
+        "strand",
+        &["both", "plus", "minus"],
+    ),
+    (
+        &["blastn"],
+        "template_type",
+        &["coding", "optimal", "coding_and_optimal"],
+    ),
+];
+
 /// One dependency of the XML: the first name, the `Dep` variant of `ncbi_app::args`, the second
 /// name.
 type Dependency = (String, &'static str, String);
@@ -110,6 +251,29 @@ struct Argument {
     default: Option<String>,
     constraint: Option<Spec>,
     aliases: Vec<String>,
+    /// `<description>`: the argument's comment, decoded.
+    description: String,
+    /// `<flags><preOpen/>...`: an `eOutputFile` key of `fPreOpen` (blastdb_aliastool's
+    /// `-gi_file_out`), which the reader opens as it reads the word.
+    pre_open: bool,
+}
+
+impl Argument {
+    /// An argument of `name` and `kind` without a default, a constraint, aliases or a comment:
+    /// the help flags and the file arguments that every reader has (`HELP_FLAGS`,
+    /// `FILE_ARGUMENTS`).
+    fn plain(name: &str, kind: &'static str) -> Self {
+        Argument {
+            name: name.to_string(),
+            kind,
+            mandatory: false,
+            default: None,
+            constraint: None,
+            aliases: Vec::new(),
+            description: String::new(),
+            pre_open: false,
+        }
+    }
 }
 
 /// A `Constraint` of `ncbi_app::args`: the classes with a list of values, whose values go to the
@@ -118,6 +282,10 @@ enum Spec {
     Strings(Vec<String>),
     StringSet(Vec<String>),
     IntegerSet(Vec<i32>),
+    /// `CArgAllowGeneticCodeInteger`, with code 32 or not (`GENETIC_CODE_32`).
+    GeneticCode {
+        with_32: bool,
+    },
     Rust(String),
 }
 
@@ -130,6 +298,8 @@ struct Tables {
     dependencies: Vec<String>,
     string_values: Vec<String>,
     integer_values: Vec<i32>,
+    refusals: Vec<String>,
+    display_orders: Vec<String>,
     programs: Vec<String>,
 }
 
@@ -155,27 +325,28 @@ impl Tables {
         format!("Span {{ first: {first}, count: {count} }}")
     }
 
+    // No NCBI counterpart: line RG DECISIONS K4i-3-1. NCBI's `-help` prints each argument's
+    // comment (`<description>`); LOSAT's descriptions of a program (`api::describe`, LOSAT Web's)
+    // give it as the argument's help. The tables keep it for every program.
     /// The Rust of one `Desc`.
-    fn desc(
-        &mut self,
-        name: &str,
-        kind: &str,
-        default: Option<&str>,
-        constraint: Option<&Spec>,
-        mandatory: bool,
-    ) -> String {
-        let name = self.text(name);
-        let default = match default {
+    fn desc(&mut self, argument: &Argument) -> String {
+        let name = self.text(&argument.name);
+        let kind = argument.kind;
+        let mandatory = argument.mandatory;
+        let pre_open = argument.pre_open;
+        let default = match argument.default.as_deref() {
             Some(default) => format!("Some({})", self.text(default)),
             None => "None".to_string(),
         };
-        let constraint = match constraint {
+        let constraint = match argument.constraint.as_ref() {
             Some(constraint) => format!("Some({})", self.constraint(constraint)),
             None => "None".to_string(),
         };
+        let description = self.text(&argument.description);
         format!(
             "Desc {{ name: {name}, kind: Kind::{kind}, default: {default}, constraint: \
-             {constraint}, mandatory: {mandatory} }}"
+             {constraint}, mandatory: {mandatory}, description: {description}, pre_open: \
+             {pre_open} }}"
         )
     }
 
@@ -202,6 +373,9 @@ impl Tables {
                 let span = Self::span(first, self.integer_values.len());
                 format!("Constraint::IntegerSet({span})")
             }
+            Spec::GeneticCode { with_32 } => {
+                format!("Constraint::GeneticCode {{ with_32: {with_32} }}")
+            }
             Spec::Rust(rust) => rust.clone(),
         }
     }
@@ -210,13 +384,7 @@ impl Tables {
     fn program(&mut self, program: &str, arguments: &[Argument], dependencies: &[Dependency]) {
         let first = self.descs.len();
         for argument in arguments {
-            let desc = self.desc(
-                &argument.name,
-                argument.kind,
-                argument.default.as_deref(),
-                argument.constraint.as_ref(),
-                argument.mandatory,
-            );
+            let desc = self.desc(argument);
             self.descs.push(desc);
         }
         let descs = Self::span(first, self.descs.len());
@@ -238,22 +406,34 @@ impl Tables {
             self.dependencies.push(row);
         }
         let dependencies = Self::span(first, self.dependencies.len());
+        let first = self.refusals.len();
+        for (_, name, refused) in REFUSED.iter().filter(|row| row.0 == program) {
+            let refusal = match refused {
+                Refused::Read(None) => "Refused::Read(None)".to_string(),
+                Refused::Read(Some(why)) => format!("Refused::Read(Some({}))", self.text(why)),
+                Refused::Run(what) => format!("Refused::Run({})", self.text(what)),
+            };
+            let row = format!("({}, {refusal})", self.text(name));
+            self.refusals.push(row);
+        }
+        let refusals = Self::span(first, self.refusals.len());
         let program = self.text(program);
         self.programs.push(format!(
             "({program}, Arguments {{ descs: {descs}, aliases: {aliases}, dependencies: \
-             {dependencies} }})"
+             {dependencies}, refusals: {refusals} }})"
         ));
     }
 
-    /// The Rust of the tables.
+    /// The Rust of the tables. The arguments of every application (`HELP_FLAGS`,
+    /// `FILE_ARGUMENTS`), which no XML describes and no description lists, have an empty comment.
     fn write(mut self) -> String {
         let help_flags: Vec<String> = HELP_FLAGS
             .iter()
-            .map(|name| self.desc(name, "Flag", None, None, false))
+            .map(|name| self.desc(&Argument::plain(name, "Flag")))
             .collect();
         let file_arguments: Vec<String> = FILE_ARGUMENTS
             .iter()
-            .map(|(name, kind)| self.desc(name, kind, None, None, false))
+            .map(|(name, kind)| self.desc(&Argument::plain(name, kind)))
             .collect();
         let mut out = String::from(
             "// Generated by LOSAT/build.rs (build/ncbi_args.rs) from LOSAT/src/ncbi_xmlhelp/*.xml.\n\
@@ -275,6 +455,8 @@ impl Tables {
         array("STRING_VALUES", "Text", &self.string_values);
         let integers: Vec<String> = self.integer_values.iter().map(i32::to_string).collect();
         array("INTEGER_VALUES", "i32", &integers);
+        array("REFUSALS", "(Text, Refused)", &self.refusals);
+        array("DISPLAY_ORDERS", "(Text, Text, Span)", &self.display_orders);
         array("PROGRAMS", "(Text, Arguments)", &self.programs);
         out
     }
@@ -299,13 +481,103 @@ pub fn write_tables(manifest_dir: &Path, out_dir: &Path) {
         let path = dir.join(format!("{program}.xml"));
         let xml =
             fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        let (arguments, dependencies) =
+        let (mut arguments, dependencies) =
             read_xml(&xml).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        check_refused(program, &arguments);
+        for (_, name) in GENETIC_CODE_32.iter().filter(|row| row.0 == program) {
+            let argument = arguments.iter_mut().find(|argument| argument.name == *name);
+            match argument.and_then(|argument| argument.constraint.as_mut()) {
+                Some(Spec::GeneticCode { with_32 }) => *with_32 = true,
+                _ => panic!("GENETIC_CODE_32: {program} -{name} is no key of a genetic code"),
+            }
+        }
         tables.program(program, &arguments, &dependencies);
+        tables.display_orders(program, &arguments);
+    }
+    for (row_programs, name, _) in DISPLAY_ORDER {
+        for program in row_programs {
+            assert!(
+                tables.display_orders_of(program, name),
+                "DISPLAY_ORDER: no XML has {program} -{name}"
+            );
+        }
+    }
+    let rows = REFUSED
+        .iter()
+        .map(|row| row.0)
+        .chain(GENETIC_CODE_32.iter().map(|row| row.0));
+    for program in rows {
+        assert!(
+            programs.iter().any(|known| known == program),
+            "a row of REFUSED or GENETIC_CODE_32 names {program}, whose XML LOSAT has not"
+        );
     }
     let target = out_dir.join("ncbi_args.rs");
     let out = tables.write();
     fs::write(&target, out).unwrap_or_else(|error| panic!("{}: {error}", target.display()));
+}
+
+impl Tables {
+    /// The rows of `DISPLAY_ORDER` of `program`: each a permutation of its key's set of strings in
+    /// `arguments`, written to `DISPLAY_ORDERS`.
+    fn display_orders(&mut self, program: &str, arguments: &[Argument]) {
+        for (row_programs, name, values) in DISPLAY_ORDER {
+            if !row_programs.contains(&program) {
+                continue;
+            }
+            let argument = arguments
+                .iter()
+                .find(|argument| argument.name == name)
+                .unwrap_or_else(|| panic!("DISPLAY_ORDER: {program} has no -{name}"));
+            let set = match &argument.constraint {
+                Some(Spec::Strings(set) | Spec::StringSet(set)) => set,
+                _ => panic!("DISPLAY_ORDER: {program} -{name} is no set of strings"),
+            };
+            let (mut sorted, mut shown) = (set.clone(), values.to_vec());
+            sorted.sort();
+            shown.sort_unstable();
+            assert!(
+                sorted == shown,
+                "DISPLAY_ORDER: {program} -{name} lists {values:?}, its set is {set:?}"
+            );
+            let first = self.string_values.len();
+            for value in values {
+                let text = self.text(value);
+                self.string_values.push(text);
+            }
+            let span = Self::span(first, self.string_values.len());
+            let row = format!("({}, {}, {span})", self.text(program), self.text(name));
+            self.display_orders.push(row);
+        }
+    }
+
+    /// Whether the row of `DISPLAY_ORDER` of `program`'s `name` was written.
+    fn display_orders_of(&mut self, program: &str, name: &str) -> bool {
+        let row = format!("({}, {}, ", self.text(program), self.text(name));
+        self.display_orders
+            .iter()
+            .any(|written| written.starts_with(&row))
+    }
+}
+
+/// Checks the rows of `REFUSED` of `program`: each names an argument of its XML (`arguments`),
+/// once.
+fn check_refused(program: &str, arguments: &[Argument]) {
+    let rows: Vec<&str> = REFUSED
+        .iter()
+        .filter(|row| row.0 == program)
+        .map(|row| row.1)
+        .collect();
+    for (at, name) in rows.iter().enumerate() {
+        assert!(
+            arguments.iter().any(|argument| argument.name == *name),
+            "REFUSED: {program} has no argument -{name} in its XML"
+        );
+        assert!(
+            !rows[..at].contains(name),
+            "REFUSED: {program} -{name} is refused twice"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3899-3915
@@ -368,7 +640,10 @@ fn read_argument<'a>(
         default: None,
         constraint: None,
         aliases: Vec::new(),
+        description: String::new(),
+        pre_open: false,
     };
+    let mut described = false;
     let end = format!("</{tag}>");
     loop {
         let line = lines.next().ok_or_else(|| format!("no {end}"))?;
@@ -382,18 +657,32 @@ fn read_argument<'a>(
             continue;
         }
         match element_of(line) {
-            Some(("description" | "group" | "synopsis", _)) => {}
+            Some(("description", value)) if !described => {
+                argument.description = decode(value)?;
+                described = true;
+            }
+            Some(("group" | "synopsis", _)) => {}
             Some(("default", value)) => argument.default = Some(decode(value)?),
             Some(("alias", value)) => argument.aliases.push(decode(value)?),
             // `fHidden` (makeblastdb's `-randomize`): the argument is read as any other.
             _ if line == "<flags><hidden/></flags>" => {}
             // `fAppend` of makeblastdb's `-logfile`, a standard argument that the tables leave out.
             _ if line == "<flags><append/></flags>" && argument.name == "logfile" => {}
+            // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:744-752
+            // The flags `fPreOpen` and `fBinary` of an `eOutputFile` key (blastdb_aliastool's
+            // `-gi_file_out`): the reader opens the file as it reads the word; LOSAT writes bytes
+            // as they are, so `fBinary` changes nothing.
+            _ if line == "<flags><preOpen/><binary/></flags>" && kind == "OutputFile" => {
+                argument.pre_open = true;
+            }
             _ => return Err(format!("{name}: a line this reader does not know: {line}")),
         }
     }
     if argument.mandatory && argument.default.is_some() {
         return Err(format!("{name}: a mandatory key with a default"));
+    }
+    if !described {
+        return Err(format!("{name}: no <description>"));
     }
     Ok(argument)
 }
@@ -560,7 +849,7 @@ fn blast_constraint(kind: &str, usage: &str) -> Result<Spec, String> {
         };
     }
     if usage == "values between: 1-6, 9-16, 21-31, 33" {
-        return Ok(Spec::Rust("Constraint::GeneticCode".to_string()));
+        return Ok(Spec::GeneticCode { with_32: false });
     }
     if let Some(max) = usage.strip_prefix("file name length < ") {
         let max: u32 = max

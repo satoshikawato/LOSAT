@@ -86,7 +86,7 @@ done
 export RUN_NATIVE RUN_NCBI RUN_LOSAT_WASM RUN_LOSAT_WASM_THREADED
 export BUILD_LOSAT_WASM BUILD_LOSAT_WASM_THREADED
 # NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1100-1108
-# x_PrintField(*iter); ... m_Ostream << "\n";
+# Emit each tabular field in order via `x_PrintField` and terminate each row on `m_Ostream` with a newline.
 # Record the effective locale used for every subsequent comparison invocation.
 export LC_ALL=C
 # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/cmdline_flags.cpp:46,51,75
@@ -147,10 +147,10 @@ if [[ "$RUN_LOSAT_WASM" == 1 || "$RUN_LOSAT_WASM_THREADED" == 1 ]]; then
         cargo --version
     fi
     if [[ "$RUN_LOSAT_WASM" == 1 && "$BUILD_LOSAT_WASM" == 1 ]]; then
-        (cd .. && cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --target-dir target/serial-command)
+        (cd .. && cargo build --release --bin losat --target wasm32-wasip1 --no-default-features --features no-web-abi-v1 --target-dir target/serial-command)
     fi
     if [[ "$RUN_LOSAT_WASM_THREADED" == 1 && "$BUILD_LOSAT_WASM_THREADED" == 1 ]]; then
-        (cd .. && cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads --target-dir target/threaded-command)
+        (cd .. && cargo build --release --bin losat --target wasm32-wasip1-threads --features wasm-threads,no-web-abi-v1 --target-dir target/threaded-command)
     fi
     # Require the exact requested command artifacts; never pick a stale deps/ file.
     # NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:172-176
@@ -260,7 +260,7 @@ while IFS=$'\t' read -r task query subject name losat_stem ncbi_stem query_genco
             prepared_dbs[$db]=1
         fi
         # NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3225-3236
-        #     ERR_POST(Warning << ... << "ignored when 'subject' is specified."); }
+        # Emit a warning that `-num_threads` is ignored when a local subject is specified.
         # Preserve local-subject NCBI rows only for non-TBLASTX distributions.
         # They are stored separately and are never selected as timing samples.
         if [[ "$task" != tblastx ]]; then

@@ -14,13 +14,15 @@
 //! item PS12b): NCBI's `one_query` is the query's translation buffer, the redo's subject is
 //! translated (`subject_is_translated`: windows in the frames, `RedoMatch::redo_windows` with a
 //! `FrameSubject`), its subject length for the e-values is `s_GetSubjectLength`'s and every list
-//! writes `kbp_gap[0]`'s K, the one the query's batch may print.
+//! writes `kbp_gap[0]`'s K, the one the query's batch may print. With `-use_sw_tback` both
+//! programs' redo is the Smith-Waterman redo of the same windows (item PS12c for rpstblastn).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1238-1260
 
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use anyhow::Result;
 
+use super::profile::ProfileRead;
 use super::traceback::{sort_by_score, swap_roles, RpsTraceScratch, RpsTraceback, RpsTraced};
 use super::RPS_K_MULT;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
@@ -30,6 +32,7 @@ use crate::algorithm::pssm_search::evalue::EvalueStats;
 use crate::algorithm::pssm_search::redo1::smith_waterman::SwEndless;
 use crate::algorithm::pssm_search::redo1::{RedoMatch, RedoRun, RedoSubject, SCALING_FACTOR};
 use crate::algorithm::pssm_search::rows::QueryPssm;
+use crate::common::GapEditOp;
 use crate::core::composition_adjustment::compo_scale::{PosMatrixInfo, RedoInstance};
 use crate::core::psi::PsiScoreBlk;
 use crate::seqdb::rps::RpsVolumeFiles;
@@ -61,8 +64,10 @@ pub(crate) struct RpsRedoParams<'a> {
     pub(crate) gap_extend: i32,
     pub(crate) x_drop_final_bits: f64,
     /// `-use_sw_tback`: NCBI's Smith-Waterman redo of each profile
-    /// (`RedoMatch::redo_match_smith_waterman`). The redo runs with composition-based statistics
-    /// 1 to 3 only; without them NCBI's RPS traceback does not read the flag
+    /// (`RedoSubject::redo_smith_waterman`: `RedoMatch::redo_match_smith_waterman` of rpsblast's
+    /// query, `RedoMatch::redo_windows_smith_waterman` of rpstblastn's frames). The redo runs
+    /// with composition-based statistics 1 to 3 only; without them NCBI's RPS traceback does not
+    /// read the flag
     /// (`s_RPSComputeTraceback` takes no Smith-Waterman path and `kSmithWaterman` asks for the
     /// other mode).
     ///
@@ -135,18 +140,18 @@ impl RpsTraceback<'_> {
         };
         for list in lists {
             let oid = list.oid as usize;
-            let start = self.offsets[oid] as usize;
-            let length = (self.offsets[oid + 1] - self.offsets[oid] - 1) as usize;
             k_mark = Some(list.oid);
             if list.hsps.is_empty() {
                 continue;
             }
-            let consensus = &self.consensus.letters()?[start..start + length];
-            redo.files
-                .freq_ratios(start, length, &mut scratch.freq_bytes, &mut scratch.ratios)
-                .map_err(|error| {
-                    anyhow::anyhow!("a profile database whose .freq file cannot be read ({error}) is not supported by LOSAT's {program}")
-                })?;
+            // The profile as NCBI's traceback reads it (`TracebackProfile`): `L_pin` (its `.pin`
+            // length) the redo's query length, its `.psq` letters the redo's query, `L_pin`
+            // frequency-ratio rows from its offset (read A), then its composition (read B).
+            let profile = self.letters.profile(list.oid, self.offsets, program)?;
+            let length = profile.length();
+            let consensus = profile.letters();
+            profile.freq_rows(redo.files, &mut scratch.freq_bytes, &mut scratch.ratios)?;
+            profile.composition()?;
             let Some(info) = PosMatrixInfo::new(
                 consensus,
                 &scratch.ratios,
@@ -177,6 +182,8 @@ impl RpsTraceback<'_> {
             matrix.rows.clear();
             matrix.rows.resize(length, [0; 28]);
             let k = RPS_K_MULT * self.karlin_k[oid];
+            // The redo's reads of the profile (reads C and D, `RedoRun::with_profile_reads`).
+            let reads = profile.trace_reads(ProfileRead::Start);
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2380-2383
             // `options->gap_x_dropoff_final` is the search's final X-drop in bits
             // (`-xdrop_gap_final`; `RpsRun::gapped_x_drops` has checked the conversion).
@@ -194,7 +201,8 @@ impl RpsTraceback<'_> {
                 matrix,
                 std::mem::take(&mut scratch.gap),
             )
-            .with_bound_check();
+            .with_bound_check()
+            .with_profile_reads(&reads);
             if !context_0_valid {
                 run = run.without_valid_context();
             }
@@ -215,14 +223,14 @@ impl RpsTraceback<'_> {
                 // rpsblast and rpstblastn refuse `-sum_stats true`.
                 link: None,
             };
-            // rpstblastn refuses `-use_sw_tback` with composition-based statistics (series PR,
-            // item PS12c).
-            debug_assert!(!(S::Instance::SUBJECT_IS_TRANSLATED && redo.smith_waterman));
-            let redone = if redo.smith_waterman && !S::Instance::SUBJECT_IS_TRANSLATED {
+            // The Smith-Waterman redo of a protein query (rpsblast) or of a translated query's
+            // frames (rpstblastn, series PR, item PS12c).
+            let redone = if redo.smith_waterman {
                 let heap = sw_heap.get_or_insert_with(|| {
                     BlastCompoHeap::new(self.hitlist_size, PSI_INCLUSION_ETHRESH)
                 });
-                redo_match.redo_match_smith_waterman(
+                kind.redo_smith_waterman(
+                    &redo_match,
                     &mut run,
                     &mut scratch.sw,
                     heap,
@@ -235,6 +243,8 @@ impl RpsTraceback<'_> {
             };
             let exceeded = run.bound_exceeded();
             let (matrix, gap) = run.into_buffers();
+            // The first read of the redo that left NCBI's data (reads C and D).
+            profile.check()?;
             // The bound of every matrix the adjustments built (`RedoRun::with_bound_check`).
             if let Some(bound) = exceeded {
                 anyhow::bail!(
@@ -242,9 +252,15 @@ impl RpsTraceback<'_> {
                 );
             }
             let redone = redone.map_err(|SwEndless| {
-                anyhow::anyhow!(
-                    "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs and its first position scores the query's first letter above 0) is not supported by LOSAT's {program}"
-                )
+                if S::Instance::SUBJECT_IS_TRANSLATED {
+                    anyhow::anyhow!(
+                        "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs in a window of a query frame and its first position scores the window's first letter above 0) is not supported by LOSAT's {program}"
+                    )
+                } else {
+                    anyhow::anyhow!(
+                        "a profile whose Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 (the e-value of a score of 0 passes the threshold, the profile has several preliminary HSPs and its first position scores the query's first letter above 0) is not supported by LOSAT's {program}"
+                    )
+                }
             })?;
             scratch.pssm.rows = matrix.rows;
             scratch.gap = gap;
@@ -262,6 +278,21 @@ impl RpsTraceback<'_> {
             if hsp_list.hsps.is_empty() {
                 continue;
             }
+            // An alignment of the Smith-Waterman redo of a translated query that starts with a
+            // gap in the query's row (series PR, item PS12d): no search was found that gives one
+            // (`PR/ps12d/scripts/qgap_grid.sh`: every such start was in the profile's row, whose
+            // reports LOSAT writes as NCBI's, `serial::seqalign::std_seg_row_range`), so nothing
+            // shows what NCBI's reports write for it, and LOSAT refuses the profile.
+            if S::Instance::SUBJECT_IS_TRANSLATED
+                && redo.smith_waterman
+                && hsp_list.hsps.iter().any(|hsp| {
+                    starts_with_row_gap(hsp, crate::report::serial::seqalign::AlignRow::Query)
+                })
+            {
+                anyhow::bail!(
+                    "a profile whose Smith-Waterman redo (-use_sw_tback) gives an alignment that starts with a gap in the query's row, for which no NCBI BLAST+ 2.17.0 report was found to follow, is not supported by LOSAT's {program}"
+                );
+            }
             hit_list
                 .get_or_insert_with(|| BlastpHitList::new(self.hitlist_size))
                 .update(hsp_list);
@@ -271,4 +302,15 @@ impl RpsTraceback<'_> {
         }
         Ok(RpsTraced { hit_list, k_mark })
     }
+}
+
+/// Whether the alignment `hsp` (switched back: its query is the search's query) starts with a gap
+/// in the row `row` (`serial::seqalign::gapped_row_range`).
+pub(crate) fn starts_with_row_gap(
+    hsp: &crate::algorithm::blastp::hsp::BlastpHsp,
+    row: crate::report::serial::seqalign::AlignRow,
+) -> bool {
+    hsp.gap_info.as_deref().is_some_and(|ops: &[GapEditOp]| {
+        crate::report::serial::seqalign::gapped_row_range(ops, row).is_some()
+    })
 }

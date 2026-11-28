@@ -103,6 +103,32 @@ fn a_string_exception_reports_its_position() {
     );
 }
 
+// blast_formatter 2.17.0 (the official Linux x64 release) with a `-subject` delta that declares
+// 4294967295 letters (probe C of agent E3c, 2026-11-28, `of7_c_dlen`): a place that names the
+// module but no function ends with `::` (`BLAST:: - `), which LOSAT's words leave out.
+#[test]
+fn a_place_without_a_function_ends_with_its_module() {
+    let e = NcbiException::new(
+        ThrowSite {
+            file: "src/algo/blast/api/blast_objmgr_tools.cpp",
+            line: 337,
+            kind: "CBlastException::eInvalid",
+            function: Some("BLAST::"),
+        },
+        "Could not find length of query # 0 with Seq-id [lcl|Subject_1]",
+    );
+    assert_eq!(
+        String::from_utf8(e.ncbi_what()).unwrap(),
+        format!(
+            "NCBI C++ Exception:\n    T0 \"{NCBI_BUILD_ROOT}/src/algo/blast/api/blast_objmgr_tools.cpp\", line 337: Error: (CBlastException::eInvalid) BLAST:: - Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n"
+        )
+    );
+    assert_eq!(
+        String::from_utf8(e.what()).unwrap(),
+        "Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n"
+    );
+}
+
 // blastn 2.17.0 (the official Linux x64 release) `-window_masker_db` with a counts file whose
 // header is cut short (line NP, M/STATE.md "M2 の実機確認"): the reader's exception, without a
 // function, and the factory's rethrow, oldest first.
@@ -248,4 +274,50 @@ fn exception_reports_are_formatted_only_here() {
         "format an NCBI exception report with ncbi_exception::NcbiException:\n{}",
         offenders.join("\n")
     );
+}
+
+/// `add_frame_infos` of a list of names is `CSerialException::AddFrameInfo` of each in turn
+/// (serial/exception.cpp: a name that is not empty goes in front of the stack, after a `.` when the
+/// stack has one; an empty one changes nothing), also on a stack that a rethrow kept.
+#[test]
+fn frame_names_are_added_as_ncbi_adds_them_one_by_one() {
+    fn one_by_one(stack: &mut String, name: &str) {
+        if !name.is_empty() && !stack.is_empty() {
+            stack.insert(0, '.');
+        }
+        stack.insert_str(0, name);
+    }
+    let site = ThrowSite::generated("CSerialException");
+    let names = [
+        "E",
+        "",
+        "strand",
+        "",
+        "[]",
+        "[]",
+        "mix",
+        "",
+        "masks",
+        "Blast-db-mask-info",
+    ];
+    for kept in [None, Some("x.y")] {
+        for split in 0..=names.len() {
+            let mut e = NcbiException::new(site, "m");
+            let mut stack = String::new();
+            if let Some(kept) = kept {
+                e.add_frame_infos(&[kept]);
+                one_by_one(&mut stack, kept);
+            }
+            e.add_frame_infos(&names[..split]);
+            e.add_frame_infos(&names[split..]);
+            for name in names {
+                one_by_one(&mut stack, name);
+            }
+            let expected = (!stack.is_empty()).then(|| format!(" at {stack}").into_boxed_str());
+            assert_eq!(e.extra, expected, "{kept:?} {split}");
+        }
+    }
+    let mut e = NcbiException::new(site, "m");
+    e.add_frame_infos(&["", ""]);
+    assert_eq!(e.extra, None);
 }

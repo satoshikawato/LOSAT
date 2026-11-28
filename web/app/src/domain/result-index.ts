@@ -2,8 +2,10 @@
 // each query grouped by subject in the engine's order, sorting and filtering with the
 // engine's values, the limits that a query may have reached, and the orientation of an
 // HSP. Nothing here computes or formats a BLAST value.
-import type { SequenceKind } from 'losat/domain';
+import type { ResolvedDefault, SequenceKind } from 'losat/domain';
+import { optionValue, runTask } from './argv';
 import type { HspTable } from './hsp-table';
+import { taskDefault } from './parameters';
 
 export interface SubjectGroup {
   /** 0-based record index of the subject in the run's subject input. */
@@ -12,11 +14,22 @@ export interface SubjectGroup {
   readonly rows: readonly number[];
 }
 
+export interface RoundGroup {
+  /** 1-based PSI-BLAST iteration round, or 0 for searches without rounds. */
+  readonly round: number;
+  /** Subjects in the engine's order: the order of their first HSPs in this round. */
+  readonly subjects: readonly SubjectGroup[];
+  readonly hspCount: number;
+}
+
 export interface QueryGroup {
   /** 0-based record index of the query in the run's query input. */
   readonly qIdx: number;
-  /** Subjects in the engine's order: the order of their first HSPs. */
+  /** Rounds of this query in ascending round order (one entry with round 0 for searches without rounds). */
+  readonly rounds: readonly RoundGroup[];
+  /** Subjects of the default (last) round, in the engine's order: the order of their first HSPs. */
   readonly subjects: readonly SubjectGroup[];
+  /** HSP count of the default (last) round. */
   readonly hspCount: number;
 }
 
@@ -26,34 +39,63 @@ export interface ResultIndex {
   readonly queries: ReadonlyMap<number, QueryGroup>;
 }
 
-/** Groups the rows of the table by query, then by subject, in the order of the HSP index. */
+/** Returns the requested round of `query`, or its default (last) round when `round` is omitted. */
+export function queryRound(query: QueryGroup | undefined, round?: number): RoundGroup | undefined {
+  if (query === undefined || query.rounds.length === 0) return undefined;
+  if (round === undefined) return query.rounds[query.rounds.length - 1];
+  return query.rounds.find((entry) => entry.round === round) ?? query.rounds[query.rounds.length - 1];
+}
+
+/** Groups the rows of the table by query, then by round, then by subject, in the order of the HSP index. */
 export function buildResultIndex(table: HspTable): ResultIndex {
   const order = Array.from({ length: table.count }, (_, row) => row).sort((a, b) => table.index[a]! - table.index[b]!);
-  const queries = new Map<number, { qIdx: number; subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>();
+  const queries = new Map<
+    number,
+    Map<number, { round: number; subjects: Map<number, { sIdx: number; rows: number[] }>; hspCount: number }>
+  >();
   for (const row of order) {
     const qIdx = table.qIdx[row]!;
-    let query = queries.get(qIdx);
-    if (query === undefined) {
-      query = { qIdx, subjects: new Map(), hspCount: 0 };
-      queries.set(qIdx, query);
+    let byRound = queries.get(qIdx);
+    if (byRound === undefined) {
+      byRound = new Map();
+      queries.set(qIdx, byRound);
+    }
+    const round = table.round[row]!;
+    let roundGroup = byRound.get(round);
+    if (roundGroup === undefined) {
+      roundGroup = { round, subjects: new Map(), hspCount: 0 };
+      byRound.set(round, roundGroup);
     }
     const sIdx = table.sIdx[row]!;
-    let subject = query.subjects.get(sIdx);
+    let subject = roundGroup.subjects.get(sIdx);
     if (subject === undefined) {
       subject = { sIdx, rows: [] };
-      query.subjects.set(sIdx, subject);
+      roundGroup.subjects.set(sIdx, subject);
     }
     subject.rows.push(row);
-    query.hspCount++;
+    roundGroup.hspCount++;
   }
   const frozen = new Map<number, QueryGroup>();
-  for (const [qIdx, query] of queries) {
+  for (const [qIdx, byRound] of queries) {
+    const rounds = [...byRound.values()]
+      .sort((a, b) => a.round - b.round)
+      .map((entry) =>
+        Object.freeze({
+          round: entry.round,
+          subjects: Object.freeze(
+            [...entry.subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) })),
+          ),
+          hspCount: entry.hspCount,
+        }),
+      );
+    const last = rounds[rounds.length - 1]!;
     frozen.set(
       qIdx,
       Object.freeze({
         qIdx,
-        subjects: Object.freeze([...query.subjects.values()].map((s) => Object.freeze({ sIdx: s.sIdx, rows: Object.freeze(s.rows) }))),
-        hspCount: query.hspCount,
+        rounds: Object.freeze(rounds),
+        subjects: last.subjects,
+        hspCount: last.hspCount,
       }),
     );
   }
@@ -158,7 +200,7 @@ export interface FilteredQuery {
  * `sseqid`.
  */
 export function filterQuery(
-  query: QueryGroup,
+  query: Pick<RoundGroup, 'subjects'>,
   filters: ViewFilters,
   scores: Pick<HspTable, 'eValue' | 'bitScore'>,
   subjectIds: (subject: SubjectGroup) => readonly string[],
@@ -214,17 +256,23 @@ export interface HitLimits {
 /** The parts of the engine's description of an option that the limits read. */
 export interface DescribedOption {
   readonly flag: string;
-  readonly help: string;
   readonly defaultValue?: string;
+  /** The values that the engine resolves for the option by task (`describe`'s `defaults`). */
+  readonly resolvedDefault?: Pick<ResolvedDefault, 'byTask'>;
 }
 
 const countOf = (text: string | undefined): number | undefined =>
   text !== undefined && /^\s*\+?\d+\s*$/.test(text) ? Number.parseInt(text, 10) : undefined;
 
-/** The default of an option from its description (its `default`, or the "default: N" of its help). */
-const describedDefaultOf = (described: readonly DescribedOption[], flag: string): number | undefined => {
+/**
+ * The default of an option for the run's task from its description (`taskDefault`, the search
+ * form's): the value that the engine resolves for the task, else NCBI's default. The hit list
+ * options have no default in NCBI's table (BLAST+ tells them given from not given), so the
+ * engine's resolution gives theirs (500, 250).
+ */
+const describedDefaultOf = (described: readonly DescribedOption[], flag: string, task: string): number | undefined => {
   const option = described.find((o) => o.flag === flag);
-  return countOf(option?.defaultValue ?? option?.help.match(/default:\s*(\d+)/i)?.[1]);
+  return countOf(option === undefined ? undefined : taskDefault(option, task));
 };
 
 /** Whether the argv gives `flag`, as `-flag value` or `-flag=value`. */
@@ -232,9 +280,9 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
   argv.some((word) => word === flag || word.startsWith(`${flag}=`));
 
 /**
- * The hit limits of a run from its argv; where the argv does not set -max_target_seqs,
- * from the default that the engine describes (its `default`, or the "default: N" of its
- * help text). A limit that cannot be read is left out, so nothing is claimed about it.
+ * The hit limits of a run from its argv (read as the engine reads it, `optionValue`); where the argv
+ * does not set -max_target_seqs, from the default that the engine describes for the run's task
+ * (`runTask`, `taskDefault`). A limit that cannot be read is left out, so nothing is claimed about it.
  *
  * The sizes follow BLAST+ (`blast_args.cpp:2894-2973`; the adapter searches once for each
  * distinct hit list size, abi_v2.md §7): the tabular formats keep -max_target_seqs, else
@@ -243,27 +291,20 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
  * -num_descriptions (500) and -num_alignments (250) where either is given, and shows the
  * alignments of the first -num_alignments subjects.
  */
-export function hitLimits(words: readonly string[], described: readonly DescribedOption[]): HitLimits {
-  // The adapter accepts `-flag=value` as the CLI does (the app writes `-flag value`).
-  const argv = words.flatMap((word) => {
-    const joined = /^(-[A-Za-z_][A-Za-z0-9_]*)=(.*)$/s.exec(word);
-    return joined === null ? [word] : [joined[1]!, joined[2]!];
-  });
-  const given = (flag: string): string | undefined => {
-    const at = argv.lastIndexOf(flag);
-    return at >= 0 ? argv[at + 1] : undefined;
-  };
+export function hitLimits(argv: readonly string[], described: readonly DescribedOption[]): HitLimits {
+  // The run's task ('' for a program without -task, as `defaults` keys it).
+  const task = runTask(argv, described) ?? '';
   const alignmentsGiven = flagGiven(argv, '-num_alignments') || flagGiven(argv, '-num_descriptions');
-  const maxTargetSeqs = countOf(given('-max_target_seqs'));
-  const numAlignments = countOf(given('-num_alignments'));
-  const numDescriptions = countOf(given('-num_descriptions'));
+  const maxTargetSeqs = countOf(optionValue(argv, '-max_target_seqs'));
+  const numAlignments = countOf(optionValue(argv, '-num_alignments'));
+  const numDescriptions = countOf(optionValue(argv, '-num_descriptions'));
   const byAlignments = maxTargetSeqs === undefined && numAlignments !== undefined;
-  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs');
-  const maxHsps = countOf(given('-max_hsps'));
+  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs', task);
+  const maxHsps = countOf(optionValue(argv, '-max_hsps'));
   let outfmt0: HitLimits['outfmt0'];
   if (alignmentsGiven && maxTargetSeqs === undefined) {
-    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions');
-    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments');
+    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions', task);
+    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments', task);
     const hitList = descriptions === undefined || alignments === undefined ? undefined : Math.max(descriptions, alignments);
     outfmt0 = {
       ...(alignments === undefined ? {} : { alignments }),

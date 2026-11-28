@@ -1,5 +1,5 @@
 // Line WQA's D14 (2026-11-20): the words with which the command line prints its help (`-h`, `-help`,
-// `-help-full`, `--help`, `-xmlhelp`) or its version (`-version` and its full forms), typed in "Additional
+// `-help-full`, `-xmlhelp`) or its version (`-version` and its full forms), typed in "Additional
 // options" or as a value that the command line reads as one, run as the native CLI runs them: the run
 // needs no input, prints the command line's text and searches nothing. The results say so, the Outputs
 // show the text under "Help" or "Version" and save it. With LOSAT_WEB_NATIVE, the saved text is the
@@ -64,6 +64,8 @@ test("help and version words print the command line's text without inputs, and s
     // No query and no subject: the command line reads none for these words.
     await submit(page);
     await waitStatus(page, run, 'completed');
+    // The run picker names the mode alone: the run read no file (line WQA's D21, the review of D20's F2, 2026-11-23).
+    await expect(page.getByTestId(`run-${run}-option`)).toHaveText(new RegExp(`^Run ${run} · [A-Z]+$`));
     await chooseRun(page, run);
     await expect(page.getByTestId('results-notice')).toHaveAttribute('data-kind', `printed-${c.kind}`);
     await expect(page.getByTestId('results-notice')).toHaveText(notice);

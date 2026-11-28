@@ -16,8 +16,8 @@
 //!
 //! Not ported: `fConvErr_NoThrow` and the errno bookkeeping of `CS2N_Guard` (a caller that passes
 //! `fConvErr_NoThrow` takes NCBI's 0 for an error itself), the bases other than 10 (but 16 of
-//! `StringToInt8`, which the argument readers try, `ncbi_app::args` and
-//! `blastinput::value_parsers`), and the flags no caller passes (`fMandatorySign`,
+//! `StringToInt8`, which the argument readers try, `ncbi_app::args` and the frozen web ABI v1's
+//! `web_v1_argv`), and the flags no caller passes (`fMandatorySign`,
 //! `fAllowCommas`, `fAllowLeadingSymbols` beyond its spaces).
 //! Also here: `NStr::StringToNonNegativeInt`.
 //!
@@ -26,12 +26,17 @@
 
 mod data_size;
 mod double;
+pub(crate) mod mask;
 pub(crate) mod utf8;
 
+#[cfg(test)]
 pub use data_size::string_to_uint8_data_size;
+pub use data_size::string_to_uint8_data_size_bytes;
 pub(crate) use double::{
-    string_to_double, string_to_double_posix, string_to_double_posix_or_local, NCBI_NAN,
+    scan_double, string_to_double, string_to_double_posix, string_to_double_posix_or_local,
+    NCBI_NAN,
 };
+pub(crate) use mask::matches_mask;
 
 use std::borrow::Cow;
 
@@ -61,6 +66,21 @@ pub(crate) const fn is_space(c: u8) -> bool {
 /// the C locale (white space, a sign, the digits up to the first other byte; a value beyond `long`
 /// is `LONG_MAX` or `LONG_MIN`), truncated to `int`.
 pub(crate) fn c_atoi(s: &[u8]) -> i32 {
+    strtol10(s).0 as i32
+}
+
+/// glibc `sscanf` of `s` with the conversion `%ld`: `strtol`'s value in base 10 where a digit
+/// follows the white space and the sign, `None` where the conversion stores nothing (it returns 0
+/// or `EOF`; NCBI's callers then read the variable they did not set). glibc 2.39's values are the
+/// unit test's (`LOSAT/tests/unit/sscanf_le_ld_vectors.tsv`).
+pub(crate) fn scan_long(s: &[u8]) -> Option<i64> {
+    let (value, digits) = strtol10(s);
+    digits.then_some(value)
+}
+
+/// glibc `strtol` of `s` in base 10 in the C locale: the value (beyond `long`, `LONG_MAX` or
+/// `LONG_MIN`) and whether a digit was read after the white space and the sign.
+fn strtol10(s: &[u8]) -> (i64, bool) {
     let mut i = 0;
     while i < s.len() && is_space(s[i]) {
         i += 1;
@@ -70,6 +90,7 @@ pub(crate) fn c_atoi(s: &[u8]) -> i32 {
         negative = s[i] == b'-';
         i += 1;
     }
+    let start = i;
     // The magnitude, up to that of LONG_MIN (2^63).
     let mut value: u64 = 0;
     while i < s.len() && s[i].is_ascii_digit() {
@@ -83,7 +104,7 @@ pub(crate) fn c_atoi(s: &[u8]) -> i32 {
     } else {
         value.min(i64::MAX as u64) as i64
     };
-    long as i32
+    (long, i > start)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:106-115
@@ -276,7 +297,8 @@ pub(crate) fn string_to_int8(s: &[u8], flags: Flags) -> Result<i64, NcbiExceptio
 // NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:684-712
 // `pos0` is set before the radix check: a `0x` with no digit after it is 0 (`pos != pos0`).
 /// `NStr::StringToInt8` with `flags` and a `base` of 10 or 16 (`s_StringToInt8` of the argument
-/// readers tries 16 after 10: `ncbi_app::args`, `blastinput::value_parsers::ncbi_int8`), `flags`
+/// readers tries 16 after 10: `ncbi_app::args::string_to_int8`, which LOSAT Web's ABI v1 reads
+/// its integers with too, `web_v1_argv::ncbi_int8`), `flags`
 /// as for [`string_to_int8`].
 pub(crate) fn string_to_int8_base(s: &[u8], flags: Flags, base: u8) -> Result<i64, NcbiException> {
     debug_assert!(base == 10 || base == 16, "only bases 10 and 16 are ported");
@@ -624,11 +646,17 @@ pub(crate) fn truncate_spaces_end(str: &[u8]) -> &[u8] {
 
 /// [`truncate_spaces`] of a `str` (`NStr::TruncateSpaces` of a `string`): the spaces are ASCII
 /// bytes, so what is left starts and ends at characters.
+#[cfg(test)]
 pub(crate) fn truncate_spaces_str(str: &str) -> &str {
     let beg = str.len() - truncate_spaces_begin(str.as_bytes()).len();
     let end = truncate_spaces_end(str.as_bytes()).len().max(beg);
     &str[beg..end]
 }
+
+/// The throw of `NStr::StringToBool` (a `CStringException` at position 0, "String cannot be
+/// converted to bool"), for a caller that throws it as NCBI's (the XML object stream's `nil`
+/// attribute, `report::serial::asn_types::read_xml`).
+pub(crate) const STRING_TO_BOOL: ThrowSite = convert_site(2837, "ncbi::NStr::StringToBool");
 
 /// `NStr::StringToBool`: `None` where NCBI throws.
 ///

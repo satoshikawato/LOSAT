@@ -1,4 +1,7 @@
-import type { OutputFormat, ProgramId } from 'losat/domain';
+import type { OutputFormat, ProgramId, ToolDescription } from 'losat/domain';
+// The generator of the table (build/verification.ts) runs this module in Node as it is: its imports name their files.
+import { COMMA_LIST_FLAGS, commaListLength } from './list-flags.ts';
+import type { ToolId } from './tools';
 // The verification badge of a run (plan §6.1, design §10.3, PD-LOSAT-WEB-APP-BOUNDARY
 // "Compatibility contract"). A run matches a certified profile only when its program and
 // options were compared byte for byte with NCBI BLAST+ for every output format (the records
@@ -32,30 +35,206 @@ export interface BrowserVerification {
   readonly browsers: readonly string[];
 }
 
+/** What the records show for one CLI tool (`cases.tsv` frozen against NCBI BLAST+). */
+export interface ToolVerification {
+  /** Sorted canonical keys (`toolOptionKey`) that have an NCBI-frozen exit-0 row. */
+  readonly optionSets: readonly string[];
+}
+
 export interface VerificationTable {
   /** NCBI BLAST+ version of the comparisons. */
   readonly ncbi: string;
   /** The records the table was generated from, with their SHA-256. */
   readonly sources: readonly { readonly path: string; readonly sha256: string; readonly optionSets: number }[];
   readonly programs: Readonly<Partial<Record<ProgramId, ProgramVerification>>>;
+  /** CLI tools besides BLAST searches (windowmasker, blast_formatter, dustmasker, segmasker, convert2blastmask). */
+  readonly tools?: Readonly<Partial<Record<ToolId, ToolVerification>>>;
 }
 
 /**
- * Flags that do not belong to a profile: the inputs, the outputs and the threads, and the file of
- * `-logfile`, which names a file of the run's messages as `-out` names its output: the search's
- * outputs do not change with it (line RG E1w-3b). `-conffile` and `-dryrun` change what the run
- * reads or does, and stay options (no record compares them).
+ * Flags that do not belong to a profile: the inputs, the outputs and the threads, the file of
+ * `-logfile`, which names a file of the run's messages as `-out` names its output, and the search
+ * strategy file of `-export_search_strategy`, a file of the run's requests: the search's outputs do
+ * not change with either (line RG E1w-3b; line RG F1w). `-conffile` and `-dryrun` change what the
+ * run reads or does, and stay options (no record compares them).
  */
-const NOT_OPTIONS = new Set(['-query', '-subject', '-out', '-outfmt', '-num_threads', '-logfile']);
+const NOT_OPTIONS = new Set(['-query', '-subject', '-out', '-outfmt', '-num_threads', '-logfile', '-export_search_strategy']);
 /** Flags whose value is a coordinate range of the inputs (S11): a profile has the flag, not the range. */
 const RANGE_OPTIONS = new Set(['-query_loc', '-subject_loc']);
 export const RANGE_VALUE = '<range>';
+/** Placeholder for the values of TOOL_FILE_OPTIONS in tool option keys (one name; a list of one entry). */
+export const FILE_VALUE = '<file>';
+/**
+ * Placeholder for the value of a list option of TOOL_FILE_OPTIONS (`COMMA_LIST_FLAGS`: `-mask_data`, `-mask_id`,
+ * `-mask_desc`, `-gi_mask_name`) that lists several entries: makeblastdb writes one mask column per `-mask_data` file
+ * (several make several algorithms in one column index), so a set with one entry is not a set with several.
+ */
+export const FILES_VALUE = '<files>';
+/** Tool flags that name only input/output/log files and do not change the option set. */
+const TOOL_NOT_OPTIONS = new Set(['-in', '-archive', '-out', '-logfile']);
+/**
+ * Tool flags whose values are names: files in the run directory (`-ustat`, `-ids`, `-exclude_ids`, makeblastdb's
+ * `-mask_data` and `-taxid_map`), the names of files that makeblastdb writes (`-gi_mask_name`) or lists in its
+ * metadata file (`-metadata_output_prefix`), and texts that makeblastdb stores in the database as given (the database
+ * `-title`, the masking algorithms' `-mask_id` and `-mask_desc`). The flag stays in the key, the name does not.
+ */
+const TOOL_FILE_OPTIONS = new Set([
+  '-ustat',
+  '-ids',
+  '-exclude_ids',
+  '-mask_data',
+  '-taxid_map',
+  '-title',
+  '-gi_mask_name',
+  '-metadata_output_prefix',
+  '-mask_id',
+  '-mask_desc',
+]);
+/**
+ * Placeholder for makeblastdb's `-taxid` values other than 0 in tool option keys: makeblastdb stores such a taxonomy
+ * ID in every sequence as given, while 0 leaves the sequences to `-taxid_map` (writedb `taxid_set.rs`,
+ * `global_taxid != 0`), so the key keeps 0 and not the other values.
+ */
+export const TAXID_VALUE = '<taxid>';
+/** Placeholder for a text that a tool writes as given, every byte in the visible ASCII range (0x20-0x7E). */
+export const TEXT_VALUE = '<text>';
+/**
+ * Placeholder for a text that a tool writes as given with a byte outside the visible ASCII range (a tab, a control
+ * character, a letter of UTF-8): NCBI's serial streams write `#` for such a byte with error 803.7 (LOSAT's
+ * `seqmasks_io::writer::rewrite_and_post`), a path of its own.
+ */
+export const OTHER_BYTES_TEXT_VALUE = '<text with a byte outside visible ASCII>';
+/** The programs that convert2blastmask's `-masking_algorithm` names; any other name is `other`. */
+const MASKING_PROGRAMS: ReadonlySet<string> = new Set(['not_set', 'dust', 'seg', 'windowmasker', 'repeat']);
+
+/** The class of a text that a tool writes as given (`TEXT_VALUE` or `OTHER_BYTES_TEXT_VALUE`). */
+function writtenTextClass(value: string): string {
+  return /^[\x20-\x7e]*$/.test(value) ? TEXT_VALUE : OTHER_BYTES_TEXT_VALUE;
+}
+
+/**
+ * The one rule for the values of tool options that the user types freely (a name, a text or a number that
+ * `-xmlhelp` gives no list of values for): an option key holds the code path that the value selects, not the value.
+ * A value that selects no different path is one option set, written as its class; a value that does select a path
+ * keeps itself (`TOOL_PATH_VALUES`). Each entry maps a value to its class.
+ */
+const TOOL_VALUE_CLASSES: ReadonlyMap<string, (value: string) => string> = new Map<string, (value: string) => string>([
+  // Names of files and texts that a tool reads or stores as given (`TOOL_FILE_OPTIONS`); a value of a list option that
+  // lists several entries is a set of its own (`FILES_VALUE`, WW4b2 R3).
+  ...[...TOOL_FILE_OPTIONS].map((flag): [string, (value: string) => string] => [
+    flag,
+    (value) => (COMMA_LIST_FLAGS.has(flag) && commaListLength(value) > 1 ? FILES_VALUE : FILE_VALUE),
+  ]),
+  // makeblastdb: a nonzero -taxid is stored in every sequence as given; 0 leaves them to -taxid_map (WW4b2 R2).
+  ['-taxid', (value) => (/^\+?0+$/.test(value) ? '0' : TAXID_VALUE)],
+  // convert2blastmask: the program that the name gives in lower case (C locale `tolower`), any other name `other`
+  // (convert2blastmask.cpp:199-217, LOSAT's `convert2blastmask::work::writer`). The name itself is not written.
+  [
+    '-masking_algorithm',
+    (value) => {
+      const lower = value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+      return MASKING_PROGRAMS.has(lower) ? lower : 'other';
+    },
+  ],
+  // convert2blastmask: the text of algo-options, written as given.
+  ['-masking_options', writtenTextClass],
+  // windowmasker: the ##note text of a counts file, written as given; an empty -meta writes none (`-convert` writes the
+  // input's note instead), as without -meta.
+  ['-meta', (value) => (value === '' ? '' : TEXT_VALUE)],
+]);
+/**
+ * The free values that select a code path each and stay in an option key as typed: blast_formatter's `-outfmt` (the
+ * format and its fields), dustmasker's `-infmt` (`fasta` or `blastdb`, compared as bytes; any other value is refused),
+ * makeblastdb's `-max_file_sz` (where the volumes split).
+ */
+export const TOOL_PATH_VALUES: ReadonlySet<string> = new Set(['-outfmt', '-infmt', '-max_file_sz']);
+
+/** The class of `value` of the tool option `flag` in an option key, or undefined when the key keeps the value. */
+export function toolValueClass(flag: string, value: string): string | undefined {
+  return TOOL_VALUE_CLASSES.get(flag)?.(value);
+}
 
 export interface OptionGrammar {
   /** Whether the flag takes a value (the engine's `describe`). */
   takesValue(flag: string): boolean;
   /** The program's default task, which an argv may leave out or write. */
   readonly defaultTask?: string;
+}
+
+export interface ToolOptionGrammar extends OptionGrammar {
+  /** Whether the flag takes an NCBI Boolean value (`T`/`true`/`yes` vs `F`/`false`/`no`). */
+  isBoolean?(flag: string): boolean;
+  /** Default value of the flag in `-xmlhelp`, omitted from the key when written explicitly. */
+  defaultValue?(flag: string): string | undefined;
+}
+
+/** Builds a `ToolOptionGrammar` from a tool's parsed `-xmlhelp` description. */
+export function toolOptionGrammar(description: ToolDescription | undefined): ToolOptionGrammar {
+  const valued = new Set(['-logfile', '-conffile']);
+  const booleans = new Set<string>();
+  const defaults = new Map<string, string>();
+  for (const param of description?.parameters ?? []) {
+    if (param.takesValue) valued.add(param.flag);
+    if (param.kind === 'Boolean') booleans.add(param.flag);
+    if (param.defaultValue !== undefined && param.defaultValue !== '') defaults.set(param.flag, param.defaultValue);
+  }
+  return {
+    takesValue: (flag) => valued.has(flag),
+    isBoolean: (flag) => booleans.has(flag),
+    defaultValue: (flag) => defaults.get(flag),
+  };
+}
+
+function normalizeToolBool(value: string): string {
+  const lower = value.trim().toLowerCase();
+  if (lower === 't' || lower === 'true' || lower === 'y' || lower === 'yes' || lower === '1') return 'true';
+  if (lower === 'f' || lower === 'false' || lower === 'n' || lower === 'no' || lower === '0') return 'false';
+  return value;
+}
+
+/**
+ * The canonical key of a tool argv (with or without the tool name first): its stage flag and
+ * options other than `-in`, `-out`, `-logfile` and file names, with boolean spellings and explicit
+ * defaults normalized. Returns undefined when the words cannot be read as options.
+ */
+export function toolOptionKey(words: readonly string[], grammar: ToolOptionGrammar): string | undefined {
+  const pairs: [string, string][] = [];
+  let i = words[0] !== undefined && !words[0].startsWith('-') ? 1 : 0;
+  while (i < words.length) {
+    const word = words[i]!;
+    if (!word.startsWith('-')) return undefined;
+    const eq = word.indexOf('=');
+    let flag: string;
+    let value: string;
+    if (eq >= 0) {
+      flag = word.slice(0, eq);
+      value = word.slice(eq + 1);
+      i++;
+    } else {
+      flag = word;
+      const takesValue = TOOL_NOT_OPTIONS.has(flag) || grammar.takesValue(flag);
+      if (takesValue && i + 1 >= words.length) return undefined;
+      value = takesValue ? words[i + 1]! : '';
+      i += takesValue ? 2 : 1;
+    }
+    if (TOOL_NOT_OPTIONS.has(flag)) continue;
+    const valueClass = toolValueClass(flag, value);
+    if (valueClass !== undefined) {
+      pairs.push([flag, valueClass]);
+      continue;
+    }
+    const isBool = grammar.isBoolean?.(flag) === true;
+    const normalized = isBool ? normalizeToolBool(value) : value;
+    const def = grammar.defaultValue?.(flag);
+    if (def !== undefined && def !== '') {
+      const normalizedDef = isBool ? normalizeToolBool(def) : def;
+      if (normalized === normalizedDef) continue;
+    }
+    pairs.push([flag, normalized]);
+  }
+  // No option besides the inputs and outputs is the tool's default option set (`dustmasker -in a.fa`), a set of its own.
+  pairs.sort(([fa, va], [fb, vb]) => (fa < fb ? -1 : fa > fb ? 1 : va < vb ? -1 : va > vb ? 1 : 0));
+  return JSON.stringify(pairs);
 }
 
 /**
@@ -167,11 +346,52 @@ export function verificationBadge(input: BadgeInput, table: VerificationTable): 
   };
 }
 
+export interface ToolBadgeInput {
+  readonly tool: ToolId;
+  readonly argv: readonly string[];
+  readonly runtimePath: 'serial' | 'fake' | undefined;
+  readonly grammar: ToolOptionGrammar;
+}
+
+export function toolVerificationBadge(input: ToolBadgeInput, table: VerificationTable): Badge {
+  if (input.runtimePath === 'fake') {
+    return {
+      level: 'development',
+      label: 'Development build',
+      details: ['The fake engine wrote these outputs. They are not tool results.'],
+      exceptions: [],
+    };
+  }
+  const key = toolOptionKey(input.argv, input.grammar);
+  const optionSets = table.tools?.[input.tool]?.optionSets;
+  if (key !== undefined && optionSets !== undefined && optionSets.includes(key)) {
+    return {
+      level: 'certified',
+      label: SUPPORTED_LABEL,
+      details: [
+        `This stage and these options of ${input.tool} were compared byte for byte with NCBI BLAST+ ${table.ncbi} on LOSAT's test fixtures.`,
+        'This is a statement about the engine build and the options, not a comparison of your inputs with NCBI.',
+      ],
+      exceptions: [],
+    };
+  }
+  return {
+    level: 'outside',
+    label: NOT_SUPPORTED_LABEL,
+    details: [
+      `This stage and these options of ${input.tool} were not compared with NCBI BLAST+ ${table.ncbi} on LOSAT's test fixtures.`,
+    ],
+    exceptions: [],
+  };
+}
+
 /**
  * The approved exceptions of AGENTS.md that change a run's results: a local subject searched
  * with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX).
  */
 export function approvedExceptions(program: ProgramId, argv: readonly string[]): readonly string[] {
+  // The approved -db_gencode exception applies only to local -subject searches, not -db database searches.
+  if (argv.some((word) => word === '-db' || word.startsWith('-db='))) return [];
   const at = argv.lastIndexOf('-db_gencode');
   const code = at >= 0 ? argv[at + 1]?.trim() : undefined;
   if (code === undefined || code === '1' || (program !== 'tblastn' && program !== 'tblastx')) return [];

@@ -16,14 +16,19 @@ import {
   type StartResult,
   type ValidationResult,
 } from 'losat/ports';
-import { Coordinator, type SearchRequest } from '../../src/application/coordinator';
+import { Coordinator, isToolRun, type RunView, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
+import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
+import { webCountsLocks } from '../../src/infra/browser/counts-locks';
+import { OpfsCountsStore } from '../../src/infra/data/counts-store';
 import type { RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 
 const request: SearchRequest = {
@@ -34,10 +39,19 @@ const request: SearchRequest = {
   requestedThreads: 'auto',
 };
 
+/** A WindowMasker run that the FakeEngine runs (`-mk_counts`). */
+const toolRequest: ToolRequest = {
+  tool: 'windowmasker',
+  stage: 'mk_counts',
+  argv: ['windowmasker', '-mk_counts', '-in', 'a.fa', '-out', 'wmasker.ascii'],
+  directory: [{ name: 'a.fa', file: new Blob(['>a\nACGT\n']), origin: { kind: 'picked' } }],
+};
+
 function setup(
   engine: EngineGateway = new FakeEngine(),
   wrap: (data: DataService) => DataGateway = (d) => d,
   dataWorkerEnded?: Promise<Error>,
+  countsLocks?: CountsLocks,
 ) {
   const store = new MemoryBlockStore();
   let token = 0;
@@ -63,13 +77,20 @@ function setup(
     newRunId: () => `run-${++id}`,
     digest: sha256Hex,
     ...(dataWorkerEnded === undefined ? {} : { dataWorkerEnded }),
+    ...(countsLocks === undefined ? {} : { countsLocks }),
   });
   return { coordinator, data, store, saved };
 }
 
-const viewOf = (coordinator: Coordinator, runId: string) =>
-  coordinator.state.get().runs.find((run) => run.snapshot.runId === runId);
-const statusOf = (coordinator: Coordinator, runId: string): RunStatus | undefined => viewOf(coordinator, runId)?.status;
+const viewOf = (coordinator: Coordinator, runId: string): RunView | undefined => {
+  const run = coordinator.state.get().runs.find((entry) => entry.snapshot.runId === runId);
+  return run !== undefined && !isToolRun(run) ? run : undefined;
+};
+/** The status of a search or tool run. */
+const statusOf = (coordinator: Coordinator, runId: string): RunStatus | undefined =>
+  coordinator.state.get().runs.find((entry) => entry.snapshot.runId === runId)?.status;
+/** Lets the promise reactions of what was just done run (a cancel ends a run in them, without the Data worker's answer). */
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function waitFor(coordinator: Coordinator, runId: string, status: RunStatus): Promise<void> {
   return new Promise((resolve) => {
@@ -91,7 +112,7 @@ class ManualEngine implements EngineGateway {
   /** The registry files that `validate` was given, in order. */
   readonly registries: Array<RegistryFile | undefined> = [];
   /** What the engine's start reads of every argv, or its message. */
-  startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
+  startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
   private readonly pending = new Map<
     string,
     { resolve: (runFiles?: readonly RunFile[]) => void; reject: (e: Error) => void; output: MessagePort }
@@ -104,7 +125,10 @@ class ManualEngine implements EngineGateway {
   /** The text that the next runs print in place of a search (`RuntimeInfo.printed`). */
   printed?: Uint8Array;
 
+  /** How many times the engine was asked to describe a program. */
+  described = 0;
   async describe() {
+    this.described += 1;
     return { program: 'blastn' as const, formats: [6] as const, parameters: [] };
   }
   async start(): Promise<StartResult> {
@@ -112,7 +136,7 @@ class ManualEngine implements EngineGateway {
   }
   async validate(_argv?: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
     this.registries.push(registry);
-    return { ok: true, dataLoaders: true };
+    return { ok: true, dataLoaders: true, parseDeflines: false };
   }
   run(req: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     this.started.push(req.runId);
@@ -177,7 +201,7 @@ class ManualEngine implements EngineGateway {
   }
 }
 
-const startOf = (start: Partial<StartInfo>): StartResult => ({ ok: true, start: { conffile: null, logFile: null, dryRun: false, registerInputs: false, prints: null, database: false, ...start } });
+const startOf = (start: Partial<StartInfo>): StartResult => ({ ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false, ...start } });
 const logFile = (text: string): RunFile => ({ name: 'run.log', bytes: new TextEncoder().encode(text) });
 
 describe('Coordinator', () => {
@@ -267,7 +291,7 @@ describe('Coordinator', () => {
     expect(engine.cancelled).toEqual([first]);
   });
 
-  it('a run whose Data worker ended while its outputs were staged starts no search', async () => {
+  it('a run whose Data worker ended while its outputs were staged fails at once and starts no search', async () => {
     const engine = new ManualEngine();
     let end: (error: Error) => void = () => undefined;
     const ended = new Promise<Error>((resolve) => (end = resolve));
@@ -291,8 +315,13 @@ describe('Coordinator', () => {
     await waitFor(coordinator, first, 'preparing');
     end(new UnavailableError('The part of LOSAT that keeps the results stopped'));
     await ended;
+    // At once, before the answer for its outputs (line WQA's D30, 2026-11-27).
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('failed');
+    expect(viewOf(coordinator, first)!.record.error).toBe('The part of LOSAT that keeps the results stopped. Reload the page.');
     stage();
-    await waitFor(coordinator, first, 'failed');
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('failed');
     expect(viewOf(coordinator, first)!.record.error).toBe('The part of LOSAT that keeps the results stopped. Reload the page.');
     expect(engine.started).toEqual([]);
   });
@@ -304,6 +333,7 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine);
     expect(await coordinator.enqueue(request)).toEqual({
       ok: false,
+      reason: 'argv',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
     });
     const reading = new ManualEngine();
@@ -312,6 +342,7 @@ describe('Coordinator', () => {
     );
     expect(await other.enqueue(request)).toEqual({
       ok: false,
+      reason: 'argv',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
     });
   });
@@ -326,10 +357,27 @@ describe('Coordinator', () => {
     expect(Object.isFrozen(snapshot)).toBe(true);
     expect(snapshot.argv).toContain('10');
     expect(snapshot.argv).not.toContain('1e-50');
-    expect(snapshot.query.name).toBe('query.fa');
+    // Pasted text is a file that the run names: its own prefix (number, program, time) and the role (DECISIONS 44).
+    expect(snapshot.query.name).toBe('losat-run1-blastn-19700101T000001Z.query.fa');
+    expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', snapshot.subject.name]);
     expect(snapshot.subject.sha256).toBe(createHash('sha256').update('>s\nACGT\n').digest('hex'));
     expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
     expect(snapshot.subject.revisionIds).toHaveLength(1);
+  });
+
+  // Line WQA's D22 (2026-11-23): an input that is not a file of the user's as given is a file that the run's command names, which
+  // the page offers: pasted text, and what the draft says is made of a file (InputSnapshot.from).
+  it('keeps what a made input is made of, and saves its bytes under its name', async () => {
+    const { coordinator, saved } = setup(new ManualEngine());
+    const pasted = (await coordinator.enqueue(request)).runId!;
+    expect(viewOf(coordinator, pasted)!.snapshot.query.from).toEqual([{ name: 'pasted text', records: 1, leftOut: [], leftOutCount: 0 }]);
+    const file = new File(['>chr1\nACGTACGT\n'], 'genome.fa');
+    const given = (await coordinator.enqueue({ ...request, subject: { file } })).runId!;
+    expect(viewOf(coordinator, given)!.snapshot.subject.from).toBeUndefined();
+    await expect(coordinator.exportInput(given, 'subject')).rejects.toThrow('a file of yours as you gave it');
+    await coordinator.exportInput(pasted, 'query');
+    expect(saved).toEqual([{ fileName: viewOf(coordinator, pasted)!.snapshot.query.name, text: '>q\nACGT\n', type: 'text/plain' }]);
+    expect(saved[0]!.fileName).toMatch(/^losat-run1-blastn-\d{8}T\d{6}Z\.query\.fa$/);
   });
 
   it('reads a chosen file by reference and names the input after it', async () => {
@@ -337,7 +385,8 @@ describe('Coordinator', () => {
     const file = new File(['>chr1 genome\nACGTACGT\n>chr2\nGG\n'], 'genome.fa');
     const runId = (await coordinator.enqueue({ ...request, subject: { file } })).runId!;
     const snapshot = viewOf(coordinator, runId)!.snapshot;
-    expect(snapshot.argv).toEqual(['blastn', '-query', 'query.fa', '-subject', 'genome.fa']);
+    expect(snapshot.argv).toEqual(['blastn', '-query', snapshot.query.name, '-subject', 'genome.fa']);
+    expect(snapshot.query.name).toMatch(/^losat-run1-blastn-\d{8}T\d{6}Z\.query\.fa$/);
     expect(snapshot.subject.name).toBe('genome.fa');
     expect(snapshot.subject.records).toEqual([
       { id: 'chr1', length: 8 },
@@ -349,6 +398,7 @@ describe('Coordinator', () => {
     const { coordinator } = setup(new ManualEngine());
     expect(await coordinator.enqueue({ ...request, query: { text: '>q\n>?2147483647\nA\n' } })).toEqual({
       ok: false,
+      reason: 'argv',
       message: "Query FASTA: a query record longer than 2147483647 letters is not supported by LOSAT's BLASTN",
     });
     expect(coordinator.state.get().runs).toHaveLength(0);
@@ -381,32 +431,151 @@ describe('Coordinator', () => {
     expect(store.usage()).toBe(0);
   });
 
-  it('cancels a run while its outputs are being staged, before the engine starts it (WA-RN-01)', async () => {
-    // ManualEngine ignores a cancel of a run that it has not started, as the Wasm engine does.
-    const engine = new ManualEngine();
+  // Line WQA's D30 (2026-11-27): a Cancel while the Data worker had not answered for the run's outputs changed nothing
+  // until it answered (seconds, behind the index scan of an input; or never), and the queue behind the run waited.
+  for (const late of ['staging', 'answer'] as const) {
+    it(`cancels a run at once while its outputs are being staged (the Data worker's ${late} late); the next run starts, and the outputs staged later are dropped (WA-RN-01)`, async () => {
+      // ManualEngine ignores a cancel of a run that it has not started, as the Wasm engine does.
+      const engine = new ManualEngine();
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let dropped!: () => void;
+      const discarded = new Promise<void>((resolve) => (dropped = resolve));
+      /** The first run, whose outputs come late. */
+      let slow: string | undefined;
+      const { coordinator, data, store } = setup(engine, (inner) => {
+        const gateway = Object.create(inner) as DataGateway;
+        // The first run's outputs: staged only when the test lets it (the Data worker is busy), or staged at once and
+        // answered only then. The Data side can drop a run only once it has staged it.
+        gateway.openRun = async (runId, outputs) => {
+          if (slow !== undefined) return inner.openRun(runId, outputs);
+          slow = runId;
+          if (late === 'staging') await released;
+          const port = await inner.openRun(runId, outputs);
+          if (late === 'answer') await released;
+          return port;
+        };
+        gateway.discardRun = async (runId) => {
+          await inner.discardRun(runId);
+          if (runId === slow) dropped();
+        };
+        return gateway;
+      });
+      const first = (await coordinator.enqueue(request)).runId!;
+      await waitFor(coordinator, first, 'preparing');
+      expect(slow).toBe(first);
+      coordinator.cancel(first);
+      await tick();
+      expect(statusOf(coordinator, first)).toBe('cancelled');
+      expect(viewOf(coordinator, first)!.record.error).toBeUndefined();
+      // The next run starts and runs while the Data worker has not answered for the first one.
+      const next = (await coordinator.enqueue(request)).runId!;
+      await waitFor(coordinator, next, 'running');
+      expect(engine.started).toEqual([next]);
+      release();
+      await discarded;
+      // Nothing of the first run is kept or readable, and the Data side holds nothing of it: its outputs can be staged
+      // again (this probe's are dropped).
+      expect(store.usage()).toBe(0);
+      await expect(data.readOutput(first, 6)).rejects.toThrow();
+      (await data.openRun(first)).close();
+      await data.discardRun(first);
+      // The first run's late drop leaves the next run's outputs alone.
+      engine.finish(next);
+      await waitFor(coordinator, next, 'completed');
+      expect(new TextDecoder().decode(await data.readOutput(next, 6))).toBe(`${next}\n`);
+      expect(statusOf(coordinator, first)).toBe('cancelled');
+      expect(engine.started).toEqual([next]);
+    });
+  }
+
+  it('cancels a tool run at once while its outputs are being staged; the outputs staged later are deleted, and the next run starts', async () => {
     let release!: () => void;
-    const staged = new Promise<void>((resolve) => (release = resolve));
-    const { coordinator, data, store } = setup(engine, (inner) => {
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let dropped!: () => void;
+    const deleted = new Promise<void>((resolve) => (dropped = resolve));
+    /** The first tool run, whose outputs come late. */
+    let slow: string | undefined;
+    const { coordinator, data, store } = setup(new FakeEngine(), (inner) => {
       const gateway = Object.create(inner) as DataGateway;
-      gateway.openRun = async (runId) => {
-        const port = await inner.openRun(runId);
-        await staged;
+      // The first tool run's outputs are staged at once; the Data worker's answer comes only when the test lets it.
+      gateway.openToolRun = async (runId) => {
+        const port = await inner.openToolRun(runId);
+        if (slow === undefined) {
+          slow = runId;
+          await released;
+        }
         return port;
+      };
+      gateway.deleteRun = async (runId) => {
+        await inner.deleteRun(runId);
+        if (runId === slow) dropped();
       };
       return gateway;
     });
-    const runId = (await coordinator.enqueue(request)).runId!;
-    await waitFor(coordinator, runId, 'preparing');
-    coordinator.cancel(runId);
+    const first = (await coordinator.enqueueTool(toolRequest)).runId!;
+    await waitFor(coordinator, first, 'preparing');
+    expect(slow).toBe(first);
+    coordinator.cancel(first);
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('cancelled');
     release();
-    await waitFor(coordinator, runId, 'cancelled');
-    expect(engine.started).toEqual([]);
-    await expect(data.readOutput(runId, 6)).rejects.toThrow();
+    await deleted;
     expect(store.usage()).toBe(0);
-    // The next run starts.
+    await expect(data.readToolOutputRange(first, 'stdout', 0, 0)).rejects.toThrow();
+    // The Data side holds nothing of the first run: its outputs can be staged again (this probe's are deleted).
+    (await data.openToolRun(first)).close();
+    await data.deleteRun(first);
+    const next = (await coordinator.enqueueTool(toolRequest)).runId!;
+    await waitFor(coordinator, next, 'completed');
+    expect(statusOf(coordinator, first)).toBe('cancelled');
+  });
+
+  it('cancels a run at once while its outputs are being staged, and ignores the refusal of them that comes later', async () => {
+    const engine = new ManualEngine();
+    let refuse!: (error: Error) => void;
+    let opened = 0;
+    const { coordinator } = setup(engine, (inner) => {
+      const gateway = Object.create(inner) as DataGateway;
+      gateway.openRun = (runId, outputs) =>
+        ++opened === 1 ? new Promise<MessagePort>((_, reject) => (refuse = reject)) : inner.openRun(runId, outputs);
+      return gateway;
+    });
+    const first = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, first, 'preparing');
+    coordinator.cancel(first);
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('cancelled');
+    // The refusal after the cancel changes nothing (and is no unhandled rejection).
+    refuse(new Error('Not enough temporary storage'));
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('cancelled');
+    expect(viewOf(coordinator, first)!.record.error).toBeUndefined();
     const next = (await coordinator.enqueue(request)).runId!;
     await waitFor(coordinator, next, 'running');
     expect(engine.started).toEqual([next]);
+  });
+
+  it('cancels a run whose outputs the Data worker never answers for, and the next run starts and completes', async () => {
+    const engine = new ManualEngine();
+    let opened = 0;
+    const { coordinator, data } = setup(engine, (inner) => {
+      const gateway = Object.create(inner) as DataGateway;
+      gateway.openRun = (runId, outputs) => (++opened === 1 ? new Promise<MessagePort>(() => undefined) : inner.openRun(runId, outputs));
+      return gateway;
+    });
+    const first = (await coordinator.enqueue(request)).runId!;
+    const second = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, first, 'preparing');
+    expect(statusOf(coordinator, second)).toBe('queued');
+    coordinator.cancel(first);
+    await tick();
+    expect(statusOf(coordinator, first)).toBe('cancelled');
+    await waitFor(coordinator, second, 'running');
+    expect(engine.started).toEqual([second]);
+    engine.finish(second);
+    await waitFor(coordinator, second, 'completed');
+    expect(new TextDecoder().decode(await data.readOutput(second, 6))).toBe(`${second}\n`);
   });
 
   it('cancels a FakeEngine run between phases', async () => {
@@ -480,7 +649,8 @@ describe('Coordinator', () => {
     const runId = (await coordinator.enqueue({ ...request, program: 'blastx', subject: { text: '>s\nMKLV\n' } })).runId!;
     await waitFor(coordinator, runId, 'completed');
     const snapshot = viewOf(coordinator, runId)!.snapshot;
-    expect(snapshot.argv).toEqual(['blastx', '-query', 'query.fa', '-subject', 'subject.fa']);
+    expect(snapshot.argv).toEqual(['blastx', '-query', snapshot.query.name, '-subject', snapshot.subject.name]);
+    expect(snapshot.subject.name).toMatch(/^losat-run1-blastx-blastx-\d{8}T\d{6}Z\.subject\.fa$/);
     expect(snapshot.subject.records).toEqual([{ id: 's', length: 4 }]);
   });
 
@@ -488,7 +658,7 @@ describe('Coordinator', () => {
     const engine = new ManualEngine();
     engine.validate = async () => ({ ok: false, message: 'bad option' });
     const { coordinator } = setup(engine);
-    expect(await coordinator.enqueue(request)).toEqual({ ok: false, message: 'bad option' });
+    expect(await coordinator.enqueue(request)).toEqual({ ok: false, reason: 'argv', message: 'bad option' });
     expect(coordinator.state.get().runs).toHaveLength(0);
   });
 
@@ -607,6 +777,7 @@ describe('Coordinator', () => {
       Promise.reject(new DOMException('The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.', 'NotReadableError'));
     expect(await coordinator.enqueue({ ...request, extra: ['-conffile', 'settings.ini'], conffile: chosen })).toEqual({
       ok: false,
+      reason: 'argv',
       message:
         'The file chosen for -conffile settings.ini (my settings.ini) could not be read: The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired. Choose it again.',
     });
@@ -619,7 +790,11 @@ describe('Coordinator', () => {
     const engine = new ManualEngine();
     engine.startResult = { ok: false, message: 'the engine cannot start this argv' };
     const { coordinator } = setup(engine);
-    expect(await coordinator.enqueue({ ...request, extra: ['-unstartable'] })).toEqual({ ok: false, message: 'the engine cannot start this argv' });
+    expect(await coordinator.enqueue({ ...request, extra: ['-unstartable'] })).toEqual({
+      ok: false,
+      reason: 'argv',
+      message: 'the engine cannot start this argv',
+    });
     expect(engine.registries).toEqual([]);
     expect(coordinator.state.get().runs).toHaveLength(0);
   });
@@ -667,8 +842,8 @@ describe('Coordinator', () => {
     const runId = (await coordinator.enqueue({ ...request, query: { text: '' }, subject: { text: '' }, extra: ['-version'] })).runId!;
     const snapshot = viewOf(coordinator, runId)!.snapshot;
     expect(snapshot.prints).toBe('version');
-    expect(snapshot.query).toMatchObject({ name: 'query.fa', bytes: new Uint8Array(0), records: [], revisionIds: [] });
-    expect(snapshot.subject).toMatchObject({ name: 'subject.fa', bytes: new Uint8Array(0), records: [], revisionIds: [] });
+    expect(snapshot.query).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
+    expect(snapshot.subject).toMatchObject({ bytes: new Uint8Array(0), records: [], revisionIds: [] });
     await waitFor(coordinator, runId, 'running');
     engine.finish(runId);
     await waitFor(coordinator, runId, 'completed');
@@ -926,7 +1101,14 @@ describe('Coordinator', () => {
     const group = await coordinator.enqueueAll([titled, titled]);
     const snapshots = group.runIds!.map((id) => viewOf(coordinator, id)!.snapshot);
     expect(snapshots.map((snapshot) => snapshot.title)).toEqual(['Plasmid screen', 'Plasmid screen']);
-    expect(snapshots[0]!.argv).toEqual(['blastn', '-query', 'query.fa', '-subject', 'subject.fa']);
+    // Each run of the group has its own number, so its own names (the same time).
+    expect(snapshots.map((snapshot) => snapshot.argv.slice(1, 5))).toEqual(
+      snapshots.map((snapshot) => ['-query', snapshot.query.name, '-subject', snapshot.subject.name]),
+    );
+    expect(snapshots.map((snapshot) => snapshot.query.name)).toEqual([
+      expect.stringMatching(/^losat-run1-blastn-.*\.query\.fa$/),
+      expect.stringMatching(/^losat-run2-blastn-.*\.query\.fa$/),
+    ]);
     for (const title of [undefined, '', '   ']) {
       const runId = (await coordinator.enqueue(title === undefined ? request : { ...request, title })).runId!;
       expect('title' in viewOf(coordinator, runId)!.snapshot).toBe(false);
@@ -936,14 +1118,55 @@ describe('Coordinator', () => {
   it('queues nothing of a group when one request is invalid, and keeps the numbering', async () => {
     const engine = new ManualEngine();
     engine.validate = async (argv?: readonly string[]): Promise<ValidationResult> =>
-      argv?.includes('-word_size') === true ? { ok: false, message: 'bad word size' } : { ok: true, dataLoaders: true };
+      argv?.includes('-word_size') === true ? { ok: false, message: 'bad word size' } : { ok: true, dataLoaders: true, parseDeflines: false };
     const { coordinator } = setup(engine);
     const bad = { ...request, parameters: [['-word_size', '1']] as const };
-    expect(await coordinator.enqueueAll([request, bad])).toEqual({ ok: false, message: 'bad word size' });
+    expect(await coordinator.enqueueAll([request, bad])).toEqual({ ok: false, reason: 'argv', message: 'bad word size' });
     expect(coordinator.state.get().runs).toHaveLength(0);
     const runId = (await coordinator.enqueue(request)).runId!;
     expect(viewOf(coordinator, runId)!.snapshot.number).toBe(1);
     expect(viewOf(coordinator, runId)!.snapshot.group).toBeUndefined();
+  });
+
+  // DECISIONS 44 (line WQA's D22): every input that the page makes is named with the run's own prefix and its role, in the argv that
+  // runs and in the file that the page saves; the user's file as given keeps the user's name (D21).
+  it('names a made input after its run: the prefix of the run\'s outputs and the role, each run of a group its own', async () => {
+    const { coordinator, data } = setup(new ManualEngine());
+    const made = async (text: string) => ({ dataset: { revisionIds: [(await data.indexSource((await data.addSource(new File([text], 'x.fa'))).sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId], from: [{ name: 'x.fa', records: 1, leftOut: [], leftOutCount: 1 }] } });
+    const given = { file: new File(['>g\nACGT\n'], 'My file.fa') };
+    const group = await coordinator.enqueueAll([
+      { ...request, query: await made('>a\nACGT\n'), subject: given, parameters: [['-task', 'blastn']] },
+      { ...request, query: await made('>b\nACGT\n'), subject: given, parameters: [['-task', 'blastn']] },
+    ]);
+    const snapshots = group.runIds!.map((id) => viewOf(coordinator, id)!.snapshot);
+    expect(snapshots.map((snapshot) => snapshot.query.name)).toEqual([
+      'losat-run1-blastn-blastn-19700101T000001Z.query.fa',
+      'losat-run2-blastn-blastn-19700101T000001Z.query.fa',
+    ]);
+    // The user's own name is kept as it is, and the argv names what the run holds.
+    expect(snapshots.map((snapshot) => snapshot.subject.name)).toEqual(['My file.fa', 'My file.fa']);
+    for (const snapshot of snapshots) expect(snapshot.argv.slice(1, 5)).toEqual(['-query', snapshot.query.name, '-subject', 'My file.fa']);
+  });
+
+  it('asks the engine to describe a program once for the requests of a press', async () => {
+    const engine = new ManualEngine();
+    const { coordinator } = setup(engine);
+    await coordinator.enqueueAll([request, request, request, request]);
+    expect(engine.described).toBe(1);
+    // A press of its own asks again (a description is not kept between presses: the engine may change).
+    await coordinator.enqueueAll([request]);
+    expect(engine.described).toBe(2);
+  });
+
+  it('numbers the runs of two enqueues made at once one after the other, and names them by those numbers', async () => {
+    const { coordinator } = setup(new ManualEngine());
+    const [first, second] = await Promise.all([coordinator.enqueueAll([request, request]), coordinator.enqueueAll([request])]);
+    const names = [...first.runIds!, ...second.runIds!].map((id) => viewOf(coordinator, id)!.snapshot).map((snapshot) => [snapshot.number, snapshot.query.name.slice(0, 15)]);
+    expect(names).toEqual([
+      [1, 'losat-run1-blas'],
+      [2, 'losat-run2-blas'],
+      [3, 'losat-run3-blas'],
+    ]);
   });
 
   it('drops the sources that it makes of text and files once the snapshots have their inputs (SURVEY #15)', async () => {
@@ -961,7 +1184,7 @@ describe('Coordinator', () => {
     const inner = data as unknown as { sources: Map<string, File>; revisions: Map<string, unknown> };
     const runInputs = (coordinator as unknown as { runInputs: Map<string, unknown> }).runInputs;
     const source = await data.addSource(new File(['>q\nACGT\n'], 'q.fa'));
-    const query = (await data.indexSource(source.sourceId, { program: 'blastn', role: 'query', dataLoaders: true })).revisionId;
+    const query = (await data.indexSource(source.sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId;
     const result = await coordinator.enqueueAll([
       // A record over 2147483647 letters, which LOSAT's reader refuses (a reader's error ends the records
       // instead: line WQA's D10, 2026-11-19).
@@ -977,7 +1200,7 @@ describe('Coordinator', () => {
     const { coordinator, data } = setup();
     const add = async (name: string, text: string) => {
       const source = await data.addSource(new File([text], name));
-      return (await data.indexSource(source.sourceId, { program: 'blastn', role: 'query', dataLoaders: true })).revisionId;
+      return (await data.indexSource(source.sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId;
     };
     const subject = await add('s.fa', '>s1\nACGT\n>s2\nGGCC\n');
     const query = await add('q.fa', '>q\nACGT\n');
@@ -993,5 +1216,197 @@ describe('Coordinator', () => {
     expect(a!.subject.bytes).toBe(b!.subject.bytes);
     expect(new TextDecoder().decode(c!.subject.bytes)).toBe('>s2\nGGCC\n');
     expect(c!.subject.records).toEqual([{ id: 's2', length: 4 }]);
+  });
+
+  it("indexes text and file inputs with the validation's parseDeflines setting", async () => {
+    const engine = new ManualEngine();
+    engine.validate = async (argv?: readonly string[]): Promise<ValidationResult> => ({
+      ok: true,
+      dataLoaders: true,
+      parseDeflines: argv?.includes('-parse_deflines') === true,
+    });
+    const { coordinator, data } = setup(engine);
+    const seen: boolean[] = [];
+    const indexSource = data.indexSource.bind(data);
+    data.indexSource = async (sourceId, reader) => {
+      seen.push(reader.parseDeflines);
+      return indexSource(sourceId, reader);
+    };
+    const run = await coordinator.enqueue({ ...request, extra: ['-parse_deflines'] });
+    expect(run.ok).toBe(true);
+    expect(seen).toEqual([true, true]);
+  });
+
+  const addIndexed = async (data: DataGateway, name: string, text: string) => {
+    const source = await data.addSource(new File([text], name));
+    return (await data.indexSource(source.sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId;
+  };
+
+  it('shares the bytes of the same revisions across programs of the same reader kind', async () => {
+    let builds = 0;
+    const { coordinator, data } = setup(new FakeEngine(), (d) => {
+      const gateway = Object.create(d) as DataGateway;
+      gateway.buildRunInput = (ids) => {
+        builds++;
+        return d.buildRunInput(ids);
+      };
+      return gateway;
+    });
+    const subject = await addIndexed(data, 's.fa', '>s1\nACGT\n>s2\nGGCC\n');
+    const query = await addIndexed(data, 'q.fa', '>q\nACGT\n');
+    const result = await coordinator.enqueueAll([
+      { ...request, query: { dataset: { name: 'q.fa', revisionIds: [query] } }, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } },
+      { ...request, program: 'tblastx', query: { dataset: { name: 'q.fa', revisionIds: [query] } }, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } },
+    ]);
+    expect(result.ok).toBe(true);
+    const [a, b] = result.runIds!.map((id) => viewOf(coordinator, id)!.snapshot);
+    expect(builds).toBe(2);
+    expect(a!.query.bytes).toBe(b!.query.bytes);
+    expect(a!.subject.bytes).toBe(b!.subject.bytes);
+  });
+
+  it('records engine readRecords on RunRecord when an assembled input reads differently at register (D17)', async () => {
+    const engine = new FakeEngine();
+    const realRun = engine.run.bind(engine);
+    let sawAssembled: boolean | undefined;
+    engine.run = async (req, output, onPhase) => {
+      sawAssembled = req.query?.assembled;
+      const info = await realRun(req, output, onPhase);
+      return { ...info, readRecords: { query: [{ id: 'q1', length: 120 }] } };
+    };
+    const { coordinator, data } = setup(engine);
+    const q1 = await addIndexed(data, 'q1.fa', '>q1\nACGTACGT\n');
+    const q2 = await addIndexed(data, 'q2.fa', '>q2\nGGCCGGCC\n');
+    const s = await addIndexed(data, 's.fa', '>s1\nACGTACGT\n');
+    const queued = await coordinator.enqueue({
+      ...request,
+      query: {
+        dataset: {
+          revisionIds: [q1, q2],
+          from: [
+            { name: 'q1.fa', records: 1, leftOut: [], leftOutCount: 0 },
+            { name: 'q2.fa', records: 1, leftOut: [], leftOutCount: 0 },
+          ],
+        },
+      },
+      subject: { dataset: { name: 's.fa', revisionIds: [s] } },
+    });
+    expect(queued.ok).toBe(true);
+    await waitFor(coordinator, queued.runId!, 'completed');
+    expect(sawAssembled).toBe(true);
+    const view = viewOf(coordinator, queued.runId!)!;
+    expect(view.snapshot.query.records).toEqual([
+      { id: 'q1', length: 8 },
+      { id: 'q2', length: 8 },
+    ]);
+    expect(view.record.readRecords).toEqual({ query: [{ id: 'q1', length: 120 }] });
+  });
+});
+
+// --- saved counts held by the runs that read them -------------------------------------------------
+
+describe('the saved counts of a taxonomy ID, held by the runs that read them', () => {
+  const TAXID = 562;
+  const origin: CountsOrigin = { kind: 'downloaded', taxid: TAXID, url: countsUrl(TAXID), lastModified: 'Thu, 01 Oct 2026 08:00:00 GMT' };
+  const countsFile = () => new File([new Uint8Array([1, 2, 3, 4])], 'wmasker.obinary');
+  const counted = (file: File = countsFile()): SearchRequest => ({
+    ...request,
+    parameters: [['-window_masker_taxid', String(TAXID)]],
+    windowMasker: file,
+    windowMaskerOrigin: origin,
+  });
+  const made = { run: 1, argv: ['windowmasker'], inputs: [], engineBuild: 'b', madeAt: 0 };
+  /** Lets the lock double's releases (promise callbacks) run. */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  function lockSetup(engine: EngineGateway) {
+    const opfs = new MemoryOpfs();
+    const s = setup(engine, undefined, undefined, webCountsLocks(opfs));
+    // The counts store of the Data worker, on the same origin's locks.
+    const counts = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs);
+    const held = async () => {
+      await settle();
+      return (await opfs.query()).held.filter((entry) => entry.name === countsLockName(TAXID) && entry.mode === 'shared').length;
+    };
+    return { ...s, counts, held };
+  }
+
+  it('holds the ID in shared mode from enqueue to every end of the run, and the store refuses Replace, Delete and a download meanwhile', async () => {
+    const engine = new ManualEngine();
+    const { coordinator, counts, held } = lockSetup(engine);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const queued = await coordinator.enqueue(counted());
+      expect(queued.ok).toBe(true);
+      ids.push(queued.runId!);
+    }
+    const [completed, failed, queuedCancel, runningCancel, last] = ids as [string, string, string, string, string];
+    expect(await held()).toBe(5);
+    await expect(counts.beginCounts(TAXID, { made, size: 4, from: 0, replace: true })).rejects.toMatchObject({ name: COUNTS_IN_USE });
+    await expect(counts.beginCounts(TAXID, { url: countsUrl(TAXID), lastModified: 'x', size: 4, from: 0 })).rejects.toMatchObject({ name: COUNTS_IN_USE });
+    await expect(counts.deleteCounts(TAXID)).rejects.toMatchObject({ name: COUNTS_IN_USE });
+
+    // Cancelled while queued.
+    coordinator.cancel(queuedCancel);
+    expect(statusOf(coordinator, queuedCancel)).toBe('cancelled');
+    expect(await held()).toBe(4);
+    // Completed.
+    await waitFor(coordinator, completed, 'running');
+    engine.finish(completed);
+    await waitFor(coordinator, completed, 'completed');
+    expect(await held()).toBe(3);
+    // Failed.
+    await waitFor(coordinator, failed, 'running');
+    engine.fail(failed, 'Error: boom');
+    await waitFor(coordinator, failed, 'failed');
+    expect(await held()).toBe(2);
+    // Cancelled while running.
+    await waitFor(coordinator, runningCancel, 'running');
+    coordinator.cancel(runningCancel);
+    await waitFor(coordinator, runningCancel, 'cancelled');
+    expect(await held()).toBe(1);
+    // Still refused while the last one runs.
+    await expect(counts.deleteCounts(TAXID)).rejects.toMatchObject({ name: COUNTS_IN_USE });
+    await waitFor(coordinator, last, 'running');
+    engine.fail(last, 'Error: the engine stopped');
+    await waitFor(coordinator, last, 'failed');
+    expect(await held()).toBe(0);
+    await counts.deleteCounts(TAXID);
+  });
+
+  it('queues nothing, and holds nothing, while a writing holds the ID or when the chosen file was replaced since', async () => {
+    const { coordinator, counts, held } = lockSetup(new ManualEngine());
+    const token = await counts.beginCounts(TAXID, { made, size: 4, from: 0, replace: true });
+    expect(await coordinator.enqueue(counted())).toEqual({
+      ok: false,
+      reason: 'counts',
+      message: 'The saved counts for 562 are being written or removed. Run again when that ends.',
+    });
+    expect(coordinator.state.get().runs).toHaveLength(0);
+    await counts.closeCounts(token!);
+
+    // A file of the browser's storage that was written since it was opened refuses to be read.
+    const stale = countsFile();
+    Object.defineProperty(stale, 'slice', { value: () => new Blob([]) });
+    expect(await coordinator.enqueue(counted(stale))).toEqual({
+      ok: false,
+      reason: 'counts',
+      message: 'The saved counts for 562 were replaced or removed after they were chosen. Run again.',
+    });
+    expect(await held()).toBe(0);
+    expect(coordinator.state.get().runs).toHaveLength(0);
+
+    // A refusal leaves no gap in the numbers.
+    const queued = await coordinator.enqueue(counted());
+    expect(queued.ok).toBe(true);
+    expect(viewOf(coordinator, queued.runId!)?.snapshot.number).toBe(1);
+    expect(await held()).toBe(1);
+  });
+
+  it('holds nothing for a run whose counts are a chosen file (-window_masker_db) or that has none', async () => {
+    const { coordinator, held } = lockSetup(new ManualEngine());
+    expect((await coordinator.enqueue({ ...request, parameters: [['-window_masker_db', 'mine.counts']], windowMasker: countsFile() })).ok).toBe(true);
+    expect((await coordinator.enqueue(request)).ok).toBe(true);
+    expect(await held()).toBe(0);
   });
 });

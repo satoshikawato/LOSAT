@@ -23,6 +23,7 @@ import {
   sectionsAt,
   setField,
   setFields,
+  taskDefault,
   writtenValue,
   type EngineOption,
   type FormValues,
@@ -36,6 +37,7 @@ import {
   PROTEIN_GAP_COSTS,
   PROTEIN_WORD_SIZES,
   residueUnit,
+  printSummaryParts,
   searchSummary,
   searchSummaryParts,
   sequenceKind,
@@ -340,7 +342,8 @@ describe('writtenValue', () => {
 
 describe("knownDefault: the defaults that the engine resolves (describe's defaults)", () => {
   // describe.json is the reactor's describe; its `defaults` come from the engine's resolution
-  // (web/adapter/src/defaults.rs, whose tests check each value against the CLI's help).
+  // (web/adapter/src/defaults.rs, whose tests check each value against the default that NCBI's argument table or
+  // NCBI's comment of the option states).
   const described = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../src/infra/fake/describe.json'), 'utf8')) as Record<string, unknown>;
   const optionsOf = (id: ProgramId) => toProgramDescription(described[id]).parameters;
   const blastn = programById('blastn');
@@ -357,6 +360,16 @@ describe("knownDefault: the defaults that the engine resolves (describe's defaul
     expect(knownDefault(blastn, '-dust', { '-task': 'blastn-short' }, bn)).toEqual({ defaultValue: 'no' });
     // No default is known before `describe` comes.
     expect(knownDefault(blastn, '-word_size', {}, undefined)).toBeUndefined();
+  });
+
+  it("takes the engine's value for the task before NCBI's default, as the results do (taskDefault)", () => {
+    // NCBI's default is the same in every task; the engine resolves each task's own.
+    const option = { defaultValue: '10', resolvedDefault: { byTask: { megablast: '10', 'blastn-short': '1000' } } };
+    expect(taskDefault(option, 'blastn-short')).toBe('1000');
+    expect(taskDefault(option, 'megablast')).toBe('10');
+    expect(taskDefault(option, 'rmblastn')).toBe('10');
+    expect(taskDefault({ resolvedDefault: { byTask: { '': '500' } } }, '')).toBe('500');
+    expect(taskDefault({}, 'blastn')).toBeUndefined();
   });
 
   it("takes a set matrix's values from the engine's table", () => {
@@ -407,7 +420,7 @@ describe("knownDefault: the defaults that the engine resolves (describe's defaul
     expect(knownDefault(blastx, '-threshold', { '-task': 'blastx-fast', '-word_size': '5' }, bx)).toEqual({ defaultValue: '19.3' });
   });
 
-  it("is the clap default where the engine resolves none", () => {
+  it("is the described default where the engine resolves none", () => {
     expect(knownDefault(blastp, '-comp_based_stats', {}, bp)).toEqual({ defaultValue: '2' });
     expect(knownDefault(tblastx, '-evalue', {}, [valueOption('-evalue', '10')])).toEqual({ defaultValue: '10' });
     expect(knownDefault(tblastx, '-evalue', {}, undefined)).toBeUndefined();
@@ -772,6 +785,16 @@ describe('fieldRows', () => {
   });
 });
 
+// Line WQA's D20, 2026-11-23: the line under "Run LOSAT" for a draft whose argv prints the command line's help or version.
+describe('printSummaryParts', () => {
+  it('says what is printed, for which program, and that no search runs', () => {
+    const text = (parts: ReturnType<typeof printSummaryParts>) => parts.map((part) => part.text).join('');
+    expect(text(printSummaryParts(programById('blastn'), 'help'))).toBe("Print the command line's help for BLASTN. No search runs.");
+    expect(text(printSummaryParts(programById('tblastx'), 'version'))).toBe("Print the command line's version for TBLASTX. No search runs.");
+    expect(printSummaryParts(programById('blastp'), 'help').filter((part) => part.strong).map((part) => part.text)).toEqual(['help', 'BLASTP']);
+  });
+});
+
 describe('searchSummary', () => {
   it('says what is searched, with which program and task', () => {
     expect(searchSummary(programById('blastn'), 'megablast')).toBe(
@@ -1010,6 +1033,7 @@ describe('program descriptors', () => {
       tblastn: [2, 1],
       tblastx: [1, 1],
       blastx: [1, 2],
+      psiblast: [2, 2],
     });
   });
 
@@ -1027,7 +1051,14 @@ describe('program descriptors', () => {
   });
 
   it.each(PROGRAMS.map((p) => [p.id, p] as const))("%s has NCBI's sections in NCBI's order under Algorithm parameters", (_id, program) => {
-    const order = ['General Parameters', 'Scoring Parameters', 'Filters and Masking', 'Discontiguous Word Options', 'Other Parameters'];
+    const order = [
+      'General Parameters',
+      'Scoring Parameters',
+      'Filters and Masking',
+      'PSI-BLAST Parameters',
+      'Discontiguous Word Options',
+      'Other Parameters',
+    ];
     const titles = program.sections.filter((s) => s.placement === 'algorithm').map((s) => s.title);
     expect(titles.map((title) => order.indexOf(title))).toEqual([...titles.map((title) => order.indexOf(title))].sort((a, b) => a - b));
     expect(titles.every((title) => order.includes(title))).toBe(true);

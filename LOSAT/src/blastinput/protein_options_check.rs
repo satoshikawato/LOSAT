@@ -13,7 +13,7 @@ pub struct ProteinOptionsCheck<'a> {
     pub gap_open: i32,
     pub gap_extend: i32,
     /// The matrix name as typed.
-    pub matrix_name: &'a str,
+    pub matrix_name: &'a [u8],
     pub threshold: f64,
     pub word_size: i32,
     /// Whether the compressed-alphabet lookup table is used (`eCompressedAaLookupTable`).
@@ -26,10 +26,55 @@ pub struct ProteinOptionsCheck<'a> {
     /// The program is tblastn with `-in_pssm` (PSI-TBLASTN, `eBlastTypePsiTblastn`): neither blastp
     /// nor tblastn nor psiblast.
     pub psi_tblastn: bool,
+    /// The program is PHI-BLAST (psiblast `-phi_pattern`, `eBlastTypePhiBlastp`): its scoring is
+    /// checked as psiblast's (`psiblast` is set too), and it has no lookup table or ungapped
+    /// extension to check.
+    pub phi: bool,
     /// The ungapped X-drop in bits (`word_options->x_dropoff`) where the command line gives it
     /// (`-xdrop_ungap` of blastp, tblastn and rpsblast); `None`: the program's default, which is
     /// above 0.
     pub x_dropoff: Option<f64>,
+    /// `-culling_limit`, `-best_hit_overhang` and `-best_hit_score_edge` as the options hold them
+    /// (an imported search strategy's values unchecked: `app::check_hsp_filtering`).
+    pub culling_limit: Option<i32>,
+    pub best_hit_overhang: Option<f64>,
+    pub best_hit_score_edge: Option<f64>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:409,3687
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3266
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4059-4061
+/// LOSAT's limit of `-evalue` for blastp, psiblast, rpsblast and tblastn (`program`, in
+/// capitals), checked where NCBI starts the search (decision D12 of
+/// docs/evidence/losat_web_e2e/AUTHORITY.md):
+///
+/// - An infinite value (`+inf`, `1e999`): NCBI's score cutoff of an e-value is the logarithm of
+///   0 converted to an `Int4`, a conversion out of range. Refused in every mode.
+/// - Exactly DBL_MAX (1.7976931348623157e308) with the composition-based redo
+///   (`composition_redo`: modes 1 to 3 after IDENTITY's reset): a list whose HSPs all fail the
+///   redo keeps the best e-value DBL_MAX, which passes `-evalue`, so NCBI puts the empty list
+///   into the hit list and crashes reading its first HSP (SIGSEGV) when the search keeps enough
+///   HSPs; LOSAT cannot tell beforehand. Without the redo (`-comp_based_stats 0`, IDENTITY,
+///   `-ungapped`) NCBI never inserts an empty list and runs: NCBI BLAST+ 2.17.0 gives the rows
+///   of 1.7976931348623156e308 there (blastp, psiblast and tblastn, gapped and ungapped, line
+///   O4c's review D1), so LOSAT searches it.
+pub(crate) fn check_evalue_limit(
+    evalue: f64,
+    composition_redo: bool,
+    program: &str,
+) -> anyhow::Result<()> {
+    let ncbi_program = program.to_ascii_lowercase();
+    if evalue > f64::MAX {
+        anyhow::bail!(
+            "an infinite -evalue ({evalue}), whose score cutoff NCBI BLAST+'s {ncbi_program} cannot hold in an integer, is not supported by LOSAT's {program}"
+        );
+    }
+    if evalue == f64::MAX && composition_redo {
+        anyhow::bail!(
+            "an -evalue of DBL_MAX ({evalue}) with composition-based statistics (-comp_based_stats 1 to 3), with which NCBI BLAST+'s {ncbi_program} crashes on some inputs, is not supported by LOSAT's {program}"
+        );
+    }
+    Ok(())
 }
 
 /// NCBI's `BLAST_ValidateOptions` for blastp and tblastn, in its order, with NCBI's
@@ -68,6 +113,12 @@ pub fn validate_protein_options(check: &ProteinOptionsCheck<'_>) -> anyhow::Resu
                 )))
             }
         }
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1298-1300
+    // PHI-BLAST skips the lookup table's checks and the initial word's (blast_options.c:609-612):
+    // the hit saving checks follow.
+    if check.phi {
+        return check_hit_saving(check);
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1303-1395 (the lookup
     // check of BLAST_ValidateOptions for blastp and tblastn)
@@ -114,6 +165,19 @@ pub fn validate_protein_options(check: &ProteinOptionsCheck<'_>) -> anyhow::Resu
     if check.x_dropoff.is_some_and(|x_dropoff| x_dropoff <= 0.0) {
         return Err(options_error("x_dropoff must be greater than zero"));
     }
+    check_hit_saving(check)?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1783-1795
+    if check.word_size > 5 && check.matrix_name.eq_ignore_ascii_case(b"IDENTITY") {
+        return Err(options_error(
+            "Word size larger than 5 is not supported for the identity scoring matrix",
+        ));
+    }
+    Ok(())
+}
+
+/// The hit saving checks of `BLAST_ValidateOptions` (`validate_protein_options`).
+fn check_hit_saving(check: &ProteinOptionsCheck<'_>) -> anyhow::Result<()> {
+    use crate::blastinput::app::options_error;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1511-1517 (the hit saving
     // check of the hit list size, before the e-value's)
     if check.hitlist_size < 1 {
@@ -126,12 +190,14 @@ pub fn validate_protein_options(check: &ProteinOptionsCheck<'_>) -> anyhow::Resu
             "expect value or cutoff score must be greater than zero",
         ));
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1783-1795
-    if check.word_size > 5 && check.matrix_name.eq_ignore_ascii_case("IDENTITY") {
-        return Err(options_error(
-            "Word size larger than 5 is not supported for the identity scoring matrix",
-        ));
-    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1543-1548 (the hit
+    // saving check of the HSP filtering options, after the culling limit's, which the options'
+    // setter keeps at 0 or above)
+    crate::blastinput::app::check_hsp_filtering(
+        check.culling_limit,
+        check.best_hit_overhang,
+        check.best_hit_score_edge,
+    )?;
     Ok(())
 }
 
@@ -147,15 +213,17 @@ pub fn validate_protein_options(check: &ProteinOptionsCheck<'_>) -> anyhow::Resu
 /// the programs check this where they search their first batch; the options-only check of the Web
 /// (`check_options`) checks it without the inputs.
 pub fn check_identity_compressed_lookup(
-    matrix_name: &str,
+    matrix_name: impl AsRef<[u8]>,
     compressed_lookup: bool,
     word_size: i32,
     ncbi_program: &str,
     program: &str,
 ) -> anyhow::Result<()> {
-    if compressed_lookup && matrix_name.eq_ignore_ascii_case("IDENTITY") {
+    let matrix_name = matrix_name.as_ref();
+    if compressed_lookup && matrix_name.eq_ignore_ascii_case(b"IDENTITY") {
         anyhow::bail!(
-            "-matrix {matrix_name} with the compressed lookup table (-word_size {word_size}), with which NCBI BLAST+'s {ncbi_program} crashes, is not supported by LOSAT's {program}"
+            "-matrix {} with the compressed lookup table (-word_size {word_size}), with which NCBI BLAST+'s {ncbi_program} crashes, is not supported by LOSAT's {program}",
+            String::from_utf8_lossy(matrix_name)
         );
     }
     Ok(())

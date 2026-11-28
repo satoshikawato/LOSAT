@@ -7,6 +7,7 @@ use super::file::DbFile;
 use super::index::IndexFile;
 use super::volume::{held_block_end, Volume};
 use super::*;
+use crate::utils::test_dir::TempDir;
 
 fn fixture_db_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db")
@@ -28,27 +29,6 @@ fn index_files() -> Vec<(PathBuf, SeqType)> {
     files.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(files.len() >= 10, "fixture index files: {files:?}");
     files
-}
-
-struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new(tag: &str) -> Self {
-        static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let dir = crate::utils::test_dir::temp_dir().join(format!(
-            "losat-dbidxread-{tag}-{}-{}",
-            crate::utils::test_dir::process_id(),
-            COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// The values an index gives, through its accessors, or the error text.
@@ -108,10 +88,10 @@ fn check_open(bytes: &[u8], path: &Path, seqtype: SeqType, chunks: &[usize]) {
 
 #[test]
 fn open_reads_what_parse_reads() {
-    let dir = TempDir::new("same");
+    let dir = TempDir::unique("dbidxread-same");
     for (source, seqtype) in index_files() {
         let bytes = std::fs::read(&source).unwrap();
-        let path = dir.0.join(source.file_name().unwrap());
+        let path = dir.join(source.file_name().unwrap());
         check_open(&bytes, &path, seqtype, &[1, 2, 3, 7, 1 << 18]);
         // Opened as the other sequence type: the same error.
         let other = match seqtype {
@@ -124,10 +104,10 @@ fn open_reads_what_parse_reads() {
 
 #[test]
 fn open_gives_the_errors_of_parse() {
-    let dir = TempDir::new("errors");
+    let dir = TempDir::unique("dbidxread-errors");
     for (source, seqtype) in index_files() {
         let bytes = std::fs::read(&source).unwrap();
-        let path = dir.0.join(source.file_name().unwrap());
+        let path = dir.join(source.file_name().unwrap());
         // Cut short at every length.
         for cut in 0..bytes.len() {
             check_open(&bytes[..cut], &path, seqtype, &[2, 1 << 18]);
@@ -350,8 +330,8 @@ fn copy_database(name: &str, exts: &[&str], dir: &Path) -> PathBuf {
 
 #[test]
 fn damaged_headers_read_in_ranges_as_one_by_one() {
-    let dir = TempDir::new("headers");
-    let base = copy_database("prot_v4", &["pin", "psq", "phr"], &dir.0);
+    let dir = TempDir::unique("dbidxread-headers");
+    let base = copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     let phr = base.with_extension("phr");
     let bytes = std::fs::read(&phr).unwrap();
     // The header file cut short (records pass its end), a damaged byte in every record, and no
@@ -539,12 +519,12 @@ fn overwrite_entries(path: &Path, arrays: usize, num_oids: usize, array: usize, 
 
 #[test]
 fn an_index_file_changed_after_the_open_gives_errors_not_panics() {
-    let dir = TempDir::new("changed");
+    let dir = TempDir::unique("dbidxread-changed");
     for (name, exts, seqtype, arrays) in [
         ("prot_v4", ["pin", "psq", "phr"], SeqType::Protein, 2),
         ("nucl_v4", ["nin", "nsq", "nhr"], SeqType::Nucleotide, 3),
     ] {
-        let base = copy_database(name, &exts, &dir.0);
+        let base = copy_database(name, &exts, &dir);
         let index = base.with_extension(exts[0]);
         let pristine = std::fs::read(&index).unwrap();
         let num_oids = Volume::open_as(&base, seqtype, XDbIdxRead::Off)
@@ -564,31 +544,91 @@ fn an_index_file_changed_after_the_open_gives_errors_not_panics() {
             overwrite_entries(&index, arrays, num_oids, array, words);
             let n = num_oids as u32;
             let label = format!("{name}, array {array} set to {:?}..", &words[..2]);
-            let block = volume.read_block(0, n, 0, 0);
-            if array != 0 {
-                let error = block.expect_err(&label).to_string();
-                assert!(error.contains("the file changed"), "{label}: {error}");
+            enum BytesExpect {
+                OkAny,
+                OkExact(u64),
+                FormatErr(&'static str),
+            }
+            fn assert_format<T: std::fmt::Debug>(
+                label: &str,
+                res: Result<T, SeqDbError>,
+                needle: &str,
+                ctx: &str,
+            ) {
+                match res {
+                    Err(SeqDbError::Format { message, .. }) => assert!(
+                        message.contains(needle),
+                        "{label} ({ctx}): expected {needle:?} in {message:?}"
+                    ),
+                    other => panic!("{label} ({ctx}): expected Format({needle:?}), got {other:?}"),
+                }
+            }
+            let is_zeros = words[0] == 0;
+            let (read_err, bytes_expect) = match (seqtype, array, is_zeros) {
+                (_, 0, _) => (None, BytesExpect::OkAny),
+                (SeqType::Protein | SeqType::Nucleotide, 1, false) => (
+                    Some("Sequence offsets"),
+                    BytesExpect::FormatErr("Sequence offsets"),
+                ),
+                (SeqType::Protein, 1, true) => (Some("Sequence offsets"), BytesExpect::OkExact(1)),
+                (SeqType::Nucleotide, 1, true) => {
+                    (Some("Ambiguity offsets"), BytesExpect::OkExact(0))
+                }
+                (SeqType::Nucleotide, 2, _) => (Some("Ambiguity offsets"), BytesExpect::OkAny),
+                other => unreachable!("unexpected test case {other:?}"),
+            };
+            match read_err {
+                None => {
+                    volume.read_block(0, n, 0, 0).expect(&label);
+                }
+                Some(needle) => assert_format(&label, volume.read_block(0, n, 0, 0), needle, "blk"),
             }
             for first in 0..n {
-                let _ = volume.block_end(first, 64);
-                let _ = volume.block_bytes(first, n);
-                let _ = volume.read_block(first, first + 1, first, first);
+                volume.block_end(first, 64).expect(&label);
+                match bytes_expect {
+                    BytesExpect::OkAny => {
+                        volume.block_bytes(first, n).expect(&label);
+                    }
+                    BytesExpect::OkExact(want) => {
+                        assert_eq!(volume.block_bytes(first, n).expect(&label), want, "{label}");
+                    }
+                    BytesExpect::FormatErr(needle) => {
+                        assert_format(&label, volume.block_bytes(first, n), needle, "bytes");
+                    }
+                }
+                let one = volume.read_block(first, first + 1, first, first);
+                match read_err {
+                    None => {
+                        one.expect(&label);
+                    }
+                    Some(needle) => assert_format(&label, one, needle, "one"),
+                }
             }
-            let mut visited = 0;
-            volume.visit_deflines(0, n, 1 << 20, &mut |_, _| {
-                visited += 1;
-                true
-            });
-            assert_eq!(visited, n, "{label}");
             if array == 0 {
-                // Header offsets read again in a range break the order: the range is read one
-                // sequence at a time, and every sequence gets the error of its own read.
-                let error = volume
-                    .index()
-                    .header_offsets(0, n)
-                    .expect_err(&label)
-                    .to_string();
-                assert!(error.contains("the file changed"), "{label}: {error}");
+                // Descending header offsets: header reads yield NCBI's CEofException
+                // (`negative_length_eof`) and `header_offsets` returns the re-read words.
+                let mut visited = 0;
+                volume.visit_deflines(0, n, 1 << 20, &mut |_, res| {
+                    match res {
+                        Err(SeqDbError::Ncbi(err)) => {
+                            assert!(err.is_class("CEofException"), "{label}: {err:?}");
+                        }
+                        other => panic!("{label}: expected CEofException, got {other:?}"),
+                    }
+                    visited += 1;
+                    true
+                });
+                assert_eq!(visited, n, "{label}");
+                let reread = volume.index().header_offsets(0, n).expect(&label);
+                assert_eq!(reread, words, "{label}");
+            }
+            if seqtype == SeqType::Protein && array == 1 {
+                // Descending or zero protein sequence offsets: `read_protein_search_block` skips
+                // non-positive lengths as NCBI's `x_GetSequence` returns <= 0 (`p4_pincut`).
+                let skipped = volume.read_protein_search_block(0, n, 0, 0).expect(&label);
+                for i in 0..n as usize {
+                    assert!(skipped.protein(i).is_empty(), "{label} oid {i}");
+                }
             }
         }
     }

@@ -1,18 +1,23 @@
 use super::*;
 use crate::ncbi_app::args::{ArgException, Args, ArgsError};
 
-fn words(line: &[&str]) -> Vec<String> {
-    line.iter().map(|word| word.to_string()).collect()
+fn words(line: &[&str]) -> Vec<std::ffi::OsString> {
+    line.iter().map(std::ffi::OsString::from).collect()
 }
 
 /// The arguments of `line` as NCBI's reader reads blastdbcmd's.
-fn parse(line: &[String]) -> Result<Args, ArgsError> {
+fn parse(line: &[std::ffi::OsString]) -> Result<Args, ArgsError> {
     crate::ncbi_app::args::parse(&super::super::TOOL, line)
 }
 
 fn messages(line: &[&str]) -> (&'static str, Vec<String>) {
     match parse(&words(line)) {
-        Err(ArgsError::Invalid(ArgException { code, messages })) => (code, messages),
+        Err(ArgsError::Invalid(ArgException { code, messages })) => {
+            let texts = messages
+                .into_iter()
+                .map(|message| String::from_utf8(message).unwrap());
+            (code, texts.collect())
+        }
         other => panic!("{line:?}: {other:?}"),
     }
 }
@@ -20,16 +25,19 @@ fn messages(line: &[&str]) -> (&'static str, Vec<String>) {
 #[test]
 fn defaults_fill_the_keys_not_given() {
     let args = parse(&words(&["-db", "db/p5", "-info"])).unwrap();
-    assert_eq!(args.value("db"), Some("db/p5"));
-    assert_eq!(args.value("dbtype"), Some("guess"));
-    assert_eq!(args.value("out"), Some("-"));
+    assert_eq!(args.bytes("db").as_deref(), Some(b"db/p5".as_slice()));
+    assert_eq!(args.bytes("dbtype").as_deref(), Some(b"guess".as_slice()));
+    assert_eq!(args.bytes("out").as_deref(), Some(b"-".as_slice()));
     assert!(args.given("info") && !args.given("exact_length"));
     // `-info` excludes `-outfmt` and `-strand`: no default for them.
-    assert_eq!(args.value("outfmt"), None);
-    assert_eq!(args.value("strand"), None);
+    assert_eq!(args.bytes("outfmt"), None);
+    assert_eq!(args.bytes("strand"), None);
     let args = parse(&words(&["-db=db/p5", "-info"])).unwrap();
-    assert_eq!(args.value("db"), Some("db/p5"));
-    assert_eq!(parse(&words(&["-info"])).unwrap().value("db"), Some("nr"));
+    assert_eq!(args.bytes("db").as_deref(), Some(b"db/p5".as_slice()));
+    assert_eq!(
+        parse(&words(&["-info"])).unwrap().bytes("db").as_deref(),
+        Some(b"nr".as_slice())
+    );
 }
 
 // The texts of NCBI blastdbcmd 2.17.0 (probe B of line BDC, `manifest_b.tsv`; I33, E60, E62).
@@ -172,7 +180,7 @@ fn help_words_stop_the_reader_where_they_stand() {
     // Known to NCBI's reader: its help with the hidden arguments (none), its XML help.
     assert_eq!(
         parse(&words(&["-info", "-help-full"])).unwrap_err(),
-        ArgsError::Help
+        ArgsError::HelpFull
     );
     assert_eq!(
         parse(&words(&["-info", "-xmlhelp"])).unwrap_err(),
@@ -208,10 +216,10 @@ fn names_are_checked_and_looked_up_as_ncbi_does() {
     }
     // `-NAME-file` and `-NAME-verbatim` are the argument NAME.
     let args = parse(&words(&["-db-file", "db/p5", "-info-FILE"])).unwrap();
-    assert_eq!(args.value("db"), Some("db/p5"));
+    assert_eq!(args.bytes("db").as_deref(), Some(b"db/p5".as_slice()));
     assert!(args.given("info"));
     let args = parse(&words(&["-db-verbatim=db/p5", "-info"])).unwrap();
-    assert_eq!(args.value("db"), Some("db/p5"));
+    assert_eq!(args.bytes("db").as_deref(), Some(b"db/p5".as_slice()));
     assert_eq!(
         messages(&["-info", "-info-file"]).1,
         ["Argument with this name is defined already: info"]

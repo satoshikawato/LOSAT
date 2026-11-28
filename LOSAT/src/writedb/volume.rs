@@ -14,19 +14,22 @@ use super::WriteDbError;
 use crate::seqid::{label, ParsedSeqId};
 
 /// `CWriteDB::EIndexType` as makeblastdb sets it (makeblastdb.cpp:1207-1209): `eFullIndex`
-/// for `-parse_seqids`, `eAddHash` for `-hash_index`; `eNoIndex` without both.
+/// for `-parse_seqids`, `eAddHash` for `-hash_index`; `eNoIndex` without both. makeprofiledb's
+/// `eDefault` is `eFullIndex` and `eAddTrace` together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Indices {
     /// `eFullIndex` (`-parse_seqids`).
     pub full: bool,
     /// `eAddHash` (`-hash_index`).
     pub hash: bool,
+    /// `eAddTrace` (makeprofiledb's `-index true`): the index of the trace ids.
+    pub trace: bool,
 }
 
 impl Indices {
     /// `m_Indices` is not `CWriteDB::eNoIndex`.
     pub fn any(self) -> bool {
-        self.full || self.hash
+        self.full || self.hash || self.trace
     }
 }
 
@@ -51,6 +54,8 @@ struct VolumeIndices {
     acc: Option<StringIsam>,
     /// `m_HashIsam` (`eAddHash`).
     hash: Option<StringIsam>,
+    /// `m_TraceIsam` (`eAddTrace`).
+    trace: Option<NumericIsam>,
     /// `m_GiIndex`.
     gi_index: GiIndex,
     /// `m_IdSet`.
@@ -62,9 +67,9 @@ struct VolumeIndices {
 /// `CWriteDB_Volume`.
 #[derive(Debug)]
 pub(crate) struct Volume {
-    dbname: String,
+    dbname: Vec<u8>,
     protein: bool,
-    vol_name: String,
+    vol_name: Vec<u8>,
     index: u32,
     idx: IndexFile,
     hdr: HeaderFile,
@@ -83,14 +88,14 @@ pub(crate) struct Volume {
 impl Volume {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:65-84
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:86-135
-    // makeblastdb never sets `eAddTrace` or `eSparseIndex`.
+    // makeblastdb never sets `eAddTrace` or `eSparseIndex`; makeprofiledb sets `eAddTrace`.
     /// `arrays`: the offset arrays of the previous volume
     /// (`take_offset_arrays`), or new ones for the first; `sizeof_long` the
     /// platform's `sizeof` of `long` (`Platform::sizeof_long`); `indices` makeblastdb's index
     /// type, `scratch` the index memory of the previous volume (`take_index_scratch`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn create(
-        dbname: &str,
+        dbname: &[u8],
         protein: bool,
         title: &[u8],
         date: &[u8],
@@ -132,6 +137,9 @@ impl Volume {
                 acc: (version != DbVersion::V5).then(|| {
                     StringIsam::new(IsamType::Acc, dbname, protein, index, max_file_size, acc)
                 }),
+                trace: indices.trace.then(|| {
+                    NumericIsam::new(IsamType::Trace, dbname, protein, index, max_file_size)
+                }),
                 hash: indices.hash.then(|| {
                     StringIsam::new(IsamType::Hash, dbname, protein, index, max_file_size, hash)
                 }),
@@ -141,7 +149,7 @@ impl Volume {
             }
         });
         Ok(Self {
-            dbname: dbname.to_string(),
+            dbname: dbname.to_vec(),
             protein,
             vol_name: make_short_name(dbname, index),
             index,
@@ -200,7 +208,7 @@ impl Volume {
     }
 
     /// `GetVolumeName`: the path of the volume without extension.
-    pub(crate) fn volume_name(&self) -> &str {
+    pub(crate) fn volume_name(&self) -> &[u8] {
         &self.vol_name
     }
 
@@ -244,7 +252,12 @@ impl Volume {
             && self.seq.can_fit(seq.len() + ambig.len()));
         if let Some(indices) = &self.indices {
             let num = ids.len();
-            if !(indices.acc.as_ref().is_none_or(|acc| acc.can_fit(num)) && indices.gi.can_fit(num))
+            if !(indices.acc.as_ref().is_none_or(|acc| acc.can_fit(num))
+                && indices.gi.can_fit(num)
+                && indices
+                    .trace
+                    .as_ref()
+                    .is_none_or(|trace| trace.can_fit(num)))
             {
                 overfull = true;
             }
@@ -302,6 +315,9 @@ impl Volume {
             if let Some(pig_isam) = indices.pig.as_mut().filter(|_| pig != 0) {
                 pig_isam.add_pig(self.oid, pig);
             }
+            if let Some(trace_isam) = &mut indices.trace {
+                trace_isam.add_trace_ids(self.oid, ids);
+            }
             if let Some(hash_isam) = &mut indices.hash {
                 hash_isam.add_hash(self.oid, hash)?;
             }
@@ -351,6 +367,9 @@ impl Volume {
                     acc.close()?;
                 }
                 indices.gi_index.close()?;
+                if let Some(trace) = &mut indices.trace {
+                    trace.close()?;
+                }
                 if let Some(hash) = &mut indices.hash {
                     hash.close()?;
                 }
@@ -411,6 +430,9 @@ impl Volume {
                 acc.rename_single();
             }
             indices.gi_index.file_mut().rename_single();
+            if let Some(trace) = &mut indices.trace {
+                trace.rename_single();
+            }
             if let Some(hash) = &mut indices.hash {
                 hash.rename_single();
             }
@@ -434,8 +456,8 @@ impl Volume {
         self.seq.file_mut().rename_file_index(num_digits);
         if self.index == 0 || orig_num_digits(self.index) < num_digits {
             let index_filename = self.idx.file().filename();
-            if let Some(t) = index_filename.rfind('.') {
-                self.vol_name = index_filename[..t].to_string();
+            if let Some(t) = index_filename.iter().rposition(|&c| c == b'.') {
+                self.vol_name = index_filename[..t].to_vec();
             }
         }
         if let Some(indices) = &mut self.indices {
@@ -447,6 +469,9 @@ impl Volume {
                 acc.rename_file_index(num_digits);
             }
             indices.gi_index.file_mut().rename_file_index(num_digits);
+            if let Some(trace) = &mut indices.trace {
+                trace.rename_file_index(num_digits);
+            }
             if let Some(hash) = &mut indices.hash {
                 hash.rename_file_index(num_digits);
             }
@@ -461,10 +486,10 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:461-465
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_volume.cpp:467-490
-    pub(crate) fn list_files(&self, files: &mut Vec<String>) {
-        files.push(self.idx.file().filename().to_string());
-        files.push(self.hdr.file().filename().to_string());
-        files.push(self.seq.file().filename().to_string());
+    pub(crate) fn list_files(&self, files: &mut Vec<Vec<u8>>) {
+        files.push(self.idx.file().filename().to_vec());
+        files.push(self.hdr.file().filename().to_vec());
+        files.push(self.seq.file().filename().to_vec());
         if let Some(indices) = &self.indices {
             if let Some(acc) = &indices.acc {
                 acc.list_files(files);
@@ -473,13 +498,16 @@ impl Volume {
             if let Some(pig) = &indices.pig {
                 pig.list_files(files);
             }
+            if let Some(trace) = &indices.trace {
+                trace.list_files(files);
+            }
             if let Some(hash) = &indices.hash {
                 hash.list_files(files);
             }
-            files.push(indices.gi_index.filename().to_string());
+            files.push(indices.gi_index.filename().to_vec());
         }
         if let Some(models) = &self.excluded_models {
-            files.push(models.filename().to_string());
+            files.push(models.filename().to_vec());
         }
         for column in &self.columns {
             column.list_files(files);

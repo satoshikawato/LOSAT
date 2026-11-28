@@ -217,7 +217,7 @@ fn psi_gapped_x_dropoffs(args: &ResolvedBlastpArgs, karlin: &PsiKarlin) -> (i32,
     crate::core::x_drop::gapped_x_dropoffs(
         args.x_drop_gapped_bits,
         args.x_drop_final_bits,
-        karlin.gapped.lambda,
+        crate::core::x_drop::extension_lambda(&karlin.gapped),
     )
 }
 
@@ -225,7 +225,7 @@ fn psi_gapped_x_dropoffs(args: &ResolvedBlastpArgs, karlin: &PsiKarlin) -> (i32,
 /// length `cutoff_subject_length` and the e-value `prelim_evalue`: `cutoff_score_max` with
 /// `kbp_gap_psi`, which the initial words' cutoff reads, and `cutoff_score`, which psiblast's
 /// `-sum_stats true` lowers to the sum statistics' cutoff at that length where that is smaller
-/// (`blast_engine::sum_stats_hit_cutoff` with `kbp_gap_psi`: NCBI's `kbp_array` is
+/// (`blast_engine::sum_stats_hit_cutoffs` with `kbp_gap_psi`: NCBI's `kbp_array` is
 /// `sbp->kbp_gap`); without sum statistics the two are the same. `psi_prelim_cutoffs` calls it
 /// with the setup's subject length and preliminary e-value, or with a subject's length and
 /// `-evalue` unstretched (the statistics of each subject). With the setup's (as `pssm_traceback`
@@ -235,7 +235,7 @@ fn psi_gapped_x_dropoffs(args: &ResolvedBlastpArgs, karlin: &PsiKarlin) -> (i32,
 /// (blast_traceback.c:1596-1628 updates the thread's copy).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:949-976 (cited at
-/// `blast_engine::sum_stats_hit_cutoff`)
+/// `blast_engine::sum_stats_hit_cutoffs`)
 fn psi_hit_cutoffs(
     args: &ResolvedBlastpArgs,
     contexts: &[QueryContext],
@@ -251,11 +251,10 @@ fn psi_hit_cutoffs(
         cutoff_subject_length,
     );
     let cutoff_score = if args.sum_stats {
-        cutoff_score_max.min(super::sum_stats_hit_cutoff(
-            contexts,
-            cutoff_subject_length,
-            &karlin.gapped,
-        ))
+        // The one context's (a PSSM search has one).
+        let sum_cutoff =
+            super::sum_stats_hit_cutoffs(contexts, cutoff_subject_length, &karlin.gapped)[0];
+        cutoff_score_max.min(sum_cutoff)
     } else {
         cutoff_score_max
     };
@@ -573,6 +572,7 @@ pub(super) fn pssm_traceback(
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
     pool: &crate::utils::threading::SearchPool<'_>,
+    redone: &dyn Fn(&[crate::algorithm::blastp::hsp::BlastCompoHeap]) -> anyhow::Result<()>,
     sorts_results: bool,
 ) -> Result<Vec<Option<BlastpHitList>>> {
     let psi = args
@@ -614,7 +614,9 @@ pub(super) fn pssm_traceback(
             link,
             preliminary_hit_lists,
             compact_hit_lists,
-        );
+            redone,
+        )
+        .map(seqalign_scores_of_lists);
     }
     PssmTraceback0 {
         rows: &psi.pssm,
@@ -633,6 +635,27 @@ pub(super) fn pssm_traceback(
         link: link_context.map(|context| (EvenGapLinkParams::traceback(), context)),
     }
     .run(preliminary_hit_lists, compact_hit_lists, pool)
+    .map(seqalign_scores_of_lists)
+}
+
+/// The final lists' E-values and bit scores as the Seq-align that NCBI makes of them carries them
+/// (`seqalign_scores`): a NaN E-value stays as the one it lacks (`seqalign_evalue_absent`), and a
+/// bit score below 0 (a PSSM whose gapped Karlin-Altschul block gives them) is the readers' -1.
+/// The lists are in their final
+/// order (the traceback's sorts read the E-values as the search made them).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1185-1197
+fn seqalign_scores_of_lists(mut lists: Vec<Option<BlastpHitList>>) -> Vec<Option<BlastpHitList>> {
+    for hsp in lists
+        .iter_mut()
+        .flatten()
+        .flat_map(|list| list.hsplist_array.iter_mut())
+        .flat_map(|hsp_list| hsp_list.hsps.iter_mut())
+    {
+        (hsp.e_value, hsp.bit_score) =
+            crate::report::serial::seqalign::seqalign_scores(hsp.e_value, hsp.bit_score);
+    }
+    lists
 }
 
 /// The position-based redo of a PSSM search (`pssm_search::redo1`, modes 1 to 3): the matrix
@@ -658,6 +681,7 @@ fn pssm_redo(
     link: Option<redo1::RedoLink>,
     preliminary_hit_lists: &mut [Option<BlastpHitList>],
     compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+    redone: &dyn Fn(&[crate::algorithm::blastp::hsp::BlastCompoHeap]) -> anyhow::Result<()>,
 ) -> Result<Vec<Option<BlastpHitList>>> {
     let has_lists = preliminary_hit_lists
         .iter()
@@ -713,6 +737,7 @@ fn pssm_redo(
         hitlist_size: args.traceback_hitlist_size(),
         inclusion_ethresh: args.inclusion_ethresh,
         link,
+        redone,
     }
     .run(preliminary_hit_lists, compact_hit_lists)
 }

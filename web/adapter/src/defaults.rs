@@ -6,8 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use clap::CommandFactory;
-use losat::web_adapter::{Cli, Commands};
+use losat::web_adapter::Commands;
 
 use crate::json;
 use crate::run::Program;
@@ -99,6 +98,36 @@ pub fn resolved(words: &[&str]) -> Result<Values, String> {
             put("-max_target_seqs", resolved.max_target_seqs.to_string());
             put("-num_descriptions", resolved.num_descriptions.to_string());
             put("-num_alignments", resolved.num_alignments.to_string());
+        }
+        Commands::Psiblast(args) => {
+            let num_iterations = args.num_iterations;
+            let pseudocount = args.pseudocount;
+            let blastp = args
+                .into_blastp_args()
+                .map_err(|error| format!("{error:#}"))?;
+            let resolved = blastp.resolve().map_err(|error| format!("{error:#}"))?;
+            put("-evalue", resolved.evalue.to_string());
+            put("-word_size", resolved.word_size.to_string());
+            put("-matrix", resolved.matrix_name.clone());
+            put("-gapopen", resolved.scoring.gap_open.to_string());
+            put("-gapextend", resolved.scoring.gap_extend.to_string());
+            put("-threshold", resolved.threshold.to_string());
+            put("-window_size", resolved.window_size.to_string());
+            put("-xdrop_ungap", resolved.x_drop_ungapped_bits.to_string());
+            put("-xdrop_gap", resolved.x_drop_gapped_bits.to_string());
+            put("-xdrop_gap_final", resolved.x_drop_final_bits.to_string());
+            put("-gap_trigger", resolved.gap_trigger_bits.to_string());
+            put("-sum_stats", bool_text(resolved.sum_stats));
+            put("-seg", resolved.seg.to_ncbi_cli_string());
+            put("-soft_masking", bool_text(resolved.soft_masking));
+            put("-culling_limit", resolved.culling_limit.to_string());
+            put("-line_length", resolved.line_length.to_string());
+            put("-max_target_seqs", resolved.max_target_seqs.to_string());
+            put("-num_descriptions", resolved.num_descriptions.to_string());
+            put("-num_alignments", resolved.num_alignments.to_string());
+            put("-num_iterations", num_iterations.to_string());
+            put("-pseudocount", pseudocount.to_string());
+            put("-inclusion_ethresh", resolved.inclusion_ethresh.to_string());
         }
         Commands::Tblastn(args) => {
             let resolved = args.resolve().map_err(|error| format!("{error:#}"))?;
@@ -217,22 +246,13 @@ fn words<'a>(program: Program, task: &'a str, extra: &[&'a str]) -> Vec<&'a str>
     words
 }
 
-/// The tasks of a program that the engine resolves, in the order of its parser ("" for a
-/// program without -task).
+/// The tasks of a program that the engine resolves, in the order of NCBI's set of `-task`'s
+/// values in the engine's argument tables ("" for a program without -task).
 fn tasks(program: Program) -> Vec<String> {
-    let root = Cli::command();
-    let Some(task) = root.find_subcommand(program.name()).and_then(|command| {
-        command
-            .get_arguments()
-            .find(|arg| arg.get_long() == Some("task"))
-    }) else {
+    let Some(names) = losat::web_adapter::string_values(program.name(), "task") else {
         return vec![String::new()];
     };
-    let mut names: Vec<String> = task
-        .get_possible_values()
-        .iter()
-        .map(|value| value.get_name().to_string())
-        .collect();
+    let mut names: Vec<String> = names.into_iter().map(str::to_string).collect();
     names.retain(|name| resolved(&words(program, name, &[])).is_ok());
     names
 }
@@ -274,15 +294,9 @@ pub fn defaults(program: Program) -> Result<Defaults, String> {
         let values = resolved(&words(program, &task, &[]))?;
         out.tasks.insert(task, values);
     }
-    let described = |flag: &str| {
-        Cli::command()
-            .find_subcommand(program.name())
-            .is_some_and(|command| {
-                command
-                    .get_arguments()
-                    .any(|arg| arg.get_long() == flag.strip_prefix('-'))
-            })
-    };
+    // The options of the program in NCBI's argument tables (`describe`'s rows).
+    let options = losat::web_adapter::described_parameters(program.api());
+    let described = |flag: &str| options.iter().any(|option| option.flag == flag);
     let matrices: Vec<String> = losat::web_adapter::ScoringMatrix::ALL
         .iter()
         .map(|matrix| matrix.ncbi_name().to_string())
@@ -448,28 +462,6 @@ mod tests {
         Program::Blastx,
     ];
 
-    /// The help text and the clap default of a program's option.
-    fn help(program: Program, flag: &str) -> (String, Option<String>) {
-        let root = Cli::command();
-        let arg = root
-            .find_subcommand(program.name())
-            .and_then(|command| {
-                command
-                    .get_arguments()
-                    .find(|arg| arg.get_long() == flag.strip_prefix('-'))
-            })
-            .unwrap_or_else(|| panic!("{} has no {flag}", program.name()));
-        let defaults: Vec<String> = arg
-            .get_default_values()
-            .iter()
-            .map(|value| value.to_string_lossy().into_owned())
-            .collect();
-        (
-            arg.get_help().map(ToString::to_string).unwrap_or_default(),
-            (!defaults.is_empty()).then(|| defaults.join(" ")),
-        )
-    }
-
     /// Whether `text` holds `value` as a word of its own ("3", not the 3 of "BLOSUM62" or "13").
     fn names(text: &str, value: &str) -> bool {
         text.match_indices(value).any(|(at, _)| {
@@ -480,28 +472,66 @@ mod tests {
         })
     }
 
-    // The CLI states each default that the engine resolves for a task, as the clap default or
-    // in the help: the help and the resolution agree (before, programs.ts held a copy of the
-    // help, checked the same way).
+    /// The task defaults that NCBI's comment of the option does not name although it states a
+    /// default: (program, task, flag, the engine's value). NCBI's comment of BLASTP's `-evalue`
+    /// states the value of BLASTP's other tasks only; blastp-short's is the task's preset in
+    /// NCBI's options factory, which the engine's task options follow (`blastp::args`,
+    /// `BlastpTaskOptions::create`).
+    const UNNAMED: [(Program, &str, &str, &str); 1] =
+        [(Program::Blastp, "blastp-short", "-evalue", "20000")];
+
+    // The engine resolves for each task the default that NCBI states for the option: NCBI's
+    // reader adds the default of a key that its argument table gives one (`<default>`,
+    // `describe`'s `default`), the same in every task; for the other options NCBI's comment
+    // (`describe`'s `help`) states the defaults where it states one, a task's own among them
+    // (blastn's `-evalue` and `-dust` for blastn-short), and names the value that each task
+    // resolves. The other options' defaults (the word size, the scores, the matrix, ...) are
+    // stated by neither, and the engine's resolution is their source (the tests below).
     #[test]
-    fn every_task_default_is_a_value_that_the_help_names() {
-        let mut unnamed = Vec::new();
+    fn every_task_resolves_the_default_that_ncbi_states() {
+        let (mut by_default, mut by_help, mut differ) = (0, 0, Vec::new());
         for program in PROGRAMS {
+            let described = losat::web_adapter::described_parameters(program.api());
             let defaults = defaults(program).unwrap();
             for (task, values) in &defaults.tasks {
                 for (flag, value) in values {
-                    let (text, clap_default) = help(program, flag);
-                    let stated = match &clap_default {
-                        Some(clap_default) => clap_default == value,
-                        None => text.to_lowercase().contains("default") && names(&text, value),
+                    let parameter = described
+                        .iter()
+                        .find(|parameter| parameter.flag == *flag)
+                        .unwrap_or_else(|| panic!("{} does not describe {flag}", program.name()));
+                    let stated = match &parameter.default {
+                        Some(default) => {
+                            by_default += 1;
+                            default == value
+                        }
+                        None if parameter.help.to_lowercase().contains("default") => {
+                            by_help += 1;
+                            let unnamed =
+                                UNNAMED.contains(&(program, task.as_str(), *flag, value.as_str()));
+                            // A task's value that the comment leaves out is listed, and only while
+                            // the comment leaves it out.
+                            names(&parameter.help, value) != unnamed
+                        }
+                        None => continue,
                     };
                     if !stated {
-                        unnamed.push(format!("{} {task} {flag} {value}: {text}", program.name()));
+                        differ.push(format!(
+                            "{} {task} {flag}: {value}, NCBI's {:?} / {:?}",
+                            program.name(),
+                            parameter.default,
+                            parameter.help
+                        ));
                     }
                 }
             }
         }
-        assert!(unnamed.is_empty(), "{unnamed:#?}");
+        assert!(differ.is_empty(), "{differ:#?}");
+        // Every listed exception is one that the tables resolve.
+        for (program, task, flag, value) in UNNAMED {
+            assert_eq!(defaults(program).unwrap().tasks[task][flag], value);
+        }
+        println!("{by_default} task defaults are NCBI's table's, {by_help} NCBI's comment's");
+        assert!(by_default > 0 && by_help > 0);
     }
 
     #[test]

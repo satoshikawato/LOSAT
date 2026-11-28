@@ -12,7 +12,9 @@
 //!
 //! What the switch changes (read once per process, `mode`), when the caller gives a pool of two
 //! threads or more (`pool`: the search's pool), there is no format observer (`FormatProbe`, which
-//! flushes around every row; the Web adapter) and the BLASTN trace is off (`tracing::enabled`; it logs rows in the serial order): the rows are cut
+//! flushes around every row; the Web adapter), the BLASTN trace is off (`tracing::enabled`; it logs rows in the serial order) and no subject's
+//! rows are written as a failed lookup leaves them or stop (a load that throws, an id that fails:
+//! `write_query_rows`, which carries the result set's rows from one to the next): the rows are cut
 //! into pieces (`Piece`) of at most `PIECE_ROWS` rows of one query, the first piece of each query
 //! with its outfmt 7 header (a query without rows is one piece of no row); the pieces are taken in
 //! windows of at least `ROWS_PER_THREAD` rows per thread of the pool (a piece of no row counts as
@@ -34,7 +36,7 @@
 //!
 //! Off (the serial writer): the switch off (`LOSAT_X_BNTABPAR=0`); no pool or one of one thread
 //! (`-num_threads 1`, builds without the `parallel` feature, Wasm without threads); a format
-//! observer; the BLASTN trace.
+//! observer; the BLASTN trace; a subject whose load throws or whose id fails.
 //!
 //! Memory: the formatted rows of one window (`ROWS_PER_THREAD` x threads rows plus one piece,
 //! about 6 MiB at 32 threads with the ~100-byte rows of the cDNA input), also for one query of
@@ -46,7 +48,7 @@
 //! No NCBI counterpart for the windows and buffers: they choose where the same bytes are made and
 //! change no value NCBI computes.
 
-use std::io::{self, Write};
+use std::io;
 use std::sync::{Arc, OnceLock};
 
 use crate::api::local_blast::FormatProbe;
@@ -98,7 +100,7 @@ pub(crate) fn pool<'p, 'q>(pool: &'p SearchPool<'q>) -> Option<&'p SearchPool<'q
 /// `write_output_blastn_hitlists_to_writer`'s report: its rows formatted on `pool` (from `pool`)
 /// where the switch's rule allows, else by the serial writer.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn write_output<W: Write>(
+pub(crate) fn write_output<W: crate::report::ostream::ReportWrite>(
     pool: Option<&SearchPool<'_>>,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
@@ -107,16 +109,24 @@ pub(crate) fn write_output<W: Write>(
     loads: &crate::report::db_subject::HitLoads,
     output_format: BlastnOutputFormat,
     query_titles: &[Arc<[u8]>],
-    subject_title: &str,
+    subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
     probe: Option<&mut FormatProbe<'_>>,
     warnings: Option<&mut QueryWarnings<'_>>,
-) -> io::Result<()> {
+    left_of_record: Option<(&crate::blastinput::seq_range::Placements, bool)>,
+) -> io::Result<Option<crate::report::tabular::RowStop>> {
     match pool {
-        // The serial writer writes the rows of subjects whose load throws
-        // (`write_output_blastn_hitlists_to_writer`).
-        Some(pool) if probe.is_none() && !super::tracing::enabled() && !loads.any_throws() => {
+        // The serial writer writes the rows of subjects whose load throws or whose id fails, the
+        // rows that stop (`write_output_blastn_hitlists_to_writer`), and reports with a `-db` HSP
+        // starting left of its query record.
+        Some(pool)
+            if probe.is_none()
+                && !super::tracing::enabled()
+                && !loads.any_throws()
+                && !subject_ids.iter().any(Option::is_none)
+                && left_of_record.is_none() =>
+        {
             if !hit_lists.is_empty() {
                 crate::utils::xreach::x_reach!("LOSAT_X_BNTABPAR", true);
             }
@@ -133,6 +143,7 @@ pub(crate) fn write_output<W: Write>(
                 epilog,
                 warnings,
             )
+            .map(|()| None)
         }
         _ => {
             if mode() && !hit_lists.is_empty() {
@@ -151,6 +162,7 @@ pub(crate) fn write_output<W: Write>(
                 epilog,
                 probe,
                 warnings,
+                left_of_record,
             )
         }
     }
@@ -233,7 +245,7 @@ impl Iterator for Pieces<'_> {
 
 /// The serial writer's bytes, with each window's pieces formatted on `pool` (module docs).
 #[allow(clippy::too_many_arguments)]
-fn write_on_pool<W: Write>(
+fn write_on_pool<W: crate::report::ostream::ReportWrite>(
     pool: &SearchPool<'_>,
     hit_lists: &[Option<BlastnHitList>],
     writer: &mut W,
@@ -241,7 +253,7 @@ fn write_on_pool<W: Write>(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     output_format: BlastnOutputFormat,
     query_titles: &[Arc<[u8]>],
-    subject_title: &str,
+    subject_title: &[u8],
     unsearched: &[bool],
     epilog: Option<usize>,
     mut warnings: Option<&mut QueryWarnings<'_>>,
@@ -305,6 +317,7 @@ fn write_on_pool<W: Write>(
                 &config,
                 &mut hsp_index,
                 None,
+                None,
             )?;
             rows -= take;
             list += 1;
@@ -312,6 +325,8 @@ fn write_on_pool<W: Write>(
         }
         Ok((buffer, reads))
     };
+    // Whether a query's report was written (its `CBlastTabularInfo` lives).
+    let mut started = false;
     loop {
         let mut window = Vec::new();
         let mut rows = 0;
@@ -330,6 +345,10 @@ fn write_on_pool<W: Write>(
         let buffers = map(pool, &window, &format);
         for (piece, buffer) in window.iter().zip(buffers) {
             if piece.header {
+                // `~CBlastTabularInfo` of the query before flushes the stream.
+                if std::mem::replace(&mut started, true) {
+                    writer.ncbi_flush()?;
+                }
                 if let Some(warnings) = warnings.as_deref_mut() {
                     warnings.before_query(piece.q_idx, &mut *writer)?;
                 }
@@ -343,6 +362,9 @@ fn write_on_pool<W: Write>(
                 warnings.as_deref_mut(),
             )?;
         }
+    }
+    if started {
+        writer.ncbi_flush()?;
     }
     write_tabular_epilog(writer, output_format, epilog)
 }

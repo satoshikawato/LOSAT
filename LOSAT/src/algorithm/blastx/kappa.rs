@@ -386,7 +386,7 @@ fn sw_redo_context(
 #[cold]
 #[inline(never)]
 pub(crate) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
-    ErrorAfterBatchReports(sw_batch_failed_error("blastx", first_query_holds_match)).into()
+    ErrorAfterBatchReports::new(sw_batch_failed_error("blastx", first_query_holds_match)).into()
 }
 
 /// LOSAT's refusal of a batch with a match whose Smith-Waterman redo does not end in NCBI (a
@@ -403,28 +403,21 @@ pub(crate) fn sw_endless(do_link_hsps: bool) -> anyhow::Error {
     } else {
         "the e-value of a score of 0 passes the threshold, a window of the match has several preliminary HSPs and the window's first query letter scores the subject's first letter above 0"
     };
-    ErrorAfterBatchReports(sw_endless_error("blastx", why)).into()
+    ErrorAfterBatchReports::new(sw_endless_error("blastx", why)).into()
 }
 
-/// LOSAT's refusal of `-use_sw_tback` with `-ungapped` (which only `-comp_based_stats 0` lets
-/// reach a search): NCBI's traceback runs the Smith-Waterman redo for an ungapped search too, and
-/// its set-up reads the gapped Karlin blocks of every context, which an ungapped search does not
-/// make, and crashes (SIGSEGV) at every query batch NCBI searches, with hits or without, with
-/// `-subject` and with `-db` (line RG X4b's survey, a debugger's trace; probes `u.*` of item X4b-2
-/// on ws, 2026-11-21). PD-LOSAT-NCBI-DEFECTS 1.76, rule 3. The caller refuses at the traceback of
-/// the first query batch that is searched, after the reports of the batches before it: batches
+/// LOSAT's refusal of `-use_sw_tback` with `-ungapped`, on which NCBI crashes at every query batch
+/// it searches (`smith_waterman_match::sw_ungapped_error`; line RG X4b's survey, a debugger's
+/// trace; probes `u.*` of item X4b-2 on ws, 2026-11-21). The caller refuses at the traceback of the
+/// first query batch that is searched, after the reports of the batches before it: batches
 /// without a valid context (a two-base query alone), which NCBI reports with a warning and does
 /// not search (rows `db.x4b2.rej.ungapped.ac.b1.*`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1498
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3092-3095
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2073-2074
 #[cold]
 #[inline(never)]
 pub(crate) fn sw_ungapped_refusal() -> anyhow::Error {
-    ErrorAfterBatchReports(anyhow::anyhow!(
-        "-use_sw_tback with -ungapped, on which NCBI BLAST+ 2.17.0's blastx crashes at every query batch it searches, is not supported by LOSAT's BLASTX"
-    ))
+    ErrorAfterBatchReports::new(
+        crate::core::composition_adjustment::smith_waterman_match::sw_ungapped_error("blastx"),
+    )
     .into()
 }
 

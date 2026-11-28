@@ -28,6 +28,7 @@ use crate::core::composition_adjustment::redo_alignment::{
     BlastCompoQueryInfo, BlastCompoSequenceData, BlastCompoSequenceRange, BlastRedoAlignCallbacks,
     BlastRedoRangeResult, EMatrixAdjustRule, XSubjectComposition,
 };
+use crate::stats::karlin::evalue_from_raw_score_with_log_k;
 use crate::stats::search_space::SearchSpace;
 use crate::stats::{blast_spouge_stoe, e_to_p, p_to_e, BlastGumbelBlk, KarlinParams};
 use crate::utils::matrix::{blosum62_score_ncbistdaa_direct, ncbistdaa, protein_score};
@@ -120,7 +121,7 @@ fn blastp_trace_matches_hsp(target: BlastpTraceHspTarget, hsp: &BlastpHsp) -> bo
         && hsp.s_start.max(hsp.s_end) == target.s_end
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:360-374
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:364-366
 fn blastp_trace_gap_summary(gap_info: Option<&[GapEditOp]>) -> String {
     let Some(gap_info) = gap_info else {
         return "ungapped".to_string();
@@ -290,7 +291,7 @@ fn unified_p_without_search_space(refusal: UnifiedPRefusal<'_>, query: usize) ->
 /// every E-value of the query before it as 0, an alignment whose E-value was 0 without an
 /// E-value (the product of 0 and infinity is not a number), and drops a match of such alignments
 /// only. With unified P-values that batch is refused (`refuse` is `Some`; the error is a
-/// `HeaderReadError` of the batch's first query, so the reports of the batches before are
+/// `ErrorAfterBatchReports` of the batch's first query, so the reports of the batches before are
 /// written first, and its text names the two queries).
 pub(crate) fn evalue_adjust_contexts(
     contexts: &[QueryContext],
@@ -322,10 +323,11 @@ pub(crate) fn evalue_adjust_contexts(
             let next = context_of(q_idx + 1);
             if let Some(refusal) = refuse {
                 if ctx.is_valid && ctx.aa_len > 0 && next.eff_searchsp == 0.0 {
-                    return Err(crate::algorithm::common::database::HeaderReadError {
-                        query: batch.start,
-                        error: unified_p_without_search_space(refusal, q_idx),
-                    }
+                    // Before the batch's redo: none of its fetches read a header.
+                    return Err(crate::blastinput::app::ErrorAfterBatchReports::of_batch(
+                        batch.start,
+                        unified_p_without_search_space(refusal, q_idx),
+                    )
                     .into());
                 }
             }
@@ -745,7 +747,8 @@ fn blastp_redo_one_alignment_callback(
         &mut redone_hit.edit_script,
     )));
     Ok(Some(blast_compo_alignment_new(
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1767: obj = BlastCompo_AlignmentNew(gap_align->score, matrix_adjust_rule, ...);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1767
+        // Wraps the redone score, matrix adjust rule, and alignment range via `BlastCompo_AlignmentNew`.
         redone_hit.score,
         matrix_adjust_rule,
         redone_hit.query_start,
@@ -774,7 +777,7 @@ fn redone_hit_from_alignment_owned(
     // c++/src/algo/blast/core/blast_gapalign.c:4620-4653
     // The actual BLASTP protein-range getter copies NCBISTDAA 0..27,
     // adds NULLB=0, and SEG writes X=21; it never constructs FENCE_SENTRY=201.
-    // Valid seeded starts therefore reach found_end=TRUE. Report conversion
+    // Valid seeded starts therefore reach `found_end` as true. Report conversion
     // enforces that domain; it must never silently drop a signed raw payload.
     let query_start = usize::try_from(align.query_start)
         .expect("NCBI full-protein Kappa query start must be non-negative");
@@ -1381,12 +1384,17 @@ fn get_evalues(
                 );
             }
         }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1891
         None => {
             let search_space = query_workspace.redo_query_info.eff_search_space;
+            let log_k = eval_params.k.glibc_ln();
             for hsp in &mut hsp_list.hsps {
-                hsp.e_value = search_space
-                    * (-eval_params.lambda * hsp.raw_score as f64 + eval_params.k.glibc_ln())
-                        .glibc_exp();
+                hsp.e_value = evalue_from_raw_score_with_log_k(
+                    hsp.raw_score,
+                    eval_params,
+                    log_k,
+                    search_space,
+                );
             }
         }
     }
@@ -1510,14 +1518,18 @@ pub(crate) fn postprocess_preliminary_hits(
 
 /// The redo of one match with `-use_sw_tback` (item X4): `postprocess_preliminary_hits` with
 /// NCBI's Smith-Waterman redo (`smith_waterman::redo_one_match_smith_waterman`) in place of the
-/// X-drop redo; the steps after it are the same. `would_insert(evalue, score)` asks the query's
-/// heap of redone matches (`BlastCompo_HeapWouldInsert` with the match's subject index). The
-/// errors `SwRedoFailed` and `SwRedoEndless` are NCBI's failed and endless redos.
+/// X-drop redo; the steps after it are the same. `would_insert(evalue, score)` answers the test of
+/// the query's heap of redone matches (`BlastCompo_HeapWouldInsert` with the match's subject
+/// index): the one-thread loop asks the heap (`SwHeapAnswer::Known`); a job of the parallel redo
+/// may leave it open (`Deferred`: the match ends as on FALSE, and `kept` gets the test's state),
+/// and the continuation of such a match resumes from that state (`resume`; item X4-mt). The errors
+/// `SwRedoFailed` and `SwRedoEndless` are NCBI's failed and endless redos.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3602-3605
 // Out of line: the one-thread loop calls it where `-use_sw_tback` asks for it, and the X-drop
 // redo's function keeps its own body.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn postprocess_preliminary_hits_smith_waterman(
     preliminary_hits: &[BlastpPreliminaryHsp],
     query_workspace: &BlastpKappaQueryWorkspace,
@@ -1525,6 +1537,7 @@ pub(crate) fn postprocess_preliminary_hits_smith_waterman(
     query_nomask: &[u8],
     subject: &[u8],
     matrix: ScoringMatrix,
+    unadjusted: Option<&AdjustedProteinMatrix>,
     karlin_params: &KarlinParams,
     gumbel_params: Option<&BlastGumbelBlk>,
     redo_align_params: &BlastRedoAlignParams,
@@ -1533,7 +1546,9 @@ pub(crate) fn postprocess_preliminary_hits_smith_waterman(
     subject_range_cache: &mut BlastpKappaSubjectRangeCache,
     engine_positives: bool,
     sw_scratch: &mut smith_waterman::SwMatchScratch,
-    would_insert: &mut dyn FnMut(f64, i32) -> bool,
+    resume: Option<&smith_waterman::SwMatchResume>,
+    would_insert: &mut dyn FnMut(f64, i32) -> smith_waterman::SwHeapAnswer,
+    kept: &mut Option<Box<smith_waterman::SwMatchResume>>,
 ) -> Result<BlastpPostprocessResult> {
     postprocess_with(
         preliminary_hits,
@@ -1561,8 +1576,11 @@ pub(crate) fn postprocess_preliminary_hits_smith_waterman(
                 &BLASTP_REDO_ALIGN_CALLBACKS,
                 composition_workspace,
                 matrix_state,
+                unadjusted,
                 expect_value,
+                resume,
                 &mut |_query_index, evalue, score| would_insert(evalue, score),
+                kept,
                 sw_scratch,
             )
         },
@@ -1731,7 +1749,11 @@ where
         redo_align_params.score_divisor,
         redo_align_params.do_link_hsps,
     );
-    if best_evalue > expect_value || hsp_list.hsps.is_empty() {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3687
+    // The best alignment is kept when its e-value is at most `-evalue`: an `-evalue` that is NaN
+    // (NCBI's option check lets it pass) keeps none here, though the reaping above keeps them all.
+    let significant = best_evalue <= expect_value;
+    if !significant || hsp_list.hsps.is_empty() {
         return Ok(BlastpPostprocessResult {
             hsp_list: None,
             best_score,
@@ -1754,7 +1776,7 @@ where
     if let Some(target) = blastp_trace_hsp_target() {
         for (index, hsp) in hsp_list.hsps.iter().enumerate() {
             if blastp_trace_matches_hsp(target, hsp) {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:459-535
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:531,3691-3701
                 eprintln!(
                     "[BLASTP_TRACE_HSP] final_hsp[{index}] q={}..{} s={}..{} raw_score={} bit_score={:.12} evalue={:.12e} len={} ident={} positives={} gaps={} gap_opens={} mismatch={} identity={:.6} {}",
                     hsp.q_start,

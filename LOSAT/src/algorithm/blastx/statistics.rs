@@ -10,7 +10,7 @@ use crate::core::link_hsps::{EvenGapLinkParams, LinkCutoffs};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::{
     config::{ProteinScoringSpec, ScoringMatrix},
-    stats::{lookup_protein_params, spouge::blast_spouge_stoe},
+    stats::{karlin::evalue_from_raw_score, lookup_protein_params, spouge::blast_spouge_stoe},
 };
 use anyhow::{ensure, Result};
 
@@ -74,9 +74,9 @@ pub fn evaluate_gapped(
                     query_lengths[h.context],
                     subject_length,
                 ),
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1886-1891
                 None => {
-                    parameters[h.context].search_space as f64
-                        * (-ka.lambda * h.score as f64 + ka.k.glibc_ln()).glibc_exp()
+                    evalue_from_raw_score(h.score, &ka, parameters[h.context].search_space as f64)
                 }
             },
             source_index,
@@ -197,6 +197,17 @@ pub(crate) fn evaluate_ungapped(
     subject_length: i32,
     prepared: Option<LinkCutoffs>,
 ) -> Result<LinkedHspList> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1768-1769
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1830-1831
+    // Both `BLAST_LinkHsps` and `Blast_HSPListGetEvalues` return immediately when the HSP list is
+    // empty (keeping `best_evalue` at 0.0), so skipped subjects with no per-subject link cutoffs
+    // do not reach the `prepared` unwrap below.
+    if input.is_empty() {
+        return Ok(LinkedHspList {
+            hsps: Vec::new(),
+            best_evalue: 0.0,
+        });
+    }
     if let Some(link) = link_parameters(options) {
         if link.longest_intron <= 0 {
             return Ok(link_even(
@@ -227,8 +238,7 @@ pub(crate) fn evaluate_ungapped(
             LinkedHsp {
                 hsp: h.clone(),
                 num: 0,
-                evalue: p.search_space as f64
-                    * (-p.ungapped.lambda * h.score as f64 + p.ungapped.k.glibc_ln()).glibc_exp(),
+                evalue: evalue_from_raw_score(h.score, &p.ungapped, p.search_space as f64),
                 source_index,
             }
         })

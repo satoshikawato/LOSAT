@@ -13,7 +13,8 @@ use rayon::prelude::*;
 
 use super::kappa::{
     convert_distinct_alignments, normalize_postredo_scores, postredo_converted_stats_with_matrix,
-    postredo_engine_positives, reap_contained_postredo_hsps, ConvertedKappaHsp,
+    postredo_engine_positives, reap_contained_postredo_hsps, report_converted_stats,
+    ConvertedKappaHsp,
 };
 use super::kappa_heap::{compo_early_termination, CompoHeap, CompoHeapRecord};
 use super::match_redo::{
@@ -27,22 +28,25 @@ use super::stage_d_kappa_params::{
     local_extension_final_xdrop, local_kappa_redo_params, use_matrix_workspace,
 };
 use super::stage_d_linking::{
-    compare_preliminary_lists_for_kappa, link_preliminary_hsps, link_preliminary_hsps_on,
-    reap_by_evalue, LinkedHsp, LinkedHspList,
+    compare_preliminary_lists_for_kappa, link_even_gap_translated, link_preliminary_hsps,
+    link_preliminary_hsps_on, reap_by_evalue, LinkedHsp, LinkedHspList,
 };
 use super::stage_d_results::{
     merge_query_chunk, KappaHspPayload, KappaResultHitList, KappaResultList, PrelimBestHit,
     PrelimCulling,
 };
-use super::stage_d_stats::{LocalParameterCall, LocalParameterOptions, LocalSubjectParameters};
+use super::stage_d_stats::{
+    LocalParameterCall, LocalParameterOptions, LocalSubjectParameters, LocalUngappedSearch,
+};
 use super::x_subject_store::{SubjectLetters, XPrelimSubject, XSearchSubject};
-use crate::algorithm::blastn::query_split::SplitSizes;
+use crate::algorithm::blastn::query_split::{ChunkQuery, SplitSizes};
 use crate::algorithm::blastp::encoding::{
     encode_protein_query_frame_with_seg, encode_protein_query_frame_with_seg_timed,
 };
 use crate::algorithm::blastp::protein_query_split::{
-    protein_chunk_part_in_record, protein_chunk_would_be_split, split_protein_batch,
-    ProteinQueryChunk,
+    protein_chunk_part_in_record, split_batch_reaches_read, split_protein_batch,
+    splits_query_batches, ChunkStep, ProteinQueryChunk, SetupCheckFailure, SplitBatchSteps,
+    UnmetChecks,
 };
 use crate::algorithm::common::database::{FetchExcluded, FetchMarks};
 use crate::algorithm::tblastx::lookup::build_ncbi_lookup_for_profile;
@@ -67,8 +71,8 @@ use crate::utils::threading::{with_search_pool, SearchPool};
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:673-675;
 // c++/include/algo/blast/core/blast_options.h:128,144,163:
-// gap_x_dropoff = BLAST_GAP_X_DROPOFF_PROT; /* 15 */
-// gap_x_dropoff_final = BLAST_GAP_X_DROPOFF_FINAL_PROT; /* 25 */
+// Default protein gapped x-dropoffs: `BLAST_GAP_X_DROPOFF_PROT` (15) for preliminary
+// alignment and `BLAST_GAP_X_DROPOFF_FINAL_PROT` (25) for final traceback.
 #[derive(Clone, Copy)]
 pub(super) struct LocalStageDProfile<'a> {
     pub seg: Option<&'a SegParams>,
@@ -110,7 +114,41 @@ pub(super) struct LocalStageDProfile<'a> {
     /// NCBI's fetches with `check_oid_exclusion` of a database search (`database::fetch_excluded`;
     /// `None` without a database or where they exclude nothing): the subjects they exclude leave
     /// the preliminary hit lists before the redo or the traceback.
-    pub fetch_excluded: Option<&'a crate::algorithm::common::database::FetchExcluded<'a>>,
+    pub fetch_excluded: Option<BatchFetches<'a>>,
+    /// `-qcov_hsp_perc` (0: none). An ungapped search (`-ungapped`) also reaps each subject's
+    /// list by it at the end of the preliminary stage (`ungapped_subject_steps`).
+    pub query_cov_hsp_perc: f64,
+}
+
+/// NCBI's fetches with `check_oid_exclusion` of one query batch of a database search: the
+/// search's check (`database::fetch_excluded`, which its batches share) and the note of the
+/// batch's first fetch that read a header with a UTF8String where a VisibleString is expected
+/// (NCBI's warning comes there, before the batch's Seq-aligns: `database::read_titles`).
+#[derive(Clone, Copy)]
+pub(super) struct BatchFetches<'a> {
+    pub excluded: &'a crate::algorithm::common::database::FetchExcluded<'a>,
+    pub utf8: Option<&'a crate::seqdb::Utf8Reads>,
+}
+
+impl BatchFetches<'_> {
+    /// Notes the batch's fetch of `ordinal`, whose header holds a UTF8String where a
+    /// VisibleString is expected (`FetchExcluded::note_fetched`).
+    fn note(&self, ordinal: u32) {
+        if let Some(utf8) = self.utf8 {
+            self.excluded.note_fetched(utf8, ordinal);
+        }
+    }
+
+    /// Whether the batch's fetch of `ordinal` excludes it (`FetchExcluded::excludes`): the fetch
+    /// of an ungapped search's re-evaluation (`ungapped_subject_steps`), which reads every
+    /// subject with HSPs in the subject loop's order, so that its first read of a UTF8String
+    /// header is the least ordinal of them (`FetchExcluded::excludes_noting`, in the batch's note).
+    fn excludes(&self, ordinal: u32) -> Result<bool, crate::seqdb::SeqDbError> {
+        match self.utf8 {
+            Some(utf8) => self.excluded.excludes_noting(ordinal, utf8),
+            None => self.excluded.excludes(ordinal),
+        }
+    }
 }
 
 /// The numbers of a database (`-db`) as NCBI's setup reads them from its sequence source
@@ -135,6 +173,8 @@ pub(super) struct DatabaseNumbers {
     /// The number of sequences of the preliminary stage's option spaces
     /// (`DbStatistics::request_count`).
     pub request_count: i32,
+    /// `BlastSeqSrcGetAvgSeqLen` in nucleotides (`DbStatistics::average`).
+    pub average: i32,
 }
 
 /// The numbers of the subject set behind the statistics: a database's (`database`), or,
@@ -149,7 +189,16 @@ pub(super) struct SubjectSetNumbers {
     /// No Gumbel block (`gumbel_block`): `-searchsp` at any value, or the environment variable
     /// `OLD_FSC` (`app::old_fsc_environment`).
     pub old_fsc: bool,
+    /// Where NCBI's first read of a `-db` database whose sequences LOSAT could not read fails
+    /// (`None`: they were read). `tblastn_app::search` fails the first batch with a valid context
+    /// with that read's error; a split batch reads the database in the preliminary search of a
+    /// chunk, after the chunk stops before it (`SplitBatchSteps`).
+    pub read_fails: Option<ReadFails>,
 }
+
+/// Where the preliminary search of a query chunk first fails to read a `-db` database
+/// (`SubjectSetNumbers::read_fails`; the one owner of BLASTP's and TBLASTN's split batches).
+pub(super) use crate::algorithm::blastp::protein_query_split::ReadFails;
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:131-136
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:908-922
@@ -234,6 +283,17 @@ impl SubjectSetNumbers {
         lookup_protein_gumbel_params(spec, self.gumbel_db_length(total_nt))
     }
 
+    /// `BlastSeqSrcGetAvgSeqLen` in nucleotides: a database's (`DatabaseNumbers::average`), or the
+    /// FASTA subjects' (`stats::setup::fasta_average_length`).
+    pub(super) fn average_subject_length(&self, subjects: &SubjectLetters<'_>) -> i32 {
+        match self.database {
+            Some(database) => database.average,
+            None => {
+                crate::stats::setup::fasta_average_length(self.total_nt(subjects), subjects.count())
+            }
+        }
+    }
+
     /// The shortest subject length in nucleotides (`BlastSeqSrcGetMinSeqLen`, NCBI's `int`), which
     /// the Gumbel block's setup divides by 3 (`stats::setup::setup_subject_length`): a database
     /// answers `CSeqDB::GetMinLength` (`SeqDb::min_length`), a FASTA set its shortest record raised
@@ -270,6 +330,12 @@ pub(super) struct LocalStageDScoring {
     pub final_xdrop_bits: f64,
     /// The ungapped X-drop in bits (`word_options->x_dropoff`): `-xdrop_ungap` or 7.
     pub word_xdrop_bits: f64,
+    /// `!-ungapped` (`gapped_calculation`): a gapped search, else an ungapped one, which has no
+    /// gapped Karlin-Altschul blocks and no traceback.
+    pub gapped: bool,
+    /// An ungapped search's `-matrix` that NCBI's tables do not have (`matrix` is then BLOSUM62,
+    /// unused): the setup of each batch fails (`SetupEngineError::unknown_matrix`).
+    pub unknown_matrix: bool,
     /// `-use_sw_tback`: NCBI's traceback option set to Smith-Waterman (`eSmithWatermanTbck`), the
     /// Smith-Waterman redo of each match (`match_redo::SmithWatermanRedo`).
     pub smith_waterman: bool,
@@ -287,6 +353,8 @@ impl Default for LocalStageDScoring {
             gap_xdrop_bits: 15.0,
             final_xdrop_bits: 25.0,
             word_xdrop_bits: 7.0,
+            gapped: true,
+            unknown_matrix: false,
             smith_waterman: false,
         }
     }
@@ -310,7 +378,7 @@ struct StageDBoundaryTrace {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115;
-// c++/src/algo/blast/format/blast_format.cpp:445-477:
+// c++/src/algo/blast/format/blast_format.cpp:444-479:
 // The report of a batch reads these set-up values only; the search returns them
 // with or without the comparison-only trace above.
 struct LocalBatchSetup {
@@ -320,7 +388,7 @@ struct LocalBatchSetup {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:1011-1024;
-// c++/src/algo/blast/format/blast_format.cpp:445-477:
+// c++/src/algo/blast/format/blast_format.cpp:444-479:
 // Formatting consumes the same initial context lengths computed before search.
 #[cfg(test)]
 pub(super) fn run_local_for_report(
@@ -377,7 +445,7 @@ pub(super) fn run_local_for_report_threads(
             &mut setup,
             None,
             Some(pool),
-            false,
+            None,
         )?;
         let setup: LocalBatchSetup = setup.context("missing TBLASTN initial parameters")?;
         Ok((
@@ -413,7 +481,7 @@ pub(super) fn x_run_local_for_report_in_pool(
         &mut setup,
         None,
         Some(pool),
-        false,
+        None,
     )?;
     let setup: LocalBatchSetup = setup.context("missing TBLASTN initial parameters")?;
     Ok((
@@ -879,7 +947,8 @@ pub(super) fn run_local_mode2_sum_stats(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1481-1501,1644-1707:
-// else Blast_TracebackFromHSPList(...); Blast_HSPResultsInsertHSPList(...);
+// Runs non-composition traceback via `Blast_TracebackFromHSPList` and inserts the
+// resulting list via `Blast_HSPResultsInsertHSPList`.
 #[allow(dead_code)]
 pub(super) fn run_local_mode0_no_sum_stats(
     queries: &[Vec<u8>],
@@ -980,7 +1049,7 @@ pub(super) fn run_local_mode0_no_sum_stats_with_scoring(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1481-1501:
-// else Blast_TracebackFromHSPList(...);
+// Runs standard traceback via `Blast_TracebackFromHSPList` when composition adjustment is off.
 fn run_local_search(
     queries: &[Vec<u8>],
     subjects: &[&[u8]],
@@ -1000,25 +1069,64 @@ fn run_local_search(
         &mut None,
         observer,
         None,
-        false,
+        None,
     )
 }
 
-/// The set-up of a query batch without its search (`run_local_search_with_pool` up to the batch's
-/// `LocalBatchSetup`): the validity of each query's context, or the set-up's error
-/// (`SetupEngineError`: the average subject length, the hit-saving parameters). With a database the
-/// numbers are its own, and `subjects` may hold none. `tblastn_app::refused_batch_setup_error` sets up the
-/// records of a refused batch that are first in their scope with it (line WQA D10 round 5,
-/// 2026-11-20).
+/// A record of NCBI's query batch in the set-up of a batch without its search (`set_up_batch`): its
+/// length, by which NCBI's query splitter counts it (the interval of its own record, also for a
+/// repeated id), and the index among the set-up's queries of the letters that NCBI's set-up reads
+/// for it, where LOSAT has them (`None`: a repeated id, which NCBI reads in its earlier record's
+/// letters).
+pub(super) type BatchRecord = (usize, Option<usize>);
+
+/// The outcome of setting up a query batch without searching it (`set_up_batch`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SetUpOutcome {
+    /// Whether NCBI's search of the batch reaches reading its subjects (valid context and set-up
+    /// passed).
+    pub(super) reads: bool,
+    /// Whether the batch is split into query chunks.
+    pub(super) split: bool,
+    /// When the batch has no valid context and is not split, whether the subjects themselves pass
+    /// preliminary setup checks and have no failed database read.
+    pub(super) subjects_pass: bool,
+}
+
+/// The set-up of a query batch without its search (`set_up_batch`): NCBI's batch (`records`), and
+/// its outcome (`outcome`).
+struct SetUpOnly<'a> {
+    records: &'a [BatchRecord],
+    outcome: SetUpOutcome,
+}
+
+/// The set-up of a query batch without its search (`run_local_search_with_pool` up to where NCBI's
+/// search of the batch reads its subjects): whether it gets there (with a database whose read fails,
+/// `SubjectSetNumbers::read_fails`, where that read fails), or the set-up's error
+/// (`SetupEngineError`: the average subject length, the hit-saving parameters; a stop of a chunk of
+/// a split batch). With a database the numbers are its own, and `subjects` may hold none.
+/// `tblastn_app::refused_batch_setup_error` sets up the records of a refused batch that are first in
+/// their scope with it (`queries`; line WQA D10 round 5, 2026-11-20), and the batch is NCBI's
+/// (`records`, which also hold the repeated ids): NCBI splits it by all its records, and its chunks
+/// meet their stops and the setup checks in the chunk loop's order (`SplitBatchSteps`) where a part
+/// of a record with its own letters has a valid context (line RG item X-short-bat, review 4 M1).
 pub(super) fn set_up_batch(
     queries: &[Vec<u8>],
+    records: &[BatchRecord],
     subjects: SubjectLetters<'_>,
     profile: LocalStageDProfile<'_>,
     compo_adjust_mode: BlastCompoAdjustMode,
     do_sum_stats: bool,
     scoring: LocalStageDScoring,
-) -> Result<Vec<bool>> {
-    let mut setup = None;
+) -> Result<SetUpOutcome> {
+    let mut set_up = SetUpOnly {
+        records,
+        outcome: SetUpOutcome {
+            reads: false,
+            split: false,
+            subjects_pass: false,
+        },
+    };
     run_local_search_with_pool(
         queries,
         subjects,
@@ -1026,43 +1134,66 @@ pub(super) fn set_up_batch(
         compo_adjust_mode,
         do_sum_stats,
         scoring,
-        &mut setup,
+        &mut None,
         None,
         None,
-        true,
+        Some(&mut set_up),
     )?;
-    let setup: LocalBatchSetup = setup.context("missing TBLASTN initial parameters")?;
-    Ok(setup.query_validity)
+    Ok(set_up.outcome)
 }
 
 /// NCBI's engine error of a query batch's setup (`BLAST_GapAlignSetUp`, c++/src/algo/blast/core/blast_setup.c:888-1000):
 /// NCBI 2.17.0 tblastn writes the start of the outfmt 0 report (and the reports of the batches
 /// before), then `BLAST engine error: <text>`, exit status 3. `tblastn_app::batch_failure` fails
-/// the batch with it, as a read of the database that fails. The text is one of the constants.
+/// the batch with it, as a read of the database that fails. The text is one of the constants, or
+/// the score block's error of an unknown matrix (`unknown_matrix`).
 #[derive(Debug)]
-pub(crate) struct SetupEngineError(pub(crate) &'static str);
+pub(crate) struct SetupEngineError(pub(crate) std::borrow::Cow<'static, str>);
 
 impl SetupEngineError {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:433-437
     /// `BlastExtensionParametersNew` (blast_setup.c:960, before the subject length) finds no valid
     /// `sbp->kbp`: a PSSM query whose file's ungapped values make `kbp_psi` invalid
     /// (`query_set_setup`; probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review).
-    pub(crate) const NO_VALID_KARLIN_BLOCK: Self =
-        Self(crate::report::query_warnings::INVALID_QUERY_MESSAGE);
+    pub(crate) const NO_VALID_KARLIN_BLOCK: Self = Self(std::borrow::Cow::Borrowed(
+        crate::report::query_warnings::INVALID_QUERY_MESSAGE,
+    ));
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
     /// `BLASTERR_SUBJECT_LENGTH_INVALID` (`run_local_search_with_pool`, blast_setup.c:969-980):
     /// `-subject` of three empty records, or of `A`, `` and ``, with `-searchsp` or `OLD_FSC`
     /// (env parity probe f_probe of 2026-11-12).
-    pub(crate) const SUBJECT_LENGTH_INVALID: Self =
-        Self(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
+    pub(crate) const SUBJECT_LENGTH_INVALID: Self = Self(std::borrow::Cow::Borrowed(
+        crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT,
+    ));
 
     /// `BlastHitSavingParametersNew`'s status 1 (`stats::setup::hit_saving_parameters_fail`):
     /// sum statistics with a setup subject length that is not positive, the average of a negative
     /// `NSEQ` without the Gumbel block (NCBI 2.17.0 `-searchsp` over `NSEQ 4294967295`, probe
     /// run1 of line RG D1a-3).
-    pub(crate) const HIT_SAVING_PARAMETERS: Self =
-        Self(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    pub(crate) const HIT_SAVING_PARAMETERS: Self = Self(std::borrow::Cow::Borrowed(
+        crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR,
+    ));
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:158-182
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:498-501
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1679-1680
+    /// The score block of an ungapped search whose `-matrix` NCBI's matrix loader does not know
+    /// (`LocalStageDScoring::unknown_matrix`) fails with -1, posted for every query of the batch
+    /// with the messages of the queries' set-up: the text of each of `queries`
+    /// (`common::unknown_matrix::unknown_matrix_message_of`), with its warnings of no letters and of O read
+    /// as X (`query_warnings::query_messages`; the score block's own come later; NCBI BLAST+
+    /// 2.17.0, `-matrix FOO -ungapped -comp_based_stats 0`, line O4c).
+    pub(crate) fn unknown_matrix(queries: &[Vec<u8>]) -> Self {
+        use crate::report::query_warnings::query_messages;
+        Self(std::borrow::Cow::Owned(
+            crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
+                queries
+                    .iter()
+                    .map(|query| query_messages(query, true, false, false)),
+            ),
+        ))
+    }
 }
 
 impl std::fmt::Display for SetupEngineError {
@@ -1073,25 +1204,49 @@ impl std::fmt::Display for SetupEngineError {
 
 impl std::error::Error for SetupEngineError {}
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980 and
+// blast_parameters.c:759-760 (cited at `BatchSplit::whole_batch_checks` and at
+// `stats::setup::hit_saving_parameters_fail`)
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-301
-/// LOSAT's refusal of a batch's setup where NCBI's crashes (`common::database::check_setup_count`:
-/// the statistics' count of 0 without the Gumbel block). NCBI writes the reports of each batch
-/// before the next is searched, so its tabular output before the crash holds those of the batches
-/// before (NCBI 2.17.0, D1a-5 of line RG: `OLD_FSC=1 BATCH_SIZE=1` over `NSEQ 0`, two queries
-/// without letters to search then a valid one, the 152 bytes of their outfmt 7 reports without the
-/// last line; the crash cuts the buffered output of the other formats short):
-/// `tblastn_app::batch_failure` makes the refusal after them, as an engine error of the batch.
-#[derive(Debug)]
-pub(crate) struct SetupRefusal(pub(crate) anyhow::Error);
-
-impl std::fmt::Display for SetupRefusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}", self.0)
+/// The checks of the setup of NCBI's preliminary search (`BLAST_GapAlignSetUp`, after its
+/// Karlin-Altschul check) that fail a query batch. First the statistics' count `setup_count` of 0
+/// of a positive total `setup_total` without the Gumbel block (`gumbel` false): NCBI divides by it
+/// and crashes, and LOSAT refuses (`common::database::check_setup_count`, D1a-5 of line RG). NCBI
+/// writes the reports of each batch before the next is searched, so its tabular output before the
+/// crash holds those of the batches before (NCBI 2.17.0: `OLD_FSC=1 BATCH_SIZE=1` over `NSEQ 0`,
+/// two queries without letters to search then a valid one, the 152 bytes of their outfmt 7 reports
+/// without the last line; the crash cuts the buffered output of the other formats short): the
+/// refusal comes after them (`blastinput::app::ErrorAfterBatchReports`). Then NCBI's engine error of
+/// a subject length of `min_subject_length` (`None`: not positive, `SUBJECT_LENGTH_INVALID`) and of
+/// the hit-saving parameters it gives (`HIT_SAVING_PARAMETERS`) for a gapped search or not
+/// (`gapped`).
+fn preliminary_setup_checks(
+    setup_total: i64,
+    setup_count: i32,
+    gumbel: bool,
+    min_subject_length: Option<i32>,
+    do_sum_stats: bool,
+    gapped: bool,
+) -> Result<()> {
+    crate::algorithm::common::database::check_setup_count(
+        setup_total,
+        setup_count,
+        gumbel,
+        "TBLASTN",
+    )
+    .map_err(|refusal| {
+        anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
+    })?;
+    match min_subject_length {
+        None => Err(SetupEngineError::SUBJECT_LENGTH_INVALID.into()),
+        Some(length)
+            if crate::stats::setup::hit_saving_parameters_fail(do_sum_stats, gapped, length) =>
+        {
+            Err(SetupEngineError::HIT_SAVING_PARAMETERS.into())
+        }
+        Some(_) => Ok(()),
     }
 }
-
-impl std::error::Error for SetupRefusal {}
 
 /// Diagnostic (LOSAT_TIMING): adds the time from `start` to its drop to the common line's `search`
 /// (utils/xtiming.rs). No NCBI counterpart; it reads the clock only with LOSAT_TIMING.
@@ -1129,7 +1284,7 @@ fn run_local_search_with_pool(
     setup: &mut Option<LocalBatchSetup>,
     observer: Option<&mut StageDBoundaryTrace>,
     pool: Option<&SearchPool<'_>>,
-    setup_only: bool,
+    setup_only: Option<&mut SetUpOnly<'_>>,
 ) -> Result<Vec<KappaResultHitList>> {
     if scoring.smith_waterman {
         return run_local_search_with_redo(
@@ -1173,7 +1328,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
     setup: &mut Option<LocalBatchSetup>,
     mut observer: Option<&mut StageDBoundaryTrace>,
     pool: Option<&SearchPool<'_>>,
-    setup_only: bool,
+    setup_only: Option<&mut SetUpOnly<'_>>,
     match_redo: &R,
 ) -> Result<Vec<KappaResultHitList>> {
     ensure!(
@@ -1191,6 +1346,13 @@ fn run_local_search_with_redo<R: MatchRedo>(
         profile.max_target_seqs > 0,
         "TBLASTN hitlist size must be positive"
     );
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-185
+    // The score block is made after the batch's queries and before the rest of its setup: an
+    // unknown matrix fails every batch there (`tblastn_app::search` fails the first searched one
+    // with NCBI's engine error).
+    if scoring.unknown_matrix {
+        return Err(SetupEngineError::unknown_matrix(queries).into());
+    }
     let code = GeneticCode::try_from_id(profile.genetic_code).map_err(anyhow::Error::msg)?;
     // The set's numbers: a database's, or those of the FASTA subjects (`SubjectSetNumbers`).
     let total_nt = profile.subject_set.total_nt(&subjects);
@@ -1208,16 +1370,28 @@ fn run_local_search_with_redo<R: MatchRedo>(
         gap_open: scoring.gap_open,
         gap_extend: scoring.gap_extend,
     };
-    ensure!(
-        protein_scoring_supported(&spec),
-        "unsupported TBLASTN protein scoring scheme"
-    );
-    let gapped = lookup_protein_params(&spec);
     let ungapped = lookup_protein_params_ungapped(scoring.matrix);
+    // An ungapped search (`-ungapped`) has no gapped blocks and no Gumbel block
+    // (blast_setup.c:517-527, cited at `stage_d_stats::LocalUngappedSearch`), and NCBI does not
+    // check its gap costs (`BLAST_ValidateOptions` checks them only for a gapped search,
+    // blast_options.c:908-936): the matrix's ungapped values stand in for the gapped ones that the
+    // setup below reads.
+    let gapped = if scoring.gapped {
+        ensure!(
+            protein_scoring_supported(&spec),
+            "unsupported TBLASTN protein scoring scheme"
+        );
+        lookup_protein_params(&spec)
+    } else {
+        ungapped
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4091-4171;
     // core/blast_hits.c:1870-1895: gbp is optional; absent gbp selects
     // BLAST_KarlinStoE_simple with the context's effective search space.
-    let gumbel = profile.subject_set.gumbel_block(&spec, total_nt);
+    let gumbel = scoring
+        .gapped
+        .then(|| profile.subject_set.gumbel_block(&spec, total_nt))
+        .flatten();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_db_adapter.cpp:133-135
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_multiseq.cpp:226-240
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_seqsrc.h:205
@@ -1239,6 +1413,20 @@ fn run_local_search_with_redo<R: MatchRedo>(
         )
     };
     let options_searchsp = profile.subject_set.searchsp;
+    // The query-set inputs of the batch's setup, which the chunks of a split batch take too.
+    let inputs = QuerySetInputs {
+        profile,
+        scoring,
+        gapped,
+        ungapped: &ungapped,
+        gumbel: gumbel.as_ref(),
+        total_nt: stats_nt,
+        num_subjects,
+        min_subject_length: min_subject_length.unwrap_or(0),
+        compo_adjust_mode,
+        do_sum_stats,
+        average_subject_length: profile.subject_set.average_subject_length(&subjects),
+    };
     let QuerySetSetup {
         working_frames,
         contexts,
@@ -1248,57 +1436,31 @@ fn run_local_search_with_redo<R: MatchRedo>(
         recipe,
     } = query_set_setup(
         queries,
-        QuerySetInputs {
-            profile,
-            scoring,
-            gapped,
-            ungapped: &ungapped,
-            gumbel: gumbel.as_ref(),
-            total_nt: stats_nt,
-            num_subjects,
-            min_subject_length: min_subject_length.unwrap_or(0),
-            compo_adjust_mode,
-            do_sum_stats,
-        },
+        inputs,
         options_searchsp.as_ref().map(std::slice::from_ref),
         true,
         pool,
     )?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
-    // Without the Gumbel block (`-searchsp` or `OLD_FSC`; LOSAT's tblastn has no ungapped
-    // search, which has none either, blast_setup.c:517-527) a set of subjects whose average is
-    // below one letter, in nucleotides, fails the setup of a batch that NCBI searches (one with
-    // a valid context): `tblastn_app::search` fails it with NCBI's engine error after the
-    // reports of the batches before (`SetupEngineError::SUBJECT_LENGTH_INVALID`). A count of 0
-    // (of a positive total) is the division by 0 where NCBI crashes, LOSAT's refusal there
-    // (`common::database::check_setup_count`, D1a-5 of line RG), after the same reports
-    // (`SetupRefusal`); a run whose batches have no valid context does not reach it and is
-    // reported as NCBI's. `query_set_setup` above (NCBI's `BLAST_CalcEffLengths`,
-    // blast_setup.c:946-951, before the division at :975) refuses first where NCBI's search
-    // space overflows: with a count of 0 as well, that LOSAT refusal takes the place of this one
-    // for a run that NCBI does not finish. It is not a batch failure, so it comes before the
-    // reports of the batches before, which NCBI writes before it crashes (line RG D1a-6,
-    // review A F2).
-    if valid_contexts.iter().any(|&valid| valid) {
-        crate::algorithm::common::database::check_setup_count(
+    let split = BatchSplit::of(
+        queries,
+        setup_only.as_ref().map(|set_up| set_up.records),
+        &profile,
+        scoring.gapped,
+    )?;
+    let setup_checks = || {
+        preliminary_setup_checks(
             total_nt,
             num_subjects,
             gumbel.is_some(),
-            "TBLASTN",
+            min_subject_length,
+            do_sum_stats,
+            scoring.gapped,
         )
-        .map_err(SetupRefusal)?;
-        match min_subject_length {
-            None => return Err(SetupEngineError::SUBJECT_LENGTH_INVALID.into()),
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760
-            // (cited at `stats::setup::hit_saving_parameters_fail`); TBLASTN is gapped.
-            Some(length)
-                if crate::stats::setup::hit_saving_parameters_fail(do_sum_stats, true, length) =>
-            {
-                return Err(SetupEngineError::HIT_SAVING_PARAMETERS.into())
-            }
-            Some(_) => {}
-        }
-    }
+    };
+    let any_valid = valid_contexts.iter().any(|&valid| valid);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-980 (cited at
+    // `BatchSplit::whole_batch_checks`)
+    split.whole_batch_checks(any_valid, profile.subject_set.read_fails, setup_checks)?;
     let batch_setup = LocalBatchSetup {
         parameters: parameters.clone(),
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115:
@@ -1317,19 +1479,42 @@ fn run_local_search_with_redo<R: MatchRedo>(
         trace.subject_nt_lengths = subjects.x_read_lengths()?;
     }
     *setup = Some(batch_setup);
-    // The set-up alone (`set_up_batch`): no search.
-    if setup_only {
+    // The set-up alone (`set_up_batch`): no search. A batch with a valid context reads its
+    // subjects, one searched whole after the checks above (`BatchSplit::set_up_reads`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-980
+    if let Some(set_up) = setup_only {
+        set_up.outcome.split = split.chunks.is_some();
+        set_up.outcome.reads = any_valid
+            && split.set_up_reads(
+                queries,
+                set_up.records,
+                &parameters,
+                inputs,
+                setup_checks,
+                pool,
+            )?;
+        // Without a valid context, whether the subjects pass the checks of a batch with one
+        // (`setup_checks` and the kept read failure read the subjects alone): NCBI's batch then
+        // fails the same whatever the letters that NCBI reads for its repeats
+        // (`BatchSetUp::NoValidContext`).
+        set_up.outcome.subjects_pass = !any_valid
+            && split.chunks.is_none()
+            && profile.subject_set.read_fails.is_none()
+            && setup_checks().is_ok();
         return Ok(Vec::new());
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,197-224:
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:322-327:
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2824:
-    // Preserve the parameter/validity state for reporting, then skip subject
-    // search when every query context has failed Karlin setup.
-    if !valid_contexts.iter().any(|&valid| valid) || subjects.count() == 0 {
-        return (0..queries.len())
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:322-327 (cited at
+    // `BatchSplit::searches`)
+    // The parameter/validity state above is kept for reporting; a batch whose subjects are not
+    // searched finds nothing.
+    let no_hits = || {
+        (0..queries.len())
             .map(|_| KappaResultHitList::new(profile.max_target_seqs))
-            .collect();
+            .collect::<Result<Vec<_>>>()
+    };
+    if !split.searches(any_valid, profile.subject_set.read_fails, subjects.count())? {
+        return no_hits();
     }
     // Diagnostic (LOSAT_TIMING): from here to the end of the batch's search (the preliminary
     // search of all subjects, which translates them and builds the lookup table inside, the
@@ -1360,19 +1545,22 @@ fn run_local_search_with_redo<R: MatchRedo>(
                         "TBLASTN",
                     )
                 })
-                .collect::<Result<_, _>>()?,
+                .collect::<Result<_, _>>()
+                .map_err(search_space_overflow)?,
         ),
         _ => None,
     };
     let preliminary_parameters = match (&option_spaces, profile.subject_set.database) {
-        (Some(spaces), Some(database)) if database.gumbel_db_length <= 0 => recipe.parameters(
-            stats_nt,
-            Some(spaces),
-            LocalParameterCall::Initial {
-                min_subject_length: min_subject_length.unwrap_or(0),
-                composition_based_stats: compo_adjust_mode.ncbi_value(),
-            },
-        )?,
+        (Some(spaces), Some(database)) if database.gumbel_db_length <= 0 => recipe
+            .parameters(
+                stats_nt,
+                Some(spaces),
+                LocalParameterCall::Initial {
+                    min_subject_length: min_subject_length.unwrap_or(0),
+                    composition_based_stats: compo_adjust_mode.ncbi_value(),
+                },
+            )
+            .map_err(search_space_overflow)?,
         _ => parameters.clone(),
     };
     let link = preliminary_parameters.link;
@@ -1388,21 +1576,22 @@ fn run_local_search_with_redo<R: MatchRedo>(
         &cutoff_arrays,
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-161
-    let prelim_size = preliminary_hitlist_size(profile.max_target_seqs, compo_adjust_mode);
+    let prelim_size =
+        preliminary_hitlist_size(profile.max_target_seqs, compo_adjust_mode, scoring.gapped);
     let query_refs: Vec<_> = queries.iter().map(Vec::as_slice).collect();
-    let protein_split =
-        crate::algorithm::blastp::protein_query_split::protein_query_split_sizes(20000)?;
-    let batch_lengths: Vec<usize> = queries.iter().map(Vec::len).collect();
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:122-129 (cited at
-    // `blastp::blast_engine::psi_round::run_queries`)
-    // A PSSM query (`-in_pssm`: `CPsiBlast` searches the PSSM's query through a
-    // `CObjMgrFree_QueryFactory`, psiblast_impl.cpp:115-119) is never split; the sizes above are
-    // still read, as NCBI's query splitter reads them first.
-    let split = match profile.pssm {
-        Some(_) => None,
-        None => split_protein_batch(&batch_lengths, protein_split),
-    };
-    let preliminary_hitlists = match split {
+    // An ungapped search's steps at the end of the preliminary search of each subject.
+    let ungapped_steps = (!scoring.gapped).then(|| {
+        UngappedSubjectSteps::new(
+            queries,
+            &query_lengths,
+            &contexts,
+            profile,
+            scoring.matrix,
+            &code,
+            total_nt,
+        )
+    });
+    let preliminary_hitlists = match &split.chunks {
         None => run_preliminary_subjects(
             &PreliminaryInputs {
                 queries: &query_refs,
@@ -1425,33 +1614,30 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     dbsize_nt: profile.subject_set.dbsize_nt(),
                     min_length: scoring.word_size * 3 + 2,
                 }),
+                ungapped: ungapped_steps.as_ref(),
             },
             subjects,
             pool,
             observer.as_deref_mut(),
         )?,
-        Some(chunks) => split_preliminary_hitlists(
-            queries,
-            &chunks,
-            protein_split,
-            &parameters,
-            option_spaces.as_deref(),
-            QuerySetInputs {
-                profile,
-                scoring,
-                gapped,
-                ungapped: &ungapped,
-                gumbel: gumbel.as_ref(),
-                total_nt: stats_nt,
-                num_subjects,
-                min_subject_length: min_subject_length.unwrap_or(0),
-                compo_adjust_mode,
-                do_sum_stats,
-            },
-            subjects,
-            prelim_size,
-            pool,
-        )?,
+        Some(chunks) => {
+            let hitlists = split_preliminary_hitlists(
+                queries,
+                chunks,
+                split.sizes,
+                &parameters,
+                option_spaces.as_deref(),
+                inputs,
+                setup_checks(),
+                subjects,
+                prelim_size,
+                pool,
+            )?;
+            if subjects.count() == 0 {
+                return no_hits();
+            }
+            hitlists
+        }
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1839-1846
     // `ADAPTIVE_CBS`: the stream's close trims each query's preliminary hit list
@@ -1466,7 +1652,7 @@ fn run_local_search_with_redo<R: MatchRedo>(
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hspstream.c:144-152,289-319:
-    // Blast_HSPResultsReverseSort(results); stream reads from the end.
+    // Reverses the results via `Blast_HSPResultsReverseSort` so the stream reads from the end.
     let mut preliminary_lists: Vec<_> = preliminary_hitlists
         .iter()
         .enumerate()
@@ -1479,6 +1665,13 @@ fn run_local_search_with_redo<R: MatchRedo>(
             })
         })
         .collect();
+    // `-use_sw_tback` with `-ungapped`: NCBI's traceback runs the Smith-Waterman redo's set-up for
+    // an ungapped search too, which reads the gapped Karlin-Altschul blocks that the search does
+    // not make, and crashes at every query batch it searches, with IDENTITY too, before the
+    // frequency ratios below (`match_redo::sw_ungapped_refusal`).
+    if R::SMITH_WATERMAN && ungapped_steps.is_some() {
+        return Err(super::match_redo::sw_ungapped_refusal());
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3346-3357
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:657-660
     // The redo's set-up reads the frequency ratios of the matrix (`s_GetAlignParams`, its
@@ -1508,21 +1701,47 @@ fn run_local_search_with_redo<R: MatchRedo>(
     } else {
         preliminary_lists.sort_by(|(qa, oa, _), (qb, ob, _)| oa.cmp(ob).then_with(|| qb.cmp(qa)));
     }
-
     // The subject of a list in the stream, for NCBI's fetches with `check_oid_exclusion`.
     let list_ordinal = |(_, oid, _): &(usize, usize, LinkedHspList)| u32::try_from(*oid).ok();
-    let fetch_refusal = |failed| FetchExcluded::refusal(failed, "TBLASTN");
+    // A refusal fails the batch after the reports of the batches before (`ErrorAfterBatchReports`),
+    // where NCBI's search ends.
+    let fetch_refusal = |failed| -> anyhow::Error {
+        crate::blastinput::app::ErrorAfterBatchReports::new(FetchExcluded::refusal(
+            failed, "TBLASTN",
+        ))
+        .into()
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1527
+    // An ungapped search has no traceback fetch: its re-evaluation's fetch excluded the subjects
+    // that the negative seqid list keeps without a line (`ungapped_subject_steps`).
+    if let Some(steps) = ungapped_steps.as_ref() {
+        return finish_local_ungapped(
+            subjects,
+            profile,
+            preliminary_lists,
+            &gapped_by_context,
+            steps,
+        );
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1486-1498 (cited at
     // `match_redo`): the Smith-Waterman redo runs without composition-based statistics too.
     if !compo_adjust_mode.is_enabled() && !R::SMITH_WATERMAN {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1567-1577 (cited at
         // `blastp::blast_engine::database::exclude_fetched`): the traceback's fetches (`check_oid_exclusion`) exclude a subject that
         // the negative seqid list keeps without a line; its lists leave here, after the trim of
-        // `ADAPTIVE_CBS` (tblastn is gapped: `-ungapped` is refused).
-        if let Some(excluded) = profile.fetch_excluded {
-            excluded
+        // `ADAPTIVE_CBS` (an ungapped search returned above).
+        // The traceback fetches every listed subject: the first whose header holds a UTF8String
+        // where a VisibleString is expected posts NCBI's warning (`FetchedUtf8::traceback_first`).
+        if let Some(fetches) = profile.fetch_excluded {
+            let fetched = fetches
+                .excluded
                 .retain(&mut preliminary_lists, list_ordinal)
                 .map_err(fetch_refusal)?;
+            if let Some(ordinal) =
+                crate::algorithm::common::database::FetchedUtf8::traceback_first(&fetched)
+            {
+                fetches.note(ordinal);
+            }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1481-1501
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1644-1707
@@ -1549,9 +1768,18 @@ fn run_local_search_with_redo<R: MatchRedo>(
     // same subjects; their lists stay in the stream as markers (`FetchMarks`): the loops below test
     // a marker's early termination as any list's, and one that passes clears NCBI's status of the
     // Smith-Waterman redo (`SwBatchStatus::excluded_at_fetch`) and is neither redone nor kept.
-    let excluded_at_fetch =
-        FetchMarks::of(profile.fetch_excluded, &preliminary_lists, list_ordinal)
-            .map_err(fetch_refusal)?;
+    // The one read of their headers also gives the subjects whose header holds a UTF8String where
+    // a VisibleString is expected (`fetched_utf8`, in the stream's order): the first that the
+    // redo fetches posts NCBI's warning (`RedoFetchNotes::redo`, after the redo or before the
+    // batch's failure). The lists of the subjects whose header cannot be read stay in the stream:
+    // a fetch of one is LOSAT's refusal (`RedoFetchNotes::refused`).
+    let (excluded_at_fetch, fetched) = FetchMarks::of_noting(
+        profile.fetch_excluded.map(|fetches| fetches.excluded),
+        &preliminary_lists,
+        list_ordinal,
+        |(context, _, list)| (*context, list.best_evalue, !list.hsps.is_empty()),
+    );
+    let redo_notes = RedoFetchNotes::new(profile.fetch_excluded, fetched, &preliminary_lists);
     // A PSSM query's Smith-Waterman redo (`-in_pssm`, composition-based statistics 0) is refused at
     // its first match, the first list that the fetch keeps (the heaps are empty there, so early
     // termination lets it go on): `match_redo::sw_pssm_refusal`.
@@ -1559,6 +1787,15 @@ fn run_local_search_with_redo<R: MatchRedo>(
         && profile.pssm.is_some()
         && (0..preliminary_lists.len()).any(|index| !excluded_at_fetch.excluded(index))
     {
+        // The heaps are empty there: every list with HSPs up to that match is fetched.
+        let first_kept = (0..preliminary_lists.len())
+            .find(|&index| !excluded_at_fetch.excluded(index))
+            .unwrap_or(usize::MAX);
+        // A header that cannot be read among them ends NCBI's search first.
+        if let Some(refusal) = redo_notes.first_unreadable(first_kept) {
+            return Err(refusal);
+        }
+        redo_notes.first(first_kept);
         return Err(sw_pssm_refusal());
     }
     // With a `-db` stream, the subjects of the lists that the redo fetches, each read
@@ -1716,7 +1953,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
             .map(|index| slots[index].take().expect("unique containment survivor"))
             .collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:411-427,364-368:
-        // else Blast_HSPListGetEvalues(..., s_GetSubjectLength(...), ..., 1.0);
+        // Without HSP linking, recomputes E-values via `Blast_HSPListGetEvalues` using
+        // `s_GetSubjectLength` for the subject length and no HSP linking (each `num` stays zero).
         let mut postredo = if let Some(link) = post_link.as_ref() {
             link_preliminary_hsps(
                 &hsp_values,
@@ -1778,19 +2016,17 @@ fn run_local_search_with_redo<R: MatchRedo>(
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:515-526 uses the masked working query;
                 // objtools/align_format/tabular.cpp:983-1021 recomputes the
                 // report counts from the original aligned query sequence.
-                let (report_ident, report_positives, _, report_mismatches, _, _) =
-                    postredo_converted_stats_with_matrix(
-                        &converted,
-                        &report_queries[context],
-                        &mut target,
-                        scoring.matrix,
-                    )?;
+                let (_, (report_ident, report_mismatches)) = report_converted_stats(
+                    &converted,
+                    &report_queries[context],
+                    &mut target,
+                    scoring.matrix,
+                )?;
                 Ok(KappaHspPayload {
                     bit_score: bits[index],
                     num_ident: i32::try_from(ident)?,
                     num_positives: positives,
                     report_num_ident: report_ident,
-                    report_num_positives: report_positives,
                     report_mismatches: i64::try_from(report_mismatches)?,
                     align_length: length,
                     mismatches,
@@ -1798,6 +2034,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     gap_letters,
                     edit_script: converted.edit_script,
                     matrix_adjust_rule: converted.matrix_adjust_rule,
+                    query_left_out: 0,
+                    nullb: None,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
@@ -1986,7 +2224,8 @@ fn run_local_search_with_redo<R: MatchRedo>(
                         ),
                     };
                     let item =
-                        match_outcome::<R, _>(item, &mut sw_status, redo_params.do_link_hsps)?;
+                        match_outcome::<R, _>(item, &mut sw_status, redo_params.do_link_hsps)
+                            .map_err(|error| redo_notes.failed(&heaps, first + at, error))?;
                     keep_item(*context, &mut heaps, item);
                 }
             }
@@ -2029,22 +2268,29 @@ fn run_local_search_with_redo<R: MatchRedo>(
                     .reads_heaps(&redo_params)
                     .then_some(&mut heaps[..]),
             );
-            let item = match_outcome::<R, _>(item, &mut sw_status, redo_params.do_link_hsps)?;
+            let item = match_outcome::<R, _>(item, &mut sw_status, redo_params.do_link_hsps)
+                .map_err(|error| redo_notes.failed(&heaps, index, error))?;
             keep_item(context, &mut heaps, item);
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3775-3779 (cited at
     // `match_redo::sw_batch_failed`)
+    // A fetch of the redo that read a header that cannot be read ended NCBI's search before.
+    if let Some(refusal) = redo_notes.refused(&heaps, usize::MAX) {
+        return Err(refusal);
+    }
     // The status of the last match the Smith-Waterman redo reached fails the batch.
     if R::SMITH_WATERMAN && sw_status.failed() {
+        redo_notes.redo(&heaps, usize::MAX);
         return Err(sw_batch_failed(
             heaps.first().is_some_and(|heap| heap.len() > 0),
         ));
     }
 
+    redo_notes.redo(&heaps, usize::MAX);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2494-2515;
     // c++/src/algo/blast/core/blast_hits.c:3243-3297,3383-3400,3420-3437:
-    // Blast_HSPResultsSortByEvalue(results); /* positive local TotLen */
+    // Sorts final hit lists by E-value (`Blast_HSPResultsSortByEvalue`) for positive local total length.
     let mut results = Vec::with_capacity(queries.len());
     for (context, heap) in heaps.iter_mut().enumerate() {
         let mut hitlist = KappaResultHitList::new(profile.max_target_seqs)?;
@@ -2061,6 +2307,179 @@ fn run_local_search_with_redo<R: MatchRedo>(
         results.push(hitlist);
     }
     Ok(results)
+}
+
+/// A subject of the batch's lists whose header holds a UTF8String where a VisibleString is
+/// expected (`FetchMarks::of_noting`), with its query, its list's best E-value and whether the
+/// list has HSPs.
+type FetchedRead = (
+    crate::algorithm::common::database::FetchedUtf8,
+    (usize, f64, bool),
+);
+
+/// The notes of a batch's redo of the fetches that read a header with a UTF8String where a
+/// VisibleString is expected: the subjects of such headers (`fetched`, in the stream's order,
+/// `FetchMarks::of_noting`) and the query and subject of each list of the stream (`stream`,
+/// `redo_stream`); nothing is noted without the batch's fetches. The subjects whose header
+/// cannot be read (`unreadable`): a fetch of one is LOSAT's refusal (`refused`).
+struct RedoFetchNotes<'a> {
+    fetches: Option<BatchFetches<'a>>,
+    fetched: Vec<FetchedRead>,
+    unreadable: Vec<FetchedRead>,
+    stream: Vec<(usize, i32)>,
+}
+
+impl<'a> RedoFetchNotes<'a> {
+    fn new<L>(
+        fetches: Option<BatchFetches<'a>>,
+        fetched: crate::algorithm::common::database::FetchedReads<(usize, f64, bool)>,
+        lists: &[(usize, usize, L)],
+    ) -> Self {
+        let stream = if fetched.utf8.is_empty() {
+            redo_stream(lists, &fetched.unreadable)
+        } else {
+            redo_stream(lists, &fetched.utf8)
+        };
+        RedoFetchNotes {
+            fetches,
+            fetched: fetched.utf8,
+            unreadable: fetched.unreadable,
+            stream,
+        }
+    }
+
+    /// LOSAT's refusal where the redo, of the lists up to the stream's place `until` with the
+    /// heaps `heaps`, fetched a subject whose header cannot be read (as `note_redo_fetched`
+    /// finds a fetch): NCBI's search ended there (`FetchExcluded::refusal_at`), after the reports
+    /// of the batches before (`ErrorAfterBatchReports`).
+    fn refused(&self, heaps: &[CompoHeap], until: usize) -> Option<anyhow::Error> {
+        let ordinal = redo_first_fetched(heaps, &self.unreadable, &self.stream, until)?;
+        self.refusal_of(ordinal)
+    }
+
+    /// The refusal of `refused` at the fetch of `ordinal`.
+    #[cold]
+    #[inline(never)]
+    fn refusal_of(&self, ordinal: u32) -> Option<anyhow::Error> {
+        let fetches = self.fetches?;
+        Some(
+            crate::blastinput::app::ErrorAfterBatchReports::new(FetchExcluded::refusal_at(
+                fetches.excluded.db(),
+                ordinal,
+                "TBLASTN",
+            ))
+            .into(),
+        )
+    }
+
+    /// `error`, the redo's of the list at the stream's place `until` with the heaps `heaps`:
+    /// LOSAT's refusal instead where a fetch up to it read a header that cannot be read
+    /// (`refused`); otherwise the fetches up to it are noted (`redo`).
+    #[cold]
+    #[inline(never)]
+    fn failed(&self, heaps: &[CompoHeap], until: usize, error: anyhow::Error) -> anyhow::Error {
+        if let Some(refusal) = self.refused(heaps, until) {
+            return refusal;
+        }
+        self.redo(heaps, until);
+        error
+    }
+
+    /// [`note_redo_fetched`] of the lists up to the stream's place `until`, with the heaps
+    /// `heaps`.
+    fn redo(&self, heaps: &[CompoHeap], until: usize) {
+        if let Some(fetches) = self.fetches {
+            note_redo_fetched(fetches, heaps, &self.fetched, &self.stream, until);
+        }
+    }
+
+    /// `refused` where the redo's heaps are still empty (no early termination test ends a list
+    /// with HSPs), of the lists up to the stream's place `until`.
+    fn first_unreadable(&self, until: usize) -> Option<anyhow::Error> {
+        let (read, _) = self
+            .unreadable
+            .iter()
+            .find(|(read, (_, _, has_hsps))| *has_hsps && read.index <= until)?;
+        self.refusal_of(read.ordinal)
+    }
+
+    /// [`note_first_fetched`] of the lists up to the stream's place `until`.
+    fn first(&self, until: usize) {
+        if let Some(fetches) = self.fetches {
+            note_first_fetched(fetches, &self.fetched, until);
+        }
+    }
+}
+
+/// The query and subject of each list of the redo's stream `lists`, in its order (markers too),
+/// where a subject of `fetched` has a header with a UTF8String where a VisibleString is expected
+/// (`note_redo_fetched`); empty without one.
+#[cold]
+#[inline(never)]
+fn redo_stream<L>(lists: &[(usize, usize, L)], fetched: &[FetchedRead]) -> Vec<(usize, i32)> {
+    if fetched.is_empty() {
+        return Vec::new();
+    }
+    lists
+        .iter()
+        .map(|(context, oid, _)| (*context, *oid as i32))
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3575 (cited at
+// `blastp::blast_engine::database::exclude_fetched`)
+/// Notes the batch's first fetch of the redo (composition-based or Smith-Waterman, one loop over
+/// the stream `stream`) that read a header with a UTF8String where a VisibleString is expected
+/// (`fetched`, in the stream's order), of the lists up to the stream's place `until` (the match
+/// whose redo failed the batch, or every list), as `common::database::first_redo_fetch` finds
+/// it, with each query's heap as at the turn (the records of `heaps`, as the redo left them, from
+/// the lists before it).
+#[cold]
+#[inline(never)]
+fn note_redo_fetched(
+    fetches: BatchFetches<'_>,
+    heaps: &[CompoHeap],
+    fetched: &[FetchedRead],
+    stream: &[(usize, i32)],
+    until: usize,
+) {
+    if let Some(ordinal) = redo_first_fetched(heaps, fetched, stream, until) {
+        fetches.note(ordinal);
+    }
+}
+
+/// The first of `fetched` that the redo fetches, of the lists of the stream `stream` up to its
+/// place `until`, with each query's heap as at the turn (the records of `heaps`, as the redo left
+/// them, from the lists before it): `common::database::first_redo_fetch`.
+#[cold]
+#[inline(never)]
+fn redo_first_fetched(
+    heaps: &[CompoHeap],
+    fetched: &[FetchedRead],
+    stream: &[(usize, i32)],
+    until: usize,
+) -> Option<u32> {
+    crate::algorithm::common::database::first_redo_fetch(fetched, stream, until, |before| {
+        heaps
+            .iter()
+            .enumerate()
+            .map(|(query, heap)| heap.redo_heap(|oid| before.contains(&(query, oid))))
+            .collect()
+    })
+}
+
+/// Notes the first fetch, of the lists up to the stream's place `until`, that read a header
+/// with a UTF8String where a VisibleString is expected (`fetched`) where the redo's heaps are
+/// still empty, so that no early termination test ends a list with HSPs.
+#[cold]
+#[inline(never)]
+fn note_first_fetched(fetches: BatchFetches<'_>, fetched: &[FetchedRead], until: usize) {
+    if let Some((read, _)) = fetched
+        .iter()
+        .find(|(read, (_, _, has_hsps))| *has_hsps && read.index <= until)
+    {
+        fetches.note(read.ordinal);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:153-154
@@ -2365,17 +2784,276 @@ fn preliminary_profile<'a>(
         word_size: scoring.word_size,
         gap_open: scoring.gap_open,
         gap_extend: scoring.gap_extend,
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:457-458: (Int4)(gap_x_dropoff*NCBIMATH_LN2/min_lambda),
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:457-458
+        // Raw gapped X-dropoff from bits times `NCBIMATH_LN2` divided by `min_lambda`, truncated to `Int4`,
         // converted as the x86-64 build does (INT_MIN beyond Int4; `core::x_drop`).
         gap_xdrop: crate::core::x_drop::gapped_x_dropoffs(
             scoring.gap_xdrop_bits,
             scoring.final_xdrop_bits,
-            gapped.lambda,
+            crate::core::x_drop::extension_lambda(&gapped),
         )
         .0,
         gapped_cutoff: &cutoffs.hit_cutoff,
         hsp_num_max: i32::MAX as usize,
+        gapped: scoring.gapped,
         subject_besthit: profile.subject_besthit,
+    }
+}
+
+/// LOSAT's refusal of a stop of a split batch's chunks (`SplitBatchSteps`), after the reports of
+/// the batches before (the form of PD-LOSAT-NCBI-DEFECTS 1.40 for a refusal in the middle of a
+/// run).
+fn split_batch_stop(refusal: anyhow::Error) -> anyhow::Error {
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(refusal))
+}
+
+/// The setup checks of a split batch (`preliminary_setup_checks`) as its chunks meet them
+/// (`SplitBatchSteps`): NCBI's engine errors of the setup (`SetupEngineError`), apart from LOSAT's
+/// refusal of a count of 0.
+fn split_setup_checks(checks: Result<()>) -> Result<(), SetupCheckFailure> {
+    checks.map_err(|error| {
+        if error.is::<SetupEngineError>() {
+            SetupCheckFailure::Engine(error)
+        } else {
+            SetupCheckFailure::Refusal(error)
+        }
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:233-252 (cited at
+// `SplitBatchSteps`)
+/// The error of the traceback's own setup of a split batch that meets the setup checks that no
+/// chunk met (`SplitBatchSteps::unmet_checks`): NCBI's engine error `Traceback failed` in
+/// TBLASTN's form of an engine error of the setup (`SetupEngineError`); LOSAT's refusal of a count
+/// of 0 stays the refusal (line RG item X-bpgap, NCBI 2.17.0 probe `t2_qgv_short`).
+fn split_traceback_error(unmet: UnmetChecks) -> anyhow::Error {
+    match unmet {
+        UnmetChecks::TracebackFailed => SetupEngineError(std::borrow::Cow::Borrowed(
+            crate::blastinput::app::TRACEBACK_FAILED,
+        ))
+        .into(),
+        UnmetChecks::Refusal(refusal) => refusal,
+    }
+}
+
+/// The search of a query batch got to its first read of a `-db` database whose read fails
+/// (`SubjectSetNumbers::read_fails`): a batch searched whole with a valid context, or a split one
+/// whose chunks get there (`SplitBatchSteps`). `tblastn_app::search` fails the batch with that
+/// read's error; a batch whose search reads nothing (a split batch without a chunk with a valid
+/// context) is reported (NCBI 2.17.0 probe `t5_qgv_nonsq` of line RG item X-bpgap).
+#[derive(Debug)]
+pub(super) struct DatabaseReadReached;
+
+impl std::fmt::Display for DatabaseReadReached {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the search of a query batch reads a database whose read fails")
+    }
+}
+
+impl std::error::Error for DatabaseReadReached {}
+
+/// NCBI's split of a query batch (`run_local_search_with_pool`): the sizes of NCBI's query
+/// splitter (`protein_query_split_sizes`) and the chunks of the batch (`split_protein_batch`;
+/// `None`: the batch is searched whole).
+struct BatchSplit {
+    sizes: SplitSizes,
+    chunks: Option<Vec<ProteinQueryChunk>>,
+}
+
+impl BatchSplit {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:122-129 (cited at
+    // `blastp::blast_engine::psi_round::run_queries`)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_cxx.cpp:60-61
+    /// The split of the batch whose records are `records` (for the set-up alone, NCBI's batch:
+    /// `SetUpOnly::records`), or else `queries`, by the one rule of whether NCBI splits a search's
+    /// batches (`splits_query_batches`): a PSSM query (`-in_pssm`: `CPsiBlast` searches the PSSM's
+    /// query through a `CObjMgrFree_QueryFactory`, psiblast_impl.cpp:115-119) is never split, nor
+    /// are the queries of an ungapped search (`gapped` false); the sizes are still read, as NCBI's
+    /// query splitter reads them first.
+    fn of(
+        queries: &[Vec<u8>],
+        records: Option<&[BatchRecord]>,
+        profile: &LocalStageDProfile<'_>,
+        gapped: bool,
+    ) -> Result<Self> {
+        let sizes =
+            crate::algorithm::blastp::protein_query_split::protein_query_split_sizes(20000)?;
+        let lengths: Vec<usize> = match records {
+            Some(records) => records.iter().map(|&(length, _)| length).collect(),
+            None => queries.iter().map(Vec::len).collect(),
+        };
+        let chunks = splits_query_batches(gapped, profile.pssm.is_some(), false, false)
+            .then(|| split_protein_batch(&lengths, sizes))
+            .flatten();
+        Ok(Self { sizes, chunks })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-937
+    /// The setup checks `setup_checks` (`preliminary_setup_checks`) of the batch, where NCBI
+    /// searches it whole with a valid context (`any_valid`). Without the Gumbel block
+    /// (`-searchsp`, `OLD_FSC` or an ungapped search, which has none either,
+    /// blast_setup.c:517-527) a set of subjects whose average is below one letter, in nucleotides,
+    /// fails the setup of the preliminary search of a batch that NCBI searches (one with a valid
+    /// context): `tblastn_app::search` fails it with NCBI's engine error after the reports of the
+    /// batches before. A count of 0 (of a positive total) is the division by 0 where NCBI crashes,
+    /// LOSAT's refusal there (`common::database::check_setup_count`, D1a-5 of line RG), after the
+    /// same reports; a run whose batches have no valid context does not reach it and is reported
+    /// as NCBI's. A batch that NCBI splits meets these checks in the setup of its first chunk with
+    /// a valid context, after the chunk stops before it (`SplitBatchSteps`). `query_set_setup`,
+    /// which the caller runs first (NCBI's `BLAST_CalcEffLengths`, blast_setup.c:946-951, before
+    /// the division at :975), refuses first where NCBI's search space overflows: with a count of 0
+    /// as well, that LOSAT refusal takes the place of this one for a run that NCBI does not
+    /// finish, and fails the batch after the reports of the batches before
+    /// (`search_space_overflow`, `ErrorAfterBatchReports`), matching NCBI's partial output before
+    /// the batch stops (line RG D1a-6, review A F2). The setup's read of OID 0
+    /// (`read_fails` of `ReadFails::Setup`) comes before these checks: a batch searched whole on
+    /// such a database fails with that read's error (`tblastn_app::search`), with `-searchsp` or
+    /// `OLD_FSC` too (NCBI 2.17.0, rows `db.ak.tbn.e0nseq.sp.6`, `.fsc.6`; line RG item X-short-bat
+    /// fix 5), as a split batch's chunks meet it first.
+    fn whole_batch_checks(
+        &self,
+        any_valid: bool,
+        read_fails: Option<ReadFails>,
+        setup_checks: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        if self.chunks.is_none() && any_valid && read_fails != Some(ReadFails::Setup) {
+            setup_checks()?;
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-180,197-224
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:322-327
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2815-2824
+    /// Whether the batch's subjects are searched (`false`: the batch finds nothing). Not when every
+    /// query context has failed the Karlin setup (`any_valid` false). A batch searched whole with a
+    /// valid context gets to the read of a database whose read fails (`read_fails`;
+    /// `DatabaseReadReached`: `tblastn_app::search` fails it with the read's error), and with no
+    /// subject in hand otherwise (`subject_count` 0: a list that kept no sequence) finds nothing; a
+    /// split batch meets its chunk stops first (`SplitBatchSteps`).
+    fn searches(
+        &self,
+        any_valid: bool,
+        read_fails: Option<ReadFails>,
+        subject_count: usize,
+    ) -> Result<bool> {
+        if !any_valid {
+            return Ok(false);
+        }
+        if self.chunks.is_some() {
+            return Ok(true);
+        }
+        if read_fails.is_some() {
+            return Err(DatabaseReadReached.into());
+        }
+        Ok(subject_count > 0)
+    }
+
+    /// Whether NCBI's search of the batch, which has a valid context, reads the subjects, for the
+    /// set-up of a batch without its search (`set_up_batch`, NCBI's batch `records`): a batch
+    /// searched whole does, after its setup checks, and a split one where its chunks first get to
+    /// that read (`split_batch_reads`, with the setup checks `setup_checks` and the batch's
+    /// parameters and query-set inputs).
+    fn set_up_reads(
+        &self,
+        queries: &[Vec<u8>],
+        records: &[BatchRecord],
+        batch_parameters: &LocalSubjectParameters,
+        inputs: QuerySetInputs<'_>,
+        setup_checks: impl FnOnce() -> Result<()>,
+        pool: Option<&SearchPool<'_>>,
+    ) -> Result<bool> {
+        match &self.chunks {
+            None => Ok(true),
+            Some(chunks) => split_batch_reads(
+                queries,
+                records,
+                chunks,
+                self.sizes,
+                batch_parameters,
+                inputs,
+                setup_checks(),
+                pool,
+            ),
+        }
+    }
+}
+
+/// The letters of the part `part` of the query `query` (of `queries`) as a chunk of a split batch
+/// reads them: with lower-case masking, the masks of its whole record restricted to the part
+/// (`protein_chunk_part_in_record`).
+fn chunk_part_letters(
+    queries: &[Vec<u8>],
+    profile: &LocalStageDProfile<'_>,
+    query: usize,
+    part: &ChunkQuery,
+) -> Vec<u8> {
+    let letters = &queries[query];
+    if !profile.mask_lowercase {
+        return letters[part.from..part.to].to_vec();
+    }
+    let (record, offset) = profile
+        .query_records
+        .get(query)
+        .copied()
+        .unwrap_or((letters, 0));
+    protein_chunk_part_in_record(record, offset, part)
+}
+
+/// Whether NCBI's search of a split batch gets to a read of the subjects (`SplitBatchSteps`), for
+/// the set-up of a batch without its search (`set_up_batch`): NCBI's batch is `records` (each
+/// part of a chunk is of one of them), split into `chunks`; its stops and the setup checks
+/// (`setup_checks`) are its errors. A chunk is valid where a part of a record whose letters LOSAT
+/// has (`queries`, the records with their own letters) has a valid context; the parts of a repeated
+/// id, which NCBI reads in its earlier record's letters, are left out. A chunk valid only through
+/// such a part is passed over: where LOSAT then gives NCBI's error, at a later chunk, it is the
+/// same error (the setup checks and the reads are the same for every chunk), and elsewhere the
+/// caller's refusal stands. The setups of the chunks take the batch's effective search spaces.
+#[allow(clippy::too_many_arguments)]
+fn split_batch_reads(
+    queries: &[Vec<u8>],
+    records: &[BatchRecord],
+    chunks: &[ProteinQueryChunk],
+    sizes: SplitSizes,
+    batch_parameters: &LocalSubjectParameters,
+    inputs: QuerySetInputs<'_>,
+    setup_checks: Result<()>,
+    pool: Option<&SearchPool<'_>>,
+) -> Result<bool> {
+    let mut steps = SplitBatchSteps::new(
+        "TBLASTN",
+        chunks,
+        sizes,
+        inputs.profile.subject_set.read_fails,
+        split_setup_checks(setup_checks),
+        &split_batch_stop,
+    )?;
+    let batch_eff_searchsp: Vec<i64> = batch_parameters
+        .lengths
+        .iter()
+        .map(|length| length.eff_searchsp)
+        .collect();
+    let reads = split_batch_reaches_read(&mut steps, chunks, |chunk| {
+        let parts: Vec<Vec<u8>> = chunk
+            .queries
+            .iter()
+            .filter_map(|part| {
+                records[part.query]
+                    .1
+                    .map(|query| chunk_part_letters(queries, &inputs.profile, query, part))
+            })
+            .collect();
+        Ok(!parts.is_empty()
+            && query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?
+                .valid_contexts
+                .iter()
+                .any(|&valid| valid))
+    })?;
+    // A batch whose chunks find nothing ends at the traceback's own setup of the batch.
+    match steps.unmet_checks() {
+        Some(unmet) if !reads => Err(split_traceback_error(unmet)),
+        _ => Ok(reads),
     }
 }
 
@@ -2383,8 +3061,12 @@ fn preliminary_profile<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:171-182
 // The preliminary stage of a split batch (RP-4): each chunk is a query set of its parts
 // (the chunk's query factory, with the lower-case masks restricted to each part), with the
-// batch's effective search spaces, and its hit lists merge into the batch's. A chunk whose
-// contexts all fail the Karlin-Altschul setup finds nothing (NCBI ignores its error).
+// batch's effective search spaces, and its hit lists merge into the batch's. NCBI's stops in the
+// batch's search and the setup of each chunk come in its order (`SplitBatchSteps`); a chunk whose
+// contexts all fail the Karlin-Altschul setup finds nothing (NCBI ignores its error). With no
+// subject in hand (`subjects` empty: a list that kept none, or a database whose read fails,
+// `SubjectSetNumbers::read_fails`) the chunks find nothing, the stops still come where NCBI meets
+// them, and a read that fails ends the stage where NCBI meets it (`DatabaseReadReached`).
 #[allow(clippy::too_many_arguments)]
 fn split_preliminary_hitlists(
     queries: &[Vec<u8>],
@@ -2393,20 +3075,19 @@ fn split_preliminary_hitlists(
     batch_parameters: &LocalSubjectParameters,
     option_spaces: Option<&[i64]>,
     inputs: QuerySetInputs<'_>,
+    setup_checks: Result<()>,
     subjects: SubjectLetters<'_>,
     prelim_size: usize,
     pool: Option<&SearchPool<'_>>,
 ) -> Result<Vec<Option<KappaResultHitList>>> {
-    // A negative CHUNK_SIZE splits a batch only with a negative OVERLAP_CHUNK_SIZE below
-    // it; NCBI's `size_t` chunk ranges then wrap (split_query_cxx.cpp:145-171).
-    ensure!(
-        !sizes.negative_chunk_size(),
-        "a negative CHUNK_SIZE above a negative OVERLAP_CHUNK_SIZE splits this query batch with NCBI BLAST+'s size_t chunk ranges wrapped, which is not supported by LOSAT's TBLASTN"
-    );
-    ensure!(
-        !protein_chunk_would_be_split(chunks, sizes),
-        "an OVERLAP_CHUNK_SIZE so close to CHUNK_SIZE that NCBI BLAST+ would split a query chunk again (it then stops with a null reference) is not supported by LOSAT's TBLASTN"
-    );
+    let mut steps = SplitBatchSteps::new(
+        "TBLASTN",
+        chunks,
+        sizes,
+        inputs.profile.subject_set.read_fails,
+        split_setup_checks(setup_checks),
+        &split_batch_stop,
+    )?;
     // The options' spaces of the chunks (`SplitQuery_SetEffectiveSearchSpace`): the batch's own,
     // or the preliminary stage's where they differ (`run_local_search_with_pool`).
     let batch_eff_searchsp: Vec<i64> = match option_spaces {
@@ -2420,32 +3101,20 @@ fn split_preliminary_hitlists(
     let per_subject = inputs.profile.subject_set.per_subject();
     let mut merged: Vec<Option<KappaResultHitList>> = (0..queries.len()).map(|_| None).collect();
     for chunk in chunks {
-        // NCBI fails to make the query factory of a chunk without a query ("Empty
-        // CBlastQueryVector"); `split_protein_batch` makes none.
-        ensure!(
-            !chunk.queries.is_empty(),
-            "a query chunk without a query is not supported by LOSAT's TBLASTN"
-        );
         let parts: Vec<Vec<u8>> = chunk
             .queries
             .iter()
-            .map(|part| {
-                let query = &queries[part.query];
-                if !inputs.profile.mask_lowercase {
-                    return query[part.from..part.to].to_vec();
-                }
-                let (record, offset) = inputs
-                    .profile
-                    .query_records
-                    .get(part.query)
-                    .copied()
-                    .unwrap_or((query, 0));
-                protein_chunk_part_in_record(record, offset, part)
-            })
+            .map(|part| chunk_part_letters(queries, &inputs.profile, part.query, part))
             .collect();
         // A chunk's setup is inside `search` (the common line marks only the batch's own).
         let setup = query_set_setup(&parts, inputs, Some(&batch_eff_searchsp), false, pool)?;
-        if !setup.valid_contexts.iter().any(|&valid| valid) {
+        match steps.before_read(chunk, setup.valid_contexts.iter().any(|&valid| valid))? {
+            ChunkStep::Read => {}
+            ChunkStep::Skip => continue,
+            ChunkStep::End => return Err(DatabaseReadReached.into()),
+        }
+        steps.before_search(subjects.count() > 0)?;
+        if subjects.count() == 0 {
             continue;
         }
         let query_lengths: Vec<i32> = parts
@@ -2481,6 +3150,8 @@ fn split_preliminary_hitlists(
                     dbsize_nt: inputs.profile.subject_set.dbsize_nt(),
                     min_length: inputs.scoring.word_size * 3 + 2,
                 }),
+                // A split query set is gapped (an ungapped one is not split).
+                ungapped: None,
             },
             subjects,
             pool,
@@ -2499,6 +3170,11 @@ fn split_preliminary_hitlists(
             &parts_and_offsets,
             sizes.overlap as u32 as i32,
         )?;
+    }
+    // Every chunk was searched or found nothing: the traceback's own setup of the batch meets the
+    // setup checks that no chunk met (NCBI 2.17.0 probe `t2_qgv_short` of line RG item X-bpgap).
+    if let Some(unmet) = steps.unmet_checks() {
+        return Err(split_traceback_error(unmet));
     }
     Ok(merged)
 }
@@ -2521,6 +3197,9 @@ struct QuerySetInputs<'a> {
     min_subject_length: i32,
     compo_adjust_mode: BlastCompoAdjustMode,
     do_sum_stats: bool,
+    /// `BlastSeqSrcGetAvgSeqLen` in nucleotides (`SubjectSetNumbers::average_subject_length`),
+    /// which an ungapped search's word cutoffs read.
+    average_subject_length: i32,
 }
 
 struct QuerySetSetup<'a> {
@@ -2577,10 +3256,51 @@ impl LocalParameterRecipe<'_> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2782-2791
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:171-172
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:192-197
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:90-93
+/// The refusal of a PSSM query (`-in_pssm`) whose letters give no Karlin-Altschul parameters (one
+/// that `-seg` masks completely; NCBI 2.17.0 SIGSEGV, probes `gs.masked` of line PS and
+/// `pssmmasked.f0` of line RG X-short-bat). `Blast_ScoreBlkKbpUngappedCalc` invalidates its one
+/// context, frees its `kbp_std` and makes no `kbp_psi`; `BLAST_MainSetUp` then fails with that
+/// warning alone (blast_setup.c:652-664), which `CSetupFactory::CreateScoreBlock` does not throw,
+/// and `PsiBlastSetupScoreBlock` reads the block that is not there. NCBI crashes in the setup of
+/// the preliminary search (`CBlastPrelimSearch`, psiblast_impl.cpp:132-135, in `CPsiBlast::Run`,
+/// tblastn_app.cpp:327), after the prolog (`PrintProlog`, tblastn_app.cpp:270) and the search
+/// strategy (:307), before the database's first read and the setup checks of the search's run
+/// (`BLAST_GapAlignSetUp`: OID 0's length, `SetupEngineError`). The refusal comes after the
+/// prolog, as every refusal of a step where NCBI's search of a batch crashes
+/// (`blastinput::app::ErrorAfterBatchReports`): line PS's DECISIONS 35 Q5 (as psiblast's,
+/// DECISIONS 12 S4) refused it before anything was written; line RG item X-short-bat moved it after
+/// the prolog for TBLASTN on 2026-11-18 (the bytes that NCBI's crash loses from its output buffer
+/// are not imitated).
+#[cold]
+#[inline(never)]
+fn x_masked_pssm_query() -> anyhow::Error {
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
+        "a PSSM query whose letters give no Karlin-Altschul parameters (one that -seg masks completely), with which NCBI BLAST+ 2.17.0's tblastn crashes, is not supported by LOSAT's TBLASTN"
+    )))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:946-951,1001-1014
+// NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-302
+/// Wraps a batch's search space overflow (`SearchSpaceOverflow`) so that it fails the batch after
+/// the reports of the batches before (`ErrorAfterBatchReports`), matching NCBI's partial output
+/// before the batch stops.
+#[cold]
+#[inline(never)]
+fn search_space_overflow(overflow: crate::stats::setup::SearchSpaceOverflow) -> anyhow::Error {
+    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(
+        overflow.into(),
+    ))
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:614-654,964-1024:
-// BlastHitSavingParametersNew(...); the score block, effective lengths and cutoffs of a
-// query set. `eff_searchsp_override` is the options' effective search spaces that NCBI sets
-// from the whole batch before it searches a query chunk (`SplitQuery_SetEffectiveSearchSpace`).
+// Initializes hit-saving parameters (`BlastHitSavingParametersNew`): the score block,
+// effective lengths and cutoffs of a query set. `eff_searchsp_override` is the options'
+// effective search spaces that NCBI sets from the whole batch before it searches a query
+// chunk (`SplitQuery_SetEffectiveSearchSpace`).
 fn query_set_setup<'a>(
     queries: &[Vec<u8>],
     inputs: QuerySetInputs<'a>,
@@ -2769,12 +3489,42 @@ fn query_set_setup<'a>(
         scale_factor: 1.0,
         gumbel: inputs.gumbel,
         eff_searchsp_override: None,
+        ungapped: (!inputs.scoring.gapped).then_some(LocalUngappedSearch {
+            average_subject_length: inputs.average_subject_length,
+        }),
     };
     let call = LocalParameterCall::Initial {
         min_subject_length: inputs.min_subject_length,
         composition_based_stats: inputs.compo_adjust_mode.ncbi_value(),
     };
     let recipe = match inputs.profile.pssm {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:766-768,814-819
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:3128-3130
+        // An ungapped search (`-ungapped`) has no gapped blocks (blast_setup.c:517-527): the
+        // cutoffs, the linking, the e-values and the bit scores read each context's `kbp`
+        // (the ungapped blocks `sbp->kbp`, blast_parameters.c:859-864; link_hsps.c:1637-1641),
+        // and the effective lengths its `kbp` with the alpha and beta of the matrix's ungapped row
+        // (`lookup_protein_params_ungapped`; `compute_karlin_params_ungapped` gives BLOSUM62's).
+        // A PSSM query is refused with `-ungapped` (`args::check_search_limits`).
+        None if !inputs.scoring.gapped => {
+            let row = lookup_protein_params_ungapped(inputs.scoring.matrix);
+            LocalParameterRecipe {
+                query_contexts,
+                gapped: ungapped_by_context.clone(),
+                lengths: ungapped_by_context
+                    .iter()
+                    .map(|kbp| KarlinParams {
+                        alpha: row.alpha,
+                        beta: row.beta,
+                        ..*kbp
+                    })
+                    .collect(),
+                ungapped: ungapped_by_context.clone(),
+                x_dropoff: ungapped_by_context,
+                num_subjects: inputs.num_subjects,
+                options,
+            }
+        }
         None => LocalParameterRecipe {
             query_contexts,
             gapped: gapped_by_context.clone(),
@@ -2792,6 +3542,12 @@ fn query_set_setup<'a>(
         // the effective lengths keep `kbp_gap_std` and the gap trigger `kbp_std`
         // (`LocalKarlinBlocks`).
         Some(psi) => {
+            // A PSSM query without a valid context (its letters give no Karlin-Altschul
+            // parameters: one that `-seg` masks completely) is the one that NCBI crashes with, in
+            // the setup of its preliminary search (`x_masked_pssm_query`).
+            if !valid_contexts.iter().any(|&valid| valid) {
+                return Err(x_masked_pssm_query());
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:960-961
             // `BlastExtensionParametersNew` looks for a valid `sbp->kbp`, which is `kbp_psi`
             // (blast_stat.c:2826; cited at `SetupEngineError::NO_VALID_KARLIN_BLOCK`), before the
@@ -2799,13 +3555,10 @@ fn query_set_setup<'a>(
             // context a valid `kbp_std` but whose file's ungapped values make `kbp_psi` invalid
             // (`lambdaUngapped`, `kappaUngapped` or `hUngapped` negative) stops the search's
             // setup, before any subject is read, with NCBI's engine error of an invalid query
-            // (probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review). A PSSM query without a
-            // valid context is the one that NCBI crashes with, refused after the batches.
-            if valid_contexts.iter().any(|&valid| valid)
-                && !contexts.iter().any(|context| {
-                    context.is_valid && psi.ungapped_karlin_valid(&context.karlin_params)
-                })
-            {
+            // (probes `x.ungneg.*`, `r3.*ungneg.*` of the PS7 review).
+            if !contexts.iter().any(|context| {
+                context.is_valid && psi.ungapped_karlin_valid(&context.karlin_params)
+            }) {
                 return Err(SetupEngineError::NO_VALID_KARLIN_BLOCK.into());
             }
             LocalParameterRecipe {
@@ -2825,7 +3578,9 @@ fn query_set_setup<'a>(
             }
         }
     };
-    let parameters = recipe.parameters(inputs.total_nt, eff_searchsp_override, call)?;
+    let parameters = recipe
+        .parameters(inputs.total_nt, eff_searchsp_override, call)
+        .map_err(search_space_overflow)?;
     let gapped_by_context = recipe.gapped.clone();
     Ok(QuerySetSetup {
         working_frames,
@@ -2840,18 +3595,20 @@ fn query_set_setup<'a>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:43-70
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:105-161
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_besthit.c:592-607
-/// The preliminary hit list size of a search (`GetPrelimHitlistSize` of a gapped search): the
-/// size of the collector's lists, and of the best hit writer's and pipe's hit lists, which NCBI
-/// takes from the same options. Computed without NCBI's `int` overflow (`blastn/hsp.rs`
-/// `get_prelim_hitlist_size`, the approved exception for hit list sizes past `Int4`).
+/// The preliminary hit list size of a search (`GetPrelimHitlistSize`; an ungapped search's is the
+/// hit list size): the size of the collector's lists, and of the best hit writer's and pipe's hit
+/// lists, which NCBI takes from the same options. Computed without NCBI's `int` overflow
+/// (`blastn/hsp.rs` `get_prelim_hitlist_size`, the approved exception for hit list sizes past
+/// `Int4`).
 pub(super) fn preliminary_hitlist_size(
     max_target_seqs: usize,
     compo_adjust_mode: BlastCompoAdjustMode,
+    gapped: bool,
 ) -> usize {
     crate::algorithm::blastn::hsp::get_prelim_hitlist_size(
         max_target_seqs,
         compo_adjust_mode.is_enabled(),
-        true,
+        gapped,
     )
 }
 
@@ -2880,6 +3637,9 @@ struct PreliminaryInputs<'a> {
     /// The statistics of each subject (`SubjectSetNumbers::per_subject`), `None` for the query
     /// set's.
     update: Option<SubjectUpdate<'a>>,
+    /// An ungapped search's steps at the end of each subject's preliminary search; `None` for a
+    /// gapped search.
+    ungapped: Option<&'a UngappedSubjectSteps<'a>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1429-1443
@@ -3007,7 +3767,12 @@ fn run_preliminary_subjects_into(
     // subjects; otherwise the units of the single subject use it. Scheduling only.
     // Each subject keeps the NCBI search-to-link-to-reap order. Indexed
     // collection finishes before the OID-ordered shared collector below.
-    let parallel_selected = pool.is_some_and(SearchPool::enabled) && subjects.count() > 1;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175
+    // A window below 0 carries one diagonal table through the subjects of the batch, in NCBI's
+    // order of one search thread: its subjects are searched one after another on this thread,
+    // whatever the thread count (`NegDiagonals`, `-num_threads 1`'s result).
+    let parallel_selected =
+        pool.is_some_and(SearchPool::enabled) && subjects.count() > 1 && inputs.search.window >= 0;
     let unit_pool = if parallel_selected { None } else { pool };
     // Graduated 2026-10-22 (was `LOSAT_X_TBNOIDCHUNK`): the bases one chunk may hold, from the
     // size of the sequence file of the subjects (x_oid_chunk_bases); none when the subjects are
@@ -3115,13 +3880,16 @@ fn run_preliminary_subjects_into(
         let x_inputs;
         let inputs = match inputs.update {
             Some(update) if subject.len() >= update.min_length => {
-                x_update = update.recipe.parameters(
-                    update.dbsize_nt.unwrap_or(subject.len() as i64),
-                    Some(update.option_spaces),
-                    LocalParameterCall::Update {
-                        subject_length: i32::try_from(subject.len())?,
-                    },
-                )?;
+                x_update = update
+                    .recipe
+                    .parameters(
+                        update.dbsize_nt.unwrap_or(subject.len() as i64),
+                        Some(update.option_spaces),
+                        LocalParameterCall::Update {
+                            subject_length: i32::try_from(subject.len())?,
+                        },
+                    )
+                    .map_err(search_space_overflow)?;
                 x_arrays = ContextCutoffArrays::of(&x_update);
                 x_inputs = PreliminaryInputs {
                     search: PreliminaryProfile {
@@ -3162,33 +3930,74 @@ fn run_preliminary_subjects_into(
                 super::score::PssmScore(rows),
             )?,
         };
+        // How the subject's HSPs are linked (`SubjectLinking`), set for each subject before its
+        // search (an ungapped search's even gaps take cutoffs of the subject's length,
+        // `UngappedSubjectSteps::linking`).
+        let linking = match (inputs.link, inputs.ungapped) {
+            (None, _) => SubjectLinking::EValues,
+            (Some(link), None) => SubjectLinking::UnevenGaps(link),
+            (Some(link), Some(steps)) => steps.linking(&link, subject.len()),
+        };
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-905:
         // Even an allocated empty subject list enters link/E-value. The query contexts of a
         // subject whose units ran on the pool are linked there side by side (LOSAT_X_TBNLINKCTX).
-        let mut linked = if let Some(link) = inputs.link {
-            link_preliminary_hsps_on(
-                x_pool,
-                &preliminary,
-                inputs.query_lengths,
-                inputs.lengths,
-                i32::try_from(subject.len())?,
-                inputs.gapped_by_context,
-                inputs.gumbel,
-                &link,
-            )?
-        } else {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:728-729,804-813,882-887:
-            let stat_length = initial_translated_stat_length(subject.len());
-            direct_local_evalues(
-                &preliminary,
-                inputs.query_lengths,
-                i32::try_from(stat_length)?,
-                inputs.gapped_by_context,
-                inputs.lengths,
-                inputs.gumbel,
-            )
-        };
+        // `stat_length` is the e-values' subject length without the linking.
+        let link_or_evalues =
+            |input: &[(usize, GappedHsp)], stat_length: usize| -> Result<LinkedHspList> {
+                let evalues = || -> Result<LinkedHspList> {
+                    Ok(direct_local_evalues(
+                        input,
+                        inputs.query_lengths,
+                        i32::try_from(stat_length)?,
+                        inputs.gapped_by_context,
+                        inputs.lengths,
+                        inputs.gumbel,
+                    ))
+                };
+                match &linking {
+                    SubjectLinking::EvenGaps(params) => link_even_gap_translated(
+                        input,
+                        inputs.query_lengths,
+                        inputs.lengths,
+                        i32::try_from(subject.len())?,
+                        inputs.gapped_by_context,
+                        params,
+                    ),
+                    SubjectLinking::UnevenGaps(link) => link_preliminary_hsps_on(
+                        x_pool,
+                        input,
+                        inputs.query_lengths,
+                        inputs.lengths,
+                        i32::try_from(subject.len())?,
+                        inputs.gapped_by_context,
+                        inputs.gumbel,
+                        link,
+                    ),
+                    SubjectLinking::EValues => evalues(),
+                    SubjectLinking::NoValidContext => {
+                        ensure!(
+                            input.is_empty(),
+                            "TBLASTN HSPs of a batch without a valid query context"
+                        );
+                        evalues()
+                    }
+                }
+            };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:728-729,804-813,882-887
+        // The preliminary e-values take the subject's length as their statistical length when it
+        // is positive (`initial_translated_stat_length`).
+        let mut linked =
+            link_or_evalues(&preliminary, initial_translated_stat_length(subject.len()))?;
         reap_by_evalue(&mut linked, inputs.prelim_evalue);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1480-1482
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1446,1466-1467
+        // In an ungapped search a subject whose list kept HSPs goes through the re-evaluation and
+        // the steps after it, whose e-values take the subject's length over the codon length.
+        if let (Some(steps), false) = (inputs.ungapped, linked.hsps.is_empty()) {
+            linked = ungapped_subject_steps(steps, inputs, x_oid, subject, &linked, |input| {
+                link_or_evalues(input, subject.len() / 3)
+            })?;
+        }
         Ok((preliminary, linked))
     };
     // Subject `x_oid` for its preliminary stage: the record's letters, or (EXPERIMENT,
@@ -3338,7 +4147,7 @@ fn run_preliminary_subjects_into(
         eprintln!("{line}");
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1659-1668:
-    //    argument can be shared between multiple threads */
+    // NCBI keeps per-thread diagnostics separate instead of sharing one structure across threads.
     #[cfg(feature = "parallel")]
     if parallel_selected && diagnose {
         // The search is one entry into the pool; the line adds its chunks and the most finished
@@ -3370,8 +4179,8 @@ fn initial_translated_stat_length(nt_length: usize) -> usize {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:141-144,1811-1926:
-// Blast_HSPNew() uses calloc, so num remains zero without BLAST_LinkHsps.
-// hsp->evalue = BLAST_SpougeStoE(score, kbp, sbp->gbp,
+// `Blast_HSPNew` zero-initializes the struct, so `num` remains zero without `BLAST_LinkHsps`,
+// and each HSP E-value is computed with `BLAST_SpougeStoE`.
 fn direct_local_evalues(
     input: &[(usize, super::search_gapped::GappedHsp)],
     query_lengths: &[i32],
@@ -3412,6 +4221,338 @@ fn direct_local_evalues(
         .reduce(f64::min)
         .unwrap_or(0.0);
     LinkedHspList { hsps, best_evalue }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1448-1456
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:1012-1026
+// NCBI computes the linking's cutoffs of each subject only in an ungapped search of protein
+// letters, from the context with the smallest positive Lambda and the queries' average length.
+/// What an ungapped search (`-ungapped`) reads at the end of the preliminary search of each
+/// subject (`ungapped_subject_steps`) and in its results (`finish_local_ungapped`): the linking's
+/// cutoffs of each subject (`CalculateLinkHSPCutoffs`), the re-evaluation and the queries' letters
+/// without masks.
+struct UngappedSubjectSteps<'a> {
+    /// The queries' letters without their masks (`query_blk->sequence_nomask`), NCBISTDAA.
+    query_nomask: Vec<Vec<u8>>,
+    /// The ungapped Karlin block with the smallest Lambda of the valid contexts
+    /// (`s_BlastFindSmallestLambda` of `sbp->kbp`); `None` without a valid context, where NCBI
+    /// sets no cutoffs (and searches no subject).
+    smallest_lambda: Option<KarlinParams>,
+    /// NCBI's average query length of the linking's cutoffs: the last context's offset and length
+    /// in the concatenated query, less 1, over the number of contexts (C's `Int4` division).
+    avg_query_length: i32,
+    /// `BlastSeqSrcGetTotLen` in nucleotides: a database's (`DatabaseNumbers::engine_db_length`),
+    /// or the sum of the FASTA subjects' lengths.
+    db_length: i64,
+    code: &'a GeneticCode,
+    matrix: ScoringMatrix,
+    /// `-qcov_hsp_perc` (0: none).
+    query_cov_hsp_perc: f64,
+    /// The batch's fetches with `check_oid_exclusion` (`LocalStageDProfile::fetch_excluded`).
+    fetch_excluded: Option<BatchFetches<'a>>,
+}
+
+impl<'a> UngappedSubjectSteps<'a> {
+    fn new(
+        queries: &[Vec<u8>],
+        query_lengths: &[i32],
+        contexts: &[crate::algorithm::tblastx::lookup::QueryContext],
+        profile: LocalStageDProfile<'a>,
+        matrix: ScoringMatrix,
+        code: &'a GeneticCode,
+        total_nt: i64,
+    ) -> Self {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:101-112 (cited at
+        // `blastx::linking::link_cutoffs`): the first context of the smallest Lambda.
+        let mut smallest_lambda: Option<KarlinParams> = None;
+        for context in contexts.iter().filter(|context| context.is_valid) {
+            let kbp = context.karlin_params;
+            if smallest_lambda.map_or(f64::from(i32::MAX), |min| min.lambda) > kbp.lambda {
+                smallest_lambda = Some(kbp);
+            }
+        }
+        // The concatenated query: each query and the sentinel after it but the last's.
+        let concatenated: i64 = query_lengths.iter().map(|&l| i64::from(l) + 1).sum::<i64>() - 1;
+        let avg_query_length = ((concatenated - 1) / query_lengths.len().max(1) as i64) as i32;
+        Self {
+            query_nomask: queries
+                .iter()
+                .map(|query| {
+                    query
+                        .iter()
+                        .map(|&aa| aa_char_to_ncbistdaa(aa.to_ascii_uppercase()))
+                        .collect()
+                })
+                .collect(),
+            smallest_lambda,
+            avg_query_length,
+            db_length: profile
+                .subject_set
+                .database
+                .map_or(total_nt, |database| database.engine_db_length),
+            code,
+            matrix,
+            query_cov_hsp_perc: profile.query_cov_hsp_perc,
+            fetch_excluded: profile.fetch_excluded,
+        }
+    }
+
+    /// The linking of an ungapped search's HSPs with `link` on a subject of `subject_nt` bases:
+    /// uneven gaps for a `longest_intron` above 0, which read no cutoff; else even gaps with
+    /// `CalculateLinkHSPCutoffs` and the smallest cutoff of the initial words
+    /// (`word_params->cutoff_score_min`, the link parameters' `cutoff_small_gap` that
+    /// `BlastLinkHSPParametersUpdate` set), which reads the smallest Lambda of the valid
+    /// contexts. A batch without a valid context has none: NCBI searches no subject there
+    /// (`SubjectLinking::NoValidContext`).
+    fn linking(
+        &self,
+        link: &super::stage_d_stats::LocalLinkParameters,
+        subject_nt: usize,
+    ) -> SubjectLinking {
+        if link.longest_intron > 0 {
+            return SubjectLinking::UnevenGaps(*link);
+        }
+        let Some(smallest_lambda) = self.smallest_lambda.as_ref() else {
+            return SubjectLinking::NoValidContext;
+        };
+        let cutoffs = crate::core::link_hsps::calculate_link_hsp_cutoffs(
+            smallest_lambda,
+            self.avg_query_length,
+            subject_nt as i64,
+            self.db_length,
+            true,
+            || link.cutoff_small_gap,
+        );
+        SubjectLinking::EvenGaps(
+            crate::core::link_hsps::EvenGapLinkParams::ungapped_translated_subject(cutoffs),
+        )
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1779-1800
+/// How a subject's HSPs get their e-values (`link_or_evalues` of `run_preliminary_subjects_into`),
+/// chosen once for the subject: NCBI links them with sum statistics (with even gaps for a
+/// `longest_intron` of 0, else with uneven gaps) or gives each its own e-value.
+enum SubjectLinking {
+    /// Without sum statistics: each HSP's own e-value (`direct_local_evalues`).
+    EValues,
+    /// Sum statistics with uneven gaps: a positive `longest_intron` (every gapped search that
+    /// links, an ungapped one with `-max_intron_length` above 4).
+    UnevenGaps(super::stage_d_stats::LocalLinkParameters),
+    /// An ungapped search's sum statistics with even gaps (a `longest_intron` of 0), with the
+    /// cutoffs of the subject (`UngappedSubjectSteps::linking`).
+    EvenGaps(crate::core::link_hsps::EvenGapLinkParams),
+    /// An ungapped search whose batch has no valid context: no smallest Lambda, so NCBI searches
+    /// no subject and the list has no HSP (e-values of no HSP).
+    NoValidContext,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1491-1541
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2648-2667
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2686-2734
+/// The steps of an ungapped search after the preliminary search of subject `oid` whose list
+/// `linked` kept HSPs: the re-evaluation (`Blast_HSPListReevaluateUngapped`: a subject that the
+/// fetch excludes loses its HSPs, and the fetch's read of a header with a UTF8String where a
+/// VisibleString is expected is the batch's, `BatchFetches::excludes`; each HSP is scored again
+/// on the working query, `frames`, and the
+/// translation of the subject's bases with their ambiguities, `TargetTranslation`, cut to its best
+/// part, and deleted below its context's word cutoff), the linking or the e-values again
+/// (`relink`, with the subject's length / 3 as the e-values' length), the reap by the preliminary
+/// e-value and the one by query coverage. The bit scores are the results' (`finish_local_ungapped`),
+/// as are the identities and positives, which NCBI counts here on the same letters
+/// (`Blast_HSPGetNumIdentitiesAndPositives`). `Blast_HSPTest` deletes nothing: tblastn has neither
+/// a percent identity nor a minimum hit length (both 0).
+fn ungapped_subject_steps(
+    steps: &UngappedSubjectSteps<'_>,
+    inputs: &PreliminaryInputs<'_>,
+    oid: usize,
+    subject: XPrelimSubject<'_>,
+    linked: &LinkedHspList,
+    relink: impl Fn(&[(usize, GappedHsp)]) -> Result<LinkedHspList>,
+) -> Result<LinkedHspList> {
+    if let Some(fetches) = steps.fetch_excluded {
+        let ordinal = u32::try_from(oid)?;
+        let excludes = fetches.excludes(ordinal).map_err(|error| {
+            crate::algorithm::common::database::FetchExcluded::refusal((ordinal, error), "TBLASTN")
+        })?;
+        if excludes {
+            return Ok(LinkedHspList {
+                hsps: Vec::new(),
+                best_evalue: linked.best_evalue,
+            });
+        }
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1162-1164,1234-1235
+    // A subject of fewer than 12 bases has no translation, which NCBI reads at NULL + 1
+    // (`TargetTranslation::get`).
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:687-699
+    // The read is the re-evaluation's loop over the HSP's letters, which does not run for an HSP
+    // of length 0 or less (the one-hit word finder's, `-window_size 0`; skipped below): a list of
+    // only such HSPs is deleted unread, and NCBI's search goes on.
+    if crate::core::blast_hits::target_translation_never_made(subject.len())
+        && linked
+            .hsps
+            .iter()
+            .any(|linked| linked.hsp.q_end > linked.hsp.q_start)
+    {
+        return Err(crate::core::blast_hits::x_untranslated_frame_refusal(
+            "TBLASTN",
+            "the ungapped re-evaluation",
+        ));
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370
+    // The re-evaluation's fetch is a stage's: with `-db_hard_mask` the masked bases read as `B`
+    // (`XDbStream::read_stage`), which the results' counts read again (`finish_local_ungapped`).
+    let x_store;
+    let subject_nt = match subject {
+        XPrelimSubject::Nt(subject) => subject,
+        XPrelimSubject::Stream(stream, oid, _) => {
+            x_store = stream.read_stage(oid)?;
+            crate::sequence::packed_subject::SubjectNt::Packed(&x_store)
+        }
+    };
+    let mut target = TargetTranslation::of(subject_nt, steps.code);
+    let mut kept: Vec<(usize, GappedHsp)> = Vec::with_capacity(linked.hsps.len());
+    for &LinkedHsp { context, hsp, .. } in &linked.hsps {
+        let length = hsp.q_end - hsp.q_start;
+        // An HSP without letters scores 0, below every word cutoff (at least 1); its translation
+        // window would end before it starts.
+        if length <= 0 {
+            continue;
+        }
+        let frame = &inputs.frames[context][0];
+        let query = &frame.aa_seq[1..1 + inputs.queries[context].len()];
+        let (translation, _, base) = target.get(hsp.frame, hsp.s_start, hsp.s_end)?;
+        let s_off = super::search_gapped::window_index(hsp.s_start, base)
+            .context("TBLASTN ungapped HSP before its translation window")?;
+        let Some((q_off, s_off, length, score)) =
+            crate::algorithm::tblastx::reevaluate::reevaluate_ungapped_hit_ncbi_translated_with(
+                steps.matrix,
+                query,
+                translation,
+                usize::try_from(hsp.q_start)?,
+                s_off,
+                length as usize,
+                inputs.search.word_cutoff[context],
+            )
+        else {
+            continue;
+        };
+        let s_start = i32::try_from(s_off as isize + base)?;
+        let (q_start, length) = (i32::try_from(q_off)?, i32::try_from(length)?);
+        kept.push((
+            context,
+            GappedHsp {
+                score,
+                q_start,
+                q_end: q_start + length,
+                s_start,
+                s_end: s_start + length,
+                ..hsp
+            },
+        ));
+    }
+    // Stable, as glibc's qsort under the pinned NCBI BLAST+ (TN-5).
+    kept.sort_by(|a, b| super::stage_d_linking::score_compare(&a.1, &b.1));
+    let mut relinked = relink(&kept)?;
+    reap_by_evalue(&mut relinked, inputs.prelim_evalue);
+    crate::core::blast_hits::reap_by_query_coverage(
+        &mut relinked.hsps,
+        steps.query_cov_hsp_perc,
+        |linked| {
+            (
+                i64::from(linked.hsp.q_start),
+                i64::from(linked.hsp.q_end),
+                i64::from(inputs.query_lengths[linked.context]),
+            )
+        },
+    );
+    Ok(relinked)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1691-1706
+/// The results of an ungapped search, which has no traceback: each preliminary list in the order
+/// of the traceback's batches, with each HSP's bit score of its context's ungapped block `kbp` and
+/// its identities and positives, counted on the query without its masks and the translation of the
+/// subject (an alignment of one substitution run), inserted in its query's hit list; then sorted by
+/// e-value where NCBI's traceback sorts them.
+fn finish_local_ungapped(
+    subjects: SubjectLetters<'_>,
+    profile: LocalStageDProfile<'_>,
+    preliminary_lists: Vec<(usize, usize, LinkedHspList)>,
+    kbp: &[KarlinParams],
+    steps: &UngappedSubjectSteps<'_>,
+) -> Result<Vec<KappaResultHitList>> {
+    let mut results: Vec<_> = (0..steps.query_nomask.len())
+        .map(|_| KappaResultHitList::new(profile.max_target_seqs))
+        .collect::<Result<_>>()?;
+    let x_stage = super::x_db_stream::XStageSubjects::new(
+        subjects,
+        preliminary_lists.iter().map(|(_, oid, _)| *oid),
+    );
+    for (context, oid, list) in preliminary_lists {
+        if list.hsps.is_empty() {
+            continue;
+        }
+        let _done = x_stage.x_match(oid);
+        let held = x_stage.held(oid)?;
+        let mut target = TargetTranslation::of(held.nt(), steps.code);
+        let payloads = list
+            .hsps
+            .iter()
+            .map(|linked| {
+                let hsp = linked.hsp;
+                let converted = ConvertedKappaHsp {
+                    context,
+                    hsp,
+                    edit_script: vec![crate::common::GapEditOp::Sub(u32::try_from(
+                        hsp.q_end - hsp.q_start,
+                    )?)],
+                    matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
+                };
+                let (
+                    (ident, positives, length, mismatches, gap_opens, gap_letters),
+                    (report_ident, report_mismatches),
+                ) = report_converted_stats(
+                    &converted,
+                    &steps.query_nomask[context],
+                    &mut target,
+                    steps.matrix,
+                )?;
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1918-1928
+                // The bit score of the context's ungapped block: (score * Lambda - ln K) / ln 2.
+                Ok(KappaHspPayload {
+                    bit_score: (hsp.score as f64 * kbp[context].lambda - kbp[context].k.glibc_ln())
+                        / std::f64::consts::LN_2,
+                    num_ident: i32::try_from(ident)?,
+                    num_positives: positives,
+                    report_num_ident: report_ident,
+                    report_mismatches: i64::try_from(report_mismatches)?,
+                    align_length: length,
+                    mismatches,
+                    gap_opens,
+                    gap_letters,
+                    edit_script: converted.edit_script,
+                    matrix_adjust_rule: converted.matrix_adjust_rule,
+                    query_left_out: 0,
+                    nullb: None,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        results[context].update(KappaResultList {
+            oid: i32::try_from(oid)?,
+            hsps: list,
+            payloads,
+        })?;
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1763-1776
+    // The results are sorted by e-value as in `finish_local_mode0_no_sum_stats`.
+    if profile.subject_set.sorts_results() {
+        for result in &mut results {
+            result.sort_by_evalue_for_positive_totlen();
+        }
+    }
+    Ok(results)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:200-251,675-721,
@@ -3481,7 +4622,7 @@ fn finish_local_mode0_no_sum_stats(
         let final_xdrop = local_extension_final_xdrop(
             scoring.gap_xdrop_bits,
             scoring.final_xdrop_bits,
-            gapped_params[context].lambda,
+            crate::core::x_drop::extension_lambda(&gapped_params[context]),
         )?;
         // Dispatch point: the scores of the batch's PSSM query (`-in_pssm`, the same for every
         // list), else the matrix's.
@@ -3524,7 +4665,7 @@ fn finish_local_mode0_no_sum_stats(
         }
         let input: Vec<_> = traced.iter().map(|row| (context, row.hsp)).collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:213-250,717-719:
-        // else Blast_HSPListGetEvalues(..., stat_length, ...);
+        // Without HSP linking, computes E-values via `Blast_HSPListGetEvalues` using `stat_length`.
         let mut post = if let Some(link) = link {
             let mut post_link = *link;
             post_link.cutoff_small_gap = 0;
@@ -3566,28 +4707,31 @@ fn finish_local_mode0_no_sum_stats(
                     edit_script: original.edit_script,
                     matrix_adjust_rule: EMatrixAdjustRule::DontAdjustMatrix,
                 };
-                let (ident, positives, length, mismatches, gap_opens, gap_letters) =
-                    postredo_converted_stats_with_matrix(
-                        &converted,
-                        &query_nomask[context],
-                        &mut target,
-                        scoring.matrix,
-                    )?;
+                let (
+                    (ident, positives, length, mismatches, gap_opens, gap_letters),
+                    (report_ident, report_mismatches),
+                ) = report_converted_stats(
+                    &converted,
+                    &query_nomask[context],
+                    &mut target,
+                    scoring.matrix,
+                )?;
                 Ok(KappaHspPayload {
                     bit_score: (hsp.hsp.score as f64 * gapped_params[context].lambda
                         - gapped_params[context].k.glibc_ln())
                         / std::f64::consts::LN_2,
                     num_ident: i32::try_from(ident)?,
                     num_positives: positives,
-                    report_num_ident: ident,
-                    report_num_positives: positives,
-                    report_mismatches: i64::try_from(mismatches)?,
+                    report_num_ident: report_ident,
+                    report_mismatches: i64::try_from(report_mismatches)?,
                     align_length: length,
                     mismatches,
                     gap_opens,
                     gap_letters,
                     edit_script: converted.edit_script,
                     matrix_adjust_rule: converted.matrix_adjust_rule,
+                    query_left_out: 0,
+                    nullb: None,
                 })
             })
             .collect::<Result<Vec<_>>>()?;

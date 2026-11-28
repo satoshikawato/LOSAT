@@ -381,16 +381,6 @@ pub struct BlastpArgs {
     /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
     /// has no file system. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
-    /// `SERIAL_VERIFY_DATA_WRITE` of the run's application settings when it changes what NCBI
-    /// writes (`ncbi_environment::WriteVerification`), set with the settings by the command line's
-    /// `run` and the library's entries; `-in_pssm`'s reader refuses a PSSM that the run would write
-    /// otherwise (`in_pssm::PssmReader::write_verification`). Not a public option.
-    pub write_verification: Option<crate::blastinput::ncbi_environment::WriteVerification>,
-    /// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` of the run's application settings
-    /// (`ncbi_environment::ReadVerification`), set with them as `write_verification` is;
-    /// `-in_pssm`'s reader refuses a PSSM that fails a check they turn off
-    /// (`in_pssm::PssmReader::read_verification`). Not a public option.
-    pub read_verification: crate::blastinput::ncbi_environment::ReadVerification,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
@@ -506,8 +496,6 @@ impl BlastpArgs {
             app: Default::default(),
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
-            write_verification: Default::default(),
-            read_verification: Default::default(),
             inclusion_ethresh: Default::default(),
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
@@ -1111,12 +1099,6 @@ impl BlastpArgs {
             strategy: self.export_search_strategy.is_some(),
             database: self.db.is_some(),
             archive: self.archive.as_ref(),
-            write_verification: self.write_verification.as_ref(),
-            read_verification: Some(&self.read_verification),
-            out_pssm: self
-                .psiblast_pssm
-                .as_ref()
-                .is_some_and(|pssm| pssm.out_pssm.is_some()),
             ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328

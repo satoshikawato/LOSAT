@@ -269,6 +269,13 @@ These are error paths: when the output can be written, the output matches NCBI's
 - **Why.** LOSAT has no usage telemetry or C++ Toolkit diagnostic/object-manager layer; ignoring these variables avoids rejecting runs in environments that set them while keeping search outputs unchanged. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
 - **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 15.
 
+### Ignored `SERIAL_VERIFY_DATA_*` environment variables
+
+- **What you see.** LOSAT ignores `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` at any value and always runs with NCBI BLAST+'s default ASN.1/XML serial data checks, rather than altering error handling or refusing runs when those variables are set. NCBI BLAST+ 2.17.0 changes with some values: with `NO`, `NEVER`, `DEFVALUE` or `DEFVALUE_ALWAYS` it reads on past a missing mandatory member (`READ`), takes a default for a member that is not set (`GET`), or leaves a list element stated as `NULL` out of a PSSM it writes (`WRITE`); with `SERIAL_VERIFY_DATA_WRITE` set to `ALWAYS` its XML report (`-outfmt 5`) stops with an error, and with `DEFVALUE_ALWAYS` it gets an empty `BlastOutput_iterations` element. LOSAT answers those runs as NCBI BLAST+ does without the variable: it stops with NCBI's default error, or writes NCBI's default report.
+- **When.** Only when `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` or `SERIAL_VERIFY_DATA_WRITE` is set in the environment (for example to `NO`, `NEVER`, `DEFVALUE`, `DEFVALUE_ALWAYS` or `ALWAYS`) and an input or output triggers a check that the variable changes in NCBI BLAST+ 2.17.0. Their registry forms (`[SERIAL] VERIFY_DATA_READ` and the like in `.ncbirc`, `NCBI_CONFIG__SERIAL__VERIFY_DATA_READ` and the like) are still refused, as other unsupported registry entries.
+- **Why.** These variables are NCBI C++ Toolkit serialization knobs rather than BLAST search parameters; ignoring them keeps every program on NCBI's default behavior without refusing runs in environments that set them. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 16.
+
 ## Databases and tools
 
 ### `makeblastdb`

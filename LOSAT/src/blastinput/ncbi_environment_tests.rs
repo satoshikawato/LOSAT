@@ -2176,35 +2176,13 @@ fn preparse_takes_ncbi_s_words() {
     assert_eq!(log_file(&os), Some(OsStr::new("-version")));
 }
 
-// D3c-3c review R1: `SERIAL_VERIFY_DATA_WRITE` as NCBI BLAST+ 2.17.0 reads it (probe D3c-3c review
-// `probeF`: rows `v.*` of the NULL element, `x.*` of the reports).
+// `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` are ignored
+// at every value (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 16); their registry
+// forms (`NCBI_CONFIG__SERIAL__VERIFY_DATA_*`) stay refused as unknown registry entries.
 #[test]
-fn write_verification_is_read_as_ncbi_reads_its_variable() {
-    let of = |value: &str| WriteVerification::of(OsStr::new(value));
-    for off in [
-        "NO",
-        "no",
-        "NEVER",
-        "never",
-        "DEFVALUE",
-        "DEFVALUE_ALWAYS",
-        "defvalue_always",
-    ] {
-        assert!(of(off).is_some_and(|setting| setting.off()), "{off}");
-    }
-    for value in ["NO", "NEVER", "DEFVALUE"] {
-        assert!(!of(value).unwrap().blast_xml_changed(), "{value}");
-    }
-    for value in ["ALWAYS", "always", "DEFVALUE_ALWAYS"] {
-        assert!(of(value).unwrap().blast_xml_changed(), "{value}");
-    }
-    assert!(!of("ALWAYS").unwrap().off());
-    for unchanged in ["YES", "yes", "", "N", " NO", "NO ", "maybe"] {
-        assert_eq!(of(unchanged), None, "{unchanged:?}");
-    }
-
+fn serial_verify_data_variables_are_ignored() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-ncbi-environment-verify-write-{}",
+        "losat-ncbi-environment-serial-verify-{}",
         crate::utils::test_dir::process_id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2223,131 +2201,37 @@ fn write_verification_is_read_as_ncbi_reads_its_variable() {
             &env,
             &NO_PROCESS,
         )
-        .map(|settings| settings.write_verification)
     };
-    assert_eq!(settings(&[]), Ok(None));
-    assert_eq!(settings(&[("SERIAL_VERIFY_DATA_WRITE", "YES")]), Ok(None));
-    assert_eq!(
-        settings(&[("SERIAL_VERIFY_DATA_WRITE", "never")]),
-        Ok(of("never"))
-    );
-    // The parameter's registry form (which wins over the variable in NCBI) is an entry that LOSAT
-    // does not know, refused at every value.
-    assert!(settings(&[("NCBI_CONFIG__SERIAL__VERIFY_DATA_WRITE", "YES")]).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
-
-    // The BLAST XML report changes under ALWAYS and DEFVALUE_ALWAYS only; no other report does.
-    let refusal = |value: &str, formats: &[i32]| {
-        WriteVerification::blast_xml_refusal(of(value).as_ref(), formats.iter().copied())
-    };
-    assert_eq!(
-        refusal("ALWAYS", &[7, 5]).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_WRITE=ALWAYS, which changes NCBI BLAST+'s XML report (-outfmt 5), is not supported by LOSAT"
-        )
-    );
-    assert!(refusal("defvalue_always", &[5]).is_some());
-    assert_eq!(refusal("ALWAYS", &[0, 6, 8, 9, 11, 13, 14, 15, 16]), None);
-    for value in ["NO", "NEVER", "DEFVALUE", "YES"] {
-        assert_eq!(refusal(value, &[5]), None, "{value}");
-    }
-}
-
-// D3c-3d: `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` as NCBI BLAST+ 2.17.0 reads them
-// (probe D3c-3d A: the values YES yes ALWAYS NO no NEVER DEFVALUE DefValue_Always maybe and empty
-// on each variable; only the four words, in any case, turn a check off).
-#[test]
-fn read_verification_is_read_as_ncbi_reads_its_variables() {
-    for off in [
-        "NO",
-        "no",
-        "NEVER",
-        "Never",
-        "DEFVALUE",
-        "DEFVALUE_ALWAYS",
-        "DefValue_Always",
+    let baseline = settings(&[]).unwrap();
+    for var in [
+        "SERIAL_VERIFY_DATA_READ",
+        "SERIAL_VERIFY_DATA_GET",
+        "SERIAL_VERIFY_DATA_WRITE",
     ] {
-        assert!(verification_off(off), "{off}");
+        for value in [
+            "NO",
+            "no",
+            "NEVER",
+            "DEFVALUE",
+            "DEFVALUE_ALWAYS",
+            "ALWAYS",
+            "YES",
+            "",
+            "maybe",
+        ] {
+            assert_eq!(
+                settings(&[(var, value)]),
+                Ok(baseline.clone()),
+                "{var}={value:?}"
+            );
+        }
     }
-    for on in ["YES", "yes", "ALWAYS", "", "maybe", " NO", "NO ", "N"] {
-        assert!(!verification_off(on), "{on:?}");
+    for var in [
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_READ",
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_GET",
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_WRITE",
+    ] {
+        assert!(settings(&[(var, "NO")]).is_err(), "{var}");
     }
-    let of = |read: Option<&str>, get: Option<&str>| {
-        ReadVerification::of(read.map(OsStr::new), get.map(OsStr::new))
-    };
-    assert_eq!(of(None, None), ReadVerification::default());
-    assert_eq!(of(Some("YES"), Some("ALWAYS")), ReadVerification::default());
-    assert_eq!(of(Some(""), Some("maybe")), ReadVerification::default());
-
-    use crate::ncbi_exception::{NcbiException, ThrowSite};
-    use crate::report::serial::object_frame::{EXPECTED_MEMBER, UNASSIGNED_MEMBER};
-    let format_error = ThrowSite::generated("CSerialException::eFormatError");
-    let read = NcbiException::new(EXPECTED_MEMBER, "member numRows expected");
-    let get = NcbiException::new(UNASSIGNED_MEMBER, "C_E_Field_name::Get(): unassigned");
-    let other = NcbiException::new(format_error, "another error");
-    let refused =
-        |setting: &ReadVerification, exception: &NcbiException| setting.refused(exception, "X");
-    let read_off = of(Some("never"), None);
-    assert_eq!(
-        refused(&read_off, &read).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_READ=never with X that lacks a mandatory member"
-        )
-    );
-    // The first throw decides: a rethrow of the check is the check's.
-    let rethrown = NcbiException::new(EXPECTED_MEMBER, "member seqid expected")
-        .rethrow(format_error, "at byte 34");
-    assert!(refused(&read_off, &rethrown).is_some());
-    let other_first = other
-        .clone()
-        .rethrow(EXPECTED_MEMBER, "member seqid expected");
-    assert_eq!(refused(&read_off, &other_first), None);
-    assert_eq!(refused(&read_off, &get), None);
-    assert_eq!(refused(&read_off, &other), None);
-    let get_off = of(Some("YES"), Some("DEFVALUE"));
-    assert_eq!(
-        refused(&get_off, &get).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_GET=DEFVALUE with X of which NCBI BLAST+ gets a member that is not set"
-        )
-    );
-    assert_eq!(refused(&get_off, &read), None);
-    assert_eq!(refused(&ReadVerification::default(), &read), None);
-    assert_eq!(refused(&ReadVerification::default(), &get), None);
-
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-ncbi-environment-verify-read-{}",
-        crate::utils::test_dir::process_id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let settings = |pairs: &[(&str, &str)]| {
-        let mut all = vec![("NCBI_CONFIG_PATH".to_string(), dir.display().to_string())];
-        all.extend(pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())));
-        let env = |name: &str| {
-            all.iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| OsString::from(value))
-        };
-        application_settings(
-            "psiblast",
-            all.iter()
-                .map(|(n, v)| (OsString::from(n), OsString::from(v))),
-            &env,
-            &NO_PROCESS,
-        )
-        .map(|settings| settings.read_verification)
-    };
-    assert_eq!(settings(&[]), Ok(ReadVerification::default()));
-    assert_eq!(
-        settings(&[
-            ("SERIAL_VERIFY_DATA_READ", "no"),
-            ("SERIAL_VERIFY_DATA_GET", "yes")
-        ]),
-        Ok(of(Some("no"), None))
-    );
-    assert_eq!(
-        settings(&[("SERIAL_VERIFY_DATA_GET", "DEFVALUE_ALWAYS")]),
-        Ok(of(None, Some("DEFVALUE_ALWAYS")))
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -2493,17 +2493,12 @@ fn header_members_lengths_and_bytes() {
     assert_eq!(deflines[0].title, b"p10#last ## protein#");
 }
 
-// D3c-3d: a header record without its mandatory seqid, read under `SERIAL_VERIFY_DATA_READ`.
-// NCBI's default read throws "member seqid expected"; with the check off it posts the member as
-// missing and reads on, which LOSAT refuses at that read (`SeqDbError::Setting`; `read_header`,
-// `defline_set`). The decoder of the ordinal ids takes such a record for one of parsed Seq-ids under every setting, and its readers
-// then read the whole set (`Volume::decode_header`). The other variable, the values that keep the
-// check, and the other records read as before.
+// A header record without its mandatory seqid fails with NCBI's "member seqid expected" error
+// (`read_header`, `defline_set`). The decoder of the ordinal ids takes such a record for one of
+// parsed Seq-ids, and its readers then read the whole set (`Volume::decode_header`).
 #[test]
-fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
-    use crate::blastinput::ncbi_environment::ReadVerification;
-    use std::ffi::OsStr;
-    let dir = temp_dir("unchecked-reads");
+fn a_record_without_its_seqid_reports_expected_member() {
+    let dir = temp_dir("missing-seqid");
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     let path = dir.join("prot_v4.phr");
     let mut bytes = std::fs::read(&path).unwrap();
@@ -2517,48 +2512,23 @@ fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
     bytes[..first.len()].copy_from_slice(&record);
     std::fs::write(&path, bytes).unwrap();
     let name = dir.join("prot_v4").display().to_string();
-    let setting = |read: &str, get: &str| {
-        ReadVerification::of(
-            (!read.is_empty()).then_some(OsStr::new(read)),
-            (!get.is_empty()).then_some(OsStr::new(get)),
-        )
-    };
-    for (read, get, refused) in [
-        ("", "", false),
-        ("YES", "", false),
-        ("ALWAYS", "NO", false),
-        ("NO", "", true),
-        ("defvalue", "YES", true),
-    ] {
-        let mut db = SeqDb::open(&name, SeqType::Protein).unwrap();
-        db.refuse_unchecked_reads(&setting(read, get));
-        let ordinal = db.deflines(0).unwrap_err();
-        assert!(ordinal.is_parsed_seqids(), "{read:?} {get:?}: {ordinal}");
-        let errors = [
-            db.read_header(0).unwrap_err(),
-            db.defline_set(0).unwrap_err(),
-        ];
-        for error in &errors {
-            match error {
-                SeqDbError::Setting(text) => {
-                    assert!(refused, "{read:?} {get:?}");
-                    assert_eq!(
-                        text,
-                        &format!(
-                            "the environment variable SERIAL_VERIFY_DATA_READ={read} with a database header record that lacks a mandatory member"
-                        )
-                    );
-                }
-                SeqDbError::Ncbi(exception) => {
-                    assert!(!refused, "{read:?} {get:?}");
-                    assert!(exception.get_msg().ends_with(b"member seqid expected"));
-                }
-                other => panic!("{other:?}"),
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let ordinal = db.deflines(0).unwrap_err();
+    assert!(ordinal.is_parsed_seqids(), "{ordinal}");
+    let errors = [
+        db.read_header(0).unwrap_err(),
+        db.defline_set(0).unwrap_err(),
+    ];
+    for error in &errors {
+        match error {
+            SeqDbError::Ncbi(exception) => {
+                assert!(exception.get_msg().ends_with(b"member seqid expected"));
             }
+            other => panic!("{other:?}"),
         }
-        assert!(db.read_header(1).is_ok());
-        assert_eq!(db.deflines(1).unwrap().len(), 1);
     }
+    assert!(db.read_header(1).is_ok());
+    assert_eq!(db.deflines(1).unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

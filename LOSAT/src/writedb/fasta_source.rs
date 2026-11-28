@@ -181,10 +181,25 @@ impl<R: Read, S: ResidueStore, F: FixDelta<S::Delta>> TypedBioseqSource<R, S, F>
         self
     }
 
-    /// `CFastaBioseqSource::GetNext`, then `CWriteDB::ExtractBioseqDeflines` and
-    /// `s_FixBioseqDeltas`: the next sequence, or `None` at the end of the input.
+    /// `CFastaBioseqSource::GetNext`, then the title of
+    /// `CWriteDB::ExtractBioseqDeflines` and `s_FixBioseqDeltas`: the next
+    /// sequence, or `None` at the end of the input.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:755-792
+    /// `x_EditAndAddBioseq` then takes the deflines and fixes the deltas:
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:473-488
+    /// `AddSequences` tests the length of the sequence (`Seq-inst.length`, `Bioseq::length`)
+    /// before that call, and `s_FixBioseqDeltas` gives the raw sequence it makes the length
+    /// of its data (`Bioseq::delta_fix`). A record above 2,147,483,647 residues is returned
+    /// with its length and no sequence data: NCBI stops at that length, before
+    /// `x_EditAndAddBioseq`. NCBI counts in 32 bits: a record of 4,294,967,296 residues or
+    /// more (gaps included) has the length of its count modulo 2^32, and the pieces of its
+    /// delta those of its wrapped positions (`reader::RecordState::assemble_seq`).
+    ///
+    /// A failed read of the input ends the reading with "Read error" and the system's
+    /// message (LOSAT's text: NCBI's line reader throws a `CIOException` "Read error").
+    /// After an error the source returns `None`.
     pub(crate) fn next_bioseq(&mut self, warn: Warn<'_>) -> Result<Option<Bioseq>, SourceError> {
         let Some(reader) = self.reader.as_mut() else {
             return Ok(None);
@@ -198,13 +213,16 @@ impl<R: Read, S: ResidueStore, F: FixDelta<S::Delta>> TypedBioseqSource<R, S, F>
     }
 }
 
-/// `CFastaBioseqSource`: the sequences of one FASTA input, one at a time.
+/// `CFastaBioseqSource`: the sequences of one FASTA input, one at a time (test wrapper over
+/// [`TypedBioseqSource`] that selects the molecule store at run time).
+#[cfg(test)]
 pub struct FastaBioseqSource<R: Read> {
     /// `m_FastaReader` with its `m_LineReader`, chosen for the molecule type.
     reader: SourceReader<R>,
 }
 
 /// The reader of a source, with the store of residues that its sequences' data is made from.
+#[cfg(test)]
 enum SourceReader<R: Read> {
     /// Nucleotide input: NCBI4na codes (`reader::Ncbi4naResidues`).
     Nucleotide(TypedBioseqSource<R, Ncbi4naResidues, FixNucleotide>),
@@ -212,7 +230,6 @@ enum SourceReader<R: Read> {
     Protein(TypedBioseqSource<R, Letters, FixProtein>),
     /// Nucleotide input read into letters and fixed from them
     /// (`tests::fix_bioseq_deltas_of_letters`): the tests' reference for `Nucleotide`.
-    #[cfg(test)]
     NucleotideLetters(TypedBioseqSource<R, Letters, FixNucleotideLetters>),
 }
 
@@ -220,6 +237,7 @@ enum SourceReader<R: Read> {
 /// (`fix_bioseq_deltas`).
 type Fixed = (u64, Option<SeqData>, Option<DeltaFix>);
 
+#[cfg(test)]
 impl<R: Read> FastaBioseqSource<R> {
     /// `CFastaBioseqSource` of the file, `is_protein` and `parse_ids`, with `long_ids` false: with
     /// `parse_ids` (`-parse_seqids`) the reader parses the ids of each definition line
@@ -238,7 +256,6 @@ impl<R: Read> FastaBioseqSource<R> {
 
     /// The nucleotide source of `with_parse_ids` whose reader keeps the residues as letters,
     /// with the fix from letters (`tests::fix_bioseq_deltas_of_letters`): the tests' reference.
-    #[cfg(test)]
     pub(crate) fn nucleotide_letters(input: R, parse_ids: bool) -> Self {
         Self {
             reader: SourceReader::NucleotideLetters(TypedBioseqSource::nucleotide_letters(
@@ -249,7 +266,6 @@ impl<R: Read> FastaBioseqSource<R> {
 
     /// The source with its reader's positions counted modulo `modulus`
     /// (`FastaReader::with_seq_pos_modulus`).
-    #[cfg(test)]
     pub(crate) fn with_seq_pos_modulus(mut self, modulus: u64) -> Self {
         self.reader = match self.reader {
             SourceReader::Nucleotide(source) => {
@@ -270,25 +286,10 @@ impl<R: Read> FastaBioseqSource<R> {
     /// sequence, or `None` at the end of the input.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:755-792
-    /// `x_EditAndAddBioseq` then takes the deflines and fixes the deltas:
-    ///
-    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:473-488
-    /// `AddSequences` tests the length of the sequence (`Seq-inst.length`, `Bioseq::length`)
-    /// before that call, and `s_FixBioseqDeltas` gives the raw sequence it makes the length
-    /// of its data (`Bioseq::delta_fix`). A record above 2,147,483,647 residues is returned
-    /// with its length and no sequence data: NCBI stops at that length, before
-    /// `x_EditAndAddBioseq`. NCBI counts in 32 bits: a record of 4,294,967,296 residues or
-    /// more (gaps included) has the length of its count modulo 2^32, and the pieces of its
-    /// delta those of its wrapped positions (`reader::RecordState::assemble_seq`).
-    ///
-    /// A failed read of the input ends the reading with "Read error" and the system's
-    /// message (LOSAT's text: NCBI's line reader throws a `CIOException` "Read error").
-    /// After an error the source returns `None`.
     pub fn next_bioseq(&mut self, warn: Warn<'_>) -> Result<Option<Bioseq>, SourceError> {
         match &mut self.reader {
             SourceReader::Nucleotide(source) => source.next_bioseq(warn),
             SourceReader::Protein(source) => source.next_bioseq(warn),
-            #[cfg(test)]
             SourceReader::NucleotideLetters(source) => source.next_bioseq(warn),
         }
     }

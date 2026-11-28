@@ -220,7 +220,6 @@ fn blastp_and_tblastx_word_cutoffs_are_one_function() {
         cutoff_score_for_update_tblastx, word_cutoff_score_for_update, CUTOFF_E_BLASTP,
         CUTOFF_E_TBLASTX,
     };
-    use crate::stats::cutoffs::CutoffConversion;
     assert_eq!(CUTOFF_E_BLASTP, 1e-300);
     assert_eq!(CUTOFF_E_TBLASTX, 1e-300);
     let karlin = crate::stats::lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
@@ -241,23 +240,12 @@ fn blastp_and_tblastx_word_cutoffs_are_one_function() {
             0.0,
             &karlin,
             1.0,
-            CutoffConversion::PROTEIN,
         );
         assert_eq!(blastp, tblastx, "{query} {subject} {trigger} {cap}");
     }
     // The E-value is the program's: 1.0 (BLASTX's) lowers the score below the gap trigger.
     let word_cutoff = |cutoff_e| {
-        word_cutoff_score_for_update(
-            cutoff_e,
-            300,
-            1_000,
-            1000,
-            1000,
-            0.0,
-            &karlin,
-            1.0,
-            CutoffConversion::PROTEIN,
-        )
+        word_cutoff_score_for_update(cutoff_e, 300, 1_000, 1000, 1000, 0.0, &karlin, 1.0)
     };
     let (loose, tight) = (word_cutoff(1.0), word_cutoff(CUTOFF_E_BLASTP));
     assert!(loose < tight, "{loose} {tight}");
@@ -819,6 +807,7 @@ fn make_local_match_hsp(preliminary_hsp: &BlastpPreliminaryHsp) -> BlastpHsp {
         gap_info: None,
         num_positives: 0,
         comp_adjustment_method: 0,
+        seqalign_ends_from_ops: false,
     }
 }
 
@@ -3261,4 +3250,116 @@ fn hard_mask_starts_and_ends_move_the_table() {
         assert_eq!(scratch.diag_offset, start.offset);
         assert!(scratch.diag_array.iter().all(|&e| e == entry), "{start:?}");
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+// The recount of a PHI-BLAST call (`recount_shown_identities::<true>`) of an HSP whose Seq-align
+// runs past the end of its query (a long subject's merged HSP, review PS8a-2 B1): the letters the
+// query lacks are the row's gap character, so a column of one facing the subject's gap is an
+// identity and a positive, one facing a subject letter neither. The recount of another call
+// leaves an HSP whose letters are not all there as it is (as before PS8a-2: such an HSP is no
+// other program's); both recount an HSP inside its letters alike. The subject's O (outside the
+// HSPs) makes the recount count its HSPs again.
+#[test]
+fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
+    let hsp = |q_end: usize, length: usize, ops: Vec<GapEditOp>| {
+        BlastpHsp::from_hit(Hit {
+            identity: 0.0,
+            length,
+            mismatch: 0,
+            gapopen: 1,
+            q_start: 1,
+            q_end,
+            s_start: 1,
+            s_end: 6,
+            e_value: 0.0,
+            bit_score: 0.0,
+            num_ident: 5,
+            query_frame: 0,
+            query_length: 5,
+            q_idx: 0,
+            s_idx: 0,
+            raw_score: 30,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: Some(ops),
+            num_positives: 5,
+        })
+    };
+    let queries = vec![FastaRecord::new("q".to_string(), b"", b"MKVLA")];
+    let subjects = vec![FastaRecord::new("s".to_string(), b"", b"MKVLAWO")];
+    let recount = |phi: bool| {
+        let mut list = BlastpHspList {
+            oid: 0,
+            query_index: 0,
+            hsps: vec![
+                hsp(
+                    5,
+                    8,
+                    vec![GapEditOp::Sub(5), GapEditOp::Ins(2), GapEditOp::Sub(1)],
+                ),
+                hsp(4, 4, vec![GapEditOp::Sub(4)]),
+                hsp(5, 8, vec![GapEditOp::Sub(6), GapEditOp::Ins(2)]),
+            ],
+            best_evalue: 0.0,
+        };
+        list.hsps[1].num_ident = 1;
+        list.hsps[2].num_ident = 1;
+        let mut hit_list = BlastpHitList::new(10);
+        hit_list.update(list);
+        let mut hit_lists = vec![Some(hit_list)];
+        let mut engine_counts = super::super::seqalign::EngineCounts::default();
+        let shown_queries = ShownQueries {
+            records: &queries,
+            bioseq: None,
+            phi_shown: &[],
+        };
+        let shown_subjects = ShownSubjects::Records(&subjects);
+        if phi {
+            recount_shown_identities::<true>(
+                &mut hit_lists,
+                shown_queries,
+                shown_subjects,
+                ScoringMatrix::Blosum62,
+                false,
+                &mut engine_counts,
+            );
+        } else {
+            recount_shown_identities::<false>(
+                &mut hit_lists,
+                shown_queries,
+                shown_subjects,
+                ScoringMatrix::Blosum62,
+                false,
+                &mut engine_counts,
+            );
+        }
+        let hsps = hit_lists[0].take().unwrap().hsplist_array[0].hsps.clone();
+        (hsps, engine_counts)
+    };
+    let (hsps, engine_counts) = recount(true);
+    // MKVLA--- against MKVLA--W: 5 + 2 identities (internal subject gap matches `-`), the `-`
+    // against W neither.
+    assert_eq!((hsps[0].num_ident, hsps[0].num_positives), (7, 7));
+    assert_eq!(hsps[0].mismatch, -1);
+    assert_eq!(hsps[0].identity, 87.5);
+    assert_eq!(hsps[0].gap_letters(), 2);
+    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 5);
+    assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
+    // Trailing `Ins(2)` is a subject end gap (spaces, not `-`), so `-` past the query end does not
+    // match it (`alnvec.cpp:361-373`).
+    assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (5, 5));
+    assert_eq!(hsps[2].mismatch, 1);
+    let (hsps, engine_counts) = recount(false);
+    assert_eq!(
+        (hsps[0].num_ident, hsps[0].num_positives, hsps[0].mismatch),
+        (5, 5, 0)
+    );
+    assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 0);
+    assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
+    assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (1, 5));
 }

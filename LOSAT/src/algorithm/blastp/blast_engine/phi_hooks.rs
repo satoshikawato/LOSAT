@@ -28,11 +28,14 @@ use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::encoding::EncodedProtein;
 use crate::algorithm::blastp::gapalign::BlastpPreliminaryHsp;
 use crate::algorithm::blastp::hsp::{
-    update_best_evalue, BlastpHitList, BlastpHsp, BlastpHspList, PhiOccurrenceIndex,
+    edit_script_ends, update_best_evalue, BlastpHitList, BlastpHsp, BlastpHspList,
+    PhiOccurrenceIndex,
 };
 use crate::algorithm::blastp::x_prelim_compact::{PhiPrelimOrdinal, XPrelimHsp};
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
-use crate::algorithm::phi_search::engine::{self, PhiHsp, PhiSearch, PhiSetup, PhiSetupError};
+use crate::algorithm::phi_search::engine::{
+    self, PhiHsp, PhiLink, PhiSearch, PhiSetup, PhiSetupError,
+};
 use crate::algorithm::phi_search::pattern::PhiError;
 use crate::algorithm::phi_search::stats;
 use crate::algorithm::pssm_search::gapalign::PssmGapScratch;
@@ -43,6 +46,8 @@ use crate::algorithm::tblastx::lookup::{
 };
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::seq_range;
+use crate::common::GapEditOp;
+use crate::config::ScoringMatrix;
 
 thread_local! {
     static PHI_SCRATCH: RefCell<PssmGapScratch> = RefCell::new(PssmGapScratch::new());
@@ -235,7 +240,8 @@ impl PhiCall {
     /// Splits every searched query's final hit list into one hit list per pattern occurrence
     /// (`PHIBlast_HSPResultsSplit`), consuming each HSP's `PhiOccurrenceIndex` attached at
     /// `phi_traceback` (and resetting `subject_frame` to `0`).
-    /// Called after `finish_hit_lists`, `report_values`, and `shift_hsp_to_records`.
+    /// Called after `finish_hit_lists` and `report_values`, and before `remap_subject_past_end`
+    /// and `shift_hsp_to_records`.
     #[cold]
     #[inline(never)]
     pub(super) fn split_occurrences(&mut self, hit_lists: &mut [Option<BlastpHitList>]) {
@@ -261,6 +267,64 @@ impl PhiCall {
     pub(super) fn occurrence_lists(&self, q_idx: usize) -> &[Option<BlastpHitList>] {
         self.occurrence_lists.get(q_idx).map_or(&[], Vec::as_slice)
     }
+
+    /// Mutable per-occurrence final hit lists of every query, for shifting into record coordinates
+    /// after `split_occurrences` and `remap_subject_past_end`.
+    pub(super) fn occurrence_lists_mut(&mut self) -> &mut [Vec<Option<BlastpHitList>>] {
+        &mut self.occurrence_lists
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1639
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1100-1233
+    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:3082-3097
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-849
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+    /// Remaps every `-subject` PHI-BLAST HSP whose Seq-align runs past the end of its searched
+    /// subject sequence (`s_RemapToSubjectLoc` / `RemapAlignToLoc` / `CSeq_loc_Mapper_Base::Map`).
+    ///
+    /// Runs after `split_occurrences` (so subject order keeps the original scores) and before
+    /// `shift_hsp_to_records` (so coordinates are in searched-sequence space). A `-db` search never
+    /// runs `s_RemapToSubjectLoc` (`CanReturnPartialSequence()` is false).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn remap_subject_past_end(
+        &mut self,
+        query_records: &[crate::blastinput::fasta_reader::FastaRecord],
+        args: &ResolvedBlastpArgs,
+        shown_subjects: super::ShownSubjects<'_>,
+        encoded_subjects: &[EncodedProtein],
+    ) {
+        let bioseq = args
+            .psi_search
+            .as_deref()
+            .and_then(|psi| psi.bioseq_letters.as_deref());
+        let queries = super::ShownQueries {
+            records: query_records,
+            bioseq,
+            phi_shown: &self.shown_gaps[..],
+        };
+        let matrix = args.scoring.matrix;
+        for occ_lists in &mut self.occurrence_lists {
+            for hit_list in occ_lists.iter_mut().flatten() {
+                let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                for hsp_list in &mut hit_list.hsplist_array[..count] {
+                    for hsp in &mut hsp_list.hsps {
+                        let subject_len = encoded_subjects[hsp.s_idx as usize].aa_len;
+                        if hsp.seqalign_ends().1 > subject_len {
+                            remap_hsp_subject_past_end(
+                                hsp,
+                                subject_len,
+                                queries,
+                                shown_subjects,
+                                matrix,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// How the call's PHI-BLAST setup ends.
@@ -273,23 +337,15 @@ pub(super) enum PhiStart {
     EngineError { query: usize, text: String },
 }
 
-/// What LOSAT's limits of PHI-BLAST read besides the options (`phi_limits`): the call's formats
-/// and its subjects.
+/// What LOSAT's limits of PHI-BLAST read besides the options (`phi_limits`): the call's formats.
 pub(super) struct PhiLimits<'a> {
     formats: &'a [super::BlastpReport],
-    subject_source: super::BlastpSubjectSource<'a>,
 }
 
 impl<'a> PhiLimits<'a> {
-    /// The limits' inputs: the call's formats and subjects.
-    pub(super) fn new(
-        formats: &'a [super::BlastpReport],
-        subject_source: super::BlastpSubjectSource<'a>,
-    ) -> Self {
-        Self {
-            formats,
-            subject_source,
-        }
+    /// The limits' inputs: the call's formats.
+    pub(super) fn new(formats: &'a [super::BlastpReport]) -> Self {
+        Self { formats }
     }
 }
 
@@ -333,18 +389,15 @@ pub(super) fn phi_call(
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-900
 /// LOSAT's limits of PHI-BLAST (item PS8a; their order after NCBI's errors is `phi_call`'s):
 /// outfmt 5 and 11 of the round (a later item, PS8b) and `-html` (NCBI's HTML PHI report is not
 /// ported yet), whatever is searched. Then only where the
 /// round is searched (`searched`: NCBI's table has a Karlin block for the matrix and gap costs;
-/// without it round 1 is the run's last whatever `-num_iterations` and `-sum_stats` say, probes
-/// `k.pam.it3.0`, `k.pam.ss3.0`): the rounds after it (PS8b), `-sum_stats true` (NCBI links the
-/// preliminary HSPs with the pattern's Karlin block and reaps them by the linked e-values; probe
-/// `op.sumstats.6`) and a subject longer than `MAX_DBSEQ_LEN` (NCBI's parts), both item PS8a-2.
-/// Outfmt 8, 9 and 12 are no exception: NCBI's engine error of their Seq-annot comes only where an
-/// alignment is found (`report_write::write_phi_report`; `-sum_stats true` with outfmt 8 ends with
-/// exit status 0 and no output, probe `PS/tmp/fix8a/ncbi5/k.ss.8`).
+/// without it round 1 is the run's last whatever `-num_iterations` says, probe `k.pam.it3.0`):
+/// the rounds after it (PS8b). Outfmt 8, 9 and 12 are no exception: NCBI's engine error of their
+/// Seq-annot comes only where an alignment is found (`report_write::write_phi_report`;
+/// `-sum_stats true` with outfmt 8 ends with exit status 0 and no output where nothing survives
+/// the linking, probe `PS/tmp/fix8a/ncbi5/k.ss.8`).
 fn phi_limits(
     args: &ResolvedBlastpArgs,
     limits: &PhiLimits<'_>,
@@ -369,19 +422,11 @@ fn phi_limits(
     if !searched {
         return None;
     }
-    if let Some(rounds) = args.psi_rounds.as_deref() {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with -num_iterations {} is not supported by LOSAT's {program} yet",
-            rounds.num_iterations
-        ));
-    }
-    if args.sum_stats {
-        return Some(anyhow::anyhow!(
-            "-phi_pattern with -sum_stats true is not supported by LOSAT's {program} yet"
-        ));
-    }
-    let (what, length) = limits.subject_source.longest_split()?;
-    Some(super::too_long_phi_subject_refusal(&what, length))
+    let rounds = args.psi_rounds.as_deref()?;
+    Some(anyhow::anyhow!(
+        "-phi_pattern with -num_iterations {} is not supported by LOSAT's {program} yet",
+        rounds.num_iterations
+    ))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:507-532
@@ -488,6 +533,18 @@ pub(super) fn phi_start(
             }
         }
     }
+    // psiblast's `-sum_stats true`: each batch's search links with its first query's context.
+    if args.sum_stats {
+        for batch in &batches {
+            if let Some(Some(search)) = searches.get_mut(batch.searched) {
+                search.link = Some(phi_link(
+                    args,
+                    search,
+                    query_frames[batch.first()][0].aa_len,
+                ));
+            }
+        }
+    }
     let mut shown_gaps = vec![None; query_frames.len()];
     for batch in batches.iter().filter(|batch| batch.shows_gaps()) {
         shown_gaps[batch.searched] =
@@ -504,8 +561,139 @@ pub(super) fn phi_start(
     }))
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:625-646
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:870-873
+/// psiblast's `-sum_stats true` for the search `search` of a batch whose first query has
+/// `first_length` letters (`engine::PhiLink`): the preliminary stage's linking parameters with the
+/// smallest cutoff of the initial words as the small-gap cutoff (`stats::word_cutoff`), the PHI
+/// block's context of the batch's first query (`stats::link_context`: every PHI HSP is in context
+/// 0), and `-evalue` as the preliminary e-value.
+#[cold]
+#[inline(never)]
+fn phi_link(args: &ResolvedBlastpArgs, search: &PhiSearch, first_length: usize) -> PhiLink {
+    PhiLink {
+        params: crate::core::link_hsps::EvenGapLinkParams::preliminary(stats::word_cutoff(
+            args.gap_trigger_bits,
+            &search.karlin,
+            search.cutoff,
+        )),
+        context: stats::link_context(
+            &search.karlin,
+            first_length,
+            search.pattern.min_match_length,
+            search.search_space,
+        ),
+        prelim_evalue: args.evalue,
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:476-593
+/// The preliminary HSPs of the search `search` on one subject (`subject`: its `length` letters,
+/// then its sentinel) as NCBI's preliminary stage leaves them for the hit lists, with the
+/// subject's count of pattern hits (NCBI's `lookup_hits`): a subject of at most `MAX_DBSEQ_LEN`
+/// letters searched whole (`PhiSearch::prelim`), a longer one in NCBI's overlapping parts
+/// (`long_subject_prelim`); then psiblast's `-sum_stats true` (`PhiSearch::link_preliminary`).
+/// The one producer of a subject's preliminary list: the traceback calls it again for the
+/// subjects of the kept lists and selects the kept HSPs by their position in it
+/// (`PhiPrelimOrdinal`, `select_kept_prelim`).
+fn subject_prelim(
+    search: &PhiSearch,
+    subject: &[u8],
+    length: usize,
+    scratch: &mut PssmGapScratch,
+) -> std::result::Result<(Vec<PhiHsp>, usize), PhiError> {
+    let (mut hsps, hits) = if length > crate::core::subject_split::MAX_DBSEQ_LEN {
+        long_subject_prelim(search, subject, length, scratch)?
+    } else {
+        search.prelim(subject, length, scratch)?
+    };
+    search.link_preliminary(&mut hsps, length);
+    Ok((hsps, hits))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:221-276
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:516-593
+/// A subject longer than `MAX_DBSEQ_LEN` in NCBI's parts (`HardSplitState` of the full range: parts
+/// of `MAX_DBSEQ_LEN` letters overlapping by `DBSEQ_CHUNK_OVERLAP`, the last to the end), each
+/// searched as a subject of its own letters (`PhiSearch::prelim` on the subject from the part's
+/// start: its pattern hits counted, a hit in an overlap once per part, and its alignments ending at
+/// the part's ends), its HSPs moved by the part's start (`Blast_HSPListAdjustOffsets`) and merged
+/// into the parts before by blastp's merge of a split subject (`merge_prelim_subject_chunks`,
+/// `Blast_HSPListsMerge` with the part's overlap). An HSP merged with one of the next part keeps
+/// its own occurrence and subject hit length (`pat_info`), and takes the other's pattern starts
+/// and score where that scores higher (`s_BlastMergeTwoHSPs`), which the traceback aligns from.
+#[cold]
+#[inline(never)]
+fn long_subject_prelim(
+    search: &PhiSearch,
+    subject: &[u8],
+    length: usize,
+    scratch: &mut PssmGapScratch,
+) -> std::result::Result<(Vec<PhiHsp>, usize), PhiError> {
+    use crate::core::subject_split::{HardSplitState, DBSEQ_CHUNK_OVERLAP};
+    let mut split = HardSplitState::default();
+    split.start(length, vec![(0, length as i32)], false);
+    // Every part's HSPs, by the ordinal that their preliminary view carries through the merge.
+    let mut found: Vec<PhiHsp> = Vec::new();
+    let mut combined: Vec<BlastpPreliminaryHsp> = Vec::new();
+    let mut incoming: Vec<BlastpPreliminaryHsp> = Vec::new();
+    let mut hits = 0;
+    while let Some(part) = split.next_chunk(DBSEQ_CHUNK_OVERLAP) {
+        let offset = part.offset as i32;
+        let (hsps, part_hits) = search.prelim(&subject[part.offset..], part.letters(), scratch)?;
+        hits += part_hits;
+        if hsps.is_empty() {
+            continue;
+        }
+        incoming.clear();
+        for mut hsp in hsps {
+            hsp.subject_start += offset;
+            hsp.subject_end += offset;
+            hsp.s_pattern_offset += offset;
+            incoming.push(
+                preliminary_of(&hsp, 0, 0, 0)
+                    .with_phi_ordinal(PhiPrelimOrdinal::new(found.len()))
+                    .hsp,
+            );
+            found.push(hsp);
+        }
+        super::prelim_kernel::merge_prelim_subject_chunks(
+            &mut combined,
+            &mut incoming,
+            offset,
+            part.overlap as i32,
+            true,
+        );
+    }
+    let hsps = combined
+        .iter()
+        .map(|merged| {
+            let ordinal =
+                PhiPrelimOrdinal::of(merged).expect("every PHI part HSP carries its ordinal");
+            let own = &found[ordinal.index()];
+            PhiHsp {
+                occurrence: own.occurrence,
+                s_pattern_length: own.s_pattern_length,
+                q_pattern_offset: merged.gapped_query_start,
+                s_pattern_offset: merged.gapped_subject_start,
+                query_start: merged.query_start,
+                query_end: merged.query_end,
+                subject_start: merged.subject_start,
+                subject_end: merged.subject_end,
+                score: merged.raw_score,
+                evalue: 0.0,
+                bit_score: 0.0,
+                num: 1,
+                edit_script: Vec::new(),
+            }
+        })
+        .collect();
+    Ok((hsps, hits))
+}
+
 /// The preliminary HSP that the hit lists keep for a PHI HSP of query `q_idx` and subject
-/// `s_idx`: its extent and score (the e-value of the preliminary stage is 0, NCBI computes none).
+/// `s_idx`: its extent, score and preliminary e-value (0 unless `-sum_stats true` links the
+/// subject's HSPs, `PhiSearch::link_preliminary`).
 fn preliminary_of(hsp: &PhiHsp, q_idx: usize, s_idx: usize, query_length: usize) -> XPrelimHsp {
     XPrelimHsp {
         hsp: BlastpPreliminaryHsp {
@@ -523,7 +711,7 @@ fn preliminary_of(hsp: &PhiHsp, q_idx: usize, s_idx: usize, query_length: usize)
             q_idx: q_idx as u32,
             s_idx: s_idx as u32,
         },
-        e_value: 0.0,
+        e_value: hsp.evalue,
     }
 }
 
@@ -564,8 +752,9 @@ pub(super) fn phi_prelim(
             let Some(search) = search else {
                 continue;
             };
-            let found = PHI_SCRATCH
-                .with(|scratch| search.prelim(letters, subject.aa_len, &mut scratch.borrow_mut()));
+            let found = PHI_SCRATCH.with(|scratch| {
+                subject_prelim(search, letters, subject.aa_len, &mut scratch.borrow_mut())
+            });
             let (hsps, hits) = match found {
                 Ok(found) => found,
                 Err(PhiError::Refusal(message)) | Err(PhiError::Ncbi(message)) => {
@@ -583,7 +772,7 @@ pub(super) fn phi_prelim(
                 continue;
             }
             let query_length = contexts[q_idx].aa_len;
-            let list = BlastpHspList {
+            let mut list = BlastpHspList {
                 oid: s_idx as u32,
                 query_index: q_idx as u32,
                 hsps: hsps
@@ -596,6 +785,8 @@ pub(super) fn phi_prelim(
                     .collect(),
                 best_evalue: 0.0,
             };
+            // 0 without sum statistics; the linked sets' best (`BLAST_LinkHsps`) with them.
+            update_best_evalue(&mut list);
             subject_result.x_compact_hsp_lists.push((q_idx, list));
         }
     };
@@ -716,8 +907,7 @@ pub(super) fn phi_traceback(
             let mut subject = Vec::with_capacity(residues.len() + 1);
             subject.extend_from_slice(residues);
             subject.push(0);
-            let (all_hsps, _) = search
-                .prelim(&subject, residues.len(), &mut scratch)
+            let (all_hsps, _) = subject_prelim(search, &subject, residues.len(), &mut scratch)
                 .map_err(|error| match error {
                     PhiError::Refusal(message) | PhiError::Ncbi(message) => {
                         anyhow::anyhow!("{message}")
@@ -749,7 +939,7 @@ pub(super) fn phi_traceback(
                         preliminary_of(&hsp, q_idx, list.oid as usize, ctx.aa_len).hsp;
                     preliminary.query_end = hsp.query_end;
                     preliminary.subject_end = hsp.subject_end;
-                    let mut final_hsp = crate::algorithm::pssm_search::traceback0::final_hsp(
+                    let mut final_hsp = phi_final_hsp(
                         &preliminary,
                         hsp.edit_script,
                         query_nomask,
@@ -758,6 +948,9 @@ pub(super) fn phi_traceback(
                     );
                     final_hsp.e_value = hsp.evalue;
                     final_hsp.bit_score = hsp.bit_score;
+                    // The linked set's size of `-sum_stats true` (`sum_n`), kept from the
+                    // preliminary stage: the PHI traceback does not link again.
+                    final_hsp.num = hsp.num;
                     final_hsp.with_phi_occurrence(PhiOccurrenceIndex::new(hsp.occurrence))
                 })
                 .collect();
@@ -777,6 +970,305 @@ pub(super) fn phi_traceback(
         args.traceback_hitlist_size(),
         sorts_results,
     ))
+}
+
+/// The final HSP of a traced PHI-BLAST HSP (`pssm_search::traceback0::final_hsp`) on the letters
+/// `query` and `subject`. The edit script of an HSP that the merge of a long subject's parts gave
+/// the pattern starts of another occurrence (`long_subject_prelim`) may read past the last letter
+/// of either (`BlastpHsp::seqalign_ends`): its counts then read the gap residue there and compare
+/// the rows as NCBI's reports do (`padded_final_hsp`).
+#[inline]
+fn phi_final_hsp(
+    preliminary: &BlastpPreliminaryHsp,
+    edit_script: Vec<GapEditOp>,
+    query: &[u8],
+    subject: &[u8],
+    matrix: ScoringMatrix,
+) -> BlastpHsp {
+    let (q_end, s_end) = edit_script_ends(
+        preliminary.query_start as usize,
+        preliminary.subject_start as usize,
+        &edit_script,
+    );
+    let mut hsp = if q_end <= query.len() && s_end <= subject.len() {
+        crate::algorithm::pssm_search::traceback0::final_hsp(
+            preliminary,
+            edit_script,
+            query,
+            subject,
+            matrix,
+        )
+    } else {
+        padded_final_hsp(
+            preliminary,
+            edit_script,
+            query,
+            subject,
+            matrix,
+            q_end,
+            s_end,
+        )
+    };
+    hsp.seqalign_ends_from_ops = (q_end, s_end) != (hsp.q_end, hsp.s_end);
+    hsp
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:282-300
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// `phi_final_hsp` of an edit script that reads up to the 0-based ends `q_end` and `s_end`, past
+/// the last letter of `query` or `subject`: the counts on the letters followed by gap residues
+/// up to those ends, the gap character that NCBI's alignment vector shows there. NCBI's core
+/// counts no identities for PHI-BLAST (`s_PHITracebackFromHSPList`); its reports compare the
+/// rows, where a gap residue facing a gap of the other row (an insertion past the query's end, a
+/// deletion past the subject's) is an identity and a positive, as the recount of the reports
+/// counts it where it counts the HSP again (`recount_shown_identities` of a PHI-BLAST call).
+#[cold]
+#[inline(never)]
+fn padded_final_hsp(
+    preliminary: &BlastpPreliminaryHsp,
+    edit_script: Vec<GapEditOp>,
+    query: &[u8],
+    subject: &[u8],
+    matrix: ScoringMatrix,
+    q_end: usize,
+    s_end: usize,
+) -> BlastpHsp {
+    use crate::utils::matrix::ncbistdaa::GAP;
+    // Only a sequence whose letters end before the edit script's is copied.
+    fn padded(letters: &[u8], end: usize) -> std::borrow::Cow<'_, [u8]> {
+        if end <= letters.len() {
+            return std::borrow::Cow::Borrowed(letters);
+        }
+        let mut padded = Vec::with_capacity(end);
+        padded.extend_from_slice(letters);
+        padded.resize(end, GAP);
+        std::borrow::Cow::Owned(padded)
+    }
+    let (query, subject) = (padded(query, q_end), padded(subject, s_end));
+    let mut hsp = crate::algorithm::pssm_search::traceback0::final_hsp(
+        preliminary,
+        edit_script,
+        &query,
+        &subject,
+        matrix,
+    );
+    // The internal gap columns whose other row shows a gap residue: identities and positives of
+    // the rows. End gaps are rendered as spaces, not `-`, so they do not match a `-` gap residue
+    // on the other row (`alnvec.cpp:361-373`).
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let q_span = crate::report::serial::seqalign::row_end_gaps(
+        ops,
+        crate::report::serial::seqalign::AlignRow::Query,
+    )
+    .span(hsp.length);
+    let s_span = crate::report::serial::seqalign::row_end_gaps(
+        ops,
+        crate::report::serial::seqalign::AlignRow::Subject,
+    )
+    .span(hsp.length);
+    let (mut q, mut s, mut col) = (
+        preliminary.query_start as usize,
+        preliminary.subject_start as usize,
+        0usize,
+    );
+    let mut facing_gaps = 0usize;
+    for op in ops {
+        let n = op.num() as usize;
+        match *op {
+            GapEditOp::Sub(_) => {
+                q += n;
+                s += n;
+                col += n;
+            }
+            GapEditOp::Ins(_) => {
+                for offset in 0..n {
+                    let c = col + offset;
+                    if c >= s_span.0 && c < s_span.1 && query[q + offset] == GAP {
+                        facing_gaps += 1;
+                    }
+                }
+                q += n;
+                col += n;
+            }
+            GapEditOp::Del(_) => {
+                for offset in 0..n {
+                    let c = col + offset;
+                    if c >= q_span.0 && c < q_span.1 && subject[s + offset] == GAP {
+                        facing_gaps += 1;
+                    }
+                }
+                s += n;
+                col += n;
+            }
+        }
+    }
+    if facing_gaps > 0 {
+        hsp.num_ident += facing_gaps;
+        hsp.num_positives += facing_gaps;
+        hsp.mismatch -= facing_gaps as i64;
+        hsp.identity = (hsp.num_ident as f64 * 100.0) / hsp.length as f64;
+    }
+    hsp
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1100-1233
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:3082-3097
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-849
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+/// Truncates one `-subject` PHI-BLAST HSP whose edit script runs past `subject_len`:
+/// - `Sub` subject positions `>= subject_len` become subject gaps (`Ins`, merged with adjacent
+///   `Ins` as `CAlnMap::GetAlnChunks` merges consecutive gap segments on one row);
+/// - trailing `Del` subject positions `>= subject_len` become trailing all-gap columns
+///   (`starts = [-1, -1]` in NCBI's mapped Dense-seg, carried as `hsp.length - ops_len` and
+///   rendered as spaces on both rows);
+/// - scores are invalidated (`x_InvalidateScores`: `raw_score = -1`, `bit_score = -1.0`,
+///   `e_value = -1.0`, `num = 1`, and `qcovhsp` reads the Seq-align query span via `hsp.q_end`);
+/// - identities, positives, gaps, gap openings and mismatches are recounted on the remapped rows
+///   with end gaps on both rows read as spaces (`b' '`).
+#[cold]
+#[inline(never)]
+fn remap_hsp_subject_past_end(
+    hsp: &mut BlastpHsp,
+    subject_len: usize,
+    queries: super::ShownQueries<'_>,
+    shown_subjects: super::ShownSubjects<'_>,
+    matrix: ScoringMatrix,
+) {
+    let (seqalign_q_end, _) = hsp.seqalign_ends();
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let mut remapped: Vec<GapEditOp> = Vec::with_capacity(ops.len() + 1);
+    let mut s = hsp.s_start.saturating_sub(1);
+    let mut both_gaps = 0usize;
+    let push_ins = |out: &mut Vec<GapEditOp>, count: u32| {
+        if let Some(GapEditOp::Ins(prev)) = out.last_mut() {
+            *prev += count;
+        } else {
+            out.push(GapEditOp::Ins(count));
+        }
+    };
+    for &op in ops {
+        let n = op.num() as usize;
+        match op {
+            GapEditOp::Sub(count) => {
+                if s + n <= subject_len {
+                    remapped.push(GapEditOp::Sub(count));
+                } else if s < subject_len {
+                    let keep = subject_len - s;
+                    remapped.push(GapEditOp::Sub(keep as u32));
+                    push_ins(&mut remapped, (n - keep) as u32);
+                } else {
+                    push_ins(&mut remapped, count);
+                }
+                s += n;
+            }
+            GapEditOp::Ins(count) => push_ins(&mut remapped, count),
+            GapEditOp::Del(count) => {
+                if s + n <= subject_len {
+                    remapped.push(GapEditOp::Del(count));
+                } else if s < subject_len {
+                    let keep = subject_len - s;
+                    remapped.push(GapEditOp::Del(keep as u32));
+                    both_gaps += n - keep;
+                } else {
+                    both_gaps += n;
+                }
+                s += n;
+            }
+        }
+    }
+    let ops_len: usize = remapped.iter().map(|op| op.num() as usize).sum();
+    let q_span = crate::report::serial::seqalign::row_end_gaps(
+        &remapped,
+        crate::report::serial::seqalign::AlignRow::Query,
+    )
+    .span(ops_len);
+    let s_span = crate::report::serial::seqalign::row_end_gaps(
+        &remapped,
+        crate::report::serial::seqalign::AlignRow::Subject,
+    )
+    .span(ops_len);
+    let query = queries.letters(hsp.q_idx as usize);
+    let subject = shown_subjects.letters(hsp.s_idx as usize);
+    let compared = query
+        .map(super::ShownLetters::case)
+        .unwrap_or_default()
+        .compared_letters();
+    let (mut q_index, mut s_index) = (hsp.q_start.saturating_sub(1), hsp.s_start.saturating_sub(1));
+    let (mut col, mut num_ident, mut num_positives, mut gaps, mut gapopen) = (0usize, 0, 0, 0, 0);
+    for &op in &remapped {
+        let n = op.num() as usize;
+        let (in_query, in_subject) = match op {
+            GapEditOp::Sub(_) => (true, true),
+            GapEditOp::Del(_) => {
+                gapopen += 1;
+                gaps += n;
+                (false, true)
+            }
+            GapEditOp::Ins(_) => {
+                gapopen += 1;
+                gaps += n;
+                (true, false)
+            }
+        };
+        for _ in 0..n {
+            let q_ch = if in_query {
+                let raw = query.and_then(|q| q.get(q_index)).unwrap_or(b'-');
+                compared[usize::from(raw)]
+            } else if col < q_span.0 || col >= q_span.1 {
+                b' '
+            } else {
+                b'-'
+            };
+            let s_ch = if in_subject {
+                subject
+                    .and_then(|sub| sub.get(s_index))
+                    .unwrap_or(b'-')
+                    .to_ascii_uppercase()
+            } else if col < s_span.0 || col >= s_span.1 {
+                b' '
+            } else {
+                b'-'
+            };
+            if q_ch == s_ch {
+                num_ident += 1;
+                num_positives += 1;
+            } else if crate::utils::matrix::protein_display_score(matrix, q_ch, s_ch) > 0 {
+                num_positives += 1;
+            }
+            q_index += usize::from(in_query);
+            s_index += usize::from(in_subject);
+            col += 1;
+        }
+    }
+    let total_length = ops_len + both_gaps;
+    if both_gaps > 0 {
+        // Both rows show the end character (space) on trailing all-gap columns: `b' ' == b' '`
+        // counts as an identity and positive in NCBI's tabular and pairwise reports, while
+        // `GetAlignLengths` excludes these columns as query end gaps (`within_query_range_for_score`).
+        num_ident += both_gaps;
+        num_positives += both_gaps;
+        gaps += both_gaps;
+        gapopen += 1;
+    }
+    hsp.gap_info = Some(remapped);
+    hsp.q_end = seqalign_q_end;
+    hsp.s_end = subject_len;
+    hsp.seqalign_ends_from_ops = false;
+    hsp.length = total_length;
+    hsp.num_ident = num_ident;
+    hsp.num_positives = num_positives;
+    hsp.gapopen = gapopen;
+    hsp.mismatch = total_length as i64 - (num_ident + gaps) as i64;
+    hsp.identity = if total_length > 0 {
+        (num_ident as f64 * 100.0) / total_length as f64
+    } else {
+        0.0
+    };
+    hsp.raw_score = -1;
+    hsp.bit_score = -1.0;
+    hsp.e_value = -1.0;
+    hsp.num = 1;
 }
 
 /// Splits a query's final hit list into one hit list per pattern occurrence

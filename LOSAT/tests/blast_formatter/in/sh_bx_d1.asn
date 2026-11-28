@@ -77,20 +77,20 @@ D8F317A00FD40073F5EC16146771D0'H
             title "p1 subject one"
           },
           inst {
- repr delta,
- mol aa,
- length 4294967295,
- ext delta {
- literal {
- length 20,
- seq-data ncbieaa "DYLTKKIELDDHAAHLLFSA"
- },
- literal {
- length 20,
- seq-data ncbieaa "NRWEVCSKIKQLLDDGIHVV"
- }
- }
- }
+            repr delta,
+            mol aa,
+            length 4294967295,
+            ext delta {
+              literal {
+                length 20,
+                seq-data ncbieaa "DYLTKKIELDDHAAHLLFSA"
+              },
+              literal {
+                length 20,
+                seq-data ncbieaa "NRWEVCSKIKQLLDDGIHVV"
+              }
+            }
+          }
         },
         {
           id {

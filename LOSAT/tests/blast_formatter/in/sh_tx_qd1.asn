@@ -23,20 +23,22 @@ Blast4-archive ::= {
               title "q1 query one"
             },
             inst {
- repr delta,
- mol na,
- length 4294967295,
- ext delta {
- literal {
- length 60,
- seq-data iupacna "CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAGACACGGTCTCGTGCCCAC"
- },
- literal {
- length 60,
- seq-data iupacna "AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAGCGCCGCCATTTCTAGAGA"
- }
- }
- }
+              repr delta,
+              mol na,
+              length 4294967295,
+              ext delta {
+                literal {
+                  length 60,
+                  seq-data iupacna "CGCAGTTGGGTATTGTCCGAGCAATCCGCTATCCTTAAGTAG
+ACACGGTCTCGTGCCCAC"
+                },
+                literal {
+                  length 60,
+                  seq-data iupacna "AATATACTGTTATGAGACATTGGATTTGCCAGCAATGTTAAG
+CGCCGCCATTTCTAGAGA"
+                }
+              }
+            }
           },
           seq {
             id {

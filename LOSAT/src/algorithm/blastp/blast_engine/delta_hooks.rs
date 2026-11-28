@@ -40,11 +40,15 @@ use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 pub(crate) struct DeltaRun {
     options: DeltaOptions,
     lcase_masking: bool,
+    /// The run's `ResolvedBlastpArgs::old_fsc`: `-searchsp` sets the process's OLD_FSC
+    /// (blast_args.cpp:303-307), which the domain search reads too (blast_stat.c:922-923), though
+    /// its options take neither `-searchsp`'s value nor deltablast's other options.
+    old_fsc: bool,
     /// The application's settings (`search_cli`), which the domain database is opened with.
     settings: Mutex<Option<ApplicationSettings>>,
     side: Mutex<Option<Arc<DomainSide>>>,
     /// `-show_domain_hits`: the domain database's report (`PairwiseDatabase`), which the outfmt 0
-    /// prolog and epilog show before `-db`'s (`open_domain_database`).
+    /// prolog and epilog show before `-db`'s (`open_shown_database`).
     shown_database: Mutex<Option<Arc<PairwiseDatabase>>>,
 }
 
@@ -84,6 +88,7 @@ impl std::fmt::Debug for DeltaRun {
         f.debug_struct("DeltaRun")
             .field("options", &self.options)
             .field("lcase_masking", &self.lcase_masking)
+            .field("old_fsc", &self.old_fsc)
             .finish_non_exhaustive()
     }
 }
@@ -145,10 +150,11 @@ pub(super) struct CddPssm {
 }
 
 impl DeltaRun {
-    pub(crate) fn new(options: DeltaOptions, lcase_masking: bool) -> Self {
+    pub(crate) fn new(options: DeltaOptions, lcase_masking: bool, old_fsc: bool) -> Self {
         Self {
             options,
             lcase_masking,
+            old_fsc,
             settings: Mutex::new(None),
             side: Mutex::new(None),
             shown_database: Mutex::new(None),
@@ -160,17 +166,13 @@ impl DeltaRun {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
     }
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:185-193
-    /// The open of `-rpsdb` before the run writes anything (`psi_round::refuse_before_output`):
-    /// with `-show_domain_hits` (`show`) NCBI opens it as a sequence database after the query
-    /// input and `-db`, before its formatter, which reads the database's report for the prolog
-    /// (`shown_database`), so a database that does not open stops the run there (exit status 2,
-    /// nothing written); without it the open's error comes from the domain search (`open_side`,
-    /// after the prolog) and is ignored here. Either way LOSAT refuses a domain database of
-    /// several volumes here (NCBI 2.17.0 searches one, probes `delta2`, `delta2_0` of PS13a's fix
-    /// round 2a).
-    pub(super) fn open_domain_database(&self, show: bool) -> Result<()> {
+    /// LOSAT's refusal of a domain database (`-rpsdb`) of several volumes, made before any search
+    /// (`psi_round::refuse_before_search`; NCBI 2.17.0 searches one, probes
+    /// `delta2`, `delta2_0` of PS13a's fix round 2a): its volumes as the domain search opens them
+    /// (`open_side`, NCBI's open of the domain database in its first search, after the prolog). A
+    /// database that does not open here gets NCBI's error there, at NCBI's place (with
+    /// `-show_domain_hits`, `open_shown_database`'s, before the prolog).
+    pub(super) fn refuse_several_volumes(&self) -> Result<()> {
         let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
             return Ok(());
         };
@@ -179,30 +181,51 @@ impl DeltaRun {
         };
         let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
         let name = crate::seqdb::db_argument_name_bytes(&name_bytes);
-        let mut db = match crate::algorithm::common::database::open_database(
+        if let Ok(db) = crate::algorithm::common::database::open_database(
             name,
             crate::seqdb::SeqType::Protein,
             &settings,
             "DELTABLAST",
         ) {
-            Ok(db) => db,
-            Err(error) if show => return Err(error),
-            Err(_) => return Ok(()),
+            if db.volumes().len() > 1 {
+                bail!(
+                    "a domain database of several volumes is not supported by LOSAT's DELTABLAST"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:185-193
+    /// `-show_domain_hits`: NCBI opens `-rpsdb` as a sequence database after the query input and
+    /// `-db`, before its formatter, which reads the database's report for the outfmt 0 prolog
+    /// (`shown_database`); a database that does not open stops the run there (exit status 2,
+    /// nothing written). `search` calls this where NCBI makes its formatter, before the prolog.
+    pub(super) fn open_shown_database(&self) -> Result<()> {
+        let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
+            return Ok(());
         };
-        if db.volumes().len() > 1 {
-            bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
-        }
-        if show {
-            db.read_name_records(name, false).map_err(|error| {
-                crate::algorithm::common::database::database_error(error, "DELTABLAST")
-            })?;
-            *self
-                .shown_database
-                .lock()
-                .expect("deltablast's domain database report") = Some(Arc::new(
-                crate::algorithm::common::database::pairwise_database(&db),
-            ));
-        }
+        let Some(name) = self.options.domain.db.as_deref() else {
+            return Ok(());
+        };
+        let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
+        let name = crate::seqdb::db_argument_name_bytes(&name_bytes);
+        let mut db = crate::algorithm::common::database::open_database(
+            name,
+            crate::seqdb::SeqType::Protein,
+            &settings,
+            "DELTABLAST",
+        )?;
+        db.read_name_records(name, false).map_err(|error| {
+            crate::algorithm::common::database::database_error(error, "DELTABLAST")
+        })?;
+        *self
+            .shown_database
+            .lock()
+            .expect("deltablast's domain database report") = Some(Arc::new(
+            crate::algorithm::common::database::pairwise_database(&db),
+        ));
         Ok(())
     }
 
@@ -212,7 +235,7 @@ impl DeltaRun {
     }
 
     /// `-show_domain_hits`: the domain database's report for the outfmt 0 prolog and epilog
-    /// (`open_domain_database`); `None` without the option.
+    /// (`open_shown_database`); `None` without the option.
     pub(crate) fn shown_database(&self) -> Option<Arc<PairwiseDatabase>> {
         self.shown_database
             .lock()
@@ -301,6 +324,10 @@ impl DeltaRun {
         let mut args: BlastpArgs = (*self.options.domain).clone();
         args.matrix_search = Some(settings.matrix_search.clone());
         let mut resolved = args.check_options(diagnostics)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:922-923
+        // The process's OLD_FSC, which deltablast's `-searchsp` sets (row `db.dl.fsc.6`): the
+        // domain search then has no Gumbel block, as its own resolve gives only for the variable.
+        resolved.old_fsc = self.old_fsc;
         let mut outputs = ReportOutputs {
             formats: Vec::new(),
             diagnostics,

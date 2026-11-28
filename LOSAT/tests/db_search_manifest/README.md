@@ -21,7 +21,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   after which every reading frame keeps a letter after its part, for exception 21 with the freed letters stored as `X`
   or `N`; for exception 3 the same volume with zero bytes after its last memory page; for exception 19 the hit list
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
-  exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 35 the letters
+  exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
   of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter), where NCBI's own
   run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31 and 35);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
@@ -104,7 +104,10 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   cells: NCBI's stdout of the same command, or with `ncbi-near: ROW_ID` that of the `ncbi` row ROW_ID of the same
   outfmt (a near input that NCBI runs to its end, for example the copy row of the batches that LOSAT writes before it
   refuses, or line WQA D10's near input, whose refused batch NCBI's reader stops at), and with
-  `ncbi-near: ROW_ID first N bytes` its first N bytes. Where NCBI crashes on the row's own command,
+  `ncbi-near: ROW_ID first N bytes` its first N bytes (line RG item T4b-f: where LOSAT refuses after the prolog
+  that BLASTP, PSIBLAST, RPSBLAST and TBLASTN write before their first batch, the prolog of a search of the same
+  database and outfmt; rows `db.pro.*` and `db.id.pro.*` are such searches with a query without hits). Where NCBI
+  crashes on the row's own command,
   its stdout depends on where the crash cuts it: `freeze` stops on such a run, and the row takes a near row (or has
   empty stdout cells where LOSAT writes nothing before it refuses).
 - `db`: path relative to LOSAT/ (an empty cell is `-db ""`; names separated by spaces are one `-db` argument;

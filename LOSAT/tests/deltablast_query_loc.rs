@@ -1,5 +1,5 @@
 //! `losat deltablast -query_loc` past NCBI BLAST+'s alignment of conserved domains (series PR, item PS13b;
-//! PD-LOSAT-NCBI-DEFECTS approved exception 35, `Q-DL-QLOC=B`): where some kept domain hit of a range NCBI writes past
+//! PD-LOSAT-NCBI-DEFECTS approved exception 37, `Q-DL-QLOC=B`): where some kept domain hit of a range NCBI writes past
 //! the array of its alignment (NCBI 2.17.0 crashes), LOSAT completes the search on the range. Its domain section
 //! (`-show_domain_hits`) is rpsblast `-query_loc`'s, in the record's coordinates, and its rounds are those of the
 //! range's letters as a query of their own, at the range's coordinates: the frozen NCBI run of those letters

@@ -115,30 +115,16 @@ pub(super) fn search_rounds(
                 .as_deref()
                 .filter(|_| batches.stop_batch.is_some())
             {
-                refuse_before_output(args, subject_source)?;
+                refuse_before_search(args, subject_source)?;
                 outputs.diagnostics.write_all(warnings)?;
-                if let Err(error) = delta.open_domain_side(&mut *outputs.diagnostics) {
-                    if is_ncbi_stop(&error) {
-                        write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
-                    }
-                    return Err(error);
-                }
-                let stop = batches.stop.expect("stop").1;
-                if is_ncbi_stop(&stop) {
-                    write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
-                }
-                return Err(stop);
+                delta.open_domain_side(&mut *outputs.diagnostics)?;
+                return Err(batches.stop.expect("stop").1);
             }
-            // The request of a batch that NCBI made a query factory of, before any output; NCBI's
-            // stream that throws while it writes the request (`encoder::NullElement`) ends the
-            // run after the prolog (psiblast_app.cpp:506, 340).
-            if let Err(error) = write_stop_request() {
-                if error.is::<crate::cli::NativeError>() {
-                    write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
-                }
-                return Err(error);
-            }
-            write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
+            // The prologs of the first report, then the request of a batch that NCBI made a query
+            // factory of; NCBI's stream that throws while it writes the request
+            // (`encoder::NullElement`) ends the run after the prolog (psiblast_app.cpp:506, 340).
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+            write_stop_request()?;
             // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
             // `in_pssm_files`: the loop writes the PSSM of each round at its start, the input PSSM
             // of `-in_pssm` in round 1)
@@ -249,11 +235,12 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
     }
 }
 
-/// deltablast's refusals that the inputs decide before any search, made before the run writes
-/// anything: a subject set (`-subject`) of more records than `-max_target_seqs` (the round-1
-/// search, `RoundResults`), and a domain database of several volumes; with `-show_domain_hits`
-/// NCBI's error of a domain database that does not open (`DeltaRun::open_domain_database`).
-fn refuse_before_output(
+/// deltablast's refusals that the inputs decide, made before any search: a subject set
+/// (`-subject`) of more records than `-max_target_seqs` (the round-1 search, `RoundResults`), and
+/// a domain database of several volumes (`DeltaRun::refuse_several_volumes`). With `-outfmt 0`
+/// they follow the start of the report, which `search` writes before the first query batch, where
+/// NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`), as the other refusals at the search.
+fn refuse_before_search(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
 ) -> Result<()> {
@@ -265,7 +252,7 @@ fn refuse_before_output(
         );
     }
     if let Some(delta) = args.delta.as_deref() {
-        delta.open_domain_database(delta.show_domain_hits())?;
+        delta.refuse_several_volumes()?;
     }
     Ok(())
 }
@@ -490,8 +477,7 @@ fn pssm_round_args(
 /// statistics of the whole set. LOSAT searches each subject in a call of its own that reads those
 /// statistics (`ResolvedBlastpArgs::whole_subject_set`). The preliminary stage of NCBI's one
 /// search keeps the best `-max_target_seqs` subjects of the set only, which separate searches do
-/// not: a larger set is LOSAT's refusal, made before the run writes anything
-/// (`refuse_before_output`).
+/// not: a larger set is LOSAT's refusal, made before any search (`refuse_before_search`).
 struct RoundResults<'s> {
     count: usize,
     whole_subject_set: Option<(i64, i32)>,
@@ -619,13 +605,6 @@ fn round_reports<'r>(
     }
 }
 
-/// Whether `error` is an NCBI error that stops a deltablast batch after NCBI's `PrintProlog`
-/// (`deltablast_app.cpp:288`), rather than a LOSAT refusal before any report is written.
-fn is_ncbi_stop(error: &anyhow::Error) -> bool {
-    error.is::<crate::cli::NativeError>()
-        || error.is::<crate::algorithm::common::database::ErrorAfterPosts>()
-}
-
 /// The error of a failed round's call (`error`), with what NCBI writes before it. A header file
 /// that NCBI cannot read fails the round whose results reach it first, at its prefetch, after the
 /// reports of the rounds before (`search`'s rule for the batches): psiblast writes the outfmt 0
@@ -668,7 +647,7 @@ fn round_call_error(
     };
     let delta = args.delta.is_some();
     if calls == 0 {
-        write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
+        write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
     }
     if round == 1 && !delta {
         outputs.diagnostics.write_all(reader_warnings)?;
@@ -677,11 +656,7 @@ fn round_call_error(
     for posts in utf8.iter().chain([&titled]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
-    crate::algorithm::common::database::ErrorAfterPosts::written(
-        failure.error,
-        &mut *outputs.diagnostics,
-        args.archive.as_ref(),
-    )
+    Ok(failure.error)
 }
 
 /// Round 1 of a query of a deltablast batch (`search_delta_batch`), for the query's later rounds
@@ -840,28 +815,18 @@ fn search_delta_batch(
             }
         })
         .collect();
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
-    // Write the pairwise prolog before an NCBI error in batch 0; LOSAT refusals before the
-    // batch's reports leave stdout empty.
-    let with_prolog =
-        |error: anyhow::Error, outputs: &mut ReportOutputs<'_>| -> Result<anyhow::Error> {
-            if *calls == 0 && is_ncbi_stop(&error) {
-                write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
-            }
-            Ok(error)
-        };
     // The error of a domain section's call: as a round's (`round_call_error`, the posts of the
-    // reads of the domain database), after deltablast's prolog where nothing was written.
+    // reads of the domain database), with deltablast's prologs where nothing was reported.
     let domain_call_error = |error: anyhow::Error,
                              domain: &super::delta_hooks::DomainReports,
                              formatted: usize,
                              outputs: &mut ReportOutputs<'_>|
      -> Result<anyhow::Error> {
         if !error.is::<ErrorAfterBatchReports>() {
-            return with_prolog(error, outputs);
+            return Ok(error);
         }
         if formatted == 0 {
-            write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
         }
         round_call_error(
             error,
@@ -877,15 +842,12 @@ fn search_delta_batch(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
-    let domains = match delta.cdd_domains(
+    let domains = delta.cdd_domains(
         &cdd_queries,
         query_input.range_length,
         pool,
         &mut *outputs.diagnostics,
-    ) {
-        Ok(domains) => domains,
-        Err(error) => return Err(with_prolog(error, outputs)?),
-    };
+    )?;
     // `-show_domain_hits`: the calls of the domain sections (`DomainReports`), with deltablast's
     // `-db` as NCBI keeps it for outfmt 7.
     let database_name = subject_source
@@ -918,10 +880,7 @@ fn search_delta_batch(
     let mut first_pssm = None;
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
-        let cdd = match delta.cdd_pssm(args, &plan.request, &cdd_queries[index], domains) {
-            Ok(cdd) => cdd,
-            Err(error) => return Err(with_prolog(error, outputs)?),
-        };
+        let cdd = delta.cdd_pssm(args, &plan.request, &cdd_queries[index], domains)?;
         let mut current = cdd.pssm;
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:328-353
         // NCBI saves the batch's first PSSM only (`SavePssmToFile` of the first query's), its
@@ -942,7 +901,7 @@ fn search_delta_batch(
         let ordinal = query_input.ordinal(query);
         // Round 1's query is that of the PSSM's Bioseq; round 2 starts from it again
         // (`pssm_round_args`), so the round's query is not kept.
-        let round_args = match pssm_round_args(
+        let round_args = pssm_round_args(
             args,
             modes,
             Some(&current),
@@ -956,10 +915,7 @@ fn search_delta_batch(
                 .placements
                 .get(query)
                 .map(|_| &query_records[ordinal]),
-        ) {
-            Ok(round_args) => round_args,
-            Err(error) => return Err(with_prolog(error, outputs)?),
-        };
+        )?;
         for result_index in 0..results.count {
             let (call_args, call_source, call_placements) =
                 results.call(result_index, &round_args, subject_source, subjects);
@@ -991,7 +947,7 @@ fn search_delta_batch(
             if let Some(failure) = call.call_source.database().and_then(|db| {
                 crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb())
             }) {
-                return Err(with_prolog(failure.error(args.app.name()), outputs)?);
+                return Err(failure.error(args.app.name()));
             }
             let searched = search_call(
                 call_args,
@@ -1031,7 +987,7 @@ fn search_delta_batch(
                             outputs,
                         )?);
                     }
-                    return Err(with_prolog(error, outputs)?);
+                    return Err(error);
                 }
             };
             held.push((call, searched));
@@ -1086,9 +1042,7 @@ fn search_delta_batch(
     // `SavePssmToFile` of the batch's first PSSM: after the searches of the batch
     // (`CDeltaBlast::Run` has returned), before its prefetch.
     if let Some(first) = first_pssm.as_ref() {
-        if let Err(error) = write_round_pssm(args, files, first, outputs) {
-            return Err(with_prolog(error, outputs)?);
-        }
+        write_round_pssm(args, files, first, outputs)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
     // The prefetches: with one round the round's results, then the domain sections'
@@ -1160,16 +1114,10 @@ fn search_delta_batch(
                             outputs,
                         )?);
                     }
-                    return Err(with_prolog(error, outputs)?);
+                    return Err(error);
                 }
             }
         }
-    }
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:288
-    // Write the pairwise prolog once all searches and prefetches of batch 0 have passed
-    // LOSAT's refusals; NCBI errors before this point write the prolog above.
-    if *calls == 0 {
-        write_pairwise_prologs(args, subject_source, subject_label, outputs)?;
     }
     // The reports in the order of `formatted`.
     let mut domain_sections = domain_prefetched.into_iter().peekable();
@@ -1303,7 +1251,7 @@ fn run_queries(
         first_pssm_round: if delta.is_some() { 1 } else { 2 },
     };
     if delta.is_some() {
-        refuse_before_output(args, subject_source)?;
+        refuse_before_search(args, subject_source)?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
     // deltablast's `m_AncillaryData`: the Karlin-Altschul blocks that the ASCII PSSM of the first
@@ -1483,6 +1431,7 @@ fn run_queries(
                                             subject_source,
                                             subject_label,
                                             outputs,
+                                            false,
                                         )?;
                                     }
                                     return Err(error);

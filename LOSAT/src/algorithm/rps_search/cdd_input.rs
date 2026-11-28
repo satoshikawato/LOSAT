@@ -195,7 +195,7 @@ impl Hit {
         }
         new_segments.extend(slots.into_iter().flatten());
         // `compare_hitseg_range`: by the subject's start (Rust's stable sort keeps equal starts in
-        // intersection order; PD-LOSAT-NCBI-DEFECTS 1.123 / Owner Q-DL-SEGTIE=A, 2026-11-26).
+        // intersection order; PD-LOSAT-NCBI-DEFECTS 1.127 / Owner Q-DL-SEGTIE=A, 2026-11-26).
         new_segments.sort_by_key(|segment| segment.subject.from);
         self.segments = new_segments;
     }
@@ -372,7 +372,7 @@ pub(crate) fn remove_multiple_cd_hits(mut hits: Vec<Hit>) -> Result<Vec<Hit>, Cd
     // `compare_hits_by_seqid_eval`: the domain's id, then the E-value. Rust's stable sort keeps hits
     // of one domain with one E-value in the order of the domain search's results; NCBI's sort
     // leaves them in the order its C++ library's sort gives, which can trim a hit of the domain
-    // differently (PD-LOSAT-NCBI-DEFECTS, approved difference of version 1.116; Owner, 2026-11-24).
+    // differently (PD-LOSAT-NCBI-DEFECTS, approved difference of version 1.127; Owner, 2026-11-24).
     hits.sort_by(|a, b| {
         compare_ordered(&a.id, &b.id)
             .then_with(|| a.e_value.partial_cmp(&b.e_value).unwrap_or(Ordering::Equal))
@@ -469,7 +469,7 @@ pub(crate) fn build_msa(
 /// range that starts past 1 shifts or spills them into the next hits' rows (NCBI's deterministic
 /// result). Where an index reaches the array's end NCBI writes past its heap block; LOSAT then
 /// places every hit at the range's own coordinates (q - `range_start`; PD-LOSAT-NCBI-DEFECTS
-/// approved exception 35, `Q-DL-QLOC=B`). Without a range, or with one that starts at 1, every
+/// approved exception 37, `Q-DL-QLOC=B`). Without a range, or with one that starts at 1, every
 /// position is inside its row and both placements are the same.
 fn place_cells(
     segments: &[(usize, usize, usize, usize)],

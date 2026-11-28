@@ -22,4 +22,4 @@ letters), `q_head.faa` (a kinase then a serpin), `q_dd.faa` (serpin letters 1-20
 The `o_*.faa` files are the oracles of the rows `db.dl.ql.or.*`: each record is a record of the named query cut to the
 range of its name (`o_serp_100_364.faa` = `q_serpin.faa` letters 100-364, `o_m_100_500.faa` = each record of
 `multi.faa` cut to 100-500, as NCBI's `-query_loc` cuts them), under the record's definition line, so NCBI's run of
-the range's letters as a query of their own (PD-LOSAT-NCBI-DEFECTS exception 35).
+the range's letters as a query of their own (PD-LOSAT-NCBI-DEFECTS exception 37).

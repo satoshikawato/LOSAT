@@ -5,7 +5,7 @@ use super::{
 };
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
-use crate::stats::cutoffs::{cutoff_score, CutoffConversion, SumStatsCutoffs};
+use crate::stats::cutoffs::{cutoff_score, SumStatsCutoffs};
 use crate::stats::karlin_calc::{
     apply_check_ideal, compute_aa_composition, compute_karlin_params_ungapped,
     compute_score_freq_profile_for_matrix, compute_std_aa_composition,
@@ -534,14 +534,7 @@ fn word_cutoff(
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:356-363
         let searchsp = i64::from((length as i32).min(average)) * i64::from(average);
-        cutoff_score(
-            CUTOFF_E_BLASTX,
-            &p.ungapped,
-            searchsp,
-            Some(decay),
-            CutoffConversion::PROTEIN,
-        )
-        .min(trigger)
+        cutoff_score(CUTOFF_E_BLASTX, &p.ungapped, searchsp, Some(decay)).min(trigger)
     }
     .min(p.hit_cutoff_max)
 }
@@ -600,13 +593,7 @@ pub(crate) fn subject_word_cutoff_min(
             word_xdrop_init: 0,
             word_xdrop: 0,
             hit_cutoff: 0,
-            hit_cutoff_max: cutoff_score(
-                options.evalue,
-                &ungapped,
-                lengths.eff_searchsp,
-                None,
-                CutoffConversion::PROTEIN,
-            ),
+            hit_cutoff_max: cutoff_score(options.evalue, &ungapped, lengths.eff_searchsp, None),
         };
         let cutoff = word_cutoff(options, query_length, average, decay, &p);
         minimum = Some(minimum.map_or(cutoff, |m| m.min(cutoff)));
@@ -641,7 +628,7 @@ fn context_cutoffs(
     // (`PreparedQueryBatch::batch_valid_before`). They all read the gapped block and the space
     // of `avg_q` and `n`, so one step gives the state after any number of them
     // (`SumStatsCutoffs::next_valid_context`).
-    let mut sum_stats = SumStatsCutoffs::new(avg_q, n, decay, CutoffConversion::PROTEIN);
+    let mut sum_stats = SumStatsCutoffs::new(avg_q, n, decay);
     if options.gapped && decay != 0.0 && batch.batch_valid_before {
         sum_stats.next_valid_context(&gapped);
     }
@@ -663,13 +650,7 @@ fn context_cutoffs(
                 n,
             )
         } else {
-            cutoff_score(
-                options.evalue,
-                &ka,
-                p.search_space,
-                None,
-                CutoffConversion::PROTEIN,
-            )
+            cutoff_score(options.evalue, &ka, p.search_space, None)
         };
         p.hit_cutoff = p.hit_cutoff_max;
         if options.gapped && decay != 0.0 {

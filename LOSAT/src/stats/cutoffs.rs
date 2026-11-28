@@ -20,49 +20,25 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4049
 pub const K_SMALL_FLOAT: f64 = 1.0e-297;
 
-/// How `BlastKarlinEtoS_simple` turns `ceil(log(K * searchsp / E) / Lambda)` into an `Int4` where C
-/// does not define the conversion: a quotient `K * searchsp / E` past the range of a double
-/// (+inf), NaN, or a score past `Int4`. All eight search programs (BLASTN, TBLASTX, TBLASTN,
-/// BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN) take the single finite-quotient rule of
-/// `PD-LOSAT-NCBI-DEFECTS` approved exception 8:
-///
-/// - `TBLASTX`: approved by the Owner on 2026-11-12 (「Q1=A」, line PS DECISIONS 36).
-/// - `BLASTN` and `PROTEIN` (TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN, with
-///   their PSSM searches): extended to all eight search programs by the Owner on 2026-11-28
-///   (「Q-ETOS8=B」, `PD-LOSAT-NCBI-DEFECTS` version 1.130).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CutoffConversion {
-    /// The finite value: a quotient past the double takes the mathematically equal
-    /// `ln K + ln searchsp - ln E` (NCBI's x86-64 build gives `INT_MIN` there, so its cutoff stays
-    /// 1); a finite quotient keeps NCBI's order of operations, and the score converts with
-    /// Rust's saturating `as` (NaN 0).
-    FiniteQuotient,
-}
-
-impl CutoffConversion {
-    /// BLASTN's rule: the finite value (exception 8, Owner 2026-11-28, Q-ETOS8=B).
-    pub const BLASTN: Self = Self::FiniteQuotient;
-    /// TBLASTX's rule: the finite value (exception 8, Owner 2026-11-12).
-    pub const TBLASTX: Self = Self::FiniteQuotient;
-    /// The rule of TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN, with their PSSM
-    /// searches: the finite value (exception 8, Owner 2026-11-28, Q-ETOS8=B).
-    pub const PROTEIN: Self = Self::FiniteQuotient;
-}
-
 /// `BlastKarlinEtoS_simple`: the score whose e-value is `evalue` in the search space `searchsp`
 /// for the block `kbp`, `BLAST_SCORE_MIN` for a block with a negative Lambda, K or H (below every
-/// caller's starting cutoff of 1). `evalue` is raised to `K_SMALL_FLOAT` first. `conversion` is
-/// the caller's rule for a value C does not define.
+/// caller's starting cutoff of 1). `evalue` is raised to `K_SMALL_FLOAT` first.
+///
+/// How LOSAT handles the three conversions of `ceil(log(K * searchsp / E) / Lambda)` to `Int4`
+/// that C leaves undefined (`PD-LOSAT-NCBI-DEFECTS` approved exception 8: TBLASTX approved by the
+/// Owner on 2026-11-12, 「Q1=A」, line PS DECISIONS 36; extended to all eight search programs —
+/// BLASTN, TBLASTX, TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN, with their PSSM
+/// searches — by the Owner on 2026-11-28, 「Q-ETOS8=B」, version 1.130):
+///
+/// - A quotient `K * searchsp / E` past the range of a double (`+inf`) takes the mathematically
+///   equal finite value `ln K + ln searchsp - ln E` (on x86-64, NCBI's conversion gives `INT_MIN`
+///   there, so its cutoff stays 1). A finite quotient keeps NCBI's order of operations.
+/// - A score past the range of `Int4` converts with Rust's saturating `as i32`.
+/// - `NaN` converts to `0` through Rust's `as i32`.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4041-4064
 #[inline]
-fn karlin_etos_simple(
-    evalue: f64,
-    kbp: &KarlinParams,
-    searchsp: i64,
-    conversion: CutoffConversion,
-) -> i32 {
-    let CutoffConversion::FiniteQuotient = conversion;
+fn karlin_etos_simple(evalue: f64, kbp: &KarlinParams, searchsp: i64) -> i32 {
     if kbp.lambda < 0.0 || kbp.k < 0.0 || kbp.h < 0.0 {
         return BLAST_SCORE_MIN;
     }
@@ -128,7 +104,6 @@ fn raise_cutoff(
     kbp: &KarlinParams,
     searchsp: i64,
     divisor: Option<f64>,
-    conversion: CutoffConversion,
 ) -> bool {
     if kbp.lambda == -1.0 || kbp.k == -1.0 || kbp.h == -1.0 {
         return false;
@@ -141,7 +116,7 @@ fn raise_cutoff(
             Some(divisor) => evalue * divisor,
             None => evalue,
         };
-        es = karlin_etos_simple(e, kbp, searchsp, conversion);
+        es = karlin_etos_simple(e, kbp, searchsp);
     }
     let changed = es > *score;
     if changed {
@@ -154,7 +129,7 @@ fn raise_cutoff(
 /// space `searchsp` when that is higher (`gap_decay`: `None` for NCBI's `dodecay` false,
 /// `Some(rate)` for true), and, when `evalue` was not above 0 or the cutoff did not change, sets
 /// `evalue` to the e-value of the cutoff (divided by the gap decay divisor). A block of -1s
-/// changes neither. `conversion` is the caller's program's rule (`CutoffConversion`).
+/// changes neither.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4090-4150
 fn blast_cutoffs(
@@ -163,10 +138,9 @@ fn blast_cutoffs(
     kbp: &KarlinParams,
     searchsp: i64,
     gap_decay: Option<f64>,
-    conversion: CutoffConversion,
 ) {
     let divisor = single_segment_divisor(gap_decay);
-    if raise_cutoff(score, *evalue, kbp, searchsp, divisor, conversion) {
+    if raise_cutoff(score, *evalue, kbp, searchsp, divisor) {
         let back = evalue_from_raw_score(*score, kbp, searchsp as f64);
         *evalue = match divisor {
             Some(divisor) => back / divisor,
@@ -183,13 +157,7 @@ fn blast_cutoffs(
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:321,360-363
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:916,943
 #[inline]
-pub fn cutoff_score(
-    evalue: f64,
-    kbp: &KarlinParams,
-    searchsp: i64,
-    gap_decay: Option<f64>,
-    conversion: CutoffConversion,
-) -> i32 {
+pub fn cutoff_score(evalue: f64, kbp: &KarlinParams, searchsp: i64, gap_decay: Option<f64>) -> i32 {
     let mut score = 1;
     raise_cutoff(
         &mut score,
@@ -197,7 +165,6 @@ pub fn cutoff_score(
         kbp,
         searchsp,
         single_segment_divisor(gap_decay),
-        conversion,
     );
     score
 }
@@ -217,24 +184,17 @@ pub struct SumStatsCutoffs {
     evalue_hsp: f64,
     searchsp: i64,
     gap_decay_rate: f64,
-    conversion: CutoffConversion,
 }
 
 impl SumStatsCutoffs {
     /// The cutoffs for the average context length `avg_qlen` (NCBI's `Int4` quotient of the
     /// concatenated length by the number of contexts) and the average subject length
     /// `avg_subject_length`.
-    pub fn new(
-        avg_qlen: i32,
-        avg_subject_length: i32,
-        gap_decay_rate: f64,
-        conversion: CutoffConversion,
-    ) -> Self {
+    pub fn new(avg_qlen: i32, avg_subject_length: i32, gap_decay_rate: f64) -> Self {
         Self {
             evalue_hsp: 1.0,
             searchsp: i64::from(avg_qlen.min(avg_subject_length)) * i64::from(avg_subject_length),
             gap_decay_rate,
-            conversion,
         }
     }
 
@@ -251,7 +211,6 @@ impl SumStatsCutoffs {
             kbp,
             self.searchsp,
             Some(self.gap_decay_rate),
-            self.conversion,
         );
         score
     }

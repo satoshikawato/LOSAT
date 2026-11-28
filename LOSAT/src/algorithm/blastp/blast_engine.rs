@@ -770,13 +770,9 @@ fn blastp_cutoff_score_max(
             subject_length_for_hit_cutoff,
         ),
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:942-944
-        None => crate::stats::cutoffs::cutoff_score(
-            expect_value,
-            gapped_params,
-            search_space,
-            None,
-            crate::stats::cutoffs::CutoffConversion::PROTEIN,
-        ),
+        None => {
+            crate::stats::cutoffs::cutoff_score(expect_value, gapped_params, search_space, None)
+        }
     }
 }
 
@@ -1176,7 +1172,6 @@ fn blastp_ungapped_word_cutoff_score_for_context(
         0.0,
         &ctx.karlin_params,
         1.0,
-        crate::stats::cutoffs::CutoffConversion::PROTEIN,
     )
 }
 
@@ -1199,7 +1194,6 @@ pub(super) fn sum_stats_hit_cutoffs(
         avg_qlen,
         avg_subject_length,
         crate::core::link_hsps::BLAST_GAP_DECAY_RATE_GAPPED,
-        crate::stats::cutoffs::CutoffConversion::PROTEIN,
     );
     contexts
         .iter()

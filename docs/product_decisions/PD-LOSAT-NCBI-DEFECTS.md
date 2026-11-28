@@ -1477,13 +1477,13 @@ RPS-BLAST and RPSTBLASTN) by the Owner on 2026-11-28 21:46 JST (「Q-ETOS8=B」,
    (`blast_stat.c:4059-4061`, with `E` raised to at least `kSmallFloat` = `1e-297`). When `K *
    searchsp` passes about `1.8e11` with an E-value of `1e-297` or less (or a larger search space
    with a larger E-value), the quotient overflows to `+inf`, whose conversion to `Int4` is
-   undefined in C: on x86-64 it yields `INT_MIN` (aarch64 saturates to `INT_MAX`), so
-   `BLAST_Cutoffs` keeps its starting cutoff of 1 and the word cutoff (the smallest of the update
-   cutoff, the gap trigger and `cutoff_score_max`) becomes 1, causing every seed or ungapped HSP
-   to be extended or passed to sum statistics. Under the maintainer's rule of 2026-10-10 (no
-   reproduction of NCBI's undefined behaviour or integer overflow), all eight search programs in
-   LOSAT keep the finite cutoff of the mathematically equal `ln K + ln searchsp - ln E`
-   (`stats::cutoffs::CutoffConversion::FiniteQuotient`):
+   undefined in C: on x86-64 it yields `INT_MIN` (the aarch64 conversion instruction saturates to
+   `INT_MAX`; NCBI's aarch64 build was not run), so on x86-64 `BLAST_Cutoffs` keeps its starting
+   cutoff of 1 and the word cutoff (the smallest of the update cutoff, the gap trigger and
+   `cutoff_score_max`) becomes 1, causing every seed or ungapped HSP to be extended or passed to
+   sum statistics. Under the maintainer's rule of 2026-10-10 (no reproduction of NCBI's undefined
+   behaviour or integer overflow), all eight search programs in LOSAT keep the finite cutoff of
+   the mathematically equal `ln K + ln searchsp - ln E` (`stats::cutoffs::karlin_etos_simple`):
    - **TBLASTX** (version 1.12): TBLASTX asks this cutoff for `CUTOFF_E_TBLASTX = 1e-300` over
      `MIN(subject length, query length) * subject length` (`blast_parameters.c:348-363`), so
      ordinary genome pairs overflow with the default options. On E. coli K-12 MG1655 positions 1
@@ -1508,8 +1508,11 @@ RPS-BLAST and RPSTBLASTN) by the Owner on 2026-11-28 21:46 JST (「Q-ETOS8=B」,
      -searchsp 9223372036854775807 -evalue 1e-300`, row `db.etos.bn.int4min.ss.e300`), LOSAT keeps
      word cutoff 29 and writes 0 rows, matching NCBI's finite-quotient `-evalue 1e-200` output
      (`db.etos.bn.finite.ss.e200`), where x86-64 NCBI writes 1 row (score 2258) because its
-     undefined conversion drops the word cutoff to 1. (Decision D4's `INT_MIN` reproduction for
-     `-threshold` and X-drops is unchanged.)
+     undefined conversion drops the word cutoff to 1. A finite quotient whose score passes `Int4`
+     (for example with scaled scoring parameters whose Lambda is below about 3e-7) converts with
+     saturation, as in the other programs; that cutoff is above every `Int4` score, so no HSP
+     reaches E either way. (Decision D4's `INT_MIN` reproduction for `-threshold` and X-drops is
+     unchanged.)
    - **TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN** (version 1.130; previously
      delegated under line PS `DECISIONS.md` 28): all six protein and translated programs (including
      PSSM searches) use the same finite cutoff. Across 19 probed extreme `-searchsp` / `-evalue

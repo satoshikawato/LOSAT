@@ -3200,7 +3200,8 @@ fn a_load_whose_bioseq_build_throws_adds_its_handle() {
     assert_eq!(walk.load(&dual), HitLoad::Throws);
     let holder = sequence(vec![gb("AAA00010", 1), pdb_id("1AB1", Some(65), None)], 2);
     assert_eq!(walk.load(&holder), HitLoad::Loaded);
-    assert_eq!(walk.load(&dual), shown(Some(2), ShownBy::Holder));
+    // The holder's one line holds the handle: its B-line is line 0 (line DBID hr-2).
+    assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
     // The next batch's walk starts from the run's record of the throwing load.
     let mut after = ScopeWalk::new(recorded(Some(0), &[&dual], Some(1), false), Some(false));
     assert_eq!(after.ids.held(handle), registered);
@@ -4490,4 +4491,33 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
             unreachable!("the scope is made only where the load throws or finds no Bioseq")
         })
     );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// Line DBID hr-2 with pfoff-9: a load by a Seq-align id whose own record's Bioseq build throws
+// asks `m_Ids` first, as every load by id does: where a holder that an earlier batch loaded holds
+// the handle, the load gives the holder's blob and the handle stays the holder's
+// (`ScopeRecord::note`, `held_instead`); the next batch's load writes the holder.
+#[test]
+fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
+    let dual = sequence(
+        vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ],
+        1,
+    );
+    assert!(dual.bioseq_load_throws());
+    let handle = dual.id_handle().unwrap();
+    let holder = sequence(vec![gb("AAA00010", 1), pdb_id("1AB1", Some(65), None)], 2);
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    record.write().unwrap().note(Some(0), [&holder]);
+    record.write().unwrap().note(Some(1), [&dual]);
+    let mut walk = ScopeWalk::new(LoadsBefore::new(&record, Some(2), false), Some(false));
+    assert_eq!(
+        walk.ids.held(handle),
+        Held::Present(Registrant::of(DbSequence::of_unrestricted(2)))
+    );
+    assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
 }

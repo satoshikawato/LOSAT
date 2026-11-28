@@ -165,3 +165,38 @@ fn a_reversed_dense_seg_keeps_its_first_segments_strands_for_flipping() {
     assert!(ds.first_minus);
     assert_eq!(ds.strands, [Strand::Minus, Strand::Plus]);
 }
+
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:294-314
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:882-912
+#[test]
+fn a_std_segs_strand_comes_from_its_first_segment() {
+    let align = std_align(
+        "{ dim 2, loc { int { from 0, to 8, strand minus, id local str \"q1\" }, int { from 0, \
+         to 2, strand plus, id local str \"s1\" } } }, { dim 2, loc { int { from 9, to 11, \
+         strand plus, id local str \"q1\" }, int { from 3, to 3, strand minus, id local str \
+         \"s1\" } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+    assert_eq!(read[0].std_strand(0).unwrap(), Strand::Minus);
+    assert_eq!(read[0].std_strand(1).unwrap(), Strand::Plus);
+    assert!(matches!(
+        read[0].std_strand(2),
+        Err(ReadStop::Unsupported(_))
+    ));
+
+    let empty = std_align(
+        "{ dim 2, loc { empty local str \"q1\", pnt { point 0, id local str \"s1\" } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &empty)], false);
+    assert_eq!(read[0].std_strand(0).unwrap(), Strand::Unknown);
+    assert_eq!(read[0].std_strand(1).unwrap(), Strand::Unknown);
+
+    let whole = std_align(
+        "{ dim 2, loc { whole local str \"q1\", int { from 0, to 2, id local str \"s1\" } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &whole)], false);
+    assert!(matches!(
+        read[0].std_strand(0),
+        Err(ReadStop::Unsupported(_))
+    ));
+}

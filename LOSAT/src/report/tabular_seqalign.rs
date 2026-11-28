@@ -232,6 +232,15 @@ impl RowPlan {
             .map(|ds| pair_plus(ds.strands, ds.first_minus))
     }
 
+    /// The strands of the query and of the subject where the row is a translated alignment whose
+    /// counts' block opens (`kTranslated`, tabular.cpp:1072-1085).
+    pub(crate) fn translated_strands(&self) -> Option<[Strand; 2]> {
+        self.ds
+            .as_ref()
+            .filter(|ds| ds.translated)
+            .map(|ds| ds.strands)
+    }
+
     /// The subject letters that the row reads: from the first to the last letter of row 1's
     /// segments (inclusive, plus strand, whatever their strands; a segment's letters are its
     /// length times the row's width), `None` where it reads none (`reads_letters`).

@@ -1358,6 +1358,12 @@ pub(super) fn print_object(
                     Ok(sequences) => sequences,
                     Err(end) => return Err(end_at_row(sink, &out, end)),
                 };
+                if let Some(length) = row.frame_lengths[0] {
+                    ctx.query_length = i64::from(length);
+                }
+                if let Some(length) = row.frame_lengths[1] {
+                    ctx.subject_length = i64::from(length);
+                }
                 row_hsp(&planned, &ctx, &sequences, &mut buffers).map_err(read_stop)?
             };
             let entry = entry_of(&entries, s_idx);
@@ -1773,6 +1779,10 @@ struct PlannedRow {
     /// gives them; `None`: the declared lengths.
     query_length: Option<u32>,
     subject_length: Option<u32>,
+    /// `GetBioseqLength` of the query and of the subject at `GetFrame` (tabular.cpp:1071-1085,
+    /// after `GetWholeAlnSeqString` may have made their sequence maps) where a sequence map gives
+    /// them; `None`: the declared lengths.
+    frame_lengths: [Option<u32>; 2],
     /// The subject block's catch: `GetBioseqLength` threw (`MapLengthLookup`), the row has the
     /// values of `x_ResetFields` but the scores, the query's and the subject's ids.
     length_throws: bool,
@@ -1871,6 +1881,7 @@ impl<'p> PrePass<'p, '_, '_> {
             subject: s_idx as u32,
             query_length: None,
             subject_length: None,
+            frame_lengths: [None, None],
             length_throws,
         };
         if let (true, Some(key)) = (query_block, query_key) {
@@ -1950,9 +1961,19 @@ impl<'p> PrePass<'p, '_, '_> {
                     self.made.make(key);
                 }
             }
-            // `GetWholeAlnSeqString` translates each row after its letters (row 0, then row 1).
+            // `GetWholeAlnSeqString` translates each row after its letters (row 0, then row 1),
+            // reading the sequence map's length where the map has been made.
             let translated_rows = if read.is_ok() { 2 } else { reached };
             for row in 0..translated_rows {
+                if let Some(Ok(length)) =
+                    keys[row].and_then(|key| self.made.map_length(key, key.bioseq(self.scope)))
+                {
+                    if row == 0 {
+                        ctx.query_length = i64::from(length);
+                    } else {
+                        ctx.subject_length = i64::from(length);
+                    }
+                }
                 match plan.translation_stop(&ctx, row) {
                     Ok(None) => {}
                     Ok(Some(exception)) => {
@@ -1967,6 +1988,28 @@ impl<'p> PrePass<'p, '_, '_> {
                 Ok(()) => {}
                 Err(LetterError::Stop(stop)) => return Err(end_of(stop).into()),
                 Err(LetterError::Read(error, key)) => return Err(length_end(error, key, s_idx)),
+            }
+        }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1085
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
+        // `GetFrame` of a translated alignment reads `GetBioseqLength` of each row on the minus
+        // strand, after `GetWholeAlnSeqString` may have made its sequence map.
+        if let Some(strands) = plan.translated_strands() {
+            let need = [
+                spec.has_any(&[TabularField::QueryFrame, TabularField::Frames]),
+                spec.has_any(&[TabularField::SubjectFrame, TabularField::Frames]),
+            ];
+            for (i, key) in [query_key, subject_key].into_iter().enumerate() {
+                if need[i] && strands[i] == Strand::Minus {
+                    if let Some(key) = key {
+                        row.frame_lengths[i] =
+                            match self.made.map_length(key, key.bioseq(self.scope)) {
+                                None => None,
+                                Some(Ok(length)) => Some(length),
+                                Some(Err(error)) => return Err(length_end(error, key, s_idx)),
+                            };
+                    }
+                }
             }
         }
         Ok(row)

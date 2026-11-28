@@ -749,3 +749,26 @@ of11_slen_short	-archive in/slen_short.asn -outfmt 11
 of11_slen_short_legacy	BL2SEQ_LEGACY=1 -archive in/slen_short.asn -outfmt 11
 of11_s_hash	-archive in/s_hash.asn -outfmt 11
 of11_c_dlen_p	-archive in/c_dlen_p.asn -outfmt 11
+# Rows from of6_sh_tn_h1 on (line RG item F3 PR 3b, agent 3Bf of ad-RG-F3-15 and agy-RG-F3p3b, 2026-11-28): NCBI BLAST+ 2.17.0 on ws (env_blast, conda build, every NCBI run under unshare -rn, twice with identical bytes, valgrind memcheck 0 errors on the sseq/frames/outfmt-7/query rows), by remaining-gaps-20261112/F/f3/tmp/3b/pf/{craft,probe_ws}.py: translated (Std-seg) -subject archives (from in/tn_subj.asn, bx_subj.asn, tx_subj.asn) with a subject or query Bioseq declaring 4294967295 letters (raw h1, delta d1/qd1, and flipped first Std-seg h1f/d1f with query minus over subject plus): BL2SEQ_LEGACY prefetch reads Std-seg subject ranges and strands, and GetFrame reads GetBioseqLength of minus-strand rows after GetWholeAlnSeqString may have made their sequence maps.
+of6_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_h1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 std slen sseq'
+of6_sh_tn_h1_fr	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of7_sh_tn_h1	BL2SEQ_LEGACY=1 -archive in/sh_tn_h1.asn -outfmt 7
+of6_sh_tn_h1_nopf	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_h1_nolegacy	-archive in/sh_tn_h1.asn -outfmt '6 std slen'
+of6_sh_tn_d1	BL2SEQ_LEGACY=1 -archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_tn_d1_fr	BL2SEQ_LEGACY=1 -archive in/sh_tn_d1.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of6_sh_tn_d1_nopf	BL2SEQ_LEGACY=1 PRE_FETCH_SEQS_LIMIT=0 -archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_tn_d1_nolegacy	-archive in/sh_tn_d1.asn -outfmt '6 std slen'
+of6_sh_bx_h1	BL2SEQ_LEGACY=1 -archive in/sh_bx_h1.asn -outfmt '6 std slen'
+of6_sh_bx_h1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_bx_h1.asn -outfmt '6 std slen sseq'
+of6_sh_bx_d1	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt '6 std slen'
+of6_sh_bx_d1_sseq	BL2SEQ_LEGACY=1 -archive in/sh_bx_d1.asn -outfmt '6 std slen sseq'
+of6_sh_tx_h1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_h1f.asn -outfmt '6 std slen'
+of6_sh_tx_h1f_fr	BL2SEQ_LEGACY=1 -archive in/sh_tx_h1f.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of6_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt '6 std slen'
+of6_sh_tx_d1f_fr	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt '6 qseqid sseqid slen qframe sframe frames sstrand qcovhsp qcovs length nident btop'
+of7_sh_tx_d1f	BL2SEQ_LEGACY=1 -archive in/sh_tx_d1f.asn -outfmt 7
+of6_sh_tx_qd1	-archive in/sh_tx_qd1.asn -outfmt '6 qseqid qlen qcovhsp length qseq'
+of6_sh_tx_qd1_legacy	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt '6 qseqid qlen qcovhsp length qseq'
+of7_sh_tx_qd1	BL2SEQ_LEGACY=1 -archive in/sh_tx_qd1.asn -outfmt 7

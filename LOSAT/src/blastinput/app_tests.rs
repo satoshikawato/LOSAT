@@ -582,7 +582,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
             Some(b"db"),
             &[0],
             |prog| FormatterNcbirc::of(prog, Some(repeated.to_vec())),
-            |prog| InitConfig::of(prog, Some((".ncbirc".into(), repeated.to_vec())), false),
+            |prog| InitConfig::of(prog, Some((".ncbirc".into(), repeated.to_vec()))),
         )
         .unwrap()
         .unwrap();
@@ -591,7 +591,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
         );
         assert_eq!(links.ncbirc.posts(), expected.as_bytes(), "{kind:?}");
         assert_eq!(
-            links.registry.call_posts(0).0,
+            links.registry.call_posts(0),
             expected.as_bytes(),
             "{kind:?}"
         );
@@ -613,7 +613,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
             Some(b"db"),
             &[0],
             |prog| FormatterNcbirc::of_read(prog, Err(partial.to_string())),
-            |prog| InitConfig::of(prog, None, false),
+            |prog| InitConfig::of(prog, None),
         )
         .unwrap_err()
         .to_string();
@@ -629,13 +629,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
             Some(b"db"),
             &[0],
             |prog| FormatterNcbirc::of(prog, None),
-            |prog| {
-                InitConfig::of_read(
-                    prog,
-                    Some(("bad.rc".into(), Err(partial.to_string()))),
-                    false,
-                )
-            },
+            |prog| InitConfig::of_read(prog, Some(("bad.rc".into(), Err(partial.to_string())))),
         )
         .unwrap_err()
         .to_string();

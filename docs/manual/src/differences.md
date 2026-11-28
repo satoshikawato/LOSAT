@@ -14,6 +14,7 @@ The differences you are most likely to meet in everyday use:
 - [SAM output (`-outfmt 17`) records LOSAT's command line](#sam-output-the-cl-tag).
 - [The version line and the error prefixes name LOSAT](#the-version-line-and-the-error-prefixes-name-losat), where NCBI writes its own version and `BLAST`.
 - [`rpsbproc` keeps hits that tie in E-value and bit score in their input order](#rpsbproc-hits-that-tie); NCBI's order of them can differ.
+- [`deltablast` keeps domain hits of one domain that tie in E-value in their domain-search order](#deltablast-domain-hits-that-tie); NCBI's order of them can differ.
 
 The other items are rare cases in which NCBI BLAST+ crashes, reads outside its memory, or overflows an integer.
 
@@ -146,6 +147,12 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** In the DOMAINS lines of `-m std` and `-m full`. In 74 reports of E. coli K-12 proteins and genome pieces against CDD v3.22, 18 differed, by 1 to 6 lines each; in 7 of them one query's `Specific` hit changed. None of them has a `-nan` value.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### `deltablast`: domain hits that tie
+
+- **What you see.** When building a query's round-1 PSSM from conserved domains, hits of one domain with equal E-value keep their order from the domain search, and intersected hit segments with equal domain start keep their intersection order. NCBI's `deltablast` orders both with its C++ library's unstable sort, so their order can differ; where two tied hits of one domain overlap in the query (or a worse hit of that domain overlaps both), or where a segment tie lands at an endpoint of a hit with 17 or more segments that overlaps another hit, the trimming can change the query's round-1 PSSM and every round's alignments, statistics and PSSM files for that query.
+- **When.** `deltablast`, only for a query that gets two hits of the same domain with the same E-value whose trimming depends on their order, or a hit with 17 or more intersected segments whose endpoint ties on domain start and overlaps another hit. In a search of the 4,300 E. coli K-12 MG1655 proteins against `cdd_delta` (3,909 queries with domain hits), at most 10 queries (0.26 %) had overlapping tied hits where the order could change the PSSM, and 0 queries were affected by segment-start ties.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 - **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash on the same files.
@@ -257,6 +264,13 @@ These are error paths: when the output can be written, the output matches NCBI's
 - **What you see.** A `-query`, `-subject` or `makeblastdb -in` file whose name ends in `.gz`, `.bz2` or `.zst` is read through gzip, bzip2 or zstd. NCBI's search programs read such a file as text and stop at its first line (`CFastaReader: Near line 1, there's a line that doesn't look like plausible data`).
 - **When.** A search program inflates the whole file into an unnamed temporary file beside the input before the search. If that directory refuses the file or has no room, the native program uses the temporary directory (`TMPDIR`; see [Environment variables](environment.md#temporary-files)), and the WASI command, which has no temporary directory, stops with an error. `makeblastdb` streams. The name alone decides, in any case. A file that is not what its name says stops the run before the search (`-query: 'x.fa.gz' is named .gz but is not gzip data (...)`, exit status 1).
 - **Why.** NCBI's own `makeblastdb` reads `.gz`, `.bz2` and `.zst` names, so LOSAT does the same for the searches. A plain file, or a compressed file read through `-query -`, is unchanged.
+
+### Ignored NCBI C++ Toolkit environment variables
+
+- **What you see.** LOSAT ignores `BLAST_USAGE_REPORT` (and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT` / `[BLAST] BLAST_USAGE_REPORT`), `DIAG_*`, `ABORT_ON_THROW`, `DEBUG_STACK_TRACE_LEVEL`, `EXCEPTION_STACK_TRACE_LEVEL`, `NCBI_ABORT_ON_COBJECT_THROW`, `NCBI_ABORT_ON_NULL`, `LOG_TRUNCATE`, `LOG_NOCREATE`, `LOG_PERFLOGGING`, `THREAD_STACK_SIZE`, `GETURL_DEBUG` and `OBJMGR_*`, rather than emulating or refusing them. Every program reads `.ncbirc` once at configuration load (as in NCBI BLAST+ with `BLAST_USAGE_REPORT=false`), `-html` does not write `REGISTRY: <path>` for `GETURL_DEBUG`, and default object-manager cache sizes are assumed.
+- **When.** When one of these NCBI C++ Toolkit telemetry, diagnostic, error-handling, thread-stack, formatter-debug or object-manager variables is set in the environment (or `[BLAST] BLAST_USAGE_REPORT` in a registry file), and also in default runs (`BLAST_USAGE_REPORT` unset) with a malformed `.ncbirc` or a symlink-directory registry file, where LOSAT follows NCBI BLAST+'s `BLAST_USAGE_REPORT=false` behavior. Unsupported registry entries such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` or `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL` are still refused.
+- **Why.** LOSAT has no usage telemetry or C++ Toolkit diagnostic/object-manager layer; ignoring these variables avoids rejecting runs in environments that set them while keeping search outputs unchanged. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 15.
 
 ## Databases and tools
 

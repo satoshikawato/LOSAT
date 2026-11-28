@@ -50,6 +50,19 @@ fn letters(name: &str) -> String {
         .collect()
 }
 
+/// `count` letters of `ACGT` drawn from a linear congruential generator seeded with `seed`.
+fn random_letters(seed: u64, count: usize) -> String {
+    let mut state = seed;
+    (0..count)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            char::from(b"ACGT"[(state >> 62) as usize])
+        })
+        .collect()
+}
+
 /// A FASTA record of `letters` in lines of 70.
 fn record(defline: &str, letters: &str) -> String {
     let mut text = format!(">{defline}\n");
@@ -351,8 +364,9 @@ fn query_batches_read_the_titles_of_their_reported_sequences() {
 }
 
 // A sequence file shorter than its index says is LOSAT's refusal where NCBI reads past its
-// mapping: it is raised by the first batch with a valid context, as NCBI's read errors are, and
-// stops the run there without the reports of the batches before (as TBLASTN's does).
+// mapping: it is raised by the first batch with a valid context, as NCBI's read errors are, after
+// the reports of the batches before and the batch's warnings (line RG series D, D-SO-5; before,
+// the run stopped there without the reports of the batches before).
 #[test]
 fn a_truncated_sequence_file_stops_the_run() {
     let dir = temp_dir("cut");
@@ -367,19 +381,39 @@ fn a_truncated_sequence_file_stops_the_run() {
         record("nn all N", &"N".repeat(60)) + &std::fs::read_to_string(&query).unwrap(),
     )
     .unwrap();
-    let output = losat()
-        .arg("tblastx")
-        .arg("-query")
-        .arg(&two)
-        .args(["-db", &db])
-        .env("BATCH_SIZE", "1")
-        .output()
-        .unwrap();
+    let run = |debug: bool| {
+        let mut command = losat();
+        command
+            .arg("tblastx")
+            .arg("-query")
+            .arg(&two)
+            .args(["-db", &db])
+            .env("BATCH_SIZE", "1");
+        if debug {
+            // The reports kept after the loop (`report_stream::Off::Debug`), one batch at a time.
+            command.env("LOSAT_DEBUG_REPORT_STREAM_TEST", "1");
+        }
+        command.output().unwrap()
+    };
+    let output = run(false);
+    let kept = run(true);
+    assert_eq!(
+        (output.status.code(), &output.stdout, &output.stderr),
+        (kept.status.code(), &kept.stdout, &kept.stderr)
+    );
     assert_eq!(output.status.code(), Some(1));
     let report = String::from_utf8_lossy(&output.stdout);
-    assert!(!report.contains("Query= "), "{report}");
+    assert!(
+        report.matches("Query= ").count() == 1 && report.contains("Query= nn all N\n"),
+        "{report}"
+    );
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("passes the end of the file"), "{stderr}");
+    assert!(
+        stderr.starts_with("Warning: [tblastx] Query_1 nn all N: ")
+            && stderr.lines().count() == 2
+            && stderr.contains("passes the end of the file"),
+        "{stderr}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -418,15 +452,15 @@ fn database_arguments_are_checked_as_ncbi_checks_them() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-// Line DBID, ID4t fix 2b (formats 1 to 4 too since line RG T3c fix 1): the loop writes each query
-// batch's reports when it takes the batch where no refusal of LOSAT's can come after the first
-// batch (`report_stream::check`, shown by
-// `[X_STATS] TBXRPTSTREAM off=`), and those reports are the bytes of the reports written after the
-// loop (here: a `LOSAT_DEBUG*` variable, which no code reads, keeps them after the loop; the
-// db_search rows db.id.tblastx.stream.* compare them with NCBI's). A refusal in the second batch
-// finds nothing written, as with one batch.
+// Line DBID, ID4t fix 2b (formats 1 to 4 too since line RG T3c fix 1; every refusal since line RG
+// series D, D-SO-5): the loop writes each query batch's reports when it takes the batch
+// (`report_stream::check`, shown by `[X_STATS] TBXRPTSTREAM off=`), and those reports are the bytes
+// of the reports written after the loop (here: a `LOSAT_DEBUG*` variable, which no code reads,
+// keeps them after the loop and writes them one batch at a time; the db_search rows
+// db.id.tblastx.stream.* compare them with NCBI's). A refusal comes in the batch that meets it, after
+// the reports of the batches before, in both paths.
 #[test]
-fn each_query_batch_is_reported_where_no_refusal_can_follow() {
+fn each_query_batch_is_reported_as_the_loop_takes_it() {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let ids = |name: &str| {
         manifest
@@ -436,16 +470,32 @@ fn each_query_batch_is_reported_where_no_refusal_can_follow() {
             .unwrap()
             .to_string()
     };
+    // A database of `tests/db_search/ids` by name, or a list of paths as given.
+    let db_list = |db: &str| {
+        if db.contains('/') {
+            db.to_string()
+        } else {
+            ids(db)
+        }
+    };
     let qnucl = manifest.join("tests/seqid/fasta/qnucl.fa");
     let queries = manifest.join("tests/db_search/ids/nucl.fna");
-    let run = |query: &Path, db: &str, outfmt: &str, env: &[(&str, &str)]| {
+    let run = |query: &Path, db: &str, outfmt: &str, extra: &[&str], env: &[(&str, &str)]| {
         let mut command = losat();
         command
             .arg("tblastx")
             .arg("-query")
             .arg(query)
-            .args(["-db", &ids(db), "-max_hsps", "1", "-max_target_seqs", "5"])
+            .args([
+                "-db",
+                &db_list(db),
+                "-max_hsps",
+                "1",
+                "-max_target_seqs",
+                "5",
+            ])
             .args(["-outfmt", outfmt])
+            .args(extra)
             .env("LOSAT_X_STATS", "1")
             .current_dir(manifest);
         for (name, value) in env {
@@ -461,13 +511,38 @@ fn each_query_batch_is_reported_where_no_refusal_can_follow() {
             .to_string();
         (off, output)
     };
+    let other_lines = |stderr: &[u8]| -> Vec<String> {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .filter(|line| !line.starts_with("[X_STATS] TBXRPTSTREAM "))
+            .map(str::to_string)
+            .collect()
+    };
+    // The streamed run and the run that keeps the reports after the loop: the same exit status,
+    // stdout and stderr (but the X_STATS line).
+    let both = |query: &Path, db: &str, outfmt: &str, extra: &[&str], env: &[(&str, &str)]| {
+        let what = format!("{} {db} outfmt {outfmt} {extra:?} {env:?}", query.display());
+        let (off, streamed) = run(query, db, outfmt, extra, env);
+        assert_eq!(off, "none", "{what}");
+        let debug = [env, &[("LOSAT_DEBUG_REPORT_STREAM_TEST", "1")][..]].concat();
+        let (after_loop, kept) = run(query, db, outfmt, extra, &debug);
+        assert_eq!(after_loop, "debug", "{what}");
+        assert_eq!(streamed.status.code(), kept.status.code(), "{what}");
+        assert_eq!(streamed.stdout, kept.stdout, "{what}");
+        assert_eq!(
+            other_lines(&streamed.stderr),
+            other_lines(&kept.stderr),
+            "{what}"
+        );
+        streamed
+    };
     let batches = [("BATCH_SIZE", "1500")];
     let taxdb = [
         ("BATCH_SIZE", "1500"),
         ("BLASTDB", "tests/seqdb/taxdb/good"),
     ];
     // NCBI's messages of a taxonomy database with a bad magic number, with each batch's prefetch;
-    // a taxonomy record that LOSAT refuses (`btd_empty`) keeps the reports after the loop.
+    // a taxonomy record that LOSAT refuses (`btd_empty`), in the first batch's report.
     let messages = [
         ("BATCH_SIZE", "1500"),
         ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
@@ -476,77 +551,203 @@ fn each_query_batch_is_reported_where_no_refusal_can_follow() {
         ("BATCH_SIZE", "1500"),
         ("BLASTDB", "tests/seqdb/taxdb/btd_empty"),
     ];
-    for (db, outfmt, env, expected) in [
-        ("nucl_v5", "0", &batches[..], "none"),
-        ("nucl_v5", "6", &batches[..], "none"),
-        ("nucl_v5", "7", &batches[..], "none"),
-        ("nucl_v4", "0", &batches[..], "none"),
-        ("nucl_v5", "7", &taxdb[..], "none"),
-        ("nucl_v5", "7", &messages[..], "none"),
+    for (db, outfmt, env, expected, status) in [
+        ("nucl_v5", "0", &batches[..], "none", 0),
+        ("nucl_v5", "6", &batches[..], "none", 0),
+        ("nucl_v5", "7", &batches[..], "none", 0),
+        ("nucl_v4", "0", &batches[..], "none", 0),
+        ("nucl_v5", "7", &taxdb[..], "none", 0),
+        ("nucl_v5", "7", &messages[..], "none", 0),
         // Where the taxonomy database names its taxid, outfmt 0 writes the title NCBI makes from it
         // (`ParsedSubject::with_source`; line RG T5, the RefSeq `NC_000019.1` without a title among
-        // them), so no refusal can follow and the batches are written as they come; one with a
-        // bad magic number names none (line DBID N1b L1).
-        ("nucl_v5", "0", &taxdb[..], "none"),
-        ("nucl_v5", "0", &messages[..], "none"),
-        ("nucl_v5", "7", &refused[..], "database_taxonomy"),
-        ("njoined", "6", &batches[..], "none"),
-        ("njoined", "0", &batches[..], "database_joined"),
-        ("nrefuse_v5", "6", &batches[..], "database_headers"),
+        // them); one with a bad magic number names none (line DBID N1b L1).
+        ("nucl_v5", "0", &taxdb[..], "none", 0),
+        ("nucl_v5", "0", &messages[..], "none", 0),
+        ("nucl_v5", "7", &refused[..], "none", 1),
+        ("njoined", "6", &batches[..], "none", 0),
+        ("njoined", "0", &batches[..], "none", 1),
+        ("nrefuse_v5", "6", &batches[..], "none", 1),
         // Formats 1 to 4 are written per batch as outfmt 0 (line RG T3c fix 1).
-        ("nucl_v5", "1", &batches[..], "none"),
-        ("nucl_v4", "4", &batches[..], "none"),
-        ("njoined", "2", &batches[..], "database_joined"),
-        ("nucl_v5", "5", &batches[..], "format"),
+        ("nucl_v5", "1", &batches[..], "none", 0),
+        ("nucl_v4", "4", &batches[..], "none", 0),
+        ("njoined", "2", &batches[..], "none", 1),
+        ("nucl_v5", "5", &batches[..], "format", 0),
         (
             "nucl_v5",
             "6",
             &[("BATCH_SIZE", "1000000")][..],
             "one_batch",
+            0,
         ),
     ] {
         let what = format!("{db} outfmt {outfmt} {env:?}");
-        let (off, streamed) = run(&queries, db, outfmt, env);
-        assert_eq!(off, expected, "{what}");
-        if off != "none" {
+        if expected != "none" {
+            assert_eq!(run(&queries, db, outfmt, &[], env).0, expected, "{what}");
             continue;
         }
-        let debug = [env, &[("LOSAT_DEBUG_REPORT_STREAM_TEST", "1")][..]].concat();
-        let (after_loop, kept) = run(&queries, db, outfmt, &debug);
-        assert_eq!(after_loop, "debug", "{what}");
-        assert_eq!(streamed.status.code(), Some(0), "{what}");
-        assert!(streamed.stdout.len() > 1000, "{what}");
-        assert_eq!(streamed.stdout, kept.stdout, "{what}");
-        let other_lines = |stderr: &[u8]| -> Vec<String> {
-            String::from_utf8_lossy(stderr)
-                .lines()
-                .filter(|line| !line.starts_with("[X_STATS] TBXRPTSTREAM "))
-                .map(str::to_string)
-                .collect()
-        };
-        assert_eq!(
-            other_lines(&streamed.stderr),
-            other_lines(&kept.stderr),
-            "{what}"
-        );
+        let streamed = both(&queries, db, outfmt, &[], env);
+        assert_eq!(streamed.status.code(), Some(status), "{what}");
+        if status == 0 {
+            assert!(streamed.stdout.len() > 1000, "{what}");
+        }
     }
-    // The query without hits first: the subject that the reports refuse is reported by the
-    // second batch, and nothing of the first is written.
+    // The query without hits at -evalue 1 first: the subject that the reports refuse is reported
+    // by the second batch, whose refusal comes after the first batch's report.
     let dir = temp_dir("stream");
     let text = std::fs::read_to_string(&qnucl).unwrap();
     let second = text.find("\n>").unwrap() + 1;
     let reversed = dir.join("reversed.fa");
     std::fs::write(&reversed, format!("{}{}", &text[second..], &text[..second])).unwrap();
-    let (off, output) = run(&reversed, "nrefuse_v5", "6", &[("BATCH_SIZE", "1")]);
-    assert_eq!(off, "database_headers");
+    let output = both(
+        &reversed,
+        "nrefuse_v5",
+        "7",
+        &["-evalue", "1"],
+        &[("BATCH_SIZE", "1")],
+    );
     assert_eq!(output.status.code(), Some(1));
-    assert!(
-        output.stdout.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&output.stdout)
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "# TBLASTX (LOSAT 0.2.0)\n# Query: qn2 unrelated nucleotide (no hits expected)\n# Database: {}\n# 0 hits found\n",
+            ids("nrefuse_v5")
+        )
     );
     assert!(String::from_utf8_lossy(&output.stderr)
         .contains("by which NCBI BLAST+'s formatters do not find the sequence"));
+    // The first batch two letters long (no valid context: NCBI's warning and a report without
+    // hits), then a batch that LOSAT refuses: the window that only the second batch's concatenated
+    // query takes past 2^30. The first batch's report, the batch's warning, then the refusal (a
+    // database that LOSAT cannot read, met by the first batch with a valid context:
+    // `a_truncated_sequence_file_stops_the_run`).
+    let window = dir.join("window.fa");
+    std::fs::write(
+        &window,
+        format!(">tiny two letters\nAC\n{}", &text[..second]),
+    )
+    .unwrap();
+    let size = ((1 << 30) - 100).to_string();
+    for outfmt in ["7", "0"] {
+        let output = both(
+            &window,
+            "nucl_v5",
+            outfmt,
+            &["-window_size", &size],
+            &[("BATCH_SIZE", "1")],
+        );
+        assert_eq!(output.status.code(), Some(1), "outfmt {outfmt}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("tiny two letters"), "{stdout}");
+        assert!(!stdout.contains("qn1"), "{stdout}");
+        let stderr = other_lines(&output.stderr);
+        assert_eq!(stderr.len(), 2, "{stderr:?}");
+        assert!(
+            stderr[0].starts_with("Warning: [tblastx] Query_1 tiny two letters"),
+            "{stderr:?}"
+        );
+        assert!(
+            stderr[1].contains(&format!("a -window_size of {size} "))
+                && stderr[1].ends_with("is not supported by LOSAT's TBLASTX"),
+            "{stderr:?}"
+        );
+    }
+    // Review of D-SO-5, H1 and M2: the run's record of the loads of the batches before is not
+    // empty at a later batch's stop or refusal. Two databases with parsed Seq-ids whose second
+    // sequence also holds the first's `gi|7001` (`pa`, `pb`).
+    let a = random_letters(7, 600);
+    let b = random_letters(11, 600);
+    let parsed_db = |name: &str, defline: &str, letters: &str| {
+        let fasta = dir.join(format!("{name}.fa"));
+        std::fs::write(&fasta, record(defline, letters)).unwrap();
+        let db = dir.join(name).to_str().unwrap().to_string();
+        let output = losat()
+            .arg("makeblastdb")
+            .arg("-in")
+            .arg(&fasta)
+            .args(["-dbtype", "nucl", "-parse_seqids", "-blastdb_version", "5"])
+            .args(["-out", &db])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        db
+    };
+    let pa = parsed_db("pa", "gi|7001|ref|XA_000001.1| seq A", &a);
+    let pb = parsed_db(
+        "pb",
+        "gi|7002|ref|XB_000001.1| seq B\u{1}gi|7001|ref|XA_000001.1| seq B second line",
+        &b,
+    );
+    let mix2 =
+        std::fs::read_to_string(manifest.join("tests/db_search/multidb/mix2_q.fna")).unwrap();
+    let second = mix2.find("\n>").unwrap() + 1;
+    // H1: the batches of `qa` and `qb` report `pa` and `pb`, then the batch of the record whose
+    // subject's lookup stops NCBI's prefetch (a list of version 5 databases with and without the
+    // accession table, `multidb`): NCBI's error after the reports of the three batches before, in
+    // both paths (the held path's walks of the batches before had read the stop's record of all
+    // of them, and refused `pa` for the load of `pb` of the batch after).
+    let stop = dir.join("stop.fna");
+    std::fs::write(
+        &stop,
+        format!(
+            "{}{}{}{}",
+            &mix2[..second],
+            record("qa query of A", &a),
+            record("qb query of B", &b),
+            &mix2[second..]
+        ),
+    )
+    .unwrap();
+    let multidb = "tests/db_search/multidb";
+    let stop_dbs = format!("{pa} {pb} {multidb}/lddn {multidb}/ldan {multidb}/ldpn {multidb}/ldrn");
+    for outfmt in ["6", "0"] {
+        let output = both(
+            &stop,
+            &stop_dbs,
+            outfmt,
+            &["-evalue", "1e-10"],
+            &[
+                ("BATCH_SIZE", "1"),
+                ("BLASTDB", "tests/seqdb/taxdb/bad_magic"),
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "outfmt {outfmt}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("qa") && stdout.contains("qb"), "{stdout}");
+        assert_eq!(
+            other_lines(&output.stderr).last().map(String::as_str),
+            Some("LOSAT database error: DB contains no accession info."),
+            "outfmt {outfmt}"
+        );
+    }
+    // M2 and L6: rule 3 in a later batch. The batch of `qab` reports both, then the batch of `qa`
+    // reports `pa`, whose Seq-align id the load of `pb` may have registered last (NCBI writes `pb`'s
+    // letters for it): LOSAT's refusal after the first batch's report, naming `pb`.
+    let rule3 = dir.join("rule3.fna");
+    std::fs::write(
+        &rule3,
+        record("qab query of A and B", &format!("{a}{b}")) + &record("qa query of A", &a),
+    )
+    .unwrap();
+    let output = both(
+        &rule3,
+        &format!("{pa} {pb}"),
+        "6",
+        &["-evalue", "1e-10"],
+        &[("BATCH_SIZE", "1")],
+    );
+    assert_eq!(output.status.code(), Some(1));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.starts_with("qab\t") && !stdout.contains("\nqa\t"),
+        "{stdout}"
+    );
+    let stderr = other_lines(&output.stderr);
+    assert!(
+        stderr.last().unwrap().contains(
+            "the Seq-align id gi|7001, for which LOSAT cannot list whether database sequence 1, which also holds it, is loaded before it"
+        ),
+        "{stderr:?}"
+    );
     // A search space overflow in a later batch (`aliaskeys/n_nseq1_l62p3` with `alln_q.fna`,
     // `BATCH_SIZE=1`) streams (`off=none`) and writes the exact bytes of the off path (reports of
     // earlier batches, then the overflow refusal).

@@ -456,29 +456,18 @@ fn a_name_through_a_file_of_roots_names_a_file_as_documented() {
     }
 }
 
-/// The file that is the standard error writes where `cerr` does, and gets the messages
-/// collected before it was opened, which `cerr` has already; a file in memory keeps them, and
-/// `cerr` gets none (line WQA's sweep, D11, 2026-11-20).
+/// The file that is the standard error writes where `cerr` does (`TextPlace::StandardError`)
+/// without writing through `write_to_file`, while remaining distinct from `DiagTarget::Stderr`
+/// (`ncbi_app::Diag::is_cerr` is `false`; line WQA's sweep, D11, 2026-11-20).
 #[test]
 fn the_standard_error_file_writes_to_the_standard_error() {
     use crate::blastinput::ncbi_environment::TextPlace;
     let mut stderr = Vec::new();
     let file = DiagTarget::StderrFile;
     assert_eq!(file.place(), TextPlace::StandardError);
-    file.write_collected(b"collected\n", &mut stderr);
     file.write_text(b"posted\n", &mut stderr);
     file.write_to_file(b"error\n");
-    assert_eq!(stderr, b"collected\nposted\n");
-    let mut stderr = Vec::new();
-    DiagTarget::Stderr.write_collected(b"collected\n", &mut stderr);
-    assert!(stderr.is_empty());
-    let memory = DiagTarget::Memory(Default::default());
-    memory.write_collected(b"collected\n", &mut stderr);
-    assert!(stderr.is_empty());
-    let DiagTarget::Memory(bytes) = memory else {
-        unreachable!()
-    };
-    assert_eq!(bytes.into_inner().unwrap(), b"collected\n");
+    assert_eq!(stderr, b"posted\n");
 }
 
 /// The names of `-export_search_strategy` of a receiver (LOSAT Web, line RG's F1w), read as the

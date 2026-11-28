@@ -1845,7 +1845,10 @@ pub fn write_hsp_info<W: Write>(
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     let expect = expect_label(hit.sum_n);
     // psiblast's first round has blastp's methods; rpsblast's redo marks its HSPs likewise.
-    if matches!(config.program.as_str(), "blastp" | "psiblast" | "rpsblast") {
+    if matches!(
+        config.program.as_str(),
+        "blastp" | "psiblast" | "deltablast" | "rpsblast"
+    ) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
         let method = match hit.comp_adjust_method {
             Some(1) => ", Method: Composition-based stats.",
@@ -2818,13 +2821,8 @@ fn write_prolog_endl(writer: &mut (impl ReportWrite + ?Sized)) -> io::Result<()>
 /// writes its prolog before its search, for every sink. `NcbiEndl` is `std::endl`, which flushes
 /// in every NCBI program: each is a flush of NCBI's here, in every program and also in an `-html`
 /// prolog (line RG item T6a: the flush is where these bytes reach the device and where a failed
-/// write shows; line RG T4a2 review B4: blastp's `-html -out /dev/full` with `GETURL_DEBUG` wrote
-/// `REGISTRY: .ncbirc` before NCBI's write error). The references and the database lines after
-/// the pair stay in NCBI's buffer (`ReportStream`) until a post on `cerr` (tied to `cout`) or its
-/// buffer writes them, so `GETURL_DEBUG`'s `REGISTRY:` line, which is not a post
-/// (`QueryWarnings::html_stderr_line`), comes before them where both streams go to one pipe
-/// (line RG T4a2 fix round 2, review c C4: NCBI BLAST+ 2.17.0 after the version line's 159 bytes
-/// in every program, probes `T/t4/fix2/out/c4.*`).
+/// write shows). The references and the database lines after the pair stay in NCBI's buffer
+/// (`ReportStream`) until a post on `cerr` (tied to `cout`) or its buffer writes them.
 /// `html`: the run's `-html` data (`html_ids::HtmlLinks`; `None`: the plain report) and the run's
 /// diagnostics: the HTML head and `<PRE>` (`HTML_PREFIX`) first, the version line in bold, and the
 /// references with their links, each with its own read of `./.ncbirc`, whose posts go to the
@@ -2880,14 +2878,14 @@ const HTML_PREFIX: &[u8] = b"<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292
 const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>\n";
 
-/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `rpsblast`, `phiblastp`
-/// (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or `blastp` for any
-/// other name (its tasks).
+/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `deltablast`, `rpsblast`,
+/// `phiblastp` (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or
+/// `blastp` for any other name (its tasks).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
 pub(crate) fn blastp_family_program(program: &str) -> &str {
     match program {
-        "psiblast" | "rpsblast" | "phiblastp" => program,
+        "psiblast" | "deltablast" | "rpsblast" | "phiblastp" => program,
         _ => "blastp",
     }
 }

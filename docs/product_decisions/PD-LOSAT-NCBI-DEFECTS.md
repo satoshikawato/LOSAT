@@ -1042,24 +1042,32 @@
   1.122, line NP item M4b-3d, then
   1.124 at the merge of dev of 2026-11-27 that brought 1.123, line RG-KB item 18b, then 1.126 at the merge
   of dev of 2026-11-27 that brought 1.124 and 1.125, line RG-D2 items D2b-2..5 and exception 36);
-  1.127 2026-11-24 / 2026-11-26 (DELTABLAST, the order of tied domain hits and tied hit segments,
+  1.127 2026-11-27 (a database sequence whose Bioseq's build throws where no definition line
+  holds its pdb Seq-align id's handle as NCBI's load reads the ids, of 1.121: NCBI's stop of the
+  prefetch and each format's catch of the throw written, the refusals left named; line DBID item
+  pfoff-9, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after
+  1.126 at the merge of dev f6326e36a that brought 1.123 to 1.126, line RG-KB item 18b, line RG-D2
+  and line RG item T4b-f; first 1.126);
+  1.128 2026-11-24 / 2026-11-26 (DELTABLAST, the order of tied domain hits and tied hit segments,
   psiblast line item PS13a: an approved difference decided by the Owner — Q-DL-TIE=B on 2026-11-24
   for domain-hit sorting and Q-DL-SEGTIE=A on 2026-11-26 for hit-segment sorting; numbered after
-  dev's 1.126; first 1.95, then 1.109, then 1.110, then 1.111, then 1.113, then 1.114, then 1.115,
-  then 1.116, then 1.117, then 1.118, then 1.120, then 1.121, then 1.122, then 1.123, then 1.124);
-  1.128 2026-11-26 (rule-3 rejections of `losat deltablast` for damaged `.wcounts`/`.obsr` files
+  dev's 1.127; first 1.95, then 1.109, then 1.110, then 1.111, then 1.113, then 1.114, then 1.115,
+  then 1.116, then 1.117, then 1.118, then 1.120, then 1.121, then 1.122, then 1.123, then 1.124,
+  then 1.127);
+  1.129 2026-11-26 (rule-3 rejections of `losat deltablast` for damaged `.wcounts`/`.obsr` files
   and a zero-count `.wcounts` column aligned to a non-`X` query residue, psiblast line item PS13a:
   empty 0-byte files at open where NCBI crashes on a null mapping, truncated headers/offsets/columns
   on hit where NCBI reads past its mapping, and zero-count `.wcounts` columns aligned to non-`X`
   residues where NCBI divides 0 by 0 and converts `log(NaN)` to `long` in `BLAST_Nint` with C99
   6.3.1.4p1 undefined behaviour; 1-to-3-byte files zero-pad to 4 bytes like POSIX mmap so their
   magic check matches NCBI; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07;
-  first 1.116, then 1.117, then 1.118, then 1.119, then 1.121, then 1.122, then 1.123, then 1.124, then 1.125)
+  first 1.116, then 1.117, then 1.118, then 1.119, then 1.121, then 1.122, then 1.123, then 1.124,
+  then 1.125, then 1.128);
   1.130 2026-11-27 (approved exception 37, DELTABLAST `-query_loc` with a range whose domain hits
   NCBI writes past its alignment of conserved domains, psiblast line item PS13b: the Owner's `Q-DL-QLOC=B`
   of 2026-11-24; the ranges NCBI completes keep NCBI's bytes, Owner-delegated, standing instruction
   2026-09-29, restated 2026-10-07; numbered after
-  PS13a's 1.127 and 1.128 and line PS-SW's 1.129; first 1.125 with exception 35)
+  dev's 1.129, PS13a's 1.128 and 1.129; first 1.125 with exception 35)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1819,7 +1827,7 @@ refuses depths that NCBI reads at every start and reads depths at which NCBI cra
     `a_nest_of_any_depth_is_read_without_recursion` (`LOSAT/src/report/serial/asn_types/read_tests.rs`),
     `a_nest_of_any_depth_is_written_without_recursion` (`write_tests.rs`),
     `nests_of_any_depth_are_walked_without_recursion` and `nested_multi_data_are_read_without_recursion`
-    (`LOSAT/src/algorithm/pssm_search/annot_index/tests.rs`, `table_tests.rs`).
+    (`LOSAT/src/objmgr/annot_index/tests.rs`, `table_tests.rs`).
 
 ## Approved exception 28 (makeblastdb `-mask_data`, Seq-locs nested deeper than NCBI's stack holds, version 1.107)
 
@@ -2421,7 +2429,7 @@ query with a NaN E-value or bit score, with the number of such blocks and lines 
 `tied/CLASSES.tsv` lists. Code: `rpsbproc::domains::e_value_order`, the sorts of
 `rpsbproc::data` (`CddData`'s lookups) and `rpsbproc::data::sort_ties_in_input_order`.
 
-## Approved difference (DELTABLAST, the order of tied domain hits and hit segments, version 1.127)
+## Approved difference (DELTABLAST, the order of tied domain hits and hit segments, version 1.128)
 
 Decided by the Owner on 2026-11-24 (question Q-DL-TIE, answer B; psiblast line `DECISIONS.md` 103;
 the Owner's words are in [`OWNER_DECISIONS.md`](../decisions/OWNER_DECISIONS.md)): `losat deltablast`
@@ -2674,7 +2682,7 @@ file would differ, and NCBI's programs still could not open the database).
   made of the longer preliminary hit list, so its cut comes after: they take none there). Versions
   1.6 and 1.29 made this an explicit rejection; version 1.32 reproduces it in the six search
   programs, each of which drops such hit lists where NCBI makes the Seq-aligns
-  (`SeqDb::keeps_line`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
+  (`SeqDb::line_read`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
   1,375 runs: 6 programs, 15 lists of the five kinds, 20 formats, `-max_target_seqs` 1 and 3, a
   query without hits). A read of such a sequence's lines still refuses, and no report reaches it.
 
@@ -3706,14 +3714,29 @@ file would differ, and NCBI's programs still could not open the database).
   standing instruction 2026-09-29, restated 2026-10-07). Where another definition line than the
   Seq-align id's holds it, the reports show that line's title as NCBI's (rule 2 above; review 1
   refused the description line and the organism report, review 2 writes them). Where no definition
-  line holds it as NCBI's load reads the ids, NCBI stops with "BLAST Database error: Error: oid
-  headers do not contain target gi/seq_id." (exit status 2, in the same bytes in each run, after
-  the prolog of outfmt 0 to 4, 15 and 16, before any byte of outfmt 5): LOSAT refuses (exit 1,
-  "... its load throws: BLAST Database error: Error: oid headers do not contain target
-  gi/seq_id.") in the formats that read the Bioseq or prefetch it
-  (`ParsedSubject::handle_load_refusal`), not NCBI's error and exit status: NCBI's throw comes
-  from the batch's prefetch, whose stop LOSAT makes in line DBID's `prefetch_stop`, which item 12
-  leaves to that line (open point of review 1, R6; line DBID's item pfoff-9 after item 12). Item
+  line holds it as NCBI's load reads the ids, NCBI's build of its Bioseq throws
+  (`CSeqDBVol::GetBioseq`, "Error: oid headers do not contain target gi/seq_id."). Since version
+  1.127 (line DBID item pfoff-9, Owner-delegated, standing instruction 2026-09-29, restated
+  2026-10-07) LOSAT writes NCBI's bytes there, from the owner of the prefetch's stop
+  (`ParsedSubject::prefetch_stops`, `common::database::batch_prefetch`): a batch whose prefetch
+  loads it stops with "BLAST Database error: Error: oid headers do not contain target
+  gi/seq_id." (exit status 2) after what each format wrote before (the prolog of outfmt 0 to 4,
+  the start of outfmt 15 and 16, nothing of outfmt 5; the reports of the batches before), as does
+  a batch that loads another sequence whose Seq-align id's lookup gives that sequence
+  (`ScopeResolution::gives_throws`); outfmt 8, 9, 11 and 12 prefetch nothing (exit 0) but with
+  `PRE_FETCH_SEQS_LIMIT=2147483647`. With the prefetch off, each format writes NCBI's catch of the
+  throw as for a lookup that fails on a file (line DBID item pfoff-7), but where NCBI's
+  `GetSequenceLength` reads the length without the Bioseq: the tabular `slen` and the `Hit`s of
+  outfmt 13 to 16 have the real length (outfmt 5 `Hit_len` 0); psiblast's PSSM read warns
+  `Failed to retrieve sequence`. A query read with `-parse_deflines` that holds the Seq-align id
+  takes the sequence's place at the prefetch (`ParsedSubject::hidden_by_query`). LOSAT refuses
+  (exit 1, "... whose Bioseq load in the database throws ...") where it does not know NCBI's
+  bytes: outfmt 17 with the prefetch off (the refusal of every thrown load of SAM), a call of the
+  library whose formats end apart after that throw alone, a batch with another stop or a lookup
+  that throws on the id whose order to it LOSAT does not know, and, with the prefetch off, the
+  sequence whose lookup gives it (NCBI's formats catch that throw each in its own way); the
+  tabular rows at which NCBI stops with its null pointer exception or prints an uninitialised
+  taxid keep the refusal of rule 3 (1.37, 1.121 and 1.123). Item
   12 keys a pdb id by its handle in NCBI's scope (`defline_set::scope_keys`), so a query
   `pdb|1AB1|A` read with `-parse_deflines` holds the Seq-align id of a sequence whose pdb id has
   the chain 321 and no chain-id: the refusal of a sequence with the id of a query
@@ -4682,7 +4705,7 @@ file would differ, and NCBI's programs still could not open the database).
   and crashes on (class of 1.2 and 1.37). LOSAT refuses each with exit status 1 and erases the
   partial build (`erase_after_refusal`).
 - `losat deltablast` damaged `.wcounts`/`.obsr` files and zero-count `.wcounts` columns (version
-  1.128, 2026-11-26, psiblast line item PS13a, Owner-delegated, standing instruction 2026-09-29,
+  1.129, 2026-11-26, psiblast line item PS13a, Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07):
   (a) At open (`CRpsFreqsFile` / `CRpsObsrFile`, `rps_aux.cpp:386-449`), NCBI maps the file and
   reads only the 4-byte `magic_number`. An empty file (0 bytes) crashes NCBI (`SIGSEGV` on a null

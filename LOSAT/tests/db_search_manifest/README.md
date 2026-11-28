@@ -129,8 +129,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   of `freeze` and LOSAT's of `check`). `BLASTDB=DIR` (the directory of a `taxdb.bti`) and `NCBI=DIR` (the directory of
   `$NCBI/.ncbirc` and of the formatter's `$NCBI/<name>`) are paths relative to LOSAT/; `BATCH_SIZE`, `CHUNK_SIZE`,
   `OVERLAP_CHUNK_SIZE`, `ARCHIVE_FORMAT`, `PRE_FETCH_SEQS_LIMIT`, `BL2SEQ_LEGACY`, `OLD_FSC`, `ADAPTIVE_CBS`, and the
-  `-html` formatter's `FMTCFG` (the name of its configuration file in the run directory, default `.ncbirc`),
-  `GETURL_DEBUG` (a `REGISTRY: <file>` line on stderr) and `NCBI_DONT_USE_NCBIRC` are values as they are (NCBI
+  `-html` formatter's `FMTCFG` (the name of its configuration file in the run directory, default `.ncbirc`) and
+  `NCBI_DONT_USE_NCBIRC` are values as they are (NCBI
   reference: `align_format_util.cpp:3383-3415`, `CAlignFormatUtil::InitConfig`). The caller's own variables of these
   names (and every NCBI* and BLAST*) are dropped first (`clean_env`).
 - `cwd=DIR` (lower case: neither an argument nor a variable): the row runs in `LOSAT/DIR` in place of `LOSAT/`, in
@@ -157,7 +157,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
   rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
-  with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, GETURL_DEBUG, NCBI_DONT_USE_NCBIRC): the API's contract
+  with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among
   them; the library's host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that
   the argv names (`docs/web/abi_v2.md` §3), so no Web run has them.

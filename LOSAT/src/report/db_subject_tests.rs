@@ -282,7 +282,7 @@ fn sequence(ids: Vec<ParsedSeqId>, ordinal: u32) -> ParsedSubject {
 /// the query batch `noted` ([`ScopeRecord::note`]), after calls of which no record holds anything
 /// where `unrecorded`.
 fn recorded(
-    noted: Option<usize>,
+    noted: usize,
     loads: &[&ParsedSubject],
     batch: Option<usize>,
     unrecorded: bool,
@@ -301,6 +301,17 @@ fn shown(holder: Option<u32>, by: ShownBy) -> HitLoad {
     HitLoad::Shown(ShownInstead {
         holder: holder.map(DbSequence::of_unrestricted),
         by,
+        named: None,
+    })
+}
+
+/// The answer of a load whose own sequence may have registered the handle last, in an order that
+/// LOSAT does not know: no holder for the checks, and `named` for the words of the refusal.
+fn shown_named(named: u32) -> HitLoad {
+    HitLoad::Shown(ShownInstead {
+        holder: None,
+        by: ShownBy::Order,
+        named: Some(DbSequence::of_unrestricted(named)),
     })
 }
 
@@ -826,7 +837,13 @@ fn the_formats_say_what_loads_after_a_throw() {
             "{rows}"
         );
     }
-    assert_eq!(of("6 qseqid slen"), writes(AfterThrow::EndsRun));
+    assert_eq!(
+        of("6 qseqid slen"),
+        FormatThrow::Writes(RunThrow {
+            bioseq_rows: super::super::tabular::SubjectFetch::Never,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
     assert_eq!(of("6 qseqid pident"), writes(AfterThrow::EndsRun));
     // `nident` alone reads the subject only at a row with identities.
     assert_eq!(
@@ -834,13 +851,28 @@ fn the_formats_say_what_loads_after_a_throw() {
         FormatThrow::Writes(RunThrow {
             after: AfterThrow::EndsRun,
             rows: super::super::tabular::SubjectFetch::WithIdentities,
+            bioseq_after: AfterThrow::EndsRun,
+            bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
             first_row_ends: false,
             keeps_scope: false,
+            bioseq_mixed: false,
         })
     );
     assert_eq!(of("6 qseqid evalue bitscore"), FormatThrow::Unread);
-    assert_eq!(of("13"), writes(AfterThrow::EndsRun));
-    assert_eq!(of("15"), writes(AfterThrow::EndsReport));
+    assert_eq!(
+        of("13"),
+        FormatThrow::Writes(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
+    assert_eq!(
+        of("15"),
+        FormatThrow::Writes(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsReport)
+        })
+    );
     assert_eq!(of("5"), writes(AfterThrow::WritesHit));
     // Only outfmt 5's formatter keeps NCBI's scope for the run (review 2 of line DBID pfoff-4, M1).
     for (outfmt, keeps) in [("5", true), ("6", false), ("15", false), ("0", false)] {
@@ -905,6 +937,7 @@ fn the_formats_say_what_loads_after_a_throw() {
         after(&["5", "6"]),
         Some(RunThrow {
             keeps_scope: true,
+            bioseq_mixed: false,
             ..sacc_rows
         })
     );
@@ -982,27 +1015,37 @@ fn the_formats_say_what_loads_after_a_throw() {
     // Runs that stop at the same place: two that end at the same rows, two whose runs go on.
     assert_eq!(
         after(&["13", "6 qseqid slen"]),
-        Some(RunThrow::every_row(AfterThrow::EndsRun))
+        Some(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
     );
     assert_eq!(
         after(&["6 qseqid nident", "7 qseqid nident"]),
         Some(RunThrow {
             after: AfterThrow::EndsRun,
             rows: super::super::tabular::SubjectFetch::WithIdentities,
+            bioseq_after: AfterThrow::EndsRun,
+            bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
             first_row_ends: false,
             keeps_scope: false,
+            bioseq_mixed: false,
         })
     );
     assert_eq!(
         after(&["18", "5", "8"]),
         Some(RunThrow {
             keeps_scope: true,
+            bioseq_mixed: false,
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );
     assert_eq!(
         after(&["15", "16"]),
-        Some(RunThrow::every_row(AfterThrow::EndsReport))
+        Some(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsReport)
+        })
     );
     assert_eq!(
         after(&["0", "0"]),
@@ -1100,8 +1143,11 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     let nident = Some(RunThrow {
         after: AfterThrow::EndsRun,
         rows: super::super::tabular::SubjectFetch::WithIdentities,
+        bioseq_after: AfterThrow::EndsRun,
+        bioseq_rows: super::super::tabular::SubjectFetch::WithIdentities,
         first_row_ends: false,
         keeps_scope: false,
+        bioseq_mixed: false,
     });
     // The identities of each report's entries: 1's rows have none, 3's have some.
     let identities = |report: usize, entry: usize| [[5, 0, 7], [2, 4, 0]][report][entry];
@@ -1280,7 +1326,17 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
     };
     let writes = |after| FormatThrow::Writes(RunThrow::every_row(after));
     // One search: its own answer.
-    assert_eq!(search(&["6 qseqid slen"], &[]), writes(AfterThrow::EndsRun));
+    assert_eq!(
+        search(&["6 qseqid slen"], &[]),
+        FormatThrow::Writes(RunThrow {
+            bioseq_rows: super::super::tabular::SubjectFetch::Never,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
+    assert_eq!(
+        search(&["6 qseqid pident"], &[]),
+        writes(AfterThrow::EndsRun)
+    );
     assert_eq!(
         search(&["0", "6"], &[]),
         FormatThrow::Refused(ThrowRefusal::Mixed)
@@ -1321,10 +1377,21 @@ fn the_call_refuses_a_throw_over_all_its_searches() {
             ..RunThrow::every_row(AfterThrow::WritesRow)
         })
     );
-    assert_eq!(search(&["15"], &["16"]), writes(AfterThrow::EndsReport));
+    // After a throw of the Bioseq's build alone (line DBID pfoff-9), outfmt 13 to 16 write the
+    // `Hit` and go on (`bioseq_after`).
+    assert_eq!(
+        search(&["15"], &["16"]),
+        FormatThrow::Writes(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsReport)
+        })
+    );
     assert_eq!(
         search(&["13"], &["6 qseqid slen"]),
-        writes(AfterThrow::EndsRun)
+        FormatThrow::Writes(RunThrow {
+            bioseq_after: AfterThrow::WritesHit,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
     );
     // Review 2 of line DBID pfoff-4, M3: across the call's searches as within one, a format that
     // reads nothing with outfmt 0, and outfmt 15 (which posts the error) with outfmt 5 (which
@@ -1526,6 +1593,7 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
     let error = shown_line.shown_reason(ShownInstead {
         holder: Some(DbSequence::of_unrestricted(2)),
         by: ShownBy::Holder,
+        named: None,
     });
     assert!(
         error.contains("which database sequence 2 also holds"),
@@ -2111,17 +2179,6 @@ fn parsed_subject_ids_of_a_title_ncbi_cannot_decode_fail_the_lookup() {
     assert_eq!(bad.tabular_saccver(false).unwrap(), None);
     assert!(bad.check_tabular_ids(false).is_ok());
     assert_eq!(
-        bad.lookup_failure(false).unwrap(),
-        Some(crate::report::tabular::LookupFailure {
-            subject_id: true,
-            all_ids: false,
-            bioseq: false,
-            length: false,
-            lineless: false,
-            map_length: false,
-        })
-    );
-    assert_eq!(
         bad.alignment_tabular_ids(),
         [b"Subject_9".to_vec(), b"Subject_9".to_vec()]
     );
@@ -2129,8 +2186,6 @@ fn parsed_subject_ids_of_a_title_ncbi_cannot_decode_fail_the_lookup() {
     let all = bad.all_tabular_ids(false).unwrap();
     assert!(!all.failed);
     assert_eq!(text(&all.ids[0].id), "Subject_9");
-    // A record of a decodable title has no failure.
-    assert_eq!(decodable.lookup_failure(false).unwrap(), None);
 }
 
 // NCBI BLAST+ 2.17.0 -parse_deflines -subject (probe `DI7/ws/pd_sub.py`, 2026-11-01): `sseqid`,
@@ -2993,8 +3048,10 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
     assert_eq!(other_line.fetched(true, HitLoad::Loaded), Ok(()));
     assert!(matches!(other_line.prefetched(), Prefetched::Itself));
     // One line that holds both chains: NCBI's Bioseq reads the line's first pdb id, which is not
-    // the handle's, so its load throws: refused where a format reads the Bioseq or the prefetch
-    // reads it; the Seq-annots and the archive read nothing of it (outfmt 8 is NCBI's bytes).
+    // the handle's, so `GetBioseqNoData` throws `Error: oid headers do not contain target
+    // gi/seq_id.` (line DBID pfoff-9): prefetch stops with exit 2, prefetch-off reports handle it
+    // through `HitLoads` (`HitLoad::Throws` / `HitLoad::Unread`), psiblast's PSSM catches it, and
+    // formats/calls that do not write it (outfmt 17, mixed formats) refuse it.
     let one_line = ParsedSubject::new(DeflineSet {
         deflines: vec![BlastDefline {
             title: Some(b"t".to_vec()),
@@ -3007,19 +3064,168 @@ fn a_pdb_chain_that_the_handle_changes_finds_no_bioseq() {
         utf8: false,
     })
     .unwrap();
+    assert!(one_line.bioseq_load_throws());
+    let no_target = crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes();
+    assert_eq!(one_line.prefetch_stops(), Some(no_target));
+    assert_eq!(
+        one_line.lookup_throws().as_ref().map(|e| e.get_msg()),
+        Some(no_target)
+    );
+    // The refusals of a stop whose bytes LOSAT does not know name the Bioseq's build (review 1 of
+    // line DBID pfoff-9, M1).
+    assert!(one_line
+        .prefetch_stop_words()
+        .is_some_and(|words| words.contains("whose Bioseq load in the database throws (Error: oid headers do not contain target gi/seq_id.;")));
+    assert_eq!(one_line.fetched(false, HitLoad::Throws), Ok(()));
+    assert_eq!(one_line.fetched(false, HitLoad::Unread), Ok(()));
     assert!(one_line
         .fetched(false, HitLoad::Loaded)
         .unwrap_err()
-        .contains("its load throws"));
+        .contains("oid headers do not contain target gi/seq_id."));
+    assert!(one_line
+        .fetched(false, HitLoad::Refused(ThrowRefusal::Format))
+        .unwrap_err()
+        .contains(ThrowRefusal::Format.words()));
     assert!(matches!(
         one_line.prefetched(),
         Prefetched::Failed(reason) if reason.contains("oid headers do not contain target gi/seq_id")
     ));
-    assert!(one_line.pssm_read().is_err());
+    assert_eq!(one_line.pssm_read(), Ok(()));
     assert_eq!(
         description_line_refusal(&one_line, HitLoad::Loaded, true),
         None
     );
+
+    // Line DBID pfoff-9: `HitLoads` and `ScopeWalk` for `bioseq_load_throws`.
+    let normal = lines(vec![vec![pdb_id("1AB2", Some(65), Some("A"))]]);
+    let subjects = [one_line.clone(), normal];
+    let get = |k: usize| subjects.get(k);
+    // Outfmt 15 (XML2/JSON): `bioseq_load_throws` writes the caught `Hit` and goes on (does not
+    // stop the report, so the following subject is loaded).
+    let xml2_loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        FormatThrow::of_outfmt(
+            "15",
+            crate::blastinput::app::Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ),
+        [(true, vec![Some(0), Some(1)])],
+        get,
+        |_, _| 1,
+    );
+    assert_eq!(xml2_loads.load(0), HitLoad::Throws);
+    assert!(!xml2_loads.stops_report(0));
+    assert_eq!(xml2_loads.load(1), HitLoad::Loaded);
+    // Tabular `6 qseqid slen`: `sequence::GetLength` succeeds without loading the Bioseq.
+    let slen_loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        FormatThrow::of_outfmt(
+            "6 qseqid slen",
+            crate::blastinput::app::Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ),
+        [(true, vec![Some(0), Some(1)])],
+        get,
+        |_, _| 1,
+    );
+    assert_eq!(slen_loads.load(0), HitLoad::Unread);
+    assert!(slen_loads.thrown(0).is_none());
+    assert_eq!(slen_loads.load(1), HitLoad::Loaded);
+    // Tabular `6 qseqid sseq`: Bioseq load throws and ends the run.
+    let sseq_loads = HitLoads::of(
+        crate::report::db_subject::LoadsBefore::none(),
+        FormatThrow::of_outfmt(
+            "6 qseqid sseq",
+            crate::blastinput::app::Program::Blastp,
+            RequestKind::Blastp,
+            false,
+        ),
+        [(true, vec![Some(0), Some(1)])],
+        get,
+        |_, _| 1,
+    );
+    assert_eq!(sseq_loads.load(0), HitLoad::Throws);
+    assert!(sseq_loads.stops_report(0));
+    assert_eq!(sseq_loads.load(1), HitLoad::Unread);
+    // Precedence: `FoundInstead::Failed` (SeqidToOid failure) supersedes `load_throws`.
+    let both = one_line
+        .clone()
+        .found_instead(Some(FoundInstead::Failed(LookupFailure::ncbi(
+            "DB contains no accession info.",
+        ))));
+    assert!(!both.bioseq_load_throws());
+    assert_eq!(
+        both.prefetch_stops(),
+        Some(&b"DB contains no accession info."[..])
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+// Line DBID pfoff-9 (probe `R/ad39/pf9/probe`): the loader's `m_Ids` after a load whose Bioseq's
+// build throws. The lookup added the handle with the record (`x_GetOid`) before the build, so the
+// next load by it finds the record and throws again, and the run's record holds the handle too
+// (`ScopeRecord::note`); a record whose line holds that id registers it over (`RegisterIds`), and
+// a load by the handle then gives that record. A call whose tables end the run at the same rows
+// after a lookup's throw, but apart after the build's (`slen` never loads the Bioseq), writes the
+// lookup's and refuses the build's (`RunThrow::bioseq_mixed`).
+#[test]
+fn a_load_whose_bioseq_build_throws_adds_its_handle() {
+    use crate::blastinput::app::Program;
+    let dual = sequence(
+        vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ],
+        1,
+    );
+    assert!(dual.bioseq_load_throws());
+    let handle = dual.id_handle().unwrap();
+    let registered = Held::Present(Registrant::of(DbSequence::of_unrestricted(1)));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&dual), HitLoad::Throws);
+    assert_eq!(walk.ids.held(handle), registered);
+    assert_eq!(walk.load(&dual), HitLoad::Throws);
+    let holder = sequence(vec![gb("AAA00010", 1), pdb_id("1AB1", Some(65), None)], 2);
+    assert_eq!(walk.load(&holder), HitLoad::Loaded);
+    assert_eq!(walk.load(&dual), shown(Some(2), ShownBy::Holder));
+    // The next batch's walk starts from the run's record of the throwing load.
+    let mut after = ScopeWalk::new(recorded(0, &[&dual], Some(1), false), Some(false));
+    assert_eq!(after.ids.held(handle), registered);
+    assert_eq!(after.load(&dual), HitLoad::Throws);
+    // `slen` and `sseq`: one answer after a lookup's throw, apart after the build's.
+    let mixed = FormatThrow::of_outfmts(
+        ["6 qseqid slen", "6 qseqid sseq"],
+        Program::Blastp,
+        RequestKind::Blastp,
+        false,
+    );
+    assert_eq!(
+        mixed,
+        FormatThrow::Writes(RunThrow {
+            bioseq_mixed: true,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
+    let failing = sequence(vec![gb("AAA00011", 1)], 3).found_instead(Some(FoundInstead::Failed(
+        LookupFailure::ncbi(crate::seqdb::tax_files::NO_ACCESSION_INFO),
+    )));
+    let subjects = [dual, failing];
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        mixed,
+        [(true, vec![Some(0), Some(1)])],
+        |key: usize| subjects.get(key),
+        |_, _| 1,
+    );
+    assert_eq!(loads.load(0), HitLoad::Refused(ThrowRefusal::Mixed));
+    assert!(subjects[0]
+        .fetched(false, loads.load(0))
+        .unwrap_err()
+        .contains(ThrowRefusal::Mixed.words()));
+    assert_eq!(loads.load(1), HitLoad::Throws);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
@@ -3250,7 +3456,8 @@ fn a_failed_lookup_is_held_where_a_holder_was_loaded_before() {
     // The run's record of the batches and rounds before, and calls before of which nothing here
     // holds a record (the holders listed from the database, `ScopeHolders`).
     for (before, want) in [
-        (recorded(None, &[&parsed[0]], None, false), held),
+        // A batch before the walk's (its scope is not the walk's): the loader's ids alone.
+        (recorded(0, &[&parsed[0]], Some(1), false), held),
         (
             LoadsBefore::after_calls(true),
             shown(Some(10), ShownBy::Calls),
@@ -3268,7 +3475,7 @@ fn a_failed_lookup_is_held_where_a_holder_was_loaded_before() {
     }
     assert_eq!(
         loads(
-            recorded(None, &[&parsed[4]], None, false),
+            recorded(0, &[&parsed[4]], Some(1), false),
             AfterThrow::WritesRow,
             vec![entries(&[1])]
         )[1],
@@ -3515,7 +3722,7 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
     // The run's record: its loads of the batch named, which share the scope (psiblast's rounds
     // before), and of other batches, which hold only in the loader.
     let holders = [&parsed[0], &parsed[1]];
-    let before = |noted| recorded(Some(noted), &holders, Some(2), false);
+    let before = |noted| recorded(noted, &holders, Some(2), false);
     check(
         "record, same batch",
         &loads(before(2), AfterThrow::WritesRow, vec![report(2, &[2, 3])])[2..4],
@@ -3658,18 +3865,18 @@ fn an_id_that_resolved_to_nothing_stays_unresolved_in_its_scope() {
     assert_eq!(walk.load(&a), shown(Some(2), ShownBy::Holder));
     // A record: a note of A alone keeps it unresolved for the batch's scope (psiblast's rounds
     // of a query), not for another batch's.
-    let before = recorded(Some(0), &[&a], Some(0), false);
+    let before = recorded(0, &[&a], Some(0), false);
     let mut walk = ScopeWalk::new(before, Some(false));
     assert_eq!(walk.load(&z), HitLoad::Loaded);
     assert_eq!(walk.load(&a), HitLoad::Loaded);
-    let before = recorded(Some(0), &[&a], Some(1), false);
+    let before = recorded(0, &[&a], Some(1), false);
     let mut walk = ScopeWalk::new(before, Some(false));
     walk.enter(Some(1));
     assert_eq!(walk.load(&z), HitLoad::Loaded);
     assert_eq!(walk.load(&a), shown(Some(2), ShownBy::Holder));
     // A note where Z registers the handle too: the order of the note's loads decides, which
     // LOSAT does not know, so the later read asks the loader (`m_Ids` holds Z).
-    let before = recorded(Some(0), &[&a, &z], Some(0), false);
+    let before = recorded(0, &[&a, &z], Some(0), false);
     let mut walk = ScopeWalk::new(before, Some(false));
     assert_ne!(walk.load(&a), HitLoad::Loaded);
 }
@@ -3740,7 +3947,7 @@ fn scope_record_drops_earlier_batches_when_not_keeping_scope() {
             let acc = format!("AAA{:06}", ord + 1);
             batch_seqs.push(sequence(vec![gb(&acc, 1)], ord));
         }
-        record.note(Some(b), batch_seqs.iter());
+        record.note(b, batch_seqs.iter());
         assert!(record.all_scope.is_none());
         let current = record.current_batch.as_ref().expect("current batch");
         assert_eq!(current.batch, b);
@@ -3770,8 +3977,8 @@ fn scope_record_drops_earlier_batches_when_not_keeping_scope() {
     kept.set_keeps_scope(Some(true));
     let s0 = sequence(vec![pdb("1ABC", "A")], 0);
     let s1 = sequence(vec![pdb("1DEF", "A")], 1);
-    kept.note(Some(0), [&s0]);
-    kept.note(Some(1), [&s1]);
+    kept.note(0, [&s0]);
+    kept.note(1, [&s1]);
     assert!(kept.current_batch.is_none());
     assert_eq!(kept.all_scope.as_ref().unwrap().places.loads.len(), 2);
 }
@@ -3946,15 +4153,6 @@ fn a_line_without_a_seq_id_is_unknown_in_the_tabular_ids_and_its_sallacc_stops()
     assert!(!all.failed);
     assert_eq!(text(&all.ids[1].id), "Unknown");
     assert_eq!(all.ids[1].gi, 0);
-    assert_eq!(
-        subject.lookup_failure(true).unwrap(),
-        Some(crate::report::tabular::LookupFailure {
-            lineless: true,
-            ..Default::default()
-        })
-    );
-    let plain = titled(vec![(vec![gb("A00001", 1)], Some("a"))]);
-    assert_eq!(plain.lookup_failure(true).unwrap(), None);
 }
 
 // The organism report stops at the line without a Seq-id (Owner question Q-D1c1cb-18): refused
@@ -4054,4 +4252,145 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
         });
     assert!(nucl_source_throwing.description_may_throw());
     assert_long_id(&nucl_source_throwing, false, "BLASTN");
+}
+
+// Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
+// (the stream's notes, and the stop's copy of the batches that the loop holds,
+// `common::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle after
+// the batches before; one note of both leaves their order unknown. A later load of the subject
+// whose own sequence may have registered the handle gives no holder, and its refusal's words name
+// the other sequence (re-review M1, D-SO-10).
+#[test]
+fn each_batch_of_the_record_registers_after_the_batches_before() {
+    let a = sequence(vec![gb("AAA00001", 1)], 0);
+    let b = lines(vec![vec![gb("BBB00002", 1)], vec![gb("AAA00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let mut each = ScopeRecord::default();
+    each.note(0, [&a]);
+    each.note(1, [&b]);
+    let mut both = ScopeRecord::default();
+    both.note(0, [&a, &b]);
+    let before = |record: &ScopeRecord| {
+        LoadsBefore::new(
+            &std::sync::Arc::new(std::sync::RwLock::new(record.clone())),
+            Some(2),
+            false,
+        )
+    };
+    let ordinals = |record: &ScopeRecord| -> Vec<u32> {
+        before(record)
+            .registrants_of(&a)
+            .iter()
+            .map(|sequence| sequence.ordinal())
+            .collect()
+    };
+    assert_eq!(ordinals(&each), [1]);
+    assert_eq!(ordinals(&both), [0, 1]);
+    let mut walk = ScopeWalk::new(before(&each), Some(false));
+    walk.enter(Some(2));
+    assert_eq!(walk.load(&a), shown(Some(1), ShownBy::Holder));
+    let mut walk = ScopeWalk::new(before(&both), Some(false));
+    walk.enter(Some(2));
+    assert_eq!(walk.load(&a), shown_named(1));
+}
+
+// Re-review of line RG series D's D-SO-5, M1 (D-SO-10): three sequences of one note hold the
+// subject's Seq-align id, and the subject's own may have registered it last. The checks that
+// decide by the holder (`common::database::check_prefetched_parsed`, `check_pssm_holds` of
+// BLASTP) see no holder, as before the words named another sequence, so they refuse the subject
+// whichever of the others NCBI's order gives; the refusal names one of them. A later load of the
+// handle (the scope's cache) gives the same.
+#[test]
+fn an_unsure_own_registrant_names_another_holder_in_the_words_alone() {
+    let a = sequence(vec![gb("AAA00001", 1)], 0);
+    let b = lines(vec![vec![gb("BBB00002", 1)], vec![gb("AAA00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let c = lines(vec![vec![gb("CCC00003", 1)], vec![gb("AAA00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let mut record = ScopeRecord::default();
+    record.note(0, [&a, &b, &c]);
+    let before = LoadsBefore::new(
+        &std::sync::Arc::new(std::sync::RwLock::new(record)),
+        Some(1),
+        false,
+    );
+    let ordinals: Vec<u32> = before
+        .registrants_of(&a)
+        .iter()
+        .map(|sequence| sequence.ordinal())
+        .collect();
+    assert_eq!(ordinals, [0, 1, 2]);
+    let mut walk = ScopeWalk::new(before, Some(false));
+    walk.enter(Some(1));
+    let load = walk.load(&a);
+    assert_eq!(load, shown_named(1));
+    let HitLoad::Shown(shown) = load else {
+        unreachable!()
+    };
+    assert_eq!(shown.holder, None);
+    let words = a.shown_reason(shown);
+    assert!(
+        words.contains(
+            "for which LOSAT cannot list whether database sequence 1, which also holds it, is loaded before it"
+        ),
+        "{words}"
+    );
+    let pssm = a.pssm_held_reason(shown);
+    assert!(
+        pssm.contains("cannot list whether database sequence 1, which also holds it"),
+        "{pssm}"
+    );
+    assert_eq!(walk.load(&a), shown_named(1));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
+// Review 1 of line DBID pfoff-9, M3, M4: a record whose Seq-align id's lookup gives another
+// sequence whose Bioseq's build throws stops NCBI's prefetch with the same message as one whose
+// own build throws, in the words of what throws; a query of the batch's scope that holds the id
+// takes the place of either, so neither stops (`ParsedSubject::hidden_by_query`, one rule).
+#[test]
+fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch() {
+    let other = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+        gives: Some(DbSequence::of_unrestricted(1)),
+        gives_throws: true,
+        ..ScopeResolution::default()
+    });
+    let no_target = crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes();
+    assert_eq!(other.prefetch_stops(), Some(no_target));
+    assert!(!other.bioseq_load_throws());
+    // Where the prefetch is off, the formats' answers differ from the record's own (LOSAT's
+    // refusal of what the lookup gives stays).
+    assert_eq!(other.lookup_throws(), None);
+    let words = other.prefetch_stop_words().unwrap();
+    assert!(
+        words.contains("by which NCBI BLAST+'s lookup gives database sequence 1, whose Bioseq load in the database throws (Error: oid headers do not contain target gi/seq_id.;"),
+        "{words}"
+    );
+    let kept = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
+        gives: Some(DbSequence::of_unrestricted(1)),
+        ..ScopeResolution::default()
+    });
+    assert_eq!(kept.prefetch_stops(), None);
+    // A query `pdb|1AB1|A` read with -parse_deflines holds the id.
+    let mut scope = crate::blastinput::query_batch::QueryScope::default();
+    let query = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+        vec![pdb_id("1AB1", Some(65), Some("A"))],
+        crate::report::archive::bioseq::SeqLocStrand::Unknown,
+    );
+    scope.add_ids_of([&query]);
+    let empty = crate::blastinput::query_batch::QueryScope::default();
+    assert!(other.hidden_by_query(|| &scope));
+    assert!(!other.prefetch_stops_in(|| &scope));
+    assert!(!other.hidden_by_query(|| &empty));
+    assert!(other.prefetch_stops_in(|| &empty));
+    // A subject whose load neither throws nor gives an empty handle is not asked (its id of a
+    // query is `common::database::refuse_id_of_a_query`'s refusal).
+    assert!(
+        !kept.hidden_by_query(|| -> &'static crate::blastinput::query_batch::QueryScope {
+            unreachable!("the scope is made only where the load throws or finds no Bioseq")
+        })
+    );
 }

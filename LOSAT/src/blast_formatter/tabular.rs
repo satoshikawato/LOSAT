@@ -38,6 +38,7 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
@@ -421,9 +422,9 @@ impl<'db> Subjects<'db> {
 /// header read as the search programs read a reported sequence's (`read_header`). Not found is
 /// NCBI's ask of its servers (`Refusal::Database`); a lookup that throws, a header with a
 /// UTF8String, and a parsed header whose Seq-align id NCBI's lookup or scope may not give as it is
-/// (`ParsedSubject::found`, `unfetchable`, `load_throws`, `scope_finds_none`, `ScopeWalk::load`,
-/// or a Seq-align id that NCBI's scope does not find for `id`, `id_scope::scope_finds`) are
-/// refused.
+/// (`ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`, `scope_finds_none`,
+/// `ScopeWalk::load`, or a Seq-align id that NCBI's scope does not find for `id`,
+/// `id_scope::scope_finds`) are refused.
 fn database_subject(
     name: &[u8],
     db: &SeqDb,
@@ -454,7 +455,7 @@ fn database_subject(
     if let ReportedHeader::Parsed(subject) = &header {
         let plain = subject.found().is_none()
             && !subject.unfetchable()
-            && !subject.load_throws()
+            && !subject.bioseq_load_throws()
             && !subject.scope_finds_none()
             && matches!(walk.load(subject), HitLoad::Loaded)
             && scope_finds(subject.alignment_id(), id);
@@ -519,11 +520,11 @@ fn query_sets_taxon(queries: &Queries) -> bool {
     };
     let mut todo = vec![set];
     while let Some(set) = todo.pop() {
-        if taxon_descriptor(set.get("descr")) {
+        if taxon_descriptor(set.get(member::bioseq_set::DESCR)) {
             return true;
         }
         todo.extend(
-            set.field("seq-set")
+            set.field(member::bioseq_set::SEQ_SET)
                 .items()
                 .filter_map(|entry| match entry.choice() {
                     ("set", inner) => Some(inner),
@@ -578,7 +579,9 @@ impl BioseqRecords {
                     (scope.queries[at].bioseq, database || believe, sets_taxon)
                 }
             };
-            if taxonomy && (in_taxon_set || taxon_descriptor(bioseq.value().get("descr"))) {
+            if taxonomy
+                && (in_taxon_set || taxon_descriptor(bioseq.value().get(member::bioseq::DESCR)))
+            {
                 return Err(refused(
                     "a subject Bioseq with a BioSource or an Org-ref (or in a set with one), \
                      whose taxid NCBI BLAST+ shows",
@@ -763,13 +766,13 @@ fn set_titles(queries: &Queries) -> bool {
     let mut todo = vec![set];
     while let Some(set) = todo.pop() {
         let titled = set
-            .get("descr")
+            .get(member::bioseq_set::DESCR)
             .is_some_and(|descr| descr.items().any(|desc| desc.choice().0 == "title"));
         if titled {
             return true;
         }
         todo.extend(
-            set.field("seq-set")
+            set.field(member::bioseq_set::SEQ_SET)
                 .items()
                 .filter_map(|entry| match entry.choice() {
                     ("set", inner) => Some(inner),

@@ -54,6 +54,7 @@ use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
@@ -1010,7 +1011,7 @@ pub(super) trait Pruned<'a>: Copy {
 
 impl<'a> Pruned<'a> for V<'a> {
     fn disc(self) -> bool {
-        self.field("segs").choice().0 == "disc"
+        self.field(member::seq_align::SEGS).choice().0 == "disc"
     }
 
     fn subject_id(self) -> Result<&'a ParsedSeqId, Stop> {
@@ -1040,14 +1041,15 @@ impl<'a> Pruned<'a> for ReadAlign<'a> {
 fn check_queries(queries: &Queries) -> anyhow::Result<()> {
     let count = match queries {
         Queries::Pssm(_) => {
-            let query = queries
-                .pssm()
-                .and_then(|pssm| pssm.field("pssm").get("query"));
+            let query = queries.pssm().and_then(|pssm| {
+                pssm.field(member::pssmwithparameters::PSSM)
+                    .get(member::pssm::QUERY)
+            });
             let Some(query) = query else {
                 return Err(NativeError::std_exception("PSSM has no query").into());
             };
             match query.choice() {
-                ("seq", bioseq) if bioseq.field("id").item(0).is_none() => {
+                ("seq", bioseq) if bioseq.field(member::bioseq::ID).item(0).is_none() => {
                     return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
                 }
                 ("seq", _) => 1,

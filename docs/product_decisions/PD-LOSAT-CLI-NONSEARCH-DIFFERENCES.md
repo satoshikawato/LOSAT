@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.37 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.38 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -87,7 +87,10 @@
   1.36 2026-11-27 (exception 10: the tools end at NCBI's write that meets the closed pipe, through
   NCBI's stream of their output, so the lines NCBI wrote before that write are written; line RG
   item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction);
-  1.37 2026-11-27 (exception 9 withdrawn: a failed write of rpsbproc's report or standard error
+  1.37 2026-11-28 (exception 15, unused NCBI C++ Toolkit telemetry, diagnostic, error-handling,
+  thread-stack, formatter-debug and object-manager environment variables ignored; Owner instruction
+  of 2026-11-28);
+  1.38 2026-11-27 (exception 9 withdrawn: a failed write of rpsbproc's report or standard error
   is NCBI's, the later writes dropped and the run going on to its exit status; rpsbproc's closed
   pipe, of its report, its standard error, its version and its help, in exception 10; makeblastdb's
   volume files at a closed pipe of its log as NCBI's, exception 10; line RG item T8b;
@@ -198,7 +201,7 @@ BLAST+.
    well; NCBI 2.17.0 observed, line RG item T6a, review 2 D2). LOSAT does the same where NCBI
    is ended by SIGPIPE at its first message (exit status 141 from the shell): the report is
    whole and the messages are lost.
-   Version 1.37: `losat blast_formatter` too (the Owner, 2026-11-28 13:36 JST, verbatim:
+   Version 1.38: `losat blast_formatter` too (the Owner, 2026-11-28 13:36 JST, verbatim:
    「Q-T8b-N2=A」, line RG's question Q-T8b-N2, option A: add blast_formatter to this sentence, no
    code change). Its report goes through the search programs' stream (line RG item T8b). NCBI
    2.17.0's blast_formatter keeps SIGPIPE's default action only until it sets up the subjects of
@@ -319,7 +322,7 @@ BLAST+.
    (`LOSAT/src/rpsbproc/mod.rs`, `Report`). Release-notes sentence: If `losat rpsbproc` cannot
    write its report, it stops with `rpsbproc failed to write output` (exit status 4), where
    NCBI's rpsbproc 0.5.1 drops the writes and continues with exit status 0.
-   Version 1.37: withdrawn. rpsbproc's report goes through NCBI's stream
+   Version 1.38: withdrawn. rpsbproc's report goes through NCBI's stream
    (`report::ostream::ReportStream` in the tools' mode, line RG item T8b): a failed write that is
    not a closed pipe (`-o /dev/full`, standard output on `/dev/full`, a file at its size limit)
    leaves the stream bad, the later writes are dropped, the progress lines go on and the run ends
@@ -334,7 +337,7 @@ BLAST+.
    version 1.18 the same day, convert2blastmask, item K3; version 1.24, 2026-11-21, windowmasker,
    line NP item M5a; version 1.31, 2026-11-24, makeblastdb's log, the Owner's choice, line
    RG item KD; version 1.32, 2026-11-25, makembindex, Owner-delegated, line RG item KD; version 1.35, 2026-11-26,
-   makeprofiledb, Owner-delegated, line RG item KD; version 1.37, 2026-11-27, rpsbproc, Owner-delegated, line RG
+   makeprofiledb, Owner-delegated, line RG item KD; version 1.38, 2026-11-27, rpsbproc, Owner-delegated, line RG
    item T8b). A write of NCBI's blastdbcmd 2.17.0,
    dustmasker 1.0.0, segmasker 1.0.0, windowmasker 1.0.0 or convert2blastmask 2.17.0 to a pipe whose
    reader has closed ends the program by SIGPIPE outside Windows (exit status 141 from the
@@ -349,7 +352,7 @@ BLAST+.
    the output's writes where NCBI's do); before, LOSAT flushed its output before each line and
    ended there, without the lines NCBI wrote before its fatal write.
    Since version 1.19 (line RG item E3, RG DECISIONS E3-3) the same holds for the version, help
-   and argument-error texts of every other program (rpsbproc's since version 1.37): a closed pipe
+   and argument-error texts of every other program (rpsbproc's since version 1.38): a closed pipe
    drops the text and the program ends with its exit status (0 for a version or a help), where
    NCBI's is ended by SIGPIPE (`cli::main_entry::write_dropping_errors`); a full disk is dropped
    as NCBI drops it.
@@ -389,7 +392,7 @@ BLAST+.
    closed at the line "Adding sequences from FASTA"), both leave the volume files without the
    metadata file, the same bytes. At the line "Adding sequences from FASTA" itself, before the
    close, both leave the files of the volume that is still open and LMDB's data files. Since
-   version 1.37 (line RG item T8b) they hold the same bytes: the database's file buffers drop
+   version 1.38 (line RG item T8b) they hold the same bytes: the database's file buffers drop
    what they still hold when the closed pipe ends the build (`writedb::ofstream::end_at_closed_pipe`),
    as NCBI's ended process loses what its file streams hold (NCBI 2.17.0, 2026-11-27: empty
    files for a few short sequences, nucleotide and protein, versions 4 and 5; for a volume cut by
@@ -452,7 +455,7 @@ BLAST+.
    no message, and unflushed `-logfile` bytes discarded (`OfStream::discard_unflushed`). Non-pipe
    write failures (`/dev/full`) and `-logfile` naming a regular file complete with exit status 0
    in both.
-   Since version 1.37 the same holds for `losat rpsbproc` (line RG item T8b; NCBI's rpsbproc
+   Since version 1.38 the same holds for `losat rpsbproc` (line RG item T8b; NCBI's rpsbproc
    0.5.1, both builds, on ws, 2026-11-27). NCBI writes its report through an `ostream` with no
    exception mask (`RpsbProc/src/rpsbproc_main.cpp:727-917`), each line ending with `endl`, and
    writes its banner, progress lines and `End processing Query` lines to `cerr`, which is tied to
@@ -647,6 +650,33 @@ BLAST+.
    byte for byte; the fixture comparisons leave out this tag only (`strip_sam_cl` of
    `LOSAT/tests/db_search_fixtures.py`, `LOSAT/tests/outfmt17_blastn.rs`).
 
+15. **Unused NCBI C++ Toolkit environment variables** (version 1.37, 2026-11-28, Owner instruction
+   of 2026-11-28, `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT ignores four
+   groups of NCBI C++ Toolkit environment variables that correspond to telemetry, C++ diagnostic
+   logging/stack traces, formatter debug prints, or C++ object-manager cache tuning with no
+   functional counterpart in LOSAT:
+   - **`BLAST_USAGE_REPORT`**, **`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`**, and **`[BLAST]
+     BLAST_USAGE_REPORT`** in `.ncbirc` / `.ini` (any value): LOSAT sends no usage telemetry and
+     does not emulate NCBI's `CBlastUsageReport` pre-`AppMain` `.ncbirc` read. Every LOSAT program
+     reads `.ncbirc` once at configuration load with the post-argument registry search path,
+     matching NCBI BLAST+ 2.17.0 with `BLAST_USAGE_REPORT=false` (so a malformed `.ncbirc` posts
+     once rather than twice, and non-Boolean values are ignored rather than refused).
+   - **`DIAG_*`** and **`ABORT_ON_THROW`**, **`DEBUG_STACK_TRACE_LEVEL`**,
+     **`EXCEPTION_STACK_TRACE_LEVEL`**, **`NCBI_ABORT_ON_COBJECT_THROW`**,
+     **`NCBI_ABORT_ON_NULL`**, **`LOG_TRUNCATE`**, **`LOG_NOCREATE`**, **`LOG_PERFLOGGING`**,
+     **`THREAD_STACK_SIZE`**: ignored rather than refused at startup. Unsupported entries inside
+     registry files (such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` / `.ini`), unknown
+     `NCBI_CONFIG_*` variables (such as `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL`), and
+     `OBJECTS_PACK_TEXTID` / `OBJECTS_PACK_GENERAL` remain refused.
+   - **`GETURL_DEBUG`**: ignored; HTML runs do not print `REGISTRY: <path>` on standard error.
+   - **`OBJMGR_*`**: ignored; LOSAT unconditionally uses NCBI's default object-manager cache
+     bounds (`10` unlocked blobs / `10` autoreleased sequences).
+   Release-notes sentence: LOSAT ignores unused NCBI C++ Toolkit environment variables for usage
+   reporting (`BLAST_USAGE_REPORT`), C++ diagnostic/error-handling/thread-stack settings
+   (`DIAG_*`, `ABORT_ON_THROW`, `THREAD_STACK_SIZE`, etc.), HTML URL-debug tracing
+   (`GETURL_DEBUG`), and C++ object-manager cache tuning (`OBJMGR_*`); `.ncbirc` is read once at
+   configuration load, matching NCBI BLAST+ with `BLAST_USAGE_REPORT=false`.
+
 ## Decided handling that is not an exception
 
 - **File names that are not UTF-8** (`-query`, `-subject`, `-out`): LOSAT rejects them
@@ -682,8 +712,9 @@ BLAST+.
   of a value that is not UTF-8, come after NCBI's reader and after the dry run's end, so a dry run
   of such a command line ends with exit status 0 as NCBI's does (line RG DECISIONS K4i-2b-2 (1));
   `losat rpsbproc`, whose dry run reads its arguments, refuses them first. The refusals of registry
-  and environment settings stay (some, such as
-  `DIAG_POST_LEVEL`, make NCBI write `DryRun`'s message; DECISIONS E1b-6). The library API
+  and environment settings stay (for example `[DEBUG] DIAG_POST_LEVEL` in a registry file makes
+  NCBI write `DryRun`'s message; DECISIONS E1b-6; the `DIAG_*` environment variables themselves are
+  ignored since version 1.37, exception 15). The library API
   refused it until version 1.21, and the Web engine until line RG item E1w-3a. Since line RG item
   E1w-3a the Web engine (ABI v2: BLASTN, BLASTP, BLASTX, TBLASTN and TBLASTX) runs `-logfile`,
   `-conffile` and `-dryrun` as the command line does: every `validate` and `run` makes NCBI's
@@ -733,7 +764,7 @@ BLAST+.
   to its output (line RG DECISIONS E1w2-6). A failed write of a program's
   version, help or argument error (`-version > /dev/full`) is dropped, as NCBI's `cout` drops it
   (exit status 0 for a version or a help), where LOSAT's earlier write panicked (exit status
-  134); a closed pipe there is exception 10 (rpsbproc's since version 1.37, which withdraws
+  134); a closed pipe there is exception 10 (rpsbproc's since version 1.38, which withdraws
   exception 9; E3-3).
 - **FASTA input that NCBI's `CFastaReader` reads differently**: the explicit rejections
   stay (TD-12) until a dedicated session before S17 ports the `CFastaReader` functions

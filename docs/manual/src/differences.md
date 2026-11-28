@@ -255,6 +255,13 @@ These are error paths: when the output can be written, the output matches NCBI's
 - **When.** A search program inflates the whole file into an unnamed temporary file beside the input before the search. If that directory refuses the file or has no room, the native program uses the temporary directory (`TMPDIR`; see [Environment variables](environment.md#temporary-files)), and the WASI command, which has no temporary directory, stops with an error. `makeblastdb` streams. The name alone decides, in any case. A file that is not what its name says stops the run before the search (`-query: 'x.fa.gz' is named .gz but is not gzip data (...)`, exit status 1).
 - **Why.** NCBI's own `makeblastdb` reads `.gz`, `.bz2` and `.zst` names, so LOSAT does the same for the searches. A plain file, or a compressed file read through `-query -`, is unchanged.
 
+### Ignored NCBI C++ Toolkit environment variables
+
+- **What you see.** LOSAT ignores `BLAST_USAGE_REPORT` (and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT` / `[BLAST] BLAST_USAGE_REPORT`), `DIAG_*`, `ABORT_ON_THROW`, `DEBUG_STACK_TRACE_LEVEL`, `EXCEPTION_STACK_TRACE_LEVEL`, `NCBI_ABORT_ON_COBJECT_THROW`, `NCBI_ABORT_ON_NULL`, `LOG_TRUNCATE`, `LOG_NOCREATE`, `LOG_PERFLOGGING`, `THREAD_STACK_SIZE`, `GETURL_DEBUG` and `OBJMGR_*`, rather than emulating or refusing them. Every program reads `.ncbirc` once at configuration load (as in NCBI BLAST+ with `BLAST_USAGE_REPORT=false`), `-html` does not write `REGISTRY: <path>` for `GETURL_DEBUG`, and default object-manager cache sizes are assumed.
+- **When.** When one of these NCBI C++ Toolkit telemetry, diagnostic, error-handling, thread-stack, formatter-debug or object-manager variables is set in the environment (or `[BLAST] BLAST_USAGE_REPORT` in a registry file), and also in default runs (`BLAST_USAGE_REPORT` unset) with a malformed `.ncbirc` or a symlink-directory registry file, where LOSAT follows NCBI BLAST+'s `BLAST_USAGE_REPORT=false` behavior. Unsupported registry entries such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` or `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL` are still refused.
+- **Why.** LOSAT has no usage telemetry or C++ Toolkit diagnostic/object-manager layer; ignoring these variables avoids rejecting runs in environments that set them while keeping search outputs unchanged. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 15.
+
 ## Databases and tools
 
 ### `makeblastdb`

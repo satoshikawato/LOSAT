@@ -4550,3 +4550,114 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         })
     );
 }
+
+#[test]
+fn held_reads_of_one_call_register_in_the_walks_order() {
+    // Review 2 of line DBID hr-3, M-A (probe family `m`, `qm1`/`qm2` with the prefetch off): H1
+    // holds S1's Seq-align id and Z's, H2 holds S2's and Z's, Y holds Z's; H1, H2, then Y are
+    // loaded by calls of their own, so `m_Ids` gives Y for Z's id. One call's PSSM reads S1 and S2
+    // (their lookups fail): `m_Ids` gives H1 and H2, whose new blobs register their lines again in
+    // the order of the reads, so a later read of Z gives the holder read last.
+    let failure = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let seq = DbSequence::of_unrestricted;
+    let h1 = lines(vec![
+        vec![gb("HHH00001", 1)],
+        vec![gb("SSS00001", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(seq(0));
+    let h2 = lines(vec![
+        vec![gb("HHH00002", 1)],
+        vec![gb("SSS00002", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(seq(1));
+    let y = lines(vec![vec![gb("YYY00001", 1)], vec![gb("ZZZ00001", 1)]]).in_database(seq(2));
+    let s1 = sequence(vec![gb("SSS00001", 1)], 3).found_instead(failure());
+    let s2 = sequence(vec![gb("SSS00002", 1)], 4).found_instead(failure());
+    let z = sequence(vec![gb("ZZZ00001", 1)], 5);
+    for (reads, last) in [([&s1, &s2], 1), ([&s2, &s1], 0)] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
+            shared.write().unwrap().note_with(batch, [subject], &[]);
+        }
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(3), false), Some(false));
+        walk.enter(Some(3));
+        for subject in reads {
+            assert!(matches!(walk.read(subject), HitLoad::Shown(_)));
+        }
+        let held = walk.take_held();
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|load| load.ordered && load.blob.is_some()));
+        let held: Vec<&HeldLoad> = held.iter().collect();
+        shared
+            .write()
+            .unwrap()
+            .note_with(3, reads.iter().copied(), &held);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
+        walk.enter(Some(4));
+        assert_eq!(walk.read(&z), shown(Some(last), ShownBy::Holder));
+        // The same held loads as ties of the prefetch's pass: their order is not known.
+        let ties: Vec<HeldLoad> = held
+            .iter()
+            .map(|&load| HeldLoad {
+                ordered: false,
+                ..load.clone()
+            })
+            .collect();
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
+            shared.write().unwrap().note_with(batch, [subject], &[]);
+        }
+        shared.write().unwrap().note_with(
+            3,
+            reads.iter().copied(),
+            &ties.iter().collect::<Vec<_>>(),
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
+        walk.enter(Some(4));
+        assert!(matches!(
+            walk.read(&z),
+            HitLoad::Shown(ShownInstead {
+                by: ShownBy::Order,
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn a_load_that_one_of_two_scope_lifetimes_makes_may_not_register() {
+    // Review 2 of line DBID hr-3, L-A: where LOSAT does not know whether the run keeps one scope
+    // (`keeps_scope` `None`: a library call of several formats), a later batch's load by an id
+    // that the run's scope resolved and the batch's own did not reaches the loader in one
+    // lifetime only, so the lines of its blob may or may not register: a later read of one of
+    // them whose lookup gives another sequence does not know which it gets.
+    let u = sequence(vec![gb("SSS00001", 1)], 3);
+    let s = lines(vec![vec![gb("SSS00001", 1)], vec![gb("QQQ00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let q = sequence(vec![gb("QQQ00001", 1)], 4);
+    for (keeps, sure) in [(None, false), (Some(false), true)] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(keeps);
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        shared.write().unwrap().note_with(0, [&u], &[]);
+        shared.write().unwrap().note_with(1, [&s], &[]);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
+        walk.enter(Some(2));
+        let answer = walk.read(&q);
+        assert_eq!(
+            answer == shown(Some(2), ShownBy::Holder),
+            sure,
+            "{keeps:?} {answer:?}"
+        );
+    }
+}

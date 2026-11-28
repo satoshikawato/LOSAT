@@ -987,6 +987,7 @@ fn a_load_that_throws_writes_the_kept_row() {
             gi: 5,
             accession: b"BBB00002",
             exception: &exception,
+            bioseq_only: false,
         }),
         index: 1,
     };
@@ -1131,22 +1132,52 @@ fn a_rows_fields_say_what_its_throw_does() {
         spec("qseqid nident").format_throw(Program::Blastx),
         FormatThrow::Writes(RunThrow {
             rows: SubjectFetch::WithIdentities,
+            bioseq_rows: SubjectFetch::WithIdentities,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
-    // `slen` and a field of the alignment block read the subject at every row.
-    for every in ["qseqid nident slen", "qseqid nident qstart"] {
-        assert_eq!(spec(every).throw_rows(Program::Blastx), SubjectFetch::Every);
-        assert_eq!(
-            spec(every).format_throw(Program::Blastx),
-            FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsRun)),
-            "{every}"
-        );
-        assert_eq!(
-            spec(every).row_throw(Program::Blastx, 0),
-            Some(AfterThrow::EndsRun)
-        );
-    }
+    // `slen` and a field of the alignment block read the subject at every row for lookup throws;
+    // for `bioseq_only` (`bioseq_load_throws`, line DBID pfoff-9), `slen` succeeds without
+    // loading the Bioseq so `nident slen` throws only on rows with identities.
+    assert_eq!(
+        spec("qseqid nident slen").throw_rows(Program::Blastx),
+        SubjectFetch::Every
+    );
+    assert_eq!(
+        spec("qseqid nident slen").format_throw(Program::Blastx),
+        FormatThrow::Writes(RunThrow {
+            bioseq_rows: SubjectFetch::WithIdentities,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw(Program::Blastx, 0),
+        Some(AfterThrow::EndsRun)
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw_for(Program::Blastx, 0, true),
+        None
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw_for(Program::Blastx, 1, true),
+        Some(AfterThrow::EndsRun)
+    );
+    assert_eq!(
+        spec("qseqid slen").row_throw_for(Program::Blastp, 1, true),
+        None
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").throw_rows(Program::Blastx),
+        SubjectFetch::Every
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").format_throw(Program::Blastx),
+        FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsRun))
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").row_throw(Program::Blastx, 0),
+        Some(AfterThrow::EndsRun)
+    );
     // The organism report (outfmt 18) leaves out the HSPs of a throwing subject and goes on.
     let report = blastp_spec(
         ReportFormat::TaxFormat,
@@ -1293,6 +1324,7 @@ fn failed_lookups_stop_where_ncbi_has_no_result() {
             bioseq: false,
             length: false,
             lineless: false,
+            map_length: false,
         };
         failed_lookup_stop(spec.as_ref(), failure, first).is_some()
     };
@@ -1312,6 +1344,7 @@ fn failed_lookups_stop_where_ncbi_has_no_result() {
         bioseq: false,
         length: false,
         lineless: false,
+        map_length: false,
     };
     assert!(failed_lookup_stop(Some(&spec("qseqid saccver sallseqid")), only_all, false).is_none());
     assert!(failed_lookup_stop(None, only_all, true).is_none());
@@ -1807,4 +1840,71 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877 (the subject block: `SetSubjectId`, then `GetBioseqLength`, whose throw the catch takes)
+// A -subject Bioseq of 4294967295 letters whose map BL2SEQ_LEGACY's prefetch made (probes
+// of6_t_huge1, of6_t_huge1_all of agent E3 and of6_l_huge1x2_ids of agent E3L, 2026-11-27): the
+// row's ids are the subject's own, `sall*` add the Seq-align id row by row, `slen` and the counts
+// are `x_ResetFields`' 0; before a found row `staxid` reads NCBI's uninitialised member.
+#[test]
+fn a_length_that_throws_writes_the_subject_s_own_ids() {
+    let taxonomy = TabularTaxonomy::default();
+    let subject = |id: &'static [u8], thrown: bool, index| TabularSubject {
+        id,
+        accession: id,
+        accession_version: id,
+        gi: 0,
+        all_ids: &[],
+        length: 500,
+        titles: None,
+        taxonomy: &taxonomy,
+        names: None,
+        nucleotide: true,
+        qcovs: 100,
+        qcovus: -1,
+        lookup: if thrown {
+            SubjectLookup::MapLength(MapLengthLookup {
+                full: b"Subject_1",
+                gi: 0,
+                accession: b"Subject_1",
+                subject_id: false,
+            })
+        } else {
+            SubjectLookup::Found
+        },
+        index,
+    };
+    let (sb, sa) = (subject(b"sb", false, 1), subject(b"sa", true, 0));
+    assert_eq!(
+        failed_rows(
+            "qseqid sseqid sallseqid sallacc sallgi slen evalue",
+            &[sb, sa, sa]
+        ),
+        "nq1\tsb\tsb\tsb\t0\t500\t0.0\n\
+         nq1\tsa\tsb;Subject_1\tsb;Subject_1\t0;0\t0\t0.0\n\
+         nq1\tsa\tsb;Subject_1;Subject_1\tsb;Subject_1;Subject_1\t0;0;0\t0\t0.0\n"
+    );
+    assert_eq!(
+        failed_rows("std slen sstrand qcovhsp", &[sa]),
+        "nq1\tsa\t0.000\t0\t0\t0\t0\t0\t0\t0\t0.0\t812\t0\tN/A\t50\n"
+    );
+    // Without a field of the subject block no catch runs: the row is the found one's.
+    assert!(failed_rows("qseqid length", &[sa]).starts_with("nq1\t450"));
+    let spec = |fields: &str| {
+        blastp_spec(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+    };
+    let SubjectLookup::MapLength(thrown) = sa.lookup else {
+        unreachable!()
+    };
+    let first = |fields: &str| failed_lookup_stop(spec(fields).as_ref(), thrown.failure(), true);
+    assert_eq!(first("std sacc"), None, "m_SubjectId is the subject's");
+    assert!(first("qseqid staxid").is_some(), "an uninitialised staxid");
 }

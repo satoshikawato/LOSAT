@@ -1448,7 +1448,7 @@ impl ReportStream {
         if core.bad {
             return Ok(());
         }
-        core.flush_buffer(false);
+        core.flush_buffer(false)?;
         core.sync()
     }
 

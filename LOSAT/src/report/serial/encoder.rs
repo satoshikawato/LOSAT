@@ -714,13 +714,6 @@ impl<E: Encoder, P> Traced<E, P> {
         self.buffer.as_ref().map_or(&[], OutBuffer::pieces)
     }
 
-    /// The byte sizes of [`Self::pieces`], in order (`OutBuffer::piece_sizes`).
-    pub fn piece_sizes(&self) -> Vec<usize> {
-        self.buffer
-            .as_ref()
-            .map_or_else(Vec::new, OutBuffer::piece_sizes)
-    }
-
     /// The stream's position at the first of those writes (`OutBuffer::first_write`).
     pub fn first_write(&self) -> Option<u64> {
         self.buffer.as_ref().and_then(OutBuffer::first_write)

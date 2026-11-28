@@ -1125,8 +1125,9 @@ impl SearchArchive<'_> {
 ///
 /// The archive is one object on the report's stream (`ostream::Site::Serial`); written to a
 /// stream that failed in the run (NCBI's `PrintErrorArchive` after `CATCH_ALL`, the exception mask
-/// reset), its buffer's first write fails: NCBI's write fault, posted at that write's position
-/// (`error_archive_fault`), and nothing is written.
+/// reset), its buffer's first write fails at the stream's sentry, and `Close` writes the first
+/// piece and what it left again (`error_archive_pieces`): where that write fails too, NCBI's write
+/// fault is posted at the bytes the buffer had put.
 pub fn write_error_archive(
     handle: &ArchiveHandle,
     error_lines: &[Message],

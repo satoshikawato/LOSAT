@@ -179,11 +179,6 @@ impl OutBuffer {
         self.byte_block_from
     }
 
-    /// The byte sizes of [`Self::pieces`], in order.
-    pub(super) fn piece_sizes(&self) -> Vec<usize> {
-        self.pieces.iter().map(|piece| piece.size).collect()
-    }
-
     /// The bytes of the document that NCBI has written to its output.
     pub(super) fn written(&self) -> u64 {
         self.written

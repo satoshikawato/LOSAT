@@ -4451,7 +4451,7 @@ fn each_batch_of_the_record_registers_after_the_batches_before() {
     assert_eq!(ordinals(&both), [0, 1]);
     let mut walk = ScopeWalk::new(before(&each), Some(false));
     walk.enter(Some(2));
-    assert_eq!(walk.load(&a), shown(Some(1), ShownBy::Holder));
+    assert_eq!(walk.load(&a), shown_at(1, ShownBy::Holder, 1));
     let mut walk = ScopeWalk::new(before(&both), Some(false));
     walk.enter(Some(2));
     assert_eq!(walk.load(&a), shown_named(1));

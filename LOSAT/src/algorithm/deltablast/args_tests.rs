@@ -9,7 +9,7 @@ fn parse_deltablast(extra: &[&str]) -> DeltablastArgs {
         .expect("parses deltablast args")
         .command
     {
-        Commands::Deltablast(args) => *args,
+        Commands::Deltablast(args) => args,
         other => panic!("expected Deltablast, got {other:?}"),
     }
 }

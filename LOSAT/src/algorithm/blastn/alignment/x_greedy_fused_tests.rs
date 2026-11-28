@@ -400,36 +400,35 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
         if sentry {
             seq2[at] = FENCE_SENTRY;
         }
-        let k = rng.below(8) as i32;
+        let k = 2 + rng.below(6) as i32;
+        let init_extent = rng.below((len1 + len2 + 16) as u64) as i32 - 5;
+        let init_diag = 1 + rng.below((k - 1) as u64) as i32;
+        let best = if init_extent > 0 {
+            x_best_key(init_extent, init_diag)
+        } else {
+            X_NO_BEST
+        };
         let hot = XHot {
             diag_lower: rng.below(19) as i32 - 9,
             diag_upper: rng.below(19) as i32 - 9,
-            curr_extent: rng.below((len1 + len2 + 16) as u64) as i32 - 5,
-            curr_diag: rng.below(8) as i32,
-            longest_match_run: rng.below(6) as i32,
+            best,
         };
         let cold_in = XColdState {
             end1_reached: rng.below(2) == 0,
             end2_reached: rng.below(2) == 0,
             seed_start_q: rng.below(9) as i32 - 1,
             seed_start_s: rng.below(9) as i32 - 1,
+            longest_match_run: rng.below(6) as i32,
             fence_hit: false,
         };
-        let hot_tuple = |h: &XHot| {
-            (
-                h.diag_lower,
-                h.diag_upper,
-                h.curr_extent,
-                h.curr_diag,
-                h.longest_match_run,
-            )
-        };
+        let hot_tuple = |h: &XHot| (h.diag_lower, h.diag_upper, h.best);
         let cold_tuple = |c: &XColdState| {
             (
                 c.end1_reached,
                 c.end2_reached,
                 c.seed_start_q,
                 c.seed_start_s,
+                c.longest_match_run,
                 c.fence_hit,
             )
         };
@@ -445,19 +444,29 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
         let before = [-9i32; 8];
         let mut current = before;
         let mut cold = XColdState { ..cold_in };
-        let got = unsafe {
-            let (s1, s2) = (seq1.as_ptr(), seq2.as_ptr());
+        let mut got = hot;
+        // `x_cell_cold` recovers `seq1_index = seq2_index + k - (max_dist + 2)`.
+        let input = XFuseInput {
+            seq1: seq1.as_ptr(),
+            len1,
+            seq2: seq2.as_ptr(),
+            len2,
+            xdrop_threshold: 0,
+            match_cost: 2,
+            mismatch_cost: 4,
+            max_dist: seq2_index + k - seq1_index - 2,
+            diag_lower: 0,
+            diag_upper: 0,
+            max_score_offset: 0,
+        };
+        unsafe {
             let cur = current.as_mut_ptr();
             if reverse {
-                x_cell_cold::<true>(
-                    s1, s2, len1, len2, cur, k, seq1_index, seq2_index, hot, &mut cold,
-                )
+                x_cell_cold::<true>(&input, cur, k, seq2_index, &mut got, &mut cold);
             } else {
-                x_cell_cold::<false>(
-                    s1, s2, len1, len2, cur, k, seq1_index, seq2_index, hot, &mut cold,
-                )
+                x_cell_cold::<false>(&input, cur, k, seq2_index, &mut got, &mut cold);
             }
-        };
+        }
         if !past {
             fenced += 1;
             assert!(cold.fence_hit, "the sentry sets the fence");
@@ -469,10 +478,7 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
         expected.diag_upper = k;
         let mut expected_current = before;
         expected_current[k as usize] = seq2_index;
-        if seq1_index + seq2_index > expected.curr_extent {
-            expected.curr_extent = seq1_index + seq2_index;
-            expected.curr_diag = k;
-        }
+        expected.best = expected.best.max(x_best_key(seq1_index + seq2_index, k));
         let what = format!(
             "len1 {len1} len2 {len2} reverse {reverse} seq1_index {seq1_index} \
                  seq2_index {seq2_index}"
@@ -485,4 +491,77 @@ fn past_seq1_end_branch_equals_x_cell_cold() {
         inline > 500 && fenced > 500,
         "inline {inline}, fenced {fenced}"
     );
+}
+
+/// No NCBI counterpart: verify `x_best_key` + unpack against the reference strict-greater update
+/// (`if extent > curr_extent { curr_extent = extent; curr_diag = k; }`) over increasing `k`,
+/// including `extent <= 0`, ties, `extent == i32::MAX`, and `k == i32::MAX`.
+#[test]
+fn x_best_key_matches_reference_update_across_extremes() {
+    let unpack = |best: i64| -> (i32, i32) {
+        if best == X_NO_BEST {
+            (0, 0)
+        } else {
+            (((best >> 32) + 1) as i32, (best as i32).wrapping_neg())
+        }
+    };
+    assert_eq!(unpack(X_NO_BEST), (0, 0));
+
+    let check_seq = |seq: &[(i32, i32)]| {
+        let mut best = X_NO_BEST;
+        let (mut ref_extent, mut ref_diag) = (0i32, 0i32);
+        for &(extent, k) in seq {
+            best = best.max(x_best_key(extent, k));
+            if extent > ref_extent {
+                ref_extent = extent;
+                ref_diag = k;
+            }
+            assert_eq!(
+                unpack(best),
+                (ref_extent, ref_diag),
+                "seq {seq:?} at ({extent}, {k})"
+            );
+        }
+    };
+
+    let edge_cases: &[&[(i32, i32)]] = &[
+        &[(-10, 2), (0, 3), (-1, 4)],
+        &[(0, 2), (1, 3), (1, 4), (1, i32::MAX)],
+        &[(1, 1), (i32::MAX, 2), (i32::MAX, i32::MAX)],
+        &[(i32::MAX - 1, 2), (i32::MAX, i32::MAX)],
+        &[(-5, 2), (5, 3), (5, 4), (4, 5), (6, 6)],
+    ];
+    for seq in edge_cases {
+        check_seq(seq);
+    }
+
+    let mut rng = Rng(0xB357_C0DE_5EED_u64);
+    let mut seq = Vec::with_capacity(32);
+    for _ in 0..2000 {
+        seq.clear();
+        let mut k = 1 + rng.below(50) as i32;
+        for _ in 0..32 {
+            let extent = rng.below(20) as i32 - 5;
+            seq.push((extent, k));
+            k += 1 + rng.below(10) as i32;
+        }
+        check_seq(&seq);
+    }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:531-533
+/// Out-of-line `x_ceil_div` equals the reference floating-point ceiling division.
+#[test]
+fn x_ceil_div_matches_reference_formula() {
+    for match_cost in [1, 3, 4, 5, 6, 8, 10] {
+        let divisor = match_cost as f64 / 2.0;
+        for raw in [-1000, -17, -3, -2, -1, 0, 1, 2, 3, 17, 1000, 100_001] {
+            let expected = ((raw as f64) / divisor).ceil() as i32;
+            assert_eq!(
+                x_ceil_div(raw, match_cost),
+                expected,
+                "raw {raw} match_cost {match_cost}"
+            );
+        }
+    }
 }

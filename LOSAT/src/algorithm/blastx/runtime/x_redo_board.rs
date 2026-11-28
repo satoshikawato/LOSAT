@@ -33,6 +33,7 @@
 
 use crate::utils::xahead::Ahead;
 use std::any::Any;
+use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -105,6 +106,9 @@ impl XRedoSet {
         })) {
             Ok(ran) => ran,
             Err(payload) => {
+                // Close this set immediately so `run_one` never re-selects a panicking closure
+                // (even if the panic occurred before `claim()` advanced the cursor).
+                self.closing.store(true, Ordering::Release);
                 self.panic
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -116,12 +120,13 @@ impl XRedoSet {
 }
 
 /// Owner's lifetime guard for a registered `XRedoSet`.
-pub(crate) struct XRedoGuard {
+pub(crate) struct XRedoGuard<'a> {
     board: Arc<XRedoBoard>,
     set: Arc<XRedoSet>,
+    _step: PhantomData<&'a StepFn<'a>>,
 }
 
-impl XRedoGuard {
+impl XRedoGuard<'_> {
     /// The registered set handle (passed as `exclude` to `XRedoBoard::run_one`).
     pub(crate) fn set(&self) -> &Arc<XRedoSet> {
         &self.set
@@ -137,7 +142,7 @@ impl XRedoGuard {
     }
 }
 
-impl Drop for XRedoGuard {
+impl Drop for XRedoGuard<'_> {
     fn drop(&mut self) {
         {
             let mut sets = self.board.sets.lock().unwrap_or_else(|e| e.into_inner());
@@ -194,11 +199,11 @@ impl XRedoBoard {
     }
 
     /// Registers an active redo flow on the board until the returned `XRedoGuard` drops.
-    pub(crate) fn register(
+    pub(crate) fn register<'a>(
         self: &Arc<Self>,
         queue: Arc<dyn XRedoQueue>,
-        step: &StepFn<'_>,
-    ) -> XRedoGuard {
+        step: &'a StepFn<'a>,
+    ) -> XRedoGuard<'a> {
         // SAFETY: `XRedoGuard::drop` sets `closing` and waits for `active == 0` before the caller's
         // frame can exit or unwind, so `step` is never dereferenced past its lifetime.
         let step: *const StepFn<'static> = unsafe { std::mem::transmute(step) };
@@ -217,6 +222,7 @@ impl XRedoBoard {
         XRedoGuard {
             board: Arc::clone(self),
             set,
+            _step: PhantomData,
         }
     }
 

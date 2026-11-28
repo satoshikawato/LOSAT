@@ -163,20 +163,19 @@ fn helper_panic_is_propagated_by_finish() {
     let board = Arc::new(XRedoBoard::new());
     let ahead = Arc::new(Ahead::<usize>::x_new_napping(4));
     ahead.announce(0, 4, |_| true);
+    let calls = AtomicUsize::new(0);
 
-    let step = || {
-        let Some(i) = ahead.claim() else {
-            return false;
-        };
-        ahead.evaluate(i, &mut (), &|_, _| -> usize {
-            panic!("redo helper boom");
-        });
-        true
+    // Panic before claiming any item: `run_one` must close the panicking set on the first failure
+    // and return `false` instead of spinning while `ahead.has_open()` stays true.
+    let step = || -> bool {
+        calls.fetch_add(1, Ordering::Relaxed);
+        panic!("redo helper boom");
     };
     let guard = board.register(Arc::clone(&ahead) as _, &step);
     pool.install(|| {
         assert!(!board.run_one(None));
     });
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
     let payload = guard.finish().expect("helper panic must be captured");
     let msg = payload
         .downcast_ref::<&str>()

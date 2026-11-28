@@ -7563,6 +7563,20 @@ Scheduling (each value computed by one thread with the original function; order 
   coverage cancelled at 240 min). With it every match redone ahead in the two short-hit-list rows of
   `tests/blastx_unit_cap.rs` was one the loop took (12 runs at 2, 4 and 8 threads), that row took 0.48-0.53 s
   (`=0` 0.52-0.60 s) and 8 x 4,000 x 595 `-max_target_seqs 1` the same 0.06-0.09 s, with the same bytes.
+  Since 2026-11-29 (no new switch; scheduling only), active flows register on a run-scoped board
+  (`runtime/x_redo_board.rs`, `XRedoBoard`): each helper job runs one match from the open batch with the most remaining
+  unclaimed matches and returns to Rayon (yielding while a newly spawned batch is waiting to start), a waiting owner in
+  `Ahead::take_or` helps another active batch instead of idling, and each batch builds per-thread `KappaState` workers
+  lazily on first use (`XKappaTemplate`). Before, `threads - 1` monolithic `xahead::work` helper tasks per batch held
+  pool threads inside the first batch until it drained, starving newly spawned batches and idling while its ring filled
+  or a helper finished one long match. Measured 2026-11-29 on the workstation (node 1, 8 rounds, 3-arm interleaved with a
+  byte-copy null arm; every output byte identical across all 192 runs and matching NCBI BLAST+ 2.17.0): 200 queries of
+  q200k against 40 proteins of `ov_atha`, `-use_sw_tback`, `LOSAT_BLASTX_BATCH_SIZE=40000`, at 4 / 8 / 16 threads wall
+  x0.980 / x0.963 / x0.944 (8/8 rounds faster at every thread count; max RSS x0.973 / x1.025 / x1.020), default batch
+  size at 16 threads wall x0.979 (max RSS x1.013); 800 fly cDNAs against 6,600 yeast proteins at 16 threads wall x1.000,
+  max RSS x0.897 (-6.4 MB); 6 pieces of 60 kb against 595 proteins (`-max_target_seqs 5`) at 16 threads wall x1.000, max
+  RSS x0.980; EDL933 against AMRProt at 16 threads wall x1.001 (within null x1.004), max RSS x1.001; 1 x 9,000 x 595
+  `-use_sw_tback -max_target_seqs 3` at 4 threads wall x1.026 (below null x1.030), max RSS x1.000.
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
   unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the chunk
   subject tasks of `LOSAT_X_BXUNITCAP` below, where `-window_size` plus twice the longest subject is at most 2^28):

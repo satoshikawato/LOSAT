@@ -232,7 +232,11 @@ fn a_row_prints_its_seqalign_ends_and_its_own_coverage() {
     let mut inside = hit((19, 48), (101, 130), 0);
     inside.gap_info = Some(vec![GapEditOp::Sub(40)]);
     inside.length = 40;
-    let lists = [Some(hit_list(vec![vec![past, inside]], 1)), None];
+    let mut list = hit_list(vec![vec![past, inside]], 1);
+    for hsp in &mut list.hsplist_array[0].hsps {
+        hsp.seqalign_ends_from_ops = true;
+    }
+    let lists = [Some(list), None];
     let (out, _) = report(
         6,
         "qseqid qstart qend sstart send qcovs qcovhsp",

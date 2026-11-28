@@ -3310,12 +3310,18 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
             oid: 0,
             query_index: 0,
             hsps: vec![
-                hsp(5, 8, vec![GapEditOp::Sub(6), GapEditOp::Ins(2)]),
+                hsp(
+                    5,
+                    8,
+                    vec![GapEditOp::Sub(5), GapEditOp::Ins(2), GapEditOp::Sub(1)],
+                ),
                 hsp(4, 4, vec![GapEditOp::Sub(4)]),
+                hsp(5, 8, vec![GapEditOp::Sub(6), GapEditOp::Ins(2)]),
             ],
             best_evalue: 0.0,
         };
         list.hsps[1].num_ident = 1;
+        list.hsps[2].num_ident = 1;
         let mut hit_list = BlastpHitList::new(10);
         hit_list.update(list);
         let mut hit_lists = vec![Some(hit_list)];
@@ -3349,13 +3355,18 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
         (hsps, engine_counts)
     };
     let (hsps, engine_counts) = recount(true);
-    // MKVLA--- against MKVLAW--: 5 + 2 identities, the `-` against W neither.
+    // MKVLA--- against MKVLA--W: 5 + 2 identities (internal subject gap matches `-`), the `-`
+    // against W neither.
     assert_eq!((hsps[0].num_ident, hsps[0].num_positives), (7, 7));
     assert_eq!(hsps[0].mismatch, -1);
     assert_eq!(hsps[0].identity, 87.5);
     assert_eq!(hsps[0].gap_letters(), 2);
     assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 5);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
+    // Trailing `Ins(2)` is a subject end gap (spaces, not `-`), so `-` past the query end does not
+    // match it (`alnvec.cpp:361-373`).
+    assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (5, 5));
+    assert_eq!(hsps[2].mismatch, 1);
     let (hsps, engine_counts) = recount(false);
     assert_eq!(
         (hsps[0].num_ident, hsps[0].num_positives, hsps[0].mismatch),
@@ -3363,4 +3374,5 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     );
     assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 0);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
+    assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (1, 5));
 }

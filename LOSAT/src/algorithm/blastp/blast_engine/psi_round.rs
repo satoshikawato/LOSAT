@@ -13,11 +13,13 @@
 //! before (`PsiSearch::from_engine`), whose query stays the round-1 query. deltablast's round 1 of
 //! a batch runs the phases of its calls one at a time for all the batch's queries (their searches,
 //! their prefetch, their reports: `search_delta_batch`, as `CDeltaBlast::Run` searches the whole
-//! batch before its reports). The outfmt 0
-//! prolog comes with the first call; every call writes no epilog, which the driver writes after
-//! the last query (outfmt 7's count is that of the rounds). The PSSM files are written between
-//! the calls, where NCBI writes them, after the report of the round before (with `-in_pssm` the
-//! input PSSM before round 1, `algorithm::psiblast::in_pssm_files`).
+//! batch before its reports). The outfmt 0 to 4 prolog and outfmt 20's line of the field names are
+//! the driver's, before the first batch and so before a PSSM query's request and files
+//! (`write_pairwise_prologs`); the prologs that come with the first report come with the first call
+//! (`x_prolog`); every call writes no epilog, which the driver writes after the last query (outfmt
+//! 7's count is that of the rounds). The PSSM files are written between the calls, where NCBI
+//! writes them, after the report of the round before (with `-in_pssm` the input PSSM before round
+//! 1, `algorithm::psiblast::in_pssm_files`).
 
 use std::io::Write as _;
 use std::sync::Arc;

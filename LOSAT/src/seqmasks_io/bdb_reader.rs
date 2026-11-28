@@ -134,8 +134,7 @@ pub(crate) fn prints_title(outfmt: &str) -> bool {
 impl MaskBdbReader {
     /// A new `CSeqDB` of `name` (the bytes of NCBI's `std::string`) and the molecule, on the
     /// search path of the environment and the registry of `database` (the `[BLAST] BLASTDB` of
-    /// the configuration: `ApplicationSettings::blastdb`), whose definition lines are read under
-    /// the checks of `database` (`SeqDb::refuse_unchecked_reads`). `program` names LOSAT's
+    /// the configuration: `ApplicationSettings::blastdb`). `program` names LOSAT's
     /// program in a refusal.
     pub(crate) fn open(
         name: &[u8],
@@ -146,9 +145,8 @@ impl MaskBdbReader {
     ) -> Result<Self, BdbError> {
         let path = SearchPath::from_environment(database.registry);
         // `GetNumOIDs`, not the OIDs that the alias files' ranges include.
-        let mut db = SeqDb::open_every_oid_in(name, molecule, &path)
+        let db = SeqDb::open_every_oid_in(name, molecule, &path)
             .map_err(|error| database_error(error, program))?;
-        db.refuse_unchecked_reads(database.read_verification);
         Ok(MaskBdbReader {
             db,
             molecule,

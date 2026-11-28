@@ -10,8 +10,7 @@ use super::range::{Handle, HandleRangeMap, LiveHandles, Mode, Range};
 use super::view::V;
 use super::{Event, Indexer, RefElement, Refusal, Stop};
 use crate::ncbi_exception::{NcbiException, Severity, ThrowSite};
-// `ThrowUnassigned`, the getter of a member that is not set: the get check that
-// `SERIAL_VERIFY_DATA_GET` turns off (the refusal of `super::index_entry`).
+// `ThrowUnassigned`, the getter of a member that is not set (NCBI's default data check).
 use crate::report::serial::object_frame::UNASSIGNED_MEMBER as UNASSIGNED;
 use crate::utils::lower_bound::lower_bound_by;
 

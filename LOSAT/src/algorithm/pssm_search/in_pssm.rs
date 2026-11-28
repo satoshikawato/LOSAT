@@ -133,24 +133,7 @@ pub(crate) struct PssmReader<'a> {
     /// The run's BLAST archive (outfmt 11), which saves each of the reader's posts as one message
     /// of its severity (`diag_log::Posts::write`); `None` without one.
     pub(crate) archive: Option<&'a crate::report::archive::ArchiveHandle>,
-    /// The run's `SERIAL_VERIFY_DATA_WRITE` when it changes what NCBI writes, and whether the run
-    /// writes `-out_pssm` (psiblast's round 1 writes the PSSM as read there; tblastn has no such
-    /// file): a PSSM with a list element stated as NULL is refused where the setting leaves the
-    /// element out of a file that the run writes (`PsiSearch::writes_pssm_as_read`).
-    pub(crate) write_verification:
-        Option<&'a crate::blastinput::ncbi_environment::WriteVerification>,
-    pub(crate) out_pssm: bool,
-    /// The run's `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` (`None`: NCBI's
-    /// default checks): a PSSM whose read or whose query's feature table fails a check that the
-    /// setting turns off is refused where the check would stop the run
-    /// (`ncbi_environment::ReadVerification::refused`).
-    pub(crate) read_verification: Option<&'a crate::blastinput::ncbi_environment::ReadVerification>,
 }
-
-/// The input of `-in_pssm` in LOSAT's refusal of a setting that turns a check of NCBI's off
-/// (`ReadVerification::refused`): the PSSM file's read, the getters of its query's feature table.
-const IN_PSSM: &str = "a PSSM (-in_pssm)";
-const IN_PSSM_ANNOT: &str = "a feature table of a PSSM's query (-in_pssm)";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1338-1340
 /// Whether `error` is NCBI's error of a `-in_pssm` file that cannot be opened (`cli::inaccessible`),
@@ -178,9 +161,6 @@ impl PssmReader<'static> {
         strategy: false,
         database: true,
         archive: None,
-        write_verification: None,
-        out_pssm: false,
-        read_verification: None,
     };
 }
 
@@ -295,17 +275,7 @@ pub(crate) fn read_in_pssm(
     posts.write(diagnostics, reader.archive)?;
     let pssm = match read.result {
         Ok(pssm) => pssm,
-        Err(PssmReadError::Ncbi(ReadError::Serial(exception))) => {
-            // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
-            // A mandatory member that the file skips, which a `SERIAL_VERIFY_DATA_READ` that turns
-            // the check off lets NCBI read on (`ReadVerification`): LOSAT's refusal, before any
-            // output, as NCBI's error would be.
-            if let Some(refused) = reader
-                .read_verification
-                .and_then(|setting| setting.refused(&exception, IN_PSSM))
-            {
-                return Err(reader.refuse(refused));
-            }
+        Err(PssmReadError::Ncbi(ReadError::Serial(_))) => {
             return Err(crate::blastinput::app::options_error(&format!(
                 "Unrecognized format for PSSM in {} (must be PssmWithParameters)",
                 path.display()
@@ -659,16 +629,7 @@ pub(crate) fn psi_search_and_object_of(
     // prolog before the refusal, as a crash is not reproduced (D3c-3c IMPL_DONE D1). With `-db` no
     // other sequence is in NCBI's scope before the query (`PssmReader::database`).
     let program = reader.program.to_ascii_lowercase();
-    // The getter of an unset member that the index reads (a feature table column's
-    // `field-name`) throws by default; a `SERIAL_VERIFY_DATA_GET` that turns the check off lets
-    // NCBI's object manager read on, which LOSAT refuses at that place (`ReadVerification`).
-    let get_refusal = |exception: &NcbiException| {
-        let refused = reader
-            .read_verification?
-            .refused(exception, IN_PSSM_ANNOT)?;
-        Some(reader.refuse(refused).to_string())
-    };
-    let mut annot = super::annot_index::index_entry(&program, entry, reader.database, &get_refusal)
+    let mut annot = super::annot_index::index_entry(&program, entry, reader.database)
         .unwrap_or_else(|refusal| {
             super::annot_index::AnnotOutcome::refused(reader.refuse(refusal.text()).to_string())
         });
@@ -1144,30 +1105,6 @@ pub(crate) fn psi_search_and_object_of(
         query_other_coding: mol_other,
         query_tail,
     };
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:233-262 (cited at
-    // `ncbi_environment::WriteVerification`)
-    // Under a `SERIAL_VERIFY_DATA_WRITE` that turns the check of what is written off, NCBI leaves
-    // a list element stated as NULL out of the PSSM where it writes it, and throws there by
-    // default (`report::serial::encoder::NullElement`, which LOSAT reproduces). LOSAT does not
-    // write the PSSM without the element: it refuses such a run here, before any output, and only
-    // where the run writes the PSSM (`PsiSearch::writes_pssm_as_read`; tblastn's archive holds no
-    // PSSM, `tblastn::in_pssm`); the other runs are NCBI's with the setting too (NCBI BLAST+
-    // 2.17.0, probe D3c-3c review `probeF`: the strategy's request, `-out_pssm` and the archive
-    // change, the reports of a run without them do not).
-    if let Some(verification) = reader.write_verification.filter(|setting| setting.off()) {
-        let archive = reader.program == PssmReader::PSIBLAST.program
-            && reader.archive.is_some_and(|handle| {
-                handle.encoding() != crate::report::archive::ArchiveEncoding::Nothing
-            });
-        if search.writes_pssm_as_read(reader.strategy, reader.database, reader.out_pssm, archive)
-            && crate::report::archive::pssm_holds_null_element(&pssm)
-        {
-            return Err(reader.refuse(format!(
-                "{}, which makes NCBI BLAST+ leave out an element stated as NULL of the -in_pssm PSSM where the run writes it (-export_search_strategy, -out_pssm or -outfmt 11),",
-                verification.variable()
-            )));
-        }
-    }
     // The title's refusals (above), for a run whose reports NCBI writes (line RG F1b-2, review 4
     // R5-6: with `-export_search_strategy -subject`, an invalid PSSM or the PSSM engine's error, NCBI
     // writes the prolog and its error whatever the title; so it does when its object manager's

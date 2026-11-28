@@ -29,8 +29,7 @@ pub(super) struct Options<'a> {
     pub parse_seqids: bool,
     pub hard_masking: bool,
     /// The settings of the database reader (`ApplicationSettings::database`): the `BLASTDB` of
-    /// the configuration (`[BLAST] BLASTDB`) for `CSeqDB`'s search path, and the checks of its
-    /// reads.
+    /// the configuration (`[BLAST] BLASTDB`) for `CSeqDB`'s search path.
     pub database: crate::blastinput::ncbi_environment::DatabaseSettings<'a>,
 }
 

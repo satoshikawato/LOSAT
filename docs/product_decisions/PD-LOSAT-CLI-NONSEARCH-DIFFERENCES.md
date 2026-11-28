@@ -1,7 +1,7 @@
 # Product Decision: CLI behaviour outside the search results
 
 - Decision ID: `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-- Version: 1.36 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
+- Version: 1.38 (pending: the Owner's review of exception 14 and of exception 12's prefixes, line NW2's pull request)
 - Date: 2026-10-02 (1.0); 1.1 the same day (exception 5, Session S07+++b); 1.2 the same day
   (the timing of a closed pipe, exceptions 3 and 5, Session S07+++b); 1.3 2026-10-03
   (exception 6, a standard output closed at the start, Session S08b); 1.4 2026-10-05 (NCBI
@@ -86,7 +86,10 @@
   Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
   1.36 2026-11-27 (exception 10: the tools end at NCBI's write that meets the closed pipe, through
   NCBI's stream of their output, so the lines NCBI wrote before that write are written; line RG
-  item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction)
+  item T8a, RG DECISIONS T8-1; Owner-delegated, the same standing instruction);
+  1.38 2026-11-28 (exception 16, `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and
+  `SERIAL_VERIFY_DATA_WRITE` ignored; numbered after the Group 1 PR's 1.37 / exception 15; Owner
+  instruction of 2026-11-28)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -581,6 +584,19 @@ BLAST+.
    `CL:` tag (`LOSAT/src/report/sam.rs` `SamDocument::finish`). The rest of the document is NCBI's
    byte for byte; the fixture comparisons leave out this tag only (`strip_sam_cl` of
    `LOSAT/tests/db_search_fixtures.py`, `LOSAT/tests/outfmt17_blastn.rs`).
+
+16. **Ignored `SERIAL_VERIFY_DATA_*` environment variables** (version 1.38, 2026-11-28, numbered
+   after the Group 1 PR's version 1.37 / exception 15; Owner instruction of 2026-11-28,
+   `docs/decisions/OWNER_DECISIONS.md` entry of 2026-11-28). LOSAT ignores the NCBI C++ Toolkit
+   serial data-check environment variables **`SERIAL_VERIFY_DATA_READ`**,
+   **`SERIAL_VERIFY_DATA_GET`**, and **`SERIAL_VERIFY_DATA_WRITE`** at any value (`NO`, `NEVER`,
+   `DEFVALUE`, `DEFVALUE_ALWAYS`, `ALWAYS`, `YES`, etc.) rather than refusing runs when those
+   variables would alter NCBI BLAST+ 2.17.0's handling of missing mandatory ASN.1/XML members,
+   unassigned member access, NULL list elements, or BLAST XML (`-outfmt 5`) output. Every LOSAT
+   program always applies NCBI BLAST+ 2.17.0's default serial data checks.
+   Release-notes sentence: LOSAT ignores the NCBI C++ Toolkit serial data-check environment
+   variables (`SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET`, and `SERIAL_VERIFY_DATA_WRITE`)
+   at any value and always applies NCBI BLAST+'s default ASN.1/XML checks.
 
 ## Decided handling that is not an exception
 

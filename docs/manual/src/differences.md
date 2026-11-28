@@ -258,6 +258,13 @@ These are error paths: when the output can be written, the output matches NCBI's
 - **When.** A search program inflates the whole file into an unnamed temporary file beside the input before the search. If that directory refuses the file or has no room, the native program uses the temporary directory (`TMPDIR`; see [Environment variables](environment.md#temporary-files)), and the WASI command, which has no temporary directory, stops with an error. `makeblastdb` streams. The name alone decides, in any case. A file that is not what its name says stops the run before the search (`-query: 'x.fa.gz' is named .gz but is not gzip data (...)`, exit status 1).
 - **Why.** NCBI's own `makeblastdb` reads `.gz`, `.bz2` and `.zst` names, so LOSAT does the same for the searches. A plain file, or a compressed file read through `-query -`, is unchanged.
 
+### Ignored `SERIAL_VERIFY_DATA_*` environment variables
+
+- **What you see.** LOSAT ignores `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` at any value and always runs with NCBI BLAST+'s default ASN.1/XML serial data checks, rather than altering error handling or refusing runs when those variables are set.
+- **When.** Only when `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` or `SERIAL_VERIFY_DATA_WRITE` is set in the environment (for example to `NO`, `NEVER`, `DEFVALUE`, `DEFVALUE_ALWAYS` or `ALWAYS`) and an input or output triggers a check that the variable changes in NCBI BLAST+ 2.17.0.
+- **Why.** These variables are NCBI C++ Toolkit serialization knobs rather than BLAST search parameters; ignoring them keeps every program on NCBI's default behavior without refusing runs in environments that set them. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 16.
+
 ## Databases and tools
 
 ### `makeblastdb`

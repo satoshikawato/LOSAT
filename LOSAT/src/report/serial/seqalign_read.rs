@@ -14,7 +14,9 @@
 //! [`Stop::Exception`]s with NCBI's texts.
 
 use crate::report::archive::read::{invalid_row, seq_align_id, seq_loc_id, Stop};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::M;
 use crate::report::serial::seqalign::{
     row_range_exception, seq_align_exception, RowRangeError, Strand,
 };
@@ -87,7 +89,7 @@ pub(crate) struct PairDenseg {
 pub(crate) fn read_set<'a>(set: &[V<'a>], ungapped: bool) -> Vec<ReadAlign<'a>> {
     let mut out = Vec::with_capacity(set.len());
     for &align in set {
-        let segs = align.field("segs").choice();
+        let segs = align.field(member::seq_align::SEGS).choice();
         if ungapped && matches!(segs.0, "dendiag" | "std") && segs.1.len() > 1 {
             out.extend(segs.1.items().map(|piece| ReadAlign {
                 align,
@@ -137,11 +139,20 @@ impl<'a> ReadAlign<'a> {
         let Some(piece) = self.piece else {
             return seq_align_id(self.align, row);
         };
-        if let Some(id) = piece.get("ids").and_then(|ids| ids.item(row)) {
+        let ids = match self.variant() {
+            "dendiag" => piece.get(member::dense_diag::IDS),
+            "std" => piece.get(member::std_seg::IDS),
+            _ => None,
+        };
+        if let Some(id) = ids.and_then(|ids| ids.item(row)) {
             return Ok(id.seq_id());
         }
         if self.variant() == "std" {
-            if let Some(id) = piece.field("loc").item(row).and_then(seq_loc_id) {
+            if let Some(id) = piece
+                .field(member::std_seg::LOC)
+                .item(row)
+                .and_then(seq_loc_id)
+            {
                 return Ok(id);
             }
         }
@@ -152,8 +163,12 @@ impl<'a> ReadAlign<'a> {
     /// segment's.
     fn own_scores(&self) -> Option<V<'a>> {
         match self.piece {
-            Some(piece) => piece.get("scores"),
-            None => self.align.get("score"),
+            Some(piece) => match self.variant() {
+                "dendiag" => piece.get(member::dense_diag::SCORES),
+                "std" => piece.get(member::std_seg::SCORES),
+                _ => None,
+            },
+            None => self.align.get(member::seq_align::SCORE),
         }
     }
 
@@ -177,20 +192,29 @@ impl<'a> ReadAlign<'a> {
             }
         }
         let (variant, segs) = self.segs;
-        let first = match (self.piece, variant) {
-            (Some(piece), _) => Some(piece),
-            (None, "std" | "dendiag") => match segs.item(0) {
-                Some(first) => Some(first),
+        let list = match (self.piece, variant) {
+            (Some(piece), "dendiag") => piece.get(member::dense_diag::SCORES),
+            (Some(piece), "std") => piece.get(member::std_seg::SCORES),
+            (None, "dendiag") => match segs.item(0) {
+                Some(first) => first.get(member::dense_diag::SCORES),
                 None => {
                     return Err(
                         Stop::Undefined("front() of a Seq-align's empty segment list").into(),
                     )
                 }
             },
-            (None, "denseg") => Some(segs),
+            (None, "std") => match segs.item(0) {
+                Some(first) => first.get(member::std_seg::SCORES),
+                None => {
+                    return Err(
+                        Stop::Undefined("front() of a Seq-align's empty segment list").into(),
+                    )
+                }
+            },
+            (None, "denseg") => segs.get(member::dense_seg::SCORES),
             _ => None,
         };
-        if let Some(list) = first.and_then(|first| first.get("scores")) {
+        if let Some(list) = list {
             read_scores(list, &mut scores)?;
         }
         Ok(scores)
@@ -228,12 +252,14 @@ impl<'a> ReadAlign<'a> {
 
     /// The value that `x_GetNamedScore` finds for `name`.
     fn named(&self, name: &str) -> Option<V<'a>> {
-        self.own_scores()?
-            .items()
-            .find_map(|score| match score.get("id").map(|id| id.choice()) {
-                Some(("str", text)) if text.str() == name.as_bytes() => Some(score.field("value")),
+        self.own_scores()?.items().find_map(|score| {
+            match score.get(member::score::ID).map(|id| id.choice()) {
+                Some(("str", text)) if text.str() == name.as_bytes() => {
+                    Some(score.field(member::score::VALUE))
+                }
                 _ => None,
-            })
+            }
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:913-941
@@ -261,9 +287,9 @@ impl<'a> ReadAlign<'a> {
         match self.variant() {
             "denseg" => {
                 let ds = self.segs.1;
-                check_rows(ds)?;
-                let numseg = ds.field("numseg").int();
-                for len in ds.field("lens").ints() {
+                check_rows(ds, member::dense_seg::DIM, member::dense_seg::IDS)?;
+                let numseg = ds.field(member::dense_seg::NUMSEG).int();
+                for len in ds.field(member::dense_seg::LENS).ints() {
                     lens.push(len);
                 }
                 if usize::try_from(numseg).ok() != Some(lens.len()) {
@@ -271,23 +297,24 @@ impl<'a> ReadAlign<'a> {
                         "a Dense-seg whose number of segments is not that of its lengths",
                     ));
                 }
-                starts.extend(ds.field("starts").ints());
-                if let Some(list) = ds.get("strands") {
+                starts.extend(ds.field(member::dense_seg::STARTS).ints());
+                if let Some(list) = ds.get(member::dense_seg::STRANDS) {
                     strands.extend(list.ints());
                 }
             }
             "dendiag" => {
                 for diag in self.diags() {
-                    check_rows(diag)?;
-                    let diag_starts: Vec<i64> = diag.field("starts").ints().collect();
+                    check_rows(diag, member::dense_diag::DIM, member::dense_diag::IDS)?;
+                    let diag_starts: Vec<i64> =
+                        diag.field(member::dense_diag::STARTS).ints().collect();
                     if diag_starts.len() != 2 {
                         return Err(ReadStop::Unsupported(
                             "a Dense-diag whose starts are not one per row",
                         ));
                     }
                     starts.extend(diag_starts);
-                    lens.push(diag.field("len").int());
-                    if let Some(list) = diag.get("strands") {
+                    lens.push(diag.field(member::dense_diag::LEN).int());
+                    if let Some(list) = diag.get(member::dense_diag::STRANDS) {
                         let diag_strands: Vec<i64> = list.ints().collect();
                         if diag_strands.len() != 2 {
                             return Err(ReadStop::Unsupported(
@@ -381,7 +408,7 @@ impl<'a> ReadAlign<'a> {
             row_lens.clear();
             determined.push(false);
             let mut row = 0usize;
-            for loc in ss.field("loc").items() {
+            for loc in ss.field(member::std_seg::LOC).items() {
                 if seg == 0 {
                     widths.push(0);
                     strands.push(0);
@@ -394,8 +421,8 @@ impl<'a> ReadAlign<'a> {
                 let (variant, value) = loc.choice();
                 let seq_id = match variant {
                     "int" => {
-                        let from = seq_pos(value.field("from"))?;
-                        let to = seq_pos(value.field("to"))?;
+                        let from = seq_pos(value.field(member::seq_interval::FROM))?;
+                        let to = seq_pos(value.field(member::seq_interval::TO))?;
                         if from > i32::MAX as u32 {
                             return Err(ReadStop::Unsupported(
                                 "a Std-seg interval that starts past 2^31 - 1",
@@ -423,7 +450,7 @@ impl<'a> ReadAlign<'a> {
                             }
                             widths[row] = width;
                         }
-                        if let Some(strand) = value.get("strand") {
+                        if let Some(strand) = value.get(member::seq_interval::STRAND) {
                             let strand = strand.int();
                             if seg == 0 || strands[row] == 0 {
                                 strands[row] = strand;
@@ -434,7 +461,7 @@ impl<'a> ReadAlign<'a> {
                                 ));
                             }
                         }
-                        value.field("id").seq_id()
+                        value.field(member::seq_interval::ID).seq_id()
                     }
                     "empty" => {
                         starts.push(-1);
@@ -475,7 +502,7 @@ impl<'a> ReadAlign<'a> {
                     dim += 1;
                 }
             }
-            let ss_dim = ss.get("dim").map_or(2, |dim| dim.int());
+            let ss_dim = ss.get(member::std_seg::DIM).map_or(2, |dim| dim.int());
             if i64::try_from(dim).ok() != Some(ss_dim) || row != dim {
                 return Err(thrown(
                     873,
@@ -631,8 +658,8 @@ fn pair_of(
 }
 
 /// A Dense-seg's or Dense-diag's rows: two (`dim`, 2 by default) and two ids.
-fn check_rows(value: V<'_>) -> Result<(), ReadStop> {
-    if value.get("dim").is_some_and(|dim| dim.int() != 2) || value.field("ids").len() != 2 {
+fn check_rows(value: V<'_>, dim: M, ids: M) -> Result<(), ReadStop> {
+    if value.get(dim).is_some_and(|dim| dim.int() != 2) || value.field(ids).len() != 2 {
         return Err(ReadStop::Unsupported("an alignment of other than two rows"));
     }
     Ok(())
@@ -642,7 +669,7 @@ fn check_rows(value: V<'_>) -> Result<(), ReadStop> {
 fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
     let mut has_score = false;
     for score in list.items() {
-        let Some(id) = score.get("id") else {
+        let Some(id) = score.get(member::score::ID) else {
             return Err(Stop::Unassigned {
                 type_name: "Score",
                 member: "id",
@@ -652,7 +679,7 @@ fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
         let ("str", name) = id.choice() else {
             continue;
         };
-        let value = score.field("value");
+        let value = score.field(member::score::VALUE);
         let int = || match value.choice() {
             ("int", n) => Ok(n.int()),
             (current, _) => Err(ReadStop::Stop(Stop::InvalidSelection {
@@ -784,26 +811,31 @@ impl ReadAlign<'_> {
         // none: showalign.cpp:3169-3178).
         let dim = match self.piece {
             Some(_) => None,
-            None => self.align.get("dim").map(|dim| dim.int()),
+            None => self.align.get(member::seq_align::DIM).map(|dim| dim.int()),
         };
         // `from` and `to_open` (`TSeqPos`) of the combined range, none while it is empty.
         let mut range: Option<(u32, u32)> = None;
         let mut seq_id: Option<&ParsedSeqId> = None;
         for (seg_i, seg) in self.std_segs().into_iter().enumerate() {
             let mut row_i = 0usize;
-            for loc in seg.field("loc").items() {
+            for loc in seg.field(member::std_seg::LOC).items() {
                 if row_i == row {
                     let (variant, value) = loc.choice();
                     let place = match variant {
                         "int" => Some((
-                            value.field("id").seq_id(),
-                            seq_pos(value.field("from"))?,
-                            seq_pos(value.field("to"))?,
+                            value.field(member::seq_interval::ID).seq_id(),
+                            seq_pos(value.field(member::seq_interval::FROM))?,
+                            seq_pos(value.field(member::seq_interval::TO))?,
                             186,
                         )),
                         "pnt" => {
-                            let point = seq_pos(value.field("point"))?;
-                            Some((value.field("id").seq_id(), point, point, 201))
+                            let point = seq_pos(value.field(member::seq_point::POINT))?;
+                            Some((
+                                value.field(member::seq_point::ID).seq_id(),
+                                point,
+                                point,
+                                201,
+                            ))
                         }
                         _ => None,
                     };
@@ -861,7 +893,7 @@ impl ReadAlign<'_> {
         let segs = self.std_segs();
         let Some(loc) = segs
             .first()
-            .and_then(|seg| seg.field("loc").items().nth(row))
+            .and_then(|seg| seg.field(member::std_seg::LOC).items().nth(row))
         else {
             return Err(ReadStop::Unsupported(
                 "a Std-seg without a location of the row",
@@ -869,8 +901,11 @@ impl ReadAlign<'_> {
         };
         let (variant, value) = loc.choice();
         Ok(match variant {
-            "int" | "pnt" => value
-                .get("strand")
+            "int" => value
+                .get(member::seq_interval::STRAND)
+                .map_or(Strand::Unknown, |s| strand(s.int())),
+            "pnt" => value
+                .get(member::seq_point::STRAND)
                 .map_or(Strand::Unknown, |s| strand(s.int())),
             "empty" | "null" => Strand::Unknown,
             _ => {

@@ -3609,20 +3609,34 @@ fn check_found_queries(
     // How the found query's record compares with the sequence (`compare_found`): the run's input
     // record, whole under `-query_loc` too (the searched records are cut), as NCBI's reader adds
     // the whole record to its scope and searches its range (`blast_fasta_input.cpp:395, 458-460`).
+    // Decoded database sequences are cached per ordinal so checking HSP by HSP stays O(length)
+    // when a generated-id subject has many HSPs; length-only checks read `SeqDb`'s stored length
+    // without decoding letters.
+    let decoded: std::cell::RefCell<std::collections::HashMap<u32, Option<Vec<u8>>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
     let found = |subject: &crate::report::db_subject::ParsedSubject,
                  ordinal: u32,
-                 ranges: &[std::ops::Range<usize>]| {
-        crate::report::query_bioseq::found_record(subject, input_records).map_or_else(
-            Default::default,
-            |record| {
-                crate::report::query_bioseq::compare_found(
-                    &record.sequence,
-                    record.sequence.len(),
-                    &database.db,
-                    ordinal,
-                    ranges,
-                )
-            },
+                 ranges: &[std::ops::Range<usize>],
+                 need_letters: bool| {
+        let Some(record) = crate::report::query_bioseq::found_record(subject, input_records) else {
+            return crate::report::query_bioseq::FoundMatch::default();
+        };
+        if !need_letters {
+            return crate::report::query_bioseq::compare_found_length(
+                record.sequence.len(),
+                crate::report::query_bioseq::found_length(&database.db, ordinal),
+                ranges,
+            );
+        }
+        let mut cache = decoded.borrow_mut();
+        let letters = cache
+            .entry(ordinal)
+            .or_insert_with(|| crate::report::query_bioseq::found_letters(&database.db, ordinal));
+        crate::report::query_bioseq::compare_found_letters(
+            &record.sequence,
+            record.sequence.len(),
+            letters.as_deref(),
+            ranges,
         )
     };
     let run = crate::report::query_bioseq::SeenRun {
@@ -3633,7 +3647,7 @@ fn check_found_queries(
         },
         record: &record,
         protein: false,
-        writers: &writers,
+        writers: Some(&writers),
         taxdb: database.taxdb_found(),
         load_texts: database.loads_write_texts(),
         found: &found,

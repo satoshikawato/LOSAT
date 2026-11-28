@@ -691,4 +691,86 @@ LSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
             unstraddled: true,
         }
     );
+    // Length-only comparison (`found_length` + `compare_found_length`) matches `compare_found`'s
+    // `length` and `unstraddled` without decoding sequence letters.
+    assert_eq!(
+        compare_found_length(q.len(), found_length(&protein, 0), &whole),
+        FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }
+    );
+    assert_eq!(
+        compare_found_length(100, found_length(&protein, 0), &[50..101]),
+        FoundMatch {
+            length: false,
+            aligned: false,
+            unstraddled: false,
+        }
+    );
+    assert_eq!(
+        compare_found_length(first.len(), found_length(&nucleotide, 0), &[0..first.len()]),
+        FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }
+    );
+    assert_eq!(
+        compare_found_length(q.len(), None, &whole),
+        FoundMatch::default()
+    );
+}
+
+#[test]
+fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastp,
+        )
+        .unwrap()
+    };
+    let writers = |program, writers| FoundWriters {
+        program,
+        writers,
+        search_reads: false,
+    };
+    let slen = spec("6 qseqid sseqid slen");
+    let sframe = spec("6 qseqid sseqid sframe");
+    let sseq = spec("6 qseqid sseqid sseq");
+    assert!(
+        !writers(Program::Blastp, vec![FoundWriter::Table(Some(&slen))]).needs_found_letters(1)
+    );
+    assert!(
+        !writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sframe))]).needs_found_letters(1)
+    );
+    assert!(!writers(
+        Program::Blastn,
+        vec![FoundWriter::Sam {
+            target_letters: false
+        }]
+    )
+    .needs_found_letters(1));
+    assert!(writers(
+        Program::Blastn,
+        vec![FoundWriter::Sam {
+            target_letters: true
+        }]
+    )
+    .needs_found_letters(1));
+    assert!(writers(Program::Blastp, vec![FoundWriter::Table(Some(&sseq))]).needs_found_letters(1));
+    assert!(writers(Program::Blastp, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(!writers(Program::Blastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    let rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Table(Some(&slen))],
+        search_reads: true,
+    };
+    assert!(rounds.needs_found_letters(1));
 }

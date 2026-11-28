@@ -9189,13 +9189,22 @@ fn run_in_pool(
             let input_records = batch_records.input();
             let found = |subject: &crate::report::db_subject::ParsedSubject,
                          ordinal: u32,
-                         ranges: &[std::ops::Range<usize>]| {
+                         ranges: &[std::ops::Range<usize>],
+                         need_letters: bool| {
                 crate::report::query_bioseq::found_index(subject, input_records).map_or_else(
                     Default::default,
                     |index| {
+                        let length = query_input.input_lengths[input_start + index];
+                        if !need_letters {
+                            return crate::report::query_bioseq::compare_found_length(
+                                length,
+                                crate::report::query_bioseq::found_length(&database.db, ordinal),
+                                ranges,
+                            );
+                        }
                         crate::report::query_bioseq::compare_found(
                             &input_records[index].sequence,
-                            query_input.input_lengths[input_start + index],
+                            length,
                             &database.db,
                             ordinal,
                             ranges,
@@ -9216,7 +9225,7 @@ fn run_in_pool(
                 },
                 record: &record,
                 protein: false,
-                writers: &writers,
+                writers: Some(&writers),
                 taxdb: database.taxdb_found(),
                 load_texts: database.loads_write_texts(),
                 found: &found,

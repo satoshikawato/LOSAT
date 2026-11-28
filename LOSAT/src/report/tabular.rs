@@ -20,7 +20,7 @@ use crate::report::outfmt6::{
     format_percent_identity_ncbi, write_bitscore_ncbi, write_evalue_ncbi_tabular_raw,
     write_outfmt7_query_line,
 };
-use crate::report::serial::seqalign::{row_end_gaps, AlignRow};
+use crate::report::serial::seqalign::{has_any_end_gaps, ops_span_len, row_end_gaps, AlignRow};
 
 /// NCBI's `ETabularField`: the fields of a tabular report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1932,6 +1932,15 @@ impl TabularRows {
     }
 }
 
+/// What outfmt 7's header names after the query (`TabularWriter::header_of`).
+#[derive(Clone, Copy, Debug)]
+pub enum HeaderTarget<'a> {
+    /// The database's name (or `-subject`'s `User specified sequence set (Input: ...)`).
+    Database(&'a [u8]),
+    /// The subject Bioseq's text before its spaces are cut.
+    Subject(&'a [u8]),
+}
+
 /// An HSP of the report, with the values as NCBI's tabular report shows them.
 #[derive(Clone, Copy, Debug)]
 pub struct TabularHsp<'a> {
@@ -2191,6 +2200,28 @@ impl<'a> TabularWriter<'a> {
         database: &[u8],
         num_hits: Option<usize>,
     ) -> io::Result<()> {
+        self.header_of(
+            out,
+            iteration,
+            query_title,
+            HeaderTarget::Database(database),
+            num_hits,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1287-1320
+    /// `round_query_header` with the line of `target` after the query's: `# Database:` and the
+    /// database's name, or where the formatter has no database name (blast_formatter's `-subject`
+    /// archives with `BL2SEQ_LEGACY`) `# Subject:` and the subject Bioseq's text
+    /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's).
+    pub fn header_of(
+        &self,
+        out: &mut dyn Write,
+        iteration: Option<u32>,
+        query_title: &[u8],
+        target: HeaderTarget<'_>,
+        num_hits: Option<usize>,
+    ) -> io::Result<()> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
@@ -2199,8 +2230,16 @@ impl<'a> TabularWriter<'a> {
             writeln!(out, "# Iteration: {iteration}")?;
         }
         write_outfmt7_query_line(out, query_title)?;
-        out.write_all(b"# Database: ")?;
-        out.write_all(database)?;
+        match target {
+            HeaderTarget::Database(database) => {
+                out.write_all(b"# Database: ")?;
+                out.write_all(database)?;
+            }
+            HeaderTarget::Subject(text) => {
+                out.write_all(b"# Subject: ")?;
+                out.write_all(crate::ncbi_str::truncate_spaces(text))?;
+            }
+        }
         out.write_all(b"\n")?;
         let Some(num_hits) = num_hits else {
             return Ok(());
@@ -2552,18 +2591,24 @@ impl<'a> TabularWriter<'a> {
         // (`new`).
         let (num_ident, positives) = match hsp.rows {
             Some((qrow, srow)) => {
-                let (mut ident, mut positive) = (0usize, 0usize);
-                for (&q, &s) in qrow.iter().zip(srow) {
-                    if q == s {
-                        ident += 1;
-                        positive += 1;
-                    } else if self.matrix.is_some_and(|matrix| {
-                        crate::utils::matrix::protein_display_score(matrix, q, s) > 0
-                    }) {
-                        positive += 1;
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+                if !has_any_end_gaps(hsp.ops) {
+                    let (mut ident, mut positive) = (0usize, 0usize);
+                    for (&q, &s) in qrow.iter().zip(srow) {
+                        if q == s {
+                            ident += 1;
+                            positive += 1;
+                        } else if self.matrix.is_some_and(|matrix| {
+                            crate::utils::matrix::protein_display_score(matrix, q, s) > 0
+                        }) {
+                            positive += 1;
+                        }
                     }
+                    (ident, positive)
+                } else {
+                    count_row_ident_and_positives_end_gaps(qrow, srow, hsp.ops, self.matrix)
                 }
-                (ident, positive)
             }
             None => (hsp.num_ident, hsp.num_ident),
         };
@@ -2907,8 +2952,12 @@ fn push_coverage(out: &mut Vec<u8>, value: i32) {
 /// the rows of an empty script) take the columns as they are.
 pub fn write_btop(out: &mut Vec<u8>, qrow: &[u8], srow: &[u8], ops: &[GapEditOp]) {
     let columns = qrow.iter().copied().zip(srow.iter().copied());
-    let q_span = row_end_gaps(ops, AlignRow::Query).span(qrow.len());
-    let s_span = row_end_gaps(ops, AlignRow::Subject).span(srow.len());
+    if !has_any_end_gaps(ops) {
+        write_btop_columns(out, columns);
+        return;
+    }
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, qrow.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, srow.len()));
     if q_span == (0, qrow.len()) && s_span == (0, srow.len()) {
         write_btop_columns(out, columns);
     } else {
@@ -2952,12 +3001,44 @@ fn end_char(letter: u8, column: usize, span: (usize, usize)) -> u8 {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Identities and positives of tabular rows that carry leading or trailing end gaps (rendered as
+/// spaces rather than `-`).
+#[cold]
+#[inline(never)]
+fn count_row_ident_and_positives_end_gaps(
+    qrow: &[u8],
+    srow: &[u8],
+    ops: &[GapEditOp],
+    matrix: Option<ScoringMatrix>,
+) -> (usize, usize) {
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, qrow.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, srow.len()));
+    let (mut ident, mut positive) = (0usize, 0usize);
+    for (col, (&q, &s)) in qrow.iter().zip(srow).enumerate() {
+        let q = end_char(q, col, q_span);
+        let s = end_char(s, col, s_span);
+        if q == s {
+            ident += 1;
+            positive += 1;
+        } else if matrix.is_some_and(|m| crate::utils::matrix::protein_display_score(m, q, s) > 0) {
+            positive += 1;
+        }
+    }
+    (ident, positive)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:982-986
 /// `qseq` or `sseq`: the row `row` (`which`) of the edit script `ops` with `-` for its inner gaps
 /// and a space (NCBI's end character, which the tabular writer does not set) for its end gaps
 /// (`serial::seqalign::row_end_gaps`, `TabularHsp::ops`), where it has some.
 fn push_alignment_row(out: &mut Vec<u8>, row: &[u8], ops: &[GapEditOp], which: AlignRow) {
-    let span = row_end_gaps(ops, which).span(row.len());
+    if !has_any_end_gaps(ops) {
+        out.extend_from_slice(row);
+        return;
+    }
+    let span = row_end_gaps(ops, which).span(ops_span_len(ops, row.len()));
     if span == (0, row.len()) {
         out.extend_from_slice(row);
         return;

@@ -1160,3 +1160,47 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
         }
     }
 }
+
+/// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
+/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
+/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
+/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
+/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+#[test]
+fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+    let dir = temp_dir("deltablast_save_last_pssm_x7");
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let pssm_path = dir.path().join("out.pssm");
+    let output = losat()
+        .current_dir(&tests_dir)
+        .args([
+            "deltablast",
+            "-db",
+            "db_search/x7r/psub",
+            "-query",
+            "db_search/x7r/pq.fa",
+            "-rpsdb",
+            "db_search/delta/deltatest",
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            pssm_path.to_str().unwrap(),
+            "-outfmt",
+            "6 qseqid sseqid evalue",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
+    assert!(
+        stderr.contains(
+            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
+        ),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
+        "round-1 CDD PSSM should have been written before the batch's reports"
+    );
+}

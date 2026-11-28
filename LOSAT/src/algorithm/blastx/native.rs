@@ -1610,7 +1610,7 @@ pub(super) fn reported_batch(
             },
             record: &record,
             protein: false,
-            writers: &writers,
+            writers: Some(&writers),
             taxdb: database.taxdb_found(),
             load_texts: database.loads_write_texts(),
             // A nucleotide query is never compared with the protein sequence.

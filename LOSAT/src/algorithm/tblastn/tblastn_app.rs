@@ -1711,7 +1711,7 @@ impl FoundCheck<'_, '_> {
             },
             record: &record,
             protein: true,
-            writers: &writers,
+            writers: Some(&writers),
             taxdb: database.taxdb_found(),
             load_texts: database.loads_write_texts(),
             // A protein query is never compared with the nucleotide sequence.

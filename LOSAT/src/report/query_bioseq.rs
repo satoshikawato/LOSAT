@@ -361,13 +361,27 @@ pub(crate) struct FoundWriters<'s> {
     pub search_reads: bool,
 }
 
-impl FoundWriters<'static> {
-    /// No report: a run whose reports keep LOSAT's refusal of every such sequence (`SeenRun::REFUSED`).
-    pub(crate) const NONE: Self = FoundWriters {
-        program: crate::blastinput::app::Program::Blastp,
-        writers: Vec::new(),
-        search_reads: true,
-    };
+impl FoundWriters<'_> {
+    /// Whether any writer in `self` (or `search_reads`) reads the found query Bioseq's letters
+    /// (`FoundMatch::aligned`) for an HSP with Seq-align identities `num_ident`: `false` when only
+    /// the length (`slen`, `sframe`/`frames`, SAM without `SQ` or with `SR`) or TBLASTX `qseq`
+    /// straddling is needed, so callers can compare against `SeqDb`'s stored length without
+    /// decoding the database sequence's letters.
+    pub(crate) fn needs_found_letters(&self, num_ident: usize) -> bool {
+        use crate::blastinput::app::Program;
+        self.search_reads
+            || self.writers.iter().any(|writer| match *writer {
+                FoundWriter::Sam { target_letters } => target_letters,
+                FoundWriter::Table(None) => {
+                    !matches!(self.program, Program::Blastn | Program::Blastx)
+                }
+                FoundWriter::Table(Some(spec)) => {
+                    spec.kind != crate::report::tabular::TabularKind::TaxReport
+                        && found_fields(spec, self.program, num_ident).letters
+                }
+                _ => false,
+            })
+    }
 }
 
 /// What NCBI does with a sequence found by a generated id in the pairwise report.
@@ -396,6 +410,10 @@ pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (ou
 /// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
 pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \
      that query's letters in its place (psiblast)";
+
+/// What NCBI does with it in deltablast's rounds after the first and in a saved PSSM.
+pub(crate) const DELTA_SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, \
+     from that query's letters in its place (deltablast)";
 
 /// What NCBI does with it in SAM where the found query's length or letters are not the sequence's.
 pub(crate) const SAM_EFFECT: &str = "takes that query's length (and with SQ its letters) for it \
@@ -699,6 +717,35 @@ pub(crate) fn compare_found(
     )
 }
 
+/// The stored length of the database sequence `ordinal` of `db` (`SeqDb::protein_length` or
+/// `SeqDb::nucleotide_length`), `None` where the database cannot read it: avoids decoding the
+/// sequence's letters when a report only checks the length or TBLASTX `qseq` straddling.
+pub(crate) fn found_length(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<usize> {
+    match db.seqtype() {
+        crate::seqdb::SeqType::Protein => db.protein_length(ordinal).ok().map(|len| len as usize),
+        crate::seqdb::SeqType::Nucleotide => db.nucleotide_length(ordinal).ok(),
+    }
+}
+
+/// [`compare_found`] when only the sequence's length (`subject_length`, [`found_length`]) and
+/// `unstraddled` are needed (`FoundMatch::aligned` is left `false`).
+pub(crate) fn compare_found_length(
+    length: usize,
+    subject_length: Option<usize>,
+    ranges: &[std::ops::Range<usize>],
+) -> FoundMatch {
+    let Some(subject_length) = subject_length else {
+        return FoundMatch::default();
+    };
+    FoundMatch {
+        length: subject_length == length,
+        unstraddled: ranges
+            .iter()
+            .all(|range| !(range.start < length && length < range.end)),
+        aligned: false,
+    }
+}
+
 /// The letters of the database sequence `ordinal` of `db` as `compare_found` compares them (a
 /// protein's as ncbieaa letters, a nucleotide's as IUPAC letters), `None` where the database
 /// cannot read it: a caller that compares one sequence HSP by HSP reads them once.
@@ -782,20 +829,26 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     pub protein: bool,
-    pub writers: &'s FoundWriters<'s>,
+    pub writers: Option<&'s FoundWriters<'s>>,
     pub taxdb: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
 }
 
 /// `SeenRun::found`: how the query record found by the generated id of a reported sequence
-/// compares with it (`compare_found`).
+/// compares with it (`compare_found`; `need_letters` is `false` when only `length` / `unstraddled`
+/// are read so the caller need not decode the sequence's letters).
 pub(crate) type FoundCompare<'s> =
-    dyn Fn(&ParsedSubject, u32, &[std::ops::Range<usize>]) -> FoundMatch + 's;
+    dyn Fn(&ParsedSubject, u32, &[std::ops::Range<usize>], bool) -> FoundMatch + 's;
 
 /// `SeenRun::found` of a run whose found query is never compared: a query of the other molecule
 /// (BLASTX, RPSTBLASTN, TBLASTN), or a run whose reports keep LOSAT's refusal.
-pub(crate) fn not_compared(_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>]) -> FoundMatch {
+pub(crate) fn not_compared(
+    _: &ParsedSubject,
+    _: u32,
+    _: &[std::ops::Range<usize>],
+    _: bool,
+) -> FoundMatch {
     FoundMatch::default()
 }
 
@@ -821,7 +874,7 @@ impl SeenRun<'static, 'static> {
         known: 0..0,
         record: &no_record,
         protein: false,
-        writers: &FoundWriters::NONE,
+        writers: None,
         taxdb: false,
         load_texts: true,
         found: NOT_COMPARED,
@@ -870,12 +923,29 @@ pub(crate) fn check(
             if !generated.finds(subject) {
                 return Ok(());
             }
+            let Some(writers) = run.writers else {
+                debug_assert!(
+                    false,
+                    "BatchQueries::Generated requires FoundWriters in SeenRun"
+                );
+                return Err(generated_refusal(
+                    subject,
+                    oid(),
+                    program,
+                    "takes that query for it",
+                ));
+            };
+            let need_letters = writers.needs_found_letters(hsps.num_ident);
             let found = std::cell::OnceCell::new();
-            let effect = run.writers.generated_effect(
+            let effect = writers.generated_effect(
                 subject,
                 hsps.num_ident,
                 (run.taxdb, generated.spells(subject), hsps.minus),
-                &|| *found.get_or_init(|| (run.found)(subject, ordinal, &(hsps.ranges)())),
+                &|| {
+                    *found.get_or_init(|| {
+                        (run.found)(subject, ordinal, &(hsps.ranges)(), need_letters)
+                    })
+                },
             );
             let report_effect = effect
                 .filter(|&effect| effect != SEARCH_EFFECT)
@@ -890,8 +960,14 @@ pub(crate) fn check(
                 });
             return match (report_effect, effect) {
                 (Some(effect), _) => Err(generated_refusal(subject, oid(), program, effect)),
-                // psiblast's next PSSM, or the one it saves, made after the round's report.
+                // psiblast's / deltablast's next PSSM, or the one it saves, made after the
+                // round's report.
                 (None, Some(effect)) => {
+                    let effect = if effect == SEARCH_EFFECT && program == "DELTABLAST" {
+                        DELTA_SEARCH_EFFECT
+                    } else {
+                        effect
+                    };
                     Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
                 }
                 (None, None) => Ok(()),

@@ -11,15 +11,17 @@
   is found); the organism report of a
   sequence with a taxid when a taxonomy database is found; SAM (`-outfmt 17`) where the query's
   length differs, or with `SQ` without `SR` its letters inside an alignment; and the `psiblast`
-  PSSMs made of such a sequence (the next round's, and the one `-save_pssm_after_last_round`
-  saves) where the query's letters differ inside an alignment; also where the taxonomy database
-  is damaged, since NCBI loads nothing of such a sequence. With `-query_loc` the query's whole
-  record is compared, as NCBI finds it. This holds in all eight search
-  programs. LOSAT wrote the sequence's own output there, which differed from NCBI's (before: only
-  `-outfmt 1` to `4` of five programs and some `rpsblast` and `rpstblastn` formats were refused).
+  and `deltablast` PSSMs made of such a sequence (the next round's, and the one
+  `-save_pssm_after_last_round` saves) where the query's letters differ inside an alignment; also
+  where the taxonomy database is damaged, since NCBI loads nothing of such a sequence. With
+  `-query_loc` the query's whole record is compared, as NCBI finds it. This holds in all nine
+  search programs (`deltablast` included). LOSAT wrote the sequence's own output there, which
+  differed from NCBI's (before: only `-outfmt 1` to `4` of five programs and some `rpsblast` and
+  `rpstblastn` formats were refused).
   The other formats and fields still give NCBI's output, among them a copy of the query in the
   database under the query's id as NCBI writes it (`lcl|Query_1`), also with an `X` in the query,
   or the query with more letters after it, and `rpsblast`'s and `rpstblastn`'s organism report of
   a profile with a taxid when no taxonomy database is found, which LOSAT refused before. The
   refusal now comes after the reports of the query batches before, as NCBI writes them, and in
-  `psiblast`'s rounds a refusal of the next round's PSSM alone comes after the round's report.
+  `psiblast`'s and `deltablast`'s rounds a refusal of the next or saved PSSM alone comes after the
+  round's or batch's report.

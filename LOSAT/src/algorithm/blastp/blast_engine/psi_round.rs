@@ -115,7 +115,6 @@ pub(super) fn search_rounds(
                 .as_deref()
                 .filter(|_| batches.stop_batch.is_some())
             {
-                refuse_before_search(args, subject_source)?;
                 outputs.diagnostics.write_all(warnings)?;
                 delta.open_domain_side(&mut *outputs.diagnostics)?;
                 return Err(batches.stop.expect("stop").1);
@@ -235,24 +234,28 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
     }
 }
 
-/// deltablast's refusals that the inputs decide, made before any search: a subject set
-/// (`-subject`) of more records than `-max_target_seqs` (the round-1 search, `RoundResults`), and
-/// a domain database of several volumes (`DeltaRun::refuse_several_volumes`). With `-outfmt 0`
-/// they follow the start of the report, which `search` writes before the first query batch, where
-/// NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`), as the other refusals at the search.
-fn refuse_before_search(
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:114-159
+/// deltablast's own refusals of its search (LOSAT's limits), made where NCBI's round 1 starts: after
+/// the first batch's domain search and its first query's PSSM (`CDeltaBlast::Run` makes each
+/// query's PSSM, then searches it), so that NCBI's errors of the domain stage come first (#1664's
+/// review of R6, S1: NCBI 2.17.0 probes `subjlim_*`, `swt_*`, rows `db.dl.r1.*`). They are the
+/// options' limits of the search (`validate_requested_blastp_support` and
+/// `check_identity_compressed_lookup_of`, which `search` leaves to this for deltablast) and a
+/// subject set (`-subject`) of more records than `-max_target_seqs` (the round-1 search,
+/// `RoundResults`). With `-outfmt 0` they follow the start of the report, which `search` writes
+/// before the first query batch, where NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`).
+fn refuse_at_round_one(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
 ) -> Result<()> {
+    super::validate_requested_blastp_support(args)?;
+    super::check_identity_compressed_lookup_of(args)?;
     let subjects = subject_source.fasta_records().len();
     if subject_source.database().is_none() && subjects > 1 && subjects > args.max_target_seqs {
         bail!(
             "-subject with more records than the hit-list limit (-max_target_seqs, -num_descriptions, or -num_alignments: {}) is not supported by LOSAT's DELTABLAST (NCBI BLAST+ keeps the best subjects of the set in its first search)",
             args.max_target_seqs
         );
-    }
-    if let Some(delta) = args.delta.as_deref() {
-        delta.refuse_several_volumes()?;
     }
     Ok(())
 }
@@ -477,7 +480,7 @@ fn pssm_round_args(
 /// statistics of the whole set. LOSAT searches each subject in a call of its own that reads those
 /// statistics (`ResolvedBlastpArgs::whole_subject_set`). The preliminary stage of NCBI's one
 /// search keeps the best `-max_target_seqs` subjects of the set only, which separate searches do
-/// not: a larger set is LOSAT's refusal, made before any search (`refuse_before_search`).
+/// not: a larger set is LOSAT's refusal, made where round 1 starts (`refuse_at_round_one`).
 struct RoundResults<'s> {
     count: usize,
     whole_subject_set: Option<(i64, i32)>,
@@ -916,6 +919,10 @@ fn search_delta_batch(
                 .get(query)
                 .map(|_| &query_records[ordinal]),
         )?;
+        // The run's first round-1 search starts here (`refuse_at_round_one`).
+        if index == 0 && *calls == 0 {
+            refuse_at_round_one(args, subject_source)?;
+        }
         for result_index in 0..results.count {
             let (call_args, call_source, call_placements) =
                 results.call(result_index, &round_args, subject_source, subjects);
@@ -1250,9 +1257,6 @@ fn run_queries(
         pssm_round: pssm_round_mode,
         first_pssm_round: if delta.is_some() { 1 } else { 2 },
     };
-    if delta.is_some() {
-        refuse_before_search(args, subject_source)?;
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
     // deltablast's `m_AncillaryData`: the Karlin-Altschul blocks that the ASCII PSSM of the first
     // query of a batch prints, taken from that PSSM where it is empty, set by each PSSM made from

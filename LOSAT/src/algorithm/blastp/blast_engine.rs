@@ -6640,7 +6640,9 @@ fn search(
     // (NCBI BLAST+ 2.17.0 with `-evalue 1e999`, `-use_sw_tback`, `-gapopen 9 -gapextend 2` and
     // `-matrix BLOSUM45`: line RG D3-1 fix 4 `r4/probe`). NCBI crashes with IDENTITY's compressed
     // lookup table once it searches a query batch, so that refusal follows the same rule.
-    if !batches.starts.is_empty() {
+    // deltablast's search starts after its domain stage, where its round 1 checks them
+    // (`psi_round::refuse_at_round_one`).
+    if !batches.starts.is_empty() && args.delta.is_none() {
         validate_requested_blastp_support(&args)?;
         check_identity_compressed_lookup_of(&args)?;
     }

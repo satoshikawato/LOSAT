@@ -166,36 +166,6 @@ impl DeltaRun {
         *self.settings.lock().expect("deltablast's settings") = Some(settings);
     }
 
-    /// LOSAT's refusal of a domain database (`-rpsdb`) of several volumes, made before any search
-    /// (`psi_round::refuse_before_search`; NCBI 2.17.0 searches one, probes
-    /// `delta2`, `delta2_0` of PS13a's fix round 2a): its volumes as the domain search opens them
-    /// (`open_side`, NCBI's open of the domain database in its first search, after the prolog). A
-    /// database that does not open here gets NCBI's error there, at NCBI's place (with
-    /// `-show_domain_hits`, `open_shown_database`'s, before the prolog).
-    pub(super) fn refuse_several_volumes(&self) -> Result<()> {
-        let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
-            return Ok(());
-        };
-        let Some(name) = self.options.domain.db.as_deref() else {
-            return Ok(());
-        };
-        let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
-        let name = crate::seqdb::db_argument_name_bytes(&name_bytes);
-        if let Ok(db) = crate::algorithm::common::database::open_database(
-            name,
-            crate::seqdb::SeqType::Protein,
-            &settings,
-            "DELTABLAST",
-        ) {
-            if db.volumes().len() > 1 {
-                bail!(
-                    "a domain database of several volumes is not supported by LOSAT's DELTABLAST"
-                );
-            }
-        }
-        Ok(())
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:185-193
     /// `-show_domain_hits`: NCBI opens `-rpsdb` as a sequence database after the query input and
@@ -367,6 +337,14 @@ impl DeltaRun {
         diagnostics: &mut (dyn std::io::Write + Send),
     ) -> Result<Vec<CddDomains>> {
         let side = self.side(&mut *diagnostics)?;
+        // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
+        // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
+        // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
+        // those come first (#1664's review of R6, S1: probe `d2_dih0`), and after the set-up whose
+        // error stops a first batch (`psi_round::search_rounds`).
+        if side.database.seqdb().volumes().len() > 1 {
+            bail!("a domain database of several volumes is not supported by LOSAT's DELTABLAST");
+        }
         let letters: Vec<Vec<u8>> = queries.iter().map(|query| self.letters(query)).collect();
         let valid: Vec<bool> = letters
             .iter()

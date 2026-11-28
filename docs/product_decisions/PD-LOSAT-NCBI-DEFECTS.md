@@ -4711,6 +4711,7 @@ file would differ, and NCBI's programs still could not open the database).
   NCBI's own `BadProfile` errors come first) and then refuses a zero-count `.wcounts` column
   aligned to a non-`X` query residue with exit status 1 (`blast_engine::delta_hooks::cdd_pssm`,
   unit and integration tests in `cd_data_tests.rs` and `deltablast_refusals.rs`).
+  With `-outfmt 0` each of these rejections follows the report's opening lines (1.126).
 
 ## Explicit rejections of a taxonomy record past NCBI's mapping (rule 3, version 1.43)
 

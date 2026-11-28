@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.126
+- Version: 1.127
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1041,7 +1041,13 @@
   that brought 1.121, line RG-KB item 12, then 1.123 at the merge of dev of 2026-11-27 that brought
   1.122, line NP item M4b-3d, then
   1.124 at the merge of dev of 2026-11-27 that brought 1.123, line RG-KB item 18b, then 1.126 at the merge
-  of dev of 2026-11-27 that brought 1.124 and 1.125, line RG-D2 items D2b-2..5 and exception 36)
+  of dev of 2026-11-27 that brought 1.124 and 1.125, line RG-D2 items D2b-2..5 and exception 36);
+  1.127 2026-11-27 (a database sequence whose Bioseq's build throws where no definition line
+  holds its pdb Seq-align id's handle as NCBI's load reads the ids, of 1.121: NCBI's stop of the
+  prefetch and each format's catch of the throw written, the refusals left named; line DBID item
+  pfoff-9, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after
+  1.126 at the merge of dev f6326e36a that brought 1.123 to 1.126, line RG-KB item 18b, line RG-D2
+  and line RG item T4b-f; first 1.126)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1457,7 +1463,7 @@ Accepted by the maintainer on 2026-11-12 (line PS `DECISIONS.md` 36).
    extreme `-searchsp` and `-evalue` on a small input NCBI does write rows: 320 for a
    6,077-codon sequence against itself with `-searchsp 9223372036854775807 -evalue 1e-300`.
    A valid result exists and can be checked: LOSAT keeps the finite cutoff of the mathematically
-   equal `ln K + ln searchsp - ln E` (`algorithm::tblastx::ncbi_cutoffs`), and on a nearby pair
+   equal `ln K + ln searchsp - ln E` (`stats::cutoffs`), and on a nearby pair
    whose quotient stays finite (the same 1.2 Mb query against a 2 Mb subject made of 30 kb of
    the Sakai genome inside N) NCBI and LOSAT write the same 457 rows byte for byte. On the
    genome pair above LOSAT writes 88,562 rows in 2 minutes, and on the small input 262 rows. The
@@ -1801,7 +1807,7 @@ refuses depths that NCBI reads at every start and reads depths at which NCBI cra
     `a_nest_of_any_depth_is_read_without_recursion` (`LOSAT/src/report/serial/asn_types/read_tests.rs`),
     `a_nest_of_any_depth_is_written_without_recursion` (`write_tests.rs`),
     `nests_of_any_depth_are_walked_without_recursion` and `nested_multi_data_are_read_without_recursion`
-    (`LOSAT/src/algorithm/pssm_search/annot_index/tests.rs`, `table_tests.rs`).
+    (`LOSAT/src/objmgr/annot_index/tests.rs`, `table_tests.rs`).
 
 ## Approved exception 28 (makeblastdb `-mask_data`, Seq-locs nested deeper than NCBI's stack holds, version 1.107)
 
@@ -2605,7 +2611,7 @@ file would differ, and NCBI's programs still could not open the database).
   made of the longer preliminary hit list, so its cut comes after: they take none there). Versions
   1.6 and 1.29 made this an explicit rejection; version 1.32 reproduces it in the six search
   programs, each of which drops such hit lists where NCBI makes the Seq-aligns
-  (`SeqDb::keeps_line`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
+  (`SeqDb::line_read`, `algorithm::common::database::SeqAligned`; line DBID item lineless, probe of
   1,375 runs: 6 programs, 15 lists of the five kinds, 20 formats, `-max_target_seqs` 1 and 3, a
   query without hits). A read of such a sequence's lines still refuses, and no report reaches it.
 
@@ -2847,9 +2853,27 @@ file would differ, and NCBI's programs still could not open the database).
   `hard_ranges[n]` after the last chunk (version 1.83; version 1.82 and before named `[1]`; for a
   masked subject `n` is the number of hard ranges, a read 4 bytes past the array of
   `CSeqDB`; the overlap it chooses only merges HSPs that intersect across a chunk boundary, and
-  hard chunks are disjoint), the out-of-range `double` to `Int4`
-  conversion (INT_MIN), and the catch in `BlastSetupPreliminarySearchEx` that never
+  hard chunks are disjoint), and the catch in `BlastSetupPreliminarySearchEx` that never
   matches.
+- The out-of-range `double` to `Int4` conversion (`INT_MIN`) of BLASTN's `BLAST_Cutoffs`
+  (`BlastKarlinEtoS_simple`, `blast_stat.c:4041-4064`), listed until 2026-11-28 among the defects
+  without an effect, does change the output. The quotient `K * searchsp / E` is past the range of
+  a double once `K * searchsp` passes about 1.8e11 with an `-evalue` of 1e-297 or less (E is
+  raised to `kSmallFloat`), or a larger search space with a larger `-evalue`. An ordinary genome
+  pair with only `-evalue 1e-300` reaches it (MG1655 x Sakai, `LOSAT/tests/fasta/`). NCBI's
+  x86-64 build converts it to `INT_MIN`, the hit-saving cutoff stays 1 and so does the word
+  cutoff, and every seed is extended. On that pair (one thread) NCBI BLAST+ 2.17.0 and LOSAT
+  write the same 476 rows with `-task blastn` (NCBI 196 s and 1.19 GiB, LOSAT 147 s and
+  1.39 GiB) and 455 rows with megablast. The finite value of exception 8 gives as many rows, 1
+  and 6 of them another alignment of the same score, in 10 s and 61 MiB with `-task blastn`;
+  NCBI's own output with `-evalue 1e-290`, a finite quotient, holds those rows byte for byte. On
+  a constructed input (rows `db.etos.bn.int4min.ss.e300`: `-searchsp 9223372036854775807
+  -evalue 1e-300`) NCBI writes an alignment that the finite value would not find (one row
+  against none; with `-evalue 1e-200` the quotient is finite and NCBI writes none,
+  `db.etos.bn.finite.ss.e200`). LOSAT reproduces it (`stats::cutoffs::CutoffConversion::BLASTN`),
+  as decision D4 reproduces the conversions of `-threshold` and the X-drops. Whether it stays so
+  is the maintainer's open question Q-ETOS8 (line RG item X-etos-owner), with the other programs'
+  conversion of the same quotient.
 - `losat windowmasker -mk_counts`, `-convert` and `-checkdup` (version 1.72, 2026-11-22, line NP
   item M5b, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): NCBI's defined
   but surprising results are written byte for byte (fixture rows of `LOSAT/tests/windowmasker`):
@@ -3619,14 +3643,29 @@ file would differ, and NCBI's programs still could not open the database).
   standing instruction 2026-09-29, restated 2026-10-07). Where another definition line than the
   Seq-align id's holds it, the reports show that line's title as NCBI's (rule 2 above; review 1
   refused the description line and the organism report, review 2 writes them). Where no definition
-  line holds it as NCBI's load reads the ids, NCBI stops with "BLAST Database error: Error: oid
-  headers do not contain target gi/seq_id." (exit status 2, in the same bytes in each run, after
-  the prolog of outfmt 0 to 4, 15 and 16, before any byte of outfmt 5): LOSAT refuses (exit 1,
-  "... its load throws: BLAST Database error: Error: oid headers do not contain target
-  gi/seq_id.") in the formats that read the Bioseq or prefetch it
-  (`ParsedSubject::handle_load_refusal`), not NCBI's error and exit status: NCBI's throw comes
-  from the batch's prefetch, whose stop LOSAT makes in line DBID's `prefetch_stop`, which item 12
-  leaves to that line (open point of review 1, R6; line DBID's item pfoff-9 after item 12). Item
+  line holds it as NCBI's load reads the ids, NCBI's build of its Bioseq throws
+  (`CSeqDBVol::GetBioseq`, "Error: oid headers do not contain target gi/seq_id."). Since version
+  1.127 (line DBID item pfoff-9, Owner-delegated, standing instruction 2026-09-29, restated
+  2026-10-07) LOSAT writes NCBI's bytes there, from the owner of the prefetch's stop
+  (`ParsedSubject::prefetch_stops`, `common::database::batch_prefetch`): a batch whose prefetch
+  loads it stops with "BLAST Database error: Error: oid headers do not contain target
+  gi/seq_id." (exit status 2) after what each format wrote before (the prolog of outfmt 0 to 4,
+  the start of outfmt 15 and 16, nothing of outfmt 5; the reports of the batches before), as does
+  a batch that loads another sequence whose Seq-align id's lookup gives that sequence
+  (`ScopeResolution::gives_throws`); outfmt 8, 9, 11 and 12 prefetch nothing (exit 0) but with
+  `PRE_FETCH_SEQS_LIMIT=2147483647`. With the prefetch off, each format writes NCBI's catch of the
+  throw as for a lookup that fails on a file (line DBID item pfoff-7), but where NCBI's
+  `GetSequenceLength` reads the length without the Bioseq: the tabular `slen` and the `Hit`s of
+  outfmt 13 to 16 have the real length (outfmt 5 `Hit_len` 0); psiblast's PSSM read warns
+  `Failed to retrieve sequence`. A query read with `-parse_deflines` that holds the Seq-align id
+  takes the sequence's place at the prefetch (`ParsedSubject::hidden_by_query`). LOSAT refuses
+  (exit 1, "... whose Bioseq load in the database throws ...") where it does not know NCBI's
+  bytes: outfmt 17 with the prefetch off (the refusal of every thrown load of SAM), a call of the
+  library whose formats end apart after that throw alone, a batch with another stop or a lookup
+  that throws on the id whose order to it LOSAT does not know, and, with the prefetch off, the
+  sequence whose lookup gives it (NCBI's formats catch that throw each in its own way); the
+  tabular rows at which NCBI stops with its null pointer exception or prints an uninitialised
+  taxid keep the refusal of rule 3 (1.37, 1.121 and 1.123). Item
   12 keys a pdb id by its handle in NCBI's scope (`defline_set::scope_keys`), so a query
   `pdb|1AB1|A` read with `-parse_deflines` holds the Seq-align id of a sequence whose pdb id has
   the chain 321 and no chain-id: the refusal of a sequence with the id of a query

@@ -5509,3 +5509,65 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
         }
     }
 }
+
+// Step 0 of line RG item X7-2a-2 (DESIGN §6 of x72): a subject whose Seq-align id the batch's
+// scope finds as a query (`CallReads::found`) is loaded by no report of the walk, one by one or
+// by the batch's prefetch: NCBI's scope gives the query's Bioseq before its data loader is asked,
+// so no blob is loaded, no id is registered in the loader's `m_Ids` (`WalkIds`), and no load of
+// another subject is answered with it (no holder); its answer is `HitLoad::Loaded`. S2 registers
+// X (`gb|AB000001.1|`) on its second line where it is loaded, so that S3, whose own Seq-align
+// id is X, is then given S2.
+#[test]
+fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = sequence(vec![gb("AB000001", 1)], 3);
+    let parsed = |key: usize| match key {
+        2 => Some(&s2),
+        3 => Some(&s3),
+        _ => None,
+    };
+    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    for one_by_one in [true, false] {
+        let read = ReportRead {
+            one_by_one,
+            batch: Some(0),
+            prefetch_fails: false,
+        };
+        for found in [false, true] {
+            let call = CallReads {
+                found: if found {
+                    [(0, 2)].into_iter().collect()
+                } else {
+                    Default::default()
+                },
+                ..CallReads::default()
+            };
+            let record: SharedRecord =
+                std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+            record.write().unwrap().set_keeps_scope(Some(false));
+            let (loads, walk) = HitLoads::of_noted(
+                LoadsBefore::new(&record, Some(0), false),
+                run,
+                [(read, vec![Some(2)]), (read, vec![Some(3)])],
+                parsed,
+                |_, _| 0,
+                &call,
+            );
+            let case = format!("one by one {one_by_one}, found {found}");
+            assert_eq!(loads.load(2), HitLoad::Loaded, "{case}");
+            let walk = walk.expect("an ordered walk");
+            // The ids that S2's blob registers (by their registrant's ordinal id).
+            let s2_registers = walk.ids.seq_counts.contains_key(&2);
+            if found {
+                // No blob of S2: none of its ids registered, no prefetch answer, S3 is itself.
+                assert!(!s2_registers, "{case}");
+                assert_eq!(loads.prefetched(2), None, "{case}");
+                assert_eq!(loads.load(3), HitLoad::Loaded, "{case}");
+            } else {
+                assert!(s2_registers || !one_by_one, "{case}");
+                assert_eq!(loads.prefetched(2).is_some(), !one_by_one, "{case}");
+            }
+        }
+    }
+}

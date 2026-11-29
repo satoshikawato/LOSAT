@@ -520,7 +520,8 @@ pub(super) fn prefetch_reported_subjects(
     // The call's one walk also loads what NCBI loads besides the reports: psiblast's prefetch of
     // its traceback hit lists beyond `-max_target_seqs` (review 1 of line DBID holdrec, H1), its
     // PSSM's reads after each query's report (H2, H3) and the prefetch of a batch that stops.
-    let call_reads = crate::report::db_subject::CallReads {
+    // A subject that a batch's scope finds as a query is loaded by none of these (step 0).
+    let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
             .map_or_else(Vec::new, |ranks| ranks[..reported_lists.len()].to_vec()),
@@ -537,7 +538,11 @@ pub(super) fn prefetch_reported_subjects(
                 prefetched_ranks(span.clone()),
             )
         }),
+        found: Default::default(),
     };
+    if let Some(titles) = &listed_titles {
+        call_reads.found = titles.found_keys(reported_lists, &call_reads.prefetched);
+    }
     let (hit_loads, walk) = listed_titles
         .as_ref()
         .map_or_else(Default::default, |titles| {

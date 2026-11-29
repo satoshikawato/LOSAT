@@ -2115,6 +2115,39 @@ impl ListedTitles<'_> {
         self.seen.numbered_from(self.seen_first)
     }
 
+    /// The subjects that the call's one walk leaves out of its loads
+    /// (`report::db_subject::CallReads::found`), by report and rank: those of the final hit lists
+    /// `hit_lists` (in the order of the reports) and of each report's further prefetched subjects
+    /// (`prefetched`, psiblast's traceback hit lists beyond `-max_target_seqs`) whose Seq-align id
+    /// the scope of the report's query finds as a query (`seen`, `FoundFrom::hides_ordinal`).
+    /// Empty where no reported subject is found.
+    pub(super) fn found_keys(
+        &self,
+        hit_lists: &[Option<BlastpHitList>],
+        prefetched: &[Vec<usize>],
+    ) -> std::collections::HashSet<(usize, usize)> {
+        let seen = self.seen();
+        let mut found = std::collections::HashSet::new();
+        if !seen.any() {
+            return found;
+        }
+        for (query, hit_list) in hit_lists.iter().enumerate() {
+            let reported = hit_list.iter().flat_map(|hit_list| {
+                hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
+                    .iter()
+                    .filter_map(|hsp_list| hsp_list.hsps.first().map(|hsp| hsp.s_idx as usize))
+            });
+            let further = prefetched.get(query).into_iter().flatten().copied();
+            for rank in reported.chain(further) {
+                let ordinal = self.listed.ordinals[rank];
+                if seen.hides_ordinal([query], ordinal) {
+                    found.insert((query, rank));
+                }
+            }
+        }
+        found
+    }
+
     /// Queries read without `-parse_deflines` (line RG item X7; T3a review 2 D2, PS15a-1,
     /// PS15a-2): the check of line RG item X7 (`report::query_bioseq::check` with `run`) of each
     /// subject with parsed Seq-ids of the final hit lists `hit_lists` of the batch's searched

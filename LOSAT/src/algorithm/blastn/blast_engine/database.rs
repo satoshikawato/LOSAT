@@ -2391,7 +2391,10 @@ pub(super) fn reports_unchanged_by_load_throws(output_formats: &[BlastnOutputFor
 /// key; the `Hit`s are those that `blast_xml::write_blastn_xml` makes, or the pairwise reports'
 /// reads (`pairwise`: how they read them, `pairwise_keys`), after the loads `before`
 /// (`HitLoads::of_noted`, with the walk's `m_Ids` for the record of the stream's batch,
-/// `BlastnDatabase::note_written`).
+/// `BlastnDatabase::note_written`). A subject that the scope of the reporting query's batch finds
+/// as a query (`seen`, `FoundFrom::hides_ordinal`) is loaded by none of them
+/// (`CallReads::found`).
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hit_loads<'p>(
     hit_lists: &[Option<BlastnHitList>],
     prefetch: &shared::BatchPrefetch,
@@ -2403,12 +2406,25 @@ pub(super) fn hit_loads<'p>(
     ungapped: bool,
     before: crate::report::db_subject::LoadsBefore,
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
 ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let lists = |query: usize| {
         hit_lists[query]
             .as_ref()
             .map_or(&[][..], |hit_list| hit_list.hsplist_array.as_slice())
     };
+    let mut call = crate::report::db_subject::CallReads::default();
+    if seen.any() {
+        for query in 0..hit_lists.len() {
+            for hsp_list in lists(query) {
+                if let Some(ordinal) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) {
+                    if seen.hides_ordinal([query], ordinal) {
+                        call.found.insert((query, ordinal as usize));
+                    }
+                }
+            }
+        }
+    }
     HitLoads::of_noted(
         before,
         after,
@@ -2436,7 +2452,7 @@ pub(super) fn hit_loads<'p>(
         }),
         &parsed,
         |query, list| most_identities(&lists(query)[list]),
-        &crate::report::db_subject::CallReads::default(),
+        &call,
     )
 }
 
@@ -2538,6 +2554,7 @@ pub(super) fn reported_subjects(
         !gapped,
         recorded.with_calls_before(database.taxdb.unrecorded_calls()),
         |ordinal| titled_parsed(titles, ordinal),
+        seen,
     );
     // The stream's batch is noted after this walk of its loads, which tells their order; the
     // walk's `m_Ids` goes with the note.

@@ -7244,12 +7244,19 @@ pub struct HitLoads {
 /// report, in the order of the reads (psiblast's PSSM of the query, read after its report and
 /// before the next one, `ListedTitles::pssm_holds`); and `stop`, the prefetch of the batch
 /// after the reports whose lookup stops the run (`common::database::batch_prefetch`): its query
-/// batch and subjects. Empty for a call that loads nothing else.
+/// batch and subjects. Empty for a call that loads nothing else. `found`: the subjects of each
+/// report (by report and key) whose Seq-align id the scope of the report's batch finds as a query
+/// (`report::query_bioseq::FoundShown`, `FoundFrom::hides_ordinal`: a `-parse_deflines` id or a
+/// generated one): NCBI's scope gives the query's Bioseq for them before its BLAST database data
+/// loader is asked (step 0 of line RG item X7-2a-2), so the walk loads nothing of them: no blob, no
+/// id that the loader registers ([`WalkIds`]), no holder; their answer is `HitLoad::Loaded`. Empty
+/// where no reported subject is found (one test per report on an ordinary run).
 #[derive(Clone, Debug, Default)]
 pub struct CallReads {
     pub prefetched: Vec<Vec<usize>>,
     pub after: Vec<Vec<usize>>,
     pub stop: Option<(Option<usize>, Vec<usize>)>,
+    pub found: std::collections::HashSet<(usize, usize)>,
 }
 
 impl CallReads {
@@ -7261,6 +7268,14 @@ impl CallReads {
     /// The reads after report `report`.
     fn after(&self, report: usize) -> &[usize] {
         self.after.get(report).map_or(&[], Vec::as_slice)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// Whether the scope of report `report`'s batch finds a query for the subject `key`
+    /// ([`CallReads::found`]): the walk leaves it out of its loads.
+    fn found(&self, report: usize, key: usize) -> bool {
+        !self.found.is_empty() && self.found.contains(&(report, key))
     }
 }
 
@@ -7449,7 +7464,12 @@ impl HitLoads {
         for (report, (read, keys)) in reports.iter().enumerate() {
             if read.prefetch_fails {
                 let subjects = failed_prefetches.entry(read.batch).or_default();
-                subjects.extend(keys.keys());
+                // A found subject is not loaded (`CallReads::found`).
+                subjects.extend(
+                    keys.keys()
+                        .into_iter()
+                        .filter(|&key| !call.found(report, key)),
+                );
                 subjects.extend_from_slice(call.prefetched(report));
             }
         }
@@ -7594,6 +7614,12 @@ impl HitLoads {
                     loaded.extend(keys);
                     continue;
                 };
+                // The scope of the report's batch gives a query for the id: no load, nothing
+                // held, nothing thrown (`CallReads::found`).
+                if call.found(report, first) {
+                    counted.extend(keys);
+                    continue;
+                }
                 let bioseq_only = subject.bioseq_load_throws();
                 let (after, row_fetch) = run.end(bioseq_only);
                 // The `Hit`'s first row that loads its subject (`row_fetch`).
@@ -7846,6 +7872,7 @@ impl HitLoads {
                 for key in keys
                     .keys()
                     .into_iter()
+                    .filter(|&key| !call.found(report, key))
                     .chain(call.after(report).iter().copied())
                 {
                     if seen.insert(key) {
@@ -8663,7 +8690,9 @@ fn same_batch(reports: &[(ReportRead, ReportKeys)], one: usize, other: usize) ->
 
 /// The prefetch set of the batch whose first report is `first` of `reports`: the subjects of its
 /// reports (as a set), and its further subjects that no report of it shows (`call`,
-/// [`CallReads::prefetched`]).
+/// [`CallReads::prefetched`]); not those that the batch's scope finds as a query
+/// ([`CallReads::found`]), whose Seq-align ids the scope resolves before the data loader's
+/// prefetch, which then neither looks them up nor loads them.
 fn batch_prefetch_set(
     reports: &[(ReportRead, ReportKeys)],
     first: usize,
@@ -8673,11 +8702,19 @@ fn batch_prefetch_set(
         (first..reports.len()).take_while(|&at| at == first || same_batch(reports, first, at));
     let mut shown = std::collections::HashSet::new();
     let mut further = Vec::new();
+    let mut found = std::collections::HashSet::new();
     for report in batch {
-        shown.extend(reports[report].1.keys());
+        for key in reports[report].1.keys() {
+            if call.found(report, key) {
+                found.insert(key);
+            } else {
+                shown.insert(key);
+            }
+        }
         further.extend_from_slice(call.prefetched(report));
     }
-    further.retain(|key| !shown.contains(key));
+    shown.retain(|key| !found.contains(key));
+    further.retain(|key| !shown.contains(key) && !found.contains(key));
     further.sort_unstable();
     further.dedup();
     (shown, further)

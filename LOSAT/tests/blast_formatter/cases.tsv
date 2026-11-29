@@ -11,6 +11,8 @@
 # Rows from of6_ptn on (line RG item F3 PR 3b, agent 3Bb of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws's queue was hours long), by remaining-gaps-20261112/F/f3/tools/fix3b4.py, every NCBI run under unshare -rn: PSI-TBLASTN archives. NCBI's tblastn -in_pssm writes none (its archive writer is given no queries: exit status 255), its blast_formatter writes them for PSI-TBLASTN results of NCBI's servers (program tblastn, service psi, the PSSM's query as a Bioseq); in/ptn.asn and in/ptn_subj.asn are in/tn.asn and in/tn_subj.asn with their service changed to psi, as in/delta.asn and in/phi.asn of PR 1.
 # Rows from of6_loc_md on (line RG item F3 PR 3b, agent 3Bb of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fix3b5.py, every NCBI run under unshare -rn: queries kept as locations whose database sequence has two definition lines. in/db/s3gbmd: makeblastdb -parse_seqids -blastdb_version 5 of in/s3gbmd.fa (in/s3gb.fa with s1 under the lines gb|AB000011.1| s1 in gb and gb|AB000021.1| s1 again); in/loc_md.asn: blastn -parse_deflines of in/qgb.fa (gb|AB000011.1|) on it. The same probe's in/loc_md2.asn: blastn -parse_deflines of in/qgbmd2.fa (gb|AB000021.1|, the second line's id) on it; in/loc_tx9606.asn: of in/qgb.fa on in/db/s3gbtx (makeblastdb -parse_seqids -taxid 9606 -blastdb_version 5 of in/s3gb.fa; no taxonomy database here).
 # Rows from of6_loc_sl2 on (line RG item F3 PR 3b, agent 3Bc of ad-RG-F3-13, 2026-11-27): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tools/fix3b6.py, every NCBI run under unshare -rn: Seq-align subject ids of the second definition line of in/db/s3gbmd's s1. in/loc_sl2.asn: in/loc_md.asn with the first Seq-align's subject id gb|AB000021.1|; in/loc_sl12.asn: in/loc_md.asn with a copy of its first Seq-align of that subject id after it.
+# Rows from pw_default_subject on (line RG item F3 PR 4a, agent 4A of ad-RG-F3-12, 2026-11-27): the pairwise report (outfmt 0, the default without -outfmt) and -html. NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was full), by remaining-gaps-20261112/F/f3/tools/fixPW.py, every NCBI run under unshare -rn. New inputs: in/qmask.fa and in/smask.fa (a query whose middle 60 letters are a dinucleotide repeat that dust masks, and a subject holding it whole, so that its HSP crosses the mask; a second query without a mask), in/qmask.faa and in/smask.faa (a 20-residue run that SEG masks), in/s3gi.fa (the records of in/s3.fa with gi and GenBank ids) and in/gidb/g (makeblastdb -parse_seqids -blastdb_version 4 of it); in/mask_n.asn (blastn -query in/qmask.fa -subject in/smask.fa), in/mask_p.asn (blastp -query in/qmask.faa -subject in/smask.faa -seg yes), in/gi.asn (blastn -query in/q2.fa -db in/gidb/g), each -outfmt 11 of NCBI's search programs.
+# Rows from qa1_subject on (line RG item F3 PR 4b, agent 4A of ad-RG-F3-12, 2026-11-27): the query-anchored reports (outfmt 1 to 4), also with -html, on the archives of the rows before; NCBI BLAST+ 2.17.0, the official release build on the local machine (ws paused), by remaining-gaps-20261112/F/f3/tools/fixPW.py rows4b, every NCBI run under unshare -rn.
 # Rows from of11_db on (line RG item F3 PR 6, RG-F3p6, 2026-11-27): NCBI BLAST+ 2.17.0 blast_formatter (ws, env_blast, the conda build), every NCBI run under unshare -rn, covering -outfmt 11 across database, subject, multi-object, psiblast, rpsblast, rpstblastn, delta_blast, phi, error objects, messages, hit-list limits, taxid lists, ARCHIVE_FORMAT (text, xml, bin, other), -out files, PRE_FETCH_SEQS_LIMIT, BL2SEQ_LEGACY, non-visible characters, special real values, and /dev/full write failures.
 noargs	
 h	-h
@@ -480,6 +482,201 @@ of7_loc_sl12	-archive in/loc_sl12.asn -outfmt 7
 of6_loc_sl12_all	-archive in/loc_sl12.asn -outfmt '6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop sstrand qcovs qcovhsp qcovus stitle salltitles'
 of7_loc_sl12_pd	-archive in/loc_sl12.asn -outfmt 7 -parse_deflines
 of10_loc_sl12	-archive in/loc_sl12.asn -outfmt 10
+pw_default_subject	-archive in/bn.asn
+pw_default_db	-archive in/db.asn
+pw0_subject	-archive in/bn.asn -outfmt 0
+pw0_subject_html	-archive in/bn.asn -outfmt 0 -html
+pw0_db_html	-archive in/db.asn -html
+pw0_db_show_gis	-archive in/db.asn -show_gis
+pw0_db_pd	-archive in/db.asn -parse_deflines
+pw0_db_ll40	-archive in/db.asn -line_length 40
+pw0_db_ll100	-archive in/db.asn -line_length 100
+pw0_db_na0	-archive in/db.asn -num_alignments 0
+pw0_db_nd0	-archive in/db.asn -num_descriptions 0
+pw0_db_nd0_na0	-archive in/db.asn -num_descriptions 0 -num_alignments 0
+pw0_db_nd1_na2	-archive in/db.asn -num_descriptions 1 -num_alignments 2
+pw0_db_mts1	-archive in/db.asn -max_target_seqs 1
+pw0_db_out	-archive in/db.asn -out @OUT@/o.txt
+pw0_db_html_out	-archive in/db.asn -html -out @OUT@/o.html
+pw0_db_sorthits0	-archive in/db.asn -sorthits 0
+pw0_db_sorthsps0	-archive in/db.asn -sorthsps 0
+pw0_db_sorthits1	-archive in/db.asn -sorthits 1
+pw0_db_sorthsps1	-archive in/db.asn -sorthsps 1
+pw0_db_sorthits2	-archive in/db.asn -sorthits 2
+pw0_db_sorthsps2	-archive in/db.asn -sorthsps 2
+pw0_db_sorthits3	-archive in/db.asn -sorthits 3
+pw0_db_sorthsps3	-archive in/db.asn -sorthsps 3
+pw0_db_sorthits4	-archive in/db.asn -sorthits 4
+pw0_db_sorthsps4	-archive in/db.asn -sorthsps 4
+pw0_batch	-archive in/batch.asn
+pw0_batch_html	-archive in/batch.asn -html
+pw0_messages	-archive in/warn.asn
+pw0_messages_mts2	-archive in/warn.asn -max_target_seqs 2
+pw0_pd_archive_only	-archive in/pd.asn
+pw0_pd_both	-archive in/pd.asn -parse_deflines
+pw0_mask_algorithm	-archive in/soft.asn
+pw0_psiblast	-archive in/ps.asn
+pw0_psiblast_html	-archive in/ps.asn -html
+pw0_psiblast_step_string	-archive in/ps_step_str.asn
+pw0_psiblast_ll100	-archive in/ps.asn -line_length 100
+pw0_rpsblast	-archive in/rps.asn
+pw0_rpsblast_html	-archive in/rps.asn -html
+pw0_rpsblast_sorthits1	-archive in/rps.asn -sorthits 1
+pw0_deltablast	-archive in/delta.asn
+pw0_deltablast_html	-archive in/delta.asn -html
+pw0_phi	-archive in/phi.asn
+pw0_phi_html	-archive in/phi.asn -html
+pw0_ungapped	-archive in/bn_ungapped.asn
+pw0_dc_megablast	-archive in/dcmb.asn
+pw0_blastn_task	-archive in/bnt.asn
+pw0_bnspd	-archive in/bnspd.asn
+pw0_bnspd_pd	-archive in/bnspd.asn -parse_deflines
+pw0_bnspd_html	-archive in/bnspd.asn -html
+pw0_blastp_db	-archive in/bp_db.asn
+pw0_blastp_db_html	-archive in/bp_db.asn -html
+pw0_blastp_db_ll30	-archive in/bp_db.asn -line_length 30
+pw0_blastp_ungapped	-archive in/bp_ungapped.asn
+pw0_blastp_subject	-archive in/bp_subject.asn
+pw0_blastp_subject_html	-archive in/bp_subject.asn -html
+pw0_blastp_subject_pd	-archive in/bp_subject_pd.asn
+pw0_blastp_subject_pd_pd	-archive in/bp_subject_pd.asn -parse_deflines
+pw0_mix_n_p	-archive in/mix_n_p.asn
+pw0_mix_n_p_html	-archive in/mix_n_p.asn -html
+pw0_error_object	-archive in/err.asn
+pw0_cut_in_object_2	-archive in/cut2.asn
+pw0_trailing_garbage	-archive in/garbage.asn
+pw0_taxids_both	-archive in/tax_both.asn
+pw0_tx5_both	-archive in/tx5_both.asn
+pw0_hitlist0	-archive in/opt_hitlist0.asn
+pw0_evalue0	-archive in/opt_evalue0.asn
+pw0_real_pinf	-archive in/real_pinf.asn
+pw0_bit_pinf	-archive in/bit_pinf.asn
+pw0_minus	-archive in/minus.asn
+pw0_minus_subj	-archive in/minus_subj.asn
+pw0_strands_pm	-archive in/strands_pm.asn
+refused_pw_strands_mp	-archive in/strands_mp.asn
+pw0_zero	-archive in/zero.asn
+pw0_qcovus_wrap	-archive in/qcovus_wrap.asn
+pw0_missing_scores	-archive in/missing_scores.asn
+pw0_ids1_q2	-archive in/ids1_q2.asn
+pw0_ids1_subj	-archive in/ids1_subj.asn
+pw0_gi_ok	-archive in/gi_ok.asn
+pw0_self_subj	-archive in/self_subj.asn
+pw0_self_subj_pd	-archive in/self_subj.asn -parse_deflines
+pw0_two_ids	-archive in/two_ids.asn
+pw0_two_ids_show_gis	-archive in/two_ids.asn -show_gis
+pw0_bad_title_2	-archive in/bad2.asn
+pw0_db_bin	-archive in/db.asnb
+pw0_subject_xml	-archive in/bn.xml
+pw0_batch_bin	-archive in/batch.asnb
+pw0_bom	-archive in/bom.asn
+pw0_mask_n	-archive in/mask_n.asn
+pw0_mask_n_html	-archive in/mask_n.asn -html
+pw0_mask_p	-archive in/mask_p.asn
+pw0_mask_p_html	-archive in/mask_p.asn -html
+pw0_gi	-archive in/gi.asn
+pw0_gi_show_gis	-archive in/gi.asn -show_gis
+pw0_gi_html_show_gis	-archive in/gi.asn -html -show_gis
+prefetch_abc_0	PRE_FETCH_SEQS_LIMIT=abc -archive in/db.asn
+prefetch_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn
+prefetch_1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/batch.asn
+out_full_bn_0	-archive in/bn.asn -out /dev/full
+out_full_db_0	-archive in/db.asn -out /dev/full
+refused_pw_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn
+refused_pw_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn
+refused_pw_rpstblastn	-archive in/rtn.asn
+qa1_subject	-archive in/bn.asn -outfmt 1
+qa1_db	-archive in/db.asn -outfmt 1
+qa1_batch	-archive in/batch.asn -outfmt 1
+qa1_psiblast	-archive in/ps.asn -outfmt 1
+qa1_rpsblast	-archive in/rps.asn -outfmt 1
+qa1_deltablast	-archive in/delta.asn -outfmt 1
+qa1_phi	-archive in/phi.asn -outfmt 1
+qa1_blastp_db	-archive in/bp_db.asn -outfmt 1
+qa1_blastp_subject	-archive in/bp_subject.asn -outfmt 1
+qa1_mask_n	-archive in/mask_n.asn -outfmt 1
+qa1_mask_p	-archive in/mask_p.asn -outfmt 1
+qa1_minus	-archive in/minus.asn -outfmt 1
+qa1_self_subj	-archive in/self_subj.asn -outfmt 1
+qa1_ungapped	-archive in/bn_ungapped.asn -outfmt 1
+qa1_blastp_ungapped	-archive in/bp_ungapped.asn -outfmt 1
+qa1_two_ids	-archive in/two_ids.asn -outfmt 1
+qa1_db_html	-archive in/db.asn -outfmt 1 -html
+qa1_blastp_db_html	-archive in/bp_db.asn -outfmt 1 -html
+qa1_gi_show_gis	-archive in/gi.asn -outfmt 1 -show_gis
+qa1_bnspd_pd	-archive in/bnspd.asn -outfmt 1 -parse_deflines
+qa1_db_ll40	-archive in/db.asn -outfmt 1 -line_length 40
+qa2_subject	-archive in/bn.asn -outfmt 2
+qa2_db	-archive in/db.asn -outfmt 2
+qa2_batch	-archive in/batch.asn -outfmt 2
+qa2_psiblast	-archive in/ps.asn -outfmt 2
+qa2_rpsblast	-archive in/rps.asn -outfmt 2
+qa2_deltablast	-archive in/delta.asn -outfmt 2
+qa2_phi	-archive in/phi.asn -outfmt 2
+qa2_blastp_db	-archive in/bp_db.asn -outfmt 2
+qa2_blastp_subject	-archive in/bp_subject.asn -outfmt 2
+qa2_mask_n	-archive in/mask_n.asn -outfmt 2
+qa2_mask_p	-archive in/mask_p.asn -outfmt 2
+qa2_minus	-archive in/minus.asn -outfmt 2
+qa2_self_subj	-archive in/self_subj.asn -outfmt 2
+qa2_ungapped	-archive in/bn_ungapped.asn -outfmt 2
+qa2_blastp_ungapped	-archive in/bp_ungapped.asn -outfmt 2
+qa2_two_ids	-archive in/two_ids.asn -outfmt 2
+qa2_db_html	-archive in/db.asn -outfmt 2 -html
+qa2_blastp_db_html	-archive in/bp_db.asn -outfmt 2 -html
+qa2_gi_show_gis	-archive in/gi.asn -outfmt 2 -show_gis
+qa2_bnspd_pd	-archive in/bnspd.asn -outfmt 2 -parse_deflines
+qa2_db_ll40	-archive in/db.asn -outfmt 2 -line_length 40
+qa3_subject	-archive in/bn.asn -outfmt 3
+qa3_db	-archive in/db.asn -outfmt 3
+qa3_batch	-archive in/batch.asn -outfmt 3
+qa3_psiblast	-archive in/ps.asn -outfmt 3
+qa3_rpsblast	-archive in/rps.asn -outfmt 3
+qa3_deltablast	-archive in/delta.asn -outfmt 3
+qa3_phi	-archive in/phi.asn -outfmt 3
+qa3_blastp_db	-archive in/bp_db.asn -outfmt 3
+qa3_blastp_subject	-archive in/bp_subject.asn -outfmt 3
+qa3_mask_n	-archive in/mask_n.asn -outfmt 3
+qa3_mask_p	-archive in/mask_p.asn -outfmt 3
+qa3_minus	-archive in/minus.asn -outfmt 3
+qa3_self_subj	-archive in/self_subj.asn -outfmt 3
+qa3_ungapped	-archive in/bn_ungapped.asn -outfmt 3
+qa3_blastp_ungapped	-archive in/bp_ungapped.asn -outfmt 3
+qa3_two_ids	-archive in/two_ids.asn -outfmt 3
+qa3_db_html	-archive in/db.asn -outfmt 3 -html
+qa3_blastp_db_html	-archive in/bp_db.asn -outfmt 3 -html
+qa3_gi_show_gis	-archive in/gi.asn -outfmt 3 -show_gis
+qa3_bnspd_pd	-archive in/bnspd.asn -outfmt 3 -parse_deflines
+qa3_db_ll40	-archive in/db.asn -outfmt 3 -line_length 40
+qa4_subject	-archive in/bn.asn -outfmt 4
+qa4_db	-archive in/db.asn -outfmt 4
+qa4_batch	-archive in/batch.asn -outfmt 4
+qa4_psiblast	-archive in/ps.asn -outfmt 4
+qa4_rpsblast	-archive in/rps.asn -outfmt 4
+qa4_deltablast	-archive in/delta.asn -outfmt 4
+qa4_phi	-archive in/phi.asn -outfmt 4
+qa4_blastp_db	-archive in/bp_db.asn -outfmt 4
+qa4_blastp_subject	-archive in/bp_subject.asn -outfmt 4
+qa4_mask_n	-archive in/mask_n.asn -outfmt 4
+qa4_mask_p	-archive in/mask_p.asn -outfmt 4
+qa4_minus	-archive in/minus.asn -outfmt 4
+qa4_self_subj	-archive in/self_subj.asn -outfmt 4
+qa4_ungapped	-archive in/bn_ungapped.asn -outfmt 4
+qa4_blastp_ungapped	-archive in/bp_ungapped.asn -outfmt 4
+qa4_two_ids	-archive in/two_ids.asn -outfmt 4
+qa4_db_html	-archive in/db.asn -outfmt 4 -html
+qa4_blastp_db_html	-archive in/bp_db.asn -outfmt 4 -html
+qa4_gi_show_gis	-archive in/gi.asn -outfmt 4 -show_gis
+qa4_bnspd_pd	-archive in/bnspd.asn -outfmt 4 -parse_deflines
+qa4_db_ll40	-archive in/db.asn -outfmt 4 -line_length 40
+qa1_db_na1	-archive in/db.asn -outfmt 1 -num_alignments 1
+qa3_db_nd0	-archive in/db.asn -outfmt 3 -num_descriptions 0
+qa2_blastp_db_sorthits1	-archive in/bp_db.asn -outfmt 2 -sorthits 1
+qa1_mask_n_html	-archive in/mask_n.asn -outfmt 1 -html
+qa4_db_out	-archive in/db.asn -outfmt 4 -out @OUT@/o.txt
+out_full_db_1	-archive in/db.asn -outfmt 1 -out /dev/full
+refused_qa1_rpstblastn	-archive in/rtn.asn -outfmt 1
+refused_qa3_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn -outfmt 3
 of11_db	-archive in/db.asn -outfmt 11
 of11_subject	-archive in/bn.asn -outfmt 11
 of11_batch	-archive in/batch.asn -outfmt 11

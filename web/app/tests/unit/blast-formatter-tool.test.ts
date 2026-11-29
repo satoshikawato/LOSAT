@@ -55,10 +55,10 @@ describe('blast_formatter domain helpers', () => {
     ).toEqual(['blast_formatter', '-archive', 'bn.asn', '-max_target_seqs', '5', '-parse_deflines', '-logfile', 'run.log']);
   });
 
-  it('offers the formats that blast_formatter writes, 8 first', () => {
+  it('offers the formats that blast_formatter writes, 0 (its default) first', () => {
     // Each PR that makes blast_formatter write another format adds it to the choices; the e2e test runs each on the engine.
-    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual(['8', '9', '12']);
-    expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('8');
+    expect(BLAST_FORMATTER_OUTFMT_CHOICES.map((choice) => choice.value)).toEqual(['0', '1', '2', '3', '4', '8', '9', '12']);
+    expect(BLAST_FORMATTER_DEFAULT_OUTFMT).toBe('0');
   });
 
   it('counts changed formatting options and identifies labels', () => {
@@ -164,6 +164,36 @@ describe('BlastFormatterDraft', () => {
     expect(bad.ok).toBe(false);
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
   });
+
+  it('selects outfmt 8 for translated session archives while keeping 0 for non-translated and preserving explicit non-pairwise formats', async () => {
+    for (const program of ['blastx', 'tblastn', 'tblastx'] as const) {
+      const { draft, queued } = setup();
+      expect(draft.state.get().outfmt).toBe('0');
+      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name: `run_1_${program}.asn` });
+      await waitDescribed(draft);
+      expect(draft.state.get().outfmt).toBe('8');
+      const res = await draft.submit();
+      expect(res.ok).toBe(true);
+      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`, '-outfmt', '8']);
+    }
+
+    // Selecting a translated session archive from the dropdown when outfmt is pairwise (0-4) also switches to 8.
+    const { draft: dropdown } = setup();
+    dropdown.setOutfmt('2');
+    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: 'run_2_tblastx.asn' });
+    expect(dropdown.state.get().outfmt).toBe('8');
+
+    // Non-pairwise format choices (e.g. 12) stay untouched for translated archives.
+    const { draft: keep } = setup();
+    keep.setOutfmt('12');
+    keep.useSessionArchive({ runId: 'r-bx', runNumber: 3, program: 'blastx', name: 'run_3_blastx.asn' });
+    expect(keep.state.get().outfmt).toBe('12');
+
+    // Non-translated archives keep the default outfmt 0.
+    const { draft: nt } = setup();
+    nt.useSessionArchive({ runId: 'r-bp', runNumber: 4, program: 'blastp', name: 'run_4_blastp.asn' });
+    expect(nt.state.get().outfmt).toBe('0');
+  });
   it('refuses a second file under a name already in the run directory, as WindowMasker does', async () => {
     const { draft } = setup();
     draft.addRunFiles([new File(['a'], 'app.ini')]);
@@ -189,7 +219,7 @@ describe('BlastFormatterDraft', () => {
     draft.removeRunFile(draft.state.get().runFiles[0]!.key);
     await vi.waitFor(() => expect(draft.state.get().validation.state).toBe('ok'));
     const last = validateTool.mock.calls.at(-1)!;
-    expect(last[0]).toEqual(['blast_formatter', '-archive', 'bn.asn', '-outfmt', '8']);
+    expect(last[0]).toEqual(['blast_formatter', '-archive', 'bn.asn']);
     expect(last[1]?.directory?.map((entry) => entry.name)).toEqual(['bn.asn']);
   });
 
@@ -201,10 +231,10 @@ describe('BlastFormatterDraft', () => {
     await waitDescribed(draft);
     draft.setArchiveFile(new File(['Blast4-archive ::= {}'], 'r.asn '));
     await vi.waitFor(() => expect(draft.state.get().validation.state).toBe('ok'));
-    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-archive', 'r.asn ', '-outfmt', '8']);
-    expect(draft.previewArgv()).toEqual(['blast_formatter', '-archive', 'r.asn ', '-outfmt', '8']);
+    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-archive', 'r.asn ']);
+    expect(draft.previewArgv()).toEqual(['blast_formatter', '-archive', 'r.asn ']);
     expect((await draft.submit()).ok).toBe(true);
-    expect(queued.at(-1)!.argv).toEqual(['blast_formatter', '-archive', 'r.asn ', '-outfmt', '8']);
+    expect(queued.at(-1)!.argv).toEqual(['blast_formatter', '-archive', 'r.asn ']);
     expect(queued.at(-1)!.directory.map((entry) => entry.name)).toEqual(['r.asn ']);
   });
 
@@ -215,12 +245,12 @@ describe('BlastFormatterDraft', () => {
     draft.addRunFiles([new File(['Blast4-archive ::= {}'], 'res.asn')]);
     draft.setExtra('-archive res.asn');
     await vi.waitFor(() => expect(draft.state.get().validation.state).toBe('ok'));
-    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-outfmt', '8', '-archive', 'res.asn']);
+    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-archive', 'res.asn']);
 
     const res = await draft.submit();
     expect(res.ok).toBe(true);
     expect(queued).toHaveLength(1);
-    expect(queued[0]!.argv).toEqual(['blast_formatter', '-outfmt', '8', '-archive', 'res.asn']);
+    expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', 'res.asn']);
     // No archive of the source: the run directory is the files of the run, and the engine opens -archive there.
     expect(queued[0]!.directory.map((entry) => entry.name)).toEqual(['res.asn']);
   });
@@ -245,7 +275,7 @@ describe('BlastFormatterDraft', () => {
     expect(validateTool).not.toHaveBeenCalled();
     draft.setExtra('-rid ABCDEFGH01R');
     await vi.waitFor(() => expect(draft.state.get().validation.state).toBe('invalid'));
-    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-outfmt', '8', '-rid', 'ABCDEFGH01R']);
+    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-rid', 'ABCDEFGH01R']);
   });
 
   it('reports a quote left open in Additional options once', async () => {

@@ -1138,7 +1138,7 @@ pub(super) fn pairwise_hits(
                         row_masks.clear();
                     }
                     let (sseq, stored) = (a.sseq.as_bytes(), &a.subject_stored_gaps);
-                    let subject_row = (pair && !sseq.is_empty()).then_some(
+                    let subject_row = (pair && !sseq.is_empty()).then(|| {
                         crate::report::query_anchored::LocRow {
                             letters: sseq,
                             // A stored `-` is a residue of the subject (in order).
@@ -1149,8 +1149,8 @@ pub(super) fn pairwise_hits(
                             seq_range: (hit.s_start as u32 - 1, hit.s_end as u32 - 1),
                             plus: true,
                             width: 1,
-                        },
-                    );
+                        }
+                    });
                     let query_seq = query_row_masks(
                         a.qseq,
                         (a.qstart, a.qend),

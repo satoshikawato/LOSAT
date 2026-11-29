@@ -1611,7 +1611,7 @@ fn pairwise_hits(
                         // The subject's row in its record's nucleotides (`record_coordinates`).
                         let s_shift = ranges.subjects.offset(oid) as u32;
                         let sbjct_letters = sseq.as_bytes();
-                        let subject_row = (pair && !sbjct_letters.is_empty()).then_some(
+                        let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
                             crate::report::query_anchored::LocRow {
                                 letters: sbjct_letters,
                                 residue: move |column: usize| sbjct_letters[column] != b'-',
@@ -1621,8 +1621,8 @@ fn pairwise_hits(
                                 ),
                                 plus: frame > 0,
                                 width: 3,
-                            },
-                        );
+                            }
+                        });
                         let qseq = query_row_masks(
                             qseq,
                             &report_masks,

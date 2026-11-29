@@ -3040,6 +3040,7 @@ fn mv3_v0_run(root: &Path, name: &str, pokes: &[(usize, u64)], sparse: bool) -> 
 /// - `hm_info`, `hm2_info`: `-info` of `n` whose index stores the longest length 2^31 + 5 or
 ///   0xF0000000: NCBI's `int` of it is negative and its maximum from 0 stays 0, as LOSAT's (the
 ///   stored value is no product of NCBI's, so no 64-bit value).
+///
 /// A row at more threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_long_nucleotide_lengths_in_64_bits() {

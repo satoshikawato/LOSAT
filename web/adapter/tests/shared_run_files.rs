@@ -233,7 +233,9 @@ fn a_file_that_the_log_and_a_pssm_option_name_is_the_command_lines_file() {
 /// the file of `-logfile` alone, and the standard error has the run's warnings and error only).
 /// NCBI's default run also writes the post to the standard error before its application starts
 /// (its usage report reads `.ncbirc`); LOSAT does not do that read (Owner decision of 2026-11-28,
-/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15).
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15). PSIBLAST's column is NCBI's two warnings (the
+/// second ends with NCBI's space) and the Web's own third, which its runs write for their other
+/// formats (docs/web/abi_v2.md §5, stream 3).
 #[test]
 fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
     bad_registry();
@@ -270,7 +272,9 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
         Warning: [psiblast] Query_1 gi|4504347|ref|NP.. : Composition-based score adjustment \
         conditioned on sequence properties and unconditional composition-based score adjustment \
         is not supported with PSSMs, resetting to default value of standard composition-based \
-        statistics\n";
+        statistics \n\
+        Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . \
+        Use -max_target_seqs to control output\n";
     let examining = "Warning: [psiblast] Examining 5 or more matches is recommended\n";
     let words = |program: &[&'static str], more: &[&'static str]| [program, more].concat();
     for (argv, inputs, error, expected, diagnostics) in [

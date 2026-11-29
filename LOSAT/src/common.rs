@@ -100,10 +100,11 @@ impl Hit {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c
 // =============================================================================
 
-/// Compare two evalues, treating both as equal if they're close enough to zero.
+/// Compare two evalues, treating both as equal if they're close enough to zero; a NaN on either
+/// side compares as equal too (neither less nor greater).
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1404 s_EvalueComp()
 #[inline]
-fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
+pub(crate) fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
     const EPSILON: f64 = 1.0e-180;
     if evalue1 < EPSILON && evalue2 < EPSILON {
         Ordering::Equal
@@ -171,14 +172,19 @@ pub(crate) fn evalue_not_at_most(evalue: f64, limit: f64) -> bool {
     !(evalue <= limit)
 }
 
-/// `s_BlastGetBestEvalue`: `ncbi_min_evalue` over the e-values of a list, from `INT4_MAX`.
+/// `s_BlastGetBestEvalue`'s start, `INT4_MAX`: the best e-value of a list without HSPs. The
+/// redo's loops that fold the best e-value while they compute the e-values start from it too.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1743
+pub(crate) const BEST_EVALUE_START: f64 = i32::MAX as f64;
+
+/// `s_BlastGetBestEvalue`: `ncbi_min_evalue` over the e-values of a list, from
+/// [`BEST_EVALUE_START`].
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1739-1749
 #[inline]
 pub(crate) fn best_evalue(evalues: impl IntoIterator<Item = f64>) -> f64 {
-    evalues
-        .into_iter()
-        .fold(f64::from(i32::MAX), ncbi_min_evalue)
+    evalues.into_iter().fold(BEST_EVALUE_START, ncbi_min_evalue)
 }
 
 /// NCBI ScoreCompareHSPs - compare two HSPs by score and coordinates.

@@ -843,7 +843,8 @@ impl RedoMatch<'_> {
         let best_evalue = match &self.link {
             Some(link) => link_redone(&mut redone, link, run, subject_length)?,
             None => {
-                let mut best_evalue = i32::MAX as f64;
+                // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+                let mut best_evalue = crate::common::BEST_EVALUE_START;
                 for hsp in &mut redone {
                     // (RPS-BLAST's roles are swapped, `Blast_HSPListGetEvalues`: its `isRPS`.)
                     let (m, n) = if self.rps_roles {
@@ -1088,7 +1089,8 @@ impl RedoMatch<'_> {
                 link_redone(&mut redone, link, run, subject_length)?
             }
             None => {
-                let mut best_evalue = i32::MAX as f64;
+                // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+                let mut best_evalue = crate::common::BEST_EVALUE_START;
                 for hsp in &mut redone {
                     let (m, n) = if self.rps_roles {
                         (subject_length, query_length)

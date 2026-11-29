@@ -430,7 +430,8 @@ impl RedoMatch<'_> {
         } else {
             (self.query_length, subject_length)
         };
-        let mut best_evalue = i32::MAX as f64;
+        // `crate::common::best_evalue`'s fold, fused with the e-value loop (one pass).
+        let mut best_evalue = crate::common::BEST_EVALUE_START;
         for hsp in &mut redone {
             hsp.e_value = self.stats.e_value(hsp.align.score, &run.karlin, m, n);
             best_evalue = crate::common::ncbi_min_evalue(best_evalue, hsp.e_value);

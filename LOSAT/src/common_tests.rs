@@ -66,3 +66,26 @@ fn the_reap_keeps_a_nan_and_the_early_termination_ends_one() {
     assert!(evalue_not_at_most(f64::NAN, 5.0 * 1e10));
     assert!(!evalue_not_at_most(best_evalue([]), 5.0 * 1e9));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1404
+// Two e-values below 1.0e-180 compare as equal, and so does a NaN on either side (the C
+// comparison gives 0 for it): blastx's sorts of HSPs and of lists rely on that order.
+#[test]
+fn evalue_comp_is_equal_below_1e_180_and_for_a_nan() {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+    for (a, b, order) in [
+        (1e-5, 2.0, Less),
+        (2.0, 1e-5, Greater),
+        (0.5, 0.5, Equal),
+        (1e-200, 1e-190, Equal),
+        (0.0, 1e-181, Equal),
+        (1e-200, 1e-180, Less),
+        (f64::INFINITY, 1e300, Greater),
+        (f64::NAN, 1e-5, Equal),
+        (1e-5, f64::NAN, Equal),
+        (f64::NAN, 1e-200, Equal),
+        (f64::NAN, f64::NAN, Equal),
+    ] {
+        assert_eq!(evalue_comp(a, b), order, "{a} {b}");
+    }
+}

@@ -987,12 +987,20 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
     filtered.note_option("taxids");
     let mut kept = filtered;
     kept.note_option("no_taxid_expansion");
+    // The taxids of an imported strategy are kept as they are; `blastdbcmd` widens its own
+    // `-taxids` only.
+    let mut strategy = DbUse::of_program("blastp");
+    strategy.note_option("import_search_strategy");
+    let mut tool_taxids = DbUse::TOOL;
+    tool_taxids.note_option("taxids");
 
     // No taxonomy file anywhere: a search of a database looks in every directory, whatever its
     // report; a `-subject` search only for a report that looks every taxid up.
     let nowhere = vec![at(&cwd, "taxdb.bti"), at(&dir, "taxdb.bti")];
     assert_eq!(read_paths(&search, search_use, true), nowhere);
-    assert_eq!(read_paths(&search, DbUse::TOOL, true), {
+    assert_eq!(read_paths(&search, strategy, true), nowhere);
+    assert_eq!(read_paths(&search, DbUse::TOOL, true), nowhere);
+    assert_eq!(read_paths(&search, tool_taxids, true), {
         let mut with_tree = nowhere.clone();
         with_tree.extend([
             at(&cwd, "taxonomy4blast.sqlite3"),

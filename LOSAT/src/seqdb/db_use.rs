@@ -20,8 +20,8 @@
 //! taxonomy name database (`taxdb.bti`, then the `taxdb.btd` beside the one found) by every run
 //! whose reading of a database looks taxonomy names up (a search, a tool that writes or checks
 //! definition lines) and by a search whose report looks every taxid up without one, and
-//! `taxonomy4blast.sqlite3` by a run that widens a taxonomy filter of its database to the taxids
-//! below (WQA DECISIONS 62: the files that the native open trace shows the run checking or
+//! `taxonomy4blast.sqlite3` by a run that widens the taxonomy filter of its own options to the
+//! taxids below (WQA DECISIONS 62: the files that the native open trace shows the run checking or
 //! opening).
 
 use super::id_list::IdListKind;
@@ -47,6 +47,12 @@ pub(crate) struct DbUse {
     /// `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist`, an alias file's
     /// `TAXIDLIST`.
     taxid_lmdb: bool,
+    /// The run's own `-taxids`, `-negative_taxids`, `-taxidlist` or `-negative_taxidlist`: a
+    /// taxonomy filter that the run widens to the taxids below with `taxonomy4blast.sqlite3`
+    /// unless `-no_taxid_expansion`. Not an alias file's `TAXIDLIST`, nor the taxids of an
+    /// imported strategy (`-no_taxid_expansion` ones, `report::archive::read::import`) or of an
+    /// archive: the native open trace shows no run looking the file up for them.
+    taxid_filter: bool,
     /// The run is asked for a database mask (`-db_soft_mask`, `-db_hard_mask`, an imported
     /// search strategy, which may hold either, or makembindex's `-db_mask`), or copies the
     /// database's masks (makeblastdb's `-input_type blastdb`): the column files of the volumes,
@@ -94,6 +100,7 @@ impl DbUse {
         taxonomy: true,
         looks_up_taxonomy: false,
         no_taxid_expansion: false,
+        taxid_filter: false,
     };
 
     /// The use of a tool that reads every sequence and its definition line in OID order
@@ -114,6 +121,7 @@ impl DbUse {
         taxonomy: true,
         looks_up_taxonomy: false,
         no_taxid_expansion: false,
+        taxid_filter: false,
     };
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
@@ -173,6 +181,7 @@ impl DbUse {
             "seqidlist" | "negative_seqidlist" => self.note_list(IdListKind::Si),
             "taxids" | "negative_taxids" | "taxidlist" | "negative_taxidlist" => {
                 self.note_list(IdListKind::TaxId);
+                self.taxid_filter = true;
             }
             // The strategy file may hold any of the options above, and a database.
             "import_search_strategy" => {
@@ -283,9 +292,9 @@ impl DbUse {
 
     /// Whether the run looks for `taxonomy4blast.sqlite3` on its search path to widen the
     /// taxonomy filter of the database it reads (`reads_database`) to the taxids below
-    /// (`blastinput::db_filter`, `blastdbcmd -taxids`): a taxonomy filter of the run's options
-    /// (which reads the LMDB files of the taxonomy ids) without `-no_taxid_expansion`.
+    /// (`blastinput::db_filter`, `blastdbcmd -taxids`): a taxonomy filter of the run's own
+    /// options (`taxid_filter`) without `-no_taxid_expansion`.
     pub(crate) fn reads_taxonomy_tree(self, reads_database: bool) -> bool {
-        self.reads_taxonomy_names(reads_database) && self.taxid_lmdb && !self.no_taxid_expansion
+        self.reads_taxonomy_names(reads_database) && self.taxid_filter && !self.no_taxid_expansion
     }
 }

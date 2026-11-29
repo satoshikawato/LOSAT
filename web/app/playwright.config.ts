@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices, webkit } from '@playwright/test';
+import { BUILD_TIMEOUT } from './tests/e2e/support/build-timeout';
 import { E2E_ORIGIN, E2E_PORT } from './tests/e2e/support/origin';
 
 // E2E tests run against the production build served by `vite preview`, so they see
@@ -79,6 +80,6 @@ export default defineConfig({
     command: `npm run build && npx vite preview --port ${E2E_PORT} --strictPort`,
     url: E2E_ORIGIN,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: BUILD_TIMEOUT,
   },
 });

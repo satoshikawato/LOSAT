@@ -2271,7 +2271,7 @@ impl<'r> PrefetchLookups<'r> {
         if taxids.is_empty() || !self.run.prefetch_texts(db).maps_null {
             return false;
         }
-        let Some(Ok(taxdb)) = db.search_path().map(crate::seqdb::taxdb::TaxDb::open) else {
+        let Some(taxdb) = self.run.apart_taxdb(db) else {
             return true;
         };
         taxids
@@ -5788,6 +5788,9 @@ pub(crate) struct TaxdbRun {
     found: std::sync::OnceLock<bool>,
     /// What the lookups of the run can write ([`TaxdbRun::prefetch_texts`]).
     texts: std::sync::OnceLock<PrefetchTexts>,
+    /// The taxonomy database opened apart from the run's handle for the checks of NCBI's loads
+    /// that fault ([`TaxdbRun::apart_taxdb`]), at the first of them; `None` where it does not open.
+    apart: std::sync::OnceLock<Option<crate::seqdb::taxdb::TaxDb>>,
     /// The refusal of the reads of a run with a volume where NCBI's cache can make the fetches
     /// write the offset error more than once, as a reader's refusal ([`TaxdbRun::cache_collision`]).
     collision: std::sync::OnceLock<Option<(std::path::PathBuf, String)>>,
@@ -7456,6 +7459,19 @@ impl TaxdbRun {
     /// (`report::query_bioseq::check`).
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
+    }
+
+    /// The taxonomy database of `db`'s search path opened apart from the run's handle, whose first
+    /// use writes the texts of opening, once per run: `None` where it does not open. Its lookups
+    /// keep no state (`TaxDb::lookup`), so every check asks the same answers of it
+    /// ([`PrefetchLookups::load_faults`]; review 3 of line DBID item pcnc, N-b).
+    fn apart_taxdb(&self, db: &SeqDb) -> Option<&crate::seqdb::taxdb::TaxDb> {
+        self.apart
+            .get_or_init(|| {
+                db.search_path()
+                    .and_then(|search_path| crate::seqdb::taxdb::TaxDb::open(search_path).ok())
+            })
+            .as_ref()
     }
 
     /// [`PrefetchTexts`] of the run, read once ([`PrefetchTexts::of`]): none without `taxdb.bti`

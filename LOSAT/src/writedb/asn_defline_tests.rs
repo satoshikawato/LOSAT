@@ -294,3 +294,356 @@ fn a_clone_check_through_a_map_of_an_unstored_bioseq_is_not_refused() {
     assert_eq!(titles.len(), 2, "{titles:?}");
     assert_eq!(titles[0], "raw dna");
 }
+
+/// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
+/// handle the union of its ranges and its flags (before, after, single, first minus, circular),
+/// or `None` for a location under one handle that is not circular.
+fn handles_of(text: &str) -> Option<Vec<(u64, u64, [bool; 5])>> {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let (loc, posts) = read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let mut interner = SeqIdInterner::default();
+    let loc = extract_loc(&loc.unwrap(), &mut interner);
+    let more = loc.more?;
+    Some(
+        more.handles
+            .iter()
+            .map(|h| {
+                (
+                    h.from,
+                    h.to_open,
+                    [h.before, h.after, h.single, h.first_minus, h.circular],
+                )
+            })
+            .collect(),
+    )
+}
+
+/// `MoreBefore` / `MoreAfter` come from switches of handle between consecutive ranges (`empty`
+/// and `whole` ones included, none across the locations of an `equiv`); single strand needs every
+/// range of the handle on the first one's strand (an `empty` range has none); a range that goes
+/// back on the first strand makes the handle circular.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-182,246-279
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:115-209
+#[test]
+fn handle_ranges_record_switches_strands_and_circular_handles() {
+    const M: u64 = WHOLE_TO_OPEN;
+    let int = |from: u32, to: u32, strand: &str, id: &str| {
+        format!("int {{ from {from}, to {to},{strand} id local str \"{id}\" }}")
+    };
+    let mix = |parts: &[String]| format!("Seq-loc ::= mix {{ {} }}", parts.join(", "));
+    let (p, m) = (" strand plus,", " strand minus,");
+    // N then B: N has MoreAfter, B MoreBefore.
+    assert_eq!(
+        handles_of(&mix(&[int(0, 9, p, "N"), int(0, 29, p, "B")])),
+        Some(vec![
+            (0, 10, [false, true, true, false, false]),
+            (0, 30, [true, false, true, false, false]),
+        ])
+    );
+    // B, N, B: both flags on both handles.
+    assert_eq!(
+        handles_of(&mix(&[
+            int(0, 4, p, "B"),
+            int(10, 24, p, "N"),
+            int(5, 9, p, "B")
+        ])),
+        Some(vec![
+            (0, 10, [true, true, true, false, false]),
+            (10, 25, [true, true, true, false, false]),
+        ])
+    );
+    // Minus first strand.
+    assert_eq!(
+        handles_of(&mix(&[int(15, 29, m, "B"), int(0, 14, m, "N")])),
+        Some(vec![
+            (15, 30, [false, true, true, true, false]),
+            (0, 15, [true, false, true, true, false]),
+        ])
+    );
+    // Another strand on N, or unknown before plus: not single strand.
+    let mixed = handles_of(&mix(&[
+        int(0, 9, p, "N"),
+        int(0, 29, p, "B"),
+        int(12, 14, m, "N"),
+    ]));
+    assert_eq!(
+        mixed.unwrap()[0],
+        (0, 15, [true, true, false, false, false])
+    );
+    let unknown = handles_of(&mix(&[
+        int(0, 9, "", "N"),
+        int(12, 14, p, "N"),
+        int(0, 29, p, "B"),
+    ]));
+    assert_eq!(
+        unknown.unwrap()[0],
+        (0, 15, [false, true, false, false, false])
+    );
+    // An `empty` location is an empty range of unknown strand that still switches handle.
+    assert_eq!(
+        handles_of(
+            "Seq-loc ::= mix { empty local str \"N\", int { from 0, to 29, id local str \"B\" } }"
+        ),
+        Some(vec![
+            (M, M, [false, true, true, false, false]),
+            (0, 30, [true, false, true, false, false]),
+        ])
+    );
+    // `whole` is 0..2^32-1.
+    assert_eq!(
+        handles_of(
+            "Seq-loc ::= mix { whole local str \"N\", int { from 0, to 29, id local str \"B\" } }"
+        ),
+        Some(vec![
+            (0, M, [false, true, true, false, false]),
+            (0, 30, [true, false, true, false, false]),
+        ])
+    );
+    // No switch across the locations of an `equiv`.
+    assert_eq!(
+        handles_of(&format!(
+            "Seq-loc ::= equiv {{ {}, {} }}",
+            int(0, 9, p, "N"),
+            int(0, 29, p, "B")
+        )),
+        Some(vec![
+            (0, 10, [false, false, true, false, false]),
+            (0, 30, [false, false, true, false, false]),
+        ])
+    );
+    // Circular on one handle, plus and minus; going forward is not.
+    assert_eq!(
+        handles_of(&mix(&[int(20, 29, p, "N"), int(0, 9, p, "N")])),
+        Some(vec![(0, 30, [false, false, true, false, true])])
+    );
+    assert_eq!(
+        handles_of(&mix(&[int(0, 9, m, "N"), int(20, 29, m, "N")])),
+        Some(vec![(0, 30, [false, false, true, true, true])])
+    );
+    assert_eq!(
+        handles_of(&mix(&[int(0, 9, p, "N"), int(20, 29, p, "N")])),
+        None
+    );
+}
+
+/// The except text that turns the index's `MoreBefore` / `MoreAfter` off (substring,
+/// case-sensitive; trans-splicing is looked for first).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:432-441
+#[test]
+fn except_text_modes_are_substrings() {
+    assert_eq!(ExceptMode::of(None), ExceptMode::None);
+    assert_eq!(
+        ExceptMode::of(Some(b"a trans-splicing b")),
+        ExceptMode::TransSplicing
+    );
+    assert_eq!(
+        ExceptMode::of(Some(b"circular RNA; trans-splicing")),
+        ExceptMode::TransSplicing
+    );
+    assert_eq!(
+        ExceptMode::of(Some(b"circular RNA")),
+        ExceptMode::CircularRna
+    );
+    assert_eq!(ExceptMode::of(Some(b"Circular RNA")), ExceptMode::None);
+}
+
+/// A nucleotide `N` with the feature table `ftable`, between `B` and the CDS product `P`, then a
+/// protein `D` (the probes of the tie order, impl/fix7/tie/gen of PR #1675's records).
+fn tie_probe(ftable: &str) -> String {
+    let raw = "inst { repr raw, mol dna, length 30, seq-data iupacna \
+               \"ACGTACGTACGTACGTACGTACGTACGTAC\" }";
+    format!(
+        "Bioseq-set ::= {{ class genbank, seq-set {{\n\
+         seq {{ id {{ local str \"B\" }}, descr {{ title \"b\", molinfo {{ biomol genomic }} }}, {raw} }},\n\
+         seq {{ id {{ local str \"N\" }}, descr {{ title \"n\", molinfo {{ biomol genomic }} }}, {raw}, \
+         annot {{ {{ data ftable {ftable} }} }} }},\n\
+         seq {{ id {{ local str \"P\" }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, \
+         mol aa, length 5, seq-data ncbieaa \"MKLVA\" }} }},\n\
+         seq {{ id {{ local str \"D\" }}, descr {{ title \"after prot\" }}, inst {{ repr raw, mol aa, \
+         length 5, seq-data ncbieaa \"MKLVA\" }} }} }} }}\n"
+    )
+}
+
+/// The feature a CDS finds among features with equal scores follows the index keys: a handle
+/// with `MoreBefore` / `MoreAfter` reaches the start / end of the sequence (minus: the other way
+/// round), `whole` is 0..2^32-1, the except text turns the extension off in the index, and an
+/// xref'd gene is collected by its extended key (NCBI BLAST+ 2.17.0, P's title of each probe).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/handle_range.cpp:331-374
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:3352-3392
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1716-1759,1810-1821
+#[test]
+fn equal_score_features_follow_the_handle_range_keys() {
+    let probes: [(&str, &str, &str); 18] = [
+        (
+            "t2_bx_bfirst_mid",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, location mix { int { from 0, to 4, strand plus, id local str "B" }, int { from 10, to 24, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Xsrc]",
+        ),
+        (
+            "t3_bx_both_sides",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 19, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, location mix { int { from 0, to 4, strand plus, id local str "B" }, int { from 10, to 19, strand plus, id local str "N" }, int { from 5, to 9, strand plus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Xsrc]",
+        ),
+        (
+            "t4_bx_two_multi",
+            r#"{ { data biosrc { org { taxname "Xb" } }, location mix { int { from 15, to 29, strand plus, id local str "B" }, int { from 0, to 14, strand plus, id local str "N" } } },
+            { data biosrc { org { taxname "Xa" } }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Xa]",
+        ),
+        (
+            "t4b_bx_two_multi_swap",
+            r#"{ { data biosrc { org { taxname "Xa" } }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "B" } } },
+            { data biosrc { org { taxname "Xb" } }, location mix { int { from 15, to 29, strand plus, id local str "B" }, int { from 0, to 14, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Xa]",
+        ),
+        (
+            "t5_bx_minus_bfirst",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand minus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, location mix { int { from 15, to 29, strand minus, id local str "B" }, int { from 0, to 14, strand minus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand minus, id local str "N" } } }"#,
+            "unnamed protein product [Xsrc]",
+        ),
+        (
+            "t6_bx_minus_nfirst",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 5, to 24, strand minus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, location mix { int { from 10, to 24, strand minus, id local str "N" }, int { from 0, to 4, strand minus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand minus, id local str "N" } } }"#,
+            "unnamed protein product [Xsrc]",
+        ),
+        (
+            "t7_bx_transsplice",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, except TRUE, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "B" } }, except-text "trans-splicing" },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Nsrc]",
+        ),
+        (
+            "t7b_bx_circrna",
+            r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Xsrc" } }, except TRUE, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "B" } }, except-text "circular RNA" },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Nsrc]",
+        ),
+        (
+            "t8_gt_nfirst",
+            r#"{ { data gene { locus "G1" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 0, to 14, strand plus, id local str "N" }, int { from 15, to 29, strand plus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "G1 gene product",
+        ),
+        (
+            "t9_gt_bfirst_mid",
+            r#"{ { data gene { locus "G1" }, location int { from 5, to 24, strand plus, id local str "N" } },
+            { data gene { locus "G2" }, location mix { int { from 0, to 4, strand plus, id local str "B" }, int { from 10, to 24, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#,
+            "G2 gene product",
+        ),
+        (
+            "t10_bx_whole_vs_int",
+            r#"{ { data biosrc { org { taxname "Isrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Wsrc" } }, location whole local str "N" },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Wsrc]",
+        ),
+        (
+            "t10b_bx_whole_first",
+            r#"{ { data biosrc { org { taxname "Wsrc" } }, location whole local str "N" },
+            { data biosrc { org { taxname "Isrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "unnamed protein product [Wsrc]",
+        ),
+        (
+            "t11_gt_whole_first",
+            r#"{ { data gene { locus "Ga" }, location whole local str "N" },
+            { data gene { locus "Gz" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "Gz gene product",
+        ),
+        (
+            "t11b_gt_int_first",
+            r#"{ { data gene { locus "Gz" }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data gene { locus "Ga" }, location whole local str "N" },
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, strand plus, id local str "N" } } }"#,
+            "Gz gene product",
+        ),
+        (
+            "x1_xref_nfirst",
+            r#"{ { id local id 1, data gene { locus "G" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 0, to 29, strand plus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 20, to 29, strand plus, id local str "N" }, xref { { id local id 1 } } } }"#,
+            "G gene product",
+        ),
+        (
+            "x2_xref_bfirst",
+            r#"{ { id local id 1, data gene { locus "G" }, location mix { int { from 0, to 29, strand plus, id local str "B" }, int { from 0, to 9, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 20, to 29, strand plus, id local str "N" }, xref { { id local id 1 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "x3_xref_nfirst_minus",
+            r#"{ { id local id 1, data gene { locus "G" }, location mix { int { from 0, to 9, strand minus, id local str "N" }, int { from 0, to 29, strand minus, id local str "B" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 20, to 29, strand minus, id local str "N" }, xref { { id local id 1 } } } }"#,
+            "unnamed protein product",
+        ),
+        (
+            "x4_xref_nfirst_mixed_strand",
+            r#"{ { id local id 1, data gene { locus "G" }, location mix { int { from 0, to 9, strand plus, id local str "N" }, int { from 0, to 29, strand plus, id local str "B" }, int { from 12, to 14, strand minus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 20, to 29, strand plus, id local str "N" }, xref { { id local id 1 } } } }"#,
+            "unnamed protein product",
+        ),
+    ];
+    for (name, ftable, want) in probes {
+        let titles = titles_of(&tie_probe(ftable)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles.len(), 4, "{name}: {titles:?}");
+        assert_eq!(titles[2], want, "{name}");
+    }
+}
+
+/// Features NCBI orders by a range LOSAT does not model end the title with LOSAT's refusal: a
+/// circular source among two, and a source with pieces under two Seq-ids of `N` among two (NCBI
+/// BLAST+ 2.17.0 names `Csrc` and `Nsrc`). A source whose piece under the CDS's Seq-id does not
+/// hold the CDS is no candidate (NCBI names it neither alone nor beside `Nsrc`), so no refusal.
+#[test]
+fn equal_score_features_of_unmodeled_ranges_are_refused() {
+    let circular = r#"{ { data biosrc { org { taxname "Nsrc" } }, location int { from 0, to 29, strand plus, id local str "N" } },
+            { data biosrc { org { taxname "Csrc" } }, location mix { int { from 20, to 29, strand plus, id local str "N" }, int { from 0, to 19, strand plus, id local str "N" } } },
+            { data cdregion { frame one }, product whole local str "P", location int { from 10, to 19, strand plus, id local str "N" } } }"#;
+    match titles_of(&tie_probe(circular)) {
+        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_CIRCULAR), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    let two_ids = |hsrc: &str| {
+        tie_probe(&format!(
+            r#"{{ {{ data biosrc {{ org {{ taxname "Nsrc" }} }}, location int {{ from 0, to 29, strand plus, id local str "N" }} }},
+            {{ data biosrc {{ org {{ taxname "Hsrc" }} }}, location mix {{ {hsrc} }} }},
+            {{ data cdregion {{ frame one }}, product whole local str "P", location int {{ from 10, to 19, strand plus, id local str "N" }} }} }}"#
+        ))
+        .replace(
+            "id { local str \"N\" }",
+            "id { local str \"N\", genbank { accession \"AB000001\", version 1 } }",
+        )
+    };
+    let gb = "id genbank { accession \"AB000001\", version 1 }";
+    let holds_cds = format!(
+        "int {{ from 10, to 19, strand plus, id local str \"N\" }}, int {{ from 0, to 19, strand plus, {gb} }}"
+    );
+    match titles_of(&two_ids(&holds_cds)) {
+        Err(WriteDbError::Unsupported(msg)) => assert!(msg.contains(FEAT_MULTI_HANDLE), "{msg}"),
+        other => panic!("{other:?}"),
+    }
+    let misses_cds = format!(
+        "int {{ from 0, to 14, strand plus, id local str \"N\" }}, int {{ from 15, to 29, strand plus, {gb} }}"
+    );
+    let titles = titles_of(&two_ids(&misses_cds)).unwrap();
+    assert_eq!(titles[2], "unnamed protein product [Nsrc]");
+}

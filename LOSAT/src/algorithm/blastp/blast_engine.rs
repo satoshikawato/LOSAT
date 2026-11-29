@@ -7546,6 +7546,21 @@ fn search(
     if let Some((warnings, error)) = batches.stop {
         outputs.diagnostics.write_all(&warnings)?;
         write_request_posts(&args, &mut *outputs.diagnostics)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+        // rpsblast's batch whose set-up fails (`stop_batch`: its queries all without letters, or
+        // the query splitter's environment) opens the database for its RPS search first: its
+        // lines where that open builds the OID list (`common::database::RpsBatchPosts::start`),
+        // the first batch or a later one (NCBI 2.17.0, probes `e3e`, `e3ae`, `e3c` of O4-9 and
+        // O4-10 of line RG-F3).
+        if let Some(database) = database.filter(|database| {
+            batches.stop_batch.is_some()
+                && args.domain_formatter.is_none()
+                && database.rps_units().is_some()
+        }) {
+            crate::algorithm::common::database::rps_batch_posts(database.seqdb(), false, false)
+                .start
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         return Err(error);
     }
     Ok(())

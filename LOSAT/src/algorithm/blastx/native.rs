@@ -913,9 +913,11 @@ fn run_inner(
                             options.outfmt == 5,
                             &xml_cut,
                         );
-                        super::database::loaded_lists(results, options.gapped, loads, cuts)
-                            .next()
-                            .is_some()
+                        let read =
+                            super::database::loaded_lists(results, options.gapped, loads, cuts)
+                                .next()
+                                .is_some();
+                        read
                     },
                 );
                 crate::algorithm::common::database::rps_batch_posts(

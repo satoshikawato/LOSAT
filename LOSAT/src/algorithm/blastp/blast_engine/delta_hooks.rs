@@ -590,6 +590,14 @@ impl DeltaRun {
             if query.alone {
                 return Err(engine_error("NULL alignments"));
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+            // There NCBI's `x_FillHitsData` opens `-rpsdb` again before it crashes: the lines of
+            // that open where it builds the OID list (no hit to look up; probes `e2ax`, `e2xa` of
+            // O4-9 of line RG-F3), then LOSAT's refusal.
+            crate::report::diag_log::Posts::cerr(
+                side.database.seqdb().reopen_cerr().lines_if(false),
+            )
+            .write(&mut *diagnostics, None)?;
             bail!(
                 "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
             );

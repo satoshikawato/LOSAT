@@ -1188,11 +1188,10 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         let tmap = dir.join("tmap");
         std::fs::write(&tmap, b"nonexistent_id 9606\n").unwrap();
         let tmap_str = tmap.to_string_lossy().into_owned();
-        let slash_in = format!("{}/", src.display());
         let (out_db, rc, stdout, stderr) = run_with_db(
             &dir,
             "asn1_txt",
-            &slash_in,
+            &format!("{}/", src.display()),
             "4",
             &["-taxid_map", &tmap_str, "-parse_seqids"],
         );
@@ -1218,9 +1217,13 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         std::fs::copy(fix_m.join("big4.asn"), &locked_txt).unwrap();
         std::fs::copy(fix_m.join("e1.asn.gz"), &locked_gz).unwrap();
         std::fs::copy(fix_m.join("big4.asnb"), &locked_bin).unwrap();
-        for path in [&locked_txt, &locked_gz, &locked_bin] {
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
-        }
+        let locked = [&locked_txt, &locked_gz, &locked_bin];
+        let set_mode = |mode: u32| {
+            for path in locked {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
+            }
+        };
+        set_mode(0o000);
         for (input_type, path) in [
             ("asn1_txt", &locked_txt),
             ("asn1_txt", &locked_gz),
@@ -1230,8 +1233,6 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &input, "4", &[]);
             assert_aborted_empty(&input, &dir, &out_db, rc, &stdout, &stderr, "");
         }
-        for path in [&locked_txt, &locked_gz, &locked_bin] {
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));
-        }
+        set_mode(0o644);
     }
 }

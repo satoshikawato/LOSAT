@@ -938,6 +938,7 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
     let counts = fixture("winmask/counts/dm2L_u9.binary");
     let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
     let wm = ["-ustat", counts.as_str()];
+    let check_err = |diag: &str| Err(diag.strip_suffix('\n').unwrap_or(diag).to_string());
     let tools = [
         ("dustmasker", fixture("dustmasker/in/basic.fa"), &[][..]),
         ("segmasker", fixture("segmasker/in/basic.fa"), &[][..]),
@@ -983,22 +984,14 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
                 )),
                 "{tool} -out {out}: {diag}"
             );
-            assert_eq!(
-                checked,
-                Err(diag.strip_suffix('\n').unwrap_or(&diag).to_string()),
-                "{tool} -out {out}"
-            );
+            assert_eq!(checked, check_err(&diag), "{tool} -out {out}");
         }
         let slashed = format!("{input}/");
         for name in ["ww4f-missing.fa", slashed.as_str(), "src", ""] {
             let words = [&[*tool, "-in", name, "-out", "ww4f-m.out"][..], extra].concat();
             let (checked, status, diag, _) = ends(&words);
             assert_ne!(status, "{\"status\":0}", "{tool} -in {name:?}");
-            assert_eq!(
-                checked,
-                Err(diag.strip_suffix('\n').unwrap_or(&diag).to_string()),
-                "{tool} -in {name:?}"
-            );
+            assert_eq!(checked, check_err(&diag), "{tool} -in {name:?}");
         }
     }
     let dust = &tools[0].1;
@@ -1018,10 +1011,7 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         diag.contains("Hard masking can only be applied for fasta output"),
         "{diag}"
     );
-    assert_eq!(
-        checked,
-        Err(diag.strip_suffix('\n').unwrap_or(&diag).to_string())
-    );
+    assert_eq!(checked, check_err(&diag));
     let fasta = &tools[3].1;
     let words = [
         "windowmasker",
@@ -1058,11 +1048,7 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
             diag.ends_with("File is not accessible:  `ww4f-missing.fa'\n"),
             "{outfmt}: {diag}"
         );
-        assert_eq!(
-            checked,
-            Err(diag.strip_suffix('\n').unwrap_or(&diag).to_string()),
-            "{outfmt}"
-        );
+        assert_eq!(checked, check_err(&diag), "{outfmt}");
     }
 }
 
@@ -1077,7 +1063,7 @@ fn an_empty_input_passes_the_check_and_the_run() {
     let empty = folder.join("input.fa");
     std::fs::write(&empty, b"").unwrap();
     let empty = empty.to_str().unwrap();
-    let counts = fixture("winmask/counts/dm2L_u9.binary");
+    let ustat = fixture("winmask/counts/dm2L_u9.binary");
     for words in [
         &["dustmasker", "-in", empty][..],
         &[
@@ -1099,7 +1085,7 @@ fn an_empty_input_passes_the_check_and_the_run() {
             "-masking_options",
             "o",
         ],
-        &["windowmasker", "-ustat", counts.as_str(), "-in", empty],
+        &["windowmasker", "-ustat", ustat.as_str(), "-in", empty],
     ] {
         assert_eq!(validate(words), Ok(()), "{words:?}");
         run(words).unwrap();

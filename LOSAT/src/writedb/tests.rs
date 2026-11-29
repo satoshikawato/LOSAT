@@ -1086,21 +1086,18 @@ fn an_empty_in_is_refused_where_makeblastdb_reads_the_list() {
 /// exist (exit status 1).
 #[test]
 fn an_input_name_ending_in_a_separator_is_the_file_to_cfile() {
+    let not_fasta = |name: &str| {
+        format!(
+            "Warning: [makeblastdb] \nInput file {name} does NOT appear to be FASTA \
+             (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
+             [prot|nucl] -db ${{DBNAME}}'\n\n"
+        )
+    };
     let tmp = TempDir::unique("writedb-inslash");
     let db = base_in(&tmp, "db");
     let input = format!("{}/", prot_fasta());
     let (status, log, messages) = makedb(&input, &db, "3GB", b"");
-    assert_eq!(
-        (status, messages),
-        (
-            0,
-            format!(
-                "Warning: [makeblastdb] \nInput file {input} does NOT appear to be FASTA \
-                 (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-                 [prot|nucl] -db ${{DBNAME}}'\n\n"
-            )
-        )
-    );
+    assert_eq!((status, messages), (0, not_fasta(&input)));
     assert_eq!(
         String::from_utf8(log_with_markers(log.as_bytes())).unwrap(),
         format!("{LOG_HEAD}Maximum file size: 3000000000B\n\nNo volumes were created.\n\n")
@@ -1146,18 +1143,7 @@ fn an_input_name_ending_in_a_separator_is_the_file_to_cfile() {
         );
         let log = String::from_utf8(out).unwrap();
         let messages = String::from_utf8(err).unwrap();
-        assert_eq!(
-            (status, messages),
-            (
-                0,
-                format!(
-                    "Warning: [makeblastdb] \nInput file {local_in} does NOT appear to be FASTA \
-                     (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
-                     [prot|nucl] -db ${{DBNAME}}'\n\n"
-                )
-            ),
-            "v{version}"
-        );
+        assert_eq!((status, messages), (0, not_fasta(&local_in)), "v{version}");
         assert_eq!(
             log,
             format!(

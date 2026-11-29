@@ -312,6 +312,22 @@ pub fn reads_subject(spec: Option<&TabularSpec>, program: crate::blastinput::app
     spec.is_none_or(|spec| spec.reads_subject(program))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+/// Whether a tabular report of `spec` (`None`: the default fields) prints identities (`nident`,
+/// `pident`, `mismatch`) without its rows (none of the fields of `TabularNeeds::rows`), which
+/// NCBI counts on the letters of the subject's Bioseq and TBLASTN's tables then on the search's
+/// (`common::database::HolderTables::search_identities`, which `ShownHolders::shown` reads for a
+/// holder of other letters); with the rows they count the rows' letters.
+pub fn prints_identities(spec: Option<&TabularSpec>) -> bool {
+    spec.is_none_or(|spec| {
+        spec.has_any(&[
+            TabularField::NumIdentical,
+            TabularField::PercentIdentical,
+            TabularField::Mismatches,
+        ]) && !spec.needs().rows
+    })
+}
+
 /// [`TabularSpec::writes_rows`] of a tabular report of `spec`, `None` for the default fields:
 /// the one rule by which the programs make (and refuse) the tabular subject ids of a report.
 pub fn writes_rows(spec: Option<&TabularSpec>) -> bool {
@@ -604,6 +620,14 @@ impl TabularSpec {
         ])
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+    /// Whether a row writes `slen` without reading the subject's Bioseq (none of the fields of
+    /// [`TabularSpec::reads_subject_bioseq`]): NCBI then asks the scope for the length by the
+    /// Seq-align id (`sequence::GetLength`), apart from the Bioseq's lookup.
+    pub fn light_length(&self) -> bool {
+        self.has(SubjectLength) && !self.reads_subject_bioseq()
+    }
+
     /// Whether NCBI's formatter opens its alignment block for a row whose Seq-align counts
     /// `num_ident` identities (the engine's count): one of its fields, or `nident` with
     /// identities. Only the block counts the identities on the aligned sequences and sets the
@@ -748,71 +772,6 @@ impl TabularSpec {
     /// (`common::database::ParsedShown::prefetched`).
     pub fn reads_subject(&self, program: crate::blastinput::app::Program) -> bool {
         self.subject_fetch(program) != SubjectFetch::Never || self.has(SubjectLength)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-924
-    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:964-968
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1000
-    /// Whether an RPS program refuses its organism report (outfmt 18) or comma-separated values
-    /// with a header line (outfmt 20) of these fields for an HSP with the Seq-align's identities
-    /// `num_ident` whose profile's Seq-align id is the generated id (`lcl|Query_N`) of a query of
-    /// its batch (`common::database::refuse_generated_query_id`; `program` is the driver's:
-    /// BLASTP for RPSBLAST, BLASTX for RPSTBLASTN). NCBI's formatter finds that query by the id,
-    /// so its row differs where it shows what it found beyond the id: the found sequence's ids,
-    /// titles, taxids and length (`sallseqid`, `sallacc`, `stitle`, `salltitles`, `staxids`:
-    /// `N/A` for a query, `slen`), the subject's letters of the alignment (`sseq`, `btop`,
-    /// `positive`, `ppos`, `mismatch`, `pident`, and `nident` where the block opens for it), and
-    /// the taxonomy (`staxid`, the names and the organism report) where the profile has a taxid
-    /// (`subject_taxid`; a query has none, as a profile without one). In RPSTBLASTN, whose found
-    /// query is nucleotide, every row that enters the alignment block (`opens_counts`) ends the
-    /// run with an exception of the Seq-align's conversion after the header line. The profile's
-    /// own ids (`sseqid`, `sacc`, `saccver`, `sgi`, `sallgi`), the query's letters and the
-    /// strand of RPSBLAST, the scores and coordinates are NCBI's bytes (review S1 of PS15a-2:
-    /// every field alone, `tmp/rev15a2/col`). Outfmt 6, 7 and 10 of such an HSP are line RG
-    /// item X7's.
-    pub fn refuses_generated_id(
-        &self,
-        program: crate::blastinput::app::Program,
-        num_ident: usize,
-        subject_taxid: bool,
-    ) -> bool {
-        match self.kind {
-            TabularKind::TaxReport => subject_taxid,
-            TabularKind::CsvWithHeader => {
-                let found = self.has_any(&[
-                    SubjectAllSeqIds,
-                    SubjectAllAccessions,
-                    SubjectTitle,
-                    SubjectAllTitles,
-                    SubjectTaxIds,
-                    SubjectLength,
-                ]);
-                let letters = self.has_any(&[
-                    SubjectSeq,
-                    Btop,
-                    Positives,
-                    PercentPositives,
-                    Mismatches,
-                    PercentIdentical,
-                ]) || (self.has(NumIdentical) && num_ident > 0);
-                let taxonomy = subject_taxid
-                    && self.has_any(&[
-                        SubjectTaxId,
-                        SubjectSciName,
-                        SubjectCommonName,
-                        SubjectBlastName,
-                        SubjectSuperKingdom,
-                        SubjectSciNames,
-                        SubjectCommonNames,
-                        SubjectBlastNames,
-                        SubjectSuperKingdoms,
-                    ]);
-                let throws = program == crate::blastinput::app::Program::Blastx
-                    && self.opens_counts(&num_ident);
-                found || letters || taxonomy || throws
-            }
-            TabularKind::Tabular | TabularKind::Commented | TabularKind::Csv => false,
-        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:833-878

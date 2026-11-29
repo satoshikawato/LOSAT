@@ -37,7 +37,7 @@ Some programs write fewer formats than the table shows:
 - `deltablast` writes `0` to `12`, `18` and `20`, with `6`, `7`, `10` and `20` taking a custom field list. Its report shows each round, as `psiblast`'s does. Formats `13` to `16` are not yet supported.
 - `tblastn` with `-in_pssm` writes every format but `11`.
 
-`rpsbproc` is not a search: it writes its own tab-delimited report (see [rpsbproc](programs/rpsbproc.md)). `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` have their own formats, listed on their pages. `blast_formatter` writes `-outfmt` `6`, `7`, `8`, `9`, `10`, `12` and `20` from the `-outfmt 11` archive of a search, and the archive itself again with `-outfmt 11` (see [blast_formatter](programs/blast_formatter.md)).
+`rpsbproc` is not a search: it writes its own tab-delimited report (see [rpsbproc](programs/rpsbproc.md)). `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` have their own formats, listed on their pages. `blast_formatter` writes `-outfmt` `0` (its default) to `4` (also with `-html`, for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`), `6`, `7`, `8`, `9`, `10`, `12` and `20` from the `-outfmt 11` archive of a search, and the archive itself again with `-outfmt 11` (see [blast_formatter](programs/blast_formatter.md)).
 
 ## Pairwise and query-anchored text (0 to 4)
 

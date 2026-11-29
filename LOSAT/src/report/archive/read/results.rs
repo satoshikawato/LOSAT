@@ -188,7 +188,8 @@ impl Results {
         Ok(out)
     }
 
-    /// The Karlin-Altschul blocks as `GetResultSet` takes them: in order, a gapped block sets
+    /// The Karlin-Altschul blocks as `GetResultSet` takes them (the pairwise report's footer,
+    /// `blast_formatter::pairwise`): in order, a gapped block sets
     /// the gapped parameters and another the ungapped ones, until both kinds are found.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2218-2238
     pub(crate) fn karlin_blocks(&self) -> KarlinBlocks {

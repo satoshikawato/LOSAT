@@ -1161,11 +1161,12 @@
   exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
   1.139 2026-11-30 (rule 2's refusal of a sequence found by a generated id, line RG item X7-1r: psiblast's one round of
-  `-save_pssm_after_last_round` refuses after the found query's report and the saved PSSMs of the queries before it, and the
-  refused batch's prefetch texts come before the refusal, NCBI's: BLASTP, PSIBLAST, DELTABLAST and TBLASTN wrote none of
-  them, and the prefetch of every program leaves out the load of a sequence that a query of the batch takes, which NCBI's
-  scope loads nothing of, where BLASTX, TBLASTX and BLASTN wrote its taxonomy database's text; no new exception; line RG
-  decisions X-x71r-1 to X-x71r-4, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
+  `-save_pssm_after_last_round` refuses after the found query's report and the saved PSSMs of the queries before it; BLASTP
+  and TBLASTN write the refused batch's prefetch texts before the refusal, NCBI's, where they wrote none; a batch's prefetch
+  leaves out the load of a sequence only where the load writes a text, a query of the batch's scope holds the sequence's
+  own Seq-id and its lookup neither stops the batch nor throws on that id, as NCBI's scope loads nothing of it; a sequence
+  that a query's id matches only weakly keeps its load; no new exception; line RG decisions X-x71r-1 to X-x71r-4 and
+  X-x71r-6 to X-x71r-8, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5855,10 +5856,15 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
   after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
   reports, psiblast's after the found query's report and the saved PSSMs of the queries before it,
-  version 1.139, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). The refused batch's
-  prefetch texts come before the refusal, as NCBI's (version 1.139: rows `db.x7.tn.tax.*`,
-  `db.x7.bp.tax.b1.f5.reject`), and its prefetch leaves out the load of a sequence that a query of
-  the batch takes by its id, of which NCBI's scope loads nothing.
+  version 1.139, line RG item X7-1r, rows `db.x7.ps.*.i1.save.reject`). BLASTP and TBLASTN write
+  the refused batch's prefetch texts before the refusal, as NCBI's (version 1.139: rows
+  `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
+  leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
+  loads write the taxonomy database's texts, or a header with a UTF8String), a query of the
+  batch's scope holds the sequence's own Seq-id, and its lookup neither stops the batch nor throws
+  on that id: NCBI's scope finds that query and loads nothing of the sequence. A sequence that a
+  query's id matches only weakly keeps its load; with `-parse_deflines`, LOSAT refuses such a
+  sequence that a report shows before the batch's prefetch (a generated id matches none weakly).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with

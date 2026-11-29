@@ -695,7 +695,12 @@ impl Document {
                             unscoped.len() - 1
                         }))
                     } else {
-                        HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
+                        HitSubject::Source(subjects.index_of(
+                            &inputs,
+                            &scope,
+                            sid,
+                            STRUCTURED_FORMATS,
+                        )?)
                     };
                     groups.push((subject, vec![align]));
                     prev_id = Some(sid);

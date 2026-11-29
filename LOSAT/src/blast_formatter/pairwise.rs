@@ -279,7 +279,7 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let source = subjects.index_of(inputs, &scope, id)?;
+            let source = subjects.index_of(inputs, &scope, id, PAIRWISE_FORMATS)?;
             let s_idx = match previous {
                 Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => runs.len() - 1,
                 Some((_, previous_source)) if previous_source == source => {

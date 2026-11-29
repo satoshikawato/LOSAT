@@ -490,12 +490,14 @@ impl<'db> Subjects<'db> {
     }
 
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
-    /// it.
+    /// it. A form LOSAT does not show is refused in the formats of the run (`format`: the
+    /// refusal names the format family that reads the id, as `prefetch_subjects` does).
     pub(super) fn index_of(
         &mut self,
         inputs: &ObjectInputs<'db>,
         scope: &ScopeBioseqs<'_, '_>,
         id: &ParsedSeqId,
+        format: &'static str,
     ) -> Result<usize> {
         if let Some(at) = self.last {
             if self.keys[at].0 == *id {
@@ -509,7 +511,8 @@ impl<'db> Subjects<'db> {
         let source = match scope.queries_holding(id).as_slice() {
             [query] => SubjectSource::Query(*query),
             [_, _, ..] => {
-                return Err(refused(
+                return Err(refused_in(
+                    format,
                     "a subject id that names several query Bioseqs of the request",
                 ))
             }
@@ -517,7 +520,8 @@ impl<'db> Subjects<'db> {
                 None => match scope.subjects_holding(id).as_slice() {
                     [at] => SubjectSource::Bioseq(*at),
                     _ => {
-                        return Err(refused(
+                        return Err(refused_in(
+                            format,
                             "a subject id that names no -subject Bioseq of the request, or \
                              several",
                         ))
@@ -525,21 +529,14 @@ impl<'db> Subjects<'db> {
                 },
                 Some((name, db)) => {
                     let (lookup, headers, walk) = self.readers(db)?;
-                    let source = database_sequence(
-                        name,
-                        db,
-                        lookup,
-                        headers,
-                        id,
-                        super::refusals::TABULAR_FORMATS,
-                    )?;
+                    let source = database_sequence(name, db, lookup, headers, id, format)?;
                     if let SubjectSource::Database {
                         header: ReportedHeader::Parsed(subject),
                         ..
                     } = &source
                     {
                         if !matches!(walk.load(subject), HitLoad::Loaded) {
-                            return Err(refused(SCOPE_ELSEWHERE));
+                            return Err(refused_in(format, SCOPE_ELSEWHERE));
                         }
                     }
                     source
@@ -1818,7 +1815,7 @@ pub(super) fn prefetch_subjects<'db>(
             if inputs.database.is_none() && scope.holds_none(id) {
                 continue;
             }
-            subjects.index_of(inputs, scope, id)?;
+            subjects.index_of(inputs, scope, id, formats)?;
         }
     }
     Ok(Some(true))
@@ -1993,7 +1990,12 @@ impl<'p> PrePass<'p, '_, '_> {
             .seq_id(1)
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
         let s_idx = subjects
-            .index_of(self.inputs, self.scope, id)
+            .index_of(
+                self.inputs,
+                self.scope,
+                id,
+                super::refusals::TABULAR_FORMATS,
+            )
             .map_err(RowEnd::Refusal)?;
         // `GetBioseqLength` of the query and of the subject where a sequence map gives it: the
         // query block's (a catch there is LOSAT's refusal), the subject block's (its catch ends
@@ -2479,7 +2481,7 @@ pub(super) fn prefetch_maps<'db, 'r>(
             let s_idx = if inputs.database.is_none() && scope.holds_none(id) {
                 None
             } else {
-                Some(subjects.index_of(inputs, scope, id)?)
+                Some(subjects.index_of(inputs, scope, id, super::refusals::TABULAR_FORMATS)?)
             };
             entries.push((id, s_idx, from, to, flipped));
         }

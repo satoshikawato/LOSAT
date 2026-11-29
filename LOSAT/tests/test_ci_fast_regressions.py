@@ -286,7 +286,8 @@ class DbSearchFixtureTests(unittest.TestCase):
         # Only a part after a ` | `; any other words in that part stop the tool.
         self.assertIsNone(mem("mem: 7 GiB"))
         for bad in ("a | mem: 0 GiB", "a | mem: x GiB", "a | mem: 7 GB", "a | mem: 7", "a | mem: -1 GiB",
-                    "a | mem: 7 GiB at most"):
+                    "a | mem: 7 GiB at most", "a | Mem: 7 GiB", "a | MEM: 7 GiB", "a | mem 7 GiB",
+                    "a | mem:7 GiB", "a | memory: 7 GiB", "a | mem"):
             with self.assertRaises(SystemExit, msg=bad):
                 mem(bad)
 

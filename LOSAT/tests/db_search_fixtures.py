@@ -766,12 +766,14 @@ def own_cut(row: dict[str, str]) -> int | None:
 
 def mem_gib(row: dict[str, str]) -> int | None:
     """The N of a ` | mem: N GiB` part of the covers cell: a row whose run takes about N GiB at most, which every
-    runner runs after the other rows and one at a time (the module's docstring); None without it."""
+    runner runs after the other rows and one at a time (the module's docstring); None without it. A part whose first
+    word starts with "mem" in any case and is not exactly that form stops the tool: a mistyped marker would run its
+    row in the parallel phase."""
     for part in row["covers"].split(" | ")[1:]:
         words = part.split()
-        if words[:1] != ["mem:"]:
+        if not words or not words[0].lower().startswith("mem"):
             continue
-        if len(words) == 3 and words[1].isdecimal() and int(words[1]) > 0 and words[2] == "GiB":
+        if len(words) == 3 and words[0] == "mem:" and words[1].isdecimal() and int(words[1]) > 0 and words[2] == "GiB":
             return int(words[1])
         raise SystemExit(f"{row.get('row_id')}: '{part.strip()}' is not 'mem: N GiB'")
     return None

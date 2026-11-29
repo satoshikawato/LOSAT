@@ -1403,3 +1403,139 @@ fn strategy_stream_interleaves_803_7_posts_around_8191_byte_flush() {
     expected.extend_from_slice(&doc[12048..]);
     assert_eq!(out, expected);
 }
+
+/// A device that records each write call: whether it is a gathered write (`writev`), and its
+/// size.
+#[derive(Clone, Default)]
+struct Kinds(std::sync::Arc<std::sync::Mutex<Vec<(bool, usize)>>>);
+
+impl std::io::Write for Kinds {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        lock(&self.0).push((false, buf.len()));
+        Ok(buf.len())
+    }
+
+    fn write_vectored(&mut self, bufs: &[std::io::IoSlice<'_>]) -> std::io::Result<usize> {
+        let n = bufs.iter().map(|buf| buf.len()).sum();
+        lock(&self.0).push((true, n));
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A report stream of `stream` (standard output unless the `-out` file) over a `Kinds`.
+fn report_over_kinds(stream: NcbiStdio) -> (ReportStream, Kinds) {
+    let kinds = Kinds::default();
+    let report = ReportStream::new(
+        Box::new(kinds.clone()),
+        Some(NcbiBuffer::new(stream)),
+        stream != NcbiStdio::File,
+        "blastn",
+        Site::Report,
+    );
+    (report, kinds)
+}
+
+const STANDARD_OUTPUT: NcbiStdio = NcbiStdio::Cout {
+    block: 4096,
+    lines: false,
+};
+
+#[test]
+fn a_full_buffers_write_is_one_write_and_an_insertion_past_the_file_buffer_one_writev() {
+    let filled = format!("{}W190 C C", "W1000 ".repeat(8));
+    let cases: [(&str, NcbiStdio, &[(bool, usize)]); 5] = [
+        // glibc copies the insertion's first bytes into the buffer it completes and writes the
+        // buffer (`_IO_new_file_xsputn`; the tables' rows `C W4096`: 4096,1, `W8192 W8192`:
+        // 8192,4096,4096).
+        ("C W4096", STANDARD_OUTPUT, &[(false, 4096), (false, 1)]),
+        (
+            "W8192 W8192",
+            STANDARD_OUTPUT,
+            &[(false, 8192), (false, 4096), (false, 4096)],
+        ),
+        // The file buffer writes an insertion that reaches its end with what it holds, in one
+        // gathered write, also where it holds nothing (`xsputn`, `xsputn_2`; rows `C W8191`:
+        // 8192, `W8192`: 8192).
+        ("C W8191", NcbiStdio::File, &[(true, 8192)]),
+        ("W8192", NcbiStdio::File, &[(true, 8192)]),
+        // A put at its full buffer goes into it and the buffer is written (`overflow`).
+        (&filled, NcbiStdio::File, &[(false, 8192)]),
+    ];
+    for (ops, stream, expected) in cases {
+        let (report, kinds) = report_over_kinds(stream);
+        replay_ops(&report, ops).unwrap();
+        drop(report);
+        assert_eq!(*lock(&kinds.0), expected, "{stream:?}: {ops}");
+    }
+}
+
+/// A report written to LOSAT's buffer before the stream (`ReportChunks`) in writes of any sizes
+/// makes the same write calls of the device: the buffer's insertions depend on the report's
+/// bytes and NCBI's flushes alone.
+#[test]
+fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
+    let report: Vec<u8> = (0..40_000u32)
+        .map(|i| {
+            if i % 61 == 60 {
+                b'\n'
+            } else {
+                b'a' + (i % 26) as u8
+            }
+        })
+        .collect();
+    // NCBI flushes after the report's first 30,000 bytes.
+    let flush_at = 30_000;
+    let splits: [&[usize]; 6] = [
+        &[usize::MAX],
+        &[1],
+        &[7, 100, 3_000],
+        &[8_191, 8_192, 8_193],
+        &[20_000],
+        &[4_096],
+    ];
+    for stream in [STANDARD_OUTPUT, NcbiStdio::File] {
+        let mut seen = Vec::new();
+        for split in splits {
+            let (mut report_stream, kinds) = report_over_kinds(stream);
+            {
+                let mut chunks = ReportChunks::new(&mut report_stream);
+                let mut at = 0;
+                for &size in split.iter().cycle() {
+                    if at == report.len() {
+                        break;
+                    }
+                    let limit = if at < flush_at {
+                        flush_at
+                    } else {
+                        report.len()
+                    };
+                    let end = limit.min(at.saturating_add(size));
+                    std::io::Write::write_all(&mut chunks, &report[at..end]).unwrap();
+                    if end == flush_at {
+                        chunks.ncbi_flush().unwrap();
+                    }
+                    at = end;
+                }
+            }
+            drop(report_stream);
+            let calls = lock(&kinds.0).clone();
+            assert_eq!(
+                calls.iter().map(|&(_, size)| size).sum::<usize>(),
+                report.len(),
+                "{stream:?}"
+            );
+            if stream == STANDARD_OUTPUT {
+                assert!(calls.iter().all(|&(gathered, _)| !gathered), "{calls:?}");
+            }
+            seen.push(calls);
+        }
+        assert!(
+            seen.windows(2).all(|pair| pair[0] == pair[1]),
+            "{stream:?}: {seen:?}"
+        );
+    }
+}

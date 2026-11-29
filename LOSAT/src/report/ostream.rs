@@ -446,6 +446,30 @@ fn write_device2(
     Ok(())
 }
 
+/// `write_device2` whose first call is a gathered write (`writev`) of `first` and `second` also
+/// where `first` is empty, as the C++ file buffer's `xwritev` makes it (`Core::write_file`).
+fn write_device_gathered(
+    device: &mut dyn std::io::Write,
+    landed: &mut u64,
+    first: &[u8],
+    second: &[u8],
+) -> std::io::Result<()> {
+    if !first.is_empty() || second.is_empty() {
+        return write_device2(device, landed, first, second);
+    }
+    loop {
+        match device.write_vectored(&[std::io::IoSlice::new(&[]), std::io::IoSlice::new(second)]) {
+            Ok(0) => return Err(std::io::ErrorKind::WriteZero.into()),
+            Ok(n) => {
+                *landed += n as u64;
+                return write_device2(device, landed, &[], &second[n..]);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// NCBI's insertions of `pieces` (their sizes) of an object (an object stream's buffer writes)
 /// into NCBI's buffer `buffer`, from the stream's position `position`, against a device that took
 /// the stream's first `landed` bytes: the first piece at which the buffer writes past them (the
@@ -575,21 +599,46 @@ impl Core {
             .then(|| self.object_start.unwrap_or((before, start)));
         let write = self.write_here(false, object);
         let written = buf.len() - kept;
-        let made = self.write_through(write, fill_of(before, written), &buf[..written]);
+        let made = if self.file_buffer() {
+            self.write_file(write, &[], &buf[..written], put)
+        } else {
+            self.write_through(write, fill_of(before, written), &buf[..written])
+        };
         if !self.bad {
             self.held.extend_from_slice(&buf[written..]);
-        } else if put && self.file_buffer() {
-            // The file buffer's `overflow` puts the byte in its buffer before the write.
-            self.held.extend_from_slice(buf);
         }
         made?;
         self.update_room();
         Ok(())
     }
 
-    /// NCBI's write `write` of the bytes held and `bytes`, the first `fill` of which complete
-    /// standard output's buffer (`fill_of`): one write of the device, or two where `fill` is
-    /// short of `bytes` (the buffer's, then the insertion's whole blocks). In an object of NCBI's
+    // NCBI reference (598d8ae6): gcc-11 libstdc++-v3/include/bits/fstream.tcc (`basic_filebuf`'s
+    // `overflow` and `xsputn`), libstdc++-v3/config/io/basic_file_stdio.cc (`xsputn_2`, `xwritev`)
+    /// NCBI's write `write` of the `-out` file's buffer (the C++ file buffer): what it holds and
+    /// `run` (the bytes it took since, `insert_cut_run`), then `insertion`. A `put` at its full
+    /// buffer goes into it and the buffer is written (`overflow`: one write); an insertion that
+    /// reaches its end is written with it (`xsputn`: one gathered write, `writev`, of the buffer and
+    /// the insertion, also where the buffer holds nothing). Where the write fails, the buffer keeps
+    /// what it held (`held`), a `put`'s byte too.
+    fn write_file(
+        &mut self,
+        write: NcbiWrite,
+        run: &[u8],
+        insertion: &[u8],
+        put: bool,
+    ) -> std::io::Result<()> {
+        self.held.extend_from_slice(run);
+        if put {
+            self.emit_filled(write, insertion)
+        } else {
+            self.emit_gathered(write, insertion)
+        }
+    }
+
+    /// NCBI's write `write` of standard output's buffer (C's `stdout`): the bytes held and
+    /// `bytes`, the first `fill` of which complete the buffer (`fill_of`) and are copied into it
+    /// before it is written (one write of the device, `emit_filled`), then, where `fill` is short
+    /// of `bytes`, the insertion's whole blocks in a write of their own. In an object of NCBI's
     /// object streams on standard output (`object_block`) each whole block is a write of its own.
     fn write_through(
         &mut self,
@@ -599,7 +648,7 @@ impl Core {
     ) -> std::io::Result<()> {
         let block = self.object_block(write);
         if fill < bytes.len() {
-            self.emit(write, &bytes[..fill])?;
+            self.emit_filled(write, &bytes[..fill])?;
             if self.bad {
                 return Ok(());
             }
@@ -613,7 +662,7 @@ impl Core {
                 Some(block) if self.held.is_empty() && bytes.len() > block => {
                     self.emit_blocks(write, bytes, block)
                 }
-                _ => self.emit(write, bytes),
+                _ => self.emit_filled(write, bytes),
             }
         }
     }
@@ -726,15 +775,13 @@ impl Core {
                     .then(|| self.object_start.unwrap_or((before, seg_start)));
                 let write = self.write_here(false, object);
                 // The run's bytes since the last write are held by NCBI's buffer, not in `held`.
-                let fill = (at - chunk_start) + fill_of(before, written);
-                let made = self.write_through(write, fill, &report[chunk_start..write_end]);
+                let made = if self.file_buffer() {
+                    self.write_file(write, &report[chunk_start..at], &report[at..write_end], put)
+                } else {
+                    let fill = (at - chunk_start) + fill_of(before, written);
+                    self.write_through(write, fill, &report[chunk_start..write_end])
+                };
                 if self.bad {
-                    if self.file_buffer() {
-                        // The file buffer keeps what it held (the run's bytes before this
-                        // insertion too) and, in its `overflow`, a `put`'s byte.
-                        let kept = if put { end } else { at };
-                        self.held.extend_from_slice(&report[chunk_start..kept]);
-                    }
                     made?;
                     self.update_room();
                     return Ok(());
@@ -769,17 +816,41 @@ impl Core {
         }
     }
 
-    /// Makes NCBI's write `write`: the bytes held, then `extra` (the first bytes of the insertion
-    /// being made, which NCBI's buffer writes with them), in one write of the device.
+    /// Makes NCBI's write `write` of the bytes held (none where `extra`, an insertion's whole
+    /// blocks, is written directly) or of `extra`, in one write of the device.
     fn emit(&mut self, write: NcbiWrite, extra: &[u8]) -> std::io::Result<()> {
+        debug_assert!(self.held.is_empty() || extra.is_empty());
+        self.emit_with(write, extra, false)
+    }
+
+    /// Makes NCBI's write `write` of its buffer, into which `bytes` (the first bytes of the
+    /// insertion being made, or a `put`'s byte) are copied first: one write of the device.
+    fn emit_filled(&mut self, write: NcbiWrite, bytes: &[u8]) -> std::io::Result<()> {
+        self.held.extend_from_slice(bytes);
+        self.emit_with(write, &[], false)
+    }
+
+    /// Makes NCBI's write `write` of the file buffer and the insertion `extra` that reaches its
+    /// end: one gathered write of the device (`write_file`).
+    fn emit_gathered(&mut self, write: NcbiWrite, extra: &[u8]) -> std::io::Result<()> {
+        self.emit_with(write, extra, true)
+    }
+
+    /// `emit`, `emit_filled`, `emit_gathered`: the bytes held, then `extra`, written by one call
+    /// of the device (a gathered one where `gathered`, else where both have bytes).
+    fn emit_with(&mut self, write: NcbiWrite, extra: &[u8], gathered: bool) -> std::io::Result<()> {
         let Core {
             device,
             landed,
             held,
             ..
         } = self;
-        let result =
-            write_device2(&mut **device, landed, held, extra).and_then(|()| device.flush());
+        let result = if gathered {
+            write_device_gathered(&mut **device, landed, held, extra)
+        } else {
+            write_device2(&mut **device, landed, held, extra)
+        }
+        .and_then(|()| device.flush());
         match result {
             Ok(()) => {
                 self.held.clear();
@@ -906,14 +977,19 @@ impl Core {
         };
         let mut landed = 0;
         if buffer.stream() == NcbiStdio::File {
+            // Bytes that fit are copied into the buffer, which the flush writes (one write);
+            // others reach its end and are written with it (`write_file`).
             let fits = self.held.len() + bytes.len() < NCBI_BUFSIZ - 1;
-            let written = write_device2(&mut *self.device, &mut landed, &self.held, bytes)
-                .and_then(|()| self.device.flush())
-                .is_ok();
+            let written = if fits {
+                self.held.extend_from_slice(bytes);
+                write_device2(&mut *self.device, &mut landed, &self.held, &[])
+            } else {
+                write_device_gathered(&mut *self.device, &mut landed, &self.held, bytes)
+            }
+            .and_then(|()| self.device.flush())
+            .is_ok();
             if written {
                 self.held.clear();
-            } else if fits {
-                self.held.extend_from_slice(bytes);
             }
             return written;
         }
@@ -1904,25 +1980,113 @@ impl<W: ReportWrite + ?Sized> ReportWrite for &mut W {
     }
 }
 
-/// LOSAT's buffer before the stream: it writes what it holds first.
-impl<W: ReportWrite> ReportWrite for std::io::BufWriter<W> {
+/// The size of the insertions of `ReportChunks`.
+const REPORT_CHUNK: usize = 8192;
+
+/// LOSAT's buffer before the report's stream, for the writers that format a report a part at a
+/// time (the pairwise reports and their prolog): the bytes written to it reach the stream in
+/// insertions of `REPORT_CHUNK` bytes, counted from the last of its regions, NCBI's flushes and
+/// `badbit`s (`ReportWrite::site`, `ncbi_flush`, `badbit`) and its own flushes
+/// (`std::io::Write::flush`), each of which inserts what it holds first; its drop inserts the
+/// rest. The insertions depend on the report's bytes and those points alone, not on the writes
+/// that made the bytes: the parallel writer's replay of the parts it formatted ahead
+/// (`CutCursor::write`) inserts what the serial writer inserts, at any number of threads. On
+/// standard output (C's `stdout`, blocks of 4,096 bytes) an insertion of two blocks or fewer is
+/// written a block at a time, as NCBI's shorter insertions are.
+pub struct ReportChunks<W: ReportWrite> {
+    inner: W,
+    held: Vec<u8>,
+}
+
+impl<W: ReportWrite> ReportChunks<W> {
+    /// The buffer before `inner`, holding nothing.
+    pub fn new(inner: W) -> Self {
+        ReportChunks {
+            inner,
+            held: Vec::with_capacity(REPORT_CHUNK),
+        }
+    }
+
+    /// Inserts what it holds into the stream. An insertion that fails was made: its bytes are no
+    /// longer held (the stream decides what follows its failure).
+    fn insert_held(&mut self) -> std::io::Result<()> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let inserted = self.inner.write_all(&self.held);
+        self.held.clear();
+        inserted
+    }
+}
+
+impl<W: ReportWrite> std::io::Write for ReportChunks<W> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.write_all(buf)?;
+        Ok(buf.len())
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> std::io::Result<()> {
+        let room = REPORT_CHUNK - self.held.len();
+        if buf.len() < room {
+            self.held.extend_from_slice(buf);
+            return Ok(());
+        }
+        self.held.extend_from_slice(&buf[..room]);
+        self.insert_held()?;
+        let mut chunks = buf[room..].chunks_exact(REPORT_CHUNK);
+        for chunk in &mut chunks {
+            self.inner.write_all(chunk)?;
+        }
+        self.held.extend_from_slice(chunks.remainder());
+        Ok(())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.insert_held()?;
+        self.inner.flush()
+    }
+}
+
+impl<W: ReportWrite> ReportWrite for ReportChunks<W> {
     fn site(&mut self, site: Site) -> std::io::Result<()> {
         std::io::Write::flush(self)?;
-        self.get_mut().site(site)
+        self.inner.site(site)
     }
 
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         std::io::Write::flush(self)?;
-        self.get_mut().ncbi_flush()
+        self.inner.ncbi_flush()
     }
 
     fn resolve_object(&mut self, pieces: &[BufferPiece], object: &[u8]) -> std::io::Result<()> {
-        self.get_mut().resolve_object(pieces, object)
+        self.inner.resolve_object(pieces, object)
     }
 
     fn badbit(&mut self) -> std::io::Result<()> {
         std::io::Write::flush(self)?;
-        self.get_mut().badbit()
+        self.inner.badbit()
+    }
+
+    /// The run's bytes, whose insertions the buffer's own make (its insertions depend on the bytes
+    /// alone).
+    fn insert_cut_run(
+        &mut self,
+        report: &[u8],
+        from: usize,
+        cuts: &[(usize, Cut)],
+        to: usize,
+    ) -> std::io::Result<()> {
+        let end = cuts.iter().map(|&(end, _)| end).fold(to, usize::max);
+        if end > from {
+            std::io::Write::write_all(self, &report[from..end])?;
+        }
+        Ok(())
+    }
+}
+
+impl<W: ReportWrite> Drop for ReportChunks<W> {
+    fn drop(&mut self) {
+        let _ = self.insert_held();
     }
 }
 

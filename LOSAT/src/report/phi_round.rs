@@ -97,7 +97,7 @@ pub(crate) fn write_phi_round_report(
     mut probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut crate::report::query_warnings::QueryWarnings<'_>>,
 ) -> io::Result<()> {
-    let mut buffered = io::BufWriter::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
     let q_idx = batch.start;
     if let Some(warnings) = warnings.as_deref_mut() {
@@ -163,9 +163,16 @@ pub(crate) fn write_phi_round_report(
     }
     // NCBI loads each subject that the query's batch did not prefetch at its description line,
     // or one the tables do not show at its alignment's heading (`QueryWarnings::subject_read`).
-    let mut place = |place: ReportPlace, writer: &mut io::BufWriter<RoundWriter<'_>>| {
-        crate::report::x_pairwise_par::at_place(warnings.as_deref_mut(), None, q_idx, place, writer)
-    };
+    let mut place =
+        |place: ReportPlace, writer: &mut crate::report::ostream::ReportChunks<RoundWriter<'_>>| {
+            crate::report::x_pairwise_par::at_place(
+                warnings.as_deref_mut(),
+                None,
+                q_idx,
+                place,
+                writer,
+            )
+        };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2118-2128
     for group in &groups {
         match group {

@@ -13,6 +13,12 @@
 //! flushes `cout` before each read), then each batch's report as NCBI's flushes left it and the
 //! requests of the batches read.
 //!
+//! The posts of BLASTN's and TBLASTX's batches are checked the same way on standard error
+//! (`blastn_tblastx_posts_wait_points_equal_ncbi`): a FIFO that the test fills before the run, so
+//! the run's first post blocks; and their first search strategy request on the strategy file
+//! (`blastn_tblastx_write_their_first_request_before_their_first_search`), where the CPU time the
+//! run has used shows that its first search comes after it, as NCBI's.
+//!
 //! Linux only: it reads the threads' states and system calls in `/proc`.
 
 #![cfg(all(
@@ -37,6 +43,13 @@ const FIXTURES: &str = "tests/fixtures/wait_points";
 const READ: &str = "0";
 #[cfg(target_arch = "aarch64")]
 const READ: &str = "63";
+/// The numbers of `write` and `writev` on this target.
+#[cfg(target_arch = "x86_64")]
+const WRITES: [&str; 2] = ["1", "20"];
+#[cfg(target_arch = "aarch64")]
+const WRITES: [&str; 2] = ["64", "66"];
+/// `O_NONBLOCK` (the same on both targets).
+const O_NONBLOCK: i32 = 0o4000;
 
 /// One case: its fixture name, outfmt, whether it writes a strategy file, and whether the report
 /// is on standard output (a file) instead of `-out`.
@@ -93,8 +106,10 @@ fn records(text: &[u8]) -> Vec<Vec<&[u8]>> {
     records
 }
 
-/// Whether every thread of `pid` sleeps and one of them in a `read` of descriptor 0.
-fn blocked_on_input(pid: u32) -> bool {
+/// Whether every thread of `pid` sleeps and one of them in one of the system calls `calls` on the
+/// descriptor `descriptor` (`/proc/<pid>/task/<tid>/syscall`'s first two fields: `READ` and `0x0`
+/// for the input).
+fn blocked_in(pid: u32, calls: &[&str], descriptor: &str) -> bool {
     let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
         return false;
     };
@@ -114,28 +129,35 @@ fn blocked_on_input(pid: u32) -> bool {
             return false;
         };
         let mut fields = syscall.split_whitespace();
-        reading |= fields.next() == Some(READ) && fields.next() == Some("0x0");
+        reading |= fields.next().is_some_and(|call| calls.contains(&call))
+            && fields.next() == Some(descriptor);
     }
     reading
 }
 
 /// Waits until the run is blocked on its input (twice, 50 ms apart), at most two minutes.
 fn wait_blocked(child: &mut Child, case: &str, step: usize) {
+    wait_blocked_in(child, case, step, &[READ], "0x0");
+}
+
+/// Waits until the run is blocked in one of `calls` on `descriptor` (`blocked_in`; twice, 50 ms
+/// apart), at most two minutes.
+fn wait_blocked_in(child: &mut Child, case: &str, step: usize, calls: &[&str], descriptor: &str) {
     let deadline = Instant::now() + Duration::from_secs(120);
     loop {
         assert!(
             child.try_wait().expect("wait").is_none(),
             "{case}: the run ended at step {step}"
         );
-        if blocked_on_input(child.id()) {
+        if blocked_in(child.id(), calls, descriptor) {
             std::thread::sleep(Duration::from_millis(50));
-            if blocked_on_input(child.id()) {
+            if blocked_in(child.id(), calls, descriptor) {
                 return;
             }
         }
         assert!(
             Instant::now() < deadline,
-            "{case}: not blocked on its input at step {step}"
+            "{case}: not blocked in {calls:?} on {descriptor} at step {step}"
         );
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -221,6 +243,77 @@ fn run_case(case: &Case) {
     check_state(case, "final", &files, &stderr);
 }
 
+/// A FIFO made at `path` and the test's end of it (read and write, `O_NONBLOCK`), which the test
+/// fills until it is full, and the number of bytes it wrote: the run's end does not block its
+/// open (a reader exists), its first write does, until the test reads.
+fn full_fifo(path: &Path, id: &str) -> (std::fs::File, usize) {
+    use std::os::unix::fs::OpenOptionsExt;
+    let made = Command::new("mkfifo").arg(path).status().expect("mkfifo");
+    assert!(made.success(), "{id}: mkfifo: {made}");
+    let mut fifo = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+        .expect("FIFO");
+    let mut padding = 0usize;
+    for chunk in [4096usize, 1] {
+        let bytes = vec![b'#'; chunk];
+        loop {
+            match fifo.write(&bytes) {
+                Ok(written) => padding += written,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("{id}: filling the FIFO: {error}"),
+            }
+        }
+    }
+    (fifo, padding)
+}
+
+/// The fields of `/proc/<pid>/stat` after the command's name: the state first.
+fn stat_fields(pid: u32) -> Vec<String> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
+    let end = stat.rfind(')').expect("stat's name");
+    stat[end + 1..]
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The CPU time that `pid` has used in all its threads (`/proc/<pid>/stat`'s `utime` and
+/// `stime`), in clock ticks; of a zombie, the whole run's.
+fn cpu_ticks(pid: u32) -> u64 {
+    let fields = stat_fields(pid);
+    let ticks = |index: usize| fields[index].parse::<u64>().expect("ticks");
+    ticks(11) + ticks(12)
+}
+
+/// Everything in `fifo` (the test's end, `full_fifo`) until the run has ended, the bytes the test
+/// filled it with first. The run is left a zombie (not waited for): its `/proc` entry stays, with
+/// the CPU time of the whole run (`cpu_ticks`).
+fn drain_until_ended(child: &Child, fifo: &mut std::fs::File, id: &str) -> Vec<u8> {
+    use std::io::Read;
+    let deadline = Instant::now() + Duration::from_secs(300);
+    let mut text = Vec::new();
+    let mut buffer = vec![0u8; 1 << 16];
+    loop {
+        let ended = stat_fields(child.id())[0] == "Z";
+        loop {
+            match fifo.read(&mut buffer) {
+                Ok(read) if read > 0 => text.extend_from_slice(&buffer[..read]),
+                Ok(_) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("{id}: reading the FIFO: {error}"),
+            }
+        }
+        if ended {
+            return text;
+        }
+        assert!(Instant::now() < deadline, "{id}: the run did not end");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// No read after the last batch (fix round 1 of line RG item F1c-4, B1): with `-query -` and the
 /// report on standard output, NCBI's loop reads `cin` (whose tie writes `cout` whole first) before
 /// each next batch, but not after the batch the input ended with: its test of the end answers from
@@ -287,4 +380,223 @@ fn blastx_pipe_wait_points_equal_ncbi() {
     for case in &CASES {
         run_case(case);
     }
+}
+
+/// One case of `blastn_tblastx_posts_wait_points_equal_ncbi`: `program` with outfmt `outfmt`
+/// (`format` in the fixture names), the report on standard output (`stdout`) or in `-out`, the
+/// query file `posts.<query>.fna`.
+fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query: &str) {
+    let id = format!("posts.{program}.{format}.{query}");
+    let dir = temp_support::unique_dir(&id);
+    let out = dir.path().join("out");
+    let ss = dir.path().join("ss");
+    let so = dir.path().join("so");
+    let fifo = dir.path().join("err");
+    let (mut errors, padding) = full_fifo(&fifo, &id);
+    let stderr = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&fifo)
+        .expect("the FIFO's writing end");
+    let mut command = Command::new(BIN);
+    command
+        .arg(program)
+        .arg("-query")
+        .arg(Path::new(FIXTURES).join(format!("posts.{query}.fna")))
+        // The blastx tests' query file is the subject.
+        .args(["-subject", QUERY, "-outfmt", outfmt, "-num_threads", "1"])
+        .arg("-export_search_strategy")
+        .arg(&ss);
+    let mut files = vec![("ss", ss.clone())];
+    if stdout {
+        files.push(("so", so.clone()));
+    } else {
+        command.arg("-out").arg(&out);
+        files.push(("out", out.clone()));
+    }
+    let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+    let mut child = command
+        .env("BATCH_SIZE", "1")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&so).expect("standard output"))
+        .stderr(stderr)
+        .spawn()
+        .expect("spawn losat");
+    wait_blocked_in(&mut child, &id, 0, &WRITES, "0x2");
+    for (name, path) in &files {
+        let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
+        let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        let expected = temp_support::expected_losat_bytes(frozen);
+        let actual =
+            std::fs::read(path).unwrap_or_else(|error| panic!("{id}: {name} not written: {error}"));
+        assert!(
+            actual == expected,
+            "{id}: {name} at the first post: {} B, NCBI {} B",
+            actual.len(),
+            expected.len()
+        );
+    }
+    let text = drain_until_ended(&child, &mut errors, &id);
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "{id}: {status}");
+    assert!(text.len() >= padding, "{id}: standard error lost bytes");
+    let fixture = Path::new(FIXTURES).join(format!("{id}.err"));
+    let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+    let expected = temp_support::expected_losat_bytes(frozen);
+    assert!(
+        text[padding..] == expected[..],
+        "{id}: standard error {:?}, NCBI {:?}",
+        String::from_utf8_lossy(&text[padding..]),
+        String::from_utf8_lossy(&expected)
+    );
+}
+
+/// What BLASTN and TBLASTX have written when they write a batch's posts (fix round 1 of line RG
+/// item F1c-4, S1): NCBI writes a batch's reader messages to standard error as it reads the
+/// batch, after the reports of the batches before it and before the batch's search strategy
+/// request and its search; LOSAT writes them where the run waits before the batch's search
+/// (`ostream::before_wait`), after what NCBI wrote before them. Standard error is a FIFO that the
+/// test fills before the run, so the run's first post (of the first batch with an invalid letter)
+/// blocks: a state it cannot leave until the test reads (every thread asleep, one in that
+/// `write`), not a timer. There the report (outfmt 0 in `-out`, or outfmt 7 on standard output, a
+/// file) and the strategy file equal NCBI BLAST+ 2.17.0's at the same point (`BATCH_SIZE=1`, one
+/// thread, `-subject`; the post in batch 1 with `posts.q1.fna`, before anything of the request is
+/// written, and in batch 2 with `posts.q2.fna`, after batch 1's report and request;
+/// `tests/fixtures/wait_points/posts.<program>.<format>.<query>.<file>`, frozen with the same
+/// harness), and standard error, drained, is NCBI's (`.err`). Their search runs after these writes
+/// (NCBI writes nothing while it searches); that order alone is not seen here, as no read or write
+/// of either program comes between the batch's request and its search.
+#[test]
+fn blastn_tblastx_posts_wait_points_equal_ncbi() {
+    for program in ["blastn", "tblastx"] {
+        for (format, outfmt, stdout) in [("f0", "0", false), ("f7so", "7", true)] {
+            for query in ["q1", "q2"] {
+                run_posts_case(program, format, outfmt, stdout, query);
+            }
+        }
+    }
+}
+
+/// A random DNA sequence of `length` letters from `seed`, as FASTA (`>title`, 70 letters a line):
+/// a 64-bit linear congruential generator (Knuth's MMIX constants), one letter `ACGT[state >> 62]`
+/// after each step. The NCBI runs that froze `request1.*` read the same sequences.
+fn random_dna(seed: u64, length: usize, title: &str) -> Vec<u8> {
+    let mut state = seed;
+    let mut fasta = format!(">{title}\n").into_bytes();
+    for line in 0..length.div_ceil(70) {
+        for _ in 0..(length - line * 70).min(70) {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            fasta.push(b"ACGT"[(state >> 62) as usize]);
+        }
+        fasta.push(b'\n');
+    }
+    fasta
+}
+
+/// The descriptor on which `pid` has `path` open, as `/proc/<pid>/syscall` prints it (`0x3`).
+fn descriptor_of(pid: u32, path: &Path) -> Option<String> {
+    for entry in std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?.flatten() {
+        if std::fs::read_link(entry.path()).is_ok_and(|target| target == path) {
+            let descriptor: u32 = entry.file_name().to_str()?.parse().ok()?;
+            return Some(format!("{descriptor:#x}"));
+        }
+    }
+    None
+}
+
+/// One case of `blastn_tblastx_write_their_first_request_before_their_first_search`.
+fn run_request_case(program: &str, query: (u64, usize), subject: (u64, usize), options: &[&str]) {
+    let id = format!("request1.{program}");
+    let dir = temp_support::unique_dir(&id);
+    let paths = |name: &str| dir.path().join(name);
+    let (query_file, subject_file) = (paths("query.fna"), paths("subject.fna"));
+    std::fs::write(&query_file, random_dna(query.0, query.1, "query")).expect("query");
+    std::fs::write(&subject_file, random_dna(subject.0, subject.1, "subject")).expect("subject");
+    let fifo = paths("ss");
+    let (mut requests, padding) = full_fifo(&fifo, &id);
+    let fifo = std::fs::canonicalize(&fifo).expect("the FIFO's path");
+    let (out, so, err) = (paths("out"), paths("so"), paths("err"));
+    let mut command = Command::new(BIN);
+    command
+        .arg(program)
+        .arg("-query")
+        .arg(query_file)
+        .arg("-subject")
+        .arg(subject_file)
+        .args(options)
+        .args(["-outfmt", "0", "-num_threads", "1"])
+        .arg("-out")
+        .arg(&out)
+        .arg("-export_search_strategy")
+        .arg(&fifo);
+    let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&so).expect("standard output"))
+        .stderr(std::fs::File::create(&err).expect("standard error"))
+        .spawn()
+        .expect("spawn losat");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    let descriptor = loop {
+        if let Some(descriptor) = descriptor_of(child.id(), &fifo) {
+            break descriptor;
+        }
+        assert!(
+            child.try_wait().expect("wait").is_none(),
+            "{id}: the run ended before it opened the strategy file"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "{id}: the strategy file not opened"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    wait_blocked_in(&mut child, &id, 0, &WRITES, &descriptor);
+    let before = cpu_ticks(child.id());
+    for (name, path) in [("out", &out), ("so", &so), ("err", &err)] {
+        let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
+        let frozen = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        let expected = temp_support::expected_losat_bytes(frozen);
+        let actual = std::fs::read(path).expect("written");
+        assert!(
+            actual == expected,
+            "{id}: {name} at the first request: {} B, NCBI {} B",
+            actual.len(),
+            expected.len()
+        );
+    }
+    let written = drain_until_ended(&child, &mut requests, &id);
+    let whole = cpu_ticks(child.id());
+    let status = child.wait().expect("wait");
+    assert!(status.success(), "{id}: {status}");
+    assert!(
+        written[padding..].starts_with(b"Blast4-request ::= {"),
+        "{id}: the strategy file holds no request"
+    );
+    assert!(
+        before * 4 < whole,
+        "{id}: {before} of the run's {whole} clock ticks of CPU time used before the first request"
+    );
+}
+
+/// BLASTN and TBLASTX write their first search strategy request before their first search (fix
+/// round 1 of line RG item F1c-4, row R1 for these two programs): NCBI writes batch k's request
+/// (`-export_search_strategy`) after the prolog and before batch k's search, and LOSAT writes it
+/// where the run waits before the batch's search (`ostream::before_wait`). The strategy file is
+/// a FIFO that the test fills before the run, so the run blocks in its first write of the
+/// request: a state it cannot leave until the test reads (every thread asleep, one in that
+/// write), not a timer. A query and a subject whose first search is most of the run (random
+/// sequences from a fixed seed, one batch, one thread): at the block the run has used less than a
+/// quarter of the CPU time of the whole run (NCBI BLAST+ 2.17.0: 3 of 81 clock ticks for BLASTN,
+/// 7 of 88 for TBLASTX; a run that searches first uses nearly all of it there: LOSAT before this
+/// change, 74 of 74 and 42 of 42), a measure that the machine's load does not change; and `-out`
+/// (outfmt 0: the prolog's version line and two line feeds), standard output and standard error
+/// equal NCBI's at the same point (`tests/fixtures/wait_points/request1.<program>.<file>`, frozen
+/// with the same harness on the same sequences).
+#[test]
+fn blastn_tblastx_write_their_first_request_before_their_first_search() {
+    // (program, (seed, length) of the query and of the subject, options)
+    run_request_case("blastn", (1, 100_000), (2, 500_000), &["-word_size", "7"]);
+    run_request_case("tblastx", (3, 150_000), (4, 150_000), &[]);
 }

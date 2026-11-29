@@ -5558,18 +5558,21 @@ pub(crate) struct TaxdbRun {
 
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
 /// run's, [`TaxdbRun::note_loaded`], or a stop's copy, [`TaxdbRun::loads_at_stop`]): its sequences
-/// with parsed Seq-ids, none where it has none; the one producer of a record's notes of batches.
+/// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
+/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither;
+/// the one producer of a record's notes of batches.
 fn note_batch<'s>(
     record: &mut crate::report::db_subject::ScopeRecord,
     batch: usize,
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
+    held: &[&crate::report::db_subject::HeldLoad],
 ) {
     let parsed: Vec<&crate::report::db_subject::ParsedSubject> = subjects
         .into_iter()
         .filter_map(|subject| subject.parsed)
         .collect();
-    if !parsed.is_empty() {
-        record.note(batch, parsed);
+    if !parsed.is_empty() || !held.is_empty() {
+        record.note_with(batch, parsed, held);
     }
 }
 
@@ -6977,7 +6980,7 @@ impl TaxdbRun {
     /// that hold a call's batches give the loads of the batches before to the stop itself
     /// ([`batch_prefetch`]'s `before`, [`TaxdbRun::loads_at_stop`]). Only the sequences with
     /// parsed Seq-ids are kept (one without them holds no id that a load can find), each as
-    /// `ScopeRecord::note` keeps it; the callers ask it only of a database with parsed Seq-ids.
+    /// `ScopeRecord::note_with` keeps it; the callers ask it only of a database with parsed Seq-ids.
     /// `batch`: the query batch of these loads, as the program numbers its batches for its walks
     /// of the reports' loads (`BatchPrefetch::report_read`; psiblast's rounds of a query, its
     /// batch, share the number), whose scope holds them until a record of another batch
@@ -6990,6 +6993,27 @@ impl TaxdbRun {
             &mut self.loaded.write().expect("the run's record"),
             batch,
             subjects(),
+            &[],
+        );
+    }
+
+    /// [`TaxdbRun::note_loaded`] with the loads of the batch that NCBI's places answered before
+    /// the lookup with another sequence than its (`held`, the walk's
+    /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
+    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1).
+    pub(crate) fn note_loaded_with<'s, I>(
+        &self,
+        batch: usize,
+        subjects: impl FnOnce() -> I,
+        held: &[&crate::report::db_subject::HeldLoad],
+    ) where
+        I: IntoIterator<Item = PrefetchSubject<'s>>,
+    {
+        note_batch(
+            &mut self.loaded.write().expect("the run's record"),
+            batch,
+            subjects(),
+            held,
         );
     }
 
@@ -7015,7 +7039,7 @@ impl TaxdbRun {
             while let Some((_, subject)) = before.next_if(|(next, _)| *next == batch) {
                 subjects.push(subject);
             }
-            note_batch(&mut copy, batch, subjects);
+            note_batch(&mut copy, batch, subjects, &[]);
         }
         self.loads_of(&std::sync::Arc::new(std::sync::RwLock::new(copy)), None)
     }
@@ -11352,16 +11376,22 @@ fn prefetch_gets_no_bioseq(
     program: &str,
 ) -> Result<std::result::Result<bool, String>> {
     use crate::report::db_subject::{HitLoad, ShownBy};
+    let read = || scope_bioseq(db, ordinal, subject, program);
     if let Some(HitLoad::Shown(shown)) = load {
+        // Every place before the lookup that gives a sequence gives a blob loaded by a line that
+        // holds the id, whose Bioseq holds it: a handle. Where LOSAT does not know which place
+        // answers (whether `m_Ids` still holds a handle, an order), a lookup that gives a Bioseq
+        // too makes it a handle either way (review 1 of line DBID hr-3, L1).
         return Ok(match (shown.holder(), shown.by()) {
             (Some(_), ShownBy::Holder | ShownBy::Weak) => Ok(false),
+            _ if read()?.letters().is_some() => Ok(false),
             _ => Err(format!(
                 "{}: NCBI BLAST+ 2.17.0's prefetch of a minus-strand alignment then writes Error pre-fetching sequence data or not, as its reads decide",
                 subject.shown_reason(shown)
             )),
         });
     }
-    let read = scope_bioseq(db, ordinal, subject, program)?;
+    let read = read()?;
     if let Some(other) = read.blob.filter(|_| read.throws) {
         return Ok(Err(format!(
             "has the Seq-align id {}, by which NCBI BLAST+'s lookup gives database sequence {}, whose definition lines do not hold that id: NCBI BLAST+ 2.17.0's prefetch stops there (oid headers do not contain target gi/seq_id)",

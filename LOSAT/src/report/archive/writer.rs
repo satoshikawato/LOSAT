@@ -148,7 +148,7 @@ pub struct BatchArchive<'a> {
 /// option is the round's number with `-db` (`BlastBuildArchive`'s `num_iters`; the bl2seq archive
 /// of `-subject` has none), a PSSM search's set-up leaves its own composition-based mode in the
 /// options (`PsiBlastSetupScoreBlock` resets 2 and 3 to 1 for the query's later rounds;
-/// `algorithm::psiblast::in_pssm::position_based_mode`), and `reset_messages` records whether the
+/// `algorithm::psiblast::in_pssm::position_based_mode`), and `takes_messages` records whether the
 /// application passes its saved messages into `WriteArchive` and calls `ResetMessages` after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchiveRound {
@@ -156,11 +156,13 @@ pub struct ArchiveRound {
     pub number: i32,
     /// The `CompositionBasedStats` option of a PSSM search (`None`: the command line's).
     pub comp_based_stats: Option<i32>,
-    /// Whether the application passes `GetMessages()` to `WriteArchive` and calls `ResetMessages()`
-    /// after it returns. False only for deltablast's PSSM rounds (round 2 and later in
-    /// `CDeltaBlastApp::DoPsiBlastIterations`, `deltablast_app.cpp:540-544`), which pass no
-    /// messages and do not reset the handler's list.
-    pub reset_messages: bool,
+    /// Whether the archive takes the messages saved since the last archive and calls
+    /// `ResetMessages` after it returns: psiblast's rounds and deltablast's round 1
+    /// (`WriteArchive` with the handler's messages, then `ResetMessages`); deltablast's later
+    /// rounds (`deltablast_app.cpp:540-544`) write none and do not reset, leaving prior messages
+    /// and posts made during the write (including `Close`'s 802.4 when only `Close` fails) for
+    /// the next archive or the error archive (`write_error_archive`).
+    pub takes_messages: bool,
 }
 
 /// What the `EffectiveSearchSpace` option of a searched batch reads of the batch's context 0
@@ -908,11 +910,11 @@ fn write_error_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, messages: &[Mes
 /// the output by then (`Traced::posting`; NCBI's `cerr` is tied to `cout`).
 ///
 /// The messages are NCBI's one list of the application's saved posts (`CBlastAppDiagHandler`):
-/// when `ArchiveRound::reset_messages` is true (every search program and deltablast's round 1),
+/// when `ArchiveRound::takes_messages` is true (every search program and deltablast's round 1),
 /// the archive holds a copy of the list, posts made while the archive is written are saved after
 /// it, and the application's `ResetMessages` after a written archive empties it; where the write
 /// throws, the list keeps the archive's messages and those posts for the error archive. When
-/// `reset_messages` is false (deltablast's PSSM rounds 2+), NCBI omits the messages argument and
+/// `takes_messages` is false (deltablast's PSSM rounds 2+), NCBI omits the messages argument and
 /// skips `ResetMessages`, so the archive holds no messages and earlier messages plus any posts
 /// made during the write (including `Close`'s 802.4 when only `Close` fails) remain in the list.
 ///
@@ -942,8 +944,8 @@ pub fn write_archive<A: AlignSource>(
     // with `ResetMessages` after it returns, except deltablast's PSSM rounds (round 2 and later
     // in `DoPsiBlastIterations`), which omit the messages argument and do not call
     // `ResetMessages`.
-    let reset_messages = batch.round.is_none_or(|round| round.reset_messages);
-    let messages = if reset_messages {
+    let takes_messages = batch.round.is_none_or(|round| round.takes_messages);
+    let messages = if takes_messages {
         handle.take_messages()
     } else {
         Vec::new()
@@ -956,7 +958,7 @@ pub fn write_archive<A: AlignSource>(
     // saves every post, blast_aux.cpp:1155-1172), for the error archive (`PrintErrorArchive` of
     // the application's `CATCH_ALL`).
     let failed = |error: anyhow::Error| {
-        if reset_messages {
+        if takes_messages {
             handle.restore_messages(messages.clone());
         }
         error
@@ -976,7 +978,7 @@ pub fn write_archive<A: AlignSource>(
         let pieces = archive_pieces(handle, batch, aligns, &messages).map_err(failed)?;
         sink.resolve_object(&pieces)
             .map_err(|error| failed(error.into()))?;
-        if !reset_messages {
+        if !takes_messages {
             // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
@@ -991,7 +993,7 @@ pub fn write_archive<A: AlignSource>(
     } else {
         written.map_err(failed)?;
     }
-    if reset_messages {
+    if takes_messages {
         // `WriteArchive` returned (also where only `Close`'s flush failed): `ResetMessages` drops
         // the posts made while the archive was written.
         drop(handle.take_messages());

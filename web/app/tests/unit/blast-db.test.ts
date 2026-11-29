@@ -1184,7 +1184,9 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     const runId = await submitAndWait(draft, coordinator);
     const req = runCalls[0]!;
     expect(req.argv.slice(3, 5)).toEqual(['-db', '"my dbs/ndb"']);
-    expect(mountedNames(req)).toEqual(['my dbs/ndb.nhr', 'my dbs/ndb.nin', 'my dbs/ndb.nsq', 'my dbs/taxdb.bti', 'taxdb.bti']);
+    // The taxonomy file stays where the user has it, and the engine finds it through the run's BLASTDB (line WQA D35).
+    expect(mountedNames(req)).toEqual(['my dbs/ndb.nhr', 'my dbs/ndb.nin', 'my dbs/ndb.nsq', 'my dbs/taxdb.bti']);
+    expect(req.blastdb).toBe('my dbs');
     const run = coordinator.state.get().runs.find((r) => r.snapshot.runId === runId)!;
     expect(run.status).toBe('completed');
     const snapshot = run.snapshot.kind === 'tool' ? undefined : run.snapshot;

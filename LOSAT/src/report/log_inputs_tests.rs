@@ -1221,7 +1221,11 @@ fn blast_formatter_looks_for_the_taxonomy_names_where_its_report_prints_them() {
         assert_eq!(run_use.database_looks_for_taxonomy(), database, "{fmt}");
         assert_eq!(run_use.reads_taxonomy_names(false), every_taxid, "{fmt}");
         let with_db = tool_database_files("blast_formatter", &words, &db);
-        assert_eq!(has_index(&with_db), database || every_taxid, "{fmt}, a database");
+        assert_eq!(
+            has_index(&with_db),
+            database || every_taxid,
+            "{fmt}, a database"
+        );
         let without = tool_database_files("blast_formatter", &words, &[]);
         assert_eq!(has_index(&without), every_taxid, "{fmt}, no database");
     }

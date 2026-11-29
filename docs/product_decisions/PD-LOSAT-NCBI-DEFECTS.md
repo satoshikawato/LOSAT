@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.131
+- Version: 1.133
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1071,7 +1071,29 @@
   protein/translated programs' prior delegated behaviour, including BLASTX `-ungapped` 17 against
   16 rows, brought under exception 8; Owner 2026-11-28 21:46 JST 「Q-ETOS8=B」 superseding 20:5x
   JST A, and 22:06 JST 「v0.2.0に入れる。」; line RG item RG-XTetos8b);
-  1.131 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
+  1.131 2026-11-27 (every program, line DBID item rf-1 and its review 1 of 2026-11-28: the
+  rejection of rule 3 of a lookup that reads a record of an empty `taxdb.btd` (version 1.43), where
+  NCBI crashes, comes at the query batch whose loads (its prefetch, or its report's) make that
+  lookup, also where its report shows a title made from the taxid, after the reports of the query
+  batches before, without the epilog (for the first batch, the prologs; in outfmt 13 and 14, the
+  files of the batches before and an empty master), as NCBI's own error of a batch; before, BLASTP,
+  TBLASTN, RPSBLAST and PSIBLAST with one round made it before the report of the first query batch
+  (in outfmt 0 to 4 after the prolog, version 1.126), BLASTN, BLASTX, TBLASTX and RPSTBLASTN lost
+  the reports before in outfmt 5, 15 and 16 (TBLASTX in outfmt 18 too), every program but PSIBLAST
+  lost the files of the batches before in outfmt 13 and 14, and BLASTP, BLASTN, BLASTX,
+  TBLASTN, TBLASTX, RPSBLAST and RPSTBLASTN lost the prologs of outfmt 15 and 16 (which PSIBLAST
+  rejects) where the first batch failed; Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07; numbered after 1.130, line RG item RG-XTetos8b, at the merge of dev 55960faac0; first
+  1.126, then 1.127 at the merge of dev 74f94b820a that brought line RG item T4b-f's 1.126,
+  then 1.128 after line DBID item pfoff-9's 1.127, then 1.130, then 1.131);
+  1.132 2026-11-28 (BLASTX and TBLASTN, line DBID item rf-2 and item rf-1's review 1 M1: the place
+  of 1.131 also for a reported sequence with parsed Seq-ids whose title NCBI makes from its taxid,
+  which TBLASTN's outfmt 0 to 4 and `-html` rejected before the reports of the batches before, and one text of
+  the rejection in every program and format, the load's: NCBI's load of the sequence looks the
+  taxid up before any title is made, and BLASTX and TBLASTN named the title in the formats that
+  show it; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after
+  1.131; first 1.128, then 1.129, then 1.131, then 1.132);
+  1.133 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
   NCBI's scope finds as the generated id `lcl|Query_N` of a query of its batch, or the id of a PSSM
   query, widened from outfmt 1 to 4 of five programs to every format that shows that query in its
   place in all nine search programs (`deltablast` included), and its display id to outfmt 0: 153 outputs that differed from
@@ -1086,11 +1108,15 @@
   refuse, a protein `X` counts as a letter, and BLASTN, TBLASTN, TBLASTX and psiblast's next PSSM
   refuse after the reports before them, decisions XT-X7-1ae to XT-X7-1aj; in R2 of 2026-11-29
   extended to `deltablast` (including its next/saved PSSMs and multi-query batches) at the merge
-  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); numbered after 1.130 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item RG-XTetos8b's 1.130;
-  first 1.123, then 1.124 at the merge of dev of 2026-11-27 that brought line RG-KB item 18b's
-  1.123, then 1.126 at the merge of dev of 2026-11-28 that brought line RG-D2's 1.124 and 1.125,
-  then 1.127 at the merge of dev of 2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128
-  at the merge of dev cd27a6ebc7 of 2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776 of 2026-11-29)
+  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); numbered after 1.132 at
+  the merge of dev 1ecbc3958c of 2026-11-29 that brought line DBID items rf-1 and rf-2's 1.131 and
+  1.132 and PR #1745's remaining `deltablast` output formats; first 1.123, then 1.124 at the merge
+  of dev of 2026-11-27 that brought line RG-KB item 18b's 1.123, then 1.126 at the merge of dev of
+  2026-11-28 that brought line RG-D2's 1.124 and 1.125, then 1.127 at the merge of dev of
+  2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128 at the merge of dev cd27a6ebc7 of
+  2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776
+  of 2026-11-29, then 1.131 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item
+  RG-XTetos8b's 1.130)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -4778,7 +4804,11 @@ file. LOSAT refuses (exit 1, one line naming its program) only:
 
 - every lookup that reads a record of an empty `taxdb.btd`, which NCBI maps as a null pointer: it
   faults for certain (SIGSEGV in every program; the loads of dustmasker, segmasker, blastdbcmd's
-  FASTA and the searches' prefetch included);
+  FASTA and the searches' prefetch included). In a search the rejection comes at the query batch
+  whose loads (its prefetch, or its report's) or whose report's title made from the taxid make the
+  first such lookup, after the reports of the query batches before, without the epilog (for the
+  first batch, the prologs), as NCBI's own error of a batch, with the words of the load's rejection
+  in every program and format (versions 1.131 and 1.132, line DBID items rf-1 and rf-2);
 - a name that the output writes and NCBI reads past the mapping: the super kingdom of a record
   that reaches past it (`blastdbcmd -outfmt %K`, `-tax_info` with `%K`, `sskingdom` and
   `sskingdoms`), and any name of a record whose third tab is past it (whether NCBI finds names at
@@ -5533,7 +5563,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   TBLASTX since version 1.39), of a query read with `-parse_deflines` in the query batch that
   reports it (with outfmt 5, in any batch), and with the id `lcl|Query_N` of a query read without
   it (any letter case) or the id of a PSSM query (`-in_pssm`) in the formats that show that query
-  in its place (version 1.131, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
+  in its place (version 1.133, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
   BLASTX, TBLASTN and TBLASTX to every program with `-db`, `deltablast`, `rpsblast` and `rpstblastn` included):
   as the Seq-align id in outfmt 0 to 5 and 13 to 16 (with outfmt 5, whose scope NCBI keeps for
   the run, also the id of a later batch's query, which NCBI then searches as the database

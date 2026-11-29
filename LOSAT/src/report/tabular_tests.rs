@@ -228,6 +228,7 @@ fn only_the_apps_that_set_the_delimiter_take_it() {
     }
     for app in [
         RequestKind::Psiblast,
+        RequestKind::Deltablast,
         RequestKind::Rpsblast,
         RequestKind::Rpstblastn,
     ] {

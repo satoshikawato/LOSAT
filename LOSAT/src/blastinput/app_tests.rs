@@ -571,6 +571,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
         (RequestKind::Tblastn, "tblastn", true),
         (RequestKind::Tblastx, "tblastx", true),
         (RequestKind::Psiblast, "psiblast", false),
+        (RequestKind::Deltablast, "deltablast", false),
         (RequestKind::PsiTblastn, "tblastn", true),
         (RequestKind::Rpsblast, "rpsblast", false),
         (RequestKind::Rpstblastn, "rpstblastn", false),
@@ -604,6 +605,7 @@ fn html_links_names_registry_posts_and_refusals_by_application() {
         (RequestKind::Rpsblast, "RPSBLAST"),
         (RequestKind::Rpstblastn, "RPSTBLASTN"),
         (RequestKind::Psiblast, "PSIBLAST"),
+        (RequestKind::Deltablast, "DELTABLAST"),
         (RequestKind::PsiTblastn, "TBLASTN"),
     ] {
         let ncbirc_err = html_links_with(

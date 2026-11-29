@@ -3238,7 +3238,9 @@ fn psiblast_pssm_aligns(
 /// and written after the reports (`PssmFiles`: the ASN.1 bytes staged beside each target, which
 /// is not changed before `commit`). A query whose PSSM fails or whose ASN.1 file cannot be
 /// written stops the run after its report (`PssmStop`, handled by `search`), with the PSSMs of
-/// the queries before it.
+/// the queries before it; so does one whose PSSM LOSAT refuses (`found_refusal`: its reads take
+/// a found query's letters in a reported sequence's place, line RG item X7), after its read
+/// messages, as the next PSSM of a round (`RoundOutcome::next`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-162
 // The query is its record's Bioseq, whole also with `-query_loc`; its Seq-align id is
 // `Query_<n>` (`n` its position in the input, as the reports name it); the ancillary data are
@@ -3255,7 +3257,10 @@ fn psiblast_pssms(
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-    keys: psi_round::SubjectKeys<'_>,
+    (keys, found_refusal): (
+        psi_round::SubjectKeys<'_>,
+        &dyn Fn(usize) -> Option<anyhow::Error>,
+    ),
 ) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
     use crate::algorithm::psiblast::pssm::{
         query_pssm, PssmAncillary, PssmFiles, PssmQueryRecord, PssmScoring, PssmStop,
@@ -3330,14 +3335,21 @@ fn psiblast_pssms(
         // NCBI's posts of the bytes replaced in the file come as it is written, after the
         // PSSM's read messages (`PssmFiles::take_read_warnings`), and before a write fault of the
         // file, which NCBI meets at the first flush of its 4 KiB buffer (`PssmFiles::add`), as the
-        // rounds write them (`psi_round::write_round_pssm`).
-        let made = made.and_then(|pssm| {
-            files.add_file_posts(
-                query,
-                crate::algorithm::psiblast::pssm::file_posts(args.app.ncbi_name(), &pssm.asn_posts),
-            );
-            files.add(pssm.asn.as_deref(), pssm.ascii)
-        });
+        // rounds write them (`psi_round::write_round_pssm`). LOSAT's refusal of the PSSM comes in
+        // place of its file, after its read messages.
+        let made = match found_refusal(query) {
+            Some(refusal) => Err(refusal),
+            None => made.and_then(|pssm| {
+                files.add_file_posts(
+                    query,
+                    crate::algorithm::psiblast::pssm::file_posts(
+                        args.app.ncbi_name(),
+                        &pssm.asn_posts,
+                    ),
+                );
+                files.add(pssm.asn.as_deref(), pssm.ascii)
+            }),
+        };
         if let Err(error) = made {
             return Err(PssmStop {
                 query,
@@ -6940,10 +6952,11 @@ fn search(
         )
     };
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-523
-    // psiblast makes each query's PSSM after its report: a PSSM that fails
-    // (`psiblast::pssm::PssmStop`) stops the run there, after the reports of the queries up to
-    // it (without the epilog) and the PSSMs of those before it. LOSAT searches all queries
-    // together, so those queries are searched again and reported alone.
+    // psiblast makes each query's PSSM after its report: a PSSM that fails, or that LOSAT refuses
+    // (`psiblast::pssm::PssmStop`; line RG item X7: its reads take a found query's letters),
+    // stops the run there, after the reports of the queries up to it (without the epilog) and
+    // the PSSMs of those before it. LOSAT searches all queries together, so those queries are
+    // searched again and reported alone.
     let search_batches = |args: ResolvedBlastpArgs,
                           outputs: &mut ReportOutputs<'_>,
                           pool: &crate::utils::threading::SearchPool<'_>,

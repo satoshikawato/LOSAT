@@ -2606,21 +2606,25 @@ fn search(
             ));
         }
         // The held refusal of a sequence found by a generated id (above), where NCBI formats its
-        // batch: as a failed batch, after the reports of the batches before and the batch's reader
-        // messages (review 2 of line RG item X7-1, S4). A batch whose prefetch stops, or that a
-        // database file failed, is not formatted (its error or refusal comes below), nor are the
-        // batches after it.
-        if let Some((range, refusal)) = found_refusal {
-            if failed
+        // batch: after the reports of the batches before, the batch's reader messages (review 2 of
+        // line RG item X7-1, S4) and its prefetch's texts (line RG item X7-1r): the batch is kept
+        // through its prefetch (`report_stop`), not its reports, then cut as a batch whose loads
+        // stop (`load_stop`, below). A batch whose prefetch stops, or that a database file
+        // failed, is not formatted (its error or refusal comes below), nor are the batches after.
+        let mut report_stop = found_refusal.filter(|(range, _)| {
+            failed
                 .as_ref()
                 .is_none_or(|(failed, _)| range.start < failed.start)
-            {
-                (failed, prefetch_stop) = (Some((range, refusal)), None);
-            }
+        });
+        if report_stop.is_some() {
+            (failed, prefetch_stop) = (None, None);
         }
         // An earlier batch whose report shows a title made from a source whose lookup NCBI
         // crashes at ends the run there, before that prefetch stop (`database::title_stop`).
-        let failed_at = failed.as_ref().map(|(range, _)| range.start);
+        let failed_at = failed
+            .as_ref()
+            .or(report_stop.as_ref())
+            .map(|(range, _)| range.start);
         let reading = super::database::ReportReading {
             formats: &outputs.formats,
             call: (outputs.other_outfmts, resolved.html.is_some()),
@@ -2630,7 +2634,7 @@ fn search(
         };
         let titled = (database, &titles, reading, pssm.is_some());
         if let Some(stop) = super::database::title_stop(titled, &results, &spans, failed_at)? {
-            (failed, prefetch_stop) = (Some(stop), None);
+            (failed, prefetch_stop, report_stop) = (Some(stop), None, None);
         }
         // A batch that a database file failed is not reported, nor are the batches after it.
         let queries = match &failed {
@@ -2880,7 +2884,12 @@ fn search(
                         // `shared::BatchPrefetch::loads_one_by_one`): after such a prefetch, its posts
                         // (below), then the texts of the reads of the loads that it did not make
                         // (review 1 of line DBID pf7, H1).
-                        let one_by_one = reported.prefetch.loads_one_by_one(span.start);
+                        // The batch that a generated id's refusal stops is prefetched, not
+                        // reported: its reports' loads and rows are not made (`report_stop`).
+                        let reports = report_stop
+                            .as_ref()
+                            .is_none_or(|(at, _)| at.start != span.start);
+                        let one_by_one = reported.prefetch.loads_one_by_one(span.start) && reports;
                         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                         // A batch without Seq-aligns prefetches no sequence.
                         if !prefetch_off(prefetch_format, seq_aligns) && seq_aligns > 0 {
@@ -2933,7 +2942,7 @@ fn search(
                                 )?;
                                 // The rows of a batch whose reports load one by one open it with each
                                 // query's reads (below).
-                                if !one_by_one {
+                                if !one_by_one && reports {
                                     rows_open(hitlists, false)?;
                                 }
                                 // After the reader's messages of the batch, in its first query
@@ -2998,8 +3007,9 @@ fn search(
         }
         // A batch whose loads NCBI crashes in ends the run there, as a batch that a database file
         // failed (`failed`): it is not reported, nor are the batches after it, whose prefetch
-        // NCBI never reaches; its prefetch posts follow its reading messages (below).
-        let (queries, prefetch_stop, mut stop_posts) = match load_stop {
+        // NCBI never reaches; its prefetch posts follow its reading messages (below). So does the
+        // batch of a generated id's refusal after its prefetch (`report_stop`).
+        let (queries, prefetch_stop, mut stop_posts) = match load_stop.or(report_stop) {
             Some((span, error)) => {
                 let at = span.start;
                 cut_queries(

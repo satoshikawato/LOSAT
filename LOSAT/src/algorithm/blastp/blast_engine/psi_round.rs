@@ -2711,9 +2711,11 @@ pub(super) struct PssmMaking<'a> {
 impl PssmMaking<'_> {
     /// Makes the call's PSSMs with what their reads give (`reads`, after
     /// `ListedTitles::pssm_holds`): `-out_pssm`'s into `files` (`psiblast_pssms`, whose stop is the
-    /// call's error), and the round's next PSSM into its outcome (`RoundOutcome::next`, with its
-    /// read warnings, `next_warnings`), of the round `io`, with the search's `contexts`, `gapped`
-    /// Karlin-Altschul parameters and `database` (whose OIDs the listed subjects have).
+    /// call's error; `found_refusal` gives LOSAT's refusal of a query's PSSM whose reads take a
+    /// found query's letters, line RG item X7), and the round's next PSSM into its outcome
+    /// (`RoundOutcome::next`, with its read warnings, `next_warnings`), of the round `io`, with the
+    /// search's `contexts`, `gapped` Karlin-Altschul parameters and `database` (whose OIDs the
+    /// listed subjects have).
     pub(super) fn make(
         &self,
         args: &ResolvedBlastpArgs,
@@ -2724,7 +2726,10 @@ impl PssmMaking<'_> {
         ),
         ranges: &BlastpRanges<'_>,
         io: Option<&PsiRoundIo>,
-        reads: &super::database::PssmReads,
+        (reads, found_refusal): (
+            &super::database::PssmReads,
+            &dyn Fn(usize) -> Option<anyhow::Error>,
+        ),
         files: &mut Option<crate::algorithm::psiblast::pssm::PssmFiles>,
     ) -> Result<()> {
         let keys = SubjectKeys {
@@ -2744,7 +2749,7 @@ impl PssmMaking<'_> {
                 self.shown_subjects,
                 contexts,
                 gapped,
-                keys,
+                (keys, found_refusal),
             )?);
         }
         if let (Some(next), Some(io)) = (&self.next, io) {

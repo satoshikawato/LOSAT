@@ -249,8 +249,10 @@ impl PsiblastPssmOptions {
 }
 
 /// The failure of the PSSM of the searched query `query` (an error that NCBI's psiblast raises
-/// after that query's report, when it computes or saves its PSSM): the run reports the queries up
-/// to it without the epilog, then fails with `error` (`blast_engine.rs` `search`).
+/// after that query's report, when it computes or saves its PSSM, or LOSAT's refusal of a PSSM
+/// that NCBI makes there and LOSAT does not make as NCBI: its reads take a found query's letters,
+/// line RG item X7): the run reports the queries up to it without the epilog, then fails with
+/// `error` (`blast_engine.rs` `search`).
 #[derive(Debug)]
 pub(crate) struct PssmStop {
     pub(crate) query: usize,

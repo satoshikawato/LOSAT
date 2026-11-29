@@ -6546,7 +6546,10 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
                 args.app(),
             )?
             .showing_gis(args.show_gis)
@@ -8858,6 +8861,14 @@ fn run_in_pool(
                 end - start,
             )
             .into());
+        }
+        // The search's first request of the database's OIDs, after the batch's set-up: NCBI's
+        // lines of the alias files' id lists where it builds the OID list there (the run's first
+        // searched batch; none after).
+        if let SubjectSource::Database(database) = source {
+            batch_title_warnings.append(&crate::algorithm::common::database::search_start_posts(
+                &database.db,
+            ));
         }
         warnings[start].append(&batch_title_warnings);
         // NCBI restricts the lower-case runs of each whole record to the chunks of a split

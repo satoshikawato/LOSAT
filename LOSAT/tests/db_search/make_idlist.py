@@ -86,6 +86,8 @@ Databases (the `.pjs`/`.njs` metadata, with the build's paths and dates, are dro
   mapping PIGs 1001, 1002, 1005 and 2147483649 (>= 2^31) to OIDs 0, 2, 5 and 10, leaving the other OIDs without
   a PIG; `gpx` is `gp` again with its `.ppd` 64 zero bytes longer than its index says (uninitialised PIG ISAM).
   `q_bx.fna` is `q.faa` back-translated (BLASTX).
+  `qbad.faa` (item O-4 of line RG-F3) is a query with residues NCBI's reader ignores, then `q.faa`'s
+  first: its reader messages before or after the alias files' id-list lines (rows db.aff.*.bad).
 
 The list files and alias files are written below (`LISTS`, `ALIASES`). The rows of the -db manifests
 that use them are db.il.*; the blastdbcmd cases A272 on (D/fixtures/make_d1c_blastdbcmd.py).
@@ -103,7 +105,7 @@ SOURCES = {"g.faa", "g.map", "n.fna", "n.map", "q.faa", "nq.fna", "tz.faa", "pz.
            "cv1.faa", "ln.faa", "ln.map", "lnq.faa", "lx.faa", "lx.map", "lx2.map", "lxq.faa", "lt.faa", "lt.map",
            "ltq.faa", "lnn.fna", "lnn.map", "lnnq.fna", "lnnq.faa", "lr.faa", "ls.faa", "lrq.faa", "lrqw.faa",
            "pw.faa", "nw.fna", "pwq.faa", "pwq.fna", "pwk.faa", "lnq2.faa", "x1.faa", "x1.map",
-           "xw.faa"}
+           "xw.faa", "qbad.faa"}
 
 # An absolute path that is not a file: printed as it is, the same on every machine.
 MISSING = "/losat-idlist-fixture-missing/none.txt"

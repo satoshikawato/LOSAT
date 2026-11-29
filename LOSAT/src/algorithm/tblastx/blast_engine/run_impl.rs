@@ -1365,7 +1365,10 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
                 args.app(),
             )?
             .showing_gis(args.show_gis)
@@ -4211,6 +4214,12 @@ fn run_batch_loop(
                 batch_warnings.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(error);
             }
+        }
+        // The search's first request of the database's OIDs, after the batch's set-up: NCBI's
+        // lines of the alias files' id lists where it builds the OID list there (the run's first
+        // searched batch; none after), before the search's errors too.
+        if let Some(db) = subjects.subjects.seqdb() {
+            batch_warnings.append(&crate::algorithm::common::database::search_start_posts(db));
         }
         warnings[start].append(&batch_warnings);
         let mut batch = match take(start..end) {

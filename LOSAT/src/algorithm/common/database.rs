@@ -219,13 +219,13 @@ pub(crate) fn restrict_database(
         apply_list(db, list, diagnostics, program, app)?;
     }
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
-    // The build of the search's OID list reads the alias files' id lists after the list's
-    // posts (`CSeqDBGiListSet`) and before the walks of the counts: its `cerr` lines
-    // (`SeqDb::take_search_cerr`; probe O4 of line RG-F3). Where the constructor does not build
-    // the list (alias files whose `NSEQ` and `LENGTH` cover their lists, no list), NCBI builds it
-    // at the search's first request of OIDs, after the first query batch's reader posts (probe
-    // `bp.g4_sqffn.bad.6`); LOSAT writes those lines here, before the queries' posts.
-    write_cerr_lines(diagnostics, db.take_search_cerr())?;
+    // The build of the search's OID list in its constructor (a list, or alias files that scan
+    // the totals) reads the alias files' id lists after the list's posts (`CSeqDBGiListSet`)
+    // and before the walks of the counts: its `cerr` lines (`SeqDb::take_cerr`; probe O4 of
+    // line RG-F3). Where the constructor does not build the list (alias files whose `NSEQ` and
+    // `LENGTH` cover their lists, no list), the lines wait for the search's first request of
+    // OIDs (`search_start_posts`).
+    write_cerr_lines(diagnostics, db.take_cerr())?;
     // NCBI's `CSeqDB` of the search meets the errors of the alias files' counts after the
     // list (`SeqDb::check_alias_values`); its formatter then opens each name of the list again
     // without it, before the search (`pairwise_database`), and meets the others there.
@@ -253,6 +253,21 @@ pub(crate) fn write_cerr_lines(
     lines: Vec<Vec<u8>>,
 ) -> std::io::Result<()> {
     lines.iter().try_for_each(|line| diagnostics.cerr(line))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+/// The posts of a search's first request of its database's OIDs (`GetNextOIDChunk`): where the
+/// database's constructor did not build its OID list (alias files whose `NSEQ` and `LENGTH`
+/// cover their id lists, no list), NCBI builds it there and writes the lines of the alias files'
+/// id lists with `cerr <<` (`SeqDb::take_search_cerr`; once: later requests write none). NCBI
+/// makes the request in the search of the run's first searched batch, after the reader's
+/// messages of the batch and its search strategy request, before the batch's search writes
+/// anything (probe `bp.g4_sqffn.bad.6` of line RG-F3, item O-4): the one place each program
+/// puts them is among the posts of that batch's start, after its request's
+/// (`query_warnings::query_posts`, or the program's batch posts), never in the archive's
+/// messages (`Posts::cerr`). Empty where the constructor wrote them (`restrict_database`).
+pub(crate) fn search_start_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
+    crate::report::diag_log::Posts::cerr(db.take_search_cerr())
 }
 
 /// `restrict_database` with a list.

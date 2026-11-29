@@ -2077,8 +2077,25 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
         )?;
+        // The search's first request of the database's OIDs follows the batch's request: NCBI's
+        // lines of the alias files' id lists where it builds the OID list there (the run's first
+        // batch; none after).
+        let search_start = self
+            .subjects
+            .seqdb()
+            .map(crate::algorithm::common::database::search_start_posts)
+            .unwrap_or_default();
         let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) else {
-            return Ok(());
+            if search_start.is_empty() {
+                return Ok(());
+            }
+            if self
+                .held
+                .is_some_and(|held| held.push_posts(search_start.clone()))
+            {
+                return Ok(());
+            }
+            return Ok(search_start.write(diagnostics, self.archive)?);
         };
         requests.write(
             strategy,
@@ -2086,7 +2103,8 @@ impl<'a> BatchTake<'a> {
             queries,
             queries.first().map(FastaRecord::placement),
         )?;
-        let posts = strategy.take_all_posts();
+        let mut posts = strategy.take_all_posts();
+        posts.append(&search_start);
         if self.held.is_some_and(|held| held.push_posts(posts.clone())) {
             return Ok(());
         }

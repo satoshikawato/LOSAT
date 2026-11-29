@@ -1848,6 +1848,12 @@ pub(super) fn refuse_prefetch_environment(
         // The posts of the bytes replaced in that request follow the batch's reader messages
         // (`SaveSearchStrategy` after `GetNextSeqBatch`, blastp_app.cpp:259-262).
         write_request_posts(args, &mut *outputs.diagnostics)?;
+        // The batch's search made the first request of the database's OIDs (NCBI's lines of the
+        // alias files' id lists where it builds the OID list there).
+        if let Some(database) = database {
+            crate::algorithm::common::database::search_start_posts(database.seqdb())
+                .write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
         // NCBI's warning of a UTF8String header that the batch's Seq-aligns read, before.
         if let (Some(database), Some(batch)) = (database, query_batches.first()) {
             if let Some(posts) = crate::algorithm::common::database::Utf8Read::post_in(

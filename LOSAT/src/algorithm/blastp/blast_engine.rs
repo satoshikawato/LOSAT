@@ -5064,7 +5064,10 @@ fn open_search_database(
                 program,
                 list,
                 resolved.db_mask.as_ref(),
-                &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
+                &mut crate::report::archive::RunDiagnostics::new(
+                    &mut *outputs.diagnostics,
+                    args.archive.as_ref(),
+                ),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -12184,6 +12187,12 @@ fn report_call(
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
         reads.header_read(args.formatter_app().ncbi_name()),
+        // The search's first request of the database's OIDs, in the call's first batch: NCBI's
+        // lines of the alias files' id lists where it builds the OID list there (none after).
+        database.map(|database| {
+            let posts = crate::algorithm::common::database::search_start_posts(database.seqdb());
+            (0, posts)
+        }),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {
         if let Some(after) = query_posts.get_mut(query).filter(|_| !posts.is_empty()) {

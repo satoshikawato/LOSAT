@@ -1368,18 +1368,23 @@ fn before_report(
 /// own warnings). NCBI's posts of its first read of the reported sequences' headers
 /// (`header_read`: with the first query of the batch whose Seq-aligns read them,
 /// `common::database::Utf8Read`) come after the search, before the prefetch: at the batch's first
-/// query after its request's posts and before its prefetch's.
+/// query after its request's posts and before its prefetch's. The posts of the search's first
+/// request of its database's OIDs (`search_start`: the lines of the alias files' id lists where
+/// NCBI builds the OID list there, `common::database::search_start_posts`, with the first query
+/// of the batch whose search makes it) come after the request's posts and before the rest.
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
+    search_start: Option<(usize, Posts)>,
 ) -> Vec<Posts> {
-    // A batch's first read of a UTF8String header after its request, and its prefetch after both
-    // (a stable sort keeps the order of each list).
+    // A batch's search start after its request, its first read of a UTF8String header after
+    // both, and its prefetch after all (a stable sort keeps the order of each list).
     let mut requests: Vec<(usize, Posts)> = requests
         .into_iter()
+        .chain(search_start.filter(|(_, posts)| !posts.is_empty()))
         .chain(header_read)
         .chain(prefetches)
         .collect();

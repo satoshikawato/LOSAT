@@ -1691,6 +1691,7 @@ impl PssmFiles {
             if let Err(error) = std::fs::OpenOptions::new()
                 .write(true)
                 .create(true)
+                .truncate(false)
                 .open(path)
             {
                 return Err(cannot_write(error));

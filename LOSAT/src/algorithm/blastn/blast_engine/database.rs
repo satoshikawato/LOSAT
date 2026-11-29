@@ -806,17 +806,18 @@ impl BlastnDatabase {
     /// The run's record of the sequences that NCBI's BLAST database data loader loaded for the
     /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
     /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's
-    /// loads (`loads`, `reported_subjects`' `hit_loads`: its prefetch's pass, then its reports'
-    /// loads, where it is off or fails), whose order tells which of the batch's sequences
-    /// registered a handle last (`HitLoads::order`; line DBID ord-hold): one note for a batch
-    /// whose prefetch is on and one whose reports load one by one. Nothing where no batch is set
-    /// (the loop's single call without the stream, the epilogs). The stream never writes outfmt 5
-    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
+    /// loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports' loads,
+    /// where it is off or fails), whose `m_Ids` (`walk`, dropped here: no report reads it) tells
+    /// which of the batch's sequences registered a handle last (`WalkIds::order`; line DBID
+    /// ord-hold): one note for a batch whose prefetch is on and one whose reports load one by
+    /// one. Nothing where no batch is set (the loop's single call without the stream, the
+    /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
+    /// cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        loads: &HitLoads,
+        walk: Option<crate::report::db_subject::WalkIds>,
         (gapped, format): (bool, shared::PrefetchFormat),
     ) {
         let note = self
@@ -845,7 +846,10 @@ impl BlastnDatabase {
                 )
                 .map(|(_, subject)| subject)
             },
-            (&[], loads.order()),
+            (
+                &[],
+                walk.as_ref().map(crate::report::db_subject::WalkIds::order),
+            ),
         );
     }
 
@@ -2354,7 +2358,8 @@ pub(super) fn reports_unchanged_by_load_throws(output_formats: &[BlastnOutputFor
 /// (`BatchPrefetch::report_read`), `parsed` gives the subject with parsed Seq-ids of a
 /// key; the `Hit`s are those that `blast_xml::write_blastn_xml` makes, or the pairwise reports'
 /// reads (`pairwise`: how they read them, `pairwise_keys`), after the loads `before`
-/// (`HitLoads::of`).
+/// (`HitLoads::of_noted`, with the walk's `m_Ids` for the record of the stream's batch,
+/// `BlastnDatabase::note_written`).
 pub(super) fn hit_loads<'p>(
     hit_lists: &[Option<BlastnHitList>],
     prefetch: &shared::BatchPrefetch,
@@ -2366,13 +2371,13 @@ pub(super) fn hit_loads<'p>(
     ungapped: bool,
     before: crate::report::db_subject::LoadsBefore,
     parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
-) -> HitLoads {
+) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let lists = |query: usize| {
         hit_lists[query]
             .as_ref()
             .map_or(&[][..], |hit_list| hit_list.hsplist_array.as_slice())
     };
-    HitLoads::of(
+    HitLoads::of_noted(
         before,
         after,
         (0..hit_lists.len()).map(|query| {
@@ -2399,6 +2404,7 @@ pub(super) fn hit_loads<'p>(
         }),
         &parsed,
         |query, list| most_identities(&lists(query)[list]),
+        &crate::report::db_subject::CallReads::default(),
     )
 }
 
@@ -2487,7 +2493,7 @@ pub(super) fn reported_subjects(
         .expect("the written batch")
         .before
         .clone();
-    let loads = hit_loads(
+    let (loads, walk) = hit_loads(
         hit_lists,
         &prefetch,
         (after, pairwise),
@@ -2496,8 +2502,9 @@ pub(super) fn reported_subjects(
         recorded.with_calls_before(database.taxdb.unrecorded_calls()),
         |ordinal| titled_parsed(titles, ordinal),
     );
-    // The stream's batch is noted after this walk of its loads, which tells their order.
-    database.note_written(titles, hit_lists, &loads, (gapped, format));
+    // The stream's batch is noted after this walk of its loads, which tells their order; the
+    // walk's `m_Ids` goes with the note.
+    database.note_written(titles, hit_lists, walk, (gapped, format));
     let seen_all: std::collections::HashSet<u32> = if seen.any() {
         ordinals
             .iter()

@@ -5115,7 +5115,7 @@ fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() 
 // Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
 // S2, then S3 one by one, each blob registering X (`gb|AB000001.1|`) on its second line, so S3
 // registers it last and batch 1's load of X gives S3. The walk of the reports' loads tells the
-// batch's note that order (`HitLoads::order`); a run whose formats refuse a throw loads one by one
+// batch's note that order (`HitLoads::of_noted`); a run whose formats refuse a throw loads one by one
 // in an order that LOSAT does not know (`HitLoads::unordered`), so its walk tells none.
 #[test]
 fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order() {
@@ -5144,18 +5144,19 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
         let record: SharedRecord =
             std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
         record.write().unwrap().set_keeps_scope(Some(false));
-        let loads = HitLoads::of(
+        let (_, walk) = HitLoads::of_noted(
             LoadsBefore::new(&record, Some(0), false),
             run,
             [(read, vec![Some(2)]), (read, vec![Some(3)])],
             parsed,
             |_, _| 0,
+            &CallReads::default(),
         );
-        assert_eq!(loads.order().is_some(), sure, "{run:?}");
+        assert_eq!(walk.is_some(), sure, "{run:?}");
         record
             .write()
             .unwrap()
-            .note_with(0, [&s2, &s3], &[], loads.order());
+            .note_with(0, [&s2, &s3], &[], walk.as_ref().map(WalkIds::order));
         let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
         next.enter(Some(1));
         match (sure, next.load(&x)) {

@@ -2185,6 +2185,27 @@ impl WalkOrder<'_> {
     }
 }
 
+/// The loader's `m_Ids` after a call's walk ([`HitLoads::of_noted`]), moved out of the walk, which
+/// ends with the call, with its query batch and the clock at that batch's start: the order of the
+/// walk's loads for the note of the batch ([`WalkIds::order`]).
+#[derive(Debug)]
+pub struct WalkIds {
+    batch: Option<usize>,
+    start: u64,
+    ids: LoaderIds,
+}
+
+impl WalkIds {
+    /// The order of the walk's loads of its query batch ([`WalkOrder`]).
+    pub fn order(&self) -> WalkOrder<'_> {
+        WalkOrder {
+            ids: &self.ids,
+            batch: self.batch,
+            start: self.start,
+        }
+    }
+}
+
 /// Outcome of resolving one tie item alone against an immutable `&ScopeWalk`.
 struct AloneResult {
     resolved: Option<Resolved>,
@@ -2298,8 +2319,8 @@ impl ScopeWalk {
     }
 
     /// The order of this walk's loads of its current query batch ([`WalkOrder`]; a call's,
-    /// [`HitLoads::order`], outlives its walk); `None` where LOSAT does not know whether the run
-    /// keeps one scope (`other`: two walks).
+    /// [`WalkIds`], outlives its walk); `None` where LOSAT does not know whether the run keeps one
+    /// scope (`other`: two walks).
     #[cfg(test)]
     pub fn order(&self) -> Option<WalkOrder<'_>> {
         self.other.is_none().then_some(WalkOrder {
@@ -6948,9 +6969,6 @@ pub struct HitLoads {
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18); not the pairwise reports and SAM yet, nor a
     /// run whose formats refuse a throw (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
-    /// The loader's `m_Ids` after the call's walk, with its query batch and the clock at that
-    /// batch's start ([`HitLoads::order`]; moved out of the walk, which ends with the call).
-    walk_ids: Option<(Option<usize>, u64, LoaderIds)>,
 }
 
 /// What a call's walk ([`HitLoads::of_call`]) loads besides its reports' own subjects, by report
@@ -7061,17 +7079,33 @@ impl HitLoads {
         identities: impl Fn(usize, usize) -> usize,
         call: &CallReads,
     ) -> Self {
+        Self::of_noted(before, run, reports, parsed, identities, call).0
+    }
+
+    /// [`HitLoads::of_call`] with the loader's `m_Ids` after the call's walk ([`WalkIds`]), for
+    /// the record of the call's batch, which reads the order of the walk's loads
+    /// (`common::database::TaxdbRun::note_loaded_with`; line DBID ord-hold). The caller keeps it
+    /// only until that note: a walk of many subjects holds as many handles, which no report
+    /// reads (`None` where the walk tells no order: two walks, `ScopeWalk::other`, or a run whose
+    /// formats refuse a throw and that loads one by one, in an order that LOSAT does not know,
+    /// `HitLoads::unordered`).
+    pub fn of_noted<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
+        before: LoadsBefore,
+        run: impl Into<FormatThrow>,
+        reports: impl IntoIterator<Item = (R, K)>,
+        parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
+        identities: impl Fn(usize, usize) -> usize,
+        call: &CallReads,
+    ) -> (Self, Option<WalkIds>) {
         let run = run.into();
         let reports: Vec<(ReportRead, ReportKeys)> = reports
             .into_iter()
             .map(|(read, keys)| (read.into(), keys.into()))
             .collect();
-        // A run whose formats refuse a throw loads one by one in an order that LOSAT does not
-        // know (`HitLoads::unordered`): such a walk tells the record no order.
         let unordered = matches!(run, FormatThrow::Refused(_))
             && reports.iter().any(|(read, _)| read.one_by_one);
         let mut walk = ScopeWalk::new(before, run.keeps_scope());
-        let mut loads = Self::after(
+        let loads = Self::after(
             &std::cell::Cell::new(false),
             &mut walk,
             (run, call),
@@ -7079,20 +7113,12 @@ impl HitLoads {
             parsed,
             identities,
         );
-        if walk.other.is_none() && !unordered {
-            loads.walk_ids = Some((walk.batch, walk.batch_start, walk.ids));
-        }
-        loads
-    }
-
-    /// The order of the loads of the call's walk ([`HitLoads::of_call`]; [`WalkOrder`]), for the
-    /// record of the batch (`common::database::TaxdbRun::note_loaded_with`).
-    pub fn order(&self) -> Option<WalkOrder<'_>> {
-        self.walk_ids.as_ref().map(|(batch, start, ids)| WalkOrder {
-            ids,
-            batch: *batch,
-            start: *start,
-        })
+        let ids = (walk.other.is_none() && !unordered).then(|| WalkIds {
+            batch: walk.batch,
+            start: walk.batch_start,
+            ids: walk.ids,
+        });
+        (loads, ids)
     }
 
     /// [`HitLoads::of`] of the reports `reports` that follow those whose loads ended the run where
@@ -7775,7 +7801,6 @@ impl HitLoads {
                 .filter_map(|(old, holder)| Some((key(old)?, holder)))
                 .collect(),
             writes_shown: self.writes_shown,
-            walk_ids: self.walk_ids,
         }
     }
 

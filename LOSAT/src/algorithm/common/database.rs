@@ -4286,7 +4286,9 @@ pub(crate) fn description_line_refusal(
 /// program that writes its reports batch by batch asks at each batch, after the prolog and the
 /// earlier batches, which NCBI writes as LOSAT does before it pads the line): for each query
 /// `0..num_queries` whose final hit list (`reported`, by rank) holds a sequence with parsed Seq-ids
-/// (`parsed`, by rank; `load_of` its load in the pairwise reports, `oid_of` its OID) whose line
+/// (`parsed`, by rank; `load_of` its load in the pairwise reports, `oid_of` its OID, which the
+/// refusal names; `None` for a Seq-align id of blast_formatter that no sequence holds,
+/// `ParsedSubject::of_unheld_id`, which names itself, `ParsedSubject::record_refusal`) whose line
 /// LOSAT does not write as NCBI, the sequences whose description lines its report shows
 /// (`described`, by rank: `pairwise::blastp_described_subjects`, the first `-num_descriptions`); a
 /// sequence below `-num_descriptions` prints no line and is not refused (review 1 of line RG-KB
@@ -4295,18 +4297,27 @@ pub(crate) fn description_line_refusal(
 /// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
 /// refusal (the running application's, also where it runs another program's strategy).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn refuse_described_lines(
+pub(crate) fn refuse_described_lines<O>(
     num_queries: usize,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
     load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
-    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
+    oid_of: impl Fn(u32) -> O,
     protein: bool,
     program: &str,
-) -> Result<()> {
+) -> Result<()>
+where
+    O: Into<Option<crate::seqdb::Oid>>,
+{
     match described_refusal(num_queries, reported, described, parsed, load_of, protein)? {
-        Some((rank, reason)) => Err(parsed_refusal(oid_of(rank), &reason, program)),
+        Some((rank, reason)) => Err(match oid_of(rank).into() {
+            Some(oid) => parsed_refusal(oid, &reason, program),
+            None => parsed[rank as usize]
+                .as_deref()
+                .expect("a refused subject has parsed ids")
+                .record_refusal(&reason, program),
+        }),
         None => Ok(()),
     }
 }

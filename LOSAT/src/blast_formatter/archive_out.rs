@@ -457,7 +457,7 @@ pub(super) fn write_archive(
     // A `FilterString` value that NCBI's `sscanf` did not store, which no later setter set again:
     // the options that NCBI writes hold what its memory held.
     if let Some(what) = algo_opts.undecided() {
-        return Err(Refusal::Undecided(what).into());
+        return Err(Refusal::Undecided(what.into()).into());
     }
     output.write_object(
         diag,
@@ -595,7 +595,7 @@ fn located_endpoint<'a>(
         tabular::Located::Found(entries) => entries,
         tabular::Located::Elsewhere { local: false } => return Err(Refusal::SeqLocQuery.into()),
         tabular::Located::Elsewhere { local: true } => {
-            return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
+            return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE.into()).into())
         }
     };
     // The loads in order, each at the scope's places after the loads before it (the scope of one
@@ -791,10 +791,10 @@ fn unwritable_archive(error: SerialError) -> anyhow::Error {
         SerialError::Unwritten(what) => Refusal::Unwritable(what, 11).into(),
         SerialError::OctetString => Refusal::Unwritable("an OCTET STRING", 11).into(),
         SerialError::NullElement => {
-            Refusal::Undecided("an element stated as NULL in a list").into()
+            Refusal::Undecided("an element stated as NULL in a list".into()).into()
         }
         SerialError::DelayedRead => Refusal::Undecided(
-            "a member read into a delay buffer of another format whose read fails",
+            "a member read into a delay buffer of another format whose read fails".into(),
         )
         .into(),
         other => other.into(),

@@ -129,8 +129,8 @@ struct PlannedQuery<'a> {
 }
 
 /// The subject of a run of a query's Seq-aligns: a source of the object's subjects
-/// (`Subjects::sources`, by index), or a Seq-align id that no Bioseq of an object without a
-/// database holds (`ScopeBioseqs::holds_none`), by its index among the object's such ids: NCBI's
+/// (`Subjects::sources`, by index), or an unheld Seq-align id (`Subjects::unheld`: no Bioseq of
+/// the request or of its database holds it), by its index among the object's such ids: NCBI's
 /// scope gets an empty Bioseq handle for it, read as LOSAT's search programs read a database
 /// sequence whose Bioseq the scope does not get (`ParsedSubject::of_unheld_id`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,9 +270,9 @@ pub(super) fn print_object(
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
     // Seq-align whose Seq-ids do not read (`ids_stop`): the report ends in that query's, after
-    // the queries before it. The Seq-align ids that no Bioseq of an object without a database
-    // holds (`ScopeBioseqs::holds_none`) are subjects of their own (`RunSubject::Unheld`), once
-    // each, which the prefetch did not load either (`prefetch_subjects`).
+    // the queries before it. The unheld Seq-align ids (`Subjects::unheld`) are subjects of their
+    // own (`RunSubject::Unheld`), once each, which the prefetch did not load either
+    // (`prefetch_subjects`).
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
     let mut planned_runs: Vec<Vec<RunSubject>> = Vec::with_capacity(sets.len());
     let mut unheld: Vec<ParsedSeqId> = Vec::new();
@@ -312,7 +312,7 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let source = if inputs.database.is_none() && scope.holds_none(id) {
+            let source = if subjects.unheld(inputs, &scope, id)? {
                 RunSubject::Unheld(match unheld.iter().position(|seen| seen == id) {
                     Some(at) => at,
                     None => {
@@ -403,13 +403,13 @@ pub(super) fn print_object(
             found
         };
         match db {
-            Some(db) => refuse_described_lines(
+            Some(_) => refuse_described_lines(
                 planned.len(),
                 reported,
                 |q| Ok(reported(q)),
                 &source_parsed,
                 |_| HitLoad::Loaded,
-                |at| shown[at as usize].oid.unwrap_or_else(|| db.oid(0)),
+                |at| shown[at as usize].oid,
                 protein_subjects,
                 PROGRAM,
             )?,

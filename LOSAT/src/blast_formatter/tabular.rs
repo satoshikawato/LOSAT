@@ -419,9 +419,42 @@ impl<'r> ScopeBioseqs<'_, 'r> {
 
     /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
     /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
-    pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
+    fn holds_none(&self, id: &ParsedSeqId) -> bool {
         self.queries_holding(id).is_empty() && self.subjects_holding(id).is_empty()
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
+/// Whether NCBI's GenBank data loader, the last place of blast_formatter's scope with a
+/// database, asks NCBI's servers for nothing of the Seq-id `id` (`CReadDispatcher::CannotProcess`):
+/// a local id, or a general id of the database `SRA` (in any case). Such an id that no query and
+/// no database sequence holds gets an empty Bioseq handle, offline (`Subjects::unheld`).
+fn genbank_loader_skips(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(_) => true,
+        ParsedSeqId::General(tag) => tag.db.eq_ignore_ascii_case(b"SRA"),
+        _ => false,
+    }
+}
+
+/// The refusal of a row of the unheld Seq-align subject id `id` (`Subjects::unheld`) in the
+/// formats `format`: NCBI's writer reads the letters of its empty Bioseq handle there and follows
+/// a null pointer (`CCoreException::eNullPtr`), whose post carries a stack trace of NCBI's own
+/// binary (probes 5A2-3 of a `-subject` archive and 5A2-7 of a `-db` archive, NCBI BLAST+
+/// 2.17.0, outfmt 6, 7, 10 and 20).
+fn unheld_row_refusal(id: &ParsedSeqId, format: &str) -> anyhow::Error {
+    let mut fasta = Vec::new();
+    crate::seqid::label::fasta(id, &mut fasta);
+    Refusal::Undecided(
+        format!(
+            "a row of the subject {}, which no sequence of the request or of its database holds, \
+             in the {format}: NCBI BLAST+ follows a null pointer there and stops with a stack \
+             trace of its own binary",
+            String::from_utf8_lossy(&fasta)
+        )
+        .into(),
+    )
+    .into()
 }
 
 /// Where a subject of the object's rows comes from.
@@ -508,6 +541,9 @@ impl<'db> Subjects<'db> {
             self.last = Some(at);
             return Ok(self.keys[at].1);
         }
+        if self.unheld(inputs, scope, id)? {
+            return Err(unheld_row_refusal(id, format));
+        }
         let source = match scope.queries_holding(id).as_slice() {
             [query] => SubjectSource::Query(*query),
             [_, _, ..] => {
@@ -559,6 +595,35 @@ impl<'db> Subjects<'db> {
         self.keys.push((id.clone(), index));
         self.last = Some(key_at);
         Ok(index)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
+    /// Whether NCBI's scope gets an empty Bioseq handle for the Seq-align subject id `id`, which
+    /// the writers show as NCBI shows it (`RunSubject::Unheld`, `HitSubject::Unscoped`,
+    /// `ParsedSubject::of_unheld_id`) and whose rows are refused (`unheld_row_refusal`): in an
+    /// object without a database, where no query and no `-subject` Bioseq of the request holds
+    /// it (`ScopeBioseqs::holds_none`); in an object with one, where no query holds it, the
+    /// database's lookup finds no sequence for it and NCBI's GenBank loader asks its servers for
+    /// nothing of it (`genbank_loader_skips`; any other id is NCBI's ask of its servers,
+    /// `Refusal::Database`; probe 5A2-6 of `-db` archives). An id that a Seq-align before found
+    /// is held.
+    pub(super) fn unheld(
+        &mut self,
+        inputs: &ObjectInputs<'db>,
+        scope: &ScopeBioseqs<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> Result<bool> {
+        if self.key_at.contains_key(id) {
+            return Ok(false);
+        }
+        let Some((_, db)) = inputs.database else {
+            return Ok(scope.holds_none(id));
+        };
+        if !genbank_loader_skips(id) || !scope.queries_holding(id).is_empty() {
+            return Ok(false);
+        }
+        let (lookup, _, _) = self.readers(db)?;
+        Ok(matches!(lookup.seqid_to_oid(id), Ok(None)))
     }
 
     /// The object's readers of the database `db`, opened at the first load.
@@ -653,7 +718,8 @@ const SCOPE_ELSEWHERE: &str =
 /// Seq-align subject id, or a query location's): the first OID of the restricted database's
 /// lookup (`seqid_to_oid`), its header read for `id` as the loader builds its Bioseq
 /// (`read_header_of_id`: the definition line that holds `id`, which can be another than the
-/// search programs' Seq-align id). Not found is NCBI's ask of its servers (`Refusal::Database`);
+/// search programs' Seq-align id). Not found is NCBI's ask of its servers (`Refusal::Database`
+/// naming the id; the callers take an unheld id first, `Subjects::unheld`);
 /// a lookup that throws, a header with a UTF8String, and a parsed header whose Bioseq NCBI's
 /// lookup or loader may not give as it is (`ParsedSubject::found`, `unfetchable`,
 /// `bioseq_load_throws`, `scope_finds_none`, or a Bioseq whose ids NCBI's scope does not find for
@@ -670,7 +736,13 @@ fn database_sequence(
     let oid = match lookup.seqid_to_oid(id) {
         Ok(Some(oid)) => oid,
         Ok(None) => {
-            return Err(Refusal::Database(String::from_utf8_lossy(name).into_owned()).into())
+            let mut missing = Vec::new();
+            crate::seqid::label::fasta(id, &mut missing);
+            return Err(Refusal::Database {
+                name: String::from_utf8_lossy(name).into_owned(),
+                missing: Some(String::from_utf8_lossy(&missing).into_owned()),
+            }
+            .into());
         }
         Err(_) => {
             return Err(refused_in(
@@ -1125,7 +1197,7 @@ pub(super) fn print_object(
                 Located::Found(queries) => queries,
                 Located::Elsewhere { local: false } => return Err(refused(LOCATED_ELSEWHERE)),
                 Located::Elsewhere { local: true } if commented => {
-                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
+                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE.into()).into())
                 }
                 Located::Elsewhere { local: true } => return Err(refused(LOCAL_ELSEWHERE_ROWS)),
             }
@@ -1779,15 +1851,15 @@ fn post_row_texts(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
 /// `BlastFormatter_PreFetchSequenceData` of one object, for every writer that prefetches
-/// (structured, tabular, pairwise): unless `PRE_FETCH_SEQS_LIMIT` (`limit`; `INT_MAX` loads as
-/// no value does, `s_PreFetchSeqs`) is 0 or below the count of the object's Seq-aligns, the ids
-/// and ranges of every Seq-align as the archive holds it (`prefetch_reads`), then the loads of
-/// their subjects in the Seq-aligns' order (`Subjects::index_of`). A subject id that no Bioseq of
-/// an object without a database holds (`ScopeBioseqs::holds_none`) loads nothing and throws
-/// nothing there: only a row or an alignment that reads it meets it (where the hit list cuts it,
-/// NCBI writes the rest; probe 5A2-3 M2). `None` where the prefetch is off, `Some(false)` where
-/// one of NCBI's exceptions ends the reads (NCBI posts its warning and loads nothing; the rows
-/// load their subjects), `Some(true)` where it loaded them.
+/// (structured, tabular, pairwise): unless `PRE_FETCH_SEQS_LIMIT` (`limit`; `INT_MAX` loads as no
+/// value does, `s_PreFetchSeqs`) is 0 or below the count of the object's Seq-aligns, the ids and
+/// ranges of every Seq-align as the archive holds it (`prefetch_reads`), then the loads of their
+/// subjects in the Seq-aligns' order (`Subjects::index_of`). An unheld subject id
+/// (`Subjects::unheld`: no Bioseq of the request or of its database holds it) loads nothing and
+/// throws nothing there: only a row or an alignment that reads it meets it (where the hit list cuts
+/// it, NCBI writes the rest; probe 5A2-3 M2). `None` where the prefetch is off, `Some(false)` where
+/// one of NCBI's exceptions ends the reads (NCBI posts its warning and loads nothing; the rows load
+/// their subjects), `Some(true)` where it loaded them.
 pub(super) fn prefetch_subjects<'db>(
     limit: Option<i32>,
     sets: &[std::ops::Range<usize>],
@@ -1812,7 +1884,7 @@ pub(super) fn prefetch_subjects<'db>(
     for set in sets {
         for &align in &alignments[set.clone()] {
             let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-            if inputs.database.is_none() && scope.holds_none(id) {
+            if subjects.unheld(inputs, scope, id)? {
                 continue;
             }
             subjects.index_of(inputs, scope, id, formats)?;
@@ -2416,17 +2488,16 @@ impl MadeMaps {
 /// (`s_ExtractSeqidsAndRanges`: the subject's id and `GetSeqRange` of its row, a Std-seg
 /// Seq-align's `std_range`, by id in `CompareOrdered` order, each id's in the order of the
 /// Seq-aligns; the range of a minus query row over a plus subject row (`GetSeqStrand`, a Std-seg
-/// Seq-align's of its first Std-seg, `std_strand`) taken back from the subject's length,
-/// `length - to_open` to `length - from + 1`), over which `CanResolveRange` makes the map of each subject that it
-/// reaches, interval by interval, and stops at the first throw (its catch, no warning): a map
-/// whose constructor throws, or an iteration of the interval that resolves a segment of
-/// 4294967295 letters (`SeqMap::plus_range_throws`). The maps change no length but of a Bioseq
-/// that declares 4294967295 letters (`MadeMaps::map_length`); without one nothing is read. The
-/// interval of a Seq-align id that no Bioseq of an object without a database holds
-/// (`ScopeBioseqs::holds_none`) ends the iteration there (`CSeqMap_CI` throws `Cannot resolve`,
-/// seq_map_ci.cpp:398-404). Where one is, ranges that NCBI does not read as these intervals, and
-/// Seq-ids that NCBI orders by their addresses, are refused, as a form that the formats
-/// `formats` do not write.
+/// Seq-align's of its first Std-seg, `std_strand`) taken back from the subject's length, `length -
+/// to_open` to `length - from + 1`), over which `CanResolveRange` makes the map of each subject
+/// that it reaches, interval by interval, and stops at the first throw (its catch, no warning): a
+/// map whose constructor throws, or an iteration of the interval that resolves a segment of
+/// 4294967295 letters (`SeqMap::plus_range_throws`). The maps change no length but of a Bioseq that
+/// declares 4294967295 letters (`MadeMaps::map_length`); without one nothing is read. The interval
+/// of an unheld Seq-align id (`Subjects::unheld`) ends the iteration there (`CSeqMap_CI` throws
+/// `Cannot resolve`, seq_map_ci.cpp:398-404). Where one is, ranges that NCBI does not read as these
+/// intervals, and Seq-ids that NCBI orders by their addresses, are refused, as a form that the
+/// formats `formats` do not write.
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:390-405
 pub(super) fn prefetch_maps<'db, 'r>(
     sets: &[std::ops::Range<usize>],
@@ -2481,7 +2552,7 @@ pub(super) fn prefetch_maps<'db, 'r>(
                 })?;
                 (from, to, ds.strands == [Strand::Minus, Strand::Plus])
             };
-            let s_idx = if inputs.database.is_none() && scope.holds_none(id) {
+            let s_idx = if subjects.unheld(inputs, scope, id)? {
                 None
             } else {
                 Some(subjects.index_of(inputs, scope, id, super::refusals::TABULAR_FORMATS)?)

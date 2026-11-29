@@ -551,7 +551,7 @@ impl<'r, 'o> Run<'r, 'o> {
             }
             Ok(Encoding::Other) => return Err(invalid_archive()),
             Err(GuessStop::Exception(exception)) => return Err(exception_error(&exception)),
-            Err(GuessStop::Undecided(what)) => return Err(Refusal::Undecided(what).into()),
+            Err(GuessStop::Undecided(what)) => return Err(Refusal::Undecided(what.into()).into()),
         };
         while let Some((read, posts)) = reader.next_archive() {
             for post in &posts {
@@ -1320,7 +1320,7 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
             };
             match query.choice() {
                 ("seq", bioseq) if bioseq.field(member::bioseq::ID).item(0).is_none() => {
-                    return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
+                    return Err(Refusal::Undecided(QUERY_WITHOUT_ID.into()).into())
                 }
                 ("seq", _) => 1,
                 _ => {
@@ -1346,14 +1346,14 @@ pub(super) fn check_queries(queries: &Queries) -> anyhow::Result<()> {
         Queries::BioseqSet(_) => {
             let bioseqs = queries.bioseqs();
             if bioseqs.iter().any(|bioseq| bioseq.ids().next().is_none()) {
-                return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into());
+                return Err(Refusal::Undecided(QUERY_WITHOUT_ID.into()).into());
             }
             bioseqs.len()
         }
     };
     if count == 0 {
         return Err(Refusal::Undecided(
-            "the scope of the first query of a request without a query",
+            "the scope of the first query of a request without a query".into(),
         )
         .into());
     }
@@ -1373,14 +1373,14 @@ fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
     let bioseqs = subject.bioseqs();
     for bioseq in &bioseqs {
         if bioseq.best_id().is_none() {
-            return Err(Refusal::Undecided("the best id of a subject that has none").into());
+            return Err(Refusal::Undecided("the best id of a subject that has none".into()).into());
         }
         if bioseq.length().is_none() {
             return Err(invalid_archive());
         }
     }
     if bioseqs.is_empty() {
-        return Err(Refusal::Undecided("the first subject of a request without one").into());
+        return Err(Refusal::Undecided("the first subject of a request without one".into()).into());
     }
     Ok(())
 }
@@ -1606,7 +1606,10 @@ fn open_database(
     warnings: &mut Vec<u8>,
 ) -> anyhow::Result<(Vec<u8>, SeqDb)> {
     let text = std::str::from_utf8(name)
-        .map_err(|_| Refusal::Database(String::from_utf8_lossy(name).into_owned()))?;
+        .map_err(|_| Refusal::Database {
+            name: String::from_utf8_lossy(name).into_owned(),
+            missing: None,
+        })?;
     let seqtype = if protein {
         SeqType::Protein
     } else {
@@ -1649,8 +1652,16 @@ fn remote_database(error: &SeqDbError, name: &str) -> anyhow::Error {
         Some(exception) if !exception.kind().starts_with("CSeqDBException::") => {
             NativeError::exception(exception).into()
         }
-        Some(_) => Refusal::Database(name.to_string()).into(),
-        None if error.ncbi_message().is_some() => Refusal::Database(name.to_string()).into(),
+        Some(_) => Refusal::Database {
+            name: name.to_string(),
+            missing: None,
+        }
+        .into(),
+        None if error.ncbi_message().is_some() => Refusal::Database {
+            name: name.to_string(),
+            missing: None,
+        }
+        .into(),
         None => database_error_of(error, PROGRAM),
     }
 }
@@ -1703,9 +1714,9 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
         Stop::Exception(exception) => exception_error(&exception),
         Stop::InvalidSelection { .. } | Stop::Unassigned { .. } => invalid_archive(),
         Stop::NullPointer(what) | Stop::Abort(what) | Stop::Undefined(what) => {
-            Refusal::Undecided(what).into()
+            Refusal::Undecided(what.into()).into()
         }
-        Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list").into(),
+        Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list".into()).into(),
     }
 }
 

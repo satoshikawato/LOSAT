@@ -47,12 +47,19 @@ pub(crate) enum Refusal {
     /// (`WRITTEN_FORMATS`).
     OutputFormat(i32),
     /// The database of an archive (its name) that NCBI's database reader does not open with the
-    /// archive's taxid list: NCBI's blast_formatter then asks NCBI's servers for its sequences.
-    Database(String),
+    /// archive's taxid list, or a Seq-align subject id (`missing`, in FASTA form) that the
+    /// opened database does not hold and that NCBI's GenBank loader asks for
+    /// (`tabular::database_sequence`; a local or `SRA` id that nothing holds is written, the
+    /// unheld id of `tabular::Subjects::unheld`): NCBI's blast_formatter then asks NCBI's
+    /// servers for its sequences.
+    Database {
+        name: String,
+        missing: Option<String>,
+    },
     /// An archive on which NCBI's code reads memory that the archive does not decide, follows a
     /// null pointer or aborts (`report::archive::read::Stop`, the format guess's undecided
     /// answer): what NCBI meets.
-    Undecided(&'static str),
+    Undecided(std::borrow::Cow<'static, str>),
     /// A form of a BLAST archive that LOSAT's reader does not read (its text).
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
@@ -112,9 +119,21 @@ impl Refusal {
                 super::PROGRAM,
                 written_formats()
             ),
-            Refusal::Database(name) => format!(
+            Refusal::Database {
+                name,
+                missing: None,
+            } => format!(
                 "the database '{name}' of the BLAST archive cannot be opened here; NCBI BLAST+ \
                  then asks NCBI's servers for its sequences, which is not supported by LOSAT's {}",
+                super::PROGRAM
+            ),
+            Refusal::Database {
+                name,
+                missing: Some(id),
+            } => format!(
+                "the subject {id} of the BLAST archive, which its database '{name}' does not \
+                 hold (NCBI BLAST+ then asks NCBI's servers for its sequence), is not supported \
+                 by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::Undecided(what) => format!(
@@ -185,7 +204,10 @@ impl Refusal {
         match self {
             Refusal::Rid => "`-rid`".to_string(),
             Refusal::OutputFormat(number) => format!("`{number}`"),
-            Refusal::Database(_) => "cannot be opened".to_string(),
+            Refusal::Database { missing: None, .. } => "cannot be opened".to_string(),
+            Refusal::Database {
+                missing: Some(_), ..
+            } => "does not hold".to_string(),
             Refusal::Undecided(_) => "no defined result".to_string(),
             Refusal::UnreadArchive(_) => "form that LOSAT does not read".to_string(),
             Refusal::FatalMessage => "severity Fatal".to_string(),
@@ -235,8 +257,15 @@ pub(crate) fn documented() -> Vec<Refusal> {
     let mut refusals = vec![Refusal::Rid];
     refusals.extend(NCBI_FORMATS.into_iter().filter_map(output_format));
     refusals.extend([
-        Refusal::Database(String::new()),
-        Refusal::Undecided(""),
+        Refusal::Database {
+            name: String::new(),
+            missing: None,
+        },
+        Refusal::Database {
+            name: String::new(),
+            missing: Some(String::new()),
+        },
+        Refusal::Undecided("".into()),
         Refusal::UnreadArchive(String::new()),
         Refusal::FatalMessage,
         Refusal::Prefetch,

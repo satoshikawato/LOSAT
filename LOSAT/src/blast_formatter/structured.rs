@@ -663,8 +663,8 @@ impl Document {
         }
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
-        // The Seq-align subject ids that NCBI's scope of an object without a database gets no
-        // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
+        // The unheld Seq-align subject ids, for which NCBI's scope gets no Bioseq
+        // (`Subjects::unheld`), in FASTA form: the `Hit` of each is the
         // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         let ungapped = !self.head.formatter.gapped;
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
@@ -686,7 +686,7 @@ impl Document {
                         list.push(align);
                     }
                 } else {
-                    let subject = if inputs.database.is_none() && scope.holds_none(sid) {
+                    let subject = if subjects.unheld(&inputs, &scope, sid)? {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
                         let at = unscoped.iter().position(|seen| *seen == fasta_id);

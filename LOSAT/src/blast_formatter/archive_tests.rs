@@ -100,7 +100,7 @@ fn exceptions_end_the_run_as_catch_all_s_branches() {
     // addresses (`read::Stop::NullElement`).
     assert_eq!(
         stop_error(Stop::NullElement).downcast_ref::<Refusal>(),
-        Some(&Refusal::Undecided("an element stated as NULL in a list"))
+        Some(&Refusal::Undecided("an element stated as NULL in a list".into()))
     );
 }
 

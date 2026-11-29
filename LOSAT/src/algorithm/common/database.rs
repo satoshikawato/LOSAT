@@ -1299,18 +1299,42 @@ impl StoredTitle {
 
 /// The name of the source `source` of a database sequence without parsed Seq-ids (`oid` gives its
 /// OID, which a refusal names), from which NCBI makes its empty title; `Err` with LOSAT's refusal
-/// of a source that it refuses (`SourceTaxname::Refused`; `program` names the program).
+/// of a source that it refuses (`SourceTaxname::Refused`; `program` names the program), the
+/// refusal of the sequence's load for `SourceTaxname::NullMapped` ([`null_mapped_refusal`]).
 pub(crate) fn source_name(
     source: &crate::report::defline::SourceTaxname,
     oid: impl Fn() -> crate::seqdb::Oid,
     program: &str,
 ) -> Result<Option<std::sync::Arc<[u8]>>> {
-    source.name().map_err(|reason| {
-        anyhow::anyhow!(
+    source.name().map_err(|reason| match source.null_mapped() {
+        Some(lookup) => null_mapped_refusal(lookup, program),
+        None => anyhow::anyhow!(
             "database sequence {} has {reason}; this is not supported by LOSAT's {program}",
             oid()
-        )
+        ),
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169
+/// LOSAT's refusal of the title that NCBI makes from the source of a database sequence, with or
+/// without parsed Seq-ids, whose taxid's lookup `lookup` reads a record of an empty `taxdb.btd`
+/// (`SourceTaxname::NullMapped`; `program` names the program). NCBI's load of the sequence looks
+/// up the names of every taxid of its definition lines before any title is made, and crashes
+/// there: so the refusal is the load's ([`taxdb_error`] of the lookup's
+/// `SeqDbError::TaxdbNullMap`), in its words in every program and format, a [`TaxonomyRefusal`]
+/// of a step where NCBI crashes, which fails the query batch that shows the title
+/// ([`batch_loads_error`]; line DBID rf-1 review 1 M1). Made by [`source_name`] (stored titles),
+/// [`check_shown_parsed_subject`] (parsed Seq-ids, line DBID rf-2) and TBLASTN's
+/// `database::title_stop`.
+pub(crate) fn null_mapped_refusal(
+    lookup: &crate::report::defline::NullMappedLookup,
+    program: &str,
+) -> anyhow::Error {
+    let error = SeqDbError::TaxdbNullMap {
+        path: lookup.path.to_path_buf(),
+        message: lookup.message.to_string(),
+    };
+    taxdb_error(error, program)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2310
@@ -2984,17 +3008,24 @@ impl<'a> HeaderReader<'a> {
             match taxdb.lookup(taxid, messages) {
             Ok(TaxLookup::Named(names)) => Ok(Some(names)),
             Ok(TaxLookup::NotInIndex | TaxLookup::Unnamed) => Ok(None),
-            Ok(TaxLookup::PastMapping(_)) => Err(
+            Ok(TaxLookup::PastMapping(_)) => Err(SourceTaxname::Refused(
                 "a title that NCBI BLAST+ makes from its taxid with the taxonomy database (an empty one, or the end of a protein title ending in ']'), whose lookup of that taxid reads the record past NCBI BLAST+'s mapping of taxdb.btd (NCBI BLAST+ 2.17.0 reads memory past its mapping there: its bytes, or whether it faults, depend on its memory map)",
-            ),
-            Err(_) => Err(
-                "a title that NCBI BLAST+ makes from its taxid with the taxonomy database (an empty one, or the end of a protein title ending in ']'), whose lookup of that taxid reads a record of an empty taxdb.btd (NCBI BLAST+ 2.17.0 maps the file as a null pointer and reads unmapped memory)",
-            ),
+            )),
+            // NCBI crashes at the sequence's load (`SourceTaxname::NullMapped`).
+            Err(SeqDbError::TaxdbNullMap { path, message }) => Err(SourceTaxname::NullMapped(
+                crate::report::defline::NullMappedLookup {
+                    path: path.into(),
+                    message: message.into(),
+                },
+            )),
+            Err(_) => Err(SourceTaxname::Refused(
+                crate::report::defline::NULL_MAPPED_SOURCE,
+            )),
         }
         };
         match self.source_names.names(taxid, &mut Vec::new(), lookup) {
             Ok(names) => SourceTaxname::of_names(&names),
-            Err(reason) => SourceTaxname::Refused(reason),
+            Err(refused) => refused,
         }
     }
 
@@ -3157,9 +3188,15 @@ impl<'a> HeaderReader<'a> {
                             resolution.gives_keys = loader_keeps(&set, subject)
                                 .then(|| subject.shown_keys(&set, sequence));
                             // Where `x_GetOid` keeps it and no line holds the id, `GetBioseq`
-                            // throws (`scope_bioseq`): NCBI's prefetch stops there.
-                            resolution.gives_throws =
-                                other_bioseq(&set, other, subject).is_some_and(|read| read.throws);
+                            // throws (`scope_bioseq`): NCBI's prefetch stops there, and with the
+                            // prefetch off its formats catch the throw with that sequence's
+                            // length (`given_length`).
+                            if other_bioseq(&set, other, subject).is_some_and(|read| read.throws) {
+                                match self.given_length(other) {
+                                    Ok(length) => resolution.gives_throws = Some(length),
+                                    Err(error) => return failed(resolution, error),
+                                }
+                            }
                         }
                         Some(FoundInstead::Sequence(sequence))
                     }
@@ -3171,6 +3208,21 @@ impl<'a> HeaderReader<'a> {
                 self.unrecorded_holders(subject, ordinal, Some((lookup, first)));
         }
         resolution
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The length of the sequence `ordinal` that the lookup of a Seq-align id gives
+    /// (`GetSequenceLength`: `GetSeqLength` of the OID that `SeqidToOid` gives), in the database's
+    /// letters: residues of a protein, bases of a nucleotide (read from the index, and for a
+    /// nucleotide the last byte of its packed bases; `ScopeResolution::gives_throws`).
+    fn given_length(&self, ordinal: u32) -> std::result::Result<usize, SeqDbError> {
+        match self.db.seqtype() {
+            SeqType::Protein => self
+                .db
+                .protein_length(ordinal)
+                .map(|residues| residues as usize),
+            SeqType::Nucleotide => self.db.nucleotide_length(ordinal),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396
@@ -4121,7 +4173,10 @@ const LONG_DESCRIPTION_ID: &str = "has an outfmt 0 description id longer than 65
 /// PD-LOSAT-NCBI-DEFECTS has BLASTN, TBLASTN and TBLASTX stop such a nucleotide title at the end
 /// of the string, as for a database without parsed Seq-ids), a title
 /// that NCBI makes from a source that LOSAT refuses (`ParsedSubject::source`,
-/// `SourceTaxname::Refused`), and one that it makes from the
+/// `SourceTaxname::Refused`; `SourceTaxname::NullMapped`, where NCBI crashes at the sequence's
+/// load, is the load's refusal, [`null_mapped_refusal`], which fails the query batch that shows
+/// the title), and one
+/// that it makes from the
 /// taxids of the same record that it can show for the sequence where `taxdb.bti` is found
 /// (`taxdb_found`, `ParsedSubject::generated_title_fetched`). A title made from the sequence's
 /// own source names its organism, and a generated heading title ending in `]` gets its end from
@@ -4158,6 +4213,12 @@ pub(crate) fn check_shown_parsed_subject(
             .map_err(|reason| parsed_refusal(oid(), &reason, program))?;
     }
     if let Err(reason) = subject.source().name() {
+        // A lookup that reads a record of an empty `taxdb.btd`, where NCBI crashes at the
+        // sequence's load: the load's refusal, which fails the query batch that shows the title,
+        // as for a sequence without parsed Seq-ids ([`null_mapped_refusal`]).
+        if let Some(lookup) = subject.source().null_mapped() {
+            return Err(null_mapped_refusal(lookup, program));
+        }
         return Err(parsed_refusal(oid(), &format!("has {reason}"), program));
     }
     Ok(())
@@ -7373,6 +7434,11 @@ pub(crate) struct TaxonomyRefusal {
     /// does not open (`SeqDbError::TaxdbThrows`): NCBI's load throws there, which its prefetch
     /// catches ([`batch_prefetch`]) and its reports do not read as LOSAT does.
     load_throws: bool,
+    /// The refusal is of a lookup that reads a record of an empty `taxdb.btd`
+    /// (`SeqDbError::TaxdbNullMap`), or of a title made from the source that such a lookup names
+    /// (`report::defline::SourceTaxname::NullMapped`, [`null_mapped_refusal`]), where NCBI
+    /// crashes ([`batch_loads_error`]).
+    ncbi_crashes: bool,
 }
 
 impl TaxonomyRefusal {
@@ -7382,6 +7448,52 @@ impl TaxonomyRefusal {
         error
             .downcast_ref::<TaxonomyRefusal>()
             .is_some_and(|refusal| refusal.load_throws)
+    }
+
+    /// Whether `error` is the refusal of a lookup where NCBI crashes
+    /// ([`TaxonomyRefusal::ncbi_crashes`]), which fails the query batch whose loads make it after
+    /// the reports of the batches before ([`batch_loads_error`]); a run that holds its BLAST XML,
+    /// XML2 or JSON document writes what it holds of those batches (BLASTX,
+    /// `blast_xml::drops_held_document`). Any other refusal is returned as it is: each program's
+    /// loop places it, after the reports of the batches before in BLASTN's and TBLASTX's streams
+    /// (TBLASTX: D-SO-5), before the run's first byte where the program models every batch first.
+    pub(crate) fn fails_its_batch(error: &anyhow::Error) -> bool {
+        error
+            .downcast_ref::<TaxonomyRefusal>()
+            .is_some_and(|refusal| refusal.ncbi_crashes)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-790
+/// The error `error` of the loads of the query batch whose first query is `query` (in the
+/// numbering of the search call that makes them: its prefetch, and where that is off or fails its
+/// reports' reads of the subjects one by one and the lookups of their rows), as every search
+/// program's batch loop takes it. LOSAT's refusal of a lookup that reads a record of an empty
+/// `taxdb.btd` ([`TaxonomyRefusal::ncbi_crashes`]) is of a step where NCBI crashes: NCBI's
+/// mapping of the file is a null pointer, and its run ends at that load, after it wrote the reports
+/// of the batches before. So the refusal fails that batch
+/// (`blastinput::app::ErrorAfterBatchReports`, as NCBI's own error of a lookup of the batch's
+/// prefetch does, [`prefetch_stop`]): the prologs, the reports of the batches before without the
+/// epilog, then the refusal, in every program and format (line DBID rf-1, DECISIONS 62 (22), the
+/// Owner's form of 2026-11-16 for line RG's Q-X2c). Any other error is returned as it is.
+pub(crate) fn batch_loads_error(query: usize, error: anyhow::Error) -> anyhow::Error {
+    if TaxonomyRefusal::fails_its_batch(&error) {
+        return ErrorAfterBatchReports::of_batch(query, error).into();
+    }
+    error
+}
+
+/// [`batch_loads_error`] for a program that models every batch's loads before it writes a report
+/// and ends the run at the failing batch itself (TBLASTN): `Ok` with the batch of the searched
+/// queries `span` and the error that it fails with, `Err` with any other error.
+pub(crate) fn batch_loads_failure(
+    span: std::ops::Range<usize>,
+    error: anyhow::Error,
+) -> Result<(std::ops::Range<usize>, anyhow::Error)> {
+    match batch_loads_error(span.start, error).downcast::<ErrorAfterBatchReports>() {
+        Ok(failure) => Ok((span, failure.error)),
+        Err(error) => Err(error),
     }
 }
 
@@ -7417,14 +7529,17 @@ fn taxdb_error(error: SeqDbError, program: &str) -> anyhow::Error {
                  file readable, or move it off the BLASTDB path"
             ),
             load_throws: true,
+            ncbi_crashes: false,
         });
     }
-    let refused = matches!(error, SeqDbError::Unsupported { .. });
+    let ncbi_crashes = matches!(error, SeqDbError::TaxdbNullMap { .. });
+    let refused = ncbi_crashes || matches!(error, SeqDbError::Unsupported { .. });
     let error = database_error(error, program);
     if refused {
         anyhow::Error::new(TaxonomyRefusal {
             text: format!("{error:#}"),
             load_throws: false,
+            ncbi_crashes,
         })
     } else {
         error
@@ -7860,7 +7975,9 @@ pub(crate) fn tabular_names<'t>(
 /// so a run that fetches none is not refused: TBLASTN makes every batch's lookups before any
 /// report, and BLASTN's and TBLASTX's report streams write a later batch's refusal after the
 /// reports of the batches before, as their other refusals of a batch's reported subjects
-/// (BLASTN's `x_rpt_stream`, TBLASTX's `report_stream`). The caller writes the
+/// (BLASTN's `x_rpt_stream`, TBLASTX's `report_stream`); a lookup that reads a record of an empty
+/// `taxdb.btd`, where NCBI crashes, fails its batch after the reports of the batches before in
+/// every program ([`batch_loads_error`]). The caller writes the
 /// text after the reader's messages of the batch and before the warnings of its first query,
 /// where NCBI's prefetch comes. Empty, and nothing read, without `taxdb.bti` on the search
 /// path. A taxonomy database that LOSAT cannot read as NCBI does is refused as in
@@ -8959,6 +9076,7 @@ impl XmlReportsBefore<'_> {
             anyhow::Error::new(TaxonomyRefusal {
                 text: refusal.to_string(),
                 load_throws: false,
+                ncbi_crashes: false,
             })
         })?;
         Ok((!left.is_empty()).then_some(left))
@@ -8994,6 +9112,59 @@ fn prefetched_subjects<'s>(
     (map, reached)
 }
 
+/// Whether NCBI's prefetch of a query batch whose reported sequences are `subjects` (in any
+/// order; psiblast's whole traceback hit lists) stops the run with its `BLAST Database error`
+/// ([`batch_prefetch`]), in the scope of `queries`: [`stops_before_failure`] of the subjects that
+/// it reaches, in the map of them all ([`prefetched_subjects`]). The one answer of the batch,
+/// for [`batch_prefetch`] and for the programs that cut their reports there (BLASTP's and
+/// psiblast's `ListedTitles::prefetch_stop`, TBLASTN's `prefetch_stop`, BLASTX's
+/// `ReportedSubjects::for_batch`).
+pub(crate) fn batch_stops<'s>(
+    db: &SeqDb,
+    subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
+    queries: &PrefetchQueries<'_>,
+) -> bool {
+    let subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
+    if !subjects.iter().any(PrefetchSubject::stops) {
+        return false;
+    }
+    let (map, reached) = prefetched_subjects(db, subjects, queries);
+    stops_before_failure(db, &reached, map)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-396 (cited
+// at `prefetch_stop`)
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:767-788
+// The loads go in the order of the map's handles, and the first lookup that throws ends them: one
+// that throws on its id with an exception that the prefetch catches (its warning; the reports
+// then read the subjects one by one), one that fails on a file or whose Bioseq's build throws
+// with a `CSeqDBException` that it rethrows (the run stops). Whichever comes first decides.
+/// Whether the prefetch of a batch whose reached subjects are `subjects` (`map`: [`batch_map`] of
+/// the whole batch, [`prefetched_subjects`]) stops: one of them stops it
+/// ([`PrefetchSubject::stops`]), unless a lookup that throws on its id
+/// (`ParsedSubject::prefetch_fails`) surely comes before every stopping one (`Yes` in the order of
+/// the stopping batch's loads, [`load_before_stop`]), which ends the loads there: the batch's
+/// prefetch fails, and its reports read the stopping subjects one by one, as where it is off
+/// (review of the merge of line DBID pfoff-9, M1). Where such a lookup may come before a stop or
+/// not, the batch stops, and [`prefetch_stop`] refuses it.
+fn stops_before_failure(
+    db: &SeqDb,
+    subjects: &[PrefetchSubject<'_>],
+    map: Option<&'static str>,
+) -> bool {
+    let fails = |subject: &PrefetchSubject<'_>| {
+        subject.parsed.is_some_and(|parsed| parsed.prefetch_fails())
+    };
+    if !subjects.iter().any(PrefetchSubject::stops) || !subjects.iter().any(fails) {
+        return subjects.iter().any(PrefetchSubject::stops);
+    }
+    !load_before_stop(db, subjects, map)
+        .at_first_stop()
+        .iter()
+        .zip(subjects)
+        .any(|(before, subject)| *before == LoadBeforeStop::Yes && fails(subject))
+}
+
 /// NCBI's prefetch of one query batch's reported subjects on standard error, for a first format
 /// that prefetches ([`prefetches_subjects`]) and a batch whose prefetch is on: the posts of the
 /// taxonomy database's texts of the loads (those of [`prefetch_messages`], none without
@@ -9024,7 +9195,10 @@ fn prefetched_subjects<'s>(
 /// exception, as in a list of version 5 databases with and without the accession table, or the
 /// build of the Bioseq of the sequence that the lookup gives) stops the run there, unless a query
 /// of the batch's scope takes its place (`ParsedSubject::hidden_by_query`, which leaves the
-/// subject out of the prefetch's lookups and loads, not out of its map: [`prefetched_subjects`]): `Err` with an [`ErrorAfterBatchReports`] of the query that `queries` names
+/// subject out of the prefetch's lookups and loads, not out of its map: [`prefetched_subjects`])
+/// or a lookup that throws on its id surely comes before it (the prefetch fails there, and the
+/// stopping subject is a load after the failure, not made: [`stops_before_failure`], the batch's
+/// one answer, [`batch_stops`]): `Err` with an [`ErrorAfterBatchReports`] of the query that `queries` names
 /// (`PrefetchQueries::error_query`) whose error is NCBI's `BLAST Database error: <message>`
 /// (exit status 2), after the texts of the loads that NCBI's prefetch makes before it in the order
 /// of the batch's Seq-id handles ([`load_before_stop`]). Each program writes then what NCBI wrote
@@ -9048,8 +9222,31 @@ pub(crate) fn batch_prefetch<'s, 'b>(
     program: &str,
     queries: &PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
-    let (map, subjects) = prefetched_subjects(db, subjects, queries);
-    if subjects.iter().any(PrefetchSubject::stops) {
+    batch_prefetch_reading(db, run, before, (subjects, &|_| true), program, queries)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3346-3366 (cited at `batch_map`)
+/// [`batch_prefetch`] of a batch whose prefetch reads, of its subjects `subjects` (whose Seq-align
+/// ids NCBI's map counts, `GetBioseqHandles`' ids: one that a query hides or that the lookup
+/// finds nowhere too), those for which `reads` holds (by ordinal id): psiblast's traceback hit
+/// lists, of which `ListedTitles::prefetched_ranks` keeps those that the prefetch reads (review of
+/// the merge of line DBID pfoff-9, L1).
+pub(crate) fn batch_prefetch_reading<'s, 'b>(
+    db: &SeqDb,
+    run: &TaxdbRun,
+    before: impl IntoIterator<Item = (usize, PrefetchSubject<'b>)>,
+    (subjects, reads): (
+        impl IntoIterator<Item = PrefetchSubject<'s>>,
+        &dyn Fn(u32) -> bool,
+    ),
+    program: &str,
+    queries: &PrefetchQueries<'_>,
+) -> Result<crate::report::diag_log::Posts> {
+    let (map, mut subjects) = prefetched_subjects(db, subjects, queries);
+    let stops = stops_before_failure(db, &subjects, map);
+    // The loads that it reads; not a stopping one after the failure.
+    subjects.retain(|subject| reads(subject.ordinal) && (stops || !subject.stops()));
+    if stops {
         let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
             db, run, &loads, &subjects, map, program, queries,
@@ -9183,7 +9380,7 @@ pub(crate) fn batch_prefetch<'s, 'b>(
             fails = true;
             Vec::new()
         }
-        reads => reads?,
+        reads => reads.map_err(|error| batch_loads_error(queries.error_query, error))?,
     };
     if let Some(failure) = &failure {
         // NCBI's warning of a UTF8String header before the failure is not a text of the
@@ -10017,7 +10214,6 @@ impl LoadOrder {
     }
 
     /// [`LoadOrder::before`] where the loads end at the first stopping lookup.
-    #[cfg(test)]
     fn at_first_stop(&self) -> Vec<LoadBeforeStop> {
         let first = self.first_stop_key();
         self.before(first, first)
@@ -10064,7 +10260,7 @@ impl LoadOrder {
 // find a query (`refuse_id_of_a_query`'s keys, `QueryScopeKeys::own` and `weak`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
 /// Why NCBI's prefetch may never make the lookup of the Seq-align id of the stopping subject
-/// `ordinal` (`parsed`) of the batch of `queries` that fails with its exception (reviews 1 to 3 of
+/// `parsed` of the batch of `queries` that fails with its exception (reviews 1 to 3 of
 /// line DBID loadord, line DBID DECISIONS 60 (5) to (10)), and what NCBI then loads instead:
 /// NCBI's scope finds a query by its id before it asks the BLAST database's data loader, and that
 /// loader keeps every Seq-id of each sequence that the run has loaded (`RegisterIds`) and gives
@@ -10087,6 +10283,13 @@ impl LoadOrder {
 ///   any such sequence whose own lookup does not fail (found in the LMDB files that have the
 ///   accession table, [`crate::seqdb::lookup::SeqidLookup::in_indexed_files`]).
 ///
+/// None of these sequences is a reason where its load by the id throws as the lookup's does
+/// (`ParsedSubject::throws_alike_from`): the sequence that the lookup gives, whose Bioseq's build
+/// throws (`ParsedSubject::bioseq_load_throws`), which `x_GetOid` gives from `m_Ids` as from the
+/// lookup, so the prefetch stops there the same way (review of line DBID pf9b, M1: the dual
+/// record that a batch before loaded, whose throwing load registered the id, for a subject whose
+/// lookup gives it). A sequence that `m_Ids` holds spares a lookup that fails on a file.
+///
 /// The sequences that may then be given instead are each of those that hold such an id
 /// ([`StopUnsure::instead`]), loaded by the stopping id where the batch's loads go on to a later
 /// stop ([`prefetch_stop`]). `None`: NCBI looks it up.
@@ -10096,7 +10299,6 @@ fn stop_lookup_unsure(
     subjects: &[PrefetchSubject<'_>],
     before: &[LoadBeforeStop],
     queries: &PrefetchQueries<'_>,
-    ordinal: u32,
     parsed: &crate::report::db_subject::ParsedSubject,
 ) -> Result<Option<StopUnsure>> {
     let keys = parsed.query_scope_keys();
@@ -10116,6 +10318,13 @@ fn stop_lookup_unsure(
             instead.push(oid);
         }
     };
+    // A sequence that the data loader gives for the id without the lookup is a reason only where
+    // its load by the id does not throw as the stop does (`ParsedSubject::throws_alike_from`: the
+    // sequence that the lookup gives, whose Bioseq's build throws the same exception at the same
+    // place; review of line DBID pf9b, M1); its OID.
+    let other_load = |sequence: crate::seqdb::DbSequence| {
+        (!parsed.throws_alike_from(sequence)).then(|| db.oid(sequence.ordinal()).get())
+    };
     // A load of the batch that may come before the stop registers the blob that its lookup
     // gives (`ParsedSubject::registered_by`; an id without a handle that a function can know
     // may be any of them).
@@ -10125,12 +10334,10 @@ fn stop_lookup_unsure(
             continue;
         }
         let given = match subject.parsed {
-            Some(other) => parsed
-                .registered_by(other)
-                .map(|given| db.oid(given.ordinal()).get()),
-            None => unknown_handle.then(|| db.oid(subject.ordinal).get()),
+            Some(other) => parsed.registered_by(other),
+            None => unknown_handle.then(|| db.sequence(subject.ordinal)),
         };
-        if let Some(oid) = given {
+        if let Some(oid) = given.and_then(other_load) {
             give(oid, &|| {
                 format!(
                 "a load of the batch's prefetch that may come before it gives a sequence of the database (OID {oid}) that holds an id that NCBI's Seq-id handles take for it, which registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup"
@@ -10138,17 +10345,14 @@ fn stop_lookup_unsure(
             });
         }
     }
-    let own = db.oid(ordinal).get();
     // The data loader's record of the run's loads before the batch (`ScopeRecord`): the
     // sequences that registered the id's handle there, the last one (each where a note of
     // several registered it).
-    for sequence in record.registrants_of(parsed) {
-        let oid = db.oid(sequence.ordinal()).get();
-        if oid != own {
-            give(oid, &|| {
-                format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and the run loaded that sequence before the batch: its load there registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
-            });
-        }
+    let registrants = record.registrants_of(parsed);
+    for oid in registrants.into_iter().filter_map(other_load) {
+        give(oid, &|| {
+            format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and the run loaded that sequence before the batch: its load there registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
+        });
     }
     // After calls whose loads nothing recorded, every other holder whose own lookup does not
     // fail (`HeaderReader::unrecorded_holders`, found in the LMDB files that have the accession
@@ -10156,7 +10360,7 @@ fn stop_lookup_unsure(
     if record.after_unrecorded_calls() {
         match parsed.unrecorded_loader() {
             Ok(holders) => {
-                for oid in holders.iter().map(|holder| db.oid(holder.ordinal()).get()) {
+                for oid in holders.iter().copied().filter_map(other_load) {
                     give(oid, &|| {
                         format!("another sequence of the database (OID {oid}) holds an id that NCBI's Seq-id handles take for it, and a load of that sequence by its own Seq-align id in a call of the run before this one, whose reports LOSAT has no record of here, registers the id in NCBI's BLAST database data loader, which then gives that sequence for it without the lookup")
                     });
@@ -10270,14 +10474,13 @@ fn prefetch_stop(
         if sure.is_some_and(|(last, _)| key > last) {
             break;
         }
-        let (ordinal, parsed, _) = stopping(index);
+        let (_, parsed, _) = stopping(index);
         match stop_lookup_unsure(
             db,
             record,
             subjects,
             &order.before(first, key),
             queries,
-            ordinal,
             parsed,
         ) {
             Ok(None) => {
@@ -10334,7 +10537,9 @@ fn prefetch_stop(
         *before != LoadBeforeStop::No
             && subject.parsed.is_some_and(|parsed| parsed.prefetch_fails())
     }) {
-        return refuse("another of its subjects has an id whose lookup throws, which the prefetch catches and which ends its loads, and which comes before it or may");
+        // One that surely comes before every stop makes the batch a failed prefetch
+        // (`stops_before_failure`).
+        return refuse("another of its subjects has an id whose lookup throws, which the prefetch catches and which ends its loads, and which may come before it");
     }
     // The loads before the stop, then those whose order LOSAT does not know, then the sequences
     // that a skipped stopping lookup is given instead (loaded by that stopping id). The bytes of a
@@ -10423,7 +10628,7 @@ fn prefetch_stop(
             });
         match read {
             Ok(reads) => reads,
-            Err(error) => return error,
+            Err(error) => return batch_loads_error(queries.error_query, error),
         }
     };
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1440-1466

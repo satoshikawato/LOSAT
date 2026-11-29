@@ -897,6 +897,152 @@ fn a_taxonomy_file_that_throws_is_a_refusal_that_the_prefetch_alone_catches() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+/// A lookup that reads a record of an empty taxdb.btd (NCBI maps it as a null pointer and
+/// crashes there) fails the query batch whose loads make it, after the reports of the batches
+/// before (`batch_loads_error`, line DBID rf-1), in the words of LOSAT's refusal of the database;
+/// a record past the mapping of a file that is not empty (NCBI's bytes depend on its memory map),
+/// a file that throws, and any other error are returned as they are.
+#[test]
+fn a_lookup_of_a_null_mapped_record_fails_its_batch_after_the_reports_before() {
+    let path = std::path::PathBuf::from("/d/taxdb.btd");
+    let message = "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end of \
+                   the file (0 bytes); NCBI BLAST+ reads unmapped memory (it maps the empty file \
+                   as a null pointer)";
+    let crash = taxdb_error(
+        SeqDbError::TaxdbNullMap {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    let words = format!("{crash:#}");
+    let unsupported = taxdb_error(
+        SeqDbError::Unsupported {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    // The words of the refusal are the database refusal's.
+    assert_eq!(words, format!("{unsupported:#}"));
+    let failed = batch_loads_error(3, crash);
+    let failure = failed
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the failure of the batch");
+    assert_eq!(failure.query, Some(3));
+    assert!(failure.error.is::<TaxonomyRefusal>());
+    assert_eq!(format!("{failed:#}"), words);
+    // NCBI's mapping of a file that is not empty: a refusal, not a failure of the batch.
+    let past = batch_loads_error(3, unsupported);
+    assert!(past.is::<TaxonomyRefusal>(), "{past:#}");
+    let throws = batch_loads_error(
+        3,
+        taxdb_error(
+            SeqDbError::TaxdbThrows {
+                path: path.clone(),
+                reason: "Permission denied".to_owned(),
+                exception: Box::new(crate::ncbi_exception::NcbiException::new(
+                    crate::ncbi_exception::ThrowSite {
+                        file: "src/corelib/ncbifile.cpp",
+                        line: 5945,
+                        kind: "CFileException::eMemoryMap",
+                        function: Some("ncbi::CMemoryFileMap::x_Open"),
+                    },
+                    "CMemoryFile: Cannot memory map file '/d/taxdb.btd':Permission denied",
+                )),
+            },
+            "TBLASTN",
+        ),
+    );
+    assert!(TaxonomyRefusal::of_load_that_throws(&throws));
+    let other = batch_loads_error(3, anyhow::anyhow!("another error"));
+    assert!(!other.is::<ErrorAfterBatchReports>());
+    assert_eq!(other.to_string(), "another error");
+    // A title made from the source that such a lookup names (`SourceTaxname::NullMapped`): NCBI
+    // crashes at the sequence's load, before any title is made, so the refusal is the load's, in
+    // its words, and fails the batch that shows the title (TBLASTN's `title_stop`, through
+    // `batch_loads_failure`; line DBID rf-1 review 1 M1).
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    let oid = crate::seqdb::Oid::of_unrestricted(3);
+    let lookup = NullMappedLookup {
+        path: path.as_path().into(),
+        message: message.into(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(lookup);
+    let title = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{title:#}"), words);
+    let (span, failure) = batch_loads_failure(2..4, title).expect("the failure of the batch");
+    assert_eq!(span, 2..4);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    // A title made from a record past NCBI's mapping of a file that is not empty: a refusal, not a
+    // failure of the batch.
+    let past = source_name(&SourceTaxname::Refused("a record"), || oid, "TBLASTN").unwrap_err();
+    let past = batch_loads_failure(2..4, past).expect_err("not a failure of the batch");
+    assert!(!past.is::<TaxonomyRefusal>(), "{past:#}");
+}
+
+/// Line DBID rf-2: the same title of a sequence with parsed Seq-ids (an empty title with taxid
+/// 9606, as `tests/db_search/multidb/rf2n`), which outfmt 0 to 4 make from its source: the pairwise
+/// check refuses it with the refusal of the sequence's load, in the words of a sequence without
+/// parsed Seq-ids, as a failure of the batch that shows it (`null_mapped_refusal`); a source that
+/// LOSAT refuses for another reason stays a `ParsedRefusal`, which comes before the run's first
+/// byte, and a load that throws shows no title (NCBI loads nothing, so it does not crash).
+#[test]
+fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
+    use crate::report::db_subject::{HitLoad, ParsedSubject};
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let subject = |source: SourceTaxname| {
+        let id = crate::seqid::model::ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(b"XM_820003".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        });
+        let defline = BlastDefline {
+            title: Some(Vec::new()),
+            ids: vec![id],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        };
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![defline],
+            utf8: false,
+        })
+        .unwrap()
+        .with_source(false, |taxid| {
+            assert_eq!(taxid, 9606);
+            source
+        })
+    };
+    let oid = crate::seqdb::Oid::of_unrestricted(0);
+    let check = |source, load| {
+        check_pairwise_parsed(&subject(source), load, false, false, || oid, "TBLASTN")
+    };
+    let error = SeqDbError::TaxdbNullMap {
+        path: "/d/taxdb.btd".into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .to_owned(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(NullMappedLookup {
+        path: std::path::Path::new("/d/taxdb.btd").into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .into(),
+    });
+    let crash = check(null_mapped.clone(), HitLoad::Loaded).unwrap_err();
+    assert!(TaxonomyRefusal::fails_its_batch(&crash));
+    let stored = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{crash:#}"), format!("{stored:#}"));
+    let load = taxdb_error(error, "TBLASTN");
+    assert_eq!(format!("{crash:#}"), format!("{load:#}"));
+    let (span, failure) = batch_loads_failure(1..2, crash).expect("the failure of the batch");
+    assert_eq!(span, 1..2);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    let refused = check(SourceTaxname::Refused("a record"), HitLoad::Loaded).unwrap_err();
+    assert!(refused.is::<ParsedRefusal>(), "{refused:#}");
+    assert!(check(null_mapped, HitLoad::Throws).is_ok());
+}
+
 // RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process

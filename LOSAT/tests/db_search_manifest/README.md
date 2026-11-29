@@ -29,7 +29,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   - A covers part ` | ncbi-threads: 1` records a row where NCBI's run at `-num_threads N` ends by a signal or its
     three runs differ (an NCBI-defect exception that PD-LOSAT-NCBI-DEFECTS must list): the row keeps the 1-thread
     expectation at every count, `freeze --threads N` does not run it, and `check` refuses an `n<N>` file of it.
-    Without the record, such a run (or a signal) stops `freeze --threads N` with an error naming the exception.
+    Without the record, such a run (or a signal) makes `freeze --threads N` exit non-zero after the other rows, naming each such row and the exception (it leaves that row's `n<N>` files as they are).
   - A plain `freeze` (no `--threads`) refreezes the N-thread freezes of the rows it selects, each at its own N,
     which NCBI runs only with N online CPUs. If a selected `ncbi` row has an `n<N>` with N above the host's online
     CPUs, `freeze` stops before any run and writes nothing, and lists the rows: freeze them on a host with N CPUs,
@@ -38,7 +38,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
     manifest row, of a row of the contract above (copy, near, device, valgrind, rps, `-subject`, `ncbi-threads: 1`,
     rejection), a file that is not `<row_id>.out`, `.err` or `.rc`, or a freeze without its `.out` or `.rc`.
   - `check`'s last line ends `threads_skipped=K`: the number of rows with no expectation at the run's thread count
-    (`threads-skip`; a row with an `n4` freeze, checked with `--threads 4` on a host with 2 CPUs, runs at 2 threads and is skipped). A run that
+    (`threads-skip`; a row with an `n4` freeze, checked with `--threads 4` on a host with 2 CPUs, is skipped, not run). A run that
     skips rows says so, and `ci_fast_regressions.py` prints them as `threads-skip` lines and in its summary.
 - `kind ncbi` with `ncbi-near: ROW_ID` in covers (after a ` | `): the expectation is the frozen bytes and columns of the
   `ncbi` row ROW_ID, NCBI's run of a near input (the mask one letter shorter, in TBLASTN and TBLASTX the fewest bases

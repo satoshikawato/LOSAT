@@ -662,6 +662,18 @@ class DbSearchFixtureTests(unittest.TestCase):
                 out.write_bytes(stdout)
                 self.assertEqual(db_fixtures.check_row(row, losat, 1, env)[0], status, len(stdout))
 
+    def test_every_row_with_the_1_thread_record_is_named_in_the_ncbi_defects_decision(self):
+        # `ncbi-threads: 1` is an NCBI-defect exception, which the Owner reserves: the row must be in the PD.
+        decision = (Path(__file__).resolve().parents[2] / "docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md").read_text()
+
+        def unnamed(rows):
+            return [row["row_id"] for row in rows if db_fixtures.one_thread_record(row)
+                    and row["row_id"] not in decision]
+        self.assertEqual(unnamed(db_fixtures.read_manifest()[1]), [])
+        # the test sees a row that has the record and no entry
+        stand_in = {"row_id": "db.ps.stand_in_for_h2_6", "covers": f"x | {db_fixtures.ONE_THREAD_RECORD}"}
+        self.assertEqual(unnamed([stand_in]), ["db.ps.stand_in_for_h2_6"])
+
 
 def pairwise_report(query: str, hits: list[str]) -> str:
     """A query's report of NCBI's outfmt 0 (the shape of BLASTP 2.17.0's), with one alignment per hit."""
@@ -836,19 +848,85 @@ class ThreadFreezeRuleTests(unittest.TestCase):
         self.assertEqual(self.n4(), {})
 
     def test_a_subject_row_keeps_the_1_thread_expectation(self):
-        # NCBI runs a -subject search on one thread and says so at more (`IGNORED_THREADS`): no n4, and one that
-        # exists stops the freeze.
-        self.row(db="subject:tests/s.faa")
-        warning = f"Warning: [psiblast] {db_fixtures.IGNORED_THREADS.decode()}\n"
-        self.spec({1: self.ONE, 4: {**self.ONE, "err": warning}})
+        # NCBI runs a -subject search on one thread (`IGNORED_THREADS`): a rule of `threads_contract`, so that
+        # `freeze --threads 4` does not run it, `check` refuses an n4 file of it, and one that exists stops the
+        # freeze.
+        row = self.row(db="subject:tests/s.faa")
+        self.spec({1: self.ONE, 4: self.ONE})
         self.freeze()
-        self.assertIn("n4 kept 1-thread expectation: NCBI runs a -subject search on one thread", self.freeze(4))
-        self.assertIn("-subject", self.ran()[-1])
-        self.assertEqual(self.n4(), {})
+        self.assertEqual(db_fixtures.threads_contract(row), "NCBI runs a -subject search on one thread")
+        self.ran()
+        self.assertEqual((self.freeze(4), self.ran(), self.n4()), ("", [], {}))
         self.put("n4/db.ps.n.rc")
+        self.put("n4/db.ps.n.out")
+        with self.assertRaisesRegex(SystemExit, "no N-thread freeze .*db.ps.n keeps the 1-thread expectation "
+                                                r"\(NCBI runs a -subject search on one thread\)"):
+            self.check(4)
         with self.assertRaisesRegex(SystemExit, "db.ps.n: NCBI runs a -subject search on one thread, but it has a "
                                                 "4-thread freeze"):
             self.freeze(4)
+
+    def test_a_row_that_is_no_subject_row_but_gets_the_ignored_threads_warning_stops_the_freeze(self):
+        # The guard behind the static `-subject` rule: NCBI says it ignores -num_threads for a row the rule misses.
+        self.row()
+        warning = f"Warning: [psiblast] {db_fixtures.IGNORED_THREADS.decode()}\n"
+        self.spec({1: self.ONE, 4: {**self.ONE, "err": warning}})
+        self.freeze()
+        with self.assertRaisesRegex(SystemExit, "db.ps.n: NCBI ignores -num_threads, but the row is no `subject:` row"):
+            self.freeze(4)
+
+    def test_freeze_threads_goes_on_after_a_row_whose_runs_signal_or_differ_and_ends_non_zero(self):
+        # A sweep names every row without an N-thread expectation at once: the rows around them are frozen, the
+        # files of the problem rows stay as they were, and the exit is not 0 (a plain freeze still stops at the
+        # first such row: test_three_runs_that_differ_stop_the_freeze).
+        self.row("db.ps.a")
+        self.row("db.ps.sig")
+        self.row("db.ps.race")
+        self.row("db.ps.z")
+        self.spec({1: self.ONE, 4: self.FOUR})
+        self.freeze()
+        self.put("n4/db.ps.sig.rc", b"9\n")
+        self.put("n4/db.ps.sig.out", b"old\n")
+        self.spec({1: self.ONE, 4: self.FOUR})
+        by_row = {"db.ps.sig": {"out": "part", "signal": 15}, "db.ps.race": {**self.FOUR, "race": True}}
+        real = db_fixtures.ncbi_row_run
+        def run(row, command, env):
+            self.spec({1: self.ONE, 4: by_row.get(row["row_id"], self.FOUR)})
+            return real(row, command, env)
+        out = io.StringIO()
+        with unittest.mock.patch.object(db_fixtures, "ncbi_row_run", run), contextlib.redirect_stdout(out), \
+                self.assertRaises(SystemExit) as stopped:
+            db_fixtures.freeze(argparse.Namespace(ncbi_bin=str(self.bin), program="", only="", threads=4, valgrind=""))
+        message = str(stopped.exception.code)
+        self.assertIn("2 rows have no N-thread expectation at 4 threads", message)
+        self.assertIn("db.ps.sig: NCBI ended a run at -num_threads 4 by signal 15", message)
+        self.assertIn("db.ps.race: NCBI's three runs at -num_threads 4 differ", message)
+        self.assertNotEqual(stopped.exception.code, 0)
+        for row_id in ("db.ps.a", "db.ps.z"):
+            self.assertIn(f"{row_id}\tn4: rc=3", out.getvalue())
+            self.assertEqual(self.n4()[f"{row_id}.out"], b"four\n")
+        self.assertEqual((self.n4()["db.ps.sig.rc"], self.n4()["db.ps.sig.out"]), (b"9\n", b"old\n"))
+        self.assertNotIn("db.ps.race.out", self.n4())
+
+    def test_a_rejection_row_with_side_files_is_refused_only_where_it_takes_ncbi_stdout(self):
+        # `ncbi-stderr` alone (side files from the near row) freezes NCBI's stderr up to its exception report; a
+        # rejection row with NCBI's own stdout and side files is refused.
+        near = self.row("db.ps.near", outfmt="13")
+        report = "pre\nError: NCBI C++ Exception:\n  rest\n"
+        self.spec({1: {**self.ONE, "err": report, "rc": 3}})
+        rejection = self.row("db.ps.rej", kind="losat-rejection", outfmt="13", files="xinclude", rc="3",
+                             covers="x | ncbi-near: db.ps.near first 2 bytes | ncbi-stderr")
+        self.freeze()
+        self.assertEqual(((self.frozen / "db.ps.rej.err").read_bytes(), self.ran()[0][0]), (b"pre\n", "psiblast"))
+        self.assertTrue(rejection["stderr_sha256"])
+        own = self.row("db.ps.own", kind="losat-rejection", outfmt="13", files="xinclude", rc="3",
+                       stdout_bytes="2", covers="x | ncbi-stderr")
+        with self.assertRaisesRegex(SystemExit, "db.ps.own: a rejection row with side files takes them from an "
+                                                "ncbi-near row"):
+            self.freeze(only="db.ps.own")
+        self.assertEqual(self.ran(), [])
+        self.assertIs(own["stdout_bytes"], "2")
+        self.assertIsNotNone(near)
 
     def test_side_and_pssm_files_that_differ_at_more_threads_stop_the_freeze(self):
         # `check` compares a row's master, side and PSSM files with its manifest cells at every thread count.
@@ -1538,6 +1616,41 @@ class RunTasksTests(unittest.TestCase):
             self.assertEqual(log.read_text(), "b-out\nb-err")
             self.assertEqual(list(seconds), ["a", "b", "c"])
             self.assertEqual(skipped, {})
+
+    def test_the_rows_a_task_skipped_are_returned_by_task_name(self):
+        # `skipped` of a task whose script exits 0 too; a task with no skipped row is left out.
+        ok = ["import sys; sys.exit(0)"]
+        skipping = fast.Task("x", [sys.executable, "-c", *ok], lambda result: [], skipped=lambda result: ["db.x", "db.y"])
+        failing = fast.Task("y", [sys.executable, "-c", "import sys; sys.exit(1)"],
+                            lambda result: ["y exit 1"], skipped=lambda result: ["db.z"])
+        plain = self.task("w", *ok)
+        failures, _, skipped = fast.run_tasks([skipping, failing, plain], 3)
+        self.assertEqual((failures, skipped), (["y exit 1"], {"x": ["db.x", "db.y"], "y": ["db.z"]}))
+
+    def test_main_reports_the_skipped_rows_in_summary_json_and_the_final_line(self):
+        skipping = fast.Task("db psiblast", [sys.executable, "-c", "pass"], lambda result: [],
+                             skipped=lambda result: [f"db.r{n}" for n in range(7)])
+        with tempfile.TemporaryDirectory() as tmp:
+            out, losat = Path(tmp) / "out", Path(tmp) / "losat"
+            losat.write_bytes(b"losat")
+            printed = io.StringIO()
+            with unittest.mock.patch.object(sys, "argv", ["ci_fast_regressions.py", "--losat", str(losat),
+                                                          "--out", str(out), "--programs", "psiblast", "--jobs", "1"]), \
+                    unittest.mock.patch.object(fast, "stage_lexical_fixtures"), \
+                    unittest.mock.patch.object(fast.capture_outputs, "all_cases", lambda programs: []), \
+                    unittest.mock.patch.object(fast, "run_capture", lambda *a: []), \
+                    unittest.mock.patch.object(fast, "check_rows", lambda *a: ([], [])), \
+                    unittest.mock.patch.object(fast, "check_startup_trace_notice", lambda losat: []), \
+                    unittest.mock.patch.object(fast, "fixture_tasks", lambda *a: [skipping]), \
+                    unittest.mock.patch.object(fast, "fasta_input_tasks", lambda *a: []), \
+                    contextlib.redirect_stdout(printed):
+                self.assertEqual(fast.main(), 0)
+            summary = json.loads((out / "summary.json").read_text())
+        rows = [f"db.r{n}" for n in range(7)]
+        self.assertEqual(summary["threads_skipped"], {"db psiblast": rows})
+        self.assertIn("threads-skip: db psiblast: 7 rows not compared", printed.getvalue())
+        self.assertIn("db.r4 ...", printed.getvalue())
+        self.assertRegex(printed.getvalue(), r"0 failures, 0 allowed known mismatches, 7 threads-skip rows -> ")
 
     def test_the_tasks_run_at_once(self):
         # Each task writes its flag, then waits (at most 60 s) for the other's: both pass only when they run

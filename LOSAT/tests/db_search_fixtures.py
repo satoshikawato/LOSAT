@@ -62,8 +62,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   have none (`threads_contract`): the rows of rpsblast and rpstblastn, the copy, device, valgrind and near rows,
   `-subject` searches (NCBI runs them on one thread, `IGNORED_THREADS`), and a row whose covers cell has a part
   ` | ncbi-threads: 1`, the record of a row where NCBI's run at `-num_threads N` ends by a signal or its runs
-  differ (an NCBI-defect exception, which PD-LOSAT-NCBI-DEFECTS must list; `freeze --threads N` stops at such a
-  run of a row without it). `check` refuses to start where fixtures/db_search/n<N>/ holds a file that is not an
+  differ (an NCBI-defect exception, which PD-LOSAT-NCBI-DEFECTS must list; `freeze --threads N` goes on with the other
+  rows and ends non-zero, naming each such row, where a row without it has such a run). `check` refuses to start where fixtures/db_search/n<N>/ holds a file that is not an
   N-thread freeze of a row without that contract (`stray_thread_freezes`: a file of no manifest row, of a row
   that keeps the 1-thread expectation, or a freeze without its `.out` or `.rc`).
 - a `ncbi` row whose `covers` cell has `ncbi-near: ROW_ID` (up to a ` | ` or the end of the cell): the expectation
@@ -1375,9 +1375,19 @@ def freeze(args: argparse.Namespace) -> int:
     if threads != 1:
         # The N-thread freezes alone; the manifest stays as it is.
         refuse_thread_count(threads)
+        # A row whose N-thread NCBI runs signal or differ (`ThreadRunProblem`) keeps its files as they are; the
+        # sweep goes on with the other rows and ends with every such row, so that it need not start again.
+        problems = []
         for row in rows:
             if selected(row, args):
-                freeze_threads(row, ncbi_bin, env, threads)
+                try:
+                    freeze_threads(row, ncbi_bin, env, threads)
+                except ThreadRunProblem as problem:
+                    print(f"{row['row_id']}\tn{threads} not frozen: {problem}")
+                    problems.append(str(problem))
+        if problems:
+            raise SystemExit(f"{len(problems)} rows have no N-thread expectation at {threads} threads; "
+                             "the other rows are frozen:\n" + "\n".join(problems))
         return 0
     # A plain freeze refreezes the N-thread freezes of its rows (below), each at its N, which NCBI runs only with N
     # online CPUs: decided before any run, so that the freeze does not stop after it rewrote the files of some rows
@@ -1400,7 +1410,7 @@ def freeze(args: argparse.Namespace) -> int:
             # to its exception report (`ncbi_stderr`), from NCBI's run of the row as an `ncbi` row's (`ncbi_row_run`:
             # an RPS row with BLASTDB the inflated database). A rejection row with side files takes them and its
             # stdout from a near row (`rejection_side_problems`), and one with NCBI's stdout writes no `{db_dir}`.
-            if xinclude.wants_files(row):
+            if own_stdout and xinclude.wants_files(row):
                 raise SystemExit(f"{row['row_id']}: a rejection row with side files takes them from an ncbi-near row")
             if rps_dir_token(row):
                 raise SystemExit(f"{row['row_id']}: a rejection row with NCBI's stdout writes no {{db_dir}}")
@@ -1615,8 +1625,8 @@ def one_thread_record(row: dict[str, str]) -> bool:
 def threads_contract(row: dict[str, str]) -> str | None:
     """Why `row` has no N-thread freeze (`freeze_threads`), or None: the rows other than an `ncbi` row of its own run
     (a near row compares with its near row's freezes, `frozen_id`), the copy rows (the cut of a frozen whole
-    output, `freeze_copies`), the rows frozen under valgrind or on a failing device, the rows of rpsblast and
-    rpstblastn, whose output is NCBI's `-num_threads 1` at every thread count (docs/manual/src/programs/rpsblast.md,
+    output, `freeze_copies`), the rows frozen under valgrind or on a failing device, the `-subject` rows (NCBI runs
+    them on one thread, `IGNORED_THREADS`), the rows of rpsblast and rpstblastn, whose output is NCBI's `-num_threads 1` at every thread count (docs/manual/src/programs/rpsblast.md,
     rpstblastn.md: NCBI's multi-thread runs can differ from it), and the rows recorded with `ncbi-threads: 1`
     (`one_thread_record`: NCBI's N-thread run ends by a signal or changes from run to run)."""
     if row["kind"] != "ncbi" or near_row_id(row):
@@ -1631,6 +1641,8 @@ def threads_contract(row: dict[str, str]) -> str | None:
         return f"{row['program']}'s output is NCBI's -num_threads 1 at every thread count"
     if one_thread_record(row):
         return f"recorded with {ONE_THREAD_RECORD!r}"
+    if row["db"].startswith("subject:"):
+        return "NCBI runs a -subject search on one thread"
     return None
 
 
@@ -1642,15 +1654,21 @@ def refuse_thread_count(threads: int) -> None:
                          "(NCBI runs min(N, online CPUs) threads)")
 
 
+class ThreadRunProblem(SystemExit):
+    """An N-thread NCBI run of a row that ends by a signal or differs from run to run (`freeze_threads`): a
+    `freeze --threads N` collects these rows and goes on, a plain `freeze` stops at the first."""
+
+
 def freeze_threads(row: dict[str, str], ncbi_bin: Path, env: dict[str, str], threads: int) -> None:
     """The `threads`-thread freeze (N > 1) of `row`: NCBI's run at `-num_threads N`, three times; where its exit
     status, stdout or stderr is not the row's 1-thread freeze, the files FROZEN/n<N>/<row_id>.out, .err (only
     when stderr is not empty) and .rc, else none. Its master and side files or PSSM files must be the row's 1-thread
-    ones (its manifest cells), which `check` compares at every thread count. A row of `threads_contract` (not run)
-    and a `-subject` row (NCBI runs it on one thread: `IGNORED_THREADS`) keep the 1-thread expectation: no N files,
-    and an N freeze they have stops the freeze. A run that ends by a signal or three runs that differ stop the
-    freeze: such a row keeps NCBI's 1-thread bytes at N threads only with its record, `ncbi-threads: 1`
-    (`one_thread_record`), an NCBI-defect exception, never by itself."""
+    ones (its manifest cells), which `check` compares at every thread count. A row of `threads_contract` (not run;
+    a `-subject` row too: NCBI runs it on one thread) keeps the 1-thread expectation: no N files, and an N freeze
+    it has stops the freeze. A run of any other row that prints `IGNORED_THREADS` stops the freeze. A run that
+    ends by a signal or three runs that differ raise `ThreadRunProblem` before the row's files are touched
+    (`freeze --threads N` collects them and goes on): such a row keeps NCBI's 1-thread bytes at N threads only with
+    its record, `ncbi-threads: 1` (`one_thread_record`), an NCBI-defect exception, never by itself."""
     refuse_thread_count(threads)
     row_id, directory = row["row_id"], FROZEN / f"n{threads}"
     reason = threads_contract(row)
@@ -1665,17 +1683,16 @@ def freeze_threads(row: dict[str, str], ncbi_bin: Path, env: dict[str, str], thr
                  != (got.run.returncode, got.out, got.err, side_cells(row, got)) for run in runs[1:]):
             problem = f"NCBI's three runs at -num_threads {threads} differ"
         if problem is not None:
-            raise SystemExit(f"{row_id}: {problem}, which is no expectation; a row keeps NCBI's -num_threads 1 bytes "
+            raise ThreadRunProblem(f"{row_id}: {problem}, which is no expectation; a row keeps NCBI's -num_threads 1 bytes "
                              f"at more threads only with a part ' | {ONE_THREAD_RECORD}' of its covers cell (an "
                              "NCBI-defect exception, which docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md must list; "
                              "LOSAT/tests/db_search_manifest/README.md)")
         if IGNORED_THREADS in got.err:
-            reason = "NCBI runs a -subject search on one thread"
+            raise SystemExit(f"{row_id}: NCBI ignores -num_threads, but the row is no `subject:` row "
+                             "(`threads_contract`)")
     if reason is not None:
         if (directory / f"{row_id}.rc").exists():
             raise SystemExit(f"{row_id}: {reason}, but it has a {threads}-thread freeze in {directory}")
-        if threads_contract(row) is None:
-            print(f"{row_id}\tn{threads} kept 1-thread expectation: {reason}")
         return
     if got.written is not None and (found := xinclude.defects(got.written)):
         raise SystemExit(f"{row_id} at {threads} threads: {'; '.join(found)}")

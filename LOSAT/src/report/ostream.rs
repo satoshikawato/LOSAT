@@ -1300,7 +1300,7 @@ impl ReportStream {
         out_file: Option<std::fs::File>,
         program: &'static str,
         outfmt: impl AsRef<[u8]>,
-        strategy: Option<&crate::report::archive::StrategyExport>,
+        strategy: Option<&crate::report::archive::strategy::StrategyExport>,
     ) -> Self {
         let number = crate::blastinput::app::parse_formatting_string(outfmt)
             .map_or(0, |choice| choice.number);

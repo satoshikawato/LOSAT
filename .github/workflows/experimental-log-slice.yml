@@ -1,0 +1,294 @@
+name: Experimental exact scalar logarithm slice dispatch
+
+on:
+  push:
+    branches: [experiment/ncbi-log-slice-20261129]
+    paths:
+      - .github/workflows/experimental-log-slice.yml
+      - experiments/log_slice_20261129/**
+      - LOSAT/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: losat-log-slice-experiment-20261129
+  cancel-in-progress: true
+
+env:
+  BASELINE_SHA: c5df90e6ec0054fca22d2174942b76112d6b3ac6
+  CARGO_INCREMENTAL: "0"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  LC_ALL: C
+  LANG: C
+  TZ: UTC
+  NODE_NO_WARNINGS: "1"
+
+jobs:
+  preflight:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-log-slice-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Exact source and fixed-baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Exact repository formatter
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Strict format check and reviewed source contract before expensive builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/log-slice-preflight
+          python3 experiments/log_slice_20261129/ci_log_slice_preflight.py \
+            --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/log-slice-preflight"
+      - name: Preserve preflight evidence and exact rustfmt patch on failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-preflight-${{ github.sha }}
+          path: evidence/log-slice-preflight/
+          if-no-files-found: error
+          retention-days: 1
+
+  baseline_build:
+    needs: [preflight]
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-log-slice-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      baseline_binary_sha256: ${{ steps.build.outputs.baseline_binary_sha256 }}
+      baseline_manifest_sha256: ${{ steps.build.outputs.baseline_manifest_sha256 }}
+    steps:
+      - name: Candidate harness and exact fixed-baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Baseline build dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-log-slice-20261129-v1
+          shared-key: fixed-baseline-build
+          key: c5df90e6ec0054fca22d2174942b76112d6b3ac6
+          workspaces: LOSAT -> ../targets/log-slice-baseline-command
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Build fixed baseline concurrently with semantic gates
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/log-slice-baseline-build
+          python3 experiments/log_slice_20261129/ci_log_slice_baseline.py \
+            --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/log-slice-baseline-build"
+      - name: Preserve baseline build text evidence and executable receipt
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-baseline-build-evidence-${{ github.sha }}
+          path: evidence/log-slice-baseline-build/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Short-lived baseline executable for this run only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-executable-baseline-${{ github.sha }}
+          path: build-handoff/log-slice-baseline/
+          if-no-files-found: error
+          retention-days: 1
+
+  native_gate:
+    needs: [preflight]
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-log-slice-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      log_slice_reached: ${{ steps.gate.outputs.log_slice_reached }}
+      candidate_binary_sha256: ${{ steps.gate.outputs.candidate_binary_sha256 }}
+      candidate_manifest_sha256: ${{ steps.gate.outputs.candidate_manifest_sha256 }}
+    steps:
+      - name: Exact candidate and fixed baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Repository Rust
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Native test and command build dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-log-slice-20261129-v1
+          shared-key: native-gate
+          key: ${{ github.sha }}
+          workspaces: |
+            LOSAT -> ../targets/log-slice-native-unit
+            LOSAT -> ../targets/log-slice-native-command
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Exact units FP confinement and normal diagnostic NCBI comparisons
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/log-slice-native
+          flock "$RUNNER_TEMP/losat-log-slice-oracle.lock" \
+            python3 experiments/log_slice_20261129/ci_log_slice_gates.py \
+            --target native --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/log-slice-native"
+      - name: Preserve native text evidence on failure too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-native-${{ github.sha }}
+          path: evidence/log-slice-native/
+          if-no-files-found: error
+          retention-days: 1
+      - name: Short-lived exact gated candidate executable for this run only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-executable-candidate-${{ github.sha }}
+          path: build-handoff/log-slice-candidate/
+          if-no-files-found: error
+          retention-days: 1
+
+  wasm_gate:
+    needs: [preflight]
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-log-slice-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Same candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Serial WASI with existing SIMD flags
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+      - name: Existing command WASI Node runner
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.21.0
+      - name: WASI dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-log-slice-20261129-v1
+          shared-key: wasm-gates
+          workspaces: |
+            LOSAT -> ../targets/log-slice-wasm-unit
+            LOSAT -> ../targets/log-slice-wasm-command
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Nine shared exact tests and four-mode CLI parity
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/log-slice-wasm
+          flock "$RUNNER_TEMP/losat-log-slice-oracle.lock" \
+            python3 experiments/log_slice_20261129/ci_log_slice_gates.py \
+            --target wasm --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/log-slice-wasm"
+      - name: Preserve WASI text evidence on failure too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-wasm-${{ github.sha }}
+          path: evidence/log-slice-wasm/
+          if-no-files-found: error
+          retention-days: 1
+
+  formal:
+    needs: [baseline_build, native_gate, wasm_gate]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      github.ref == 'refs/heads/experiment/ncbi-log-slice-20261129' &&
+      needs.baseline_build.result == 'success' &&
+      needs.native_gate.result == 'success' && needs.wasm_gate.result == 'success' &&
+      needs.native_gate.outputs.log_slice_reached == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Same candidate and fixed baseline source identities
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify producing toolchain identity without rebuilding
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Native exact-output FP contract and dispatch evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-log-slice-native-${{ github.sha }}
+          path: prior-gates/log-slice-native
+      - name: WASI exact-output evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-log-slice-wasm-${{ github.sha }}
+          path: prior-gates/log-slice-wasm
+      - name: Fixed baseline build evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-log-slice-baseline-build-evidence-${{ github.sha }}
+          path: prior-gates/log-slice-baseline-build
+      - name: Exact candidate executable from the successful native gate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-log-slice-executable-candidate-${{ github.sha }}
+          path: downloaded-binaries/log-slice-candidate
+      - name: Concurrently built fixed baseline executable
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-log-slice-executable-baseline-${{ github.sha }}
+          path: downloaded-binaries/log-slice-baseline
+      - name: Validate executable handoffs then quiet three-state full CLI measurements
+        env:
+          BASELINE_BINARY_SHA256: ${{ needs.baseline_build.outputs.baseline_binary_sha256 }}
+          BASELINE_MANIFEST_SHA256: ${{ needs.baseline_build.outputs.baseline_manifest_sha256 }}
+          CANDIDATE_MANIFEST_SHA256: ${{ needs.native_gate.outputs.candidate_manifest_sha256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/log-slice-formal
+          flock "$RUNNER_TEMP/losat-log-slice-oracle.lock" \
+            python3 experiments/log_slice_20261129/ci_log_slice_formal.py \
+            --repo "$GITHUB_WORKSPACE" --evidence "$GITHUB_WORKSPACE/evidence/log-slice-formal" \
+            --native-gate "$GITHUB_WORKSPACE/prior-gates/log-slice-native" \
+            --wasm-gate "$GITHUB_WORKSPACE/prior-gates/log-slice-wasm" \
+            --baseline-build "$GITHUB_WORKSPACE/prior-gates/log-slice-baseline-build" \
+            --candidate-bundle "$GITHUB_WORKSPACE/downloaded-binaries/log-slice-candidate" \
+            --baseline-bundle "$GITHUB_WORKSPACE/downloaded-binaries/log-slice-baseline" \
+            --baseline-binary-sha256 "$BASELINE_BINARY_SHA256" \
+            --baseline-manifest-sha256 "$BASELINE_MANIFEST_SHA256" \
+            --candidate-manifest-sha256 "$CANDIDATE_MANIFEST_SHA256"
+      - name: Preserve raw time RSS preparation comparisons and binary identity receipts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-log-slice-formal-${{ github.sha }}
+          path: evidence/log-slice-formal/
+          if-no-files-found: error
+          retention-days: 1

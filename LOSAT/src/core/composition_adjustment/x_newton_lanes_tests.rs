@@ -584,9 +584,7 @@ fn x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise() {
         checked += size;
     }
     for (round, lane) in [(0usize, 3usize), (2, 1), (5, 2)] {
-        let batch: Vec<usize> = (0..9)
-            .map(|i| (round + 11 * i) % problems.len())
-            .collect();
+        let batch: Vec<usize> = (0..9).map(|i| (round + 11 * i) % problems.len()).collect();
         let inputs: Vec<NewtonInput> = batch.iter().map(|&p| problems[p].clone()).collect();
         let mut plain = vec![NewtonOutput::new(); batch.len()];
         poison_f4_workspace(&mut retained_plain, 0x7ff8_0000_0000_91b3);
@@ -602,7 +600,12 @@ fn x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise() {
         FORCE_LITERAL.with(|flag| flag.set(Some((round, lane))));
         solve_batch4_pooled(&inputs, &mut pooled);
         FORCE_LITERAL.with(|flag| flag.set(None));
-        check_batch("retained dispatch F4 literal factor", &batch, &pooled, &want);
+        check_batch(
+            "retained dispatch F4 literal factor",
+            &batch,
+            &pooled,
+            &want,
+        );
         checked += batch.len();
     }
     assert!(f4_workspace_payload_cap() <= 128 * 1024);

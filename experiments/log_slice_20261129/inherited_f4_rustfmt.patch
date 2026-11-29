@@ -1,0 +1,55 @@
+diff --git a/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs b/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
+index 11a60ab690..2d33d1e2bc 100644
+--- a/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
++++ b/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs
+@@ -1194,14 +1194,13 @@ fn solve_batch4_pooled<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outpu
+         let mut state = state.borrow_mut();
+         let st = state.get_or_insert_with(new_lane_state);
+         #[cfg(target_arch = "x86_64")]
+-        let (rounds, busy) = if super::x_newton_exact::x86_level() >= 1
+-            && std::is_x86_feature_detected!("avx2")
+-        {
+-            // SAFETY: this branch explicitly checks AVX2 before calling the existing kernel.
+-            unsafe { solve_lanes_avx2(inputs, outputs, st) }
+-        } else {
+-            solve_lanes_plain(inputs, outputs, st)
+-        };
++        let (rounds, busy) =
++            if super::x_newton_exact::x86_level() >= 1 && std::is_x86_feature_detected!("avx2") {
++                // SAFETY: this branch explicitly checks AVX2 before calling the existing kernel.
++                unsafe { solve_lanes_avx2(inputs, outputs, st) }
++            } else {
++                solve_lanes_plain(inputs, outputs, st)
++            };
+         #[cfg(not(target_arch = "x86_64"))]
+         let (rounds, busy) = solve_lanes_plain(inputs, outputs, st);
+         BATCHES.fetch_add(1, Ordering::Relaxed);
+diff --git a/LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs b/LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs
+index 43d1653928..c44bfe73da 100644
+--- a/LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs
++++ b/LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs
+@@ -584,9 +584,7 @@ fn x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise() {
+         checked += size;
+     }
+     for (round, lane) in [(0usize, 3usize), (2, 1), (5, 2)] {
+-        let batch: Vec<usize> = (0..9)
+-            .map(|i| (round + 11 * i) % problems.len())
+-            .collect();
++        let batch: Vec<usize> = (0..9).map(|i| (round + 11 * i) % problems.len()).collect();
+         let inputs: Vec<NewtonInput> = batch.iter().map(|&p| problems[p].clone()).collect();
+         let mut plain = vec![NewtonOutput::new(); batch.len()];
+         poison_f4_workspace(&mut retained_plain, 0x7ff8_0000_0000_91b3);
+@@ -602,7 +600,12 @@ fn x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise() {
+         FORCE_LITERAL.with(|flag| flag.set(Some((round, lane))));
+         solve_batch4_pooled(&inputs, &mut pooled);
+         FORCE_LITERAL.with(|flag| flag.set(None));
+-        check_batch("retained dispatch F4 literal factor", &batch, &pooled, &want);
++        check_batch(
++            "retained dispatch F4 literal factor",
++            &batch,
++            &pooled,
++            &want,
++        );
+         checked += batch.len();
+     }
+     assert!(f4_workspace_payload_cap() <= 128 * 1024);

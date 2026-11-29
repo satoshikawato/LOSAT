@@ -1,0 +1,410 @@
+--- a/LOSAT/src/utils/glibc_fma_libm.rs
++++ b/LOSAT/src/utils/glibc_fma_libm.rs
+@@ -892,6 +892,30 @@
+     fn pow_portable(x, y) = pow_impl;
+ }
+ 
++// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
++// No NCBI counterpart: select the existing FMA policy once for a slice, then call the same
++// scalar logarithm in the same order. This loop changes no arithmetic, constants or tables.
++// WebAssembly's production entry keeps its existing scalar `ln` calls; tests also exercise the
++// Emulated body directly. The zip deliberately keeps the shorter-length behavior.
++#[cfg(any(not(target_arch = "wasm32"), test))]
++#[inline(always)]
++fn ln_slice_impl<F: Fma>(src: &[f64], out: &mut [f64]) {
++    for (o, &x) in out.iter_mut().zip(src) {
++        *o = ln_impl::<F>(x);
++    }
++}
++
++// No NCBI counterpart: the same compile-time Portable policy as the scalar entries above.
++// Keep this non-Wasm entry out of callers so FMA instructions stay inside this module.
++#[cfg(all(
++    not(target_arch = "wasm32"),
++    not(all(target_arch = "x86_64", not(target_feature = "fma")))
++))]
++#[inline(never)]
++fn ln_slice_portable(src: &[f64], out: &mut [f64]) {
++    ln_slice_impl::<Portable>(src, out);
++}
++
+ /// x86-64 builds without the `fma` feature: each entry point is chosen on its first call, a copy
+ /// compiled with `fma` ([`Fused`]) when the CPU has FMA, else [`Emulated`] (the same bits), and
+ /// then called through a pointer, as glibc's ifunc does. A direct call would let a caller compiled
+@@ -943,10 +967,64 @@
+         fn log10(x) = log10_impl;
+         fn pow(x, y) = pow_impl;
+     }
++
++    // No NCBI counterpart: the scalar ifunc policy above applied once per slice. The opaque
++    // pointer boundary is required even with inline(never): rustc 1.92 can inline a direct
++    // target_feature call and move its FMAs into a caller outside this allowed module.
++    type SliceEntry = unsafe fn(&[f64], &mut [f64]);
++    static LN_SLICE_SLOT: AtomicPtr<()> =
++        AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
++    // Diagnostic identity only: 0 unresolved, 1 Fused, 2 Emulated; no per-value update.
++    static LN_SLICE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
++
++    #[target_feature(enable = "fma")]
++    #[inline(never)]
++    unsafe fn ln_slice_fused(src: &[f64], out: &mut [f64]) {
++        super::ln_slice_impl::<Fused>(src, out);
++    }
++
++    #[inline(never)]
++    fn ln_slice_emulated(src: &[f64], out: &mut [f64]) {
++        super::ln_slice_impl::<Emulated>(src, out);
++    }
++
++    fn ln_slice_resolve(src: &[f64], out: &mut [f64]) {
++        let (entry, mode): (SliceEntry, u8) = if std::arch::is_x86_feature_detected!("fma") {
++            (ln_slice_fused, 1)
++        } else {
++            (ln_slice_emulated, 2)
++        };
++        LN_SLICE_MODE.store(mode, Ordering::Relaxed);
++        LN_SLICE_SLOT.store(entry as *mut (), Ordering::Relaxed);
++        // SAFETY: the Fused entry is selected only after the independent FMA CPU check.
++        unsafe { entry(src, out) }
++    }
++
++    pub(super) fn ln_slice(src: &[f64], out: &mut [f64]) {
++        if src.is_empty() || out.is_empty() {
++            return;
++        }
++        // SAFETY: this slot contains only the three immutable SliceEntry functions above;
++        // ln_slice_fused is stored only when the CPU has FMA. No data payload is published.
++        unsafe {
++            let entry =
++                std::mem::transmute::<*mut (), SliceEntry>(LN_SLICE_SLOT.load(Ordering::Relaxed));
++            entry(src, out);
++        }
++    }
++
++    pub(super) fn ln_slice_mode() -> &'static str {
++        match LN_SLICE_MODE.load(Ordering::Relaxed) {
++            1 => "fused",
++            2 => "emulated",
++            _ => "unused",
++        }
++    }
+ }
+ #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+ use x86_fma::{
+-    exp as exp_portable, ln as ln_portable, log10 as log10_portable, pow as pow_portable,
++    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable,
++    log10 as log10_portable, pow as pow_portable,
+ };
+ 
+ /// glibc's `exp` on x86-64 with FMA, bit for bit.
+@@ -959,6 +1037,39 @@
+ #[inline]
+ pub fn ln(x: f64) -> f64 {
+     ln_portable(x)
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
++// No NCBI counterpart: the same scalar log for each zipped pair, with one native dispatch.
++// WebAssembly already inlines its Emulated scalar entry, so it retains the scalar call loop.
++#[inline]
++pub(crate) fn ln_slice(src: &[f64], out: &mut [f64]) {
++    #[cfg(target_arch = "wasm32")]
++    for (o, &x) in out.iter_mut().zip(src) {
++        *o = ln(x);
++    }
++    #[cfg(not(target_arch = "wasm32"))]
++    ln_slice_portable(src, out);
++}
++
++// No NCBI counterpart: report the implementation actually resolved by the native slice entry,
++// or the unchanged compile-time Portable policy. The caller reports unused until it ran a slice.
++pub(crate) fn ln_slice_mode() -> &'static str {
++    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
++    {
++        x86_fma::ln_slice_mode()
++    }
++    #[cfg(target_arch = "wasm32")]
++    {
++        "emulated"
++    }
++    #[cfg(all(
++        not(target_arch = "wasm32"),
++        not(all(target_arch = "x86_64", not(target_feature = "fma")))
++    ))]
++    {
++        "fused"
++    }
+ }
+ 
+ /// glibc's `log10` on x86-64 with FMA, bit for bit.
+@@ -1008,3 +1119,7 @@
+ #[cfg(test)]
+ #[path = "glibc_fma_libm_tests.rs"]
+ mod tests;
++
++#[cfg(test)]
++#[path = "glibc_fma_libm_slice_tests.rs"]
++mod slice_tests;
+--- /dev/null
++++ b/LOSAT/src/utils/glibc_fma_libm_slice_tests.rs
+@@ -0,0 +1,118 @@
++use super::*;
++
++// No NCBI counterpart: deterministic IEEE-754 edge, reduction-boundary and raw-bit inputs.
++// These test the existing log implementation's behavior, including its NaN result bits.
++fn corpus() -> Vec<f64> {
++    let mut bits = vec![
++        0x0000_0000_0000_0000, 0x8000_0000_0000_0000,
++        0x3ff0_0000_0000_0000, 0x3fef_ffff_ffff_ffff, 0x3ff0_0000_0000_0001,
++        0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000,
++        0x7fef_ffff_ffff_ffff, 0xffef_ffff_ffff_ffff,
++        0x0000_0000_0000_0001, 0x000f_ffff_ffff_ffff,
++        0x0010_0000_0000_0000, 0x0010_0000_0000_0001,
++        0x7ff8_0000_0000_0001, 0xfff8_0000_0000_0001,
++        0x7ff0_0000_0000_0001, 0xfff0_0000_0000_0001,
++        0x7fff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
++        0xbff0_0000_0000_0000, 0x8000_0000_0000_0001, 0x8010_0000_0000_0000,
++        0x3fee_0000_0000_0000, 0x3fed_ffff_ffff_ffff, 0x3fee_0000_0000_0001,
++        0x3ff1_0900_0000_0000, 0x3ff1_08ff_ffff_ffff, 0x3ff1_0900_0000_0001,
++        0x3fe0_0000_0000_0000, 0x4000_0000_0000_0000,
++    ];
++    // Every normal power of two and its immediate bit neighbors.
++    for exponent in 1u64..=2046 {
++        let center = exponent << 52;
++        bits.extend([center - 1, center, center + 1]);
++    }
++    // The existing OFF and 128 table-index boundaries at three exponent offsets.
++    for offset in [-4i64, 0, 4] {
++        for index in 0u64..128 {
++            let center = (0x3fe6_0000_0000_0000i64 + (offset << 52)) as u64 + (index << 45);
++            bits.extend([center - 1, center, center + 1]);
++        }
++    }
++    let mut state = 0x9e37_79b9_7f4a_7c15u64;
++    for _ in 0..32768 {
++        state ^= state << 13;
++        state ^= state >> 7;
++        state ^= state << 17;
++        bits.push(state);
++    }
++    assert_eq!(bits.len(), 40088);
++    bits.into_iter().map(f64::from_bits).collect()
++}
++
++// No NCBI counterpart: keep the reference Emulated scalar call separate from the slice loop.
++#[inline(never)]
++fn emulated_scalar(x: f64) -> f64 {
++    ln_impl::<Emulated>(x)
++}
++
++fn check_bits(label: &str, src: &[f64], want: &[f64], got: &[f64]) {
++    assert_eq!(want.len(), got.len());
++    for (index, ((&input, &expected), &actual)) in src.iter().zip(want).zip(got).enumerate() {
++        assert_eq!(
++            actual.to_bits(),
++            expected.to_bits(),
++            "{label} case {index}, input={:016x}",
++            input.to_bits(),
++        );
++    }
++}
++
++// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
++// The same scalar algorithm is reached through the old per-value entry and new per-slice
++// entry. The Emulated loop is also checked directly on FMA hosts, so its fallback is covered.
++#[test]
++fn ln_slice_matches_scalar_bitwise() {
++    let src = corpus();
++    let want: Vec<f64> = src.iter().map(|&x| ln(std::hint::black_box(x))).collect();
++    let mut got = vec![f64::from_bits(0x7ff8_0000_0000_51a7); src.len()];
++    ln_slice(std::hint::black_box(&src), std::hint::black_box(&mut got));
++    check_bits("selected", &src, &want, &got);
++
++    let want_emulated: Vec<f64> = src
++        .iter()
++        .map(|&x| emulated_scalar(std::hint::black_box(x)))
++        .collect();
++    ln_slice_impl::<Emulated>(std::hint::black_box(&src), std::hint::black_box(&mut got));
++    check_bits("emulated", &src, &want_emulated, &got);
++
++    // Exercise repeated entry calls at the production Newton slice size as well.
++    for (inputs, outputs) in src.chunks(400).zip(got.chunks_mut(400)) {
++        ln_slice(std::hint::black_box(inputs), std::hint::black_box(outputs));
++    }
++    check_bits("selected repeated", &src, &want, &got);
++    let mode = ln_slice_mode();
++    #[cfg(target_arch = "x86_64")]
++    let fma_executed = mode == "fused" && std::arch::is_x86_feature_detected!("fma");
++    #[cfg(not(target_arch = "x86_64"))]
++    let fma_executed = false;
++    eprintln!(
++        "[LOG_SLICE_TEST] exact_bits=1 selected_mode={} fma_executed={} cases={}",
++        mode,
++        u8::from(fma_executed),
++        src.len(),
++    );
++}
++
++// No NCBI counterpart: the bulk helper retains the scalar zip contract, including empty slices,
++// a shorter output, a longer output's untouched suffix, and guards around the borrowed output.
++#[test]
++fn ln_slice_zip_semantics() {
++    let src = [0.0, -0.0, 1.0, 0.5, 2.0, f64::from_bits(1), f64::INFINITY];
++    for (src_len, out_len) in [(0, 0), (0, 5), (5, 0), (1, 4), (7, 3), (3, 7), (7, 7)] {
++        let mut actual = vec![f64::from_bits(0x7ff8_0000_0000_7341); out_len + 2];
++        let mut expected = actual.clone();
++        for (output, &input) in expected[1..out_len + 1].iter_mut().zip(&src[..src_len]) {
++            *output = ln(std::hint::black_box(input));
++        }
++        ln_slice(&src[..src_len], &mut actual[1..out_len + 1]);
++        for (index, (&got, &want)) in actual.iter().zip(&expected).enumerate() {
++            assert_eq!(
++                got.to_bits(),
++                want.to_bits(),
++                "src_len={src_len} out_len={out_len} slot={index}",
++            );
++        }
++    }
++}
+--- a/LOSAT/src/utils/x_logclone.rs
++++ b/LOSAT/src/utils/x_logclone.rs
+@@ -1,27 +1,78 @@
+-//! `log_slice`: the natural logarithm of every element, through libm.
+-//!
+-//! The strict set calls libm's `log` here.  The optional round-4 patch
+-//! replaces this file by a bit-identical SIMD clone of this machine's
+-//! `__log_fma` behind `LOSAT_X_LOGCLONE` (see that patch's README).
++//! Natural logarithms of a slice through the existing pure-Rust glibc-compatible scalar code.
+ //!
+ //! NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+-//! NCBI calls libm `log` element by element in EvaluateReFunctions and ComputeScoresFromProbs.
+-//! In this branch `log_slice` calls the same libm function (`f64::ln`) on the same arguments in
+-//! the same order, so each result is the one NCBI gets on this machine.
++//! NCBI calls `log` element by element in EvaluateReFunctions and ComputeScoresFromProbs.
++//! Each element here uses the unchanged `glibc_fma_libm` logarithm and its existing FMA policy.
++//! `LOSAT_X_LOG_SLICE=1` opts into selecting that policy once per native slice. The default
++//! remains the old scalar-call loop. The Wasm path retains the existing Emulated scalar loop.
+ 
+-use crate::utils::glibc_fma_libm::GlibcLibm;
+-// No NCBI counterpart: an empty function so that the command entry (`cli/main_entry.rs`) builds
+-// with or without the optional patch.
+-/// No shadow mode in the strict version (nothing to compare).
+-pub fn print_shadow_stats() {}
++use crate::utils::glibc_fma_libm::{self, GlibcLibm};
++use std::sync::atomic::{AtomicU64, Ordering};
++
++// No NCBI counterpart: diagnostic-only slice counts; no counter is updated per input value.
++static SLICES: AtomicU64 = AtomicU64::new(0);
++static VALUES: AtomicU64 = AtomicU64::new(0);
++
++// No NCBI counterpart: explicitly opt in only for =1, once per process. Unset and all other
++// values preserve the scalar-call loop. CLI tests use separate processes for the two states.
++fn slice_dispatch_enabled() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var("LOSAT_X_LOG_SLICE").ok().as_deref() == Some("1"))
++}
++
++// No NCBI counterpart: the existing statistics variable, read once outside the element loop.
++fn stats_enabled() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("LOSAT_X_STATS").is_some())
++}
++
++// No NCBI counterpart: the pre-existing command-exit hook now reports this experiment's reach.
++/// No shadow arithmetic: the diagnostic identifies the selected implementation and work count.
++pub fn print_shadow_stats() {
++    if stats_enabled() {
++        let slices = SLICES.load(Ordering::Relaxed);
++        let mode = if slices == 0 {
++            "unused"
++        } else {
++            glibc_fma_libm::ln_slice_mode()
++        };
++        eprintln!(
++            "[X_STATS] LOGSLICE enabled={} slices={} values={} mode={}",
++            u8::from(slice_dispatch_enabled()),
++            slices,
++            VALUES.load(Ordering::Relaxed),
++            mode,
++        );
++    }
++}
+ 
+ // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+-// Same libm call as the C `log` above, one element at a time.
+-/// Each `out[k]` is the `ln` of `src[k]`.
++/// Each zipped `out[k]` receives the same logarithm of `src[k]` as the scalar path.
+ #[inline]
+ pub(crate) fn log_slice(src: &[f64], out: &mut [f64]) {
+     debug_assert_eq!(src.len(), out.len());
++    log_slice_with(src, out, slice_dispatch_enabled());
++}
++
++// No NCBI counterpart: explicit selection also lets tests compare both paths without changing
++// process environment. The public entry keeps its original debug guard before reading the
++// switch; this body preserves the release zip/min-length rule independently of assertion mode.
++#[inline]
++fn log_slice_with(src: &[f64], out: &mut [f64], bulk: bool) {
++    if bulk {
++        glibc_fma_libm::ln_slice(src, out);
++        let count = src.len().min(out.len());
++        if count != 0 && stats_enabled() {
++            SLICES.fetch_add(1, Ordering::Relaxed);
++            VALUES.fetch_add(count as u64, Ordering::Relaxed);
++        }
++        return;
++    }
+     for (o, &x) in out.iter_mut().zip(src) {
+         *o = x.glibc_ln();
+     }
+ }
++
++#[cfg(test)]
++#[path = "x_logclone_tests.rs"]
++mod tests;
+--- /dev/null
++++ b/LOSAT/src/utils/x_logclone_tests.rs
+@@ -0,0 +1,43 @@
++use super::*;
++
++// No NCBI counterpart: compare both real wrapper paths without mutating the process environment.
++// The native unwinding test checks the public debug assertion before any output write.
++// Both assertion modes can check the selected bodies' zip semantics; WASI avoids deliberate
++// public-entry debug panics that could abort the whole test process.
++#[test]
++fn log_slice_dispatch_preserves_public_semantics() {
++    let src = [0.0, -0.0, 1.0, 0.5, 2.0, f64::from_bits(1), f64::INFINITY];
++    for bulk in [false, true] {
++        for (src_len, out_len) in [(0, 0), (1, 1), (7, 7), (0, 5), (5, 0), (1, 4), (7, 3), (3, 7)] {
++            let mut actual = vec![f64::from_bits(0x7ff8_0000_0000_8217); out_len];
++            let mut expected = actual.clone();
++            for (output, &input) in expected.iter_mut().zip(&src[..src_len]) {
++                *output = input.glibc_ln();
++            }
++            log_slice_with(&src[..src_len], &mut actual, bulk);
++            for (index, (&got, &want)) in actual.iter().zip(&expected).enumerate() {
++                assert_eq!(
++                    got.to_bits(),
++                    want.to_bits(),
++                    "bulk={bulk} src_len={src_len} out_len={out_len} slot={index}",
++                );
++            }
++        }
++    }
++    // Exercise the actual once-per-process switch entry under each harness process's state.
++    let mut out = [0.0; 7];
++    log_slice(&src, &mut out);
++    for (&input, &actual) in src.iter().zip(&out) {
++        assert_eq!(actual.to_bits(), input.glibc_ln().to_bits());
++    }
++    #[cfg(all(debug_assertions, not(target_arch = "wasm32"), panic = "unwind"))]
++    for (src_len, out_len) in [(0, 5), (5, 0), (1, 4), (7, 3), (3, 7)] {
++        let mut actual = vec![f64::from_bits(0x7ff8_0000_0000_8217); out_len];
++        let before: Vec<u64> = actual.iter().map(|x| x.to_bits()).collect();
++        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++            log_slice(&src[..src_len], &mut actual);
++        }));
++        assert!(result.is_err(), "debug length assertion must remain");
++        assert_eq!(actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), before);
++    }
++}

@@ -1,0 +1,28 @@
+{
+  "baseline_commit": "c5df90e6ec0054fca22d2174942b76112d6b3ac6",
+  "source_run": 46251274032,
+  "source_job": 141309820854,
+  "source_artifact": 15306599596,
+  "source_artifact_sha256": "1b21a4c614a0283f9a886e3fc6425e01e8e37eb78a9a19a435bd4e425e15a01a",
+  "patch_sha256": "ff3926297803f12835e9276461df758da4f9501ab2ba04c7e57aaa1112352d28",
+  "files": [
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "baseline_sha256": "246901df6d4643f9f34d427d3a9b6b2afb10ceef728f524eb801cf3661079fbe",
+      "baseline_git_blob": "11a60ab690694f73da19e10c396ffa715a7bdacf",
+      "candidate_sha256": "43f55e9c01176f3968e1be29703ff5577651baa4932d5d7baa7f9fe72b166079",
+      "candidate_git_blob": "2d33d1e2bc79fd2bfa1b6cd3f97f23cf81988cfa",
+      "candidate_bytes": 60553,
+      "classification": "exact CI rustfmt patch; runtime whitespace only; test line wrapping and optional trailing comma"
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "baseline_sha256": "f408e2c010a0ee0cade01c829855e42d4ccc8255eb3da6cc515f31f82ee7ad92",
+      "baseline_git_blob": "43d16539288e1b6500c8013cec0ef55dd942512f",
+      "candidate_sha256": "c2e0f21cf377330fd63a81a94d8121319d4dd41029514720520ee10f4f8aa37a",
+      "candidate_git_blob": "c44bfe73da8a84501bb78be92e68ec2717caa05d",
+      "candidate_bytes": 25522,
+      "classification": "exact CI rustfmt patch; runtime whitespace only; test line wrapping and optional trailing comma"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "status": "pass_for_experimental_ci_admission",
+  "reviewer": "seed_engine",
+  "base_commit": "c5df90e6ec0054fca22d2174942b76112d6b3ac6",
+  "scope": "Independent read-only source review of four author-owned pre-rustfmt files; root-owned Newton formatting changes excluded.",
+  "files": [
+    {
+      "repository_path": "LOSAT/src/utils/glibc_fma_libm.rs",
+      "bytes": 44724,
+      "sha256": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5"
+    },
+    {
+      "repository_path": "LOSAT/src/utils/x_logclone.rs",
+      "bytes": 3331,
+      "sha256": "33711de8adf656311fbfda8f418158d72654836f576d7fca3a3ffe9c9464967e"
+    },
+    {
+      "repository_path": "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs",
+      "bytes": 5029,
+      "sha256": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a"
+    },
+    {
+      "repository_path": "LOSAT/src/utils/x_logclone_tests.rs",
+      "bytes": 2178,
+      "sha256": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490"
+    }
+  ],
+  "baseline_libm": {
+    "bytes": 40281,
+    "sha256": "de9fac5c27f0b37210b76b6f1a818bcf42b9a59decf4da887ef8209b46c772b4",
+    "git_blob": "3845ff4b3cb805555962ae20fdb7af80617cf6f7",
+    "matches_f4_ci_source_manifest": true,
+    "note": "Earlier local audit copy had one extra trailing LF; exact before file was used here."
+  },
+  "findings": [
+    "No compile/type or semantic blocker found by inspection; no source changes requested.",
+    "Entire existing 36468-byte pre-dispatch arithmetic prefix is byte-identical, including ln_impl, polynomials, Fma implementations and table wiring. Existing scalar APIs and scalar ifunc arithmetic remain unchanged.",
+    "Generic x86 uses an opaque AtomicPtr SliceEntry=unsafe fn(&[f64], &mut [f64]); immutable code-pointer publication follows the existing scalar pattern. Independent FMA detection guards the Fused entry.",
+    "New arithmetic remains inside utils::glibc_fma_libm. The opaque pointer prevents reliance on target_feature inline(never) for FMA confinement; no FP-contract allowlist expansion is needed.",
+    "Native compile-time Portable entry is non-inlined. cfg branches are complementary; production WASI retains the existing Emulated scalar ln loop. No added AVX-512 code, source site or selection.",
+    "LOSAT_X_LOG_SLICE enables only exact value1 and otherwise remains OFF. Existing public debug length assertion runs before switch selection. Both bodies preserve release zip/min-length behavior and untouched output suffixes.",
+    "New runtime helpers allocate nothing. Statistics update once per nonempty slice only in separate LOSAT_X_STATS diagnostics, never per value.",
+    "Inspected tests cover40088 deterministic edge/power/table/random bit patterns, selected and direct Emulated slice paths, repeated400-element slices, guards/empty/truncated outputs, both wrapper bodies and native unwind debug assertions. Test source coverage is not an execution result."
+  ],
+  "limits": [
+    "No local Rust compiler was available; native and WASI compilation and bitwise execution remain CI gates.",
+    "Unchanged check_fp_contract source and whole-binary checks plus new-kernel disassembly must confirm actual FMA confinement and ISA selection.",
+    "WASI has no existing per-element native dispatcher; no WASI performance benefit is assumed.",
+    "No benchmark or speedup claim; source-derived dispatch counts are not exclusive timing.",
+    "Verdict applies to the listed bytes. Any later semantic edit requires review; formatter-only handoff must retain exact provenance."
+  ]
+}

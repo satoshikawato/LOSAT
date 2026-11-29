@@ -1,0 +1,212 @@
+{
+  "baseline_sha": "c5df90e6ec0054fca22d2174942b76112d6b3ac6",
+  "binary_handoff": {
+    "baseline_binary_hash_source": "baseline_build step output and build summary",
+    "binary_artifact_prefix": "losat-log-slice-executable-",
+    "candidate_binary_hash_source": "validated native gate summary",
+    "delivery": "same-repository, same-workflow-run/attempt Actions artifacts; no cross-scope cache workaround",
+    "formal_rebuild_fallback": false,
+    "identity_receipts_archived_as_text": true,
+    "included_in_raw_evidence_release": false,
+    "manifest_hash_sources": "native_gate and baseline_build step outputs",
+    "retention_days": 1,
+    "validated_fields": [
+      "repository",
+      "workflow path/ref",
+      "run ID",
+      "run attempt",
+      "producer job",
+      "source commit",
+      "runtime tree",
+      "configuration hashes",
+      "toolchain",
+      "ordinary release command",
+      "fixed environment",
+      "producing summary hash",
+      "manifest SHA256",
+      "ELF SHA256/bytes/architecture"
+    ]
+  },
+  "branch": "experiment/ncbi-log-slice-20261129",
+  "files": [
+    {
+      "bytes": 3390,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_baseline.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_baseline.py",
+      "sha256": "0745cc91429c5a72d0d02a62791fba144c67984b7a2d71b816f0fd542006f3ce"
+    },
+    {
+      "bytes": 31296,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_common.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_common.py",
+      "sha256": "89cddd0f60360d4d4bbe752382ce1b46cb6e1e8eb3ac6144f37953147f9ad9f7"
+    },
+    {
+      "bytes": 14084,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_formal.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_formal.py",
+      "sha256": "b4d42eaf19e638654ad8e9e3ccff6abdd83796f450fc422c810768bfd8d70fb9"
+    },
+    {
+      "bytes": 27796,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_gates.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_gates.py",
+      "sha256": "59afb54544de199d324e8c189ea1939849afa1d054e6a3449be21dacfc704cef"
+    },
+    {
+      "bytes": 10691,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_handoff.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_handoff.py",
+      "sha256": "70f5fbd7621698c0eb0ae409772e995670e6e93d2ef36c014bc017c3a144efd0"
+    },
+    {
+      "bytes": 1604,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_preflight.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_preflight.py",
+      "sha256": "7183783ed51d5d5c77bec54d676f3c090f230f55d36f6bba3042f6ed65aa8273"
+    },
+    {
+      "bytes": 19421,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_selfcheck.py",
+      "repository_path": "experiments/log_slice_20261129/ci_log_slice_selfcheck.py",
+      "sha256": "c68ba81bd8da46892c21529a430c45fe79aaca6b346d99d2e6fee8cd2b1482b7"
+    },
+    {
+      "bytes": 12616,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice.yml",
+      "repository_path": ".github/workflows/experimental-log-slice.yml",
+      "sha256": "ba7a416562233c5aa9dd8a08e979a78d316b9f1033ff82e6ea645c93b8d73342"
+    },
+    {
+      "bytes": 7126,
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/HARNESS.md",
+      "repository_path": "experiments/log_slice_20261129/HARNESS.md",
+      "sha256": "4d4dcb6a2e1184cf8c9417440ce65af7b2a51c2fd1dbec563a5ede55b791b4f0"
+    }
+  ],
+  "glibc_tunables": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512ER,-AVX512PF,-AVX512VL",
+  "inherited_format_manifest": {
+    "bytes": 1506,
+    "path": "inherited_format_manifest.json",
+    "sha256": "023be1acfe9a21482ff5655922d8b1810a53d74fd20d99dc171291606c4b944f"
+  },
+  "isa_scope": "Explicit LEVEL1, F4 workspace OFF, unchanged generic target configuration, fixed glibc IFUNC mask, no new AVX-512 dispatch, and bounded wrapper disassembly. Not a universal independent-library CPUID suppression claim.",
+  "local_validation": {
+    "elf_execution": false,
+    "existing_ln_functions_bit_identical": [
+      "ln_impl",
+      "ln_poly",
+      "ln1_poly"
+    ],
+    "f4_arithmetic_region_bit_identical": true,
+    "repository_layout_selfcheck": "pass",
+    "repository_layout_workflow_mirror_present": false,
+    "rust_compile_or_search_run": false,
+    "selfcheck_report": {
+      "bytes": 1026,
+      "path": "ci_log_slice_selfcheck.json",
+      "sha256": "24f39b045136cece5a78c7df4e313536afe35f9f6b29f5df368c8ec50bf66a95"
+    },
+    "source_and_harness_only": true,
+    "staging_selfcheck": "pass"
+  },
+  "protocol": {
+    "diagnostic_processes_excluded_from_formal": true,
+    "diamond_executed": false,
+    "formal_build_processes": 0,
+    "formal_cases": 5,
+    "formal_oracles": 5,
+    "formal_retained_per_case_engine": 3,
+    "formal_retained_processes": 45,
+    "formal_search_processes": 65,
+    "formal_warmup_processes": 15,
+    "formal_warmups_per_case_engine": 1,
+    "fp_checker_source_and_binary": "existing LOSAT/tests/check_fp_contract.py unchanged; no allowlist expansion",
+    "job_order": {
+      "baseline_build": [
+        "preflight"
+      ],
+      "formal": [
+        "baseline_build",
+        "native_gate",
+        "wasm_gate"
+      ],
+      "native_gate": [
+        "preflight"
+      ],
+      "preflight": [],
+      "wasm_gate": [
+        "preflight"
+      ]
+    },
+    "log_differential_values": 40088,
+    "native_cases": 5,
+    "native_gate_exact_comparisons": 20,
+    "native_gate_searches": 25,
+    "native_tests_per_state": 9,
+    "newton_level": 1,
+    "newton_workspace_enabled": false,
+    "required_native_features": [
+      "avx2",
+      "fma"
+    ],
+    "required_native_selected_mode": "fused",
+    "required_wasi_selected_mode": "emulated",
+    "state_environments": {
+      "baseline": {
+        "LOSAT_X_LOG_SLICE": "0",
+        "LOSAT_X_NEWTONEXACT_LEVEL": "1",
+        "LOSAT_X_NEWTON_WORKSPACE": "0",
+        "LOSAT_X_PAIR_JOIN": "0",
+        "LOSAT_X_PREPARED_COMPO": "0"
+      },
+      "candidate-off": {
+        "LOSAT_X_LOG_SLICE": "0",
+        "LOSAT_X_NEWTONEXACT_LEVEL": "1",
+        "LOSAT_X_NEWTON_WORKSPACE": "0",
+        "LOSAT_X_PAIR_JOIN": "0",
+        "LOSAT_X_PREPARED_COMPO": "0"
+      },
+      "candidate-on": {
+        "LOSAT_X_LOG_SLICE": "1",
+        "LOSAT_X_NEWTONEXACT_LEVEL": "1",
+        "LOSAT_X_NEWTON_WORKSPACE": "0",
+        "LOSAT_X_PAIR_JOIN": "0",
+        "LOSAT_X_PREPARED_COMPO": "0"
+      }
+    },
+    "states": [
+      "baseline",
+      "candidate-off",
+      "candidate-on"
+    ],
+    "states_per_target": 2,
+    "test_profile_debug": "line-tables-only",
+    "test_profile_opt_level": 1,
+    "total_unit_executions_if_passed": 36,
+    "wasi_cases": 4,
+    "wasi_gate_exact_comparisons": 16,
+    "wasi_gate_searches": 20,
+    "wasi_tests_per_state": 9
+  },
+  "review_risks": [
+    "Rust formatting/compilation and source/binary FP checks remain CI gates; no local runtime or performance result claimed.",
+    "A strict formatting failure requires applying the exact patch and updating affected source hash pins before heavy builds can begin.",
+    "WASI gates cover four viral modes; the five-case formal performance comparison is native only."
+  ],
+  "runtime_source_review": {
+    "compile_or_runtime_claim": false,
+    "edits_requested": false,
+    "reviewer": "/root/seed_engine",
+    "verdict": "PASS for experimental CI admission"
+  },
+  "runtime_source_sha256": {
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs": "43f55e9c01176f3968e1be29703ff5577651baa4932d5d7baa7f9fe72b166079",
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs": "c2e0f21cf377330fd63a81a94d8121319d4dd41029514720520ee10f4f8aa37a",
+    "LOSAT/src/utils/glibc_fma_libm.rs": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
+    "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+    "LOSAT/src/utils/x_logclone.rs": "33711de8adf656311fbfda8f418158d72654836f576d7fca3a3ffe9c9464967e",
+    "LOSAT/src/utils/x_logclone_tests.rs": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490"
+  },
+  "status": "frozen_for_parent_publication"
+}

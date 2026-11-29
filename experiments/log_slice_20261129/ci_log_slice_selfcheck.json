@@ -1,0 +1,22 @@
+{
+  "status": "pass",
+  "scope": "harness-only; no Rust build, ELF execution, NCBI search or performance measurement",
+  "checks": [
+    "Python AST",
+    "workflow YAML identities and bash syntax",
+    "nine scoped unit names and reviewed source hashes",
+    "strict formatter failure preserves patch, restores source and blocks builds",
+    "independent baseline build and no formal builds/cache handoff",
+    "binary/text artifact separation",
+    "same-run attempt/commit/toolchain/configuration/hash handoff contract and corrupted/mismatched metadata rejection",
+    "three-state baseline/candidate executable selection",
+    "exactly nine retained eligible rows for three states",
+    "warmup/diagnostic/oracle exclusion",
+    "phase mismatch cannot produce a summary",
+    "log-slice FMA/emulated reach and wrong-state/mode rejection",
+    "workspace/pair/prepared isolation",
+    "LEVEL1 ceiling, fixed glibc mask, code-generation override removal",
+    "DIAMOND execution rejected",
+    "real stderr preserved"
+  ]
+}

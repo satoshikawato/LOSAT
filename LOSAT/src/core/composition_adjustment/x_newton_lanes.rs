@@ -1194,14 +1194,13 @@ fn solve_batch4_pooled<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outpu
         let mut state = state.borrow_mut();
         let st = state.get_or_insert_with(new_lane_state);
         #[cfg(target_arch = "x86_64")]
-        let (rounds, busy) = if super::x_newton_exact::x86_level() >= 1
-            && std::is_x86_feature_detected!("avx2")
-        {
-            // SAFETY: this branch explicitly checks AVX2 before calling the existing kernel.
-            unsafe { solve_lanes_avx2(inputs, outputs, st) }
-        } else {
-            solve_lanes_plain(inputs, outputs, st)
-        };
+        let (rounds, busy) =
+            if super::x_newton_exact::x86_level() >= 1 && std::is_x86_feature_detected!("avx2") {
+                // SAFETY: this branch explicitly checks AVX2 before calling the existing kernel.
+                unsafe { solve_lanes_avx2(inputs, outputs, st) }
+            } else {
+                solve_lanes_plain(inputs, outputs, st)
+            };
         #[cfg(not(target_arch = "x86_64"))]
         let (rounds, busy) = solve_lanes_plain(inputs, outputs, st);
         BATCHES.fetch_add(1, Ordering::Relaxed);

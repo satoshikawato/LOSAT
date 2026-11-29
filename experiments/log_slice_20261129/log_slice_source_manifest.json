@@ -1,0 +1,131 @@
+{
+  "status": "frozen; independent read-only source review PASS for experimental CI admission; strict Rust formatting/build/runtime gates pending",
+  "baseline_commit": "c5df90e6ec0054fca22d2174942b76112d6b3ac6",
+  "files": [
+    {
+      "path": "LOSAT/src/utils/glibc_fma_libm.rs",
+      "classification": "log runtime",
+      "baseline_git_blob": "3845ff4b3cb805555962ae20fdb7af80617cf6f7",
+      "baseline_sha256": "de9fac5c27f0b37210b76b6f1a818bcf42b9a59decf4da887ef8209b46c772b4",
+      "candidate_sha256": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
+      "candidate_bytes": 44724
+    },
+    {
+      "path": "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs",
+      "classification": "new sibling unit tests",
+      "baseline_git_blob": null,
+      "baseline_sha256": null,
+      "candidate_sha256": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+      "candidate_bytes": 5029
+    },
+    {
+      "path": "LOSAT/src/utils/x_logclone.rs",
+      "classification": "log runtime",
+      "baseline_git_blob": "0313b1599e34e81de7619f51b5614a7a682d1b26",
+      "baseline_sha256": "33c3d1b91e184230fd594c04054e857b163535cade8fbe8a9a0a3f11c6f12af4",
+      "candidate_sha256": "33711de8adf656311fbfda8f418158d72654836f576d7fca3a3ffe9c9464967e",
+      "candidate_bytes": 3331
+    },
+    {
+      "path": "LOSAT/src/utils/x_logclone_tests.rs",
+      "classification": "new sibling unit tests",
+      "baseline_git_blob": null,
+      "baseline_sha256": null,
+      "candidate_sha256": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490",
+      "candidate_bytes": 2178
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "baseline_sha256": "246901df6d4643f9f34d427d3a9b6b2afb10ceef728f524eb801cf3661079fbe",
+      "baseline_git_blob": "11a60ab690694f73da19e10c396ffa715a7bdacf",
+      "candidate_sha256": "43f55e9c01176f3968e1be29703ff5577651baa4932d5d7baa7f9fe72b166079",
+      "candidate_git_blob": "2d33d1e2bc79fd2bfa1b6cd3f97f23cf81988cfa",
+      "candidate_bytes": 60553,
+      "classification": "exact CI rustfmt patch; runtime whitespace only; test line wrapping and optional trailing comma"
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "baseline_sha256": "f408e2c010a0ee0cade01c829855e42d4ccc8255eb3da6cc515f31f82ee7ad92",
+      "baseline_git_blob": "43d16539288e1b6500c8013cec0ef55dd942512f",
+      "candidate_sha256": "c2e0f21cf377330fd63a81a94d8121319d4dd41029514720520ee10f4f8aa37a",
+      "candidate_git_blob": "c44bfe73da8a84501bb78be92e68ec2717caa05d",
+      "candidate_bytes": 25522,
+      "classification": "exact CI rustfmt patch; runtime whitespace only; test line wrapping and optional trailing comma"
+    }
+  ],
+  "new_log_tests": [
+    "utils::glibc_fma_libm::slice_tests::ln_slice_matches_scalar_bitwise",
+    "utils::glibc_fma_libm::slice_tests::ln_slice_zip_semantics",
+    "utils::x_logclone::tests::log_slice_dispatch_preserves_public_semantics"
+  ],
+  "new_log_test_count": 3,
+  "inherited_newton_test_count": 6,
+  "selected_gate_tests_per_target_per_state": 9,
+  "bitwise_corpus_cases": 40088,
+  "switch": "LOSAT_X_LOG_SLICE",
+  "default": "OFF; exact value1 opts in",
+  "native_dispatch": "one opaque AtomicPtr SliceEntry per nonempty slice; same independent FMA detection and same ln_impl<Fused/Emulated>",
+  "wasm_dispatch": "existing Emulated scalar ln loop; no native dispatch assumption",
+  "allocations": "no per-slice or per-value allocation; immutable code pointer and bounded global counters",
+  "diagnostics": "[X_STATS] LOGSLICE enabled=... slices=... values=... mode=unused|fused|emulated; counters only with LOSAT_X_STATS",
+  "native_wrapper_symbol": "ln_slice_fused",
+  "arithmetic_functions_unchanged": {
+    "ln_impl": {
+      "bytes": 1942,
+      "sha256": "757eb5232890bd000ca354534f8d713f0bd051d227193dbb3741d3b9ce32bf03"
+    },
+    "ln_poly": {
+      "bytes": 345,
+      "sha256": "5981bcb2bf08e97f51082eacbc5813c77bd3c777c5576f4a77760e08b2eeb490"
+    },
+    "ln1_poly": {
+      "bytes": 469,
+      "sha256": "bb0c856850cb31dc12458353e0151f1ab523ce9abf9e7dc7edb895ef7598d68d"
+    },
+    "exp_impl": {
+      "bytes": 783,
+      "sha256": "e1c95716824caeeb0a7e9a79c1ec8df4d8f3360fe58d022f3ebb78cfc5a4d425"
+    },
+    "pow_impl": {
+      "bytes": 1282,
+      "sha256": "376f5b9a28fc31a5c2488174598ccf5cdbb94412d1a70072acc079c7592618ba"
+    },
+    "log10_impl": {
+      "bytes": 1082,
+      "sha256": "ed14efeedda44f76e527615359c6f4972232dfb3f62fd1b6e001bfee1cddc768"
+    }
+  },
+  "all_original_math_and_portable_entries_prefix": {
+    "bytes": 36468,
+    "sha256": "e12f19be94502233ae425964ecd914dd3a28c1cf73d136b2d50b6af88713ac75"
+  },
+  "scalar_ifunc_macro_unchanged": {
+    "bytes": 1462,
+    "sha256": "0cb007d5c3aa2498007264bf9e4624ac6e3ef0996ffc24a30ef1af53b98c9ae8"
+  },
+  "source_table_files_modified": false,
+  "runtime_patch": {
+    "path": "log_slice_runtime.patch",
+    "sha256": "27a07c6c8dcc8ac94341db1c577e7148407f35457d36c30feba3c750b3b1c4ea"
+  },
+  "inherited_format_manifest": {
+    "path": "inherited_format_manifest.json",
+    "sha256": "023be1acfe9a21482ff5655922d8b1810a53d74fd20d99dc171291606c4b944f"
+  },
+  "formal_controls": "fixed c5df90e6 vs candidate OFF/ON; LEVEL1 and WORKSPACE/PAIR_JOIN/PREPARED_COMPO0; statistics disabled; no DIAMOND",
+  "readme": {
+    "path": "README.md",
+    "sha256": "b82fe2df29964fa1fe68def6c1b76cd1fca6bf5a4af6df639d46c7462ea741ed"
+  },
+  "design": {
+    "path": "DESIGN.md",
+    "sha256": "0b14c4384cf9913bf2d2fd8df20979d79b674b5ab8d3caf838d42dfb1736668e"
+  },
+  "independent_review": {
+    "reviewer": "/root/seed_engine",
+    "verdict": "PASS for experimental CI admission",
+    "requested_source_edits": [],
+    "scope": "Exact four hashes;36468-byte arithmetic prefix;unchanged scalar APIs;complementary native/portable/WASI cfg branches;opaque SliceEntry and independent FMA guard;debug/zip semantics;allocation-free helpers;40088-case tests. Compilation and whole-binary FMA confinement remain CI checks."
+  },
+  "isa_evidence_scope": "Preserve repository generic target flags; remove inherited host-specific overrides; fix LEVEL1 and glibc hwcaps mask; inspect selected kernels. No whole-process ISA exclusion claim."
+}

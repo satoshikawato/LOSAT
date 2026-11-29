@@ -892,6 +892,30 @@ entry_points! {
     fn pow_portable(x, y) = pow_impl;
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+// No NCBI counterpart: select the existing FMA policy once for a slice, then call the same
+// scalar logarithm in the same order. This loop changes no arithmetic, constants or tables.
+// WebAssembly's production entry keeps its existing scalar `ln` calls; tests also exercise the
+// Emulated body directly. The zip deliberately keeps the shorter-length behavior.
+#[cfg(any(not(target_arch = "wasm32"), test))]
+#[inline(always)]
+fn ln_slice_impl<F: Fma>(src: &[f64], out: &mut [f64]) {
+    for (o, &x) in out.iter_mut().zip(src) {
+        *o = ln_impl::<F>(x);
+    }
+}
+
+// No NCBI counterpart: the same compile-time Portable policy as the scalar entries above.
+// Keep this non-Wasm entry out of callers so FMA instructions stay inside this module.
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    not(all(target_arch = "x86_64", not(target_feature = "fma")))
+))]
+#[inline(never)]
+fn ln_slice_portable(src: &[f64], out: &mut [f64]) {
+    ln_slice_impl::<Portable>(src, out);
+}
+
 /// x86-64 builds without the `fma` feature: each entry point is chosen on its first call, a copy
 /// compiled with `fma` ([`Fused`]) when the CPU has FMA, else [`Emulated`] (the same bits), and
 /// then called through a pointer, as glibc's ifunc does. A direct call would let a caller compiled
@@ -943,10 +967,64 @@ mod x86_fma {
         fn log10(x) = log10_impl;
         fn pow(x, y) = pow_impl;
     }
+
+    // No NCBI counterpart: the scalar ifunc policy above applied once per slice. The opaque
+    // pointer boundary is required even with inline(never): rustc 1.92 can inline a direct
+    // target_feature call and move its FMAs into a caller outside this allowed module.
+    type SliceEntry = unsafe fn(&[f64], &mut [f64]);
+    static LN_SLICE_SLOT: AtomicPtr<()> =
+        AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
+    // Diagnostic identity only: 0 unresolved, 1 Fused, 2 Emulated; no per-value update.
+    static LN_SLICE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+    #[target_feature(enable = "fma")]
+    #[inline(never)]
+    unsafe fn ln_slice_fused(src: &[f64], out: &mut [f64]) {
+        super::ln_slice_impl::<Fused>(src, out);
+    }
+
+    #[inline(never)]
+    fn ln_slice_emulated(src: &[f64], out: &mut [f64]) {
+        super::ln_slice_impl::<Emulated>(src, out);
+    }
+
+    fn ln_slice_resolve(src: &[f64], out: &mut [f64]) {
+        let (entry, mode): (SliceEntry, u8) = if std::arch::is_x86_feature_detected!("fma") {
+            (ln_slice_fused, 1)
+        } else {
+            (ln_slice_emulated, 2)
+        };
+        LN_SLICE_MODE.store(mode, Ordering::Relaxed);
+        LN_SLICE_SLOT.store(entry as *mut (), Ordering::Relaxed);
+        // SAFETY: the Fused entry is selected only after the independent FMA CPU check.
+        unsafe { entry(src, out) }
+    }
+
+    pub(super) fn ln_slice(src: &[f64], out: &mut [f64]) {
+        if src.is_empty() || out.is_empty() {
+            return;
+        }
+        // SAFETY: this slot contains only the three immutable SliceEntry functions above;
+        // ln_slice_fused is stored only when the CPU has FMA. No data payload is published.
+        unsafe {
+            let entry =
+                std::mem::transmute::<*mut (), SliceEntry>(LN_SLICE_SLOT.load(Ordering::Relaxed));
+            entry(src, out);
+        }
+    }
+
+    pub(super) fn ln_slice_mode() -> &'static str {
+        match LN_SLICE_MODE.load(Ordering::Relaxed) {
+            1 => "fused",
+            2 => "emulated",
+            _ => "unused",
+        }
+    }
 }
 #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
 use x86_fma::{
-    exp as exp_portable, ln as ln_portable, log10 as log10_portable, pow as pow_portable,
+    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable,
+    log10 as log10_portable, pow as pow_portable,
 };
 
 /// glibc's `exp` on x86-64 with FMA, bit for bit.
@@ -959,6 +1037,39 @@ pub fn exp(x: f64) -> f64 {
 #[inline]
 pub fn ln(x: f64) -> f64 {
     ln_portable(x)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:636,679
+// No NCBI counterpart: the same scalar log for each zipped pair, with one native dispatch.
+// WebAssembly already inlines its Emulated scalar entry, so it retains the scalar call loop.
+#[inline]
+pub(crate) fn ln_slice(src: &[f64], out: &mut [f64]) {
+    #[cfg(target_arch = "wasm32")]
+    for (o, &x) in out.iter_mut().zip(src) {
+        *o = ln(x);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    ln_slice_portable(src, out);
+}
+
+// No NCBI counterpart: report the implementation actually resolved by the native slice entry,
+// or the unchanged compile-time Portable policy. The caller reports unused until it ran a slice.
+pub(crate) fn ln_slice_mode() -> &'static str {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+    {
+        x86_fma::ln_slice_mode()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "emulated"
+    }
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        not(all(target_arch = "x86_64", not(target_feature = "fma")))
+    ))]
+    {
+        "fused"
+    }
 }
 
 /// glibc's `log10` on x86-64 with FMA, bit for bit.
@@ -1008,3 +1119,7 @@ pub(crate) mod variants;
 #[cfg(test)]
 #[path = "glibc_fma_libm_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "glibc_fma_libm_slice_tests.rs"]
+mod slice_tests;

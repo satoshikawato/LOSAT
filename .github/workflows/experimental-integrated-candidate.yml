@@ -1,0 +1,269 @@
+name: Experimental integrated adjusted-table candidate
+on:
+  push:
+    branches: [experiment/ncbi-compatible-integrated-20261129]
+    paths:
+      - .github/workflows/experimental-integrated-candidate.yml
+      - experiments/integrated_20261129/**
+      - LOSAT/**
+permissions:
+  contents: read
+concurrency:
+  group: losat-integrated-experiment-20261129
+  cancel-in-progress: false
+env:
+  BASELINE_SHA: f58753e096b9f7e2d7021c7cec650f79d821eca6
+  CANDIDATE_SOURCE_BASE_SHA: f0ed433b2eef9a3c5d7ab3246d3eba8925a5beba
+  EXPECTED_BASELINE_BINARY_SHA256: f729b631e83ad7aa65d98c1050b204123c0b60cede43531e56c1212c652e5e4a
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  LC_ALL: C
+  LANG: C
+  TZ: UTC
+  CARGO_INCREMENTAL: "0"
+jobs:
+  formal:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout committed candidate and comparison harness
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout fixed baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - name: Repository Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Restore this branch's fixed-baseline profile cache
+        id: profile-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: release-baseline
+          workspaces: baseline/LOSAT -> ../../targets/baseline
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: false
+      - name: Validate cached identity, build only when absent, preserve fixed executable
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/targets/baseline
+          BUILD_CACHE_HIT: ${{ steps.profile-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/formal binaries/baseline binaries/candidate
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          p = pathlib.Path('targets/baseline/release/losat')
+          present = p.is_file()
+          value = hashlib.sha256(p.read_bytes()).hexdigest() if present else None
+          expected = os.environ['EXPECTED_BASELINE_BINARY_SHA256']
+          record = {'cache_hit': os.environ.get('BUILD_CACHE_HIT'), 'cached_binary_present': present,
+                    'cached_binary_sha256': value, 'expected_profile_binary_sha256': expected,
+                    'profile_run_id': 46230930194, 'profile_run_commit': 'e285bb7e4398e03c46400a800ae40ea933f772f9',
+                    'baseline_build_skipped': present and value == expected}
+          pathlib.Path('evidence/formal/cache-identity.json').write_text(json.dumps(record, indent=2)+'\n')
+          if present:
+              assert value == expected, 'restored binary does not match the verified profile binary'
+          PY
+          test "$(git -C baseline rev-parse HEAD)" = "$BASELINE_SHA"
+          git -C baseline diff --exit-code
+          git diff --exit-code
+          git rev-parse HEAD > evidence/formal/candidate-sha.txt
+          git -C baseline rev-parse HEAD > evidence/formal/baseline-sha.txt
+          rustc -vV > evidence/formal/rustc.txt
+          cargo -V > evidence/formal/cargo.txt
+          if [ ! -f targets/baseline/release/losat ]; then
+            cd baseline/LOSAT
+            /usr/bin/time -f '%e\t%U\t%S\t%M' -o "$GITHUB_WORKSPACE/evidence/formal/build-baseline.tsv" \
+              cargo build --release --locked --bin losat
+            cd "$GITHUB_WORKSPACE"
+          fi
+          echo "$EXPECTED_BASELINE_BINARY_SHA256  targets/baseline/release/losat" | sha256sum --check
+          cp targets/baseline/release/losat binaries/baseline/losat
+      - name: Build candidate with the same ordinary release flags and shared dependency directory
+        working-directory: LOSAT
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/targets/baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/time -f '%e\t%U\t%S\t%M' -o "$GITHUB_WORKSPACE/evidence/formal/build-candidate.tsv" \
+            cargo build --release --locked --bin losat
+          cp "$CARGO_TARGET_DIR/release/losat" "$GITHUB_WORKSPACE/binaries/candidate/losat"
+          cd "$GITHUB_WORKSPACE"
+          echo "$EXPECTED_BASELINE_BINARY_SHA256  binaries/baseline/losat" | sha256sum --check
+          sha256sum binaries/baseline/losat binaries/candidate/losat > evidence/formal/losat-executables.sha256
+          git diff --exit-code
+      - name: Install pinned comparison-only programs and genuine Ecoli input
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p comparison-tools comparison-inputs
+          curl --fail --location --retry 3 --output comparison-tools/ncbi.tar.gz \
+            'https://ftp.ncbi.nlm.nih.gov/blast/executables/blast%2B/2.17.0/ncbi-blast-2.17.0%2B-x64-linux.tar.gz'
+          tar -xzf comparison-tools/ncbi.tar.gz -C comparison-tools
+          cat > comparison-tools/oracle.sha256 <<'HASHES'
+          5ce267c04e4988c265357bfbedc64e809545b6fcfae7ff6775266fabbee8ba0e  comparison-tools/ncbi-blast-2.17.0+/bin/blastp
+          0dac09bed17043dfdf93ad71d50e6e177f273d5311897b9e653e45142bb3ef80  comparison-tools/ncbi-blast-2.17.0+/bin/blastx
+          fea14b77d4452a524a003196824f414812126bd3fb64d950feec8bacccf4976c  comparison-tools/ncbi-blast-2.17.0+/bin/tblastn
+          583e5d60bbd444ac455d20e0956c5aa0aeef675da8daee8204d8f9376ddb8804  comparison-tools/ncbi-blast-2.17.0+/bin/tblastx
+          c1ffdcf6f15d1d8d75377cc9f37afa42bc9fa06678903bad77c2641e60778fce  comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb
+          HASHES
+          sha256sum --check comparison-tools/oracle.sha256
+          curl --fail --location --retry 3 --output comparison-tools/diamond.tar.gz \
+            'https://github.com/bbuchfink/diamond/releases/download/v2.2.9/diamond-linux64.tar.gz'
+          echo 'cb0cf1a14b7254e624934a247665605b7d73991c83319337b36c5a827b1d6622  comparison-tools/diamond.tar.gz' | sha256sum --check
+          tar -xzf comparison-tools/diamond.tar.gz -C comparison-tools
+          echo 'edf34f89cb91b1a2248a935eb126c0afd3f10b49450e6f68573a49cb5f94fca0  comparison-tools/diamond' | sha256sum --check
+          curl --fail --location --retry 3 --output comparison-inputs/Ecoli_K12_MG1655.faa \
+            'https://raw.githubusercontent.com/cdanielmachado/carveme/5b25ce504de41060fb5dbaf4c87e13627c650632/carveme/data/benchmark/fasta/Ecoli_K12_MG1655.faa'
+          echo '295d1df9c925468db10e67919b20e36ac6217b539785b0284544bb83c6c8978f  comparison-inputs/Ecoli_K12_MG1655.faa' | sha256sum --check
+          comparison-tools/ncbi-blast-2.17.0+/bin/blastp -version > evidence/formal/ncbi-version.txt
+          comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb -version > evidence/formal/makeblastdb-version.txt
+          comparison-tools/diamond version > evidence/formal/diamond-version.txt
+          binaries/baseline/losat blastp -version > evidence/formal/baseline-version.txt
+          binaries/candidate/losat blastp -version > evidence/formal/candidate-version.txt
+          uname -a > evidence/formal/platform.txt
+          lscpu > evidence/formal/cpu.txt
+          cat /proc/meminfo > evidence/formal/meminfo.txt
+      - name: Formal OFF ON baseline timing and live mapped NCBI parity
+        env:
+          BUILD_CACHE_HIT: ${{ steps.profile-cache.outputs.cache-hit }}
+        run: python3 experiments/integrated_20261129/ci_candidate.py
+      - name: Separate timing-enabled Ecoli profile after every formal measurement
+        run: python3 experiments/integrated_20261129/ci_refined_profile.py
+      - name: Preserve formal evidence and first failure only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-formal-${{ github.sha }}
+          path: |
+            evidence/formal/*.json
+            evidence/formal/*.jsonl
+            evidence/formal/*.csv
+            evidence/formal/*.txt
+            evidence/formal/*.tsv
+            evidence/formal/*.sha256
+            evidence/formal/*.stderr
+          if-no-files-found: error
+          retention-days: 1
+      - name: Preserve separate refined profile evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-refined-profile-${{ github.sha }}
+          path: evidence/refined-profile/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  # Mapping fragment to merge directly into ci_candidate.yml's jobs mapping.
+  # No needs dependency: these semantic gates run on runners separate from formal timings.
+  native_auxiliary:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      LC_ALL: C
+      LANG: C
+      TZ: UTC
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - name: Checkout the exact candidate and helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Rust 1.92 with formatter
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Isolated native unit and diagnostic caches
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: auxiliary-native-v1
+          workspaces: |
+            LOSAT -> ../targets/aux-native-unit
+            LOSAT -> ../targets/aux-native-diag
+          cache-workspace-crates: true
+          cache-bin: false
+      - name: Formatter evidence, narrow native gates, and real CBS cache-use counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/integrated_20261129/ci_auxiliary.py \
+            --mode native --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/native-gate"
+      - name: Preserve small native gate evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-native-gate-${{ github.sha }}
+          path: evidence/native-gate/
+          if-no-files-found: error
+          retention-days: 1
+
+  wasm_auxiliary:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      NODE_NO_WARNINGS: "1"
+      LC_ALL: C
+      LANG: C
+      TZ: UTC
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - name: Checkout the exact candidate and helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Rust 1.92 with serial WASI target
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+      - name: Node used by existing WASI CI
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.21.0
+      - name: Separate serial test and command caches
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: auxiliary-wasm-v1
+          workspaces: |
+            LOSAT -> ../targets/aux-wasm-unit
+            LOSAT -> ../targets/aux-wasm-command
+          cache-workspace-crates: true
+          cache-bin: false
+      - name: Serial WASI units and full viral CBS search against live NCBI
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 experiments/integrated_20261129/ci_auxiliary.py \
+            --mode wasm --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/wasm-gate"
+      - name: Preserve small serial WASI evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-wasm-gate-${{ github.sha }}
+          path: evidence/wasm-gate/
+          if-no-files-found: error
+          retention-days: 1

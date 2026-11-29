@@ -1,0 +1,64 @@
+{
+  "files": [
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_candidate.yml",
+      "remote_path": ".github/workflows/experimental-integrated-candidate.yml",
+      "bytes": 12993,
+      "sha256": "eb8fe38281c8b07110c6f438ea24cd81e023a68cd75c240432e4f33254fcebb5",
+      "git_blob_sha1": "1a4809680c0aa9cb0685dd2432f9028d111ab85a"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_candidate.py",
+      "remote_path": "experiments/integrated_20261129/ci_candidate.py",
+      "bytes": 18433,
+      "sha256": "c82c5bc57107b39ca8862efe5e92b3c5638dc8b35c9aeff2e31b7a0312242269",
+      "git_blob_sha1": "2b254ba9ef11a2a289fff92d6c0f0b02eba92b71"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_auxiliary.py",
+      "remote_path": "experiments/integrated_20261129/ci_auxiliary.py",
+      "bytes": 24355,
+      "sha256": "f913eb5a483c3ff8cbc00e06282188db985743c187a093403cc19ff2da181280",
+      "git_blob_sha1": "7076c6b70774f23fc36b1bf818cf7b8a03f08605"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_refined_profile.py",
+      "remote_path": "experiments/integrated_20261129/ci_refined_profile.py",
+      "bytes": 8998,
+      "sha256": "d0ba612174c8e18a3aa84a8d522a8b983bb9144b3a3939f4f0168b73054d97db",
+      "git_blob_sha1": "4e5850a835432b07853b2238fc1d74d90daf59a9"
+    }
+  ],
+  "branch": "experiment/ncbi-compatible-integrated-20261129",
+  "source_base_commit": "f0ed433b2eef9a3c5d7ab3246d3eba8925a5beba",
+  "baseline_commit": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+  "expected_baseline_binary_sha256": "f729b631e83ad7aa65d98c1050b204123c0b60cede43531e56c1212c652e5e4a",
+  "profile_run_id": 46230930194,
+  "profile_artifact_verified": true,
+  "jobs": [
+    "formal",
+    "native_auxiliary",
+    "wasm_auxiliary"
+  ],
+  "formal_search_processes": 73,
+  "retained_formal_search_processes": 51,
+  "post_formal_refined_profile_processes": 1,
+  "static_validation": {
+    "python_ast": "pass",
+    "yaml_jobs": "pass",
+    "all_run_blocks_bash_n": "pass",
+    "pinned_action_shas": "pass",
+    "shell_blocks": [
+      "formal: Validate cached identity, build only when absent, preserve fixed executable",
+      "formal: Build candidate with the same ordinary release flags and shared dependency directory",
+      "formal: Install pinned comparison-only programs and genuine Ecoli input",
+      "formal: Formal OFF ON baseline timing and live mapped NCBI parity",
+      "formal: Separate timing-enabled Ecoli profile after every formal measurement",
+      "native_auxiliary: Formatter evidence, narrow native gates, and real CBS cache-use counts",
+      "wasm_auxiliary: Serial WASI units and full viral CBS search against live NCBI"
+    ]
+  },
+  "pending_runtime_gates": "Actual builds/tests/searches run in CI; no local Rust toolchain is available.",
+  "candidate_source_identity": "Actual execution GITHUB_SHA; source_base_commit precedes the timing-only blast_engine.rs addition.",
+  "refined_profile_query_coverage": "Positive-width sorted intervals must start at 0, be adjacent without overlap/gap, and end at 4321; every interval and the boolean result are retained."
+}

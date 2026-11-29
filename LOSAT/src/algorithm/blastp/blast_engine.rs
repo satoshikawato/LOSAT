@@ -442,6 +442,33 @@ fn blastp_timing_env_enabled() -> bool {
     }
 }
 
+// Diagnostic (LOSAT_TIMING): a preliminary-only block owns its timers and returns before
+// `print_blastp_timing`. Its scan and preliminary DP are not added to the parent's timers;
+// the common Search intervals of the child and parent overlap. Read the existing counters
+// separately, without taking another clock or resetting any run-level diagnostic counters.
+// No NCBI counterpart: diagnostic output only; no search decision reads these values.
+fn print_blastp_prelim_block_timing(timing: &BlastpTiming, first_query: usize, queries: usize) {
+    eprintln!(
+        concat!(
+            "[TIMING] blastp_prelim_block: first_query={} queries={} ",
+            "query_encoding_seg {:.3}s subject_encoding {:.3}s build_lookup {:.3}s ",
+            "scan_ungapped {:.3}s prelim_gapped {:.3}s prelim_merge_sort {:.3}s ",
+            "(scan_calls={} gapped_calls={} merge_calls={})"
+        ),
+        first_query,
+        queries,
+        BlastpTiming::seconds(&timing.query_encoding_ns),
+        BlastpTiming::seconds(&timing.subject_encoding_ns),
+        BlastpTiming::seconds(&timing.lookup_ns),
+        BlastpTiming::seconds(&timing.scan_ungapped_ns),
+        BlastpTiming::seconds(&timing.preliminary_gapped_ns),
+        BlastpTiming::seconds(&timing.prelim_merge_sort_ns),
+        BlastpTiming::calls(&timing.scan_ungapped_calls),
+        BlastpTiming::calls(&timing.preliminary_gapped_calls),
+        BlastpTiming::calls(&timing.prelim_merge_sort_calls),
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1633-1705
 fn print_blastp_timing(timing: &BlastpTiming, total_start: Option<Instant>) {
     eprintln!(
@@ -10403,8 +10430,20 @@ fn run_call(
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {
+        // Diagnostic (LOSAT_TIMING), no NCBI counterpart: retain only a block's label for
+        // the counters that would otherwise be dropped at this early return. The parent's
+        // zero scan counters do not mean that these child searches did no work.
+        let timing_block_start = timing.as_ref().and_then(|_| match &prelim {
+            PrelimOnly::Block { first_query, .. } => Some(*first_query),
+            PrelimOnly::Chunk(_) => None,
+        });
         prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists);
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Search, t_search);
+        // Emit after recording the child's Search interval, so formatting this line is
+        // not charged to that interval. The enclosing parent's Search still includes it.
+        if let (Some(timing), Some(first_query)) = (timing.as_deref(), timing_block_start) {
+            print_blastp_prelim_block_timing(timing, first_query, query_records.len());
+        }
         return Ok(());
     }
     // Diagnostic (LOSAT_TIMING): the search stops here and goes on after the chunks' searches.

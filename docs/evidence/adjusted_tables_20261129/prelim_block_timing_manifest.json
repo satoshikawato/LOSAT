@@ -1,0 +1,41 @@
+{
+  "status": "source_reviewed_not_compiled_locally",
+  "base_commit": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+  "remote_parent_commit": "f0ed433b2eef9a3c5d7ab3246d3eba8925a5beba",
+  "purpose": "Emit existing per-block timing counters before PrelimOnly::Block early return; no new timer or environment switch.",
+  "files": [
+    {
+      "path": "LOSAT/src/algorithm/blastp/blast_engine.rs",
+      "baseline_git_blob": "5a709bf777a845b24e8801c27c4e73d2eb6aca3a",
+      "baseline_sha256": "9e82bd79552b60fa53e73ef156ea7a4b3bf66b1ea1f07094dbe081e01adcbd40",
+      "candidate_git_blob": "d81ca26865694cb8b3d8b3b591b9e4ca76f72db1",
+      "candidate_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+      "candidate_bytes": 533448
+    }
+  ],
+  "patch": {
+    "path": "prelim_block_timing.patch",
+    "sha256": "30f0df116fafb8327c6446c75a11ffbd48e885165a4783b17066dd9d0a757309"
+  },
+  "scope": [
+    "Only candidate/LOSAT/src/algorithm/blastp/blast_engine.rs modified.",
+    "Only LOSAT_TIMING enabled and PrelimOnly::Block emits a new line.",
+    "No hot-loop modification; existing atomic counter loads only.",
+    "No new clock reads, timing accumulation, environment variable, or run-level diagnostic resets.",
+    "Child Search marker is recorded before emitting the line. Parent Search contains diagnostic formatting time.",
+    "PrelimOnly::Chunk remains unchanged.",
+    "Full compilation and output-hash check remain the parent CI gate."
+  ],
+  "independent_static_review": {
+    "reviewer": "gapped_redo_audit",
+    "status": "no_concrete_defect_found",
+    "checks": [
+      "Option<Arc<BlastpTiming>>::as_deref yields the expected shared borrow.",
+      "Copied first_query does not retain a borrow across hand_off consuming prelim.",
+      "Existing child Search interval is recorded exactly once before return.",
+      "Timing absent and wasm paths emit no new diagnostic line.",
+      "Source and patch SHA256 values match the manifest."
+    ],
+    "runtime_execution": false
+  }
+}

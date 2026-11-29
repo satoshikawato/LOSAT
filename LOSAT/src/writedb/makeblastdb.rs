@@ -800,13 +800,9 @@ fn build_database_with_log(
     }
     let title = match args.title.as_deref() {
         Some(title) => crate::utils::os_bytes::os_str_bytes(title).into_owned(),
-        None if blastdb_input => input_database_title(
-            &input_bytes,
-            is_protein,
-            registry_blastdb,
-            cerr.as_deref_mut(),
-            err,
-        )?,
+        None if blastdb_input => {
+            input_database_title(&input_bytes, is_protein, registry_blastdb, &mut cerr, err)?
+        }
         None => input_bytes.as_ref().to_vec(),
     };
     if title == b"-" {
@@ -926,7 +922,7 @@ fn build_database_with_log(
             registry_blastdb,
             randomize,
             err,
-            cerr,
+            &mut cerr,
         )
     } else if names.is_empty() {
         let what = if asn_format.is_some() {
@@ -989,7 +985,7 @@ fn input_database_title(
     input: &[u8],
     is_protein: bool,
     registry_blastdb: Option<&[u8]>,
-    cerr: Option<&mut dyn Write>,
+    cerr: &mut Option<&mut dyn Write>,
     err: &mut dyn Write,
 ) -> Result<Vec<u8>, MakedbError> {
     let names = split_quoted(input);
@@ -1019,9 +1015,9 @@ fn input_database_title(
 // `-logfile` does not take.
 /// Writes `lines` (the lines of the reader's opens, [`SeqDb::take_cerr`]) to the standard error
 /// stream: `cerr` under `-logfile`, else `err`.
-fn cerr_lines(cerr: Option<&mut dyn Write>, err: &mut dyn Write, lines: &[Vec<u8>]) {
+fn cerr_lines(cerr: &mut Option<&mut dyn Write>, err: &mut dyn Write, lines: &[Vec<u8>]) {
     let stream: &mut dyn Write = match cerr {
-        Some(cerr) => cerr,
+        Some(cerr) => &mut **cerr,
         None => err,
     };
     for line in lines {
@@ -1062,14 +1058,14 @@ fn copy_input_databases(
     registry_blastdb: Option<&[u8]>,
     randomize: Option<u32>,
     err: &mut dyn Write,
-    mut cerr: Option<&mut dyn Write>,
+    cerr: &mut Option<&mut dyn Write>,
 ) -> Result<(), MakedbError> {
     let seqtype = seq_type(is_protein);
     let search = SearchPath::from_environment(registry_blastdb);
     for &name in names {
         let mut lines = Vec::new();
         let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
-        cerr_lines(cerr.as_deref_mut(), err, &lines);
+        cerr_lines(cerr, err, &lines);
         match opened {
             Ok(_) => {}
             Err(error) if error.ncbi_message().is_some() => {
@@ -1092,11 +1088,11 @@ fn copy_input_databases(
     }
     let mut lines = Vec::new();
     let input = SeqDb::open_in_cerr(&combine_and_quote(names), seqtype, &search, &mut lines);
-    cerr_lines(cerr.as_deref_mut(), err, &lines);
+    cerr_lines(cerr, err, &lines);
     let input = input.map_err(input_error)?;
     // The walk of the leaf taxids requests the OIDs first; the raw source's own `CSeqDB` builds
     // the list again (`SeqDb::oid_list_cerr`).
-    cerr_lines(cerr.as_deref_mut(), err, &input.take_search_cerr());
+    cerr_lines(cerr, err, &input.take_search_cerr());
     let leafs = {
         let mut warn = warn_to(err);
         scan_leaf_tax_ids(&input, &mut warn, db.utf8_once())

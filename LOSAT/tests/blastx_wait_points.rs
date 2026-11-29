@@ -31,6 +31,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+mod llvm_profile;
 mod temp_support;
 
 const BIN: &str = env!("CARGO_BIN_EXE_losat");
@@ -400,7 +401,11 @@ fn size_limit_run(
         differences.push(format!("{id}: ended {ended:?}, NCBI {ncbi:?}"));
     }
     for (name, path, expected) in [("so", &so, &expected_so), ("err", &stderr, &expected_err)] {
-        let actual = std::fs::read(path).expect("written");
+        let mut actual = std::fs::read(path).expect("written");
+        if name == "err" {
+            // An instrumented build's profile is a file too, which the limit stops (`llvm_profile`).
+            actual = llvm_profile::without_profile_errors(&actual);
+        }
         if actual != *expected {
             differences.push(format!(
                 "{id}: {name}: {} B ..{:?}, NCBI {} B ..{:?}",
@@ -447,10 +452,10 @@ fn blastx_reads_no_query_input_after_its_last_batch() {
 /// (`BLAST failed to write output`, exit status 6); after a batch's report the record whose
 /// defline was read with that batch has no letters (`Sequence contains no data`, exit status 3:
 /// the archaea queries at 1,500 B, and the same with a line the FASTA reader refuses in record 3
-/// or 6, which is then never read). Where the failing write is another (outfmt 6's tabular flush at 50 B, or a `-query` file
-/// at 8,000 B: no tie), the run ends in `std::terminate`, as NCBI's. Every row is NCBI BLAST+
-/// 2.17.0's (`tests/fixtures/wait_points/tie.<row>.{so,err}`, `size_limit_run`); the test lists
-/// every row that differs before it fails.
+/// or 6, which is then never read). Where the failing write is another (outfmt 6's tabular flush
+/// at 50 B, or a `-query` file at 8,000 B: no tie), the run ends in `std::terminate`, as NCBI's.
+/// Every row is NCBI BLAST+ 2.17.0's (`tests/fixtures/wait_points/tie.<row>.{so,err}`,
+/// `size_limit_run`); the test lists every row that differs before it fails.
 #[test]
 fn blastx_failed_cin_tie_ends_as_ncbi() {
     use QueryInput::{File, Pipe, Redirect};

@@ -231,7 +231,7 @@ fn a_file_that_the_log_and_a_pssm_option_name_is_the_command_lines_file() {
 /// refused each as the file of `-logfile`.
 ///
 /// Stream 3 is not asserted: the last column is NCBI's standard error, which LOSAT does not give
-/// yet. Line WQA's open item "the start's post on the standard error" (I-D37e, 2026-11-30, NCBI
+/// yet. Line WQA D39's item "the start's post on the standard error" (I-D37e, 2026-11-30, NCBI
 /// BLAST+ 2.17.0 on ws: blastn, blastp, tblastx and psiblast with a `.ncbirc` of the byte 0xEF):
 /// with `-logfile` naming a file, NCBI writes `Error: (110.4) Error reading the registry after
 /// line 1: ` to the standard error as well as to that file, with or without

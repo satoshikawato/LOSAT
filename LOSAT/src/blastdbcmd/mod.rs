@@ -277,7 +277,7 @@ fn open_database(
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
-// The build of NCBI's OID list writes these lines with `cerr <<`: in the constructor where the
+// The build of NCBI's OID list writes these lines to its standard error stream: in the constructor where the
 // alias files make it scan the totals, else at the list's first use (an entry's lookup, the
 // walk of `-entry all`; `-info` none), before the retrieval's posts (probe O4 of line RG-F3:
 // `-entry X` writes the line before `Entry not found`).

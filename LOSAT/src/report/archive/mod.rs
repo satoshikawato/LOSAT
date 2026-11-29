@@ -1141,7 +1141,7 @@ impl<'a> RunDiagnostics<'a> {
         self.stream.write_all(text)
     }
 
-    /// A text that NCBI writes with `cerr <<`: on the stream, not among the archive's messages
+    /// A text that NCBI writes to its standard error stream: on the stream, not among the archive's messages
     /// (`ArchiveHandle::write_cerr`).
     pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
         match self.archive {

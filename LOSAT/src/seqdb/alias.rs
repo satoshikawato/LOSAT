@@ -1728,7 +1728,7 @@ pub(super) struct TreeVolume<'a> {
 /// LMDB entries (opened only when version 5 Pass 2 reads a `SEQIDLIST` or `TAXIDLIST`). The OID
 /// list files and the id lists are read once each (`files`, [`ListSet`]), in NCBI's order
 /// ([`volume_set`], then Pass 2 [`v5_list_filters`]): the first that fails is the error. The lines
-/// that NCBI's reader of a `SEQIDLIST` writes with `cerr <<` while it reads one (a token it drops,
+/// that NCBI's reader of a `SEQIDLIST` writes to its standard error stream while it reads one (a token it drops,
 /// `seqidlist::read_memory_si_list`) go to `cerr` in NCBI's order, each with its line feed, before
 /// an error too.
 #[allow(clippy::too_many_arguments)]

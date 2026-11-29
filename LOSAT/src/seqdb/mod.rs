@@ -1419,7 +1419,7 @@ pub struct SeqDb {
     /// Whether the volumes' reads meet `oid_list_error` (a search's database,
     /// `SeqDb::fail_search_reads_with_oid_list`): each change of it is given to them.
     search_reads_meet_oid_list: bool,
-    /// The lines that NCBI's build of this database's OID list writes with `cerr <<` while it
+    /// The lines that NCBI's build of this database's OID list writes to its standard error stream while it
     /// reads the alias files' id lists (a dropped token of a `SEQIDLIST`,
     /// `alias::alias_oids`): one build per `CSeqDB`, in its constructor where it scans the totals
     /// or has a list, else at the list's first use (`SeqDb::take_cerr`).
@@ -1705,7 +1705,7 @@ impl SeqDb {
     // the lines of the alias files' id lists come then, once (probe O4 of line RG-F3: 2 lines of
     // a search whose alias file scans, 1 where `NSEQ` and `LENGTH` cover it; `blastdbcmd -info`
     // and a formatter's report without hits none there).
-    /// The lines (`cerr <<`) that NCBI's build of this database's OID list has written by now and
+    /// The lines (standard error) that NCBI's build of this database's OID list has written by now and
     /// that were not taken yet: where its constructor built the list or a reader built it
     /// ([`SeqDb::build_oid_list`]).
     pub fn take_cerr(&self) -> Vec<Vec<u8>> {

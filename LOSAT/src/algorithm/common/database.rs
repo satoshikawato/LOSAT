@@ -259,7 +259,7 @@ pub(crate) fn write_cerr_lines(
 /// The posts of a search's first request of its database's OIDs (`GetNextOIDChunk`): where the
 /// database's constructor did not build its OID list (alias files whose `NSEQ` and `LENGTH`
 /// cover their id lists, no list), NCBI builds it there and writes the lines of the alias files'
-/// id lists with `cerr <<` (`SeqDb::take_search_cerr`; once: later requests write none). NCBI
+/// id lists to its standard error stream (`SeqDb::take_search_cerr`; once: later requests write none). NCBI
 /// makes the request in the search of the run's first searched batch, after the reader's
 /// messages of the batch and its search strategy request, before the batch's search writes
 /// anything (probe `bp.g4_sqffn.bad.6` of line RG-F3, item O-4): the one place each program

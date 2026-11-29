@@ -85,7 +85,7 @@ impl Posts {
         posts
     }
 
-    /// The lines `lines` that NCBI writes with `cerr <<` (a search's first request of its
+    /// The lines `lines` that NCBI writes to its standard error stream (a search's first request of its
     /// database's OIDs, `common::database::search_start_posts`), in their order: written on the
     /// diagnostics with the BLAST archive's handle muted (`ArchiveHandle::write_cerr`).
     pub fn cerr(lines: Vec<Vec<u8>>) -> Self {

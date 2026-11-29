@@ -280,7 +280,7 @@ impl DbFilterArgs {
     /// the warnings NCBI writes while reading written to `warnings` as the application `program`
     /// (its diagnostic prefix) writes them: the posts of a missing taxonomy file and of the
     /// taxonomy file's read error (`RunDiagnostics::post`), and the line of a dropped token of a
-    /// seqid list, which NCBI writes with `cerr <<` (`RunDiagnostics::cerr`: not in the BLAST
+    /// seqid list, which NCBI writes to its standard error stream (`RunDiagnostics::cerr`: not in the BLAST
     /// archive). `Ok(None)`: no list, or one without an id (NCBI then searches the whole
     /// database).
     pub fn resolve(

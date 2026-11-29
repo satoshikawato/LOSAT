@@ -215,8 +215,7 @@ impl DeltablastArgs {
             soft_masking: args.given_option("soft_masking")?,
             lcase_masking: args.flag("lcase_masking"),
             use_sw_tback: args.flag("use_sw_tback"),
-            // LOSAT refuses `-query_loc` by name (`cli::reader::named_refusal`, item PS13b).
-            query_loc: None,
+            query_loc: args.given_option("query_loc")?,
             subject_loc: args.given_option("subject_loc")?,
             outfmt: args.option_or_default("outfmt")?,
             num_iterations: args.option_or_default("num_iterations")?,
@@ -232,8 +231,7 @@ impl DeltablastArgs {
             pssm_check: Default::default(),
             domain_inclusion_ethresh: args.option_or_default("domain_inclusion_ethresh")?,
             rpsdb: args.option_or_default("rpsdb")?,
-            // LOSAT refuses `-show_domain_hits` by name (`cli::reader::named_refusal`, item PS13b).
-            show_domain_hits: false,
+            show_domain_hits: args.flag("show_domain_hits"),
         })
     }
 
@@ -249,14 +247,17 @@ impl DeltablastArgs {
             false,
         )?;
         let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
+        let mut domain =
+            Self::domain_search_args(&self.rpsdb, domain_inclusion_ethresh, self.lcase_masking)?;
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+        // `-show_domain_hits`: deltablast's formatter, which has `-show_gis`, reports the domain
+        // search's subjects, read from the domain database that the domain search opens
+        // (`BlastpDatabase::showing_gis`); the search itself reads no gi.
+        domain.show_gis = self.show_gis;
         let delta = DeltaOptions {
             domain_inclusion_ethresh,
             show_domain_hits: self.show_domain_hits,
-            domain: Box::new(Self::domain_search_args(
-                &self.rpsdb,
-                domain_inclusion_ethresh,
-                self.lcase_masking,
-            )?),
+            domain: Box::new(domain),
         };
         let num_iterations = self.num_iterations;
         let psi = PsiblastArgs {

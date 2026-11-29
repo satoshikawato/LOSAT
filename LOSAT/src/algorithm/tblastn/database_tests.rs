@@ -119,6 +119,17 @@ fn hitlist(lists: &[(i32, i32)]) -> KappaResultHitList {
     hitlist
 }
 
+/// What the reports of these tests read (`reported_subjects`): no format, a gapped search.
+fn reading() -> ReportReading<'static, 'static> {
+    ReportReading {
+        formats: &[],
+        call: (&[], false),
+        pairwise: None,
+        gapped: true,
+        seen: Default::default(),
+    }
+}
+
 // Reports that read no letters get the lengths of the reported sequences and no store; the
 // others get both, by rank.
 #[test]
@@ -140,15 +151,10 @@ fn the_reported_sequences_are_read_only_for_reports_of_letters() {
             &database,
             &titles,
             &mut hitlists,
-            SubjectLetters::Stream(&stream),
-            letters,
+            (SubjectLetters::Stream(&stream), letters),
+            reading(),
             &[],
-            (&[], false),
-            None,
-            &[],
-            true,
             false,
-            Default::default(),
         )
         .unwrap()
     };
@@ -200,15 +206,10 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             database,
             &titles,
             &mut hitlists,
-            SubjectLetters::Stream(&stream),
-            true,
+            (SubjectLetters::Stream(&stream), true),
+            reading(),
             &[],
-            (&[], false),
-            None,
-            &[],
-            true,
             false,
-            Default::default(),
         )
         .unwrap();
         let messages = database.prefetch_messages(&reported, &hitlists, SubjectFetch::Every);
@@ -263,7 +264,7 @@ fn the_sequences_a_query_hides_are_taken_by_ordinal_id_before_the_ranks() {
     seen.note(0, 5, &keys, 0..1, 0..1, record, true).unwrap();
     // Query 0 reports the sequences of ordinal ids 5 and 9 (ranks 0 and 1).
     let mut hitlists = vec![hitlist(&[(5, 40), (9, 30)])];
-    let hidden = rank_hit_lists(&mut hitlists, &[5, 9], &seen.numbered_from(0)).unwrap();
+    let hidden = rank_hit_lists(&mut hitlists, &[5, 9], seen.numbered_from(0)).unwrap();
     assert_eq!(hidden, std::collections::HashSet::from([5]));
     let mut ranks: Vec<i32> = hitlists[0].lists().iter().map(|list| list.oid).collect();
     ranks.sort_unstable();

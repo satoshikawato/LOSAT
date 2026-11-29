@@ -1431,7 +1431,7 @@ pub(super) fn hsp_scores(
     Ok(crate::report::hit_sort::HspScores::of_values(
         payload.bit_score,
         linked.evalue,
-        usize::try_from(payload.num_ident)?,
+        usize::try_from(payload.num_ident)? as i64,
         payload.align_length,
         (
             usize::try_from(hsp.q_start + 1)?,
@@ -1653,7 +1653,7 @@ fn pairwise_hits(
                     // writers): the engine's identities, counted on the masked query, so that a
                     // SEG-masked letter is a mismatch there and an identity in the rows
                     // (`report_num_ident`).
-                    seqalign_num_ident: usize::try_from(payload.num_ident)?,
+                    seqalign_num_ident: usize::try_from(payload.num_ident)? as i64,
                     edge,
                 });
                 // The model of the reads sorts by `hsp_scores` without the rows
@@ -1776,6 +1776,7 @@ fn write_pairwise(
         // -max_target_seqs values.
         num_descriptions: report_counts.num_descriptions,
         num_alignments: report_counts.num_alignments,
+        ancillary: None,
     };
     let queries: Vec<_> = query_records
         .iter()

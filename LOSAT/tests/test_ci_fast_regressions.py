@@ -927,12 +927,16 @@ class XincludeFixtureTests(unittest.TestCase):
                     continue
                 found += 1
                 row_id, outfmt = row[key], row["outfmt"]
-                master = (frozen / f"{row_id}.out").read_bytes()
+                # a rejection row's files are its near row's (`ncbi-near: ROW_ID first N bytes`): the first N
+                # bytes of its master and all its side files (`db_search_fixtures.rejection_side_problems`)
+                near = db_fixtures.near_row_id(row) if row.get("kind") == "losat-rejection" else None
+                source = near or row_id
+                master = (frozen / f"{source}.out").read_bytes()[:db_fixtures.near_cut(row) if near else None]
                 self.assertEqual(xinclude.sha256(master), row["stdout_sha256"], row_id)
                 self.assertEqual(str(len(master)), row["stdout_bytes"], row_id)
                 hashes = row["side_sha256"].split(",") if row["side_sha256"] else []
-                names = [xinclude.side_name(row_id, n, outfmt) for n in range(1, len(hashes) + 1)]
-                self.assertEqual(sorted(path.name for path in frozen.glob(f"{row_id}.out_*")), sorted(names), row_id)
+                names = [xinclude.side_name(source, n, outfmt) for n in range(1, len(hashes) + 1)]
+                self.assertEqual(sorted(path.name for path in frozen.glob(f"{source}.out_*")), sorted(names), row_id)
                 self.assertEqual([xinclude.sha256((frozen / name).read_bytes()) for name in names], hashes, row_id)
                 # a run that NCBI stops (rc other than 0) writes the side files of the batches before
                 # and no master, whose list comes after the last query's file: a batch's prefetch

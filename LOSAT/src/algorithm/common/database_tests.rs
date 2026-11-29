@@ -897,6 +897,152 @@ fn a_taxonomy_file_that_throws_is_a_refusal_that_the_prefetch_alone_catches() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+/// A lookup that reads a record of an empty taxdb.btd (NCBI maps it as a null pointer and
+/// crashes there) fails the query batch whose loads make it, after the reports of the batches
+/// before (`batch_loads_error`, line DBID rf-1), in the words of LOSAT's refusal of the database;
+/// a record past the mapping of a file that is not empty (NCBI's bytes depend on its memory map),
+/// a file that throws, and any other error are returned as they are.
+#[test]
+fn a_lookup_of_a_null_mapped_record_fails_its_batch_after_the_reports_before() {
+    let path = std::path::PathBuf::from("/d/taxdb.btd");
+    let message = "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end of \
+                   the file (0 bytes); NCBI BLAST+ reads unmapped memory (it maps the empty file \
+                   as a null pointer)";
+    let crash = taxdb_error(
+        SeqDbError::TaxdbNullMap {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    let words = format!("{crash:#}");
+    let unsupported = taxdb_error(
+        SeqDbError::Unsupported {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    // The words of the refusal are the database refusal's.
+    assert_eq!(words, format!("{unsupported:#}"));
+    let failed = batch_loads_error(3, crash);
+    let failure = failed
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the failure of the batch");
+    assert_eq!(failure.query, Some(3));
+    assert!(failure.error.is::<TaxonomyRefusal>());
+    assert_eq!(format!("{failed:#}"), words);
+    // NCBI's mapping of a file that is not empty: a refusal, not a failure of the batch.
+    let past = batch_loads_error(3, unsupported);
+    assert!(past.is::<TaxonomyRefusal>(), "{past:#}");
+    let throws = batch_loads_error(
+        3,
+        taxdb_error(
+            SeqDbError::TaxdbThrows {
+                path: path.clone(),
+                reason: "Permission denied".to_owned(),
+                exception: Box::new(crate::ncbi_exception::NcbiException::new(
+                    crate::ncbi_exception::ThrowSite {
+                        file: "src/corelib/ncbifile.cpp",
+                        line: 5945,
+                        kind: "CFileException::eMemoryMap",
+                        function: Some("ncbi::CMemoryFileMap::x_Open"),
+                    },
+                    "CMemoryFile: Cannot memory map file '/d/taxdb.btd':Permission denied",
+                )),
+            },
+            "TBLASTN",
+        ),
+    );
+    assert!(TaxonomyRefusal::of_load_that_throws(&throws));
+    let other = batch_loads_error(3, anyhow::anyhow!("another error"));
+    assert!(!other.is::<ErrorAfterBatchReports>());
+    assert_eq!(other.to_string(), "another error");
+    // A title made from the source that such a lookup names (`SourceTaxname::NullMapped`): NCBI
+    // crashes at the sequence's load, before any title is made, so the refusal is the load's, in
+    // its words, and fails the batch that shows the title (TBLASTN's `title_stop`, through
+    // `batch_loads_failure`; line DBID rf-1 review 1 M1).
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    let oid = crate::seqdb::Oid::of_unrestricted(3);
+    let lookup = NullMappedLookup {
+        path: path.as_path().into(),
+        message: message.into(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(lookup);
+    let title = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{title:#}"), words);
+    let (span, failure) = batch_loads_failure(2..4, title).expect("the failure of the batch");
+    assert_eq!(span, 2..4);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    // A title made from a record past NCBI's mapping of a file that is not empty: a refusal, not a
+    // failure of the batch.
+    let past = source_name(&SourceTaxname::Refused("a record"), || oid, "TBLASTN").unwrap_err();
+    let past = batch_loads_failure(2..4, past).expect_err("not a failure of the batch");
+    assert!(!past.is::<TaxonomyRefusal>(), "{past:#}");
+}
+
+/// Line DBID rf-2: the same title of a sequence with parsed Seq-ids (an empty title with taxid
+/// 9606, as `tests/db_search/multidb/rf2n`), which outfmt 0 to 4 make from its source: the pairwise
+/// check refuses it with the refusal of the sequence's load, in the words of a sequence without
+/// parsed Seq-ids, as a failure of the batch that shows it (`null_mapped_refusal`); a source that
+/// LOSAT refuses for another reason stays a `ParsedRefusal`, which comes before the run's first
+/// byte, and a load that throws shows no title (NCBI loads nothing, so it does not crash).
+#[test]
+fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
+    use crate::report::db_subject::{HitLoad, ParsedSubject};
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let subject = |source: SourceTaxname| {
+        let id = crate::seqid::model::ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(b"XM_820003".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        });
+        let defline = BlastDefline {
+            title: Some(Vec::new()),
+            ids: vec![id],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        };
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![defline],
+            utf8: false,
+        })
+        .unwrap()
+        .with_source(false, |taxid| {
+            assert_eq!(taxid, 9606);
+            source
+        })
+    };
+    let oid = crate::seqdb::Oid::of_unrestricted(0);
+    let check = |source, load| {
+        check_pairwise_parsed(&subject(source), load, false, false, || oid, "TBLASTN")
+    };
+    let error = SeqDbError::TaxdbNullMap {
+        path: "/d/taxdb.btd".into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .to_owned(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(NullMappedLookup {
+        path: std::path::Path::new("/d/taxdb.btd").into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .into(),
+    });
+    let crash = check(null_mapped.clone(), HitLoad::Loaded).unwrap_err();
+    assert!(TaxonomyRefusal::fails_its_batch(&crash));
+    let stored = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{crash:#}"), format!("{stored:#}"));
+    let load = taxdb_error(error, "TBLASTN");
+    assert_eq!(format!("{crash:#}"), format!("{load:#}"));
+    let (span, failure) = batch_loads_failure(1..2, crash).expect("the failure of the batch");
+    assert_eq!(span, 1..2);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    let refused = check(SourceTaxname::Refused("a record"), HitLoad::Loaded).unwrap_err();
+    assert!(refused.is::<ParsedRefusal>(), "{refused:#}");
+    assert!(check(null_mapped, HitLoad::Throws).is_ok());
+}
+
 // RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
@@ -1194,6 +1340,66 @@ fn outfmt_taxdb_use_matches_ncbi_format_rules() {
     }
 }
 
+// Line DBID hr-2 (fixtures db.id.pcs.*): NCBI's handles take `gb||locusy` and `gb||LOCUSY` for one,
+// so a holder whose own Seq-align id is the subject's in other letter case is refused
+// (`ShownHolders::shown`); the same spelling, or another id, is not.
+#[test]
+fn a_loaded_line_holds_the_seq_align_id_in_other_letter_case() {
+    let local = |id: &str| {
+        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
+    };
+    assert!(differs_in_case_only(b"lcl|abc", &[local("ABC")]));
+    assert!(differs_in_case_only(
+        b"lcl|abc",
+        &[local("x"), local("Abc")]
+    ));
+    assert!(!differs_in_case_only(b"lcl|abc", &[local("abc")]));
+    assert!(!differs_in_case_only(
+        b"lcl|abc",
+        &[local("abd"), local("abc")]
+    ));
+    assert!(!differs_in_case_only(b"lcl|abc", &[]));
+}
+
+// Line DBID hr-2 (rows db.hr2.bp.zpA.{txbm,txbm0,txoe}.*): a load looks the positive tax ids of
+// its record's lines up, so a taxonomy database's texts of opening need one in the held subject's
+// or the holder's lines, and its offset error one of the error tax id's slot (`taxid & 255`).
+#[test]
+fn taxonomy_texts_need_a_tax_id_that_a_load_looks_up() {
+    let record = |name: &str, ordinal: u32| {
+        let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/hr2")
+            .join(name);
+        let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+        crate::report::db_subject::ParsedSubject::new(db.defline_set(ordinal).unwrap()).unwrap()
+    };
+    // pP4 and zpApP4 have no tax id; pPt4 has 100001, zpApPt4 100002 and 100003.
+    let (plain, holder) = (record("pP4", 1), record("zpApP4", 0));
+    let (taxed, taxed_holder) = (record("pPt4", 1), record("zpApPt4", 0));
+    let open = LookupTexts {
+        open: true,
+        ..LookupTexts::default()
+    };
+    assert!(!open.written_at([&plain, &holder]));
+    assert!(open.written_at([&plain, &taxed_holder]));
+    assert!(open.written_at([&taxed, &holder]));
+    let unknown = LookupTexts {
+        unknown: true,
+        ..LookupTexts::default()
+    };
+    assert!(!unknown.written_at([&plain, &holder]));
+    assert!(unknown.written_at([&taxed, &taxed_holder]));
+    let slot = |taxid| LookupTexts {
+        offset_error_taxid: Some(taxid),
+        ..LookupTexts::default()
+    };
+    // 100003 & 255 = 163: the holder's second line; 100001 + 256 shares pPt4's slot.
+    assert!(slot(100_003).written_at([&plain, &taxed_holder]));
+    assert!(slot(100_001 + 256).written_at([&taxed, &holder]));
+    assert!(!slot(100_004).written_at([&taxed, &taxed_holder]));
+    assert!(!LookupTexts::default().written_at([&taxed, &taxed_holder]));
+}
+
 #[test]
 fn linux_online_cpu_parsers_match_sysfs_and_proc_stat() {
     assert_eq!(parse_linux_cpu_list("0\n"), Some(1));
@@ -1216,4 +1422,45 @@ fn linux_online_cpu_parsers_match_sysfs_and_proc_stat() {
     assert_eq!(ncbi_effective_threads(1), 1);
     #[cfg(target_os = "linux")]
     assert!(ncbi_online_cpu_count() >= 1);
+}
+
+// Line DBID hr-2 (review 1 M2): one decision of what the tables read of a holder besides its
+// record, for every program: a table whose only field of the subject is `slen` writes the light
+// length; identities counted on the search's letters are TBLASTN's alone (the default fields too),
+// and a table with the aligned letters counts them on its rows.
+#[test]
+fn the_tables_read_of_a_holder_by_one_rule() {
+    use crate::blastinput::app::{FormatChoice, Program, ReportFormat};
+    let spec = |fields: &str| {
+        crate::report::tabular::TabularSpec::of_app(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+            crate::report::archive::options::RequestKind::Blastp,
+        )
+        .unwrap()
+    };
+    let (light, ids) = (spec("qseqid slen evalue"), spec("qseqid sseqid pident"));
+    let rows = spec("qseqid pident sseq");
+    for program in [
+        Program::Blastn,
+        Program::Blastp,
+        Program::Blastx,
+        Program::Tblastn,
+        Program::Tblastx,
+    ] {
+        let tables = |specs: &[Option<&crate::report::tabular::TabularSpec>]| {
+            HolderTables::of(program, specs.iter().copied())
+        };
+        assert_eq!(tables(&[]), HolderTables::default());
+        assert!(tables(&[Some(&ids), Some(&light)]).light_length);
+        assert!(!tables(&[Some(&ids), None]).light_length);
+        let search = program == Program::Tblastn;
+        assert_eq!(tables(&[None]).search_identities, search, "{program:?}");
+        assert_eq!(tables(&[Some(&ids)]).search_identities, search);
+        assert!(!tables(&[Some(&rows), Some(&light)]).search_identities);
+    }
 }

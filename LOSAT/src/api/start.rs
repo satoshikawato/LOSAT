@@ -5,8 +5,8 @@
 //! after the arguments, ends a `-dryrun` (`ncbi_environment::ApplicationStart`, cited there).
 //! The command line's entry runs one start per process (`cli::main_entry`); the library runs one
 //! per search call, at its beginning (`CallStart::new`), so that a call refuses what the command
-//! line refuses there (a usage report setting that NCBI aborts on, a registry entry that LOSAT
-//! does not read), whatever its inputs and options.
+//! line refuses there (a registry entry or environment variable that LOSAT does not read),
+//! whatever its inputs and options.
 
 use std::ffi::OsStr;
 use std::io::Write;
@@ -27,20 +27,13 @@ pub(super) struct Opened {
 }
 
 /// The application start of `program` with the arguments `words` (after the program's name), of
-/// this process (its environment and its registry files), up to the configuration load: the
-/// usage report's messages go to `diagnostics` (NCBI writes them to `cerr` at once), the file of
-/// `-logfile` is opened (appended to) and gets them (`ApplicationStart::write_log_setup`). `Err`
-/// with LOSAT's refusal of the start.
-pub(super) fn open<S: AsRef<OsStr> + Clone>(
-    program: &str,
-    words: &[S],
-    diagnostics: &mut dyn Write,
-) -> Result<Opened, Error> {
+/// this process (its environment and its registry files), up to the configuration load: the file
+/// of `-logfile` is opened (appended to). `Err` with LOSAT's refusal of the start.
+pub(super) fn open<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Result<Opened, Error> {
     open_with(
         ApplicationStart::of_process(program, words),
         words,
         &RunFiles::Disk,
-        diagnostics,
     )
 }
 
@@ -50,9 +43,8 @@ fn open_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],
     files: &RunFiles,
-    diagnostics: &mut dyn Write,
 ) -> Result<Opened, Error> {
-    open_logged(start, diagnostics, |start| {
+    open_logged(start, |start| {
         files.log_target_for(words, start, log_file(words))
     })
 }
@@ -62,16 +54,9 @@ fn open_with<S: AsRef<OsStr> + Clone>(
 /// makeblastdb's start of LOSAT Web's run and check of its words (`api::tools::makeblastdb_call`).
 pub(super) fn open_logged(
     start: ApplicationStart,
-    diagnostics: &mut dyn Write,
     log: impl FnOnce(&ApplicationStart) -> Result<DiagTarget, String>,
 ) -> Result<Opened, Error> {
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = diagnostics.write_all(text.as_bytes());
-        }
-        Err(reason) => return Err(Error::Search(reason.into())),
-    }
-    let mut target = match log(&start) {
+    let target = match log(&start) {
         Ok(opened) => opened,
         Err(reason) => {
             let program = crate::cli::reader::tool(start.program()).map_or_else(
@@ -83,7 +68,6 @@ pub(super) fn open_logged(
             ));
         }
     };
-    start.write_log_setup(&mut target, diagnostics);
     Ok(Opened { start, target })
 }
 
@@ -136,7 +120,7 @@ pub(super) fn begin<S: AsRef<OsStr> + Clone>(
     words: &[S],
     diagnostics: &mut dyn Write,
 ) -> Result<Started, Error> {
-    open(program, words, diagnostics)?.load(diagnostics)
+    open(program, words)?.load(diagnostics)
 }
 
 /// The application start of one search call of the library, made at the call's beginning. The
@@ -441,14 +425,14 @@ pub struct CallerStart {
 }
 
 /// The start `start`, made from the arguments `words` (after the program's name) by the caller,
-/// up to its configuration load (`open`, `Opened::load`): the usage report's messages and the
-/// configuration's that go to `cerr` are written to `diagnostics`, the file of `-logfile` goes to
-/// `files`. `Err` when the start ends before its `-logfile` target is open (LOSAT's refusal of the
-/// usage report, or a `-logfile` naming a file of the run's directory); a start that ends at the
-/// load is a `CallerStart` whose `ended` is the error, and whose file of `-logfile` has its
-/// messages. A version word (`-version` or a full version) is printed where the command line's
-/// entry prints it, after the `-logfile` target is open and before the load, which the start then
-/// does not make (`CallerStart::version`; line WQA's D14, 2026-11-20).
+/// up to its configuration load (`open`, `Opened::load`): the configuration's messages that go to
+/// `cerr` are written to `diagnostics`, the file of `-logfile` goes to `files`. `Err` when the
+/// start ends before its `-logfile` target is open (a `-logfile` naming a file of the run's
+/// directory); a start that ends at the load is a `CallerStart` whose `ended` is the error, and
+/// whose file of `-logfile` has its messages. A version word (`-version` or a full version) is
+/// printed where the command line's entry prints it, after the `-logfile` target is open and
+/// before the load, which the start then does not make (`CallerStart::version`; line WQA's D14,
+/// 2026-11-20).
 pub fn begin_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],
@@ -469,8 +453,7 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
     // (`ApplicationStart`'s messages), so `Display` replaces no byte of them: the one message that
     // can hold bytes that are not UTF-8, a `-conffile` name's, is made from a name that its host
     // gives as text.
-    let mut opened =
-        open_with(start, words, files, diagnostics).map_err(|error| error.to_string())?;
+    let mut opened = open_with(start, words, files).map_err(|error| error.to_string())?;
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001
     // NCBI's application reads and prints the versions before it loads the configuration.
     let ended = match version {

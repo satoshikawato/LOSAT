@@ -48,11 +48,6 @@ pub(crate) struct Tool {
     /// description, `SetUsageContext` of its `Init`), frozen: the lines after `DESCRIPTION`, each
     /// with its indentation and line feed (`short_usage`).
     pub(crate) short_description: Option<&'static str>,
-    /// The exit status of a run whose write of a help text (on the standard output), a usage or an
-    /// argument error's report (on the standard error) fails: rpsbproc's 4, as its failed write of
-    /// a report (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 9). `None`: a failed write is dropped,
-    /// as NCBI's programs drop a failed write to `cout` and `cerr`.
-    pub(crate) write_failure: Option<i32>,
     /// What runs in place of `Run` with `-dryrun` (`DryRun`, after `Init`): the work of the
     /// program's `Init` that LOSAT does in its `Run` (makeprofiledb's parameters and files), or
     /// nothing (`None`: exit status 0).
@@ -108,7 +103,7 @@ pub(crate) struct Diag<'a> {
     tool: &'static Tool,
     /// A copy of the texts written since `start_record` (`take_record`).
     record: Option<Vec<u8>>,
-    /// Whether a write to the standard error failed (`Tool::write_failure`; NCBI's bad `cerr`,
+    /// Whether a write to the standard error failed (NCBI's bad `cerr`,
     /// which takes no later text and whose tie no longer writes standard output first).
     failed: bool,
     /// A write of the run's output met a closed pipe where NCBI's process ended before a text
@@ -176,7 +171,9 @@ impl Diag<'_> {
     /// made so far: `report::ostream::tie_standard_output`), the file of `-logfile` the writes
     /// that NCBI's buffer made so far (`sync_report`), nowhere nothing. Whether the text is
     /// written: not where one of those writes met a closed pipe, where NCBI's process ended
-    /// (`closed`), nor after.
+    /// (`closed`), nor after; nor where `cerr`'s tie threw (a failed standard output while
+    /// blast_formatter's formatter lives: `std::terminate` inside the post's destructor, which the
+    /// stream reports at its end, `report::ostream::ReportStream::finish`).
     fn before_text(&mut self, place: TextPlace) -> bool {
         if self.closed {
             return false;
@@ -192,10 +189,18 @@ impl Diag<'_> {
             TextPlace::LogFile => crate::report::ostream::sync_report(),
             _ => Ok(()),
         };
-        if made.is_err_and(|error| files::ends_like_sigpipe(&error)) {
-            self.closed = true;
+        match made {
+            Err(error) if files::ends_like_sigpipe(&error) => self.closed = true,
+            Err(error) if crate::report::ostream::is_report_write_failure(&error) => return false,
+            _ => {}
         }
         !self.closed
+    }
+
+    /// Whether a write to the standard error failed (NCBI's bad `cerr`, whose tie no longer
+    /// writes standard output first).
+    pub(crate) fn cerr_failed(&self) -> bool {
+        self.failed
     }
 
     /// Whether a write of the run's output met a closed pipe before a text (`before_text`): the
@@ -267,6 +272,21 @@ impl Diag<'_> {
     /// target of `-logfile`: segmasker's report of an exception its `Run` catches.
     pub(crate) fn cerr(&mut self, text: &[u8]) {
         if !self.before_text(TextPlace::StandardError) {
+            return;
+        }
+        let mut stderr = self.noted();
+        let _ = stderr.write_all(text);
+        let _ = stderr.flush();
+    }
+
+    /// The C++ runtime's text before `std::terminate` aborts NCBI's program
+    /// (`report::ostream::TERMINATE_TEXT`): written to the standard error stream itself (C's
+    /// `stderr`), not to the target of `-logfile`, without `cerr`'s tie, also after a failed write
+    /// of `cerr` (NCBI BLAST+ 2.17.0's blast_formatter with `-logfile` and a failed tabular report:
+    /// the text on the standard error, the posts in the file; probes of line RG item T8b merge 3).
+    /// Nothing after a closed pipe ended the run (`closed`).
+    pub(crate) fn runtime_text(&mut self, text: &[u8]) {
+        if self.closed {
             return;
         }
         let mut stderr = self.noted();
@@ -436,9 +456,7 @@ pub(crate) fn database_error(diag: &mut Diag, error: crate::seqdb::SeqDbError) -
 ///   <message>` for each message of the chain, oldest first, and `Error:  <message>` of the
 ///   exception's own (`Diag::report_arg_exception`); exit status 1.
 ///
-/// A failed write is dropped, or, for a tool with a status of its own (`Tool::write_failure`:
-/// rpsbproc), ends the run with that status: a failed write of the text on `out` is reported on
-/// the standard error first (`<program> failed to write output: <error>`).
+/// A failed write is dropped, as NCBI's programs drop a failed write to `cout` and `cerr`.
 pub(crate) fn read(
     tool: &'static Tool,
     words: &[OsString],
@@ -462,19 +480,10 @@ pub(crate) fn read(
         },
         // `eNoValue` (which prints no usage) is not raised by the reader.
         Err(ArgsError::Invalid(error)) => {
-            let status = diag.report_arg_exception(&error, None);
-            return Err(ReadEnd::Exit(match (diag.failed, tool.write_failure) {
-                (true, Some(failure)) => failure,
-                _ => status,
-            }));
+            return Err(ReadEnd::Exit(diag.report_arg_exception(&error, None)));
         }
     };
-    if let Err(error) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        if let Some(failure) = tool.write_failure {
-            diag.cerr(format!("{} failed to write output: {error}\n", tool.program).as_bytes());
-            return Err(ReadEnd::Exit(failure));
-        }
-    }
+    let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     Err(ReadEnd::Exit(0))
 }
 
@@ -540,8 +549,7 @@ pub(crate) type Body = fn(
 // configuration before the arguments are read; cited at `ApplicationStart`)
 /// The run of `tool` with `words`, its standard input `input`, its output on `out` and its
 /// errors on `err`; the exit status. The library API's run, which runs NCBI's application start
-/// of this process as the command line's entry does (`ApplicationStart::of_process`): the usage
-/// report's messages go to `err` at once.
+/// of this process as the command line's entry does (`ApplicationStart::of_process`).
 ///
 /// The order is NCBI's: the diagnostic file of `-logfile` is opened first (append; stderr when
 /// it cannot be opened), then `-version` and the full versions are read (the first one is
@@ -562,15 +570,6 @@ pub(crate) fn run_with(
     body: Body,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = err.write_all(text.as_bytes());
-        }
-        Err(reason) => {
-            let _ = writeln!(err, "Error: {reason}");
-            return 1;
-        }
-    }
     run_app(
         tool,
         words,
@@ -595,15 +594,6 @@ pub(crate) fn run_in(
     body: Body,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = err.write_all(text.as_bytes());
-        }
-        Err(reason) => {
-            let _ = writeln!(err, "Error: {reason}");
-            return 1;
-        }
-    }
     run_app(
         tool,
         words,
@@ -732,14 +722,13 @@ impl Write for TiedOut<'_, '_> {
     }
 }
 
-/// The run of `run`, `run_with` and `run_in` after the application start `start` (whose usage
-/// report's messages the caller has written), with the writer of NCBI's XML of `-xmlhelp` that the
-/// command line's `run` has (`xml_help`); the library API's run has none and refuses `-xmlhelp`
-/// (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the library does not carry the XML. The
-/// run's files go to `files`: the file of `-logfile` and the files that the program opens by name
-/// (`Args::files`), through the run's `OpenFiles`. `command_line`: the run is the command line's
-/// process (`run`), whose standard output and `-out` are NCBI's streams tied to its standard error
-/// (`OpenFiles::of_command_line`).
+/// The run of `run`, `run_with` and `run_in` after the application start `start`, with the writer
+/// of NCBI's XML of `-xmlhelp` that the command line's `run` has (`xml_help`); the library API's
+/// run has none and refuses `-xmlhelp` (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the
+/// library does not carry the XML. The run's files go to `files`: the file of `-logfile` and the
+/// files that the program opens by name (`Args::files`), through the run's `OpenFiles`.
+/// `command_line`: the run is the command line's process (`run`), whose standard output and `-out`
+/// are NCBI's streams tied to its standard error (`OpenFiles::of_command_line`).
 fn run_app(
     tool: &'static Tool,
     words: &[OsString],
@@ -749,9 +738,7 @@ fn run_app(
     run_files: &RunFiles,
     command_line: bool,
 ) -> i32 {
-    // NCBI's application start (`ncbi_environment::ApplicationStart`): the file of `-logfile`
-    // gets the usage report's messages when NCBI opens it, before `-version`.
-    // The files that the run opens by name (`OpenFiles`), which end when the run ends.
+    // The files that the run opens by name, which end when the run ends (`OpenFiles`).
     let files = OpenFiles::new(run_files);
     let files = if command_line {
         files.of_command_line()
@@ -791,8 +778,7 @@ fn run_app_files(
                 tool.refusal_name,
             ))
         }
-        Ok(ToolLog::Target(mut target)) => {
-            start.write_log_setup(&mut target, err);
+        Ok(ToolLog::Target(target)) => {
             if command_line {
                 run_app_target(
                     tool,
@@ -832,9 +818,6 @@ fn run_app_files(
                 shared.borrow_mut().write_log(text);
             };
             let tie_stdout = || shared.borrow_mut().flush_held();
-            if let Ok(text) = start.usage_report() {
-                write_stdout(text.as_bytes());
-            }
             let mut shared_out = SharedOut(&shared);
             let status = run_app_target(
                 tool,

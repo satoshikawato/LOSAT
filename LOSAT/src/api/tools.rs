@@ -326,7 +326,7 @@ pub(crate) fn makeblastdb_call(
     call: MakeblastdbCall,
     files: &RunFiles,
 ) -> MakeblastdbEnd {
-    let mut recorded = Recorded {
+    let recorded = Recorded {
         writer: diagnostics,
         bytes: Vec::new(),
     };
@@ -335,11 +335,11 @@ pub(crate) fn makeblastdb_call(
     // before the run's next bytes (`PendingStdout`).
     let opened_files = OpenFiles::new(files);
     let pending = Arc::new(Mutex::new(Vec::new()));
-    // NCBI's application start (`cli::main_entry`): the usage report's messages, the `-logfile`
-    // file, the versions (`ncbi_version::print`, line RG item E3), then the configuration load.
+    // NCBI's application start (`cli::main_entry`): the `-logfile` file, the versions
+    // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
-    let opened = super::start::open_logged(start, &mut recorded, |start| {
+    let opened = super::start::open_logged(start, |start| {
         if let Some(reason) = name
             .filter(|name| special_log_target(Some(name)).is_none())
             .and_then(|name| files.refused_log_output(name))

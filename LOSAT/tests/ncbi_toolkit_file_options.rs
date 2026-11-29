@@ -753,12 +753,12 @@ fn losats_refusals_stay_on_the_terminal() {
 }
 
 /// No NCBI counterpart: LOSAT refuses the settings that change NCBI's output (here
-/// `BL2SEQ_LEGACY` and `DIAG_POST_LEVEL` in the environment, `[BLAST] LONG_SEQID` in the
-/// `-conffile` file) and a usage report setting that NCBI aborts on
-/// (`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT=maybe`) after the start, before the run, dry run or
-/// not. Every library call runs the start at its beginning (line RG item E1w-2; without
-/// `-logfile`, `-conffile` and `-dryrun` too since line LIB E1, fix 3) and refuses them alike: its
-/// error is the command line's text after `Error: `, and its `-logfile` file is the command line's.
+/// `BL2SEQ_LEGACY` and `OBJECTS_PACK_TEXTID` / `NCBI_CONFIG__BLAST__LONG_SEQID` in the
+/// environment, `[BLAST] LONG_SEQID` in the `-conffile` file) after the start, before the run,
+/// dry run or not. Every library call runs the start at its beginning (line RG item E1w-2;
+/// without `-logfile`, `-conffile` and `-dryrun` too since line LIB E1, fix 3) and refuses them
+/// alike: its error is the command line's text after `Error: `, and its `-logfile` file is the
+/// command line's.
 #[test]
 fn the_librarys_start_refuses_what_the_command_line_refuses() {
     let dir = scratch("librefusal");
@@ -767,11 +767,11 @@ fn the_librarys_start_refuses_what_the_command_line_refuses() {
     for (program, search) in SEARCHES {
         for (extra, envs) in [
             (&["-logfile", "log.txt"][..], &[("BL2SEQ_LEGACY", "1")][..]),
-            (&["-logfile", "log.txt"], &[("DIAG_POST_LEVEL", "Info")]),
+            (&["-logfile", "log.txt"], &[("OBJECTS_PACK_TEXTID", "0")]),
             (&["-conffile", "c.ini"], &[]),
             (&[], &[("BL2SEQ_LEGACY", "1")]),
-            (&[], &[("DIAG_POST_LEVEL", "Info")]),
-            (&[], &[("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT", "maybe")]),
+            (&[], &[("OBJECTS_PACK_TEXTID", "0")]),
+            (&[], &[("NCBI_CONFIG__BLAST__LONG_SEQID", "1")]),
         ] {
             for dry in [&[][..], &["-dryrun"]] {
                 let mut words = vec![program];
@@ -784,7 +784,7 @@ fn the_librarys_start_refuses_what_the_command_line_refuses() {
                 let cli_log = fs::read(&log).ok();
                 let refused = cli.status.code() == Some(1);
                 // Without `-dryrun` each is refused; a dry run refuses the settings that the start
-                // reads (`DIAG_POST_LEVEL`, `LONG_SEQID`), not `BL2SEQ_LEGACY`, which the run
+                // reads (`OBJECTS_PACK_TEXTID`, `LONG_SEQID`), not `BL2SEQ_LEGACY`, which the run
                 // reads (line RG DECISIONS E1b-6).
                 assert!(refused || !dry.is_empty(), "{words:?} {envs:?}: {cli:?}");
                 assert!(cli.stdout.is_empty(), "{words:?} {envs:?}: {cli:?}");

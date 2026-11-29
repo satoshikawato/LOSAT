@@ -54,7 +54,6 @@ static TOOL: Tool = Tool {
     components: &[],
     help_full: None,
     short_description: None,
-    write_failure: None,
     dry_run: None,
 };
 
@@ -117,7 +116,7 @@ fn run_body(
             .bytes("db")
             .unwrap_or(std::borrow::Cow::Borrowed(b"nr"));
         let dbtype = args.value("dbtype").unwrap_or("guess");
-        let (db, _) = match open_database(&name, dbtype, &path, settings, &|_| Ok(())) {
+        let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
@@ -175,14 +174,14 @@ fn run_body(
             }
             Ok(())
         };
-        let (db, _) = match open_database(&name, dbtype, &path, settings, &restrict) {
+        let (db, _) = match open_database(&name, dbtype, &path, &restrict) {
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
         };
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
-    let (db, volumes) = match open_database(&name, dbtype, &path, settings, &|_| Ok(())) {
+    let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),
     };
@@ -250,13 +249,11 @@ fn output_refusal(reason: &str) -> String {
 /// Opens the database `name` (the `-db` value as given, one name or several: blastdbcmd does not
 /// trim it) of the type `dbtype` (`prot`, `nucl`, or `guess`: protein first, then nucleotide),
 /// with the list of its volumes for `-info`, and `prepare`s it (the taxid list of `-target_only`, which NCBI's
-/// constructor applies), its reads of the definition lines under the checks of `settings`
-/// (`SeqDb::refuse_unchecked_reads`). `guess` is NCBI's guess of the type (`SeqDb::open_guessing`).
+/// constructor applies). `guess` is NCBI's guess of the type (`SeqDb::open_guessing`).
 fn open_database(
     name: &[u8],
     dbtype: &str,
     path: &SearchPath,
-    settings: &ApplicationSettings,
     prepare: &dyn Fn(&mut SeqDb) -> Result<(), SeqDbError>,
 ) -> Result<(SeqDb, Vec<Vec<u8>>), SeqDbError> {
     let types: &[SeqType] = match dbtype {
@@ -269,7 +266,6 @@ fn open_database(
         // `-target_only` moves (`SeqDb::check_alias_values`).
         let mut db = SeqDb::open_search_in(name, seqtype, path)?;
         let volumes = SeqDb::info_volumes(name, seqtype, path)?;
-        db.refuse_unchecked_reads(&settings.read_verification);
         prepare(&mut db)?;
         db.check_alias_values()?;
         Ok((db, volumes))

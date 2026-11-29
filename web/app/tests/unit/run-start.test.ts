@@ -1091,7 +1091,9 @@ describe("the Engine worker's runtime and the files of a run", () => {
     expect(seen).toEqual(['blast']);
     // After the run, and for a run whose command sets none, the directory has no BLASTDB.
     expect(loaded.directory.blastdb).toBeUndefined();
-    await runtime.run({ ...database, blastdb: undefined } as WorkerRun, () => undefined);
+    const withoutBlastdb: WorkerRun = { ...database };
+    delete (withoutBlastdb as { blastdb?: unknown }).blastdb;
+    await runtime.run(withoutBlastdb, () => undefined);
     expect(seen).toEqual(['blast', undefined]);
     opened.mockRestore();
     close();

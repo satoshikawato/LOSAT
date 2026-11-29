@@ -99,12 +99,17 @@ function runNative(
  * wherever `-out` puts the database.
  */
 function giMaskedDatabase(folder: string, out: string): string[] {
+  return nativeMakeblastdb(folder, GI_MASK_INPUTS, [...GI_MASK_MAKEBLASTDB, '-out', out]);
+}
+
+/** Runs the native `losat makeblastdb <args>` in `folder` on copies of `inputs` (name -> path): the paths of the files it wrote. */
+function nativeMakeblastdb(folder: string, inputs: ReadonlyMap<string, string>, args: readonly string[]): string[] {
   mkdirSync(folder, { recursive: true });
-  for (const [name, path] of GI_MASK_INPUTS) copyFileSync(path, join(folder, name));
-  const argv = ['makeblastdb', ...GI_MASK_MAKEBLASTDB, '-out', out];
+  for (const [name, path] of inputs) copyFileSync(path, join(folder, name));
+  const argv = ['makeblastdb', ...args];
   const proc = spawnSync(NATIVE!, argv, { cwd: folder, maxBuffer: 1 << 28 });
   if (proc.status !== 0) throw new Error(`native losat ${argv.join(' ')} exited ${proc.status}: ${proc.stderr.toString()}`);
-  for (const [name] of GI_MASK_INPUTS) rmSync(join(folder, name));
+  for (const [name] of inputs) rmSync(join(folder, name));
   return [...treeOf(folder).keys()].map((name) => join(folder, name));
 }
 
@@ -537,6 +542,77 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         if (c.blastdb === undefined) await expect(page.getByTestId('run-database-blastdb')).toHaveCount(0);
         else await expect(page.getByTestId('run-database-blastdb')).toContainText(`BLASTDB=${c.blastdb}`);
         await page.getByTestId('tab-search').click();
+        await openDbFilters(page);
+      }
+    });
+  });
+
+  test('searches a database whose alias names a GI mask with ".." (gm1 ../gm2), and an alias whose DBLIST member only BLASTDB holds, as their commands do (WW4l R2)', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
+    await withTempWorkDir('losat-ww4l-r2-', async (work) => {
+      const queryPath = join(work, 'q.fa');
+      const queryText = giMaskQuery();
+      writeFileSync(queryPath, queryText);
+      const nucl = GI_MASK_INPUTS.get('nucl.fa')!;
+      // B1 of the review of R1: `proj/dbs/mydb` with the GI mask gm1 beside it, and a GI mask gm2 (another dust level)
+      // in the folder above, which the alias names `../gm2` from its own folder. BLASTDB=proj/dbs finds both; the run's
+      // engine has that BLASTDB too.
+      giMaskedDatabase(join(work, 'proj/dbs'), 'mydb');
+      const gm2Inputs = new Map([
+        ['nucl.fa', nucl],
+        ['dust10_nucl.asnb', join(LOSAT, 'tests/seqdb/gi_mask/in/dust10_nucl.asnb')],
+      ]);
+      const gm2Args = ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'dust10_nucl.asnb', '-gi_mask', '-gi_mask_name', 'gm2', '-out', 'x'];
+      for (const path of nativeMakeblastdb(join(work, 'gm2made'), gm2Inputs, gm2Args)) {
+        const name = path.slice(path.lastIndexOf('/') + 1);
+        if (name.startsWith('gm2.')) copyFileSync(path, join(work, 'proj', name));
+      }
+      const alias = join(work, 'proj/dbs/mydb.nal');
+      const aliasText = readFileSync(alias, 'utf8');
+      expect(aliasText).toMatch(/^MASKLIST gm1 $/m);
+      writeFileSync(alias, aliasText.replace(/^MASKLIST gm1 $/m, 'MASKLIST gm1 ../gm2'));
+      // B2 of that review, NCBI's layout: `nt` and the taxonomy files in the BLASTDB folder `blast`, an alias `custom/my`
+      // below it whose member `nt` is in neither the alias's folder nor the current directory: only BLASTDB=blast finds it.
+      nativeMakeblastdb(join(work, 'blast'), new Map([['nucl.fa', nucl]]), ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-taxid', '9606', '-out', 'nt']);
+      for (const name of ['taxdb.bti', 'taxdb.btd']) copyFileSync(join(LOSAT, 'tests/seqdb/taxdb/good', name), join(work, 'blast', name));
+      mkdirSync(join(work, 'blast/custom'));
+      writeFileSync(join(work, 'blast/custom/my.nal'), 'TITLE my\nDBLIST nt\n');
+
+      await openSearch(page);
+      await program(page, 'blastn');
+      await paste(page, 'query', queryText);
+      await chooseDatabaseSource(page);
+      let run = 0;
+      for (const c of [
+        { dir: 'proj', db: 'proj/dbs/mydb', blastdb: 'proj/dbs', masks: [[], ['-db_hard_mask', '0'], ['-db_hard_mask', '1']] },
+        { dir: 'blast', db: 'blast/custom/my', blastdb: 'blast', masks: [[]] },
+      ]) {
+        await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, c.dir));
+        if (c.dir === 'blast') {
+          await page.getByTestId('subject-db-select').selectOption(c.db);
+          await expect(page.getByTestId('subject-db-select')).toHaveValue(c.db);
+        } else await expect(page.getByTestId('subject-db-selected')).toContainText(c.db);
+        await openDbFilters(page);
+        const outputs = new Set<string>();
+        for (const mask of c.masks) {
+          await selectDbMaskMode(page, mask.length === 0 ? 'none' : 'hard');
+          if (mask.length > 0) await page.getByTestId('db-mask-algorithm').fill(mask[1]!);
+          run += 1;
+          await submitReadyRun(page, run);
+          for (const format of [0, 6] as const) {
+            const shown = await result(page, run, format);
+            expect(shown.command.startsWith(`BLASTDB=${c.blastdb} losat blastn `), `${c.db} ${mask.join(' ')}: ${shown.command}`).toBe(true);
+            expect(shown.command).toContain(`-db ${c.db}`);
+            const native = runNative(['blastn', '-query', queryPath, '-db', c.db, ...mask], work, format, { BLASTDB: c.blastdb });
+            expect(shown.output, `${c.db} ${mask.join(' ')} outfmt ${format}`).toBe(native);
+            if (format === 6) outputs.add(shown.output);
+          }
+        }
+        // No mask, gm1 and gm2 each give their own hits: the run read the mask that its id names.
+        expect(outputs.size, `${c.db}: one output per mask`).toBe(c.masks.length);
         await openDbFilters(page);
       }
     });

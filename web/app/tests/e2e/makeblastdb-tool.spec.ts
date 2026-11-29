@@ -555,6 +555,12 @@ test('real engine: a database with GI masks (-gi_mask) is searched with them aft
         expect(shown.output, `-out ${out} ${flag} 0 outfmt ${format}`).toBe(
           nativeSearch(['blastn', '-db', `${folder}/${db}`, '-query', 'q.fa', flag, '0'], searched, format, { BLASTDB: folder }),
         );
+        if (out === 'db' && flag === '-db_hard_mask' && format === 6) {
+          // The mask is in effect: the same search without it finds other hits (WW4l R1 N5).
+          expect(shown.output, '-db_hard_mask 0 changes the hits').not.toBe(
+            nativeSearch(['blastn', '-db', `${folder}/${db}`, '-query', 'q.fa'], searched, format, { BLASTDB: folder }),
+          );
+        }
       }
     }
   }

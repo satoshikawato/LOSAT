@@ -549,17 +549,26 @@ pub(crate) struct TseFeatureIndex {
 
 /// A segment of a Bioseq's sequence map as NCBI's `CSeqMap` builds it (`record_bioseq`): a
 /// reference to the Seq-id `id` from `start`, on the minus strand or not, whose length `len` is
-/// known except for a `whole` reference (the walks resolve it, `Progress::kept`); or a segment the
-/// walks never step into (`empty`: an `empty` location, a reference of length zero, a literal,
-/// whose `id` is `NO_ID`).
+/// known except for a `whole` reference (the walks resolve it, `Progress::kept`); or a segment
+/// with no range (`empty`): an `empty` location, a literal (whose `id` is `NO_ID`), or a
+/// reference of length zero (`zero_ref`, an interval that ends before it starts), which is still
+/// a reference for `HasSegmentOfType` and the walks (`is_ref`).
 #[derive(Clone, Copy)]
 struct MapPiece {
     id: IdRef,
     whole: bool,
     empty: bool,
+    zero_ref: bool,
     minus: bool,
     start: u64,
     len: Option<u64>,
+}
+
+impl MapPiece {
+    /// Whether `CSeqMap` made this piece a reference (with a range or of length zero).
+    fn is_ref(&self) -> bool {
+        !self.empty || self.zero_ref
+    }
 }
 
 /// The ext of a repr `seg` Bioseq for `x_GetSegSeqInfoViaCDS`: a `seg` ext with the Seq-ids
@@ -571,15 +580,17 @@ enum SegExt {
 }
 
 /// A Seq-id of a location (`for_each_loc_seq_id`): whether it is `whole`; whether its range is
-/// empty (`empty` location, an interval that ends before it starts, points without any point),
-/// which is also a sequence map segment the walks never step into; whether it is points without
-/// any point (no entry in `CHandleRangeMap`); its strand and its start and length (`None` for
-/// `whole`); for points with at least one point, the `points` of the `Packed-seqpnt` (its start
-/// and length are then those of the first point), of which `CSeqMap` makes one reference each.
+/// empty (`empty` location, an interval that ends before it starts, points without any point);
+/// whether it is an interval that ends before it starts (`zero_ref`: a sequence map reference of
+/// length zero); whether it is points without any point (no entry in `CHandleRangeMap`); its
+/// strand and its start and length (`None` for `whole`); for points with at least one point, the
+/// `points` of the `Packed-seqpnt` (its start and length are then those of the first point), of
+/// which `CSeqMap` makes one reference each.
 #[derive(Clone, Copy)]
 struct LocSeg<'a> {
     whole: bool,
     empty: bool,
+    zero_ref: bool,
     no_points: bool,
     minus: bool,
     start: u64,
@@ -970,6 +981,7 @@ impl TseFeatureIndex {
                     id: NO_ID,
                     whole: false,
                     empty: true,
+                    zero_ref: false,
                     minus: false,
                     start: 0,
                     len: Some(*literal_len),
@@ -982,6 +994,7 @@ impl TseFeatureIndex {
                     id: r,
                     whole: seg.whole,
                     empty: seg.empty,
+                    zero_ref: seg.zero_ref,
                     minus: seg.minus,
                     start: seg.start,
                     len: seg.len,
@@ -2060,17 +2073,19 @@ impl TseFeatureIndex {
         self.progress.borrow().kept_lens.get(&k).copied().flatten()
     }
 
-    /// Whether Bioseq `b`'s sequence map has a reference with a range
-    /// (NCBI's `HasSegmentOfType` asked for a reference segment; a map with only references of
-    /// length zero walks alike).
+    /// Whether Bioseq `b`'s sequence map has a reference (NCBI's `HasSegmentOfType` asked for a
+    /// reference segment), one of length zero included (`MapPiece::is_ref`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:882-892
     fn has_ref_map(&self, b: u32) -> bool {
         self.map_pieces
             .get(&(b as usize))
-            .is_some_and(|m| m.iter().any(|p| !p.empty))
+            .is_some_and(|m| m.iter().any(MapPiece::is_ref))
     }
 
-    /// The Seq-ids whose handles the title of Bioseq `k` may make: the pieces with a range of its
-    /// sequence map and its reference, and what a walk into the Bioseqs they may find reaches.
+    /// The Seq-ids whose handles the title of Bioseq `k` may make: the references of its sequence
+    /// map (`MapPiece::is_ref`) and its reference, and what a walk into the Bioseqs they may find
+    /// reaches.
     fn title_reach(&self, k: usize) -> Vec<IdRef> {
         let mut out = Vec::new();
         let mut seen = vec![k as u32];
@@ -2078,7 +2093,7 @@ impl TseFeatureIndex {
             self.reach_from(r, &mut out, &mut seen);
         }
         for p in self.map_pieces.get(&k).into_iter().flatten() {
-            if !p.empty {
+            if p.is_ref() {
                 out.push(p.id);
                 self.reach_from(p.id, &mut out, &mut seen);
             }
@@ -2086,7 +2101,7 @@ impl TseFeatureIndex {
         out
     }
 
-    /// Adds to `out` the references and the pieces with a range of the sequence maps of every
+    /// Adds to `out` the references and the sequence map references (`MapPiece::is_ref`) of every
     /// Bioseq the interned Seq-id `r` may find (`all_bios`), and so on from those, skipping the
     /// Bioseqs in `seen`.
     fn reach_from(&self, r: IdRef, out: &mut Vec<IdRef>, seen: &mut Vec<u32>) {
@@ -2103,7 +2118,7 @@ impl TseFeatureIndex {
                     stack.push(rr);
                 }
                 for p in self.map_pieces.get(&b).into_iter().flatten() {
-                    if !p.empty {
+                    if p.is_ref() {
                         out.push(p.id);
                         stack.push(p.id);
                     }
@@ -3635,7 +3650,7 @@ fn loc_throws(loc: &Value) -> (bool, bool) {
 /// index and `CHandleRangeMap::AddLocation` give an empty range to an `empty` location and an
 /// interval that ends before it starts, and no entry to points without any point; `CSeqMap`
 /// makes the first a zero gap and the second a reference of length zero, which its iterator
-/// steps over.
+/// does not step over (`walk_map` refuses a walk that comes to one).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-170
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1286-1306,1383-1387
@@ -3658,6 +3673,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: !empty,
                         empty,
+                        zero_ref: false,
                         no_points: false,
                         minus: false,
                         start: 0,
@@ -3677,6 +3693,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: false,
                         empty: to < from,
+                        zero_ref: to < from,
                         no_points: false,
                         minus: minus_of(iv, member::seq_interval::STRAND.index()),
                         start: from.max(0) as u64,
@@ -3708,6 +3725,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                         LocSeg {
                             whole: false,
                             empty: false,
+                            zero_ref: false,
                             no_points: false,
                             minus: minus_of(pt, member::seq_point::STRAND.index()),
                             start: int_of(pt, member::seq_point::POINT.index()).unwrap_or(0).max(0)
@@ -3732,6 +3750,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: false,
                         empty: count == 0,
+                        zero_ref: false,
                         no_points: count == 0,
                         minus: minus_of(inner, member::packed_seqpnt::STRAND.index()),
                         start: first.unwrap_or(0),
@@ -4266,11 +4285,14 @@ impl BioseqFeatureView<'_> {
     /// TSE resolves, its lookup with the scope (a kept handle) and, above `max_depth`, a walk
     /// into its Bioseq's map over the part the piece covers; at every 64th map on the stack the
     /// map is looked for lower down (`eSelfReference`). A reference at `max_depth` that the TSE
-    /// resolves sets `found`. A walk backward through a map with more than one reference or a
-    /// `whole` one, an unresolved length just past a range, a start of unset length and a walk
+    /// resolves sets `found`. A map's walk ends at the end of its range (a whole walk's at the
+    /// start's length: its `inst` length, else the sum of its pieces' lengths), where the length
+    /// of the piece after the last one in range is resolved. A walk backward through a map with
+    /// more than one reference or a `whole` one, a reference of length zero strictly inside a
+    /// map's range that the TSE resolves (NCBI walks into it), a start of unset length and a walk
     /// of more than `WALK_STEPS` pieces are not modeled.
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-262,370-386,412-470
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,370-386,412-470
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,2263-2285
     fn walk_map(
         &self,
@@ -4282,16 +4304,50 @@ impl BioseqFeatureView<'_> {
     ) -> Result<(), Thrown> {
         let index = self.index;
         let scope = index.scope();
+        let start_len = index
+            .bioseq_lengths
+            .get(start.bio as usize)
+            .copied()
+            .flatten();
+        let start_pieces = &index.map_pieces[&(start.bio as usize)];
         if start.range.is_none()
-            && index.bioseq_lengths.get(start.bio as usize).copied().flatten().is_none()
-            && index.map_pieces[&(start.bio as usize)]
+            && start_len.is_none()
+            && start_pieces
                 .iter()
                 .enumerate()
                 .any(|(i, p)| p.len.is_none() && !index.length_kept(start.bio, i))
         {
             return Err(Thrown::Unmodeled(WALK_UNSET_LENGTH));
         }
-        let (lo, hi) = start.range.unwrap_or((0, u64::MAX));
+        let (lo, hi) = match (start.range, start_len) {
+            (Some(range), _) => range,
+            (None, Some(len)) => (0, len),
+            (None, None) => {
+                let mut sum = 0u64;
+                for (i, &p) in start_pieces.iter().enumerate() {
+                    sum = sum.saturating_add(self.segment_length(start.bio, i, p)?);
+                }
+                (0, sum)
+            }
+        };
+        if start.range.is_none() && hi == 0 {
+            // A top level of length zero: the iterator stops on the first piece of nonzero length
+            // (resolving the lengths up to it), which is never in range, and unless it is a
+            // reference found at this level it moves on to the next piece, resolving its length.
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,482-533,626-660
+            for (i, &p) in start_pieces.iter().enumerate() {
+                if self.segment_length(start.bio, i, p)? > 0 {
+                    if let Some(&q) = start_pieces
+                        .get(i + 1)
+                        .filter(|_| !p.is_ref() || max_depth > 0)
+                    {
+                        self.step_onto(start.bio, i + 1, q)?;
+                    }
+                    break;
+                }
+            }
+            return Ok(());
+        }
         let mut stack = vec![WalkFrame {
             bio: start.bio,
             lo,
@@ -4313,13 +4369,16 @@ impl BioseqFeatureView<'_> {
                 return Err(Thrown::Unmodeled(WALK_LONG));
             }
             if at >= hi {
-                if p.len.is_none() && !index.length_kept(bio, i) {
-                    return Err(Thrown::Unmodeled(WALK_PAST_RANGE));
-                }
+                // The iterator leaves the map through this piece.
+                self.step_onto(bio, i, p)?;
                 stack.pop();
                 continue;
             }
             let len = self.segment_length(bio, i, p)?;
+            // NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
+            if len == 0 && p.is_ref() && lo < at && scope.tse_found(p.id) {
+                return Err(Thrown::Unmodeled(WALK_ZERO_REF));
+            }
             let end = at.saturating_add(len);
             if let Some(top) = stack.last_mut() {
                 top.pos = end;
@@ -4366,6 +4425,17 @@ impl BioseqFeatureView<'_> {
             if stack.len().is_multiple_of(64) && stack[..stack.len() - 1].iter().any(|f| f.bio == sub) {
                 return Err(Thrown::SelfReference);
             }
+        }
+        Ok(())
+    }
+
+    /// The iterator's step onto piece `i` (`p`) of Bioseq `bio`'s map past a range, which only
+    /// resolves its length (`segment_length`) when not known or kept.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120
+    fn step_onto(&self, bio: u32, i: usize, p: MapPiece) -> Result<(), Thrown> {
+        if p.len.is_none() && !self.index.length_kept(bio, i) {
+            self.segment_length(bio, i, p)?;
         }
         Ok(())
     }
@@ -4840,11 +4910,10 @@ enum Thrown {
 }
 
 const WALK_LONG: &str = "steps through more than 2^20 pieces of sequence maps";
-const WALK_PAST_RANGE: &str =
-    "comes to a whole segment of unresolved length just past the range it walks";
 const WALK_MAYBE_KEPT: &str =
     "resolves the length of a whole segment that an earlier title may have resolved";
 const WALK_BACKWARD: &str = "goes backward through a sequence map with more than one reference";
+const WALK_ZERO_REF: &str = "reaches a reference of length zero";
 const WALK_UNSET_LENGTH: &str = "starts on or resolves a segmented Bioseq of unset length";
 const WALK_HANDLE_ORDER: &str = "starts on more than one segmented Bioseq (NCBI walks them in the \
      order of Seq-id handles in memory)";

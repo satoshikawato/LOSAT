@@ -318,10 +318,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 true,
                 (
                     rows,
-                    crate::algorithm::common::database::PrefetchFormat::of(
-                        6,
-                        crate::report::archive::options::RequestKind::Blastx,
-                    ),
+                    crate::algorithm::common::database::PrefetchFormat::of(6, false),
                 ),
                 false,
                 crate::algorithm::common::database::RowLookups::None,

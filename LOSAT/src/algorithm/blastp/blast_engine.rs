@@ -2268,9 +2268,12 @@ impl BlastpReport {
         )
     }
 
-    /// The report as the first format of a run of `app` that NCBI's prefetch of each query batch
+    /// The report as the first format of a run that NCBI's prefetch of each query batch
     /// asks (`shared::PrefetchFormat`, the one owner of whether a batch prefetches).
-    fn prefetch_format(self, app: BlastpApp) -> crate::algorithm::common::database::PrefetchFormat {
+    fn prefetch_format(
+        self,
+        archive_after_prefetch: bool,
+    ) -> crate::algorithm::common::database::PrefetchFormat {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, JSON, JSON_S, TABULAR, TABULAR_WITH_COMMENTS, XML, XML2, XML2_S,
         };
@@ -2296,19 +2299,21 @@ impl BlastpReport {
                 },
                 BlastpReport::Archive => ARCHIVE_FORMAT,
             },
-            app.request_kind(),
+            archive_after_prefetch,
         )
     }
 
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's archive 11,
-    /// `database::prefetches_subjects`): as the call's first
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's / multi-round
+    /// deltablast's archive 11, `database::prefetches_subjects`): as the call's first
     /// report, the posts of that prefetch go with the query warnings. The archive of the other
     /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
     /// lookups (`database::RowLookups::Taxids`).
-    fn prefetches_subjects(self, app: BlastpApp) -> bool {
-        crate::algorithm::common::database::prefetches_subjects(Some(self.prefetch_format(app)))
+    fn prefetches_subjects(self, archive_after_prefetch: bool) -> bool {
+        crate::algorithm::common::database::prefetches_subjects(Some(
+            self.prefetch_format(archive_after_prefetch),
+        ))
     }
 
     /// Whether the report reads the sequence that NCBI's formatters find by a subject's Seq-align
@@ -2338,14 +2343,19 @@ impl BlastpReport {
     /// read the aligned letters of the subjects from that scope for a PSSM, whatever the format,
     /// where the call can make one (`psi_reads`, `psi_reads_scope`; review 3 of line RG-KB item
     /// 12, F1).
-    fn resolve_subjects(formats: &[BlastpReport], app: BlastpApp, psi_reads: bool) -> bool {
+    fn resolve_subjects(
+        formats: &[BlastpReport],
+        app: BlastpApp,
+        archive_after_prefetch: bool,
+        psi_reads: bool,
+    ) -> bool {
         (app.is_psi() && psi_reads)
             || formats.iter().any(|format| format.reads_subjects())
             || (formats
                 .first()
-                .is_some_and(|format| format.prefetches_subjects(app))
+                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch))
                 && !crate::algorithm::common::database::prefetch_always_off(
-                    report_prep::prefetch_format(app, formats),
+                    report_prep::prefetch_format(archive_after_prefetch, formats),
                 ))
     }
 
@@ -5097,6 +5107,25 @@ fn open_search_database(
     ) {
         phi_hooks::note_handle_sets(handle)?;
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
+    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
+    // options handle (`delta_hooks::note_handle_sets`), with `-db` and with `-subject`.
+    if let (Some(_), Some(handle)) = (
+        resolved.delta.as_deref(),
+        args.archive
+            .as_ref()
+            .map(crate::report::archive::ArchiveHandle::options)
+            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
+    ) {
+        if matches!(
+            resolved.comp_based_stats.mode,
+            BlastpCompositionMode::CompositionMatrixAdjust
+                | BlastpCompositionMode::ForceFullMatrixAdjust
+        ) {
+            delta_hooks::note_handle_sets(handle)?;
+        }
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
@@ -7044,7 +7073,7 @@ fn search(
                                 .map(|choice| {
                                     crate::algorithm::common::database::PrefetchFormat::of(
                                         choice.number,
-                                        args.app.request_kind(),
+                                        args.archive_after_prefetch(),
                                     )
                                 }),
                         )
@@ -10181,7 +10210,12 @@ fn resolve_seen_queries(
     let (Some(titles), Some(scopes), true) = (
         listed_titles,
         reports.query_scopes,
-        BlastpReport::resolve_subjects(requested_formats, args.app, psi_reads),
+        BlastpReport::resolve_subjects(
+            requested_formats,
+            args.app,
+            args.archive_after_prefetch(),
+            psi_reads,
+        ),
     ) else {
         return Ok(());
     };
@@ -12025,6 +12059,15 @@ fn report_call(
     {
         // A format that failed alone writes nothing more; the next takes the warnings.
         if format.refusal.refused() {
+            continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+        // deltablast's round 1 writes one archive for the whole query batch in
+        // `psi_round::search_delta_batch`, not one per query or subject call.
+        if outfmt == BlastpReport::Archive
+            && args.app == BlastpApp::Deltablast
+            && reports.psi_round.is_some_and(|io| io.state.number() == 1)
+        {
             continue;
         }
         // NCBI makes the titles of the subjects that the pairwise report shows, those with hits

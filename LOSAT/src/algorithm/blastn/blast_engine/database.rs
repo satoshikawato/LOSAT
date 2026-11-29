@@ -1887,10 +1887,7 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
 /// least one format, outfmt 0 stands for none.
 pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::PrefetchFormat {
     output_formats.first().map_or(
-        shared::PrefetchFormat::of(
-            crate::blastinput::app::output_format::PAIRWISE,
-            crate::report::archive::options::RequestKind::Blastn,
-        ),
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
         |format| format.prefetch_format(),
     )
 }

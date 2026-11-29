@@ -364,8 +364,8 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
         .filter(|row| row.starts_with(b" NP_"))
         .collect();
     let want: [&[u8]; 2] = [
-        b" NP_000110                  g1                                                         15.4  2.2     ",
-        b" NP_000101                  alpha                                                      15.0  3.0     ",
+        b" NP_000110 g1                                                                          15.4  2.2     ",
+        b" NP_000101 alpha                                                                       15.0  3.0     ",
     ];
     assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
     // The taxid of a line without a Seq-id is never looked up, and each subject is read once.

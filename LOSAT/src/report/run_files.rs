@@ -2179,30 +2179,29 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
         folders = &folders[..trimmed];
         folders = &folders[..folders.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
     }
+    // A folder of procfs gives the reason of procfs's lookups (`procfs_folder_failure`: a file on
+    // the way is no folder, also before a `..`, `/proc/mounts/../x`). Whether a name of `log_name`
+    // walks through a folder stays `folder_present`'s: the model carries no list of the system's
+    // directories for that (line WQA DECISIONS 39, Q-D11 = B, the Owner's choice of 2026-11-21).
+    let failure = |path: &[u8], final_dir: bool| {
+        if within(path, b"/proc") {
+            procfs_folder_failure(path)
+        } else {
+            folder_failure(path, &cwd, Some(entry), final_dir)
+        }
+    };
     let mut directories: Vec<Vec<u8>> = vec![cwd.clone()];
     let mut walk = Walk::at(name, &cwd);
     for part in folders.split(|byte| *byte == b'/') {
         walk.step(part);
-        if let Some(failure) = walk
-            .refusal
-            .or_else(|| folder_failure(walk.path(), &cwd, Some(entry), false))
-        {
+        if let Some(failure) = walk.refusal.or_else(|| failure(walk.path(), false)) {
             return OutputName::Unopened(failure);
         }
         if directories.last().map(Vec::as_slice) != Some(walk.path()) {
             directories.push(walk.path().to_vec());
         }
     }
-    // A folder of procfs gives the reason of procfs's lookups (`procfs_folder_failure`). Whether a
-    // name of `log_name` walks through a folder stays `folder_present`'s: the model carries no list
-    // of the system's directories for that (line WQA DECISIONS 39, Q-D11 = B, the Owner's choice
-    // of 2026-11-21).
-    let failure = if within(walk.path(), b"/proc") {
-        procfs_folder_failure(walk.path())
-    } else {
-        folder_failure(walk.path(), &cwd, Some(entry), true)
-    };
-    if let Some(failure) = failure {
+    if let Some(failure) = failure(walk.path(), true) {
         return OutputName::Unopened(failure);
     }
     // The system looks the last component up in that folder whatever it is (`x`, `.`, `..`, or a
@@ -2402,9 +2401,11 @@ const SELF: &[u8] = b"/proc/\0";
 const THREAD: &[u8] = b"/proc/\0/task/\0";
 
 /// The links of LOSAT Web's Linux and their targets (`Walk`), besides `cwd` of `SELF` and of
-/// `THREAD`, the working directory: merged `/usr`'s, the Filesystem Hierarchy Standard's
+/// `THREAD`, the working directory, and procfs's links to its own entries (`procfs_link`:
+/// `/proc/net`, `/proc/mounts`): merged `/usr`'s, the Filesystem Hierarchy Standard's
 /// `/var/lock` and `/var/run`, the standard streams' (`/dev/fd`, `/dev/stdin`, `/dev/stdout`,
-/// `/dev/stderr`) and procfs's (`/proc/self`, `/proc/thread-self` and their `root`).
+/// `/dev/stderr`) and procfs's to the run's process and thread (`/proc/self`,
+/// `/proc/thread-self` and their `root`).
 const LINKS: [(&[u8], &[u8]); 15] = [
     (b"/bin", b"/usr/bin"),
     (b"/lib", b"/usr/lib"),
@@ -2557,8 +2558,10 @@ const LOST_DEVICES: [&[u8]; 8] = [
 /// `exe`, `ProcEntry::Running`), `w` a file that the
 /// user opens for writing (in the run's process and in another's: `[pid]/attr/current`), `o` a
 /// file of a process that the user opens for writing in the run's own only (`[pid]/mem`), `n` a
-/// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). The run's
-/// descriptors and mappings (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`).
+/// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). A row
+/// `l <path below /proc> <target>` is a link of procfs to another of its entries, besides the class
+/// row of what it leads to (`procfs_link`: `l net self/net`). The run's descriptors and mappings
+/// (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`).
 const PROCFS_FIXED: &str = include_str!("procfs_fixed.txt");
 
 /// The process of LOSAT Web's Linux besides the run's own (`SELF`): root's init, `/proc/1`, whose
@@ -2620,6 +2623,27 @@ enum ProcEntry {
     /// found (`ENOENT`) and the create of the name is refused (`EACCES`), as in a directory of
     /// root's.
     Uncreated,
+}
+
+/// The target of the link of procfs at `path`, a path without links in `/proc` (`Walk`): a row
+/// `l` of `PROCFS_FIXED` (`/proc/net` to `self/net`, `/proc/mounts` to `self/mounts`, the links
+/// that both measured kernels make; line WQA DECISIONS 77, D34 review r3, M-c), read from the
+/// link's folder, or from `/` for an absolute target; `None` where procfs has no link there.
+fn procfs_link(path: &[u8]) -> Option<Vec<u8>> {
+    if !within(path, b"/proc") {
+        return None;
+    }
+    let (key, _) = procfs_key(&procfs_parts(path))?;
+    let key = key.join(b"/".as_slice());
+    let target = PROCFS_FIXED.lines().find_map(|row| {
+        let (link, target) = row.strip_prefix("l ")?.split_once(' ')?;
+        (link.as_bytes() == key).then_some(target.as_bytes())
+    })?;
+    if target.starts_with(b"/") {
+        return Some(target.to_vec());
+    }
+    let folder = &path[..path.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+    Some([folder, b"/", target].concat())
 }
 
 /// `PROCFS_FIXED`'s key of a thread (`procfs_key`).
@@ -2955,13 +2979,15 @@ impl<'a> Walk<'a> {
                 self.resolved.extend_from_slice(part);
                 let path = self.resolved.as_slice();
                 let link = |of: &[u8], name: &[u8]| path.strip_prefix(of) == Some(name);
+                let cwd = self.cwd;
                 let target = if link(SELF, b"/cwd".as_slice()) || link(THREAD, b"/cwd".as_slice()) {
-                    Some(self.cwd)
+                    Some(std::borrow::Cow::Borrowed(cwd))
                 } else {
                     LINKS
                         .iter()
                         .find(|(link, _)| *link == path)
-                        .map(|(_, target)| *target)
+                        .map(|(_, target)| std::borrow::Cow::Borrowed(*target))
+                        .or_else(|| procfs_link(path).map(std::borrow::Cow::Owned))
                 };
                 let stream = [SELF, THREAD].iter().any(|of| {
                     [b"/fd/0".as_slice(), b"/fd/1", b"/fd/2"]
@@ -2977,7 +3003,7 @@ impl<'a> Walk<'a> {
                 }
                 if let Some(target) = target {
                     self.resolved.clear();
-                    self.walk(target);
+                    self.walk(&target);
                 }
             }
         }

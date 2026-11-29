@@ -25,6 +25,7 @@ import {
   isStandardOutputName,
   maskDataName,
   maskOutfmtDefault,
+  PROCFS_LINKS,
   runFileName,
   toolFileOptionLabel,
 } from '../../src/domain/tool-argv';
@@ -249,8 +250,22 @@ describe('the standard output names (review of WW4c, F5)', () => {
   it("are the engine's: the names of web/adapter/tests/standard_output_names.tsv, which the engine's test reads too", () => {
     const list = readFileSync(new URL('../../../adapter/tests/standard_output_names.tsv', import.meta.url), 'utf8');
     const rows = list.split('\n').filter((line) => line !== '' && !line.startsWith('#')).map((line) => line.split('\t'));
-    expect(rows).toHaveLength(24);
+    expect(rows).toHaveLength(25);
     for (const [name, kind] of rows) expect(isStandardOutputName(name!), name).toBe(kind === 'stdout');
+  });
+
+  it("follow the engine's procfs links: the `l` rows of LOSAT/src/report/procfs_fixed.txt (line WQA D34 review r3, M-c)", () => {
+    const table = readFileSync(new URL('../../../../LOSAT/src/report/procfs_fixed.txt', import.meta.url), 'utf8');
+    const links = table
+      .split('\n')
+      .filter((row) => row.startsWith('l '))
+      .map((row): [string, string] => {
+        const [, key, target] = row.split(' ');
+        const link = `/proc/${key!}`;
+        return [link, target!.startsWith('/') ? target! : `${link.slice(0, link.lastIndexOf('/'))}/${target!}`];
+      });
+    expect(links.length).toBeGreaterThan(0);
+    expect(new Map(links)).toEqual(PROCFS_LINKS);
   });
 });
 

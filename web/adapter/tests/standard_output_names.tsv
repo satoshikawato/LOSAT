@@ -15,6 +15,7 @@
 /var/run/../dev/stdout	stdout
 /bin/../../dev/stdout	stdout
 /proc/self/fd/../fd/1	stdout
+/proc/net/../fd/1	stdout
 m.asnb	other
 ./m.asnb	other
 /tmp/m.asnb	other

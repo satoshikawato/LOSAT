@@ -337,6 +337,8 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("run.log ", "run.log"),
         (" logs/run.log", "logs/run.log"),
         ("/proc/self/cwd/run.log", "run.log"),
+        // Procfs's links to its entries (`/proc/net` is `self/net`; line WQA D34 review r3, M-c).
+        ("/proc/net/../cwd/run.log", "run.log"),
         ("/proc/self/root/tmp/run.log", "/proc/self/root/tmp/run.log"),
         ("/home/me/run.log", "/home/me/run.log"),
         ("/home/me/logs/run.log", "/home/me/logs/run.log"),
@@ -444,6 +446,22 @@ fn a_long_log_name_is_read_in_linear_time() {
         assert!(steps < 6 * name.len(), "{steps} steps");
         assert!(started.elapsed() < std::time::Duration::from_secs(5));
     }
+}
+
+/// An output name of 4 KB in procfs is read in time linear in its length: each folder of its walk
+/// is looked up in `PROCFS_FIXED` with the folders before it (line WQA D34 review r3, M-c), a
+/// bounded work per folder, as procfs's paths are a few folders deep.
+#[test]
+fn a_long_output_name_in_procfs_is_read_in_linear_time() {
+    let empty: EntryLookup<'_> = &|path, cwd| inside_cwd(path, cwd).map(|_| Entry::Missing);
+    let name = format!("/proc/sys/net/ipv4/conf/all{}/x.asn", "/.".repeat(2030));
+    assert!(name.len() < 4096);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        output_name(name.as_bytes(), empty),
+        OutputName::Unopened(OpenFailure::NotFound)
+    );
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
 }
 
 /// The engine carries no list of the system's files (line WQA's D11, Q-D11 = B, 2026-11-21): a
@@ -958,6 +976,10 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/etc/default/../../tmp/c.counts", "/tmp/c.counts"),
         ("/var/lock/c.counts", "/var/lock/c.counts"),
         ("/var/run/../tmp/c.counts", "/tmp/c.counts"),
+        // `/proc/net` and `/proc/mounts` are links of procfs (`self/net`, `self/mounts`): `..`
+        // after them is the run's process (line WQA D34 review r3, M-c).
+        ("/proc/net/../cwd/c.counts", "c.counts"),
+        ("/proc/thread-self/net/../cwd/c.counts", "c.counts"),
         ("/var/lock/../shm/c.counts", "/run/shm/c.counts"),
         ("/proc/self/root/../tmp/c.counts", "/tmp/c.counts"),
         (
@@ -1051,6 +1073,18 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/sys/kernel/ns_last_pid/x", unopened(NotADirectory)),
         ("/proc/sys/kernel", unopened(IsADirectory)),
         ("/proc/net/stat", unopened(IsADirectory)),
+        // Procfs's links (r3, M-c): `..` after `/proc/net` is the run's process; `/proc/mounts`
+        // and every file of procfs on the way are no folder, also before a `..`.
+        ("/proc/net", unopened(IsADirectory)),
+        ("/proc/net/../status", unopened(PermissionDenied)),
+        ("/proc/net/../nosuch/x", unopened(NotFound)),
+        ("/proc/net/../cwd/in.fa/x", unopened(NotADirectory)),
+        ("/proc/net/../fd/1", OutputName::Stdout),
+        ("/proc/mounts", unopened(PermissionDenied)),
+        ("/proc/mounts/../x.asn", unopened(NotADirectory)),
+        ("/proc/mounts/x", unopened(NotADirectory)),
+        ("/proc/cpuinfo/../x.asn", unopened(NotADirectory)),
+        ("/proc/self/status/../fd/1", unopened(NotADirectory)),
         // The run's links to its namespaces open for no writing (`EPERM`); another process's are
         // not followed (`EACCES`).
         ("/proc/self/ns/net", unopened(NotPermitted)),

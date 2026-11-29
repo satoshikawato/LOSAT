@@ -375,9 +375,9 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
   return found;
 }
 
-// The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `SELF`, `THREAD`,
-// `MAX_LINKS`, `WORKING_TREE`, `working_directory`, `in_working_tree`, `file_key`, `host_file_name`), for the names that
-// it opens as the run's standard output (`OutputName::Stdout`), for the run's files that an option names
+// The engine's model of a Linux path walk (`LOSAT/src/report/run_files.rs`: `Walk`, `LINKS`, `procfs_link`, `SELF`,
+// `THREAD`, `MAX_LINKS`, `WORKING_TREE`, `working_directory`, `in_working_tree`, `file_key`, `host_file_name`), for the
+// names that it opens as the run's standard output (`OutputName::Stdout`), for the run's files that an option names
 // (`runFileNamed`) and for the names that the engine gives them (`runFileName`).
 /**
  * The working directory's tree on LOSAT Web's Linux (`WORKING_TREE`): the run's working directory is a chain of these
@@ -389,8 +389,17 @@ const WORKING_TREE = '/\0';
 const PROC_SELF = '/proc/\0';
 /** LOSAT Web's thread in procfs (`/proc/thread-self`). */
 const PROC_THREAD = '/proc/\0/task/\0';
+/**
+ * Procfs's links to its own entries (the engine's `procfs_link`): the `l` rows of `LOSAT/src/report/procfs_fixed.txt`,
+ * which scripts/procfs_fixed_table.py makes from the measured kernels, each target read from the link's folder. This is
+ * a mirror of those rows; tests/unit/masking-tool.test.ts checks it against the file.
+ */
+export const PROCFS_LINKS: ReadonlyMap<string, string> = new Map([
+  ['/proc/mounts', '/proc/self/mounts'],
+  ['/proc/net', '/proc/self/net'],
+]);
 /** The links of LOSAT Web's Linux and their targets, besides `cwd` of `PROC_SELF` and `PROC_THREAD`. */
-const PATH_LINKS: ReadonlyMap<string, string> = new Map([
+const PATH_LINKS: ReadonlyMap<string, string> = new Map<string, string>([
   ['/bin', '/usr/bin'],
   ['/lib', '/usr/lib'],
   ['/lib32', '/usr/lib32'],
@@ -406,6 +415,7 @@ const PATH_LINKS: ReadonlyMap<string, string> = new Map([
   ['/proc/thread-self', PROC_THREAD],
   [`${PROC_SELF}/root`, '/'],
   [`${PROC_THREAD}/root`, '/'],
+  ...PROCFS_LINKS,
 ]);
 /** The links that one lookup follows; one more is `ELOOP`. */
 const MAX_PATH_LINKS = 40;

@@ -808,6 +808,9 @@ OUT_PSSM_NAMES = [
     # Review r3 (2026-11-30): sysfs takes a component of any length (M-a); the run's own binary, which the user who
     # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
     "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
+    # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
+    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
 ]
 
 

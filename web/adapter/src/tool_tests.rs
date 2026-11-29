@@ -934,7 +934,7 @@ fn the_standard_output_names_are_the_engines() {
         assert_eq!(to_stdout, kind == "stdout", "{name}");
         rows += 1;
     }
-    assert_eq!(rows, 24);
+    assert_eq!(rows, 25);
 }
 
 /// Tool runs and tool validation read `-logfile` against the run's real files (line WQA D19):

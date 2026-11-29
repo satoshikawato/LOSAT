@@ -32,12 +32,14 @@ writes whole definition-line sets: drop_seqids only edits and copies the committ
 so that the outfmt 0 description's walk of the lines (showdefline.cpp:500-536; LOSAT's
 `ParsedSubject::description_meets_lineless_line`) passes 4096 bytes before that line when the subject's title is read as a
 protein's and not when it is read as a nucleotide's, or the reverse:
-  OID 0  gnl|CDD|101 and a local id of 65 bytes (the display id, NCBI's WorstRank choice), a title with eight `. [` (a
-         protein's title is eight bytes shorter), then lcl|w101 with a title that puts the walk at 4092 bytes as protein
-         and 4100 as nucleotide, then a line without a Seq-id: NCBI's `catch`, whose start is the Seq-align id's
-  OID 1  gnl|CDD|102 and lcl|d102 without a title (`unnamed protein product`, 23 bytes, as protein; empty as nucleotide),
-         then lcl|w102 with a title that puts the walk at 4108 bytes as protein and 4085 as nucleotide, then a line without a
-         Seq-id: no `catch` (the display id's start and the generated title)
+  OID 0  gnl|CDD|101 and a local id of 65 bytes (the display id, NCBI's WorstRank choice; the Seq-align id is
+         gnl|CDD|101), a title with eight `. [` (a protein's title is eight bytes shorter), then lcl|w101 with a title that
+         puts the walk at 4092 bytes as protein and 4100 as nucleotide, then a line without a Seq-id: NCBI's `catch`,
+         whose start is the Seq-align id's (`CDD:101 Unknown`)
+  OID 1  gnl|CDD|102 and a local id of 65 bytes without a title (`unnamed protein product`, 23 bytes, as protein; empty
+         as nucleotide), then lcl|w102 with a title that puts the walk at 4108 bytes as protein and 4085 as nucleotide,
+         then a line without a Seq-id: no `catch`, so the start is the display id's, longer than 65 bytes, and NCBI
+         BLAST+ 2.17.0 pads the line with spaces without end (LOSAT refuses it)
   OID 2  rps_mini's
 
 Queries (the fragments of build.sh, ids q101 ...; `.fna`, the rpstblastn queries, back-translated with make_idlist.py's
@@ -133,20 +135,32 @@ def filler(tag: str, length: int) -> bytes:
     return (words[:-1] + "z" if words.endswith(" ") else words).encode()
 
 
+def long_display(tag: str) -> bytes:
+    """A local id of 65 bytes, whose outfmt 0 description start (the id and a space) is longer than 65 bytes."""
+    name = f"d{tag}-a-local-display-id-longer-than-the-65-bytes-of-a-description".encode()
+    assert len(name) == 65
+    return name
+
+
 # The walk of a line of other Seq-ids adds ` >`, the FASTA label of its WorstRank id, a space and its title.
-LONG_DISPLAY = b"d101-a-local-display-id-longer-than-the-65-bytes-of-a-description"
-assert len(LONG_DISPLAY) == 65
 TITLE_101 = b"f101 walk. [a]. [b]. [c]. [d]. [e]. [f]. [g]. [h]"
-WALKS = [
-    ("lnw", "rps_mini", {
-        0: [([general(b"CDD", 101), local(LONG_DISPLAY)], TITLE_101),
-            ([local(b"w101")], filler("w101", 4092 - (len(TITLE_101) - 8) - len(b" >lcl|w101 "))),
-            ([], b"f101z lineless after the walk")],
-        1: [([general(b"CDD", 102), local(b"d102")], None),
-            ([local(b"w102")], filler("w102", 4085 - len(b" >lcl|w102 "))),
-            ([], b"f102z lineless after the walk")],
-    }),
-]
+
+
+def walk_101(display: bytes, protein_walk: int):
+    """OID 0 of lnw: the walk at `protein_walk` bytes as protein, 8 more as nucleotide."""
+    return [([general(b"CDD", 101), local(display)], TITLE_101),
+            ([local(b"w101")], filler("w101", protein_walk - (len(TITLE_101) - 8) - len(b" >lcl|w101 "))),
+            ([], b"f101z lineless after the walk")]
+
+
+def walk_102(display: bytes, nucleotide_walk: int):
+    """OID 1 of lnw: the walk at `nucleotide_walk` bytes as nucleotide, 23 more as protein."""
+    return [([general(b"CDD", 102), local(display)], None),
+            ([local(b"w102")], filler("w102", nucleotide_walk - len(b" >lcl|w102 "))),
+            ([], b"f102z lineless after the walk")]
+
+
+WALKS = [("lnw", "rps_mini", {0: walk_101(long_display("101"), 4092), 1: walk_102(long_display("102"), 4085)})]
 
 # The fragments of build.sh: (CDD tag, WSSV record, first residue, last residue), 1-based.
 FRAGMENTS = {"101": ("YP_009220601.1", 1, 190), "102": ("YP_009220529.1", 301, 480),

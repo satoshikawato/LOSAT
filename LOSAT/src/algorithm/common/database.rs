@@ -2172,7 +2172,7 @@ impl LookupTexts {
 pub(crate) struct PrefetchLookups<'r> {
     run: &'r TaxdbRun,
     /// The record of the run's lookups that the batch's loads meet: `None` where LOSAT does not
-    /// know it (a check of the reports of several batches).
+    /// know it.
     slots: Option<SlotsAt>,
 }
 
@@ -2182,9 +2182,14 @@ enum SlotsAt {
     /// The lookups that the run recorded so far, asked before the batch's prefetch (BLASTP's and
     /// BLASTX's checks of each batch).
     Now,
-    /// The lookups that the run recorded before its last batch's prefetch began, asked after it:
-    /// the checks of the reports of that one batch (BLASTN's, TBLASTN's and TBLASTX's).
-    BeforeLastPrefetch,
+    /// The lookups of a check made after the prefetches of a call's batches (BLASTN's, TBLASTN's
+    /// and TBLASTX's), for a subject not named yet: those that the prefetch of the subject's batch
+    /// met ([`PrefetchLookups::of_batch`]), unknown until the subject's batch is named.
+    AfterPrefetch,
+    /// The lookups that the run recorded before the prefetch of the query batch numbered `0` began
+    /// ([`TaxdbRun::note_prefetch`]), asked after it: the checks of a subject whose load that
+    /// prefetch gave.
+    BeforePrefetchOf(usize),
 }
 
 impl<'r> PrefetchLookups<'r> {
@@ -2201,12 +2206,28 @@ impl<'r> PrefetchLookups<'r> {
         }
     }
 
-    /// The lookups that the checks of the reports of `batches` batches of `run`, made after their
-    /// prefetches, meet: those before the last prefetch where they are of one batch.
-    pub(crate) fn after_prefetch(run: &'r TaxdbRun, batches: usize) -> Self {
+    /// The lookups that the checks of the reports of a call's batches of `run`, made after their
+    /// prefetches, meet: for each subject, those before the prefetch of its batch
+    /// ([`PrefetchLookups::of_batch`]).
+    pub(crate) fn after_prefetch(run: &'r TaxdbRun) -> Self {
         Self {
             run,
-            slots: (batches == 1).then_some(SlotsAt::BeforeLastPrefetch),
+            slots: Some(SlotsAt::AfterPrefetch),
+        }
+    }
+
+    /// The lookups that the check of a subject meets whose load the prefetch of the query batch
+    /// `batch` gave (`report::db_subject::HitLoads::prefetched_batch`, by its number in the run's
+    /// record, as [`batch_prefetch`] notes it: `None` where LOSAT does not name one batch), for
+    /// lookups made after the prefetches ([`PrefetchLookups::after_prefetch`]); any other lookups
+    /// as they are.
+    pub(crate) fn of_batch(self, batch: Option<usize>) -> Self {
+        match self.slots {
+            Some(SlotsAt::AfterPrefetch) => Self {
+                slots: batch.map(SlotsAt::BeforePrefetchOf),
+                ..self
+            },
+            _ => self,
         }
     }
 
@@ -2277,9 +2298,9 @@ impl<'r> PrefetchLookups<'r> {
         };
         loads.iter().all(|&(ordinal, lookups)| {
             !lookups.contains(&last)
-                || db.volume_index(ordinal).is_ok_and(|volume| {
-                    self.run.slot_holds(volume, slots == SlotsAt::Now) == SlotHolds::Last
-                })
+                || db
+                    .volume_index(ordinal)
+                    .is_ok_and(|volume| self.run.slot_holds(volume, slots) == SlotHolds::Last)
         })
     }
 }
@@ -4856,7 +4877,8 @@ impl<'d> ShownHolders<'d> {
             ),
         };
         let held = [(own.0, &own.1[..]), (holder.ordinal(), &other[..])];
-        if written && !self.lookups.same_texts(self.db, texts, held) {
+        let lookups = self.lookups.of_batch(loads.prefetched_batch(key));
+        if written && !lookups.same_texts(self.db, texts, held) {
             return Err(refuse(
                 "where the taxonomy database writes texts at its lookups (the holder's load writes them)",
             ));
@@ -5904,9 +5926,10 @@ struct VolumeLookups {
     /// (NCBI's prefetch asks its scope only for the ids that it resolved before, then its loader
     /// for every other handle: no blob of one prefetch stands in for another of it).
     prefetch_from: Option<rustc_hash::FxHashMap<u32, usize>>,
-    /// What the slot of the offset error's taxid held in each volume when the run's last batch
-    /// prefetch began (`TaxdbRun::note_prefetch`, [`SlotsAt::BeforeLastPrefetch`]).
-    before_prefetch: rustc_hash::FxHashMap<usize, SlotHolds>,
+    /// What the slot of the offset error's taxid held in each volume when the prefetch of each
+    /// query batch began, by the batch's number (`TaxdbRun::note_prefetch`,
+    /// [`SlotsAt::BeforePrefetchOf`]).
+    before_prefetch: rustc_hash::FxHashMap<usize, rustc_hash::FxHashMap<usize, SlotHolds>>,
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299 (`x_GetBioseqHandlesSorted`)
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
     // A prefetch resolves in its scope the ids that the scope resolved before, which holds what it
@@ -7146,10 +7169,11 @@ impl TaxdbRun {
             .reset_scope();
     }
 
-    /// Keeps what each volume's slot of the offset error's taxid holds as a batch's prefetch
-    /// begins (`VolumeLookups::before_prefetch`), for the checks of that batch's reports after it
-    /// ([`SlotsAt::BeforeLastPrefetch`]). Nothing without that error.
-    fn note_prefetch(&self, db: &SeqDb) {
+    /// Keeps what each volume's slot of the offset error's taxid holds as the prefetch of the
+    /// query batch numbered `batch` begins (`VolumeLookups::before_prefetch`), for the checks
+    /// after it of the subjects whose loads it gave ([`SlotsAt::BeforePrefetchOf`]). Nothing
+    /// without that error.
+    fn note_prefetch(&self, db: &SeqDb, batch: usize) {
         if self.prefetch_texts(db).offset_error_taxid.is_none() {
             return;
         }
@@ -7159,17 +7183,21 @@ impl TaxdbRun {
             .iter()
             .map(|(&volume, slot)| (volume, slot.holds))
             .collect();
-        record.before_prefetch = holds;
+        record.before_prefetch.insert(batch, holds);
     }
 
-    /// What the slot of the offset error's taxid holds in the volume `volume`: after the lookups
-    /// recorded so far (`now`), or as the run's last batch prefetch began.
-    fn slot_holds(&self, volume: usize, now: bool) -> SlotHolds {
+    /// What the slot of the offset error's taxid holds in the volume `volume` in the record `at`:
+    /// after the lookups recorded so far ([`SlotsAt::Now`]), or as the prefetch of a batch began
+    /// ([`SlotsAt::BeforePrefetchOf`]); `SlotHolds::Other` where the record holds nothing.
+    fn slot_holds(&self, volume: usize, at: SlotsAt) -> SlotHolds {
         let record = self.volume_lookups.lock().expect("the volume lookups");
-        if now {
-            record.offset_slots.get(&volume).map(|slot| slot.holds)
-        } else {
-            record.before_prefetch.get(&volume).copied()
+        match at {
+            SlotsAt::Now => record.offset_slots.get(&volume).map(|slot| slot.holds),
+            SlotsAt::BeforePrefetchOf(batch) => record
+                .before_prefetch
+                .get(&batch)
+                .and_then(|holds| holds.get(&volume).copied()),
+            SlotsAt::AfterPrefetch => None,
         }
         .unwrap_or_default()
     }
@@ -9892,7 +9920,9 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     program: &str,
     queries: &PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
-    run.note_prefetch(db);
+    // The batch's number in the run's record is its first query's (`queries.error_query`), as
+    // the walk of its loads names it (`walk_prefetch`; `report::db_subject::ReportRead::batch`).
+    run.note_prefetch(db, queries.error_query);
     let (map, mut subjects) = prefetched_subjects(db, subjects, queries);
     let stops = stops_before_failure(db, &subjects, map);
     // The loads that it reads; not a stopping one after the failure.
@@ -11468,7 +11498,10 @@ fn taxonomy_cache_collision(db: &SeqDb, last: i32) -> Option<(usize, i32)> {
 /// it loads nothing (a lookup that throws, `ParsedSubject::lookup_throws`, or a read of nothing);
 /// `None` where LOSAT's prefetch refuses the subject. The one answer of the shared check
 /// ([`check_prefetched_parsed`]) and the holder writer (`ShownHolders::shown`) of the load that
-/// NCBI's load of a holder takes the place of ([`PrefetchLookups::same_texts`]).
+/// NCBI's load of a holder takes the place of ([`PrefetchLookups::same_texts`]), neither of which
+/// asks it for a subject whose Seq-align id a query's scope finds (`seen_by_scope`, where NCBI's
+/// prefetch loads nothing): the check takes that subject's load as its own, and the holder writer
+/// writes no holder for it.
 fn prefetch_load(
     db: &SeqDb,
     ordinal: u32,
@@ -11587,8 +11620,11 @@ pub(crate) fn check_prefetched_parsed(
     seen_by_scope: bool,
     program: &str,
 ) -> Result<()> {
+    // A subject whose Seq-align id every reporting query's scope finds loads nothing at the
+    // prefetch (`ParsedSubject::prefetched_with_scope`): no other sequence takes its place, as
+    // `report::db_subject::HitLoads::load_seen` answers for the reports.
     let shown = match load {
-        crate::report::db_subject::HitLoad::Shown(shown) => Some(shown),
+        crate::report::db_subject::HitLoad::Shown(shown) if !seen_by_scope => Some(shown),
         _ => None,
     };
     let by_lookup = |holder| subject.lookup_gives_holder(holder);

@@ -2592,8 +2592,8 @@ pub(super) fn reported_subjects(
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
     // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
-    // the prefetch of the batch, or of every batch where they are several.
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
+    // the batches' prefetches, each subject's those before the prefetch of its batch.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
     let holders = shared::ShownHolders::new(
@@ -2643,7 +2643,10 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    (written.ordinal, lookups),
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;

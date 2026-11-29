@@ -1262,7 +1262,7 @@ pub(crate) fn reported_subjects(
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
     // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, spans.len());
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     let holders = shared::ShownHolders::new(
         &database.db,
         (crate::blastinput::app::Program::Tblastx, Some(writers)),
@@ -1318,7 +1318,10 @@ pub(crate) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    (written.ordinal, lookups),
+                    (
+                        written.ordinal,
+                        lookups.of_batch(loads.prefetched_batch(ordinal as usize)),
+                    ),
                     written.seen_by_scope(finds.every),
                     database.program,
                 )?;

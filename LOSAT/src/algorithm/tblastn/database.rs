@@ -1125,12 +1125,13 @@ fn cut_check(
         taxdb,
         scope_finds(reading.seen, &cut, ordinal).every,
     );
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
         loads.load_seen(ordinal as usize, facts.2)
     });
+    let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
     let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
@@ -1364,7 +1365,7 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let mut taxdb_found: Option<bool> = None;
     // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
-    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb);
     // The holders whose records the writers write for subjects (`shared::ShownHolders`), with
     // the reports as line RG item X7 sorts them.
     let found_formats =
@@ -1426,6 +1427,7 @@ pub(super) fn reported_subjects(
                     }
                 }
                 let facts = (ordinal, taxdb, finds.every);
+                let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
                 check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];

@@ -567,6 +567,10 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
         let error = check_prefetched_parsed(&db, subject, load, lookups, false, "BLASTP")
             .expect_err(&format!("pshare_cd {ordinal}: {load:?}"));
         assert!(format!("{error:#}").contains(stops), "{error:#}");
+        // Where every reporting query's scope finds the id, NCBI's prefetch finds the query and
+        // loads no other sequence for it (`HitLoads::load_seen`; line DBID pcnc, session 5).
+        let seen = check_prefetched_parsed(&db, subject, load, lookups, true, "BLASTP");
+        assert!(seen.is_ok(), "pshare_cd {ordinal}: {seen:?}");
     }
     // `lcl|777` before `gi|777`: the formatters do not find the Bioseq, which the prefetch
     // reads as itself; it fails where it asks for the length (a minus-strand alignment).
@@ -5028,13 +5032,25 @@ fn a_holders_load_writes_the_subjects_texts_in_its_volume_or_after_the_lookups_b
     assert!(!same(PrefetchLookups::unknown(&run), apart));
     // Loads that look up no taxid write nothing either way.
     assert!(same(PrefetchLookups::now(&run), [(0, &[]), (second, &[])]));
-    // After a batch's prefetch: the slots as its prefetch began, for the reports of one batch.
-    assert!(!same(PrefetchLookups::after_prefetch(&run, 1), apart));
-    run.note_prefetch(&db);
-    assert!(same(PrefetchLookups::after_prefetch(&run, 1), apart));
-    assert!(!same(PrefetchLookups::after_prefetch(&run, 2), apart));
+    // After the batches' prefetches: the slots as the prefetch of the subject's batch began (line
+    // DBID pcnc D-13). RG-D's pcn walk at BATCH_SIZE=1: batch 1's prefetch began before the slot
+    // held the offset error's taxid, batch 2's after it.
+    let after = |batch| PrefetchLookups::after_prefetch(&run).of_batch(batch);
     hold(1, SlotHolds::Other);
-    assert!(same(PrefetchLookups::after_prefetch(&run, 1), apart));
+    run.note_prefetch(&db, 1);
+    hold(1, SlotHolds::Last);
+    run.note_prefetch(&db, 2);
+    assert!(!same(after(Some(1)), apart));
+    assert!(same(after(Some(2)), apart));
+    // No batch named (the subject in several batches' prefetches), a batch whose prefetch the run
+    // did not note, or the subject not named yet.
+    assert!(!same(after(None), apart));
+    assert!(!same(after(Some(3)), apart));
+    assert!(!same(PrefetchLookups::after_prefetch(&run), apart));
+    // Later lookups leave the records as the prefetches began.
+    hold(1, SlotHolds::Other);
+    assert!(same(after(Some(2)), apart));
+    assert!(!same(after(Some(1)), apart));
     assert!(!same(PrefetchLookups::now(&run), apart));
     // A taxonomy database that writes texts of opening (`bad_magic`): one volume where both loads
     // look a taxid up, as the run's first lookup comes at either; never by the lookups before.

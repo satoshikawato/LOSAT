@@ -1468,9 +1468,25 @@ fn the_pv_folded_to_a_larger_shift_is_the_pv_set_at_that_shift() {
     }
 }
 
+// No NCBI counterpart: a test input (line RG item X-bxmem-r). The first threshold from `base` up,
+// in steps of 300, at which `pv_array_bts` (the PV shift of a table of a test's query at that
+// threshold) is above `PV_ARRAY_BTS`: non-empty cells no more than 1 % of the backbone
+// (`finalize`). A query long enough to cut into many runs has more at the word sizes' thresholds.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn x_first_larger_pv_shift(base: i32, pv_array_bts: impl Fn(i32) -> i32) -> i32 {
+    (0..40)
+        .map(|step| base + 300 * step)
+        .find(|&threshold| pv_array_bts(threshold) > PV_ARRAY_BTS as i32)
+        .expect("a threshold with a PV shift above PV_ARRAY_BTS")
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
 // `x_try_build_flat_by_buckets`)
-// Line RG item X-bxmem-r: at word sizes 6 and 7 (a PV shift above `PV_ARRAY_BTS`), the record fill
+// Line RG item X-bxmem-r: at word sizes 6 and 7, at the word size's threshold and at the first one
+// with a PV shift above `PV_ARRAY_BTS` (`x_first_larger_pv_shift`), the record fill
 // (`i32` offsets) in 2, 3, 7 and 64 parts on a pool of 4 threads (each cut into more than one run)
 // builds its one-part table slot for slot, BLOSUM62's (`x_buckets_on`) and BLOSUM45's
 // (`x_buckets_of`), in record blocks of 64 entries too (a run's appends over many blocks) and on
@@ -1488,81 +1504,85 @@ fn the_record_fill_in_parts_at_word_sizes_six_and_seven_is_the_one_part_fill() {
     let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
     let query = random_subject(&mut rng, 1_600, 0);
     let segments = [(2, 699), (702, 1_299), (1_303, 1_599)];
-    let mut larger_shift_seen = false;
-    for (matrix, word, threshold) in [
+    for (matrix, word, base) in [
         (ScoringMatrix::Blosum62, 6, 2100),
         (ScoringMatrix::Blosum62, 7, 2025),
         (ScoringMatrix::Blosum45, 6, 2100),
         (ScoringMatrix::Blosum45, 7, 2025),
     ] {
-        let build = |parts: usize, small: bool, pooled: bool| {
-            let fill = XRecordFill {
-                pooled,
-                parts,
-                ..XRecordFill::default()
-            };
-            let built = match (matrix, small) {
-                (ScoringMatrix::Blosum62, false) => {
-                    x_buckets_on(word, threshold, &query, &segments, fill)
+        let reference = |threshold: i32| {
+            flat_table(match matrix {
+                ScoringMatrix::Blosum62 => {
+                    x_try_build_flat_in_chunks(word, threshold, &query, &segments, X_COUNT_CHUNK, 0)
                 }
-                (ScoringMatrix::Blosum62, true) => x_buckets_with::<_, 64>(
-                    Blosum62Compressed,
-                    word,
-                    threshold,
-                    &query,
-                    &segments,
-                    fill,
-                    None,
-                ),
-                (_, false) => x_buckets_of(matrix, word, threshold, &query, &segments, fill),
-                (_, true) => {
-                    x_buckets_with::<_, 64>(matrix, word, threshold, &query, &segments, fill, None)
-                }
-            };
-            match built {
-                XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
-                _ => panic!("{matrix:?} word {word} in {parts} parts: no record table"),
-            }
+                _ => x_try_build_flat_of(matrix, word, threshold, &query, &segments, X_COUNT_CHUNK),
+            })
         };
-        let reference = flat_table(match matrix {
-            ScoringMatrix::Blosum62 => {
-                x_try_build_flat_in_chunks(word, threshold, &query, &segments, X_COUNT_CHUNK, 0)
-            }
-            _ => x_try_build_flat_of(matrix, word, threshold, &query, &segments, X_COUNT_CHUNK),
-        });
-        let what = format!("{matrix:?} word {word}");
-        let appends = *reference.starts.last().expect("the number of hits") as usize;
-        assert!(appends > 8 * 64, "{what}: {appends} appends");
-        larger_shift_seen |= reference.pv_array_bts > PV_ARRAY_BTS as i32;
-        let want = build(1, false, false);
-        x_assert_same_flat_tables_as(&what, &want, &reference);
-        x_assert_same_flat_tables_as(
-            &format!("{what}, blocks of 64"),
-            &build(1, true, false),
-            &want,
-        );
-        for parts in [2, 3, 7, 64] {
-            assert!(
-                x_offset_parts(word, &segments, parts).len() > 1,
-                "{what}: {parts} parts in one run"
+        let larger = x_first_larger_pv_shift(base, |threshold| reference(threshold).pv_array_bts);
+        for threshold in [base, larger] {
+            let build = |parts: usize, small: bool, pooled: bool| {
+                let fill = XRecordFill {
+                    pooled,
+                    parts,
+                    ..XRecordFill::default()
+                };
+                let built = match (matrix, small) {
+                    (ScoringMatrix::Blosum62, false) => {
+                        x_buckets_on(word, threshold, &query, &segments, fill)
+                    }
+                    (ScoringMatrix::Blosum62, true) => x_buckets_with::<_, 64>(
+                        Blosum62Compressed,
+                        word,
+                        threshold,
+                        &query,
+                        &segments,
+                        fill,
+                        None,
+                    ),
+                    (_, false) => x_buckets_of(matrix, word, threshold, &query, &segments, fill),
+                    (_, true) => x_buckets_with::<_, 64>(
+                        matrix, word, threshold, &query, &segments, fill, None,
+                    ),
+                };
+                match built {
+                    XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
+                    _ => panic!("{matrix:?} word {word} in {parts} parts: no record table"),
+                }
+            };
+            let reference = reference(threshold);
+            let what = format!("{matrix:?} word {word} threshold {threshold}");
+            let appends = *reference.starts.last().expect("the number of hits") as usize;
+            assert!(appends > 8 * 64, "{what}: {appends} appends");
+            let want = build(1, false, false);
+            x_assert_same_flat_tables_as(&what, &want, &reference);
+            x_assert_same_flat_tables_as(
+                &format!("{what}, blocks of 64"),
+                &build(1, true, false),
+                &want,
             );
-            let what = format!("{what} in {parts} parts");
-            for small in [false, true] {
-                let got = pool.install(|| build(parts, small, false));
-                x_assert_same_flat_tables_as(&format!("{what}, small {small}"), &got, &want);
+            for parts in [2, 3, 7, 64] {
+                assert!(
+                    x_offset_parts(word, &segments, parts).len() > 1,
+                    "{what}: {parts} parts in one run"
+                );
+                let what = format!("{what} in {parts} parts");
+                for small in [false, true] {
+                    let got = pool.install(|| build(parts, small, false));
+                    x_assert_same_flat_tables_as(&format!("{what}, small {small}"), &got, &want);
+                }
             }
+            let mut got = pool.install(|| build(3, false, true));
+            x_assert_same_flat_tables_as(&format!("{what} in 3 parts, pooled"), &got, &want);
+            x_give_back_wide_flat(&mut got);
         }
-        let mut got = pool.install(|| build(3, false, true));
-        x_assert_same_flat_tables_as(&format!("{what} in 3 parts, pooled"), &got, &want);
-        x_give_back_wide_flat(&mut got);
     }
-    assert!(larger_shift_seen, "a PV shift above PV_ARRAY_BTS");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
 // `x_try_build_flat_by_buckets`)
-// Line RG item X-bxmem-r: at word sizes 6 and 7, BLASTX's bucket fill (`u16` offsets, no longer
-// declined at a PV shift above `PV_ARRAY_BTS`) builds the count-and-fill builder's table with its
+// Line RG item X-bxmem-r: at word sizes 6 and 7, at the word size's threshold and at the first one
+// with a PV shift above `PV_ARRAY_BTS` (`x_first_larger_pv_shift`), BLASTX's bucket fill (`u16`
+// offsets, no longer declined at that shift) builds the count-and-fill builder's table with its
 // offsets narrowed (`x_narrow_flat`), BLOSUM62's (`x_bx_buckets_on`) and BLOSUM45's
 // (`x_bx_buckets_with`), at one part and in 3 and 5 parts on a pool of 4 threads.
 #[cfg(all(
@@ -1578,54 +1598,62 @@ fn blastx_bucket_fill_at_word_sizes_six_and_seven_is_the_count_and_fill_build() 
     let mut rng = XorShift(0x5f1d_36f1_510e_527f);
     let query = random_subject(&mut rng, 2_000, 0);
     let segments = [(0, 899), (903, 1_999)];
-    let mut larger_shift_seen = false;
-    for (matrix, word, threshold) in [
+    for (matrix, word, base) in [
         (ScoringMatrix::Blosum62, 6, 2100),
         (ScoringMatrix::Blosum62, 7, 2025),
         (ScoringMatrix::Blosum45, 6, 2100),
         (ScoringMatrix::Blosum45, 7, 2025),
     ] {
-        let build = |parts: usize| match (matrix, word) {
-            (ScoringMatrix::Blosum62, 6) => {
-                x_bx_buckets_on::<6>(threshold, &query, &segments, false, parts)
-            }
-            (ScoringMatrix::Blosum62, _) => {
-                x_bx_buckets_on::<7>(threshold, &query, &segments, false, parts)
-            }
-            _ => x_bx_buckets_with::<_, u16, [u8]>(
-                matrix,
-                word,
-                threshold,
-                &query,
-                &segments,
-                false,
-                parts,
-                None,
-                |word| word,
-            ),
+        let reference = |threshold: i32| {
+            x_narrow_flat(flat_table(match matrix {
+                ScoringMatrix::Blosum62 => {
+                    x_try_build_flat_in_chunks(word, threshold, &query, &segments, X_COUNT_CHUNK, 0)
+                }
+                _ => x_try_build_flat_of(matrix, word, threshold, &query, &segments, X_COUNT_CHUNK),
+            }))
         };
-        let want = x_narrow_flat(flat_table(match matrix {
-            ScoringMatrix::Blosum62 => {
-                x_try_build_flat_in_chunks(word, threshold, &query, &segments, X_COUNT_CHUNK, 0)
-            }
-            _ => x_try_build_flat_of(matrix, word, threshold, &query, &segments, X_COUNT_CHUNK),
-        }));
-        larger_shift_seen |= want.pv_array_bts > PV_ARRAY_BTS as i32;
-        for parts in [1, 3, 5] {
-            let what = format!("{matrix:?} word {word} in {parts} parts");
-            let XBucketBuild::Built(Some(XFlatBuild::Table(got))) = pool.install(|| build(parts))
-            else {
-                panic!("{what}: BLASTX's bucket fill builds this table");
+        let larger = x_first_larger_pv_shift(base, |threshold| reference(threshold).pv_array_bts);
+        for threshold in [base, larger] {
+            let build = |parts: usize| match (matrix, word) {
+                (ScoringMatrix::Blosum62, 6) => {
+                    x_bx_buckets_on::<6>(threshold, &query, &segments, false, parts)
+                }
+                (ScoringMatrix::Blosum62, _) => {
+                    x_bx_buckets_on::<7>(threshold, &query, &segments, false, parts)
+                }
+                _ => x_bx_buckets_with::<_, u16, [u8]>(
+                    matrix,
+                    word,
+                    threshold,
+                    &query,
+                    &segments,
+                    false,
+                    parts,
+                    None,
+                    |word| word,
+                ),
             };
-            assert_eq!(got.word_length, want.word_length, "{what}");
-            assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
-            assert_eq!(got.longest_chain, want.longest_chain, "{what}");
-            assert!(got.pv == want.pv, "{what}: pv differs");
-            assert!(got.starts == want.starts, "{what}: starts differ");
-            assert!(got.hits == want.hits, "{what}: hits differ");
+            let want = reference(threshold);
+            assert!(
+                !want.hits.is_empty(),
+                "{matrix:?} word {word} threshold {threshold}"
+            );
+            for parts in [1, 3, 5] {
+                let what = format!("{matrix:?} word {word} threshold {threshold} in {parts} parts");
+                let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
+                    pool.install(|| build(parts))
+                else {
+                    panic!("{what}: BLASTX's bucket fill builds this table");
+                };
+                assert_eq!(got.word_length, want.word_length, "{what}");
+                assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
+                assert_eq!(got.longest_chain, want.longest_chain, "{what}");
+                assert!(got.pv == want.pv, "{what}: pv differs");
+                assert!(got.starts == want.starts, "{what}: starts differ");
+                assert!(got.hits == want.hits, "{what}: hits differ");
+            }
         }
     }
-    assert!(larger_shift_seen, "a PV shift above PV_ARRAY_BTS");
 }
 
 // No NCBI counterpart: the bound on the appends of BLASTX's bucket fill in parts

@@ -545,11 +545,14 @@ const TBLASTX_EVALUE_0: (usize, &str) = (
     121,
     "e2486618dc6391256614e57ca4745a2ccb83ac89975d40c48a3d5b28b1904986",
 );
-/// What psiblast's PSSM probes (`psiblast_argv`) write to the standard error.
+/// What psiblast's PSSM probes (`psiblast_argv`) write to the standard error: the command line's two warnings (the
+/// second ends with NCBI's space), and the Web's own third, as its runs write outfmt 6 and 7 too.
 const PSIBLAST_WARNINGS: &str = "Warning: [psiblast] Examining 5 or more matches is recommended\n\
     Warning: [psiblast] Query_1 gi|4504347|ref|NP.. : Composition-based score adjustment conditioned \
     on sequence properties and unconditional composition-based score adjustment is not supported \
-    with PSSMs, resetting to default value of standard composition-based statistics\n";
+    with PSSMs, resetting to default value of standard composition-based statistics \n\
+    Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . Use \
+    -max_target_seqs to control output\n";
 /// NCBI's error of tblastx `-evalue 0`, in LOSAT's words, as the run ends with it.
 const EVALUE_0: &str =
     "LOSAT query/options error: expect value or cutoff score must be greater than zero\n\

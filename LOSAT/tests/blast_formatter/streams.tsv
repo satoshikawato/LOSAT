@@ -8,6 +8,13 @@ bn_6_out_full	piped	piped	-	-archive in/bn.asn -outfmt 6 -out /dev/full
 warn_7_out_full	piped	piped	-	-archive in/warn.asn -outfmt 7 -out /dev/full
 batch_6_qseq_fsize_out_1000	piped	piped	1000	-archive in/batch.asn -outfmt "6 qseq sseq" -out @OUT@/o.txt
 db_10_fsize_out_100	piped	piped	100	-archive in/db.asn -outfmt 10 -out @OUT@/o.txt
+# Rows batch_18_stdout_full to batch_18_stdout_closed (-outfmt 18) 2026-11-29, line RG-F3 PR 5b agent 5B-T5 (the official Linux x64 release on the local machine, remaining-gaps-20261112/T/t8b/m3/freeze/freeze.py, twice with identical bytes; 2026-11-30 agent 5B-T6 a third time, the same bytes): the second object's formatter throws at its start on the stream that failed at the first one's end; on standard output the post of CATCH_ALL aborts. An archive of one object ends well (db_18_stdout_full).
+batch_18_stdout_full	full	piped	-	-archive in/batch.asn -outfmt 18
+batch_18_html_stdout_full	full	piped	-	-archive in/batch.asn -outfmt 18 -html
+db_18_stdout_full	full	piped	-	-archive in/db.asn -outfmt 18
+warn_18_stdout_full	full	piped	-	-archive in/warn.asn -outfmt 18
+batch_18_stdout_full_stderr_full	full	full	-	-archive in/batch.asn -outfmt 18
+batch_18_stdout_closed	closed	piped	-	-archive in/batch.asn -outfmt 18
 warn_6_stdout_full_stderr_full	full	full	-	-archive in/warn.asn -outfmt 6
 batch_20_stdout_closed_stderr_full	closed	full	-	-archive in/batch.asn -outfmt 20
 warn_6_logfile_stdout_full	full	piped	-	-archive in/warn.asn -outfmt 6 -logfile @OUT@/o.txt

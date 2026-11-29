@@ -299,8 +299,9 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
     /// The constructor of the object's formatter (`CBlastFormat`) for a report that starts in
     /// `site` (`Site::of_format`): the stream set to throw on `badbit`, which throws at once on a
-    /// stream that failed before (`BLAST failed to write output` at `end_object`; the destructor
-    /// of a formatter whose constructor threw does not run, and its flush would write nothing).
+    /// stream that failed before (`BLAST failed to write output` at `end_object`, or on standard
+    /// output `std::terminate`: `ReportStream::begin_formatter`; the destructor of a formatter
+    /// whose constructor threw does not run, and its flush would write nothing).
     fn begin_object(&mut self, site: Site, diag: &Diag) -> anyhow::Result<()> {
         self.formatting = true;
         if let Some(stream) = self.report(diag) {

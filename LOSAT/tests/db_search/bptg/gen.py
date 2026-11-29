@@ -35,7 +35,7 @@ w("pb.faa", rec(own("B") + " seq B" + SOH + own("A") + " seq B second line", P["
 w("pc.faa", rec(own("C") + " seq C" + SOH + own("A") + " seq C second line", P["C"]) + rec(own("D") + " seq D", P["D"]))
 w("pc_noD.faa", rec(own("C") + " seq C" + SOH + own("A") + " seq C second line", P["C"]))
 w("pc.taxmap", "\n".join("%s %d" % (i, t) for i, t in [(acc["C"], 99990), (acc["A"], 99990), (acc["D"], 150)]) + "\n")
-# Nucleotide queries (blastx): q1 hits B, A, C, D (the best first: Bbest, Abest, Cbest), q2 hits A only.
+# Nucleotide queries (blastx): q1 hits B, A, C, D (the best first: Bbest, Abest, Cbest), q2 (a copy of A) hits A and, weakly, B, C, D and E.
 def q1(first):
     order = [first] + [k for k in "BACD" if k != first]
     lens = [200, 150, 120, 100]

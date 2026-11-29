@@ -105,5 +105,21 @@ pub(crate) mod subjects;
 // The database path (`-db`): opening, the stored sequences, titles and ranks per batch.
 pub(crate) mod database;
 
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_program.h:75-85
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2467-2477
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1378-1401
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:498-498
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:729-730
+/// Whether the subjects of a BLASTX-engine run are read as protein ones: always. The programs
+/// of the engine, BLASTX and RPSTBLASTN (`eBlastTypeRpsTblastn` is `eBlastTypeBlastx` with the
+/// PSSM bit), have protein subjects, also where another application runs a BLASTX strategy: NCBI
+/// opens their database as a protein one, its Bioseqs are amino acid ones, and the defline
+/// generator that the description lines and the tables read reads their titles as a protein's
+/// (`unnamed protein product` for an empty one, `. [` and `, [` shortened). The one value of the
+/// `protein` flag of every reader of the subjects' definition lines in the engine: the
+/// description lines that the writers write and LOSAT's refusals of them read them alike (line
+/// RG-F item F2g: RPSTBLASTN's refusals had read them as nucleotide ones).
+pub(crate) const PROTEIN_SUBJECTS: bool = true;
+
 #[cfg(test)]
 pub(crate) mod mapped_row_range_tests;

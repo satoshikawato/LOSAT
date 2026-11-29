@@ -226,6 +226,14 @@ fn a_failed_writer_of_the_caller_ends_the_run_with_the_write_failure() {
     );
 }
 
+#[test]
+fn sam_s_records_on_a_failed_writer_of_the_caller_are_not_reported() {
+    // SAM's records are written after the object's formatter ends (`Output::end_object`), where
+    // NCBI's stream throws no more: an archive of one object ends well, as NCBI's on a full
+    // `-out` (the rows `*_17_*` of tests/blast_formatter/streams.tsv).
+    assert_eq!(run_archive_full(&["-outfmt", "17"]), (0, String::new()));
+}
+
 /// A file on which every write fails, as on a full device.
 struct FullFile;
 
@@ -252,6 +260,7 @@ fn the_formatter_s_constructor_throws_on_a_stream_that_failed() {
             false,
         ))),
         formatting: false,
+        sam_records: None,
         posts,
     };
     let target = crate::blastinput::ncbi_environment::DiagTarget::Stderr;

@@ -206,7 +206,7 @@ impl std::fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The written formats as a list in words: `6, 7, 8, 9, 10, 11, 12 and 20`.
+/// The written formats as a list in words: `0, 1, 2, 3, 4, 6, ..., 12, 17, 18 and 20`.
 fn written_formats() -> String {
     let names: Vec<String> = WRITTEN_FORMATS.iter().map(i32::to_string).collect();
     match names.split_last() {

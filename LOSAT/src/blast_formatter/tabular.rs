@@ -78,6 +78,10 @@ pub(super) trait ReportSink {
     /// Sets the stream's `badbit` (an insertion of a null `const char*`, the pairwise epilog's
     /// matrix name, `report::ostream::ReportWrite::badbit`), which throws on NCBI's stream.
     fn badbit(&mut self) -> Result<()>;
+    /// The object's SAM records (`sam_archive::print_object`), which `~CSAM_Formatter`, a member
+    /// of the object's `CBlastFormat`, writes after the flush of `~CBlastFormat`'s body: the
+    /// stream throws no more (`archive::Output::end_object`).
+    fn sam_records(&mut self, document: crate::report::sam::SamDocument);
 }
 
 /// What the object's report reads besides the archive's search.

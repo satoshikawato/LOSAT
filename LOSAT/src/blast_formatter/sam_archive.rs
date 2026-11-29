@@ -8,7 +8,6 @@ use std::ops::Range;
 
 use anyhow::Result;
 
-use super::pairwise::{SinkCell, StreamOut};
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     prefetch_reads, read_bioseq, refused_in, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
@@ -67,7 +66,7 @@ struct Slots<'a> {
     of_id: BTreeMap<&'a ParsedSeqId, usize>,
     names: Vec<ParsedSeqId>,
     sources: Vec<usize>,
-    lengths: Vec<i32>,
+    lengths: Vec<u32>,
     /// By subject index, its first slot.
     first_of_source: Vec<Option<usize>>,
 }
@@ -209,7 +208,9 @@ pub(super) fn print_object(
         let query = SamSequence {
             record: SamId::Query(QueryRecord {
                 id: SeqId::Db(forced_accession(query_id, bioseq.ids())),
-                searched_length: length,
+                // The search's range, which only the search's Dense-segs read (the archive's
+                // are made).
+                searched_length: length as i32,
                 offset: 0,
             }),
             key: q as u64,
@@ -229,7 +230,7 @@ pub(super) fn print_object(
             .map(|&slot| SamSequence {
                 record: SamId::Subject(SubjectRecord {
                     id: SeqId::Db(&slots.names[slot]),
-                    searched_length: slots.lengths[slot],
+                    searched_length: slots.lengths[slot] as i32,
                     offset: 0,
                     use_this_seqid: &[],
                 }),
@@ -309,24 +310,26 @@ pub(super) fn print_object(
     }
     sink.post(&load_texts);
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
-    // `PrintEpilog` (or `~CSAM_Formatter` where an exception of a query ends the object) writes
-    // the records of the queries before.
-    let cell = SinkCell::new(sink);
-    let mut out = StreamOut(&cell);
-    document
-        .finish(&mut out)
-        .map_err(|error| cell.error_of(error))?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
+    // `~CSAM_Formatter` (also where an exception of a query ends the object) writes the records
+    // of the queries before, after the flush of `~CBlastFormat`'s body: they reach the device at
+    // the next object's flush, or as the stream closes (NCBI BLAST+ 2.17.0 on a full `-out`: an
+    // archive of two objects ends well, one of three as its third formatter finds the stream bad).
+    sink.sam_records(document);
     match ended {
         Some(error) => Err(error),
         None => Ok(()),
     }
 }
 
-/// `GetBioseqLength` of a reference as the records take it (`SamSequence::length`): a length
-/// past the `int` range is refused.
-fn reference_length(length: i64) -> Result<i32> {
-    i32::try_from(length)
-        .map_err(|_| refused("a sequence of more than 2147483647 letters in a SAM record"))
+/// `GetBioseqLength` of a reference as the records take it (`SamSequence::length`, NCBI's
+/// `TSeqPos`). A Bioseq declaring 4294967295 letters is refused: NCBI takes the length of one
+/// from its sequence map where its scope made one (`tabular::read_bioseq_map`).
+fn reference_length(length: i64) -> Result<u32> {
+    u32::try_from(length)
+        .ok()
+        .filter(|&length| length != u32::MAX)
+        .ok_or_else(|| refused("a Bioseq declaring 4294967295 letters"))
 }
 
 impl<'a> Slots<'a> {
@@ -412,7 +415,8 @@ impl ArchiveLetters<'_, '_, '_> {
         to: usize,
         out: &mut Vec<u8>,
     ) -> Result<()> {
-        let held = matches!(&self.store.bioseq, Some((index, kind, _)) if *index == at && *kind == query);
+        let held =
+            matches!(&self.store.bioseq, Some((index, kind, _)) if *index == at && *kind == query);
         if !held {
             let what = if query {
                 "a query Bioseq"
@@ -462,8 +466,7 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
                 }
                 SubjectSource::Database { ordinal, .. } => {
                     let db = self.db.expect("a database subject");
-                    let held =
-                        matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
+                    let held = matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
                     if !held {
                         let ambiguity = db
                             .nucleotide_ambiguity(ordinal)
@@ -481,3 +484,7 @@ impl SamLetters for ArchiveLetters<'_, '_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "sam_archive_tests.rs"]
+mod tests;

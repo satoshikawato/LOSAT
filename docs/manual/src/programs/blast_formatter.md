@@ -2,7 +2,7 @@
 
 `losat blast_formatter` writes the reports of a search again from its BLAST archive, without running the search again. Use it when you saved a search with `-outfmt 11` and want its pairwise or query-anchored report or its tabular report later, or its Seq-aligns or a re-emitted BLAST archive in ASN.1, JSON or XML.
 
-It writes the same bytes as NCBI's `blast_formatter` 2.17.0: the Seq-aligns and the tabular formats for archives of every search program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, PHI-BLAST of a protein query, `rpsblast`, `rpstblastn`, and PSI-TBLASTN as NCBI BLAST+'s `blast_formatter -rid` saves it), and the pairwise report and the query-anchored reports (also with `-html`) for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`, with `-subject` or `-db`.
+It writes the same bytes as NCBI's `blast_formatter` 2.17.0: the Seq-aligns and the tabular formats for archives of every search program (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, PHI-BLAST of a protein query, `rpsblast`, `rpstblastn`, and PSI-TBLASTN as NCBI BLAST+'s `blast_formatter -rid` saves it), the pairwise report, the query-anchored reports (also with `-html`) and the organism report for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`, and SAM for archives of `blastn`, with `-subject` or `-db`.
 
 ## Synopsis
 
@@ -23,7 +23,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | Option | Meaning |
 | --- | --- |
 | `-archive` | The BLAST archive to read. |
-| `-outfmt` | `0` (the default) to `4`, `6`, `7`, `10` or `20` (with any field list and delimiter), `8`, `9`, `11` or `12`. |
+| `-outfmt` | `0` (the default) to `4`, `6`, `7`, `10` or `20` (with any field list and delimiter), `8`, `9`, `11`, `12`, `17` (with any tag list) or `18`. |
 | `-out` | Output file. |
 | `-max_target_seqs`, `-num_descriptions`, `-num_alignments` | How many subject sequences, descriptions and alignments the reports keep, as in NCBI. |
 | `-sorthits`, `-sorthsps`, `-line_length`, `-show_gis`, `-html`, `-parse_deflines` | Read as in NCBI. |
@@ -41,6 +41,8 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `9` | The Seq-aligns as binary ASN.1. |
 | `11` | The BLAST archive (`Blast4-archive`), controlled by `ARCHIVE_FORMAT` (default ASN.1 text; `xml` for XML; `bin*` for binary ASN.1; other values write nothing). |
 | `12` | The Seq-aligns as JSON. |
+| `17` | SAM, with NCBI's tags (`-outfmt "17 SQ"` adds the sequences, `SR` takes the subjects as the references); one header for each search in the archive. NCBI BLAST+ writes it for `blastn` only, and so does LOSAT. |
+| `18` | The organism report: the subjects of each query grouped by organism. |
 
 ## Differences from NCBI BLAST+
 
@@ -50,7 +52,9 @@ None that change the output of a normal run. The options, NCBI's help and usage 
 
 `blast_formatter` stops with its own error message in these cases:
 
-- `-outfmt` `5`, `13`, `14`, `15`, `16`, `17` and `18`.
+- `-outfmt` `5`, `13`, `14`, `15` and `16`.
+- SAM (`-outfmt 17`) of an archive of queries given as locations, or whose Seq-aligns take a form that NCBI's search programs do not write (such as Std-seg Seq-aligns, or one query under two ids), or of a Bioseq declaring 4294967295 letters, or on which NCBI BLAST+'s SAM formatter throws an exception; each with the case named.
+- The organism report (`-outfmt 18`) of an archive of a translated search or of queries given as locations, or whose Seq-aligns take a form that NCBI's search programs do not write; each with the case named.
 - The tabular formats (`6`, `7`, `10`, `20`) of an archive of queries given as locations that the database does not hold (NCBI BLAST+ then asks NCBI's servers for them) or whose database sequences have a definition line that NCBI BLAST+ repairs (or taxids, where the taxonomy database is damaged so that NCBI BLAST+ stops at their lookup), and Seq-aligns whose sequences NCBI BLAST+'s scope may find otherwise; each with the case named.
 - A database named in the archive that cannot be opened here as NCBI opens it. NCBI BLAST+ then asks NCBI's servers for its sequences.
 - The pairwise and query-anchored reports (`-outfmt` `0` to `4`) of an archive of a translated search (`blastx`, `tblastn`, `tblastx`, `rpstblastn`) or of queries given as locations, of `-subject` sequences with `BL2SEQ_LEGACY` set (NCBI BLAST+ then writes the legacy bl2seq report, which LOSAT's search programs refuse too), of Seq-aligns in a form that NCBI's search programs do not write or whose Seq-ids do not read past those that the description table reads, and in `-outfmt` `1` to `4` of a query Bioseq among its own subjects (NCBI BLAST+ aborts on it); each with the case named.

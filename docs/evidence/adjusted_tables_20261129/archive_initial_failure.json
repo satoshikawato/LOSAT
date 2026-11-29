@@ -1,0 +1,79 @@
+{
+  "role": "archival transport failure; not a search or benchmark failure",
+  "artifact": {
+    "artifact": {
+      "id": 15299662845,
+      "name": "losat-integrated-archive-receipt-b73b5d3fdbd8cea4423298baa4636c60d3742204",
+      "size_in_bytes": 14780,
+      "url": "https://api.github.com/repos/satoshikawato/LOSAT/actions/artifacts/15299662845",
+      "archive_download_url": "https://api.github.com/repos/satoshikawato/LOSAT/actions/artifacts/15299662845/zip",
+      "expired": false,
+      "created_at": "2026-11-29T07:07:28Z",
+      "expires_at": "2026-11-30T07:07:27Z",
+      "updated_at": "2026-11-29T07:07:28Z",
+      "digest": "sha256:1fa286f03bea3cc3b813fcef213184f70c775e3d59d8bd84137e7a23cddf3fed",
+      "workflow_run": {
+        "id": 46236502912,
+        "repository_id": 1122073242,
+        "head_repository_id": 1122073242,
+        "head_branch": "experiment/ncbi-compatible-integrated-20261129",
+        "head_sha": "b73b5d3fdbd8cea4423298baa4636c60d3742204"
+      }
+    },
+    "zip_sha256": "1fa286f03bea3cc3b813fcef213184f70c775e3d59d8bd84137e7a23cddf3fed",
+    "zip_bytes": 14780,
+    "zip_digest_verified": true,
+    "original_files": [
+      {
+        "path": "api-observations.json",
+        "bytes": 2767,
+        "sha256": "542e68dc8e7d3c32dbb806cf697bff1f91102513801fcf9d19d769300afe1812"
+      },
+      {
+        "path": "archive-receipt.json",
+        "bytes": 634,
+        "sha256": "dc88fd757f81f8c2ca0499e988301d26f3c662c6fd513527559be8c0ab761819"
+      },
+      {
+        "path": "archive-plan.json",
+        "bytes": 80883,
+        "sha256": "09f1961de30b558b5dea0139f6fdb2af6a9274a60167cba97fd0dac461e10139"
+      },
+      {
+        "path": "failure.json",
+        "bytes": 215,
+        "sha256": "d81dbfb5f1dbd906a0a02878e1e10d57292aa4fb402d269f81bb7530f0b04e2e"
+      }
+    ],
+    "job_id": 141263603207,
+    "job_conclusion": "failure",
+    "zip_file_count": 4,
+    "zip_uncompressed_bytes": 84499
+  },
+  "failure": {
+    "automatic_cleanup": false,
+    "error": "GitHub download HTTP 415",
+    "note": "No release, tag, or asset was deleted or overwritten. A partial owned draft may remain.",
+    "published": false,
+    "status": "fail"
+  },
+  "receipt": {
+    "archive_plan_sha256": "6611abba30e210e3a12e27ddf7175667f13d03385f29c5462b65bf29606973af",
+    "published": false,
+    "release": null,
+    "schema_version": 1,
+    "status": "incomplete",
+    "verified_assets": [],
+    "workflow": {
+      "head_sha": "b73b5d3fdbd8cea4423298baa4636c60d3742204",
+      "helper_sha256": "30ba62c9a6910cb9a6319512c185bfeaa3f6ed87fc19093f97d1468bbe68d5da",
+      "repository": "satoshikawato/LOSAT",
+      "run_attempt": 1,
+      "run_id": 46236502912,
+      "workflow_ref": "satoshikawato/LOSAT/.github/workflows/experimental-integrated-evidence-archive.yml@refs/heads/experiment/ncbi-compatible-integrated-20261129"
+    }
+  },
+  "cause": "Actions archive redirect endpoint requires the vendor JSON Accept header; release asset binary endpoint uses octet-stream.",
+  "fixed_helper_sha256": "b343d33f0dbc79ad19727479ad6868ee2d86885f27e324ed296f2bf68e398f09",
+  "inventory_sha256": "6ed296ef9da197b7d14b98cb02add5c69a15fe6fc9b053faa0f012d58044f615"
+}

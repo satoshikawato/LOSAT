@@ -252,7 +252,13 @@ class GitHub:
         raise RuntimeError("API listing exceeds bounded page count")
 
     def download(self, endpoint, destination, expected_size):
-        with self.open("GET", "https://api.github.com" + endpoint, accept="application/octet-stream") as response:
+        # Actions returns a storage redirect through its JSON API; a release asset
+        # instead selects binary content with application/octet-stream.
+        # https://docs.github.com/en/rest/actions/artifacts#download-an-artifact
+        # https://docs.github.com/en/rest/releases/assets#get-a-release-asset
+        action_zip = endpoint.startswith("/repos/" + REPOSITORY + "/actions/artifacts/") and endpoint.endswith("/zip")
+        api_accept = "application/vnd.github+json" if action_zip else "application/octet-stream"
+        with self.open("GET", "https://api.github.com" + endpoint, accept=api_accept) as response:
             if response.code == 200:
                 self.copy_response(response, destination, expected_size)
                 return

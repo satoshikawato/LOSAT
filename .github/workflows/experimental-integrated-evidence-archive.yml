@@ -1,4 +1,4 @@
-# Reviewed archival job: seven original text-only evidence ZIPs are fixed by SHA256.
+# HTTP fix: Actions ZIP redirects use JSON Accept; release assets use octet-stream.
 name: Archive integrated research evidence
 on:
   push:
@@ -22,7 +22,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify original artifacts and copy them into a new unpublished evidence draft
+      - name: Verify original artifacts with corrected HTTP media types and preserve the evidence draft
         env:
           GITHUB_TOKEN: ${{ github.token }}
           EXPECTED_INVENTORY_SHA256: 6ed296ef9da197b7d14b98cb02add5c69a15fe6fc9b053faa0f012d58044f615

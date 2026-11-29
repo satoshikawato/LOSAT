@@ -5818,7 +5818,7 @@ exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). No
     (`LOSAT/src/seqdb/volume_tests.rs`). Owner-delegated (standing instruction 2026-09-29, restated
     2026-10-07): the narrowing of the whole bytes kept (a defined conversion, not the overflow
     approved; rejected: widening it too), the stored longest length as NCBI's `int` (NCBI's
-    defined result; rejected: the widened value LOSAT printed before), the shortest length of a
+    defined result; rejected: the negative value LOSAT printed before), the shortest length of a
     list's scan held in `int` (the engines' `GetMinLength`), and the refusal of the letters kept
     (rejected: holding a subject position in 64 bits in every engine, about 330 to 430 places in
     60 to 65 files, with larger hot alignment records and buffers of 2 GiB or more per worker, for

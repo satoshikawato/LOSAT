@@ -96,8 +96,9 @@ pub struct SamSequence<'a> {
     pub key: u64,
     /// The sequence's index for [`SamLetters`].
     pub index: usize,
-    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched).
-    pub length: i32,
+    /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched):
+    /// NCBI's `TSeqPos`, which `@SQ LN` and the clips write unsigned.
+    pub length: u32,
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -397,7 +398,12 @@ impl SamDocument {
                             .count()
                             >= 2
                 };
-                if scratch.rows.iter().zip(aligns).any(|(row, align)| unread(row, align)) {
+                if scratch
+                    .rows
+                    .iter()
+                    .zip(aligns)
+                    .any(|(row, align)| unread(row, align))
+                {
                     return Ok(false);
                 }
             }

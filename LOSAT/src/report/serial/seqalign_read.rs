@@ -264,8 +264,7 @@ impl<'a> ReadAlign<'a> {
         let mut tags = crate::report::sam::SamScores::default();
         for list in self.sam_lists().0 {
             for score in list.items() {
-                let Some(("str", name)) = score.get(member::score::ID).map(|id| id.choice())
-                else {
+                let Some(("str", name)) = score.get(member::score::ID).map(|id| id.choice()) else {
                     continue;
                 };
                 let value = score.field(member::score::VALUE);

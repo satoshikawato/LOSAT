@@ -184,6 +184,11 @@ pub(crate) struct AsnBioseq {
     pub(crate) is_aa: bool,
     pub(crate) is_na: bool,
     pub(crate) length: u64,
+    /// `Seq-inst.length` is omitted, and `length` is that of the Bioseq's sequence map, which
+    /// the title took (`TseFeatureIndex::unset_length_turn`): `AddSequences` throws at
+    /// `CBioseq::GetLength` for a Bioseq of the database's molecule type
+    /// (`unset_inst_length`).
+    pub(crate) unset_length: bool,
     pub(crate) seq_data: Option<SeqData>,
     pub(crate) delta: Option<Vec<AsnDeltaItem>>,
     pub(crate) binary_header: Option<Vec<u8>>,
@@ -317,13 +322,19 @@ impl SeqEntrySource {
     ) -> Result<AsnBioseq, WriteDbError> {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:729-733
         // `x_SetFlags` calls `bsh.GetInst_Length()` before returning to `AddSequences`, throwing
-        // `CUnassignedMember::eGet` whenever `Seq-inst.length` is omitted.
-        let Some(Value::Int(length)) = slot.inst.member(member::seq_inst::LENGTH.index()) else {
-            return Err(WriteDbError::Exception(unassigned_member(
-                "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length",
-            )));
+        // `CUnassignedMember::eGet` where `Seq-inst.length` is omitted, unless a sequence map of
+        // the Bioseq was built before: it then gives the map's length, or the throw of resolving
+        // it without a scope (`TseFeatureIndex::unset_length_turn`).
+        let (length, unset_length) = match slot.inst.member(member::seq_inst::LENGTH.index()) {
+            Some(Value::Int(length)) => (*length as u64, false),
+            _ => match self.features.as_deref() {
+                Some(features) => match features.unset_length_turn(bio_idx)? {
+                    Some(length) => (length, true),
+                    None => return Err(unset_inst_length()),
+                },
+                None => return Err(unset_inst_length()),
+            },
         };
-        let length = *length as u64;
         let repr = match slot.inst.member(member::seq_inst::REPR.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
@@ -401,6 +412,7 @@ impl SeqEntrySource {
             is_aa,
             is_na,
             length,
+            unset_length,
             seq_data,
             delta,
             binary_header,
@@ -890,6 +902,14 @@ fn populate_bioseq_ids(bioseqs: &[BioseqSlot], features: &mut TseFeatureIndex) {
 /// `CUnassignedMember::eGet` at `src/serial/serialobject.cpp:306` (`object_frame::UNASSIGNED_MEMBER`).
 fn unassigned_member(message: &str) -> NcbiException {
     NcbiException::new(UNASSIGNED_MEMBER, message)
+}
+
+/// `CSeq_inst::GetLength` of a Bioseq whose `Seq-inst.length` is omitted (`x_SetFlags`, or
+/// `AddSequences` for `AsnBioseq::unset_length`).
+pub(crate) fn unset_inst_length() -> WriteDbError {
+    WriteDbError::Exception(unassigned_member(
+        "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length",
+    ))
 }
 
 fn object_id_str(val: &Value) -> Option<&[u8]> {

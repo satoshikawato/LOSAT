@@ -11,8 +11,8 @@ use std::path::Path;
 
 use super::asn_defline::title_pick_refusal;
 use super::asn_source::{
-    fix_asn_delta, null_pointer, write_serial_posts, AsnBioseq, AsnFormat, AsnStream,
-    SeqEntrySource,
+    fix_asn_delta, null_pointer, unset_inst_length, write_serial_posts, AsnBioseq, AsnFormat,
+    AsnStream, SeqEntrySource,
 };
 use super::bioseq::{Bioseq, DeltaFix, ParsedIds};
 use super::convert::{short_nucleotide_data, ShortNucleotideData};
@@ -1095,6 +1095,12 @@ impl<'a> BuildDatabase<'a> {
             }
             if bioseq.is_aa != self.is_protein {
                 continue;
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:859-866
+            // `bs->GetLength()` reads `Seq-inst.length` itself, not the map's length the title
+            // took.
+            if bioseq.unset_length {
+                return Err(unset_inst_length());
             }
             if bioseq.length > 0x7fff_ffff {
                 return Err(WriteDbError::Creation(format!(

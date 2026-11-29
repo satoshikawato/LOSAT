@@ -353,3 +353,84 @@ fn a_walk_ends_at_the_length_of_its_start() {
     assert_eq!(titles[3], "Homo sapiens CDS (GENE500), mRNA");
     assert_eq!(titles[4], "after dna");
 }
+
+/// The error that ended the reading of `input`: NCBI's exception, with its message.
+fn exception_text(input: &str) -> String {
+    match titles_of(input) {
+        Err(WriteDbError::Exception(e)) => String::from_utf8_lossy(&e.text()).into_owned(),
+        other => panic!("{:?}", other.map_err(|e| format!("{e:?}"))),
+    }
+}
+
+/// The caught source lookup of `P`'s title walks its CDS on `N`, a seg Bioseq of unset length:
+/// the walk asks `N`'s map for its length, which throws at `whole lcl|U`. The map stays with `N`,
+/// so `N`'s own turn asks it for the length without a scope (NCBI BLAST+ 2.17.0: rc 255, `lcl|P`
+/// stored, `Cannot resolve lcl|U: null scope pointer`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-332
+#[test]
+fn a_map_built_by_an_earlier_title_gives_the_length_without_a_scope() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 3, seq-data ncbieaa "MKL" }, annot { { data ftable { { data cdregion { frame one }, product whole local str "P", location int { from 0, to 8, id local str "N" } } } } } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr seg, mol dna, ext seg { int { from 0, to 9, id local str "L1" }, int { from 0, to 9, id local str "L1" }, whole local str "U" } } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    assert_eq!(
+        exception_text(input),
+        "Cannot resolve lcl|U: null scope pointer"
+    );
+}
+
+/// The NM title's CDS label walks the product `M`, whose `seg` ext has a `bond`: `M`'s map
+/// cannot be built (NCBI BLAST+ 2.17.0: rc 255 with this message, only `lcl|L1` stored).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1380-1418
+#[test]
+fn a_walk_into_a_map_with_a_bond_throws() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { other { accession "NM_000500", version 1 } }, descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } }, inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }, annot { { data ftable { { data gene { locus "GENE500" }, location int { from 0, to 29, id other { accession "NM_000500", version 1 } } }, { data cdregion { frame one }, product whole local str "M", location int { from 0, to 29, id other { accession "NM_000500", version 1 } } } } } } },
+    seq { id { local str "M" }, descr { title "m", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 6, ext seg { int { from 0, to 4, id local str "L1" }, bond { a { point 2, id local str "L1" } } } } },
+    seq { id { local str "D" }, descr { title "after dna" }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } }
+  }
+}
+"#;
+    assert_eq!(
+        exception_text(input),
+        "e_Bond is not allowed as a reference type"
+    );
+}
+
+/// The caught source lookup of `P`'s title walks its CDS on `N` into `R`, a raw Bioseq of length
+/// zero without data, whose map cannot be built: the lookup catches the throw and finds no source
+/// feature (NCBI BLAST+ 2.17.0: rc 0, `lcl|P|unnamed protein product`, then `lcl|D`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:276-290
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:456-458
+#[test]
+fn a_caught_walk_into_a_map_that_cannot_be_built_finds_no_source() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq { id { local str "L1" }, descr { title "l1", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" } },
+    seq { id { local str "R" }, descr { title "r", molinfo { biomol genomic } }, inst { repr raw, mol dna, length 0 } },
+    seq { id { local str "N" }, descr { title "n", molinfo { biomol genomic } }, inst { repr seg, mol dna, length 15, ext seg { int { from 0, to 9, id local str "L1" }, int { from 0, to 4, id local str "R" } } },
+      annot { { data ftable { { data biosrc { org { taxname "Homo sapiens" } }, location int { from 0, to 14, id local str "N" } }, { data cdregion { frame one }, product whole local str "P", location int { from 0, to 14, id local str "N" } } } } } },
+    seq { id { local str "P" }, descr { molinfo { biomol peptide } }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } },
+    seq { id { local str "D" }, descr { title "after prot" }, inst { repr raw, mol aa, length 5, seq-data ncbieaa "MKLVA" } }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[3], "unnamed protein product");
+    assert_eq!(titles[4], "after prot");
+}

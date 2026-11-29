@@ -429,17 +429,15 @@ impl Runtime<'_> {
         // matrix on the owner's stack.
         #[cfg(feature = "parallel")]
         enum OwnerKappa {
-            Owned(KappaState),
-            MatrixOnly(
-                Option<crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix>,
-            ),
+            Owned(Box<KappaState>),
+            MatrixOnly(Option<XMatrixLeft>),
         }
         #[cfg(feature = "parallel")]
         let mut owner_kappa = if let Some(board) = &x_board {
             board.seed_thread_worker(state);
             OwnerKappa::MatrixOnly(None)
         } else {
-            OwnerKappa::Owned(state)
+            OwnerKappa::Owned(Box::new(state))
         };
         #[cfg(not(feature = "parallel"))]
         let mut state = state;
@@ -609,7 +607,7 @@ impl Runtime<'_> {
                         #[cfg(feature = "parallel")]
                         match &mut owner_kappa {
                             OwnerKappa::Owned(owner) => owner.x_set_matrix(Some(*matrix)),
-                            OwnerKappa::MatrixOnly(pred) => *pred = Some(*matrix),
+                            OwnerKappa::MatrixOnly(pred) => *pred = Some(matrix),
                         }
                         #[cfg(not(feature = "parallel"))]
                         state.x_set_matrix(Some(*matrix));
@@ -630,9 +628,7 @@ impl Runtime<'_> {
                     enum ActiveState<'o, 'b> {
                         Owner(&'o mut KappaState),
                         Borrowed {
-                            pred: &'o mut Option<
-                                crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix,
-                            >,
+                            pred: &'o mut Option<XMatrixLeft>,
                             worker: super::x_redo_board::XBoardWorker<'b>,
                         },
                     }
@@ -649,7 +645,7 @@ impl Runtime<'_> {
                     impl Drop for ActiveState<'_, '_> {
                         fn drop(&mut self) {
                             if let Self::Borrowed { pred, worker } = self {
-                                **pred = worker.as_mut().x_take_matrix();
+                                **pred = worker.as_mut().x_take_matrix().map(Box::new);
                             }
                         }
                     }
@@ -664,7 +660,7 @@ impl Runtime<'_> {
                                 .as_ref()
                                 .expect("template exists when owner_kappa is MatrixOnly");
                             let mut worker = board.take_worker(template);
-                            worker.as_mut().x_set_matrix(pred.take());
+                            worker.as_mut().x_set_matrix(pred.take().map(|m| *m));
                             ActiveState::Borrowed { pred, worker }
                         }
                     };

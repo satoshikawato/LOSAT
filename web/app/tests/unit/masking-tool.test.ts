@@ -901,6 +901,62 @@ describe('MaskingDraft', () => {
     await vi.waitFor(() => expect(names()).toEqual(['u.ascii']));
   });
 
+  it('stands in for missing inputs on an empty form with empty files read as FASTA (review R0 of WW4f, F1)', async () => {
+    const { draft, validateTool } = setup({ validate: 'ok' });
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    const last = () => {
+      const [argv, options] = validateTool.mock.calls.at(-1)!;
+      return { argv, directory: options?.directory ?? [] };
+    };
+    await vi.waitFor(() => expect(validateTool).toHaveBeenCalled());
+    expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']);
+    expect(last().directory.map((entry) => entry.name)).toEqual(['input.fa']);
+    expect(await last().directory[0]!.file.text()).toBe('');
+
+    // BLAST database not named yet: `-infmt` left out of the check's argv so the stand-in reads as FASTA.
+    draft.setField('-infmt', 'blastdb');
+    await vi.waitFor(() => expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']));
+    expect(last().directory.map((entry) => entry.name)).toEqual(['input.fa']);
+
+    // `-in` in Additional options: no stand-in added.
+    draft.setExtra('-in extra.fa');
+    await vi.waitFor(() => expect(last().argv).toEqual(['dustmasker', '-infmt', 'blastdb', '-in', 'extra.fa']));
+    expect(last().directory).toEqual([]);
+
+    // A run file claiming `input.fa` keeps that file instead of adding a duplicate stand-in.
+    draft.setExtra('');
+    draft.setField('-infmt', 'fasta');
+    draft.addRunFiles([new File(['>r\nACGT\n'], 'input.fa')], ['input.fa']);
+    await vi.waitFor(() => expect(last().directory.map((entry) => entry.name)).toEqual(['input.fa']));
+    expect(await last().directory[0]!.file.text()).toBe('>r\nACGT\n');
+
+    // WindowMasker Mask and Convert empty forms stand in for counts and FASTA (and drop `-infmt blastdb` until named).
+    const fake = new FakeEngine();
+    const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
+    const wm = new ToolDraft({
+      engine: { describeTool: (tool: string) => fake.describeTool(tool), validateTool: wmValidate },
+      data: makeData(),
+      enqueueToolAll: async () => ({ ok: true, runIds: [] }),
+      debounceMs: 0,
+    });
+    wm.ensureLoaded();
+    await vi.waitFor(() => expect(wm.state.get().description).toBeDefined());
+    const wmLast = () => {
+      const [argv, options] = wmValidate.mock.calls.at(-1)!;
+      return { argv, names: (options?.directory ?? []).map((entry) => entry.name) };
+    };
+    wm.setStage('mask');
+    await vi.waitFor(() => expect(wmLast().argv).toContain('-ustat'));
+    expect(wmLast().names).toEqual(['input.fa', 'counts.ascii']);
+    wm.setField('-infmt', 'blastdb');
+    await vi.waitFor(() => expect(wmLast().argv).not.toContain('-infmt'));
+    expect(wmLast().names).toEqual(['input.fa', 'counts.ascii']);
+    wm.setStage('convert');
+    await vi.waitFor(() => expect(wmLast().argv).toContain('-convert'));
+    expect(wmLast().names).toEqual(['counts.ascii']);
+  });
+
   it('runs -help-full as a help run of every tool: no input, no -outfmt default, no mask data (review of WW4c, F4)', async () => {
     for (const tool of ['windowmasker', 'blast_formatter', 'makeblastdb', 'dustmasker', 'segmasker', 'convert2blastmask']) {
       expect(toolPrintsKind([tool, '-help-full']), tool).toBe('help');

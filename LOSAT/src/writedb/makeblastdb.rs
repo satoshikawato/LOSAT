@@ -935,6 +935,7 @@ fn build_database_with_log(
         .as_deref()
         .map(crate::utils::os_bytes::os_str_bytes);
     let user_path = metadata_user_path(metadata_prefix.as_deref());
+    let mut asn_io_aborted = false;
     let result = if blastdb_input {
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:665-668
         // The seed of `-randomize` is the seconds of the clock (`time` with a null pointer), which
@@ -974,6 +975,7 @@ fn build_database_with_log(
             stdin,
             err,
         )
+        .map(|ended| asn_io_aborted = !ended)
     } else {
         add_input_and_close(
             &mut db,
@@ -992,12 +994,14 @@ fn build_database_with_log(
         db.erase_after_refusal();
     }
     *end_messages = destructor_messages(&db, result.as_ref().err());
-    // NCBI's error ends a copy or an ASN.1 build without `EndBuild`: the writer is closed when
-    // it is destroyed. A FASTA input's error has ended the build (`AddFasta`).
-    if (blastdb_input || asn_format.is_some())
-        && result
-            .as_ref()
-            .is_err_and(|error| !is_losat_error(error) && !error.is_closed_pipe())
+    // NCBI's error (or a swallowed `CIOException::eRead` on an unopenable ASN.1 input) ends a copy
+    // or an ASN.1 build without `EndBuild`: the writer is closed when it is destroyed. A FASTA
+    // input's error has ended the build (`AddFasta`).
+    if asn_io_aborted
+        || ((blastdb_input || asn_format.is_some())
+            && result
+                .as_ref()
+                .is_err_and(|error| !is_losat_error(error) && !error.is_closed_pipe()))
     {
         end_messages.extend(db.close_at_destruction());
     }
@@ -1221,7 +1225,9 @@ fn add_input_and_close(
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1026-1055,559-578
 /// `x_ProcessInputData` + `EndBuild` + `open_new_database` for `-input_type asn1_txt` and
-/// `-input_type asn1_bin`. Unlike FASTA (`AddFasta`), an error from NCBI leaves the build open so
+/// `-input_type asn1_bin`. Returns `Ok(true)` after `EndBuild` ran, or `Ok(false)` when an
+/// unopenable input file triggers NCBI's swallowed `CIOException::eRead` before `EndBuild`. Unlike
+/// FASTA (`AddFasta`), an error from NCBI (or `Ok(false)`) leaves the build open so
 /// `build_database_with_log` runs `close_at_destruction` (writing any sequences already added);
 /// a refusal of LOSAT's writes no `EndBuild` log line, and `build_database_with_log` removes
 /// every file of the build (`erase_after_refusal`).
@@ -1237,7 +1243,7 @@ fn add_asn_and_close(
     registry_blastdb: Option<&[u8]>,
     stdin: &mut dyn Read,
     err: &mut dyn Write,
-) -> Result<(), MakedbError> {
+) -> Result<bool, MakedbError> {
     let feed_one = |db: &mut BuildDatabase<'_>,
                     reader: &mut dyn Read,
                     err: &mut dyn Write|
@@ -1269,11 +1275,17 @@ fn add_asn_and_close(
         for &name in names {
             let path = crate::utils::os_bytes::path_of_bytes(name);
             let Ok(mut file) = std::fs::File::open(&path) else {
-                // File exists and is non-empty, but unreadable (e.g. mode 000): NCBI's
-                // `CNcbiIfstream` fails and `x_AddSeqEntries` hits EOF (`No sequences written`).
-                let mut empty = std::io::empty();
-                let _ = feed_one(db, &mut empty, err);
-                continue;
+                // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:443-464,559-578,1034,1294-1296
+                // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:419-440
+                // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
+                // The file exists and is non-empty, but cannot be opened (mode 000 or a trailing
+                // `/`): `CNcbiIfstream` fails without `eofbit`, so `CSeqEntrySource` reads from it
+                // and `CIStreamBuffer::FillBuffer` throws `CIOException::eRead`, which escapes
+                // `x_AddSeqEntries`, `x_ProcessInputData` and `x_BuildDatabase` (no "No sequences
+                // written", no later `-in` files, no `EndBuild`, no metadata file); `CATCH_ALL`
+                // swallows non-`eFlush` `CIOException` (exit status 0), and `~CBuildDatabase` /
+                // `~CWriteDB_Impl` post destructor diagnostics and close already-written volumes.
+                return Ok(false);
             };
             match compression_of_name(&path) {
                 Some(compression) => {
@@ -1296,7 +1308,7 @@ fn add_asn_and_close(
     if closed? {
         open_new_database(db, user_path, is_protein, registry_blastdb, err)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1296-1328

@@ -1115,6 +1115,63 @@ fn an_input_name_ending_in_a_separator_is_the_file_to_cfile() {
             format!("LOSAT options error: File {missing} does not exist\n")
         )
     );
+    // Review R0 of WW4f, N3: without `-out`, `New DB name` strips the trailing `/` while the
+    // default `New DB title` keeps `-in` verbatim (`prot.faa/`), matching makeblastdb 2.17.0
+    // (probes `n3.fasta.slash_noout_v4` and `n3.fasta.slash_noout_v5`, 2026-11-28).
+    let local_fa = tmp.join("prot.faa");
+    std::fs::copy(prot_fasta(), &local_fa).unwrap();
+    let local_in = format!("{}/", local_fa.display());
+    for version in ["4", "5"] {
+        let args = parse_makedb_words(&[
+            "-in".into(),
+            local_in.clone(),
+            "-dbtype".into(),
+            "prot".into(),
+            "-blastdb_version".into(),
+            version.into(),
+            "-max_file_sz".into(),
+            "3GB".into(),
+        ]);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let status = run_with(
+            &args,
+            &ApplicationSettings::default(),
+            Some(&FIXED_TIME),
+            Platform::LinuxX64,
+            &mut std::io::empty(),
+            &mut out,
+            &mut err,
+        );
+        let log = String::from_utf8(out).unwrap();
+        let messages = String::from_utf8(err).unwrap();
+        assert_eq!(
+            (status, messages),
+            (
+                0,
+                format!(
+                    "Warning: [makeblastdb] \nInput file {local_in} does NOT appear to be FASTA \
+                     (processing anyway).\nAdvise validating database with 'blastdbcheck -dbtype \
+                     [prot|nucl] -db ${{DBNAME}}'\n\n"
+                )
+            ),
+            "v{version}"
+        );
+        assert_eq!(
+            log,
+            format!(
+                "\n\nBuilding a new DB, current time: 11/10/2026 12:00:00\n\
+                 New DB name:   {}\n\
+                 New DB title:  {local_in}\n\
+                 Sequence type: Protein\n\
+                 Keep MBits: T\n\
+                 Maximum file size: 3000000000B\n\nNo volumes were created.\n\n",
+                local_fa.display()
+            ),
+            "v{version}"
+        );
+    }
+    assert_eq!(files_named(&tmp, ""), ["prot.faa"]);
 }
 
 /// An output name whose LMDB lock file (`NAME.pdb-lock`) passes the file system's limit of a

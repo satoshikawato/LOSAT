@@ -82,9 +82,8 @@ for (const { tool, database } of MASKING) {
       await page.getByTestId('ms-param-masking_algorithm').fill('dust');
       await page.getByTestId('ms-param-masking_options').fill('window=64');
     }
-    await answered(page, 'ms');
-    await shot(page, tool);
     await checkIs(page, 'ms', 'ok');
+    await shot(page, tool);
     await runAsks(page, 'ms', FASTA_ASKED);
     await outRefused(page, 'ms');
     if (!database) return;
@@ -108,9 +107,8 @@ test("WindowMasker's Mask stage: the empty form shows no refusal, Run LOSAT asks
   await page.getByTestId('tab-windowmasker').click();
   await described(page, 'wm-panel', 'ready');
   await page.getByTestId('wm-stage-mask').check();
-  await answered(page, 'wm');
-  await shot(page, 'windowmasker-mask');
   await checkIs(page, 'wm', 'ok');
+  await shot(page, 'windowmasker-mask');
   await runAsks(page, 'wm', 'Choose a counts file for -ustat.');
   await page.getByTestId('wm-ustat-file').setInputFiles({ name: 'c.counts', mimeType: 'text/plain', buffer: Buffer.from('') });
   await expect(page.getByTestId('wm-ustat-chosen')).toContainText('c.counts');

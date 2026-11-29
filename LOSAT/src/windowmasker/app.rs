@@ -59,7 +59,7 @@ pub(super) fn run(
 /// the counts without an error, as NCBI's `ofstream`; LOSAT Web's refusal of an output that it
 /// does not write); for `-convert` its exception for `-in -` (`counts::check_convert`); for the
 /// masking, its first steps (`masking_opened`: `-in` opened and its reader made, then `-out`
-/// opened). Where the run reads the contents of a file first (an id list; `-convert`'s counts),
+/// opened). Where the run reads a file's contents before `-out` (an id list; `-convert`'s counts),
 /// the rest is the run's. 0 for an argv that passes them, as `run` goes on to read its files. The
 /// check's files are LOSAT Web's check's (`web_adapter::check_tool_in`), which make no file.
 pub(super) fn check(

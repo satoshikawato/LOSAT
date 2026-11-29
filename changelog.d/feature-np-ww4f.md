@@ -7,5 +7,8 @@
   Before, the check accepted these command lines and the run then failed. makeblastdb's check shows the error
   of a `-logfile` that cannot be opened, and of the database's name and title, before the run.
 - `losat makeblastdb -in in.fa/` (a file's name with a trailing `/`) runs as NCBI BLAST+ 2.17.0 runs
-  it: the warning that the input does not appear to be FASTA, no sequences, "No volumes were
-  created." and exit status 0, where LOSAT said that the file does not exist (exit status 1).
+  it: for FASTA, the warning that the input does not appear to be FASTA, no sequences, "No volumes
+  were created." and exit status 0; for ASN.1 (`asn1_txt`/`asn1_bin`), and for unreadable ASN.1
+  files, the build ends before `EndBuild` with exit status 0 and no metadata file (closing volumes
+  written from earlier `-in` files), where LOSAT previously refused trailing `/` as missing or
+  emitted `No sequences written`.

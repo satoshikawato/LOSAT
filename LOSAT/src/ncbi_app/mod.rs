@@ -809,10 +809,7 @@ fn run_app_files(
             let shared = RefCell::new(SharedStdout {
                 out,
                 held: Vec::new(),
-                buffer: crate::cli::NcbiBuffer::new(crate::cli::NcbiStdio::Cout {
-                    block: 4096,
-                    lines: false,
-                }),
+                buffer: crate::cli::NcbiBuffer::new(crate::cli::NcbiStdio::caller()),
             });
             let write_stdout = |text: &[u8]| {
                 shared.borrow_mut().write_log(text);

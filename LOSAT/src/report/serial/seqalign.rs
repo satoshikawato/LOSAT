@@ -134,18 +134,25 @@ pub(crate) fn seqalign_evalue_read(evalue: f64) -> f64 {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203, 1490-1496
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
 /// The `num_ident` score of an HSP's Seq-align (`s_AddScoresToSeqAlign`), from the engine's
 /// identities `num_ident` of a search of `program_type` (`RunRecord::program_type`): the count,
-/// none where it is below 0, and none for psiblast's (`ProgramType::PsiBlast`, every round) count
-/// of 0, which NCBI sets to -1 before it adds the scores of a gapped HSP (psiblast's searches are
-/// gapped; PSI-TBLASTN's keep their 0). The one owner of that rule: the Seq-annot formats and the
-/// archive write the score (`write_seq_align_gapped`), BLAST XML's `catch` reads it back
-/// (`read_num_ident`).
+/// none where it is below 0, and none for psiblast's and deltablast's (`ProgramType::PsiBlast` and
+/// `ProgramType::DeltaBlast`, every round) count of 0, which NCBI sets to -1 before it adds the
+/// scores of a gapped HSP (both execute `eBlastTypePsiBlast` gapped searches; PSI-TBLASTN's keep
+/// their 0). The one owner of that rule: the Seq-annot formats and the archive write the score
+/// (`write_seq_align_gapped`), BLAST XML's `catch` reads it back (`read_num_ident`).
 pub(crate) fn seq_align_num_ident(
     num_ident: i64,
     program_type: Option<crate::report::record::ProgramType>,
 ) -> Option<i32> {
-    let psiblast = program_type == Some(crate::report::record::ProgramType::PsiBlast);
+    let psiblast = matches!(
+        program_type,
+        Some(
+            crate::report::record::ProgramType::PsiBlast
+                | crate::report::record::ProgramType::DeltaBlast
+        )
+    );
     if num_ident < 0 || (psiblast && num_ident == 0) {
         None
     } else {
@@ -773,8 +780,8 @@ pub fn query_coverage(q_offset: i32, q_end: i32, query_length: i32) -> f64 {
 /// is "blastn" (`Blast_ProgramNameFromType`, blast_format.cpp:94), and of every BLASTP task
 /// "blastp".
 ///
-/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:56-68
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:676-694
+/// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:56-72
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:676-700
 fn blast_type(run: &RunRecord<'_>) -> (&'static str, i32) {
     use crate::report::record::ProgramType;
     match run.program_type {
@@ -785,6 +792,7 @@ fn blast_type(run: &RunRecord<'_>) -> (&'static str, i32) {
                 ProgramType::RpsTblastn => 7,
                 ProgramType::PsiBlast => 10,
                 ProgramType::PsiTblastn => 11,
+                ProgramType::DeltaBlast => 14,
             },
         ),
         None => match run.program {
@@ -1441,6 +1449,17 @@ pub(crate) fn row_range_exception(error: RowRangeError) -> NcbiException {
             "CSeq_align::GetSeqRange(): Row seqids not consistent. Cannot determine range.",
         ),
     };
+    seq_align_exception(line, kind, message)
+}
+
+/// A `CSeqalignException` that `Seq_align.cpp` throws at `line`, of the error code `kind`
+/// (`CSeqalignException::eInvalidAlignment` ...), with `message` (no function in the report:
+/// `CSeq_align`'s methods throw with the method's name in the message).
+pub(crate) fn seq_align_exception(
+    line: u32,
+    kind: &'static str,
+    message: impl Into<Vec<u8>>,
+) -> NcbiException {
     NcbiException::new(
         ThrowSite {
             file: SEQ_ALIGN_CPP,
@@ -1458,13 +1477,9 @@ pub(crate) fn row_range_exception(error: RowRangeError) -> NcbiException {
 /// nucleotide and an empty subject row (0 is neither 3 nor a third of 1, nor 1), where a formatter
 /// makes a Dense-seg of it (the tabular rows' alignment block, BLAST XML).
 pub(crate) fn std_seg_lengths_not_accurate() -> NcbiException {
-    NcbiException::new(
-        ThrowSite {
-            file: SEQ_ALIGN_CPP,
-            line: 801,
-            kind: "CSeqalignException::eInvalidInputAlignment",
-            function: None,
-        },
+    seq_align_exception(
+        801,
+        "CSeqalignException::eInvalidInputAlignment",
         "CreateDensegFromStdseg(): Std-seg segment lengths not accurate!",
     )
 }
@@ -1483,6 +1498,23 @@ pub(crate) fn translate_na_to_aa_exception() -> NcbiException {
             function: Some("ncbi::objects::CAlnVec::TranslateNAToAA"),
         },
         "CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3",
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Genetic_code_table.cpp:507-557
+/// `CGen_code_table_imp::GetTransTable(): Unable to find genetic code number <code>`
+/// (Genetic_code_table.cpp:555, `CException::eUnknown`): the translation of a row with a genetic
+/// code that NCBI's table does not have (BLASTX's database code 0 on a nucleotide row of an
+/// archive's other object, blast_formatter's tabular formats).
+pub(crate) fn unknown_genetic_code_exception(code: i32) -> NcbiException {
+    NcbiException::new(
+        ThrowSite {
+            file: "src/objects/seq/../seqfeat/Genetic_code_table.cpp",
+            line: 555,
+            kind: "CException::eUnknown",
+            function: Some("ncbi::objects::CGen_code_table_imp::GetTransTable"),
+        },
+        format!("Unable to find genetic code number {code}"),
     )
 }
 

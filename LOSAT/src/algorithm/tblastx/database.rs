@@ -1039,10 +1039,7 @@ pub(crate) fn prefetch_format(
     formats: &[crate::api::local_blast::FormatOutput<'_>],
 ) -> shared::PrefetchFormat {
     formats.first().map_or(
-        shared::PrefetchFormat::of(
-            crate::blastinput::app::output_format::PAIRWISE,
-            crate::report::archive::options::RequestKind::Tblastx,
-        ),
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
         |format| super::report::output_format(format.outfmt).prefetch_format(),
     )
 }

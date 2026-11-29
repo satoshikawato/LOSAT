@@ -141,6 +141,7 @@ fn close_disk_file(file: File) -> io::Result<()> {
 /// fails), has no position to seek to, and closes without an error (its drop delivers the file).
 impl RawFile for OpenedFile {
     fn open(path: &Path) -> io::Result<Self> {
+        crate::report::run_files::check_disk_path(path)?;
         OpenOptions::new()
             .write(true)
             .create(true)

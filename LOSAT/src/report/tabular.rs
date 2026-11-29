@@ -413,6 +413,7 @@ impl TabularNeeds {
 impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:245-249
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:501-505
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:283-288
     // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:186-189
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:183-186
     /// The tabular report of `format` with the custom specification of `choice` as the formatter
@@ -421,12 +422,12 @@ impl TabularSpec {
     /// and the other programs with their own writers. The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
     /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
     /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
-    /// psiblast's, rpsblast's and rpstblastn's never do, so their reports keep the format's own
-    /// delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a `delim=` with the
-    /// `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=` is still checked
-    /// against the fields (`custom_delimiter_conflict`). The one reading of a tabular `-outfmt`
-    /// value, of the command line and the library, for every program: no other function makes a
-    /// spec of a format choice.
+    /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
+    /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a
+    /// `delim=` with the `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=`
+    /// is still checked against the fields (`custom_delimiter_conflict`). The one reading of a
+    /// tabular `-outfmt` value, of the command line and the library, for every program: no other
+    /// function makes a spec of a format choice.
     pub fn of_app(
         format: ReportFormat,
         choice: &FormatChoice,
@@ -436,6 +437,7 @@ impl TabularSpec {
         let delimiter: &[u8] = match app {
             RequestKind::Psiblast
             | RequestKind::Phiblastp
+            | RequestKind::Deltablast
             | RequestKind::Rpsblast
             | RequestKind::Rpstblastn => b"",
             RequestKind::Blastn
@@ -1997,6 +1999,15 @@ impl TabularRows {
     }
 }
 
+/// What outfmt 7's header names after the query (`TabularWriter::header_of`).
+#[derive(Clone, Copy, Debug)]
+pub enum HeaderTarget<'a> {
+    /// The database's name (or `-subject`'s `User specified sequence set (Input: ...)`).
+    Database(&'a [u8]),
+    /// The subject Bioseq's text before its spaces are cut.
+    Subject(&'a [u8]),
+}
+
 /// An HSP of the report, with the values as NCBI's tabular report shows them.
 #[derive(Clone, Copy, Debug)]
 pub struct TabularHsp<'a> {
@@ -2256,6 +2267,28 @@ impl<'a> TabularWriter<'a> {
         database: &[u8],
         num_hits: Option<usize>,
     ) -> io::Result<()> {
+        self.header_of(
+            out,
+            iteration,
+            query_title,
+            HeaderTarget::Database(database),
+            num_hits,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1287-1320
+    /// `round_query_header` with the line of `target` after the query's: `# Database:` and the
+    /// database's name, or where the formatter has no database name (blast_formatter's `-subject`
+    /// archives with `BL2SEQ_LEGACY`) `# Subject:` and the subject Bioseq's text
+    /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's).
+    pub fn header_of(
+        &self,
+        out: &mut dyn Write,
+        iteration: Option<u32>,
+        query_title: &[u8],
+        target: HeaderTarget<'_>,
+        num_hits: Option<usize>,
+    ) -> io::Result<()> {
         if self.spec.kind != TabularKind::Commented {
             return Ok(());
         }
@@ -2264,8 +2297,16 @@ impl<'a> TabularWriter<'a> {
             writeln!(out, "# Iteration: {iteration}")?;
         }
         write_outfmt7_query_line(out, query_title)?;
-        out.write_all(b"# Database: ")?;
-        out.write_all(database)?;
+        match target {
+            HeaderTarget::Database(database) => {
+                out.write_all(b"# Database: ")?;
+                out.write_all(database)?;
+            }
+            HeaderTarget::Subject(text) => {
+                out.write_all(b"# Subject: ")?;
+                out.write_all(crate::ncbi_str::truncate_spaces(text))?;
+            }
+        }
         out.write_all(b"\n")?;
         let Some(num_hits) = num_hits else {
             return Ok(());

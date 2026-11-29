@@ -20,10 +20,16 @@
 //! Item SC2d: blastp-fast's flat table is built ahead in two parts, so that one table is alive at a
 //! time: part 1 (`x_flat_ahead_appends`: the frames, the lookup query, NCBI's tables, the build's
 //! appends pass with the contexts' Karlin blocks as its extra tasks, `tblastx/lookup/x_clut_par.rs`)
-//! starts when block i's table is ready, beside block i's scan; part 2 (`x_flat_ahead_table`: the
+//! starts when block i's last table is ready, beside block i's scan; part 2 (`x_flat_ahead_table`: the
 //! stripes pass, which writes the table) runs on the vectors of block i's table, which block i's
 //! thread gives to the second spare after block i's preliminary stage (`XAheadBlock::after_prelim`,
-//! `x_make_room_flat`), when nothing of block i reads its table any more. The two meet without a
+//! `x_make_room_flat`), when nothing of block i reads its table any more. Where a searched batch of
+//! block i is split, block i's last table is that of the batch's last query chunk, which builds its
+//! own after block i's scan (`search_split_query_batches`; the call's table, which holds none of the
+//! batch's words, is freed before the chunks, as NCBI frees each table before it builds the next):
+//! part 1 starts when that chunk's table is ready and part 2 takes that table's vectors after the
+//! chunk's preliminary stage (`XAheadBlock::x_last_table`), so that no build of the next block runs
+//! beside a chunk's build. The two meet without a
 //! wait (`x_run_with_split_build_ahead`): the side that comes second starts part 2 (part 1's task
 //! goes on into it, or block i's thread spawns it as one more task of the scope).
 //!
@@ -59,8 +65,11 @@
 //! table of `LOSAT_X_BPCLUT` (on, `x_query_blocks::x_bp_lookup_spare`); for exact blastp
 //! (`AaLookupTable`) where its table is built in place (`x_query_blocks::x_bp_aa_spares`), not
 //! with `LOSAT_DIAGNOSTICS` (whose reference builder prints its phases, which would come earlier).
-//! Not at one thread, for the search of all queries, or for the query chunks of a split batch (each builds its own table inside its block's search). The last block
-//! starts no build.
+//! Not at one thread or for the search of all queries. The query chunks of a split batch build their
+//! own tables inside their block's search; for blastp-fast the last of a block's chunks starts the
+//! next block's build (above); exact blastp's build ahead, sized on the block's own table
+//! (`x_make_room`), starts when that table is ready, as where no batch is split. The last block starts
+//! no build.
 //!
 //! Errors and refusals: the task keeps nothing but a table. A build that fails or refuses (its
 //! `Err` is dropped), that the reference builder would make (`TooLarge`), or whose vectors lack the
@@ -103,12 +112,16 @@
 //! tables and the appends at the end of the build. All of the table's vectors are allocated by the block
 //! search's thread, never by the pool's task (a pool thread's allocations stay in its own glibc
 //! arena, which keeps them resident after they are freed): that thread makes the second spare hold
-//! vectors with the room for the largest table so far plus a half (`x_room_of`): for blastp-fast
+//! vectors with the room for the next block's table: the most hits (exact blastp: overflow entries)
+//! its words can add, as the block plan counted them (`x_query_blocks::x_block_appends`), and at
+//! least the largest table so far plus a half (`x_room_of`): for blastp-fast
 //! after block i's preliminary stage, block i's table's vectors (`x_make_room_flat`,
 //! `XFlatSpare::x_make_room`: `hits` grown in place where short, to twice the largest table's hits;
 //! a PV array where the spare has none); for exact blastp when block i's table is ready
-//! (`XAaSpares::x_make_room`, the same rule for the overflow entries; each block's table is given
-//! back at the end of its search). The task's build takes them all (`XFlatArgs::x_ahead`,
+//! (`XAaSpares::x_make_room`, the same rule for the overflow entries, with the zero hits that a
+//! table of 16-bit hits keeps after them, `XCell::PAD_HITS`; each block's table is given back at the
+//! end of its search, unless a searched batch of the block is split: then it is freed before the
+//! chunks). The task's build takes them all (`XFlatArgs::x_ahead`,
 //! `XAaSpares::x_build_ahead`). A build whose `hits` (overflow) would not fit gives no values and the
 //! block builds its table itself, on its own thread (for blastp-fast on the vectors the second
 //! spare got, moved to the block spare: `XFlatSpare::x_give_to`). Untouched capacity is not resident. The exact build's neighbour lists (about
@@ -159,13 +172,11 @@ use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
 use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::{
     x_bpclut_on, XFlatCompressedLookup,
 };
-use crate::algorithm::tblastx::lookup::{QueryContext, XAaSpares};
+use crate::algorithm::tblastx::lookup::{
+    BackboneCell, BackboneCell16, QueryContext, XAaSpares, XCell,
+};
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::blastinput::fasta_reader::FastaRecord;
-#[cfg(all(
-    feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-))]
 use crate::blastinput::seq_range;
 use crate::utils::threading::SearchPool;
 
@@ -236,7 +247,7 @@ pub(super) struct XAheadBlock<'a> {
     table_taken_later: bool,
 }
 
-impl XAheadBlock<'_> {
+impl<'a> XAheadBlock<'a> {
     // No NCBI counterpart: chooses LOSAT's path; it changes no value NCBI computes.
     /// Nothing built ahead and nothing to start: the search as without the switch.
     pub(super) fn none() -> Self {
@@ -286,6 +297,40 @@ impl XAheadBlock<'_> {
             }
             (lookup, _) => Some(lookup),
         }
+    }
+
+    // No NCBI counterpart: scheduling and memory only (module header, item SC2d); it changes no
+    // value NCBI computes.
+    /// What the search of the block's last table gets where that table is not the block's own: the
+    /// last query chunk of a split batch of the block (`search_split_query_batches`), whose table is
+    /// ready after the block's scan and the other chunks' builds. Where the next block's build takes
+    /// the vectors of the block's last table (blastp-fast's flat table in two parts, item SC2d): the
+    /// start of that build (`lookup_ready`) and its second part's vectors (`after_prelim`). Exact
+    /// blastp's build ahead takes vectors sized on the block's own table (`x_make_room`, of the
+    /// block's width of hits, which a chunk's table does not have): the block's own table starts it
+    /// (`x_starts_at_own_table`), and the chunk gets nothing. Nothing built ahead.
+    pub(super) fn x_last_table(&self) -> XAheadBlock<'a> {
+        XAheadBlock {
+            prebuilt: None,
+            start_next: self.after_prelim_flat.and(self.start_next),
+            after_prelim_flat: self.after_prelim_flat,
+            table_taken_later: self.table_taken_later,
+        }
+    }
+
+    // No NCBI counterpart: scheduling only; it changes no value NCBI computes.
+    /// Whether the block's own table, when ready, starts the next block's build where a searched
+    /// batch of the block is split (`chunks_follow`): exact blastp's (its build ahead is sized on the
+    /// block's own table); blastp-fast's flat table waits for the block's last table, its last query
+    /// chunk's (`x_last_table`). Where no batch is split the block's own table is its last.
+    pub(super) fn x_starts_at_own_table(&self, chunks_follow: bool) -> bool {
+        !chunks_follow || self.after_prelim_flat.is_none()
+    }
+
+    // No NCBI counterpart: scheduling only; it changes no value NCBI computes.
+    /// Whether this search's table starts the next block's build (`lookup_ready`).
+    pub(super) fn x_starts_next(&self) -> bool {
+        self.start_next.is_some()
     }
 
     // No NCBI counterpart: memory only (LOSAT_X_BPLKDROP); it changes no value NCBI computes.
@@ -533,21 +578,28 @@ const X_MIN_HITS_ROOM: usize = 1 << 18;
 
 // No NCBI counterpart: the room for the next table's hits (module header); it changes no value NCBI
 // computes.
-/// The room for the next block's table, from a table of `hits` hits (exact blastp: overflow entries)
-/// and the most of a table so far (`largest_hits`, raised to `hits`): the room asked (the largest
-/// plus a half, at least `X_MIN_HITS_ROOM`) and the capacity a vector short of it is given (twice
-/// the largest, at least the room).
-fn x_room_of(largest_hits: &Cell<usize>, hits: usize) -> (usize, usize) {
+/// The room for the next block's table, from a table of `hits` hits (exact blastp: overflow entries),
+/// the most of a table so far (`largest_hits`, raised to `hits`) and the next block's words
+/// (`next_words`: the most hits or overflow entries its table can hold, as the block plan counted
+/// them, `x_query_blocks::x_block_appends`; 0 where it counted none): the room asked (the next
+/// block's words, and at least the largest plus a half and `X_MIN_HITS_ROOM`) and the capacity a
+/// vector short of it is given (twice the largest, at least the room). The next block's words bound
+/// its table whatever the tables before it hold: a block whose batch is split holds none of that
+/// batch's words in its own table (`CallTableWords`), so the next block's table can pass the
+/// largest so far by more than a half.
+fn x_room_of(largest_hits: &Cell<usize>, hits: usize, next_words: usize) -> (usize, usize) {
     let largest = largest_hits.get().max(hits);
     largest_hits.set(largest);
-    let room = (largest + largest / 2).max(X_MIN_HITS_ROOM);
+    let room = (largest + largest / 2).max(X_MIN_HITS_ROOM).max(next_words);
     (room, (2 * largest).max(room))
 }
 
 // No NCBI counterpart: which thread allocates the next table's vectors (module header); it changes
 // no value NCBI computes.
 /// On the block's thread, when its exact table `lookup` is ready: makes `XAaSpares` hold vectors with
-/// the room for the next block's table (`x_room_of`), allocating here what is short. `false` where
+/// the room for the next block's table (`x_room_of`, of the next block's `next_words` and the zero
+/// hits that the table's width keeps after its overflow, `XCell::PAD_HITS`, which the lengths of
+/// `lookup`'s vectors count too), allocating here what is short. `false` where
 /// the block's table is not an exact one with its spares (no build ahead then; a flat table's room is
 /// made after the block's preliminary stage, `x_make_room_flat`).
 #[cfg_attr(
@@ -564,6 +616,7 @@ fn x_make_room(
     pool: &SearchPool<'_>,
     lookup: &BlastpRuntimeLookup,
     largest_hits: &Cell<usize>,
+    next_words: usize,
 ) -> bool {
     match lookup {
         // Exact blastp: the backbone and the pv array have the sizes of the block's own table (fixed
@@ -577,17 +630,20 @@ fn x_make_room(
             let Some(spares) = x_bp_aa_spares(pool) else {
                 return false;
             };
-            let (room, grown) = x_room_of(largest_hits, table.overflow.len());
+            let next_hits = next_words.saturating_add(BackboneCell::PAD_HITS);
+            let (room, grown) = x_room_of(largest_hits, table.overflow.len(), next_hits);
             spares.x_make_room(table.backbone.len(), table.pv.len(), room, grown);
             true
         }
         // EXPERIMENT (LOSAT_X_BPLK16): the same for a table of 16-bit hits; the lengths of its
-        // vectors count their padding, which the next table of that width has as well.
+        // vectors count their padding, which the next table of that width has as well: its overflow
+        // vector holds its words and `PAD_HITS` zero hits.
         BlastpRuntimeLookup::Aa16(table) => {
             let Some(spares) = x_bp_aa_spares(pool) else {
                 return false;
             };
-            let (room, grown) = x_room_of(largest_hits, table.overflow.len());
+            let next_hits = next_words.saturating_add(BackboneCell16::PAD_HITS);
+            let (room, grown) = x_room_of(largest_hits, table.overflow.len(), next_hits);
             spares.x_make_room16(table.backbone.len(), table.pv.len(), room, grown);
             true
         }
@@ -599,7 +655,8 @@ fn x_make_room(
 // value NCBI computes.
 /// On the block's thread, after its preliminary stage: the second spare takes the `starts` and
 /// `hits` of the block's flat table `table` (which nothing reads any more) and gets the room for the
-/// next block's table as `x_make_room` makes it (the hits grown in place where short). `false` where
+/// next block's table of `next_words` as `x_make_room` makes it (the hits grown in place where
+/// short). `false` where
 /// the block search has no spares (the table is dropped).
 #[cfg_attr(
     not(all(
@@ -615,12 +672,13 @@ fn x_make_room_flat(
     pool: &SearchPool<'_>,
     table: XFlatCompressedLookup,
     largest_hits: &Cell<usize>,
+    next_words: usize,
 ) -> bool {
     let Some((block, ahead)) = x_bp_lookup_spares(pool) else {
         return false;
     };
     let backbone_size = table.starts.len().saturating_sub(1);
-    let (room, grown) = x_room_of(largest_hits, table.hits.len());
+    let (room, grown) = x_room_of(largest_hits, table.hits.len(), next_words);
     ahead.give(table);
     ahead.x_make_room(block, backbone_size, room, grown);
     true
@@ -629,7 +687,9 @@ fn x_make_room_flat(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-215 (module header)
 /// EXPERIMENT (LOSAT_X_BPLKPAHEAD): the query frames, table and contexts of a block of
 /// `query_records` for exact blastp, as its search builds them (module header: the same calls with
-/// the same inputs), its table on the spare vectors of `XAaSpares`. `None` where the build fails,
+/// the same inputs; `batch_size` is the search's query batch size, whose batches decide the
+/// queries whose words the table holds, `CallTableWords`), its table on the spare vectors of
+/// `XAaSpares`. `None` where the build fails,
 /// refuses or makes no table on the spare's vectors, and for blastp-fast, whose flat table is built
 /// ahead in two parts (`x_flat_ahead_appends`, `x_flat_ahead_table`; item SC2d).
 #[cfg_attr(
@@ -645,14 +705,24 @@ fn x_make_room_flat(
 fn x_build_ahead(
     args: &ResolvedBlastpArgs,
     query_records: &[FastaRecord],
+    batch_size: u32,
     pool: &SearchPool<'_>,
 ) -> Option<XAheadLookup> {
     if args.lookup_table_type != BlastpLookupTableType::AaLookupTable {
         return None;
     }
     let query_frames = blastp_query_frames(args, query_records);
+    // The block's batches and the queries whose words its table holds, as `call_lookup` makes them
+    // (`CallTableWords`; the same batches as `x_flat_ahead_appends`).
+    let query_lengths: Vec<usize> = query_records
+        .iter()
+        .map(|record| record.seq().len())
+        .collect();
+    let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
+    let words = super::CallTableWords::of(args, &query_batches, &query_lengths, false).ok()?;
     // `blastp_aa_lookup`'s call on the block search's spare vectors.
-    let (table, contexts) = blastp_aa_lookup_ahead(args, &query_frames, x_bp_aa_spares(pool)?)?;
+    let (table, contexts) =
+        blastp_aa_lookup_ahead(args, &query_frames, words.words(), x_bp_aa_spares(pool)?)?;
     Some(XAheadLookup {
         key: x_key(query_records),
         query_frames,
@@ -709,7 +779,7 @@ fn x_flat_ahead_appends(
         .map(|record| record.seq().len())
         .collect();
     let query_batches = seq_range::QueryInput::whole(query_records).batches(batch_size);
-    let (x_flat, query, locations, mut contexts) =
+    let (x_flat, query, mut locations, mut contexts) =
         crate::algorithm::blastp::x_query_blocks::XLookupFlat::lookup_query(
             &query_frames,
             args.word_size,
@@ -718,12 +788,12 @@ fn x_flat_ahead_appends(
             XLookupFor::Ahead,
         );
     let ncbi_tables = super::ncbi_compressed_lookup_tables(
+        args,
         &query_batches,
         &query_lengths,
         &contexts,
-        &locations,
+        &mut locations,
         false,
-        !args.ungapped,
     )
     .ok()?;
     let appends = x_bp_flat_ahead_appends(
@@ -902,23 +972,26 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
         if let Some(next) = next {
             let (args, pool, batch_size, largest_hits) =
                 (self.args, self.pool, self.batch_size, &self.largest_hits);
+            // The most hits (exact blastp: overflow entries) of the next block's table (`x_room_of`).
+            let next_words = crate::algorithm::blastp::x_query_blocks::x_block_appends(pool, next);
             // Item SC2d: blastp-fast's flat table in two parts (module header).
             if args.lookup_table_type == BlastpLookupTableType::CompressedAaLookupTable {
                 let (result, built) = x_run_with_split_build_ahead(
                     move || x_flat_ahead_appends(args, next, batch_size, pool),
                     |part| x_flat_ahead_table(part, pool),
                     |start, vectors| {
-                        // On this thread, when the block's flat table is ready: part 1 (the appends
+                        // On this thread, when the block's last flat table is ready (its own, or
+                        // its last query chunk's, `XAheadBlock::x_last_table`): part 1 (the appends
                         // pass) is spawned.
                         let start_next = |lookup: &BlastpRuntimeLookup| {
                             if matches!(lookup, BlastpRuntimeLookup::CompressedFlat(_)) {
                                 start();
                             }
                         };
-                        // After the block's preliminary stage: its table's vectors go to part 2
-                        // (the stripes pass).
+                        // After the block's preliminary stage (that of its last query chunk): the
+                        // last table's vectors go to part 2 (the stripes pass).
                         let after_prelim_flat = |table: XFlatCompressedLookup| {
-                            if x_make_room_flat(pool, table, largest_hits) {
+                            if x_make_room_flat(pool, table, largest_hits, next_words) {
                                 vectors();
                             }
                         };
@@ -941,12 +1014,12 @@ impl<'a, 'p> XLookupAhead<'a, 'p> {
                 return result;
             }
             let (result, built) = x_run_with_build_ahead(
-                move || x_build_ahead(args, next, pool),
+                move || x_build_ahead(args, next, batch_size, pool),
                 |spawn| {
-                    // On this thread, when the block's table is ready: the next table's vectors are
-                    // made ready here, then its build is spawned.
+                    // On this thread, when the block's own table is ready: the next table's vectors
+                    // are made ready here, then its build is spawned.
                     let start_next = |lookup: &BlastpRuntimeLookup| {
-                        if x_make_room(pool, lookup, largest_hits) {
+                        if x_make_room(pool, lookup, largest_hits, next_words) {
                             spawn();
                         }
                     };

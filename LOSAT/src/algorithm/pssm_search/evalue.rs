@@ -62,13 +62,9 @@ impl<'a> EvalueStats<'a> {
     pub(crate) fn hit_cutoff(&self, prelim_evalue: f64, kbp: &KarlinParams, m: i32, n: i32) -> i32 {
         match self.gumbel {
             Some(gumbel) => blast_spouge_etos(prelim_evalue, kbp, gumbel, m, n),
-            None => crate::stats::cutoffs::cutoff_score(
-                prelim_evalue,
-                kbp,
-                self.search_space,
-                None,
-                crate::stats::cutoffs::CutoffConversion::PROTEIN,
-            ),
+            None => {
+                crate::stats::cutoffs::cutoff_score(prelim_evalue, kbp, self.search_space, None)
+            }
         }
     }
 }

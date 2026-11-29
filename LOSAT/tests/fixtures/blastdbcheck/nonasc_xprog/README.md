@@ -167,7 +167,7 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   「Q-D2T-APPROX:B」) LOSAT counts each length without the overflow of NCBI's 32-bit product
   `4 x whole bytes + remainder` and prints NCBI's lines with the totals and the longest length of
   those lengths (the test's table); `-exact_length` and `eq` stay NCBI's bytes.
-- `aps_<row>_{info,info_t,l,f}`, `xs_pos29_{neg,none}_t<T>`, `ev_info`, `ev_t<T>`, `ev_dbsize_t<T>`,
+- `aps_<row>_{info,info_t,l,f}`, `aps_pos29_{meta,bn_neg_f0}`, `xs_pos29_{neg,none}_t<T>`, `ev_info`, `ev_t<T>`, `ev_dbsize_t<T>`,
   `hm_info`, `hm2_info` (line RG-D2 item i64, Q-D2T-APPROX=B, frozen 2026-11-29; test
   `nonasc_long_nucleotide_lengths_in_64_bits`): NCBI BLAST+ 2.17.0 over `mv3db/v0` (GIs 601-605)
   under the aliases `g` (as for `ap_*`) and `n` (`DBLIST v0`), with the GI list `x.gil` (602) and
@@ -179,6 +179,11 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
     `-entry 603 -outfmt %l` (`l`) prints -2147483628, 20, -4 and 20; the FASTA of `-entry 603`
     (`f`) is empty with exit status 0 (`pos29`), `could not get ambiguity data` with exit status 1
     (`pos30`), or a crash (`SIGSEGV`; `neg30`, `neg31`).
+  - `aps_pos29_meta`, `aps_pos29_bn_neg_f0` (review 1 finding 4, 2026-11-30): on the `aps_pos29` layout,
+    `blastdbcmd -db g -metadata` (`number-of-letters` 18446744071562068422) and `blastn -db g -outfmt 0`
+    at 1 thread with `-negative_gilist` of GI 603 (`z.gil`; header `5 sequences; -2,147,483,194 total
+    letters`, footer `Number of letters in database: -2,147,483,194`). LOSAT prints NCBI's bytes with the
+    list's total in 64 bits, 2147484102 (2,147,484,102 in the report).
   - `xs_pos29_*`: OID 1 (GI 602) at its start plus 2^29 + 6 (2^31 + 20 bases or more), sparse;
     `blastn -db n -outfmt 6` with `-negative_gilist x.gil` (`neg`) or without (`none`) at 1, 2 and
     4 threads. At 1 thread NCBI skips OID 1 (its wrapped length is negative) and writes 20 lines;

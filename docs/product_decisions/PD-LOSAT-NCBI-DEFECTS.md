@@ -5807,8 +5807,15 @@ exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). No
     - `blastdbcmd -info` of a database with a GI, taxid or Seq-id list (NCBI's scan of the
       approximate lengths), with or without `-exact_length`, prints the true total and longest
       length (NCBI: the totals of its wrapped lengths, for example near 2^64 with its lost digit,
-      or 454 bases for a true 4,294,967,750); `-outfmt %l` prints the true length.
-    - A search with such a list computes its E-values with the true database length.
+      or 454 bases for a true 4,294,967,750); `-outfmt %l` prints the true length;
+      `blastdbcmd -metadata` prints the true `number-of-letters` of such a list (NCBI's row
+      `aps_pos29_meta`: 18446744071562068422 where LOSAT prints 2147484102).
+    - A search with such a list computes its E-values with the true database length and prints
+      that length as the database total of its report (the `-outfmt 0` header
+      `N sequences; T total letters` and the footer `Number of letters in database`, the XML
+      `Statistics_db-len`, the JSON `db_len`), also at one thread with the sequence left out by
+      the list (NCBI's row `aps_pos29_bn_neg_f0`: -2,147,483,194 where LOSAT prints
+      2,147,484,102; every other line of that run is NCBI's).
     - At `-num_threads` 2 or more, NCBI's multithreaded scan stops at a sequence whose wrapped
       length is negative and writes only the sequences before it; LOSAT's scan stops only at a
       length that is negative without the overflow, so a search whose list leaves such a sequence

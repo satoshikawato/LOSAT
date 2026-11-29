@@ -3027,7 +3027,10 @@ fn mv3_v0_run(root: &Path, name: &str, pokes: &[(usize, u64)], sparse: bool) -> 
 /// - `aps_<row>_{info,info_t,l,f}`: OID 2's ambiguity offset at its start plus the `delta` of
 ///   the rows `ap_*`, its sequence file sparse up to it. `-info` (the approximate lengths of the
 ///   list's scan) and `-info -exact_length` give the totals and the longest length of the 64-bit
-///   lengths, `-outfmt %l` the exact one; the FASTA (`f`) needs its letters, which LOSAT refuses
+///   lengths, `-outfmt %l` the exact one; `aps_pos29_meta` (`blastdbcmd -metadata`) and
+///   `aps_pos29_bn_neg_f0` (`blastn -outfmt 0` at one thread, the long sequence left out by
+///   `-negative_gilist`) are NCBI's bytes with the list's total in 64 bits where NCBI's wraps
+///   (`number-of-letters`, the report's header and footer); the FASTA (`f`) needs its letters, which LOSAT refuses
 ///   for a length past `int` (NCBI: no output, or `could not get ambiguity data`) and NCBI's
 ///   crash for offsets 2^31 bytes or more apart (`neg30`, `neg31`, whose whole bytes NCBI's
 ///   defined narrowing to `int` makes negative, kept).

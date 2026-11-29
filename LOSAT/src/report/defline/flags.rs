@@ -9,6 +9,7 @@ use super::html::contains_bytes;
 pub(crate) mod seq_repr {
     pub(crate) const VIRTUAL: i32 = 1;
     pub(crate) const SEG: i32 = 3;
+    pub(crate) const REF: i32 = 5;
     pub(crate) const MAP: i32 = 7;
     pub(crate) const DELTA: i32 = 8;
 }

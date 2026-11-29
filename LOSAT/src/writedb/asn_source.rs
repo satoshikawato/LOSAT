@@ -15,6 +15,7 @@ use super::fasta_source::Warn;
 use super::WriteDbError;
 use crate::ncbi_exception::{main_diag_failbit, set_main_diag_failbit, NcbiException, ThrowSite};
 use crate::objmgr::annot_index::{self, End, Refusal, Subject};
+use crate::report::defline::flags::{mol_info, seq_repr};
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
@@ -230,7 +231,7 @@ pub(crate) struct SeqEntrySource {
     bioseqs: Vec<Option<BioseqSlot>>,
     cursor: usize,
     skip_unver: bool,
-    features: TseFeatureIndex,
+    features: Option<Box<TseFeatureIndex>>,
 }
 
 impl SeqEntrySource {
@@ -247,21 +248,31 @@ impl SeqEntrySource {
             named::SEQ_ENTRY
         };
         join_scope(V::new(ty, &root), is_set, warn)?;
+        let need_features = entry_needs_feature_index(&root, is_set);
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
-        let mut features = TseFeatureIndex::default();
-        let segset_master = collect_tree(root, is_set, &mut sets, &mut bioseqs, &mut features);
-        populate_bioseq_ids(&bioseqs, &mut features);
-        if let Some(master) = segset_master {
-            features.note_segset_master(master);
-        }
-        let bioseq_ids: Vec<&[ParsedSeqId]> = bioseqs.iter().map(|b| b.ids.as_slice()).collect();
-        features.build_indices(&bioseq_ids);
-        // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
-        // whose Bioseqs makeblastdb then skips (`found`).
-        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:559-575
-        for post in features.start_entry()? {
-            warn(&post);
+        let mut features = need_features.then(|| Box::new(TseFeatureIndex::default()));
+        let segset_master = collect_tree(
+            root,
+            is_set,
+            &mut sets,
+            &mut bioseqs,
+            features.as_deref_mut(),
+        );
+        if let Some(features) = features.as_deref_mut() {
+            populate_bioseq_ids(&bioseqs, features);
+            if let Some(master) = segset_master {
+                features.note_segset_master(master);
+            }
+            let bioseq_ids: Vec<&[ParsedSeqId]> =
+                bioseqs.iter().map(|b| b.ids.as_slice()).collect();
+            features.build_indices(&bioseq_ids);
+            // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
+            // whose Bioseqs makeblastdb then skips (`found`).
+            // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:559-575
+            for post in features.start_entry()? {
+                warn(&post);
+            }
         }
         Ok(Self {
             sets,
@@ -334,7 +345,7 @@ impl SeqEntrySource {
             is_na,
             repr,
             length,
-            &self.features,
+            self.features.as_deref(),
             warn,
         )?;
 
@@ -431,8 +442,133 @@ impl SeqEntrySource {
     }
 }
 
+/// Whether any Bioseq or segmented-set master in `root` can query [`TseFeatureIndex`]
+/// (feature-derived titles, protein organism-via-CDS suffix adjustment, `ref` descriptor chains,
+/// `delta` suffix length walks, or segmented-set master segment handles).
+///
+/// When `false`, every Bioseq in `root` is a non-`seg`/non-`ref`/non-`map`/non-`delta` Bioseq
+/// with no `Seq-inst.ext`, an explicit non-empty `Title` descriptor on the Bioseq itself, no
+/// HTGS-0/1/2 `MolInfo` reconstruction, and (if protein) no `BioSource` descriptor on the Bioseq
+/// or any ancestor set, so `generate_defline_core` never calls any `DeflineFeatures` method and
+/// `start_entry` has no segmented-set master.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-930,3263-3414,3928-4107
+/// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-821
+fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
+    const SEGSET: i32 = 2;
+    let mut stack: Vec<(&Value, bool, bool)> = vec![(root, is_set, false)];
+    while let Some((node, node_is_set, anc_has_source)) = stack.pop() {
+        if node_is_set {
+            if matches!(
+                node.member(member::bioseq_set::CLASS.index()),
+                Some(Value::Enum(SEGSET))
+            ) {
+                return true;
+            }
+            let mut set_has_source = anc_has_source;
+            if let Some(descrs) = node
+                .member(member::bioseq_set::DESCR.index())
+                .and_then(as_list)
+            {
+                for desc in descrs {
+                    let Some((c, inner)) = as_choice(desc) else {
+                        continue;
+                    };
+                    if c == member::seqdesc::SOURCE.index() {
+                        set_has_source = true;
+                    } else if c == member::seqdesc::MOLINFO.index()
+                        && matches!(
+                            inner.member(member::molinfo::TECH.index()),
+                            Some(Value::Enum(
+                                mol_info::TECH_HTGS_0
+                                    | mol_info::TECH_HTGS_1
+                                    | mol_info::TECH_HTGS_2
+                            ))
+                        )
+                    {
+                        return true;
+                    }
+                }
+            }
+            if let Some(children) = node
+                .member(member::bioseq_set::SEQ_SET.index())
+                .and_then(as_list)
+            {
+                for child in children {
+                    stack.push((child, false, set_has_source));
+                }
+            }
+        } else {
+            let Some((choice, inner)) = as_choice(node) else {
+                continue;
+            };
+            if choice == member::seq_entry::SET.index() {
+                stack.push((inner, true, anc_has_source));
+                continue;
+            }
+            if choice != member::seq_entry::SEQ.index() {
+                continue;
+            }
+            if bioseq_needs_feature_index(inner, anc_has_source) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether one `Bioseq` value can query [`TseFeatureIndex`] (`entry_needs_feature_index`).
+fn bioseq_needs_feature_index(bio: &Value, anc_has_source: bool) -> bool {
+    let Some(inst) = bio.member(member::bioseq::INST.index()) else {
+        return true;
+    };
+    if inst.member(member::seq_inst::EXT.index()).is_some()
+        || matches!(
+            inst.member(member::seq_inst::REPR.index()),
+            Some(Value::Enum(
+                seq_repr::SEG | seq_repr::REF | seq_repr::MAP | seq_repr::DELTA
+            ))
+        )
+    {
+        return true;
+    }
+    let is_aa = matches!(
+        inst.member(member::seq_inst::MOL.index()),
+        Some(Value::Enum(3))
+    );
+    if is_aa && anc_has_source {
+        return true;
+    }
+    let mut first_title_nonempty: Option<bool> = None;
+    if let Some(descrs) = bio.member(member::bioseq::DESCR.index()).and_then(as_list) {
+        for desc in descrs {
+            let Some((c, dval)) = as_choice(desc) else {
+                continue;
+            };
+            if c == member::seqdesc::TITLE.index() && first_title_nonempty.is_none() {
+                first_title_nonempty = Some(matches!(
+                    dval,
+                    Value::Str(t) if t.iter().any(|b| !b".,;~ ".contains(b))
+                ));
+            } else if (c == member::seqdesc::MOLINFO.index()
+                && matches!(
+                    dval.member(member::molinfo::TECH.index()),
+                    Some(Value::Enum(
+                        mol_info::TECH_HTGS_0 | mol_info::TECH_HTGS_1 | mol_info::TECH_HTGS_2
+                    ))
+                ))
+                || (is_aa && c == member::seqdesc::SOURCE.index())
+            {
+                return true;
+            }
+        }
+    }
+    first_title_nonempty != Some(true)
+}
+
 /// Walks a parsed `Seq-entry` or `Bioseq-set` iteratively (no recursion) to collect all Bioseqs,
-/// ancestor descriptor chains, `Unverified` flags, and compact TSE defline features.
+/// ancestor descriptor chains, `Unverified` flags, and (when `features` is `Some`) compact TSE
+/// defline features.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-496
 ///
@@ -446,7 +582,7 @@ fn collect_tree(
     is_set: bool,
     sets: &mut Vec<SetNode>,
     bioseqs: &mut Vec<BioseqSlot>,
-    features: &mut TseFeatureIndex,
+    mut features: Option<&mut TseFeatureIndex>,
 ) -> Option<usize> {
     /// Where an entry is on the first entries from the top (`GetSegSetMaster`).
     #[derive(Clone, Copy, PartialEq)]
@@ -505,8 +641,10 @@ fn collect_tree(
                     let mut bio = inner;
                     let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
                     let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
-                    if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
-                        features.scan_annots(annot_val);
+                    if let Some(features) = features.as_deref_mut() {
+                        if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
+                            features.scan_annots(annot_val);
+                        }
                     }
                     let own_unver = is_unverified_descr(&descr);
                     let inst = bio
@@ -516,11 +654,13 @@ fn collect_tree(
                     if chain == Chain::SegsetFirst {
                         segset_master = Some(bio_idx);
                     }
-                    let inst_len = match inst.member(member::seq_inst::LENGTH.index()) {
-                        Some(Value::Int(n)) => Some(*n as u64),
-                        _ => None,
-                    };
-                    features.record_bioseq(bio_idx, inst_len, &inst);
+                    if let Some(features) = features.as_deref_mut() {
+                        let inst_len = match inst.member(member::seq_inst::LENGTH.index()) {
+                            Some(Value::Int(n)) => Some(*n as u64),
+                            _ => None,
+                        };
+                        features.record_bioseq(bio_idx, inst_len, &inst);
+                    }
                     bioseqs.push(BioseqSlot {
                         parent_set,
                         unverified: inherited_unver || own_unver,
@@ -552,8 +692,10 @@ fn collect_tree(
                     _ => 0,
                 };
                 let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
-                if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
-                    features.scan_annots(annot_val);
+                if let Some(features) = features.as_deref_mut() {
+                    if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
+                        features.scan_annots(annot_val);
+                    }
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).

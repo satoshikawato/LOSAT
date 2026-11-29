@@ -309,3 +309,93 @@ Seq-entry ::= seq {
         "{what}"
     );
 }
+
+#[test]
+fn entry_needs_feature_index_skips_only_entries_that_cannot_query_features() {
+    let parse_root = |input: &[u8]| -> (Value, bool) {
+        let mut cursor = std::io::Cursor::new(input);
+        let src = StreamSource::new(&mut cursor, &[]);
+        let mut stream = ObjectStream::text(src, Names::BIOSEQ);
+        let first = stream.skip_raw_spaces_and_peek().expect("first byte");
+        let is_set = matches!(first, b'B' | b'0');
+        let root = if is_set {
+            named::BIOSEQ_SET
+        } else {
+            named::SEQ_ENTRY
+        };
+        let (res, _) = stream.read_object(root);
+        (res.expect("parse"), is_set)
+    };
+
+    // Titled raw DNA + protein without source (even with ftable annotations): index unnecessary.
+    let titled_with_feats = b"\
+Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    set {
+      class nuc-prot,
+      seq-set {
+        seq {
+          id { local str \"n0\" },
+          descr { title \"Gene 0 DNA\" },
+          inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" },
+          annot { { data ftable {
+            { data gene { locus \"g0\" }, location int { from 0, to 3, id local str \"n0\" } }
+          } } }
+        },
+        seq {
+          id { local str \"p0\" },
+          descr { title \"protein 0\" },
+          inst { repr raw, mol aa, length 4, seq-data ncbieaa \"MKTW\" }
+        }
+      }
+    }
+  }
+}
+";
+    let (root, is_set) = parse_root(titled_with_feats);
+    assert!(!entry_needs_feature_index(&root, is_set));
+
+    // Cases that may query TseFeatureIndex must return true.
+    let need_true: &[(&str, &[u8])] = &[
+        (
+            "untitled_dna",
+            b"Seq-entry ::= seq { id { local str \"s1\" }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
+        ),
+        (
+            "punct_only_title",
+            b"Seq-entry ::= seq { id { local str \"s1\" }, descr { title \"...\" }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
+        ),
+        (
+            "protein_with_ancestor_source",
+            b"Seq-entry ::= set { class nuc-prot, descr { source { org { taxname \"Homo sapiens\" } } }, seq-set { seq { id { local str \"p1\" }, descr { title \"prot\" }, inst { repr raw, mol aa, length 4, seq-data ncbieaa \"MKTW\" } } } }\n",
+        ),
+        (
+            "htgs_0_reconstruct",
+            b"Seq-entry ::= seq { id { local str \"s1\" }, descr { title \"t\", molinfo { tech htgs-0 } }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
+        ),
+        (
+            "htgs_1_reconstruct",
+            b"Seq-entry ::= seq { id { local str \"s1\" }, descr { title \"t\", molinfo { tech htgs-1 } }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
+        ),
+        (
+            "htgs_2_reconstruct",
+            b"Seq-entry ::= seq { id { local str \"s1\" }, descr { title \"t\", molinfo { tech htgs-2 } }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
+        ),
+        (
+            "delta_ext",
+            b"Seq-entry ::= seq { id { local str \"d1\" }, descr { title \"t\" }, inst { repr delta, mol dna, length 4, ext delta { literal { length 4, seq-data ncbi2na '1B'H } } } }\n",
+        ),
+        (
+            "segset",
+            b"Seq-entry ::= set { class segset, seq-set { seq { id { local str \"s1\" }, descr { title \"t\" }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } } } }\n",
+        ),
+    ];
+    for (name, input) in need_true {
+        let (root, is_set) = parse_root(input);
+        assert!(
+            entry_needs_feature_index(&root, is_set),
+            "{name} must require feature index"
+        );
+    }
+}

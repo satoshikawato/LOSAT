@@ -4252,7 +4252,7 @@ pub(crate) fn generate_asn_bioseq_title(
     is_na: bool,
     repr: i32,
     length: u64,
-    index: &TseFeatureIndex,
+    index: Option<&TseFeatureIndex>,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
     let is_seg = repr == seq_repr::SEG;
@@ -4341,55 +4341,62 @@ pub(crate) fn generate_asn_bioseq_title(
         ));
     }
 
-    index.begin_title(bio_idx);
-    let make = || {
-        let view = BioseqFeatureView {
-            index,
-            bio_idx,
-            posts: RefCell::new(Vec::new()),
-            thrown: RefCell::new(None),
-            unmodeled: Cell::new(false),
+    let ((defline, title_posts, thrown, _), others) = if let Some(index) = index {
+        index.begin_title(bio_idx);
+        let make = || {
+            let view = BioseqFeatureView {
+                index,
+                bio_idx,
+                posts: RefCell::new(Vec::new()),
+                thrown: RefCell::new(None),
+                unmodeled: Cell::new(false),
+            };
+            view.resolve_references();
+            let defline = generate_defline_core(&inp, Some(&view))
+                .map(|d| (d.text, d.reads_past_end))
+                .map_err(|_| ());
+            (
+                defline,
+                view.posts.into_inner(),
+                view.thrown.into_inner(),
+                view.unmodeled.get(),
+            )
         };
-        view.resolve_references();
-        let defline = generate_defline_core(&inp, Some(&view))
-            .map(|d| (d.text, d.reads_past_end))
-            .map_err(|_| ());
-        (
-            defline,
-            view.posts.into_inner(),
-            view.thrown.into_inner(),
-            view.unmodeled.get(),
-        )
-    };
-    // NCBI makes the title (its posts, its exceptions) of every Bioseq, but stores the text only
-    // where `AddSequences` uses it; picks that change the text alone leave the run to that
-    // (`AsnTitle::alternatives`).
-    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:499-548
-    let same_rest = |a: &MadeTitle, b: &MadeTitle| {
-        a.1 == b.1
-            && a.2 == b.2
-            && a.3 == b.3
-            && match (&a.0, &b.0) {
-                (Ok((_, x)), Ok((_, y))) => x == y,
-                (Err(()), Err(())) => true,
-                _ => false,
-            }
-    };
-    let ((defline, title_posts, thrown, unmodeled), others) =
-        match index.same_at_every_pick(make, same_rest) {
+        // NCBI makes the title (its posts, its exceptions) of every Bioseq, but stores the text
+        // only where `AddSequences` uses it; picks that change the text alone leave the run to
+        // that (`AsnTitle::alternatives`).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:499-548
+        let same_rest = |a: &MadeTitle, b: &MadeTitle| {
+            a.1 == b.1
+                && a.2 == b.2
+                && a.3 == b.3
+                && match (&a.0, &b.0) {
+                    (Ok((_, x)), Ok((_, y))) => x == y,
+                    (Err(()), Err(())) => true,
+                    _ => false,
+                }
+        };
+        let res = match index.same_at_every_pick(make, same_rest) {
             Picks::Same(title) => (title, Vec::new()),
             Picks::TextDiffers(title, others) => (title, others),
             Picks::Differ => return Err(title_pick_refusal()),
         };
-    if unmodeled && thrown.is_none() {
-        return Err(WriteDbError::Unsupported(
-            "a title from the protein features of a CDS product whose sequence map reaches \
-             Bioseqs with protein features (NCBI maps those onto the product) is not supported \
-             by LOSAT's makeblastdb"
-                .to_string(),
-        ));
-    }
-    index.end_title();
+        if res.0 .3 && res.0 .2.is_none() {
+            return Err(WriteDbError::Unsupported(
+                "a title from the protein features of a CDS product whose sequence map reaches \
+                 Bioseqs with protein features (NCBI maps those onto the product) is not supported \
+                 by LOSAT's makeblastdb"
+                    .to_string(),
+            ));
+        }
+        index.end_title();
+        res
+    } else {
+        let defline = generate_defline_core(&inp, None)
+            .map(|d| (d.text, d.reads_past_end))
+            .map_err(|_| ());
+        ((defline, Vec::new(), None, false), Vec::new())
+    };
     let mut post_all = |posts: &[Vec<u8>]| {
         for msg in posts.iter().chain(&title_posts) {
             warn(&msg[..]);

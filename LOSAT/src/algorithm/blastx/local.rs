@@ -1227,7 +1227,7 @@ fn search_database(
         &settings,
         list.as_ref(),
         args.db_mask.option().as_ref(),
-        &mut *outputs.diagnostics,
+        &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, archive),
         args.program(),
         args.app(),
     )?

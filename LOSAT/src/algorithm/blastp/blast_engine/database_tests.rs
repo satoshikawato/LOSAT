@@ -1369,7 +1369,7 @@ fn excluded_lists_leave_marks_of_their_places() {
         "BLASTP",
         Some(&negative),
         None,
-        &mut std::io::sink(),
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
     )
     .unwrap();
     let mut lists = make();

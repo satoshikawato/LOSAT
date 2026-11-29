@@ -122,7 +122,7 @@ impl BlastxDatabase {
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             super::args::ProgramName::BLASTX,
             crate::blastinput::app::Program::Blastx,
         )
@@ -140,7 +140,7 @@ impl BlastxDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         program: super::args::ProgramName,
         app: crate::blastinput::app::Program,
     ) -> Result<Self> {

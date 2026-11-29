@@ -783,7 +783,7 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)

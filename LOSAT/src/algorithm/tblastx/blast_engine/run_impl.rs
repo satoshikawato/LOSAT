@@ -1365,7 +1365,7 @@ fn open_search_database(
                 settings,
                 list,
                 args.db_mask.option().as_ref(),
-                outputs.diagnostics,
+                &mut crate::report::archive::RunDiagnostics::new(&mut *outputs.diagnostics, args.archive.as_ref()),
                 args.app(),
             )?
             .showing_gis(args.show_gis)
@@ -2127,7 +2127,7 @@ pub(crate) fn library_batch_sizes(
             settings,
             None,
             None,
-            &mut std::io::sink(),
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             args.app(),
         )
         .map_or(0, |database| database.pairwise_database().total_letters),

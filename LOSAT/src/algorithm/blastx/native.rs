@@ -397,7 +397,7 @@ fn run_inner(
                 &settings,
                 list.as_ref(),
                 args.db_mask.option().as_ref(),
-                &mut stderr,
+                &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
                 program,
                 args.app(),
             )?

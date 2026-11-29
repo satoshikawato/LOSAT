@@ -1701,24 +1701,36 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
     // `CSeqDB` builds its OID list in its constructor where it scans the totals (a list, or alias
-    // files that need the scan), else at its first use (`x_GetOidList`, `SeqDb::build_oid_list`),
-    // which a search makes when it asks for its first OIDs: the lines of the alias files' id
-    // lists come then, once (probe O4 of line RG-F3: 2 lines of a search whose alias file scans,
-    // 1 where `NSEQ` and `LENGTH` cover it; `blastdbcmd -info` none there).
+    // files that need the scan), else at its first use (`x_GetOidList`, `SeqDb::build_oid_list`):
+    // the lines of the alias files' id lists come then, once (probe O4 of line RG-F3: 2 lines of
+    // a search whose alias file scans, 1 where `NSEQ` and `LENGTH` cover it; `blastdbcmd -info`
+    // and a formatter's report without hits none there).
     /// The lines (`cerr <<`) that NCBI's build of this database's OID list has written by now and
-    /// that were not taken yet: where its constructor built the list, where a reader built it
-    /// ([`SeqDb::build_oid_list`]), or for a search's database
-    /// (`SeqDb::fail_search_reads_with_oid_list`), which builds it before its first reads.
+    /// that were not taken yet: where its constructor built the list or a reader built it
+    /// ([`SeqDb::build_oid_list`]).
     pub fn take_cerr(&self) -> Vec<Vec<u8>> {
         let built = self
             .oid_list_set_up
             .load(std::sync::atomic::Ordering::Relaxed)
-            || self.oid_list_fails_scan
-            || self.search_reads_meet_oid_list;
-        if !built
-            || self
-                .alias_cerr_taken
-                .swap(true, std::sync::atomic::Ordering::Relaxed)
+            || self.oid_list_fails_scan;
+        if built {
+            self.take_all_cerr()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// [`SeqDb::take_cerr`] of a search's database, which builds its OID list at its first
+    /// request of OIDs (`GetNextOIDChunk`): every line not taken yet.
+    pub fn take_search_cerr(&self) -> Vec<Vec<u8>> {
+        self.take_all_cerr()
+    }
+
+    /// The lines of `alias_cerr` the first time, none after.
+    fn take_all_cerr(&self) -> Vec<Vec<u8>> {
+        if self
+            .alias_cerr_taken
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
         {
             return Vec::new();
         }

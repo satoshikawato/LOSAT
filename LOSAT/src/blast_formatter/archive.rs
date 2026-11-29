@@ -445,7 +445,7 @@ struct OpenedDatabase {
     name: Vec<u8>,
     protein: bool,
     title: Vec<u8>,
-    warnings: Vec<u8>,
+    warnings: OpenTexts,
     /// The database restricted to the options' taxid list: NCBI's BLAST database data loader of
     /// the tabular formats' subjects (`tabular::ObjectInputs::database`).
     db: SeqDb,
@@ -514,7 +514,22 @@ impl<'r, 'o> Run<'r, 'o> {
             self.search_options = Some(options);
         }
         let printed = self.print(&search, diag);
+        self.write_lazy_cerr(diag);
         self.output.end_object(printed, diag)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // A database whose constructor did not build its OID list builds it at the report's first
+    // read of a subject (`x_GetOidList`): its `cerr` lines then, none for a report without hits
+    // (probe O4 of line RG-F3: `bf.g4_sqffn.nohit.6` none, `bf.g4_sqffn.6` one).
+    /// The lines that the object's report's reads of the database made due
+    /// (`SeqDb::take_cerr`), before the object's outcome.
+    fn write_lazy_cerr(&mut self, diag: &mut Diag) {
+        if let Some(database) = &self.opened {
+            for line in database.db.take_cerr() {
+                cerr_line(&mut self.output, diag, &line);
+            }
+        }
     }
 
     /// The stored messages as `LoadFromArchive` posts them at the diagnostic level `Warning`:
@@ -603,7 +618,7 @@ impl<'r, 'o> Run<'r, 'o> {
         };
         let database = match database {
             Some((outcome, warnings)) => {
-                post_line(&mut self.output, diag, &warnings);
+                warnings.write(&mut self.output, diag);
                 Some(outcome?)
             }
             None => None,
@@ -811,6 +826,13 @@ fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
             stream.note_cerr_failed();
         }
     }
+}
+
+/// `post_line` of a text that NCBI inserts into `cerr` itself (`Diag::cerr`): on the standard
+/// error, also with `-logfile`, after the output so far (`cerr` is tied to `cout`).
+fn cerr_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
+    output.drain_posts(diag);
+    diag.cerr(text);
 }
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
@@ -1307,11 +1329,11 @@ fn opened_database_checked<'d>(
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-) -> (anyhow::Result<&'d OpenedDatabase>, Vec<u8>) {
+) -> (anyhow::Result<&'d OpenedDatabase>, OpenTexts) {
     let set = |list: &Option<Vec<i32>>| list.as_ref().is_some_and(|list| !list.is_empty());
     if set(&options.taxid_list) && set(&options.negative_taxid_list) {
         let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return (Err(NativeError::exception(&exception).into()), Vec::new());
+        return (Err(NativeError::exception(&exception).into()), OpenTexts::default());
     }
     opened_database(opened, name, protein, options, settings)
 }
@@ -1351,12 +1373,12 @@ fn opened_database<'d>(
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-) -> (anyhow::Result<&'d OpenedDatabase>, Vec<u8>) {
+) -> (anyhow::Result<&'d OpenedDatabase>, OpenTexts) {
     let reused = opened
         .as_ref()
         .is_some_and(|database| database.name == name && database.protein == protein);
     if !reused {
-        let mut warnings = Vec::new();
+        let mut warnings = OpenTexts::default();
         match open_database(name, protein, options, settings, &mut warnings) {
             Ok((title, db)) => {
                 *opened = Some(OpenedDatabase {
@@ -1374,14 +1396,33 @@ fn opened_database<'d>(
     (Ok(database), database.warnings.clone())
 }
 
+/// What the opening of the database writes on the diagnostics before its outcome: the posts of
+/// its taxid list, then the lines that the builds of the OID lists of its `CSeqDB` and of the
+/// reopening of each name insert into `cerr` (`SeqDb::take_cerr`, `SeqDb::take_name_cerr`).
+#[derive(Clone, Default)]
+struct OpenTexts {
+    posts: Vec<u8>,
+    cerr: Vec<Vec<u8>>,
+}
+
+impl OpenTexts {
+    /// Writes the texts in their order (`post_line`, `cerr_line`).
+    fn write(&self, output: &mut Output<'_>, diag: &mut Diag) {
+        post_line(output, diag, &self.posts);
+        for line in &self.cerr {
+            cerr_line(output, diag, line);
+        }
+    }
+}
+
 /// `opened_database` of a database not opened before: its title (`pairwise_database`) and the
-/// restricted database, the warnings of its taxid list appended to `warnings`.
+/// restricted database, the texts of its opening appended to `warnings`, before an error too.
 fn open_database(
     name: &[u8],
     protein: bool,
     options: &BuiltOptions,
     settings: &ApplicationSettings,
-    warnings: &mut Vec<u8>,
+    warnings: &mut OpenTexts,
 ) -> anyhow::Result<(Vec<u8>, SeqDb)> {
     let text = std::str::from_utf8(name)
         .map_err(|_| Refusal::Database(String::from_utf8_lossy(name).into_owned()))?;
@@ -1401,17 +1442,23 @@ fn open_database(
         let mut posted = Vec::new();
         let restricted = db.restrict(&list, &mut posted);
         for warning in posted {
-            warnings.extend(list_warning_line(warning, None));
+            warnings.posts.extend(list_warning_line(warning, None));
         }
         restricted.map_err(|error| remote_database(&error, text))?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // The constructor's build of the OID list where it scans the totals (else the report's
+    // first read builds it: `Run::write_lazy_cerr`), then the reopening of each name
+    // (`GetBlastDbInfo`): their `cerr` lines (probe O4 of line RG-F3).
+    warnings.cerr.extend(db.take_cerr());
     db.check_alias_values()
         .map_err(|error| remote_database(&error, text))?;
     // `GetSearchOptions` keeps the filtering algorithm of the options only when it is not -1
     // (remote_blast.cpp:2056-2059).
     let filtering = options.db_filtering_algorithm_id.filter(|&id| id != -1);
-    db.read_name_records(name, filtering.is_some())
-        .map_err(|error| database_error(error, PROGRAM))?;
+    let read = db.read_name_records(name, filtering.is_some());
+    warnings.cerr.extend(db.take_name_cerr());
+    read.map_err(|error| database_error(error, PROGRAM))?;
     if let Some(id) = filtering {
         db.name_mask_details(id)
             .map_err(|error| name_mask_error(&error, PROGRAM))?;

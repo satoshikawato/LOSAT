@@ -193,7 +193,9 @@ pub(crate) fn open_database(
 /// (`LOG_POST` at the warning level: the text alone; `ERR_POST`: `Warning: [<app>] <text>`,
 /// the running application `app` in lower case as `SetDiagPostPrefix` names it (the program's
 /// own, or that of a command line that runs another program's strategy); an `ERR_POST` of an
-/// error before a throw: `Error: [<app>] <text>`), before an error too.
+/// error before a throw: `Error: [<app>] <text>`), before an error too. The lines that NCBI's
+/// reads of the alias files' id lists insert into `cerr` (`SeqDb::take_cerr`) go there too,
+/// never among the archive's messages (`RunDiagnostics::cerr`).
 ///
 /// The one owner of the order of a search database's errors, which is NCBI's (probes p4c_e*,
 /// p4c_f2 of line RG D1a-2): the alias files' tree and ranges (`open_database`), the list, the
@@ -208,7 +210,7 @@ pub(crate) fn restrict_database(
     name: &[u8],
     list: Option<&crate::seqdb::DbList>,
     mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-    diagnostics: &mut dyn std::io::Write,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     settings: &ApplicationSettings,
     program: &str,
     app: &str,
@@ -216,6 +218,14 @@ pub(crate) fn restrict_database(
     if let Some(list) = list {
         apply_list(db, list, diagnostics, program, app)?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // The build of the search's OID list reads the alias files' id lists after the list's
+    // posts (`CSeqDBGiListSet`) and before the walks of the counts: its `cerr` lines
+    // (`SeqDb::take_search_cerr`; probe O4 of line RG-F3). Where the constructor does not build
+    // the list (alias files whose `NSEQ` and `LENGTH` cover their lists, no list), NCBI builds it
+    // at the search's first request of OIDs, after the first query batch's reader posts (probe
+    // `bp.g4_sqffn.bad.6`); LOSAT writes those lines here, before the queries' posts.
+    write_cerr_lines(diagnostics, db.take_search_cerr())?;
     // NCBI's `CSeqDB` of the search meets the errors of the alias files' counts after the
     // list (`SeqDb::check_alias_values`); its formatter then opens each name of the list again
     // without it, before the search (`pairwise_database`), and meets the others there.
@@ -225,18 +235,31 @@ pub(crate) fn restrict_database(
     if let Some(mask) = mask {
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
-    db.read_name_records(name, mask.is_some())
-        .map_err(|error| database_error(error, program))?;
+    // The formatter's opening of each name builds its own OID list where its alias files scan
+    // the totals: its lines, before its error too (`SeqDb::take_name_cerr`).
+    let read = db.read_name_records(name, mask.is_some());
+    write_cerr_lines(diagnostics, db.take_name_cerr())?;
+    read.map_err(|error| database_error(error, program))?;
     // A database with parsed Seq-ids is read (line DBID), unless a variable changes NCBI's choice
     // of its Seq-ids.
     check_seqids(db, settings, program)
+}
+
+/// Writes the lines `lines` that NCBI's reads of a database's alias files insert into `cerr`
+/// (`SeqDb::take_cerr`, `SeqDb::take_name_cerr`), in their order: on the diagnostics stream,
+/// never among the archive's messages (`RunDiagnostics::cerr`).
+pub(crate) fn write_cerr_lines(
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+    lines: Vec<Vec<u8>>,
+) -> std::io::Result<()> {
+    lines.iter().try_for_each(|line| diagnostics.cerr(line))
 }
 
 /// `restrict_database` with a list.
 fn apply_list(
     db: &mut SeqDb,
     list: &crate::seqdb::DbList,
-    diagnostics: &mut dyn std::io::Write,
+    diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     program: &str,
     app: &str,
 ) -> Result<()> {
@@ -244,7 +267,7 @@ fn apply_list(
     let restricted = db.restrict(list, &mut warnings);
     let prefix = app.to_ascii_lowercase();
     for warning in warnings {
-        diagnostics.write_all(&list_warning_line(warning, Some(&prefix)))?;
+        diagnostics.post(&list_warning_line(warning, Some(&prefix)))?;
     }
     restricted.map_err(|error| database_error(error, program))
 }

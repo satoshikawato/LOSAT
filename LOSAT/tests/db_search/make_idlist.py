@@ -184,6 +184,11 @@ LISTS = {
     "sq_d.txt": b"np_000103.1\nn9_mouse\n# a comment\n>NP_000118\n",
     "sq_empty.txt": b"",
     "sq_n.txt": b"NM_000203.1\nab000207.1\n",
+    # Item O-4 of line RG-F3: a token NCBI's text reader drops (two form feeds) among sq_a.txt's
+    # and sq_n.txt's ids: NCBI writes `WARNING:  <token> is not a valid seqid string.` with
+    # `cerr` at each build of the OID list and filters by the other ids.
+    "sq_ff.txt": b"NP_000103.1\n\x0c\x0c\nP10102.1\nloc7\nNP_000118.1\n",
+    "sq_nff.txt": b"NM_000203.1\n\x0c\x0c\nab000207.1\n",
     # For cv0 and cv1: lcl|cdd:5 simplifies to cdd:5 for cv0, and again to gnl|cdd|5 for cv1 (each
     # volume's translation simplifies the list again); lcl|cdd:6 likewise.
     "cv_sq.txt": b"lcl|cdd:5\nlcl|cdd:6\nNP_000302.1\n",
@@ -274,6 +279,13 @@ ALIASES = {
     "g4_sq.pal": "TITLE sq a\nDBLIST g4\nSEQIDLIST sq_a.txt\n",
     "g4_sqc.pal": "TITLE sq fasta forms\nDBLIST g4\nSEQIDLIST sq_c.txt\n",
     "g4_sqd.pal": "TITLE sq lower case\nDBLIST g4\nSEQIDLIST sq_d.txt\n",
+    # O-4: sq_ff.txt over g4 and g, with the totals scan (the constructor builds the OID list) and
+    # with NSEQ and LENGTH (the first use builds it); over n4.
+    "g4_sqff.pal": "TITLE sq ff v4\nDBLIST g4\nSEQIDLIST sq_ff.txt\n",
+    "g4_sqffn.pal": "TITLE sq ff v4 n\nDBLIST g4\nSEQIDLIST sq_ff.txt\nNSEQ 4\nLENGTH 1500\n",
+    "g_sqff.pal": "TITLE sq ff v5\nDBLIST g\nSEQIDLIST sq_ff.txt\n",
+    "g_sqffn.pal": "TITLE sq ff v5 n\nDBLIST g\nSEQIDLIST sq_ff.txt\nNSEQ 4\nLENGTH 1500\n",
+    "n4_sqff.nal": "TITLE sq n ff v4\nDBLIST n4\nSEQIDLIST sq_nff.txt\n",
     "g4_sqe.pal": "TITLE sq empty\nDBLIST g4\nSEQIDLIST sq_empty.txt\n",
     "g4_sqm.pal": f"TITLE sq missing\nDBLIST g4\nSEQIDLIST {MISSING}\n",
     "g4_gs.pal": "TITLE gi b and sq a\nDBLIST g4\nGILIST gi_b.txt\nSEQIDLIST sq_a.txt\n",

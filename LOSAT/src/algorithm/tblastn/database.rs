@@ -109,7 +109,7 @@ impl TblastnDatabase {
     /// such (`DatabaseNumbers::total_length`) on every target.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(name.as_ref(), settings, None, None, &mut std::io::sink())
+        Self::open_restricted(name.as_ref(), settings, None, None, &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None))
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -121,7 +121,7 @@ impl TblastnDatabase {
         settings: &ApplicationSettings,
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
-        diagnostics: &mut dyn std::io::Write,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Nucleotide, settings, PROGRAM)?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).

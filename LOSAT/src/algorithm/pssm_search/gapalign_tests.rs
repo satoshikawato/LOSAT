@@ -742,18 +742,19 @@ fn a_long_subject_leaves_the_dp_at_the_windows_size() {
     let core = encode("MKTAYIAKQRQISFVKSHFSRQDLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVKVKVKALPDAQ");
     let filler = encode("GSPNDTEKRHQWYC");
     let mut letters: Vec<u8> = Vec::with_capacity(2_000_001);
-    while letters.len() < 1_000_000 {
-        letters.push(filler[letters.len() % filler.len()]);
-    }
+    let fill_to = |letters: &mut Vec<u8>, target: usize| {
+        while letters.len() < target {
+            letters.push(filler[letters.len() % filler.len()]);
+        }
+    };
+    fill_to(&mut letters, 1_000_000);
     let core_at = letters.len();
     letters.extend_from_slice(&core);
-    while letters.len() < 2_000_000 {
-        letters.push(filler[letters.len() % filler.len()]);
-    }
+    fill_to(&mut letters, 2_000_000);
     let mut subject = letters.clone();
     subject.push(0);
     let (q_off, s_off) = (30usize, core_at + 31);
-    let mut scratch = PssmGapScratch::new();
+    let mut scratch = PssmGapScratch::default();
     let window = |scratch: &PssmGapScratch| {
         assert!(
             scratch.dp.len() <= scratch.dp_mem_alloc,

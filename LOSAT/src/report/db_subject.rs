@@ -1087,12 +1087,15 @@ impl ShownInstead {
 /// by which its Bioseq entered the scope; `None` where the scope gave it (steps 1 and 2: no new
 /// blob, the scope's cache keeps the answer). The run's record ([`ScopeRecord::note_with`]) takes
 /// these loads instead of the subjects' own (review 1 of line DBID hr-3, H1: a held read's new blob
-/// registers the holder's lines again for the later calls of the run).
+/// registers the holder's lines again for the later calls of the run). `ordered`: the walk made it
+/// one at a time, after the held loads before it (not a tie of the prefetch's pass,
+/// [`ScopeWalk::bulk_ties`], whose order LOSAT does not know).
 #[derive(Clone, Debug)]
 pub struct HeldLoad {
     requested: HandleKey,
     sequence: DbSequence,
     blob: Option<(std::sync::Arc<BlobKeys>, usize)>,
+    ordered: bool,
 }
 
 /// Inverted index built lazily for [`ScopePlaces`] only when `holders()` is actually queried
@@ -1367,6 +1370,21 @@ struct RecordedBatchScope {
 }
 
 impl RecordedBatchScope {
+    /// Adds the note's own loads `loads` ([`ScopeRecord::note_with`]): each blob's Bioseq enters
+    /// the scope by its line, and the subject's Seq-align id resolves to its sequence.
+    fn add_loads(&mut self, loads: &[(&ParsedSubject, LoadedBlobRef)]) {
+        for (subject, blob) in loads {
+            let at = u32::try_from(self.places.loads.len()).unwrap_or(u32::MAX);
+            blob.add_to_places(&mut self.places, subject);
+            if let Some(id) = subject.id_handle() {
+                self.by_id
+                    .entry(id)
+                    .or_default()
+                    .push((at, blob.sequence()));
+            }
+        }
+    }
+
     /// Adds the loads `held` that NCBI's places answered before the lookup ([`HeldLoad`]): a new
     /// blob's Bioseq enters the scope by its line; each requested id resolves to the sequence
     /// (one that the scope gave, after the loads that it gave it from).
@@ -1435,6 +1453,83 @@ impl RecordedBatchScope {
                 Resolved::Unknown(Some(sequence), ShownBy::Order, None)
             },
         )
+    }
+}
+
+/// How a load of one note of [`ScopeRecord::note_with`] uses the loader's `m_Ids`
+/// ([`NoteUses`]): in an order that LOSAT does not know (the note's own loads, a tie of the
+/// prefetch's pass), in the walk's order (a held load that the walk made one at a time), or
+/// perhaps not at all (a load that one of a run's two possible scope lifetimes makes and the
+/// other does not).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NoteUse {
+    Unordered,
+    Ordered,
+    Maybe,
+}
+
+/// The uses of the loader's `m_Ids` that one note of [`ScopeRecord::note_with`] makes, before they
+/// enter [`LoaderIds`]: those whose order LOSAT does not know (`merged`, where a handle that two
+/// sequences register is not sure and `extra_ambiguous` lists them), those of the held loads in the
+/// walk's order (`ordered`, the last registrant of each handle), and those that may not have
+/// happened (`maybe`).
+#[derive(Default)]
+struct NoteUses {
+    merged: rustc_hash::FxHashMap<HandleKey, Registrant>,
+    extra_ambiguous: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>>,
+    /// The number of uses (each takes a time of the loader's clock).
+    total: u64,
+    maybe: Vec<(HandleKey, Registrant)>,
+    ordered: rustc_hash::FxHashMap<HandleKey, Registrant>,
+    ordered_uses: u64,
+}
+
+impl NoteUses {
+    /// A use of `handle` with the registrant `sequence`, as `kind` orders it.
+    fn add(&mut self, kind: NoteUse, handle: HandleKey, sequence: DbSequence) {
+        let registrant = Registrant::of(sequence);
+        match kind {
+            NoteUse::Unordered => self.unordered(handle, registrant),
+            NoteUse::Ordered => {
+                self.ordered_uses += 1;
+                self.ordered.insert(handle, registrant);
+            }
+            NoteUse::Maybe => self.maybe.push((handle, registrant)),
+        }
+    }
+
+    /// A use of `handle` among the note's unordered ones: where another sequence registered it
+    /// too, the handle's registrant is not sure.
+    fn unordered(&mut self, handle: HandleKey, registrant: Registrant) {
+        self.total += 1;
+        self.merged
+            .entry(handle)
+            .and_modify(|existing| {
+                if !existing.sure || !registrant.sure || existing.sequence != registrant.sequence {
+                    existing.sure = false;
+                    let list = self.extra_ambiguous.entry(handle).or_default();
+                    for sequence in [existing.sequence, registrant.sequence] {
+                        if !list.contains(&sequence) {
+                            list.push(sequence);
+                        }
+                    }
+                }
+            })
+            .or_insert(registrant);
+    }
+
+    /// Enters the uses into `ids`: the held loads' in the walk's order join the unordered ones as
+    /// one use each (sure where nothing else of the note registered the handle), then the uses
+    /// that may not have happened.
+    fn apply(mut self, ids: &mut LoaderIds) {
+        self.total += self.ordered_uses - self.ordered.len() as u64;
+        for (handle, registrant) in std::mem::take(&mut self.ordered) {
+            self.unordered(handle, registrant);
+        }
+        ids.use_unordered_map(self.merged, self.extra_ambiguous, self.total);
+        for (handle, registrant) in self.maybe {
+            ids.maybe_use(handle, registrant);
+        }
     }
 }
 
@@ -1527,7 +1622,7 @@ impl ScopeRecord {
         let mut throwing: Vec<(HandleKey, DbSequence)> = Vec::new();
         for subject in subjects.into_iter().filter(|subject| {
             subject.id_handle().is_none_or(|handle| {
-                !held_handles.contains(&handle) && !self.scope_resolved(batch, handle)
+                !held_handles.contains(&handle) && self.scope_resolved(batch, handle) != Some(true)
             })
         }) {
             match subject.loaded_blob_ref() {
@@ -1569,74 +1664,32 @@ impl ScopeRecord {
         let note = self.notes;
         self.notes += 1;
         let many = self.many_blobs.is_some();
-        let mut merged: rustc_hash::FxHashMap<HandleKey, Registrant> = Default::default();
-        let mut extra_ambiguous: rustc_hash::FxHashMap<HandleKey, Vec<DbSequence>> =
-            Default::default();
-        let mut total_uses = 0u64;
-        let mut maybe: Vec<(HandleKey, Registrant)> = Vec::new();
-        let mut record_use = |handle: HandleKey, registrant: Registrant| {
-            total_uses += 1;
-            merged
-                .entry(handle)
-                .and_modify(|existing| {
-                    if !existing.sure
-                        || !registrant.sure
-                        || existing.sequence != registrant.sequence
-                    {
-                        existing.sure = false;
-                        let list = extra_ambiguous.entry(handle).or_default();
-                        if !list.contains(&existing.sequence) {
-                            list.push(existing.sequence);
-                        }
-                        if !list.contains(&registrant.sequence) {
-                            list.push(registrant.sequence);
-                        }
-                    }
-                })
-                .or_insert(registrant);
-        };
+        let mut uses = NoteUses::default();
         for &(handle, sequence) in &throwing {
-            record_use(handle, Registrant::of(sequence));
+            uses.add(self.lifetime_use(batch, handle), handle, sequence);
         }
         for (subject, blob) in &loads {
             let sequence = blob.sequence();
             let requested = subject.id_handle();
+            let kind = requested.map_or(NoteUse::Unordered, |handle| {
+                self.lifetime_use(batch, handle)
+            });
             if let Some(handle) = requested {
-                record_use(handle, Registrant::of(sequence));
+                uses.add(kind, handle, sequence);
             }
             let id = (sequence.ordinal(), requested.unwrap_or(0));
             let is_new = *self.blob_ids.entry(id).or_insert(note) == note;
             if is_new {
-                blob.for_each_handle(subject, |handle| {
-                    record_use(handle, Registrant::of(sequence));
-                });
+                blob.for_each_handle(subject, |handle| uses.add(kind, handle, sequence));
             } else if many {
                 blob.for_each_handle(subject, |handle| {
-                    maybe.push((handle, Registrant::of(sequence)));
+                    uses.add(NoteUse::Maybe, handle, sequence);
                 });
             }
         }
-        for load in held {
-            let Some((keys, _)) = &load.blob else {
-                continue;
-            };
-            let sequence = load.sequence;
-            record_use(load.requested, Registrant::of(sequence));
-            let id = (sequence.ordinal(), load.requested);
-            let is_new = *self.blob_ids.entry(id).or_insert(note) == note;
-            for &handle in keys.all_handles() {
-                if is_new {
-                    record_use(handle, Registrant::of(sequence));
-                } else if many {
-                    maybe.push((handle, Registrant::of(sequence)));
-                }
-            }
-        }
+        self.held_uses(note, batch, held, &mut uses);
         let ids = std::sync::Arc::make_mut(&mut self.ids);
-        ids.use_unordered_map(merged, extra_ambiguous, total_uses);
-        for (handle, registrant) in maybe {
-            ids.maybe_use(handle, registrant);
-        }
+        uses.apply(ids);
         for (handle, sequence) in unsure {
             ids.maybe_use(
                 handle,
@@ -1702,17 +1755,7 @@ impl ScopeRecord {
             for &handle in &unresolved {
                 current.unresolved.entry(handle).or_default().push(note);
             }
-            for (subject, blob) in &loads {
-                let at = u32::try_from(current.places.loads.len()).unwrap_or(u32::MAX);
-                blob.add_to_places(&mut current.places, subject);
-                if let Some(id) = subject.id_handle() {
-                    current
-                        .by_id
-                        .entry(id)
-                        .or_default()
-                        .push((at, blob.sequence()));
-                }
-            }
+            current.add_loads(&loads);
             current.add_held(held);
         }
         // Update `all_scope` only when the run may keep one scope across batches (outfmt 5 or
@@ -1722,13 +1765,7 @@ impl ScopeRecord {
             for handle in unresolved {
                 all.unresolved.entry(handle).or_default().push(note);
             }
-            for (subject, blob) in &loads {
-                let at = u32::try_from(all.places.loads.len()).unwrap_or(u32::MAX);
-                blob.add_to_places(&mut all.places, subject);
-                if let Some(id) = subject.id_handle() {
-                    all.by_id.entry(id).or_default().push((at, blob.sequence()));
-                }
-            }
+            all.add_loads(&loads);
             all.add_held(held);
         }
     }
@@ -1737,17 +1774,68 @@ impl ScopeRecord {
     /// keeps one scope, else the batch's own from its earlier notes) resolved the handle `handle`
     /// (to a Bioseq or to none): step 1 of [`ScopeWalk`] answers its load there, before the
     /// loader. Where LOSAT does not know whether the run keeps one scope (`keeps_scope` `None`),
-    /// only the batch's own counts.
-    fn scope_resolved(&self, batch: usize, handle: HandleKey) -> bool {
+    /// `None` where the two lifetimes differ in it (the run's scope resolved it and the batch's own
+    /// did not): the load asks the loader in one of them only (review 2 of line DBID hr-3, L-A).
+    fn scope_resolved(&self, batch: usize, handle: HandleKey) -> Option<bool> {
         let resolved = |scope: &RecordedBatchScope| {
             scope.by_id.contains_key(&handle) || scope.unresolved.contains_key(&handle)
         };
-        match self.keeps_scope {
-            Some(true) => self.all_scope.as_ref().is_some_and(resolved),
-            _ => self
-                .current_batch
+        let run = || self.all_scope.as_ref().is_some_and(resolved);
+        let own = || {
+            self.current_batch
                 .as_deref()
-                .is_some_and(|current| current.batch == batch && resolved(current)),
+                .is_some_and(|current| current.batch == batch && resolved(current))
+        };
+        match self.keeps_scope {
+            Some(true) => Some(run()),
+            Some(false) => Some(own()),
+            None => {
+                let (run, own) = (run(), own());
+                (run == own).then_some(run)
+            }
+        }
+    }
+
+    /// How a load of the query batch `batch` by the handle `handle` that reaches the loader uses
+    /// its `m_Ids` in the note: perhaps not at all where only one of the run's two possible scope
+    /// lifetimes reaches the loader ([`ScopeRecord::scope_resolved`] `None`), else in the note's
+    /// order.
+    fn lifetime_use(&self, batch: usize, handle: HandleKey) -> NoteUse {
+        match self.scope_resolved(batch, handle) {
+            None => NoteUse::Maybe,
+            Some(_) => NoteUse::Unordered,
+        }
+    }
+
+    /// The uses of `m_Ids` of the note `note`'s loads `held` ([`ScopeRecord::note_with`]): each
+    /// held load from the loader's `m_Ids` is a find of its requested handle and, where its blob
+    /// id is new, its blob's registration of its lines. Those that the walk made one at a time
+    /// (`HeldLoad::ordered`) follow its order (review 2 of line DBID hr-3, M-A), a tie of the
+    /// prefetch's pass joins the note's unordered uses, and one that only one of the run's two
+    /// possible scope lifetimes makes may not have happened ([`ScopeRecord::lifetime_use`]).
+    fn held_uses(&mut self, note: u32, batch: usize, held: &[&HeldLoad], uses: &mut NoteUses) {
+        let many = self.many_blobs.is_some();
+        let mut registered: rustc_hash::FxHashSet<(u32, HandleKey)> = Default::default();
+        for load in held {
+            let Some((keys, _)) = &load.blob else {
+                continue;
+            };
+            let sequence = load.sequence;
+            let kind = match self.lifetime_use(batch, load.requested) {
+                NoteUse::Unordered if load.ordered => NoteUse::Ordered,
+                kind => kind,
+            };
+            uses.add(kind, load.requested, sequence);
+            let id = (sequence.ordinal(), load.requested);
+            // A blob that a held load before in the note loaded registers nothing again.
+            let is_new = *self.blob_ids.entry(id).or_insert(note) == note && registered.insert(id);
+            for &handle in keys.all_handles() {
+                if is_new {
+                    uses.add(kind, handle, sequence);
+                } else if many {
+                    uses.add(NoteUse::Maybe, handle, sequence);
+                }
+            }
         }
     }
 
@@ -2164,18 +2252,21 @@ impl ScopeWalk {
 
     /// Notes a load of `subject` by its handle `handle` that the places before the lookup answered
     /// with `sequence` ([`HeldLoad`]; `blob`: the new blob of a step 3 answer), where that is not
-    /// what the lookup gives (`ParsedSubject::lookup_gives_other_than`).
+    /// what the lookup gives (`ParsedSubject::lookup_gives_other_than`); `ordered`: not a tie of
+    /// the prefetch's pass ([`ScopeWalk::bulk_ties`]).
     fn note_held(
         &mut self,
         subject: &ParsedSubject,
         (handle, sequence): (HandleKey, DbSequence),
         blob: Option<(std::sync::Arc<BlobKeys>, usize)>,
+        ordered: bool,
     ) {
         if subject.lookup_gives_other_than(sequence) {
             self.held.push(HeldLoad {
                 requested: handle,
                 sequence,
                 blob,
+                ordered,
             });
         }
     }
@@ -2537,7 +2628,8 @@ impl ScopeWalk {
                     self.load_subject_blob(subject, registrant.sequence, line, Some(handle));
                     if subject.lookup_gives_other_than(registrant.sequence) {
                         let keys = subject.blob_keys_as(registrant.sequence);
-                        self.note_held(subject, (handle, registrant.sequence), Some((keys, line)));
+                        let blob = Some((keys, line));
+                        self.note_held(subject, (handle, registrant.sequence), blob, true);
                     }
                     return Some(Resolved::Blob(
                         registrant.sequence,
@@ -2551,7 +2643,7 @@ impl ScopeWalk {
                 let line = blob
                     .as_ref()
                     .map_or(NO_LINE, |&(_, line)| line_number(line));
-                self.note_held(subject, (handle, registrant.sequence), blob);
+                self.note_held(subject, (handle, registrant.sequence), blob, true);
                 return Some(Resolved::Blob(registrant.sequence, ShownBy::Holder, line));
             }
         }
@@ -2740,7 +2832,7 @@ impl ScopeWalk {
                 Some((resolved, true)) => {
                     self.relock(subject, Some(resolved));
                     if let (Some(handle), Resolved::Blob(sequence, ..)) = (handle, resolved) {
-                        self.note_held(subject, (handle, sequence), None);
+                        self.note_held(subject, (handle, sequence), None, true);
                     }
                     Some(resolved)
                 }
@@ -3405,7 +3497,7 @@ impl ScopeWalk {
                                 .unwrap_or_else(|| subject.blob_keys_as(sequence));
                             (keys, load.line)
                         });
-                    self.note_held(subject, (handle, sequence), blob);
+                    self.note_held(subject, (handle, sequence), blob, false);
                 }
             }
             if let Some(load) = &alone.blob_load {

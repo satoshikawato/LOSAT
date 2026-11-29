@@ -132,13 +132,71 @@ fn the_run_waits_before_each_read_of_the_input() {
         &mut |_| Ok(()),
         &mut || {
             events.borrow_mut().push(b"wait".to_vec());
-            Ok(())
+            Ok(true)
         },
         ReadError::into_app_error,
     )
     .unwrap();
     let expected: Vec<&[u8]> = vec![b"wait", b"a", b"wait", b"b", b"wait", b"c"];
     assert_eq!(events.into_inner(), expected);
+}
+
+/// The run's wait before each read of the query input (`read_source_batches`): before the first
+/// read, then after each batch delivered while the input has not ended. Where it finds the input
+/// unreadable (`cin`'s tie failed), the input ends: before the first read no batch, after a batch
+/// the next record (its defline read with the batch) without letters, as NCBI BLAST+ 2.17.0's
+/// blastx gives with `-query -` and standard output at a file size limit (`Sequence contains no
+/// data` follows).
+#[test]
+fn the_wait_before_each_read_ends_the_input_where_it_fails() {
+    let data = b">a\nACG\n>b\nACGT\n>c\nAC\n";
+    let run = |fail_at: usize| {
+        let mut source =
+            FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+        let mut waits = 0usize;
+        let mut batches = Vec::new();
+        read_source_batches(
+            &mut source,
+            false,
+            CutSettings {
+                range: None,
+                keep_whole: false,
+                around: 0,
+                keep_skipped: false,
+                batch_size: 1,
+                count: None,
+                blank_batch: true,
+            },
+            &mut |records| {
+                batches.push(
+                    records
+                        .iter()
+                        .map(|record| (record.title.clone(), record.sequence.len()))
+                        .collect::<Vec<_>>(),
+                );
+                Ok(())
+            },
+            &mut |_| Ok(()),
+            &mut || {
+                waits += 1;
+                Ok(waits != fail_at)
+            },
+            ReadError::into_app_error,
+        )
+        .unwrap();
+        (waits, batches)
+    };
+    let batch = |title: &str, letters: usize| vec![(title.as_bytes().to_vec(), letters)];
+    // No failure: a wait before the first read and after batches a and b; none after c (the
+    // input's end was seen with it).
+    assert_eq!(
+        run(0),
+        (3, vec![batch("a", 3), batch("b", 4), batch("c", 2)])
+    );
+    // Before the first read: no batch.
+    assert_eq!(run(1), (1, vec![]));
+    // After batch a: b's defline was read with a, b has no letters, and nothing follows.
+    assert_eq!(run(2), (2, vec![batch("a", 3), batch("b", 0)]));
 }
 
 /// A delivered batch: the ids, letters and placements of its records.

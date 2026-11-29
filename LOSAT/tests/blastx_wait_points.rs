@@ -314,6 +314,109 @@ fn drain_until_ended(child: &Child, fifo: &mut std::fs::File, id: &str) -> Vec<u
     }
 }
 
+/// How a size-limit run gets its query input.
+#[derive(Clone, Copy)]
+enum QueryInput {
+    /// `-query -`, standard input a file of the query's bytes.
+    Redirect,
+    /// `-query -`, standard input a pipe the test writes the query's bytes to whole, then closes.
+    Pipe,
+    /// `-query` a file of the query's bytes, standard input the null device.
+    File,
+}
+
+/// One run of `BATCH_SIZE=1 blastx -db DB -outfmt <outfmt> -num_threads 1` with standard output
+/// and standard error files at a size limit (`prlimit --fsize`, `SIGXFSZ` ignored), against NCBI
+/// BLAST+ 2.17.0's run of the same command at `ncbi_limit` (`tests/fixtures/wait_points/<id>.{so,
+/// err}`, `ncbi` its exit status or `Err(signal)`). LOSAT runs at the limit that cuts its words of
+/// NCBI's bytes at the same place: NCBI's limit plus the bytes LOSAT's words add to NCBI's
+/// standard output. `Err` names every difference in the exit, standard output and standard error.
+fn size_limit_run(
+    id: &str,
+    query: &[u8],
+    input: QueryInput,
+    outfmt: &str,
+    ncbi_limit: usize,
+    ncbi: Result<i32, i32>,
+) -> Result<(), String> {
+    use std::os::unix::process::ExitStatusExt;
+    let frozen = |name: &str| {
+        let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
+        std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"))
+    };
+    let (ncbi_so, ncbi_err) = (frozen("so"), frozen("err"));
+    let expected_so = temp_support::expected_losat_bytes(ncbi_so.clone());
+    let expected_err = temp_support::expected_losat_bytes(ncbi_err.clone());
+    let limit = ncbi_limit + expected_so.len() - ncbi_so.len();
+    // NCBI's standard error cut at its limit has no counterpart at a shifted limit.
+    assert!(
+        ncbi_err.len() < ncbi_limit || limit == ncbi_limit,
+        "{id}: NCBI's standard error is cut at its limit: freeze the row at another limit"
+    );
+    let dir = temp_support::unique_dir(id);
+    let query_file = dir.path().join("query.fna");
+    std::fs::write(&query_file, query).expect("query file");
+    let so = dir.path().join("so");
+    let stderr = dir.path().join("err");
+    let mut command = Command::new("sh");
+    command
+        .arg("-c")
+        .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
+        .arg("sh")
+        .arg(limit.to_string())
+        .arg(BIN)
+        .arg("blastx")
+        .arg("-query")
+        .arg(match input {
+            QueryInput::File => query_file.as_os_str(),
+            QueryInput::Redirect | QueryInput::Pipe => "-".as_ref(),
+        })
+        .args(["-db", DB, "-outfmt", outfmt, "-num_threads", "1"]);
+    let _run_files = temp_support::home_and_worker_log(&mut command, id);
+    // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
+    // the null device, which the limit does not reach (it limits regular files).
+    command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+    let mut child = command
+        .env("BATCH_SIZE", "1")
+        .stdin(match input {
+            QueryInput::Redirect => Stdio::from(std::fs::File::open(&query_file).expect("query")),
+            QueryInput::Pipe => Stdio::piped(),
+            QueryInput::File => Stdio::null(),
+        })
+        .stdout(std::fs::File::create(&so).expect("standard output"))
+        .stderr(std::fs::File::create(&stderr).expect("standard error"))
+        .spawn()
+        .expect("run losat");
+    if let Some(mut pipe) = child.stdin.take() {
+        match pipe.write_all(query) {
+            Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => panic!("{id}: {error}"),
+            _ => {}
+        }
+    }
+    let status = child.wait().expect("wait for losat");
+    let mut differences = Vec::new();
+    let ended = status.code().ok_or_else(|| status.signal().unwrap_or(0));
+    if ended != ncbi {
+        differences.push(format!("{id}: ended {ended:?}, NCBI {ncbi:?}"));
+    }
+    for (name, path, expected) in [("so", &so, &expected_so), ("err", &stderr, &expected_err)] {
+        let actual = std::fs::read(path).expect("written");
+        if actual != *expected {
+            differences.push(format!(
+                "{id}: {name}: {} B ..{:?}, NCBI {} B ..{:?}",
+                actual.len(),
+                String::from_utf8_lossy(&actual[actual.len().saturating_sub(80)..]),
+                expected.len(),
+                String::from_utf8_lossy(&expected[expected.len().saturating_sub(80)..])
+            ));
+        }
+    }
+    match differences.is_empty() {
+        true => Ok(()),
+        false => Err(differences.join("\n")),
+    }
+}
+
 /// No read after the last batch (fix round 1 of line RG item F1c-4, B1): with `-query -` and the
 /// report on standard output, NCBI's loop reads `cin` (whose tie writes `cout` whole first) before
 /// each next batch, but not after the batch the input ended with: its test of the end answers from
@@ -323,56 +426,71 @@ fn drain_until_ended(child: &Child, fifo: &mut std::fs::File, id: &str) -> Vec<u
 /// output`, exit status 6 (NCBI BLAST+ 2.17.0 at 8,150 and 8,370 B), not `std::terminate` at a
 /// tie's flush; past the epilog's write the failure is the exit's own flush, which nothing
 /// checks (exit status 0 at 8,376 B). Standard output, standard error and the exit status equal
-/// NCBI's (`tests/fixtures/wait_points/tie_end.f0.fs<NCBI's limit>.{so,err}`; LOSAT runs at the
-/// limit that cuts its words of NCBI's bytes at the same place).
+/// NCBI's (`tests/fixtures/wait_points/tie_end.f0.fs<NCBI's limit>.{so,err}`, `size_limit_run`).
 #[test]
 fn blastx_reads_no_query_input_after_its_last_batch() {
+    use QueryInput::Redirect;
+    let query = std::fs::read(QUERY).expect("query");
     // (NCBI's size limit, NCBI's exit status)
     for (ncbi_limit, ncbi_status) in [(8150, 6), (8370, 6), (8376, 0)] {
         let id = format!("tie_end.f0.fs{ncbi_limit}");
-        let frozen = |name: &str| {
-            let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
-            let bytes =
-                std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-            temp_support::expected_losat_bytes(bytes)
-        };
-        let (expected_so, expected_err) = (frozen("so"), frozen("err"));
-        let limit = expected_so.len();
-        let dir = temp_support::unique_dir(&id);
-        let so = dir.path().join("so");
-        let stderr = dir.path().join("err");
-        let mut command = Command::new("sh");
-        command
-            .arg("-c")
-            .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
-            .arg("sh")
-            .arg(limit.to_string())
-            .arg(BIN)
-            .args(["blastx", "-query", "-", "-db", DB, "-outfmt", "0"])
-            .args(["-num_threads", "1"]);
-        let _run_files = temp_support::home_and_worker_log(&mut command, &id);
-        // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
-        // the null device, which the limit does not reach (it limits regular files).
-        command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
-        let status = command
-            .env("BATCH_SIZE", "1")
-            .stdin(std::fs::File::open(QUERY).expect("query"))
-            .stdout(std::fs::File::create(&so).expect("standard output"))
-            .stderr(std::fs::File::create(&stderr).expect("standard error"))
-            .status()
-            .expect("run losat");
-        assert_eq!(status.code(), Some(ncbi_status), "{id}: {status}");
-        for (name, path, expected) in [("so", &so, &expected_so), ("err", &stderr, &expected_err)] {
-            let actual = std::fs::read(path).expect("written");
-            assert!(
-                actual == *expected,
-                "{id}: {name}: {} B {:?}, NCBI {} B",
-                actual.len(),
-                String::from_utf8_lossy(&actual[actual.len().saturating_sub(120)..]),
-                expected.len()
-            );
-        }
+        size_limit_run(&id, &query, Redirect, "0", ncbi_limit, Ok(ncbi_status))
+            .unwrap_or_else(|differences| panic!("{differences}"));
     }
+}
+
+/// A failed flush of `cin`'s tie (line RG item F1c-4, DECISIONS F37-1 (b), F38-1): `-query -` with
+/// the report on standard output, a file at a size limit. Each read of `cin` flushes `cout` first;
+/// where that flush fails, the sentry of the read makes `cin` bad, and the run goes on as at the
+/// end of its input: before the first batch (an empty pipe, blank lines, a defline alone, or the
+/// archaea queries, inside the prolog) no query is read and the epilog's write ends the run
+/// (`BLAST failed to write output`, exit status 6); after a batch's report the record whose
+/// defline was read with that batch has no letters (`Sequence contains no data`, exit status 3:
+/// the archaea queries at 1,500 B, and the same with a line the FASTA reader refuses in record 3
+/// or 6, which is then never read). Where the failing write is another (outfmt 6's tabular flush at 50 B, or a `-query` file
+/// at 8,000 B: no tie), the run ends in `std::terminate`, as NCBI's. Every row is NCBI BLAST+
+/// 2.17.0's (`tests/fixtures/wait_points/tie.<row>.{so,err}`, `size_limit_run`); the test lists
+/// every row that differs before it fails.
+#[test]
+fn blastx_failed_cin_tie_ends_as_ncbi() {
+    use QueryInput::{File, Pipe, Redirect};
+    let archaea = std::fs::read(QUERY).expect("query");
+    // The archaea queries with a line the FASTA reader refuses after line `after`.
+    let with_error_after = |after: usize| {
+        let mut lines: Vec<&[u8]> = archaea.split_inclusive(|&byte| byte == b'\n').collect();
+        lines.insert(after, b"A@@@@@@@@@@@@@@@@@@@\n");
+        lines.concat()
+    };
+    // The line in record 6 (after line 16) and in record 3 (after line 7).
+    let (bad_6, bad_3) = (with_error_after(16), with_error_after(7));
+    let (blank, only): (&[u8], &[u8]) = (b"\n\n  \n", b">only\n");
+    // (row, query, its input, outfmt, NCBI's size limit, NCBI's exit status or Err(signal))
+    let rows: [(&str, &[u8], QueryInput, &str, usize, Result<i32, i32>); 11] = [
+        ("e0.pipe.fs100", b"", Pipe, "0", 100, Ok(6)),
+        ("e1blank.pipe.fs300", blank, Pipe, "0", 300, Ok(6)),
+        ("e2defline.pipe.fs300", only, Pipe, "0", 300, Ok(6)),
+        ("e2defline.redir.fs300", only, Redirect, "0", 300, Ok(6)),
+        ("f0.fs100", &archaea, Redirect, "0", 100, Ok(6)),
+        ("f0.fs1500", &archaea, Redirect, "0", 1500, Ok(3)),
+        ("v8err.pipe.fs6900", &bad_6, Pipe, "0", 6900, Ok(3)),
+        ("v8err.redir.fs7003", &bad_6, Redirect, "0", 7003, Ok(3)),
+        ("v10errmid.pipe.fs2900", &bad_3, Pipe, "0", 2900, Ok(3)),
+        ("f6.fs50", &archaea, Redirect, "6", 50, Err(6)),
+        ("f0.file.fs8000", &archaea, File, "0", 8000, Err(6)),
+    ];
+    let differences: Vec<String> = rows
+        .iter()
+        .filter_map(|&(row, query, input, outfmt, limit, ncbi)| {
+            size_limit_run(&format!("tie.{row}"), query, input, outfmt, limit, ncbi).err()
+        })
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "{} of {} rows differ from NCBI's:\n{}",
+        differences.len(),
+        rows.len(),
+        differences.join("\n")
+    );
 }
 
 #[test]

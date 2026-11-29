@@ -110,13 +110,14 @@ pub(crate) struct CutSettings<'r> {
 
 type Deliver<'d> = &'d mut dyn FnMut(&[FastaRecord]) -> Result<()>;
 
-/// The run's wait before a read of its query input that may block (`ostream::before_read`).
-pub(crate) type Wait<'w> = &'w mut dyn FnMut() -> Result<()>;
+/// The run's wait before a read of its query input that may block (`ostream::before_read`):
+/// whether the input can still be read (false: `cin`'s tie failed, `cin` is bad).
+pub(crate) type Wait<'w> = &'w mut dyn FnMut() -> Result<bool>;
 
 /// A read that does not wait: the input is in memory or read before the search, or the caller
 /// has no report stream.
-pub(crate) fn no_wait() -> Result<()> {
-    Ok(())
+pub(crate) fn no_wait() -> Result<bool> {
+    Ok(true)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
@@ -385,7 +386,9 @@ impl<R: Read> QueryStream<R> {
 /// first read, and after each batch delivered while the input has not ended (the end of its
 /// stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch). Once the
 /// end was seen, with the last batch's last record, NCBI's loop reads no more: its test of the
-/// end answers from the stream's state.
+/// end answers from the stream's state. Where the wait finds the input unreadable (`cin` bad),
+/// the input ends there: the records read so far stay (the next record's defline, read with the
+/// batch's last record, has no letters).
 pub(crate) fn read_source_batches<R: Read>(
     source: &mut FastaInputSource<R>,
     lowercase: bool,
@@ -395,7 +398,9 @@ pub(crate) fn read_source_batches<R: Read>(
     wait: Wait<'_>,
     error: fn(ReadError) -> anyhow::Error,
 ) -> Result<()> {
-    wait()?;
+    if !wait()? {
+        source.end_input();
+    }
     if source.end() {
         return Ok(());
     }
@@ -403,8 +408,8 @@ pub(crate) fn read_source_batches<R: Read>(
     while !source.end() {
         match next_record(source, lowercase, warn) {
             Ok(Some(record)) => {
-                if cutter.add(record, deliver)? && !source.input_ended() {
-                    wait()?;
+                if cutter.add(record, deliver)? && !source.input_ended() && !wait()? {
+                    source.end_input();
                 }
             }
             Ok(None) => break,

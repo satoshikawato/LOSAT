@@ -131,11 +131,18 @@ pub fn attach_skipped(records: &mut [FastaRecord], skipped: &mut Vec<SkippedReco
 }
 
 /// The letters of a record on each side of the interval that a cut keeps (`FastaRecord::keep_around`):
-/// `before` ends at the interval's first letter, `after` starts past its last.
-#[derive(Debug, Clone)]
+/// `before` ends at the interval's first letter, `after` starts past its last. A query whose ids
+/// repeat an earlier record's keeps how NCBI's set-up reads it here too (`repeat`).
+#[derive(Debug, Clone, Default)]
 pub struct LettersAround {
     pub before: Vec<u8>,
     pub after: Vec<u8>,
+    /// Of a query whose ids repeat those of an earlier record (`native::batch_views`): within
+    /// that record's letters, or past its end with the failure of its read
+    /// (`RepeatQuery::message`), where NCBI's set-up fails on it (`CSeqVector_CI: cannot locate
+    /// segment`) before it adds the query's masks. Its own record's lower-case runs are in its
+    /// source (`RecordSource::own_runs`), whose letters are the earlier record's.
+    pub(crate) repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
 }
 
 impl FastaRecord {
@@ -204,8 +211,8 @@ impl FastaRecord {
                 uncut_length,
                 ..
             }) if *uncut_length > 0 => RecordPlacement {
-                offset: *cut_from,
-                length: *uncut_length,
+                offset: *cut_from as usize,
+                length: *uncut_length as usize,
             },
             _ => RecordPlacement {
                 offset: 0,
@@ -225,8 +232,12 @@ impl FastaRecord {
 
     /// The record's lower-case runs `[left, right]` as the reader found them: in the whole record
     /// for a record that keeps its whole letters (those of `archive_letters`), else in the searched
-    /// letters (`lowercase_masks`).
+    /// letters (`lowercase_masks`); those of its own record for a query whose ids repeat an earlier
+    /// record's (`RecordSource::own_runs`).
     pub fn archive_lowercase_runs(&self) -> Vec<(i32, i32)> {
+        if let Some(runs) = self.own_runs() {
+            return runs.to_vec();
+        }
         match self
             .source
             .as_deref()
@@ -239,6 +250,9 @@ impl FastaRecord {
 
     /// Whether the record has lower-case runs (`archive_lowercase_runs`).
     pub fn has_lowercase_runs(&self) -> bool {
+        if let Some(runs) = self.own_runs() {
+            return !runs.is_empty();
+        }
         match self
             .source
             .as_deref()
@@ -247,6 +261,42 @@ impl FastaRecord {
             Some(uncut) => uncut.iter().any(u8::is_ascii_lowercase),
             None => !self.lowercase_masks.is_empty(),
         }
+    }
+
+    /// The lower-case runs of its own whole record of a query whose ids repeat an earlier
+    /// record's, where its source holds that record's letters (`RecordSource::own_runs`).
+    pub fn own_runs(&self) -> Option<&[(i32, i32)]> {
+        self.source
+            .as_deref()?
+            .own_runs
+            .as_deref()
+            .map(Vec::as_slice)
+    }
+
+    /// How NCBI's set-up reads a query whose ids repeat an earlier record's (`LettersAround::
+    /// repeat`), `None` for every other query.
+    pub(crate) fn repeat_query(&self) -> Option<crate::blastinput::query_batch::RepeatQuery> {
+        self.around.as_deref()?.repeat
+    }
+
+    /// The record's lower-case runs `[left, right]` in the whole record: those of its whole
+    /// letters where it keeps them, else its masks moved from the searched letters into the
+    /// record (a record cut without its whole letters has no lower-case letter just before its
+    /// interval: `input_source`'s cut keeps them for that one, the only letter outside the
+    /// interval that the search reads, `split::x_chunk_masks`).
+    pub fn whole_record_runs(&self) -> Vec<(i32, i32)> {
+        if let Some(uncut) = self
+            .source
+            .as_deref()
+            .and_then(|source| source.uncut.as_deref())
+        {
+            return crate::algorithm::common::masks::lowercase_runs(uncut);
+        }
+        let offset = self.placement().offset as i32;
+        self.lowercase_masks
+            .iter()
+            .map(|&(left, right)| (left + offset, right + offset))
+            .collect()
     }
 
     /// The record as the Seq-loc of the archive's `seq-loc-list` (`-parse_deflines`, an id that is
@@ -287,6 +337,7 @@ impl FastaRecord {
         self.around = Some(Box::new(LettersAround {
             before: before.to_vec(),
             after: after.to_vec(),
+            repeat: None,
         }));
     }
 
@@ -318,8 +369,8 @@ impl FastaRecord {
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize, keep_whole: bool) {
         let length = self.sequence.len();
         let source = self.source.get_or_insert_with(Default::default);
-        source.uncut_length = length;
-        source.cut_from = from;
+        source.uncut_length = length as u32;
+        source.cut_from = from as u32;
         if keep_whole {
             // The searched letters are copied out and the record's letters become the whole
             // letters, so the record holds them once. As the shared reader keeps them: lower case

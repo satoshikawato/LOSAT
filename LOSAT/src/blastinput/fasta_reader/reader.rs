@@ -1028,6 +1028,7 @@ impl<R: Read> FastaReader<R> {
                         believed: self.believed.take(),
                         cut_from: 0,
                         uncut_length: 0,
+                        own_runs: None,
                     })
                 }),
             },

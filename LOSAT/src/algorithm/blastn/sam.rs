@@ -14,10 +14,12 @@ use super::hsp::BlastnHitList;
 use super::pairwise::QueryRecords;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
+use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
-    database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
+    database_sam_id, fasta_sam_id, query_reference_key, SamDocument, SamId, SamLetters, SamRow,
+    SamSequence,
 };
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
@@ -29,9 +31,12 @@ pub(crate) struct SubjectLengths<'a> {
 }
 
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
-/// `queries_before` is the number of queries earlier calls added (a query's reference key);
-/// `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all its HSPs (one
-/// record per subject).
+/// `queries_before` is the number of queries earlier calls added (the run's query number of the
+/// call's first query, `query_reference_key`); `query_scopes`: the run's query scopes from the
+/// call's first query (`-parse_deflines`), by which a repeat's `@SQ` length is that of its
+/// earlier record (`RepeatQuery::first_length`: NCBI's `GetBioseqLength` of the Bioseq the scope
+/// finds for the id); `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all
+/// its HSPs (one record per subject).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam(
     document: &mut SamDocument,
@@ -39,6 +44,7 @@ pub(crate) fn add_blastn_sam(
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     queries_before: usize,
+    query_scopes: Option<QueryScopesFrom<'_>>,
     subjects: SubjectNames<'_>,
     subject_placements: &Placements,
     lengths: &SubjectLengths<'_>,
@@ -125,13 +131,17 @@ pub(crate) fn add_blastn_sam(
         if queries.records[q_idx].believed().is_some() {
             query_record.id = fasta_sam_id(&queries.records[q_idx]);
         }
+        let length = match query_scopes.and_then(|scopes| scopes.repeat(q_idx)) {
+            Some(repeat) => repeat.first_length,
+            None => queries
+                .placements
+                .length(q_idx, query_record.searched_length as usize),
+        };
         let query = SamSequence {
             record: SamId::Query(query_record),
-            key: (queries_before + q_idx) as u64,
+            key: query_reference_key(&queries.records[q_idx], queries_before + q_idx),
             index: q_idx,
-            length: queries
-                .placements
-                .length(q_idx, query_record.searched_length as usize) as i32,
+            length: length as i32,
         };
         document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
     }

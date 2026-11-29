@@ -265,11 +265,13 @@ impl QueryStreamSettings {
     /// A stream of the query file for a read before the search: its ids go to a copy of the
     /// search's (`IdScope::copy`), so that it stops at the record the search refuses (a query
     /// with the id of a subject) and the search reads its records into its ids as before.
+    /// `keep_defline` as for `stream`.
     pub(crate) fn stream_before_search(
         &self,
         file: impl Into<crate::blastinput::input_files::InputFile>,
+        keep_defline: bool,
     ) -> QueryStream<crate::blastinput::input_files::InputFile> {
-        let mut stream = self.stream(file, false);
+        let mut stream = self.stream(file, keep_defline);
         stream.source.set_id_scope(
             self.id_scope
                 .as_deref()

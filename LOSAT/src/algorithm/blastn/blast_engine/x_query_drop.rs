@@ -162,6 +162,9 @@ pub(super) struct Store {
     parts: Option<Mutex<PartsLeft>>,
     /// Every record searched whole (no `-query_loc`).
     query_input: QueryInput,
+    /// Line RG-KB item 7d: under `-parse_deflines`, the query file to read the earlier records of
+    /// repeated ids again from (`with_again`, `read_again`); `None` elsewhere.
+    again: Option<super::x_query_stream::QueryFileAgain>,
 }
 
 /// EXPERIMENT (LOSAT_X_BNQPARTS): the parts with records the loop has not taken, each with the
@@ -245,6 +248,7 @@ impl Store {
                 taken: 0,
             }),
             parts: None,
+            again: None,
         }
     }
 
@@ -300,7 +304,28 @@ impl Store {
                 count: parts_count,
                 in_parts,
             })),
+            again: None,
         }
+    }
+
+    /// Line RG-KB item 7d: the store whose earlier records of repeated ids are read again from
+    /// `again` (`x_query_stream::Opening::again_for_repeats`: a regular query file under
+    /// `-parse_deflines`, else `None`).
+    pub(super) fn with_again(
+        mut self,
+        again: Option<super::x_query_stream::QueryFileAgain>,
+    ) -> Self {
+        self.again = again;
+        self
+    }
+
+    /// Line RG-KB item 7d: the records `wanted` (ascending and distinct) of batches the loop has
+    /// taken, read again from the query file (`QueryFileAgain::records`), for the queries of a
+    /// later batch whose ids repeat theirs: the loop dropped their letters after their batch's
+    /// encoding. `None` where the file cannot be read again.
+    pub(super) fn read_again(&self, wanted: &[usize]) -> Option<anyhow::Result<Vec<FastaRecord>>> {
+        let again = self.again.as_ref()?;
+        Some(again.records(wanted, self.lengths()))
     }
 
     /// The query input (every record searched whole).

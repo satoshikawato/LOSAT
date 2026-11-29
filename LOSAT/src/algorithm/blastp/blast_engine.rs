@@ -6380,13 +6380,15 @@ fn psiblast_stop_at_invalid_query(
 
 /// The stops of the query batches of LOSAT's refusals of two queries of one scope with one id
 /// (`QueryBatches::resolve_refusals`), in the one form of every program
-/// (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
-/// `-export_search_strategy` the refusal (no request of the batch is written: `stop_batch` stays
-/// `None`), else NCBI's error of the set-up of the batch's records that are first in the scope
-/// (`split_steps::refused_batch_setup_error`), else, where that set-up passes and the run's XML
-/// failure for its matrix name takes the refusal (`ScopeRefusal::xml_takes`), the batch's search,
-/// else the refusal. NCBI's errors of the batches before come first: their searches fail before
-/// the stop is acted on.
+/// (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): NCBI's error of the
+/// batch's set-up where it fails after the batch's request (`ScopeRefusal::setup_queries_error`;
+/// with `-export_search_strategy` that request is written with the views of the batch's repeats,
+/// `stop_batch`), else with `-export_search_strategy` the refusal (no request of the batch is
+/// written: `stop_batch` stays `None`), else NCBI's error of the set-up of the batch's records
+/// that are first in the scope (`split_steps::refused_batch_setup_error`), else, where that set-up
+/// passes and the run's XML failure for its matrix name takes the refusal
+/// (`ScopeRefusal::xml_takes`), the batch's search, else the refusal. NCBI's errors of the batches
+/// before come first: their searches fail before the stop is acted on.
 fn refused_batch_stop(
     args: &ResolvedBlastpArgs,
     database: Option<&database::BlastpDatabase>,
@@ -6738,7 +6740,6 @@ fn search(
         scopes
             .with_refusal(args.scope_refusal.clone())
             .with_query_range(args.query_range)
-            .with_export(args.strategy.is_some())
             .with_xml_matrix_failure(blastp_xml_matrix_failure(
                 &args,
                 outputs,

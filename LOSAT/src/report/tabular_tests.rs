@@ -228,6 +228,7 @@ fn only_the_apps_that_set_the_delimiter_take_it() {
     }
     for app in [
         RequestKind::Psiblast,
+        RequestKind::Deltablast,
         RequestKind::Rpsblast,
         RequestKind::Rpstblastn,
     ] {
@@ -987,6 +988,7 @@ fn a_load_that_throws_writes_the_kept_row() {
             gi: 5,
             accession: b"BBB00002",
             exception: &exception,
+            bioseq_only: false,
         }),
         index: 1,
     };
@@ -1043,10 +1045,6 @@ fn a_load_that_throws_writes_the_kept_row() {
     assert!(failed_lookup_stop(Some(&spec("qseqid saccver")), thrown, false).is_none());
     assert!(failed_lookup_stop(Some(&spec("staxid")), thrown, true).is_some());
     assert!(failed_lookup_stop(Some(&spec("qseqid sseqid")), thrown, true).is_none());
-    assert!(stops_at_lookup_failure_for(
-        Some(&spec("staxid ssciname")),
-        crate::blastinput::app::Program::Blastp
-    ));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-875 (the catch of the subject block) for the default fields (probe of
@@ -1135,22 +1133,52 @@ fn a_rows_fields_say_what_its_throw_does() {
         spec("qseqid nident").format_throw(Program::Blastx),
         FormatThrow::Writes(RunThrow {
             rows: SubjectFetch::WithIdentities,
+            bioseq_rows: SubjectFetch::WithIdentities,
             ..RunThrow::every_row(AfterThrow::EndsRun)
         })
     );
-    // `slen` and a field of the alignment block read the subject at every row.
-    for every in ["qseqid nident slen", "qseqid nident qstart"] {
-        assert_eq!(spec(every).throw_rows(Program::Blastx), SubjectFetch::Every);
-        assert_eq!(
-            spec(every).format_throw(Program::Blastx),
-            FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsRun)),
-            "{every}"
-        );
-        assert_eq!(
-            spec(every).row_throw(Program::Blastx, 0),
-            Some(AfterThrow::EndsRun)
-        );
-    }
+    // `slen` and a field of the alignment block read the subject at every row for lookup throws;
+    // for `bioseq_only` (`bioseq_load_throws`, line DBID pfoff-9), `slen` succeeds without
+    // loading the Bioseq so `nident slen` throws only on rows with identities.
+    assert_eq!(
+        spec("qseqid nident slen").throw_rows(Program::Blastx),
+        SubjectFetch::Every
+    );
+    assert_eq!(
+        spec("qseqid nident slen").format_throw(Program::Blastx),
+        FormatThrow::Writes(RunThrow {
+            bioseq_rows: SubjectFetch::WithIdentities,
+            ..RunThrow::every_row(AfterThrow::EndsRun)
+        })
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw(Program::Blastx, 0),
+        Some(AfterThrow::EndsRun)
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw_for(Program::Blastx, 0, true),
+        None
+    );
+    assert_eq!(
+        spec("qseqid nident slen").row_throw_for(Program::Blastx, 1, true),
+        Some(AfterThrow::EndsRun)
+    );
+    assert_eq!(
+        spec("qseqid slen").row_throw_for(Program::Blastp, 1, true),
+        None
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").throw_rows(Program::Blastx),
+        SubjectFetch::Every
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").format_throw(Program::Blastx),
+        FormatThrow::Writes(RunThrow::every_row(AfterThrow::EndsRun))
+    );
+    assert_eq!(
+        spec("qseqid nident qstart").row_throw(Program::Blastx, 0),
+        Some(AfterThrow::EndsRun)
+    );
     // The organism report (outfmt 18) leaves out the HSPs of a throwing subject and goes on.
     let report = blastp_spec(
         ReportFormat::TaxFormat,
@@ -1297,6 +1325,7 @@ fn failed_lookups_stop_where_ncbi_has_no_result() {
             bioseq: false,
             length: false,
             lineless: false,
+            map_length: false,
         };
         failed_lookup_stop(spec.as_ref(), failure, first).is_some()
     };
@@ -1316,17 +1345,10 @@ fn failed_lookups_stop_where_ncbi_has_no_result() {
         bioseq: false,
         length: false,
         lineless: false,
+        map_length: false,
     };
     assert!(failed_lookup_stop(Some(&spec("qseqid saccver sallseqid")), only_all, false).is_none());
     assert!(failed_lookup_stop(None, only_all, true).is_none());
-    assert!(!stops_at_lookup_failure_for(
-        Some(&spec("qseqid sseqid sallseqid evalue")),
-        crate::blastinput::app::Program::Blastp
-    ));
-    assert!(stops_at_lookup_failure_for(
-        None,
-        crate::blastinput::app::Program::Blastp
-    ));
     // The field of the stop (`row_stop_field`): the first that NCBI has no result for.
     let field = |fields: Option<&str>, failure, first| {
         row_stop_field(fields.map(spec).as_ref(), failure, first).map(|(at, _)| at)
@@ -1377,11 +1399,6 @@ fn the_sallacc_of_a_line_without_a_seq_id_stops_at_every_row() {
         .is_none());
         assert!(failed_lookup_stop(None, lineless, first).is_none());
     }
-    assert!(stops_at_lineless_accession(Some(&spec("qseqid sallacc"))));
-    assert!(!stops_at_lookup_failure_for(
-        Some(&spec("qseqid sallacc")),
-        crate::blastinput::app::Program::Blastp
-    ));
     let all_ids = [
         DeflineIds {
             id: b"gb|AAA00001.1|".to_vec(),
@@ -1547,9 +1564,17 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         .unwrap()
     };
     let csv = |fields: &str| spec(20, ReportFormat::CommaSeparatedValuesWithHeader, fields);
-    let refuses = |fields: &str, program, ident, taxid| {
-        csv(fields).refuses_generated_id(program, ident, taxid)
+    let differs = |spec: &TabularSpec, program, ident, taxid, taxdb| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            Some(spec),
+            program,
+            ident,
+            (taxid, taxdb, true, false),
+            &crate::report::query_bioseq::FoundMatch::default,
+        )
     };
+    let refuses =
+        |fields: &str, program, ident, taxid| differs(&csv(fields), program, ident, taxid, true);
     for program in [Program::Blastp, Program::Blastx] {
         // The profile's own ids and the scores: NCBI's bytes.
         for fields in [
@@ -1572,24 +1597,48 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         ] {
             assert!(refuses(fields, program, 5, false), "{fields} {program:?}");
         }
-        // Taxonomy: only where the profile has a taxid.
+        // Taxonomy: only where the profile has a taxid; its names only with a taxonomy database
+        // (without one both print `N/A`, probe `rps.f6tx` of `x71/fix2/rps18`; review 1, N4).
         for fields in ["qseqid staxid", "qseqid ssciname", "qseqid sskingdoms"] {
             assert!(!refuses(fields, program, 5, false), "{fields} {program:?}");
             assert!(refuses(fields, program, 5, true), "{fields} {program:?}");
         }
+        assert!(differs(&csv("qseqid staxid"), program, 5, true, false));
+        for fields in ["qseqid ssciname", "qseqid sskingdoms", "qseqid scomnames"] {
+            assert!(
+                !differs(&csv(fields), program, 5, true, false),
+                "{fields} {program:?}"
+            );
+        }
         // `nident` where the block opens for it (identities).
         assert!(!refuses("qseqid nident", program, 0, false));
         assert!(refuses("qseqid nident", program, 1, false));
-        // The organism report: only a profile with a taxid; outfmt 6, 7 and 10 are line RG X7's.
+        // The organism report: only a profile with a taxid that the taxonomy database names
+        // (probe `tx.bp.qid.f18` of line RG item X7-1: without one NCBI lists neither); outfmt 6, 7
+        // and 10 as 20 (line RG item X7-1).
         let report = spec(18, ReportFormat::TaxFormat, "");
-        assert!(!report.refuses_generated_id(program, 5, false));
-        assert!(report.refuses_generated_id(program, 5, true));
+        assert!(!differs(&report, program, 5, false, true));
+        assert!(!differs(&report, program, 5, true, false));
+        assert!(differs(&report, program, 5, true, true));
         for (number, format) in [
             (6, ReportFormat::Tabular),
             (7, ReportFormat::TabularWithComments),
             (10, ReportFormat::CommaSeparatedValues),
         ] {
-            assert!(!spec(number, format, "qseqid stitle").refuses_generated_id(program, 5, true));
+            assert!(differs(
+                &spec(number, format, "qseqid stitle"),
+                program,
+                5,
+                true,
+                true
+            ));
+            assert!(!differs(
+                &spec(number, format, "qseqid sseqid"),
+                program,
+                5,
+                true,
+                true
+            ));
         }
     }
     // RPSBLAST: the query's letters and the strand; RPSTBLASTN: the alignment block throws.
@@ -1597,6 +1646,65 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         assert!(!refuses(fields, Program::Blastp, 5, false), "{fields}");
         assert!(refuses(fields, Program::Blastx, 5, false), "{fields}");
     }
+    // A found query whose record is the profile's sequence letter for letter (`compare_found`:
+    // `rpscol`'s query `qp1`): its letters and length are the profile's, its titles, ids and
+    // taxonomy are not; RPSTBLASTN's block still throws.
+    let both = || crate::report::query_bioseq::FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let same = |spec: Option<&TabularSpec>, program| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            spec,
+            program,
+            5,
+            (true, true, true, false),
+            &both,
+        )
+    };
+    for fields in [
+        "qseqid sseq pident mismatch btop",
+        "qseqid slen positive ppos",
+    ] {
+        assert!(!same(Some(&csv(fields)), Program::Blastp), "{fields}");
+        assert!(same(Some(&csv(fields)), Program::Blastx), "{fields}");
+    }
+    for fields in [
+        "qseqid stitle",
+        "qseqid sallseqid",
+        "qseqid staxids",
+        "qseqid ssciname",
+    ] {
+        assert!(same(Some(&csv(fields)), Program::Blastp), "{fields}");
+    }
+    assert!(!same(None, Program::Blastp));
+    assert!(same(None, Program::Blastx));
+    assert!(!same(None, Program::Blastn));
+    assert!(same(
+        Some(&spec(18, ReportFormat::TaxFormat, "")),
+        Program::Blastp
+    ));
+    // Letters over the HSPs without the length: `slen` differs, the letters do not
+    // (`bp.tail.f6slen`, `bp.tail.f6btop` of `x71/fix2/ev2`).
+    let aligned = || crate::report::query_bioseq::FoundMatch {
+        length: false,
+        aligned: true,
+        unstraddled: true,
+    };
+    let tail = |fields: &str| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            Some(&csv(fields)),
+            Program::Blastp,
+            5,
+            (false, false, true, false),
+            &aligned,
+        )
+    };
+    assert!(tail("qseqid sseqid slen"));
+    assert!(!tail(
+        "qseqid sseqid sseq pident nident mismatch positive ppos btop"
+    ));
 }
 
 /// The exception of a query of the molecule `other` names the coding of its Seq-data (NCBI's
@@ -1824,12 +1932,109 @@ fn empty_handle_tabular_fields_stop_only_without_subject_block_catch() {
     // Standalone `sframe`/`frames` never open the alignment block.
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastx));
     assert!(!spec("qseqid sframe frames").empty_handle_throws(Program::Tblastn));
-    assert!(stops_at_lookup_failure_for(
-        Some(&spec("qseqid sseq")),
-        Program::Blastp
-    ));
-    assert!(!stops_at_lookup_failure_for(
-        Some(&spec("qseqid evalue")),
-        Program::Blastp
-    ));
+}
+
+// Line DBID hr-2: a table whose `slen` is its only field of the subject's Bioseq asks NCBI's scope
+// for the length apart (`sequence::GetLength`, tabular.cpp:891-898: `light_length`), and a table
+// prints identities that NCBI counts on the Bioseq's letters (`prints_identities`, the default
+// fields too).
+#[test]
+fn a_table_reads_the_length_apart_and_prints_identities_by_its_fields() {
+    let spec = |fields: &str| {
+        blastp_spec(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+        .unwrap()
+    };
+    assert!(spec("qseqid slen evalue").light_length());
+    assert!(!spec("qseqid sseqid slen evalue").light_length());
+    assert!(!spec("qseqid stitle slen").light_length());
+    assert!(!spec("qseqid sseqid evalue").light_length());
+    assert!(prints_identities(None));
+    for fields in [
+        "qseqid nident",
+        "qseqid pident",
+        "qseqid mismatch",
+        "std qcovhsp",
+    ] {
+        assert!(prints_identities(Some(&spec(fields))), "{fields}");
+    }
+    assert!(!prints_identities(Some(&spec(
+        "qseqid sseqid slen positive"
+    ))));
+    // With the rows, the identities are the rows' (line DBID hr-2c).
+    assert!(!prints_identities(Some(&spec("qseqid pident sseq"))));
+    assert!(!prints_identities(Some(&spec("qseqid nident btop"))));
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-877 (the subject block: `SetSubjectId`, then `GetBioseqLength`, whose throw the catch takes)
+// A -subject Bioseq of 4294967295 letters whose map BL2SEQ_LEGACY's prefetch made (probes
+// of6_t_huge1, of6_t_huge1_all of agent E3 and of6_l_huge1x2_ids of agent E3L, 2026-11-27): the
+// row's ids are the subject's own, `sall*` add the Seq-align id row by row, `slen` and the counts
+// are `x_ResetFields`' 0; before a found row `staxid` reads NCBI's uninitialised member.
+#[test]
+fn a_length_that_throws_writes_the_subject_s_own_ids() {
+    let taxonomy = TabularTaxonomy::default();
+    let subject = |id: &'static [u8], thrown: bool, index| TabularSubject {
+        id,
+        accession: id,
+        accession_version: id,
+        gi: 0,
+        all_ids: &[],
+        length: 500,
+        titles: None,
+        taxonomy: &taxonomy,
+        names: None,
+        nucleotide: true,
+        qcovs: 100,
+        qcovus: -1,
+        lookup: if thrown {
+            SubjectLookup::MapLength(MapLengthLookup {
+                full: b"Subject_1",
+                gi: 0,
+                accession: b"Subject_1",
+                subject_id: false,
+            })
+        } else {
+            SubjectLookup::Found
+        },
+        index,
+    };
+    let (sb, sa) = (subject(b"sb", false, 1), subject(b"sa", true, 0));
+    assert_eq!(
+        failed_rows(
+            "qseqid sseqid sallseqid sallacc sallgi slen evalue",
+            &[sb, sa, sa]
+        ),
+        "nq1\tsb\tsb\tsb\t0\t500\t0.0\n\
+         nq1\tsa\tsb;Subject_1\tsb;Subject_1\t0;0\t0\t0.0\n\
+         nq1\tsa\tsb;Subject_1;Subject_1\tsb;Subject_1;Subject_1\t0;0;0\t0\t0.0\n"
+    );
+    assert_eq!(
+        failed_rows("std slen sstrand qcovhsp", &[sa]),
+        "nq1\tsa\t0.000\t0\t0\t0\t0\t0\t0\t0\t0.0\t812\t0\tN/A\t50\n"
+    );
+    // Without a field of the subject block no catch runs: the row is the found one's.
+    assert!(failed_rows("qseqid length", &[sa]).starts_with("nq1\t450"));
+    let spec = |fields: &str| {
+        blastp_spec(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+    };
+    let SubjectLookup::MapLength(thrown) = sa.lookup else {
+        unreachable!()
+    };
+    let first = |fields: &str| failed_lookup_stop(spec(fields).as_ref(), thrown.failure(), true);
+    assert_eq!(first("std sacc"), None, "m_SubjectId is the subject's");
+    assert!(first("qseqid staxid").is_some(), "an uninitialised staxid");
 }

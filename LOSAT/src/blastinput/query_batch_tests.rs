@@ -170,14 +170,14 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     // The ids of every query before the batches add theirs; a read ahead adds nothing again.
     let whole = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&records);
     assert!(whole.of_query(0).has_key(&local_keys("c")));
-    let mut ahead = QueryScopes::of_records(QueryScopeSpan::Run, "BLASTP", &records[1..])
-        .unwrap()
-        .read_ahead(Vec::new());
+    let mut ahead = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    ahead.add_batch(&records[1..], &[false; 3], 0).unwrap();
+    let mut ahead = ahead.read_ahead(Vec::new());
     ahead.add_batch(&records[1..], &[false; 3], 0).unwrap();
     // A refusal that the read met comes with the search's add of its batch (the second here).
-    let mut ahead = QueryScopes::of_records(QueryScopeSpan::Run, "BLASTP", &records[..2])
-        .unwrap()
-        .read_ahead(vec![(1, anyhow::anyhow!("refused"))]);
+    let mut ahead = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
+    ahead.add_batch(&records[..2], &[false; 2], 0).unwrap();
+    let mut ahead = ahead.read_ahead(vec![(1, anyhow::anyhow!("refused"))]);
     ahead.add_batch(&records[..2], &[false; 2], 0).unwrap();
     let refused = ahead.add_batch(&records[2..3], &[false], 2).unwrap_err();
     assert_eq!(refused.to_string(), "refused");
@@ -1158,16 +1158,16 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     let ids = |n: usize| &records[n].believed().unwrap().ids;
     let mut scope = super::QueryScope::default();
     let others: Vec<bool> = (0..records.len())
-        .map(|n| scope.add(ids(n), (n, 3), "BLASTP").unwrap())
+        .map(|n| scope.add(ids(n), (n, 3), "BLASTP", "BLASTP").unwrap())
         .collect();
     assert_eq!(
         others,
         [false, false, true, false, false, true, false, false]
     );
     let mut first = super::QueryScope::default();
-    assert!(!first.add(ids(2), (0, 3), "BLASTP").unwrap());
+    assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();
-    first.add(ids(0), (0, 3), "BLASTP").unwrap();
+    first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
     let mut whole = super::QueryScope::default();
     whole.extend(&first);
     assert!(whole.add_after_refusal(ids(2), (1, 3)));
@@ -1499,14 +1499,17 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     );
     assert_eq!(QueryMasks::of_blastn(false, false, false), QueryMasks::None);
 
-    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`: stays refused.
-    let err = refused_batch_error(
-        run("PSIBLAST", None, false, &[b">q1\nMK\n", b">q1\nMKV\n"]),
-        false,
-        |_| panic!("no set-up"),
-    )
-    .unwrap_err();
-    assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`, and `DELTABLAST` fails in its domain
+    // search instead of `SetupQueries_OMF`: both stay refused.
+    for program in ["PSIBLAST", "DELTABLAST"] {
+        let err = refused_batch_error(
+            run(program, None, false, &[b">q1\nMK\n", b">q1\nMKV\n"]),
+            false,
+            |_| panic!("no set-up"),
+        )
+        .unwrap_err();
+        assert!(ScopeRefusal::of(&err).is_some(), "{program}: {err}");
+    }
 
     // `BatchSetUp::NoValidContext` (review 2 B1/B2): proceeds under XML matrix failure only when
     // `subjects_pass` is true.

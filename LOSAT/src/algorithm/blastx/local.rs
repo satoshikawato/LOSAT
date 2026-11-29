@@ -184,16 +184,18 @@ fn search_records(
     outputs.xinclude_check(args.out.as_deref())?;
     // The environment of a search of subject records, after the subjects' warnings
     // (`native::run_inner`).
-    app::check_search_environment("BLASTX", true)?;
+    app::check_search_environment(args.app().name(), true)?;
     let records_parsed = if args.parse_deflines {
         // LOSAT's refusals of the records in outfmt 0 to 4, each such format's (`FormatRefusal`).
-        RecordsParsed::of(&subjects, args.show_gis, |parsed| {
+        RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             for (format, options) in outputs.formats.iter_mut().zip(&resolved) {
                 if options.pairwise_view().is_some() {
                     format
                         .refusal
                         .check(crate::report::db_subject::check_pairwise_records(
-                            parsed, true, "BLASTX",
+                            parsed,
+                            true,
+                            args.app().name(),
                         ))?;
                 }
             }
@@ -329,7 +331,6 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
 /// batch that a reader error ends adds nothing (review M3, 2026-11-20).
-
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],
@@ -358,6 +359,11 @@ fn scan_xml_titles(
         "BLASTX",
     )
     .map(|scopes| {
+        // The refusals name the running application (`ResolvedOptions::app`, every format's).
+        let scopes = match resolved.first() {
+            Some(options) => scopes.named(options.app.name()),
+            None => scopes,
+        };
         scopes
             .with_refusal(scope_refusal.cloned())
             .with_query_range(query_range)
@@ -703,11 +709,15 @@ fn write_run(
             "BLASTX",
         )
         .map(|scopes| {
-            scopes
-                .with_refusal(scope_refusal.cloned())
-                .with_query_range(query_range)
-                .with_strand(strand)
-                .with_export(strategy.is_some())
+            // The refusals name the running application (`ResolvedOptions::app`).
+            match resolved.first() {
+                Some(options) => scopes.named(options.app.name()),
+                None => scopes,
+            }
+            .with_refusal(scope_refusal.cloned())
+            .with_query_range(query_range)
+            .with_strand(strand)
+            .with_export(strategy.is_some())
         })
     }));
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -865,7 +875,7 @@ fn write_run(
                 search_options,
                 asks,
                 results,
-                (queries, queries_before),
+                (queries, queries_before, Some(query_records.len())),
                 query_scopes
                     .borrow()
                     .as_ref()
@@ -1067,19 +1077,24 @@ fn write_run(
                 if let (Some(run), Some(reported)) = (database, reported.as_ref()) {
                     let rank = hit.hit.s_idx as usize;
                     let ordinal = reported.ordinal(rank);
-                    let place = *subject_places.entry(ordinal).or_insert_with(|| {
-                        run_subjects.push(library_subject(
-                            run.database.x_seqdb(),
-                            reported.stored_titles()[rank].as_ref(),
-                            crate::report::pairwise::stored_source(reported.sources(), rank as u32),
-                            ordinal,
-                            reported.parsed_subject(rank),
-                            reported.records()[rank].sequence.len(),
-                            true,
-                            "BLASTX",
-                        ));
-                        run_subjects.len() - 1
-                    });
+                    let place = match subject_places.entry(ordinal) {
+                        std::collections::hash_map::Entry::Occupied(place) => *place.get(),
+                        std::collections::hash_map::Entry::Vacant(place) => {
+                            run_subjects.push(library_subject(
+                                run.database.x_seqdb(),
+                                reported.stored_titles()[rank].as_ref(),
+                                crate::report::pairwise::stored_source(
+                                    reported.sources(),
+                                    rank as u32,
+                                ),
+                                ordinal,
+                                reported.parsed_subject(rank),
+                                true,
+                                search_options.app.name(),
+                            )?);
+                            *place.insert(run_subjects.len() - 1)
+                        }
+                    };
                     hit.hit.s_idx = u32::try_from(place)?;
                 }
                 run_hits.push(hit);
@@ -1224,8 +1239,8 @@ fn search_database(
         list.as_ref(),
         args.db_mask.option().as_ref(),
         &mut *outputs.diagnostics,
-        super::args::ProgramName::BLASTX.upper,
-        args.app_name(),
+        args.program(),
+        args.app(),
     )?
     .showing_gis(args.show_gis)
     .after_calls(args.first_query_ordinal > 0)
@@ -1257,7 +1272,7 @@ fn search_database(
         false,
         args.searchsp.is_some_and(|space| space != 0),
         args.dbsize.is_some_and(|size| size > 0),
-        "BLASTX",
+        args.app().name(),
     )?;
     crate::algorithm::common::database::check_formats_report_sums(
         || database.pairwise_database(),
@@ -1265,7 +1280,7 @@ fn search_database(
             .formats
             .iter_mut()
             .map(|format| (format.outfmt, &mut format.refusal)),
-        "BLASTX",
+        args.app().name(),
     )?;
     for options in &mut resolved {
         options.query_range = query_range;
@@ -1325,7 +1340,7 @@ fn search_database(
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
     outputs.xinclude_check(args.out.as_deref())?;
-    app::check_search_environment("BLASTX", false)?;
+    app::check_search_environment(args.app().name(), false)?;
     let pairwise = database.pairwise_database_masked(
         resolved
             .first()
@@ -1353,6 +1368,7 @@ fn search_database(
             longest,
             scan_count,
             allow_long,
+            database.app.name(),
         )
     });
     let unreadable = std::cell::RefCell::new(unreadable);

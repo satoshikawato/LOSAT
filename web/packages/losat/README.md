@@ -143,11 +143,12 @@ are.
 The search strategy file holds the command line's bytes for the argv. Its name is read as the
 `-logfile` name is, as the command line opens it for writing: a name the command line cannot open
 (`""`, a directory, `/etc/s.asn`) is the command line's `File is not accessible` error at once;
-`/dev/null` and the devices whose writes are lost give no file; `-` and the standard output are the
-command line's refusals, and the standard error, the other devices and files of the system, and the
-file of `-query`, `-subject`, `-logfile` or `-window_masker_db` are LOSAT Web's, raised where the
-command line writes its first request. A run that fails after the file is made keeps it, empty or cut
-back as the command line leaves it.
+`/dev/null` and the devices whose writes are lost give no file; `-` and the standard output (where
+the command line writes the requests; a run's standard output is its report), the standard error,
+the other devices and files of the system, and the file of `-query`, `-subject`, `-logfile` or
+`-window_masker_db` are LOSAT Web's refusals, raised where the command line writes its first
+request. A run that fails after the file is made keeps it, empty or cut back as the command line
+leaves it.
 
 `RuntimeInfo.messages` says where the run's messages went (the warnings that the command line writes
 to its standard error without `-logfile`): `'diagnostics'` (stream 3), `'logfile'` (the file of
@@ -174,8 +175,10 @@ current directory, `/work`: a relative name is a file of it, an absolute one (`/
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
 workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
-about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
+about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). Each
+worker keeps the last 8 MiB that it read, as an OS cache keeps them: bytes read again come from there, and
+each place of a file that is read in order (a database's index is read in two places in turn) is read ahead
+from where its last read ended. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)
@@ -219,10 +222,10 @@ abi.release(subject.handle);
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
 
-## Running CLI tools (`windowmasker` and `blast_formatter`)
+## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`)
 
-`engine.runTool(argv, options)` runs the command line's browser-supported tools (`windowmasker` and `blast_formatter`
-here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
+`engine.runTool(argv, options)` runs the command line's browser-supported tools (`windowmasker`, `blast_formatter`,
+`dustmasker`, `segmasker` and `convert2blastmask` here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
 files, as the command line runs them in a folder that holds them:
 
 - `windowmasker` (`losat windowmasker`: `-mk_counts` in each `-sformat`, `-convert`, and the masking of `-ustat` in each
@@ -232,15 +235,22 @@ files, as the command line runs them in a folder that holds them:
   format that LOSAT's `blast_formatter` writes, with `-out`, `-max_target_seqs`, `-num_alignments`, `-parse_deflines`,
   help and version; `-rid` is refused), reading `-archive`, any local BLAST database referenced by a `-db` archive, and
   `-conffile` from `options.directory`.
+- `dustmasker` and `segmasker` (`losat dustmasker`, `losat segmasker`: the masking of low-complexity regions of nucleotide
+  and protein sequences in each `-outfmt`, with their options, help and version), reading `-in` (FASTA, or a BLAST database
+  of `-infmt blastdb`) and `-conffile` from `options.directory`.
+- `convert2blastmask` (`losat convert2blastmask`: the lower-case masks of FASTA as masking information in each `-outfmt`,
+  with its options, help and version), reading `-in` and `-conffile` from `options.directory`.
 
-`argv[0]` is the tool name (`windowmasker` or `blast_formatter`), then the command line's words. `options.directory` holds
+The outputs of `-outfmt maskinfo_asn1_bin` and `maskinfo_asn1_text` are the files that `makeblastdb -mask_data` reads.
+
+`argv[0]` is the tool name (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker` or `convert2blastmask`), then the command line's words. `options.directory` holds
 the files that the words name, each a `DirectoryFile` that the engine reads in place, as for a search of `-db` (above). A
 folder of the directory opens as it does on Linux, and a read of it fails: `-in <folder>` ends as the command line does,
 with "Is a directory". The promise resolves with the command line's
 exit status (`status`, whatever it is) and what the tool wrote: `stdout`, `stderr` and `files` (`-out FILE`, `-logfile FILE`,
 in the order the run opened them, under the command line's file name: `x.counts` for `./x.counts`, `logs` for `-logfile logs/`,
 `sub/x` when `sub` is a folder of the directory; `-logfile /dev/stdout` writes diagnostic messages into `stdout` in the command
-line's order, and a `-logfile` naming an existing file or an input the run opens or checks for reading (including `windowmasker`'s `-fa_list true` entries and `-infmt blastdb` database lookup files, or `blast_formatter`'s `-archive`), or a `-out` naming an existing file or a missing input that the command line reads after opening `-out` (`-in` of `-mk_counts`, including `-fa_list true` entries and `-infmt blastdb` lookup files, and `-ustat` of masking), is refused with status 1). The status is the command line's: an argument error and a refusal by LOSAT are status 1, NCBI's exceptions
+line's order, and a `-logfile` naming an existing file or an input the run opens or checks for reading (including `windowmasker`'s `-fa_list true` entries and `-infmt blastdb` database lookup files, or `blast_formatter`'s `-archive`, or the `-in` of a masking tool), or a `-out` naming an existing file or a missing input that the command line reads after opening `-out` (`-in` of `-mk_counts`, including `-fa_list true` entries and `-infmt blastdb` lookup files, `-ustat` of masking, and `dustmasker`'s `-in`), is refused with status 1). The status is the command line's: an argument error and a refusal by LOSAT are status 1, NCBI's exceptions
 (a missing file, a bad counts file) are status 3, a `-conffile` that is not there is status 255, and a registry file that is
 malformed (a `-conffile`, or a `windowmasker.ini` / `blast_formatter.ini` in the directory, with a bad section or entry line) is status 2; their text
 is on `stderr`, but with `-logfile FILE` NCBI's report is in that file, as it is on the command line. `stderr` arrives as

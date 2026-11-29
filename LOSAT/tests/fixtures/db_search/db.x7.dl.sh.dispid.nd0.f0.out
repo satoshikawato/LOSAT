@@ -1,0 +1,187 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+
+
+Conserved Domain Database: domqid
+           3 sequences; 60 total letters
+
+Database: dommain
+           3 sequences; 60 total letters
+
+Results from domain search
+
+
+Query= q1 first query
+
+Length=18
+
+
+>myprof cd00002, YbaK_deacylase, This CD includes cysteinyl-tRNA(Pro) 
+deacylases from Haemophilus influenzae and Escherichia coli 
+and other related bacterial proteins. These trans-acting, single-domain 
+proteins are homologs of ProX and also the cis-acting 
+prolyl-tRNA synthetase (ProRS) inserted (INS) editing 
+domain.  The bacterial amino acid trans-editing enzyme YbaK 
+is a deacylase that hydrolyzes cysteinyl-tRNA(Pro)'s mischarged 
+by prolyl-tRNA synthetase.   YbaK also hydrolyzes glycyl-tRNA's, 
+alanyl-tRNA's, seryl-tRNA's, and prolyl-tRNA's.  YbaK 
+is homologous to the INS domain of prolyl-tRNA synthetase 
+(ProRS) as well as the trans-editing enzyme ProX of Aeropyrum 
+pernix which hydrolyzes alanyl-tRNA's and glycyl-tRNA's.
+Length=18
+
+ Score = 33.2 bits (77),  Expect = 3e-10, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.320    0.140    0.408    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1080
+
+
+Query= q1 first query
+
+Length=18
+
+
+>P00002.1 main protein 2
+Length=18
+
+ Score = 30.4 bits (68),  Expect = 4e-09, Method: Composition-based stats.
+ Identities = 18/18 (100%), Positives = 18/18 (100%), Gaps = 0/18 (0%)
+
+Query  1   KTPAIRLLDKAKIPYELH  18
+           KTPAIRLLDKAKIPYELH
+Sbjct  1   KTPAIRLLDKAKIPYELH  18
+
+
+
+Lambda      K        H        a         alpha
+   0.318    0.176    0.545    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0539    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1080
+Results from domain search
+
+
+Query= q2 second query
+
+Length=20
+
+
+>Query_2 cd00003, PNPsynthase, Pyridoxine 5'-phosphate (PNP) synthase 
+domain; pyridoxal 5'-phosphate is the active form of vitamin 
+B6 that acts as an essential, ubiquitous coenzyme in amino 
+acid metabolism. In bacteria, formation of pyridoxine 5'-phosphate 
+is a step in the biosynthesis of vitamin B6. PNP synthase, 
+a homooctameric enzyme, catalyzes the final step in PNP 
+biosynthesis, the condensation of 1-amino-acetone 3-phosphate 
+and 1-deoxy-D-xylulose 5-phosphate. PNP synthase adopts 
+a TIM barrel topology, intersubunit contacts are mediated by 
+three ''extra'' helices, generating a tetramer of symmetric 
+dimers with shared active sites; the open state has been proposed 
+to accept substrates and to release products, while most 
+of the catalytic events are likely to occur in the closed 
+state; a hydrophilic channel running through the center of 
+the barrel was identified as the essential structural feature 
+that enables PNP synthase to release water molecules produced 
+during the reaction from the closed, solvent-shielded active 
+site.
+Length=20
+
+ Score = 37.9 bits (89),  Expect = 5e-12, Method: Composition-based stats.
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+
+Query  1   RLGVNIDHVATLRNARGTNY  20
+           RLGVNIDHVATLRNARGTNY
+Sbjct  1   RLGVNIDHVATLRNARGTNY  20
+
+
+
+Lambda      K        H        a         alpha
+   0.322    0.137    0.401    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1200
+
+
+Query= q2 second query
+
+Length=20
+
+
+>P00003.1 main protein 3
+Length=20
+
+ Score = 33.7 bits (77),  Expect = 3e-10, Method: Composition-based stats.
+ Identities = 20/20 (100%), Positives = 20/20 (100%), Gaps = 0/20 (0%)
+
+Query  1   RLGVNIDHVATLRNARGTNY  20
+           RLGVNIDHVATLRNARGTNY
+Sbjct  1   RLGVNIDHVATLRNARGTNY  20
+
+
+
+Lambda      K        H        a         alpha
+   0.317    0.201    0.745    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0614    0.140     1.90     42.6     43.6 
+
+Effective search space used: 1200
+
+
+Conserved Domain  Database: domqid
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+  Database: dommain
+    Posted date:  Nov 29, 2026  12:31 PM
+  Number of letters in database: 60
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

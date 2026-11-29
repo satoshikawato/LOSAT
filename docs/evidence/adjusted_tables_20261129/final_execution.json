@@ -1,0 +1,149 @@
+{
+  "commit": "b73b5d3fdbd8cea4423298baa4636c60d3742204",
+  "parent_sha": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+  "tree_sha": "f66e01ccbacd49142bb3a2823da93476d6f411a6",
+  "branch": "experiment/ncbi-compatible-integrated-20261129",
+  "source_runtime": "909486b78e1ea5f731072f63cac073dfdbece43c",
+  "auxiliary_execution": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+  "purpose": "Final tested formatting, report and evidence archival; no new performance samples or search-runtime changes",
+  "verification": {
+    "tree_sha": "f66e01ccbacd49142bb3a2823da93476d6f411a6",
+    "status": "pass",
+    "checks": [
+      {
+        "path": ".github/workflows/experimental-integrated-evidence-archive.yml",
+        "expected": "cbd08a6509d46bb4ec51623c67683d45001d6cb7",
+        "actual": "cbd08a6509d46bb4ec51623c67683d45001d6cb7",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": ".github/workflows/experimental-integrated-profile.yml",
+        "expected": null,
+        "actual": null,
+        "kind": "archived_workflow_removed"
+      },
+      {
+        "path": ".github/workflows/experimental-integrated-candidate.yml",
+        "expected": null,
+        "actual": null,
+        "kind": "archived_workflow_removed"
+      },
+      {
+        "path": ".github/workflows/experimental-integrated-auxiliary-recheck.yml",
+        "expected": null,
+        "actual": null,
+        "kind": "archived_workflow_removed"
+      },
+      {
+        "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+        "expected": "aac7ae68354865f055e0fee3a8e9e9588e8c8360",
+        "actual": "aac7ae68354865f055e0fee3a8e9e9588e8c8360",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "LOSAT/src/utils/xdrop_simd.rs",
+        "expected": "466651f0ca04a805ca2ec0137ca488dc1fbb741e",
+        "actual": "466651f0ca04a805ca2ec0137ca488dc1fbb741e",
+        "kind": "runtime_unchanged"
+      },
+      {
+        "path": "LOSAT/src/utils/xstats.rs",
+        "expected": "0b9874c94375148b6275f70599ae1e398575df0b",
+        "actual": "0b9874c94375148b6275f70599ae1e398575df0b",
+        "kind": "runtime_unchanged"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/REPORT_JA.md",
+        "expected": "a1199401ba237f0a03adb3cdf8fe6e0c767b3ea1",
+        "actual": "a1199401ba237f0a03adb3cdf8fe6e0c767b3ea1",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/archive_evidence.py",
+        "expected": "decd42da30db7d843e18f63a8fa439b86169de6b",
+        "actual": "decd42da30db7d843e18f63a8fa439b86169de6b",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/ci_artifact_inventory.json",
+        "expected": "d3f058b070a4e7256e7b82ce482d79c9cc6a5150",
+        "actual": "d3f058b070a4e7256e7b82ce482d79c9cc6a5150",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/formatted_staging.json",
+        "expected": "cb007b87fd43ceae13a0a0e70818c5e2427c24ae",
+        "actual": "cb007b87fd43ceae13a0a0e70818c5e2427c24ae",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/independent_audit_summary.json",
+        "expected": "64fc6253033bb29441ec883dc64c1eacd7c8c65b",
+        "actual": "64fc6253033bb29441ec883dc64c1eacd7c8c65b",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/root_report_metrics.json",
+        "expected": "964589f51f6fa2f9655dcba4d5ecc0f2537bf542",
+        "actual": "964589f51f6fa2f9655dcba4d5ecc0f2537bf542",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/verify_integrated_evidence.py",
+        "expected": "89821efbf19e42858a7ad7171c23af3d0b35d663",
+        "actual": "89821efbf19e42858a7ad7171c23af3d0b35d663",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/verify_integrated_evidence_selfcheck.json",
+        "expected": "999b9940492845c7074a673ec37f9a63a8895a9e",
+        "actual": "999b9940492845c7074a673ec37f9a63a8895a9e",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "LOSAT/src/algorithm/blastp/gapalign.rs",
+        "expected": "f81065c8446fa4cff2e23863cfe8dec6536441ba",
+        "actual": "f81065c8446fa4cff2e23863cfe8dec6536441ba",
+        "kind": "runtime_unchanged"
+      },
+      {
+        "path": "LOSAT/src/algorithm/blastp/blast_engine.rs",
+        "expected": "d81ca26865694cb8b3d8b3b591b9e4ca76f72db1",
+        "actual": "d81ca26865694cb8b3d8b3b591b9e4ca76f72db1",
+        "kind": "runtime_unchanged"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/workflows/experimental-integrated-auxiliary-recheck.yml",
+        "expected": "6406404fb3e2b3417b6659053a75d1c39d17c83c",
+        "actual": "6406404fb3e2b3417b6659053a75d1c39d17c83c",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/workflows/experimental-integrated-candidate.yml",
+        "expected": "1a4809680c0aa9cb0685dd2432f9028d111ab85a",
+        "actual": "1a4809680c0aa9cb0685dd2432f9028d111ab85a",
+        "kind": "added_or_updated"
+      },
+      {
+        "path": "docs/evidence/adjusted_tables_20261129/workflows/experimental-integrated-profile.yml",
+        "expected": "35d1ab2446e403daf18361cfd4b16968fc424648",
+        "actual": "35d1ab2446e403daf18361cfd4b16968fc424648",
+        "kind": "added_or_updated"
+      }
+    ],
+    "trees": {
+      "": "f66e01ccbacd49142bb3a2823da93476d6f411a6",
+      ".github/": "a5383cd9cebd612e2409dd2c137d4f15683565a4",
+      "LOSAT/": "86e59e07d25c04c10859cc35e83f94457f4dca49",
+      "docs/": "0c20393f3f4ec7e6f342c667c2553f8a47275577",
+      ".github/workflows/": "f45f0001a6a85093270e463a7bb0d9db1018d5b9",
+      "LOSAT/src/": "ccb6bc5d80c1cd899f3e2802d6a9bc906d2be0c9",
+      "docs/evidence/": "7b01a85193b84e14e679a24148e947adce9c05c6",
+      "LOSAT/src/utils/": "d5673c35fc449b1e4614e2885f28fa561d4c2dbb",
+      "LOSAT/src/algorithm/": "90daf24b23ea97ef704abfda721553b16f4bb3a6",
+      "docs/evidence/adjusted_tables_20261129/": "0a119887a38a647a7bbc11238b0c98836a612fb1",
+      "LOSAT/src/algorithm/blastp/": "c97cf3074326d0e5691ff3e9641f521c5ffa1676",
+      "docs/evidence/adjusted_tables_20261129/workflows/": "42bdd780ba719e66e9eb4aca445f17afa83b0ee0"
+    }
+  }
+}

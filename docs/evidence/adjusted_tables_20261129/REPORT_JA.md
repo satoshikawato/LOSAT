@@ -188,3 +188,8 @@ cmp off.tsv on.tsv
 正式比較の全引数・準備手順は`experiments/integrated_20261129/ci_candidate.py`と、履歴上の`.github/workflows/experimental-integrated-candidate.yml`にある。補助再検証は`docs/evidence/adjusted_tables_20261129/ci_auxiliary_recheck.py`と`e7ea5973…`の専用workflowに固定されている。完了した単発の実験workflowは証拠の`workflows/`へ保全し、以後の報告書編集で重い計測が自動再実行されないようにする。
 
 生の証拠ZIP、ファイルごとのhash、実行IDとcommitの対応は、同じ証拠ディレクトリの`README.md`、`MANIFEST.tsv`、archive manifestを参照する。失敗した最初の補助jobの証拠も、修正版による再検証と区別して残す。
+
+主要な実行記録：
+
+- [Native／WASI補助再検証の成功run](https://github.com/satoshikawato/LOSAT/actions/runs/46234403264)
+- [全証拠の一覧とmanifest](https://github.com/satoshikawato/LOSAT/blob/experiment/ncbi-compatible-integrated-20261129/docs/evidence/adjusted_tables_20261129/README.md)

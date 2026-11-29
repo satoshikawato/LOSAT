@@ -3269,7 +3269,8 @@ pub fn before_wait(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
 /// The run waits here too: it reads its query input, which may block (a pipe or a FIFO that its
-/// writer has not filled yet), before its first batch and before each next one. NCBI's prolog is
+/// writer has not filled yet), before its first batch and before each next one, never after the
+/// batch the input ended with (`input_source::read_source_batches`). NCBI's prolog is
 /// written before the first read (`IsIStreamEmpty` answers at once for a pipe: it has no
 /// position) and each batch's report before the next batch is read: those writes are made now
 /// (`sync_report`), as at `before_wait`. `-query -` is `cin` (`from_cin`), which is tied to

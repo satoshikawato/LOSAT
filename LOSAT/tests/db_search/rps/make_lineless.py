@@ -41,6 +41,8 @@ protein's and not when it is read as a nucleotide's, or the reverse:
          then a line without a Seq-id: no `catch`, so the start is the display id's, longer than 65 bytes, and NCBI
          BLAST+ 2.17.0 pads the line with spaces without end (LOSAT refuses it)
   OID 2  rps_mini's
+  Rows db.il.rtbn.lnw.* search it with -evalue 1e-10, so that q101's report shows only profile 101 (without it, q101's
+  report also shows profile 102, whose line NCBI never ends).
 
 Queries (the fragments of build.sh, ids q101 ...; `.fna`, the rpstblastn queries, back-translated with make_idlist.py's
 codons: ln101, ln101d, ln102 and ln2b):
@@ -85,7 +87,6 @@ VARIANTS = [
     ("lntx_a", "tx3v00", EDIT_A),
     ("lntx_b", "tx3v00", ({0: {0}}, {0: {0: b"f101y lead lineless"}}, {0: [(0, 0)]})),
 ]
-
 
 
 def general(db: bytes, tag: int):

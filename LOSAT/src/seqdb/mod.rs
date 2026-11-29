@@ -1614,6 +1614,22 @@ impl SeqDb {
         Ok(db)
     }
 
+    /// [`SeqDb::open_in`] with the lines that NCBI's constructor writes while it builds the OID
+    /// list ([`SeqDb::take_cerr`]) appended to `cerr`, also where the open then fails: NCBI writes
+    /// the line of an alias file's id list before the error of a later list (probe O4-4 of line
+    /// RG-F3: `blastdb_aliastool -db g4_sqff -seqidlist` of a list the new file does not find).
+    pub fn open_in_cerr(
+        name: &[u8],
+        seqtype: SeqType,
+        path: &SearchPath,
+        cerr: &mut Vec<Vec<u8>>,
+    ) -> Result<Self, SeqDbError> {
+        let db = Self::open_search_in(name, seqtype, path)?;
+        cerr.extend(db.take_cerr());
+        db.check_alias_values()?;
+        Ok(db)
+    }
+
     /// [`SeqDb::open_in`] without the errors of the alias files' counts, which depend on a
     /// list that the caller applies next ([`SeqDb::restrict`]); the caller then calls
     /// [`SeqDb::check_alias_values`] before it reads the database. The errors of the OID

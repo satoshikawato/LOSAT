@@ -553,7 +553,7 @@ const PSIBLAST_WARNINGS: &str = "Warning: [psiblast] Examining 5 or more matches
 /// NCBI's error of tblastx `-evalue 0`, in LOSAT's words, as the run ends with it.
 const EVALUE_0: &str =
     "LOSAT query/options error: expect value or cutoff score must be greater than zero\n\
-    Please refer to the LOSAT user manual.";
+    Please refer to the LOSAT user manual.\n";
 
 /// The query and the subject of the tblastx probes: the first 6,000 bytes of
 /// `tests/fasta/LC738868.fasta` and of `LC738869.fasta`.

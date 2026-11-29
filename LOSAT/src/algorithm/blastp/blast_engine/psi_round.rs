@@ -118,6 +118,8 @@ pub(super) fn search_rounds(
                 .filter(|_| batches.stop_batch.is_some())
             {
                 outputs.diagnostics.write_all(warnings)?;
+                write_stop_request()?;
+                super::write_request_posts(args, &mut *outputs.diagnostics)?;
                 delta.open_domain_side(&mut *outputs.diagnostics)?;
                 return Err(batches.stop.expect("stop").1);
             }
@@ -644,7 +646,7 @@ fn round_call_error(
         failure
             .utf8
             .as_ref()?
-            .post(database.seqdb(), args.app.ncbi_name())
+            .post(database.seqdb(), args.formatter_app().ncbi_name())
     });
     let titled = match database {
         Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
@@ -670,6 +672,262 @@ fn round_call_error(
 struct RoundOne {
     outcome: RoundOutcome,
     cdd_query: FastaRecord,
+}
+
+/// What `search_delta_batch` hands back to `run_queries`: each query's round-1 outcome, and the
+/// `EffectiveSearchSpace` contexts of the batch's first and last queries for
+/// `-export_search_strategy`'s options handle.
+struct DeltaBatch {
+    round_ones: Vec<RoundOne>,
+    first_searched: Option<crate::report::archive::SearchedContext0>,
+    last_searched: Option<crate::report::archive::SearchedContext0>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/build_archive.cpp:95-134
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:98-111
+/// Computes the archive/strategy `FirstContext` for a single deltablast round-1 call: because
+/// round 1's request uses service `delta_blast` (not `psi` in `BlastBuildArchive`),
+/// its ungapped `ka-block` comes from `kbp_std` (`contexts[0].karlin_params`), while its gapped
+/// `ka-block` comes from `kbp_gap` (which `CPsiBlast` aliases to `kbp_gap_psi`,
+/// `pssm_hooks::psi_karlin`).
+fn delta_call_context(searched: &super::SearchedCall<'_>) -> super::super::archive::FirstContext {
+    let first_contexts = super::FirstContexts {
+        contexts: &searched.contexts,
+        query_valid: &searched.query_valid,
+        searchsp: searched.args.searchsp,
+        exact_search_spaces: &searched.exact_search_spaces,
+        search_spaces: &searched.search_spaces,
+        request_spaces: None,
+        rps_gapped_k: None,
+        gapped_params: searched.gapped_params,
+        ungapped: searched.args.ungapped,
+    };
+    let mut context = first_contexts.first_context(0);
+    if let Some(psi) = searched.args.psi_search.as_deref() {
+        let karlin =
+            super::pssm_hooks::psi_karlin(psi, &searched.contexts, &searched.gapped_params);
+        if let Some((_, Some(gapped))) = context.karlin.as_mut() {
+            *gapped = karlin.gapped;
+        }
+    }
+    context
+}
+
+/// The `SearchedContext0` of one deltablast round-1 call (`None` if unsearched).
+fn delta_searched_context0(
+    searched: &super::SearchedCall<'_>,
+) -> Option<crate::report::archive::SearchedContext0> {
+    if searched
+        .query_batch_skipped
+        .first()
+        .copied()
+        .unwrap_or(true)
+    {
+        return None;
+    }
+    let context = delta_call_context(searched);
+    Some(crate::report::archive::SearchedContext0 {
+        space: context.context0_space,
+        query_length: context.context0_length,
+    })
+}
+
+/// Streams the Seq-aligns of every `(query, subject)` call of a deltablast round-1 batch into one
+/// `Blast4-archive` in query-major, subject-minor order.
+struct DeltaBatchAligns<'a> {
+    entries: &'a [(
+        DeltaCall<'a>,
+        super::SearchedCall<'a>,
+        super::CallPrefetch<'a>,
+    )],
+    searched_queries: &'a [FastaRecord],
+    database: Option<&'a super::database::BlastpDatabase>,
+    db_title: Option<&'a [u8]>,
+    gapped: bool,
+    program_type: Option<crate::report::record::ProgramType>,
+}
+
+impl crate::report::archive::AlignSource for DeltaBatchAligns<'_> {
+    fn write<E: crate::report::serial::encoder::Encoder>(
+        &mut self,
+        enc: &mut E,
+        flush: &mut dyn FnMut(&mut E),
+    ) -> Result<()> {
+        use crate::blastinput::app::Program;
+        use crate::report::record::{
+            HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord,
+        };
+        use crate::report::serial::seqalign::{write_seq_aligns, Segments};
+
+        let mut segments = Segments::default();
+        let mut subject_records: Vec<SubjectRecord<'_>> = Vec::new();
+        let mut hsp_records: Vec<HspRecord<'_>> = Vec::new();
+        for (call, searched, done) in self.entries {
+            let Some(hit_list) = searched.hit_lists.first().and_then(Option::as_ref) else {
+                continue;
+            };
+            let subjects = match (
+                searched.listed_subjects.as_ref(),
+                self.database,
+                self.db_title,
+            ) {
+                (Some(listed), Some(database), Some(title)) => SubjectNames::Database {
+                    ordinals: &listed.ordinals,
+                    oids: database.oid_map(),
+                    title,
+                    parsed: searched
+                        .titles
+                        .as_ref()
+                        .map_or(&[][..], super::database::HeldTitles::parsed),
+                },
+                _ => SubjectNames::Records(call.call_source.fasta_records()),
+            };
+            let query_slice = std::slice::from_ref(&self.searched_queries[call.query]);
+            let queries = QueryNames {
+                records: query_slice,
+                searched_lengths: &searched.query_lengths,
+                placements: &call.query_input.placements,
+            };
+            super::super::seqalign::query_records(
+                hit_list,
+                0,
+                &subjects,
+                &call.call_placements,
+                &done.engine_counts,
+                queries.placements.offset(0) as i32,
+                &mut subject_records,
+                &mut hsp_records,
+            );
+            let query = queries.record(0);
+            let run = RunRecord {
+                program: Program::Blastp,
+                db_title: subjects.db_title(),
+                gapped: self.gapped,
+                program_type: self.program_type,
+            };
+            write_seq_aligns(
+                enc,
+                &run,
+                &query,
+                &subject_records,
+                &hsp_records,
+                &mut segments,
+                |enc| flush(enc),
+            );
+        }
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
+/// Writes one `Blast4-archive` for a deltablast round-1 query batch across all its `(query,
+/// subject)` calls: `ka-blocks` and `search-stats` come from the batch's first result
+/// (`(*results)[0]`), while `EffectiveSearchSpace` in `algorithm-options` is the space left in the
+/// shared options handle by the batch's last query (`prefetched.last()`).
+#[allow(clippy::too_many_arguments)]
+fn write_delta_batch_archive(
+    args: &ResolvedBlastpArgs,
+    plan: &PsiRoundPlan,
+    modes: RoundModes,
+    batch_queries: std::ops::Range<usize>,
+    searched_queries: &[FastaRecord],
+    query_input: &seq_range::QueryInput,
+    subject_source: BlastpSubjectSource<'_>,
+    prefetched: &[(
+        DeltaCall<'_>,
+        super::SearchedCall<'_>,
+        super::CallPrefetch<'_>,
+    )],
+    last_searched: Option<crate::report::archive::SearchedContext0>,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    let Some((_, first_searched, _)) = prefetched.first() else {
+        return Ok(());
+    };
+    let mut has_archive = false;
+    for format in outputs.formats.iter() {
+        if !format.refusal.refused() && super::blastp_is_archive(format.outfmt) {
+            has_archive = true;
+            break;
+        }
+    }
+    if !has_archive {
+        return Ok(());
+    }
+    let handle = args
+        .archive
+        .as_ref()
+        .expect("a BLAST archive request has its handle");
+    let first_ctx = delta_call_context(first_searched);
+    let ka_blocks = match &first_ctx.karlin {
+        Some((ungapped, gapped)) => [
+            crate::report::archive::ka_block(ungapped, false),
+            gapped
+                .as_ref()
+                .map_or(crate::report::archive::KaBlock::missing(true), |gapped| {
+                    crate::report::archive::ka_block(gapped, true)
+                }),
+        ],
+        None => [
+            crate::report::archive::KaBlock::missing(false),
+            crate::report::archive::KaBlock::missing(true),
+        ],
+    };
+    let round = crate::report::archive::ArchiveRound {
+        number: if plan.num_iterations == 1 { 0 } else { 1 },
+        comp_based_stats: Some(match modes.pssm_round {
+            BlastpCompositionMode::NoCompositionBasedStats => 0,
+            BlastpCompositionMode::CompositionBasedStats => 1,
+            BlastpCompositionMode::CompositionMatrixAdjust => 2,
+            BlastpCompositionMode::ForceFullMatrixAdjust => 3,
+        }),
+    };
+    let database = subject_source.database();
+    let pairwise_database =
+        database.map(|db| db.pairwise_database_masked(args.db_mask_resolved.as_ref()));
+    let db_title = pairwise_database.as_ref().map(|p| p.definition.as_slice());
+    let request_subjects = database.is_none().then(|| subject_source.fasta_records());
+    let requests = super::super::archive::requests(request_subjects, args.lcase_masking, None);
+    let first_placement = query_input.placements.get(batch_queries.start);
+    let batch_slice = &searched_queries[batch_queries];
+    for format in outputs.formats.iter_mut() {
+        if format.refusal.refused() || !super::blastp_is_archive(format.outfmt) {
+            continue;
+        }
+        handle.set_muted(false);
+        let written = requests.with_batch(batch_slice, first_placement, |request| {
+            let batch = crate::report::archive::BatchArchive {
+                request: *request,
+                masks: &[],
+                ka_blocks,
+                search_space: first_ctx.search_space,
+                length_adjustment: first_ctx.length_adjustment,
+                searched_space: last_searched,
+                round: Some(round),
+            };
+            let mut aligns = DeltaBatchAligns {
+                entries: prefetched,
+                searched_queries,
+                database,
+                db_title,
+                gapped: !args.ungapped,
+                program_type: args.app.program_type(),
+            };
+            let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
+            crate::report::archive::write_archive(
+                handle,
+                &batch,
+                &mut aligns,
+                &mut writer,
+                &mut *outputs.diagnostics,
+            )?;
+            writer.flush()?;
+            Ok(())
+        });
+        format.refusal.check(written)?;
+    }
+    Ok(())
 }
 
 /// A call of deltablast's round 1 of a batch (`search_delta_batch`), held from its search to its
@@ -714,6 +972,8 @@ struct DomainCall<'d> {
     subject_placements: seq_range::Placements,
     /// The query's final hit list of the batch's domain search (`CddDomains::list`).
     lists: &'d [Option<BlastpHitList>],
+    /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
+    gapped_k: Option<&'d [f64]>,
 }
 
 impl DomainCall<'_> {
@@ -756,7 +1016,10 @@ impl DomainCall<'_> {
             strategy_next: None,
             call_requests: None,
             x_plan_blocks: false,
-            domain_results: Some(self.lists),
+            domain_results: Some(super::DomainResults {
+                lists: self.lists,
+                gapped_k: self.gapped_k,
+            }),
         }
     }
 }
@@ -781,7 +1044,7 @@ fn search_delta_batch(
     carried_ascii: &mut Option<Vec<(&'static str, KarlinBlk)>>,
     calls: &mut usize,
     outputs: &mut ReportOutputs<'_>,
-) -> Result<Vec<RoundOne>> {
+) -> Result<DeltaBatch> {
     let RoundsRun {
         args,
         plan,
@@ -852,13 +1115,24 @@ fn search_delta_batch(
         query_input.range_length,
         pool,
         &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        subject_source.database(),
     )?;
     // `-show_domain_hits`: the calls of the domain sections (`DomainReports`), with deltablast's
-    // `-db` as NCBI keeps it for outfmt 7.
-    let database_name = subject_source
-        .database()
-        .map_or_else(Vec::new, |database| database.name().to_vec());
-    let domain_reports = delta.domain_reports(args, &database_name, &domains);
+    // `-db` and formatting options. With `-num_iterations 1` and only archive formats requested,
+    // NCBI writes only the archive and neither prefetches nor formats domain results
+    // (`deltablast_app.cpp:360-362`).
+    let one_round = plan.num_iterations == 1;
+    let all_archive = !outputs.formats.is_empty()
+        && outputs
+            .formats
+            .iter()
+            .all(|format| format.refusal.refused() || super::blastp_is_archive(format.outfmt));
+    let domain_reports = if one_round && all_archive {
+        None
+    } else {
+        delta.domain_reports(args, subject_source.database(), &domains, one_round)
+    };
     let results = RoundResults::of(args, 1, subject_source);
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
@@ -866,7 +1140,6 @@ fn search_delta_batch(
     // section, then its results; with rounds every query's domain section, then the results
     // (the batch is one query, but with `-num_iterations 0`). `formatted` numbers them from the
     // run's results formatted before (`calls`, `m_QueriesFormatted`), each domain section one.
-    let one_round = plan.num_iterations == 1;
     let sections = usize::from(domain_reports.is_some());
     let per_query = sections + results.count;
     let domain_formatted =
@@ -1023,6 +1296,7 @@ fn search_delta_batch(
                 query_input: round_query_input(query_input, query, &query_records[ordinal]),
                 subject_placements: seq_range::Placements::default(),
                 lists: std::slice::from_ref(domains.list()),
+                gapped_k: domains.gapped_k().map(std::slice::from_ref),
             };
             let searched = search_call(
                 domain.args.clone(),
@@ -1128,8 +1402,54 @@ fn search_delta_batch(
             }
         }
     }
-    // The reports in the order of `formatted`.
+    let first_searched = prefetched
+        .first()
+        .and_then(|(_, searched, _)| delta_searched_context0(searched));
+    let last_searched = prefetched
+        .iter()
+        .rev()
+        .find_map(|(_, searched, _)| delta_searched_context0(searched));
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418,492-496
+    // When `-num_iterations != 1`, NCBI formats `-show_domain_hits` before `DoPsiBlastIterations`
+    // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
+    // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
+    if !one_round {
+        while let Some((call, searched, done)) = domain_sections.next() {
+            let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            let reported = report_call(
+                searched,
+                done,
+                std::slice::from_ref(&searched_queries[call.query]),
+                domain.subject_source(),
+                outputs,
+                pool,
+                &call.ranges(query_records),
+                &call.reports(batches, searched_queries, prefetch_scope),
+            );
+            if let Err(error) = reported {
+                return Err(domain_call_error(
+                    error,
+                    domain,
+                    call.formatted.max(1),
+                    outputs,
+                )?);
+            }
+        }
+    }
+    write_delta_batch_archive(
+        args,
+        plan,
+        modes,
+        batch_queries.clone(),
+        searched_queries,
+        query_input,
+        subject_source,
+        &prefetched,
+        last_searched,
+        outputs,
+    )?;
+    // The remaining reports in the order of `formatted`.
     let mut rounds = prefetched.into_iter().peekable();
     let mut outcomes = Vec::with_capacity(cdd_queries_out.len());
     loop {
@@ -1208,11 +1528,15 @@ fn search_delta_batch(
         }
     }
     *calls += ids.len() * per_query;
-    Ok(outcomes
-        .into_iter()
-        .zip(cdd_queries_out)
-        .map(|(outcome, cdd_query)| RoundOne { outcome, cdd_query })
-        .collect())
+    Ok(DeltaBatch {
+        round_ones: outcomes
+            .into_iter()
+            .zip(cdd_queries_out)
+            .map(|(outcome, cdd_query)| RoundOne { outcome, cdd_query })
+            .collect(),
+        first_searched,
+        last_searched,
+    })
 }
 
 /// The rounds of every searched batch's query on `pool`, then the epilog (`epilog`).
@@ -1298,11 +1622,23 @@ fn run_queries(
             Some(_) => batches.searched_span(first_query),
             None => first_query..first_query + 1,
         };
-        let round_ones = match delta {
+        let (round_ones, delta_first_searched, delta_last_searched) = match delta {
             Some(delta) => {
                 outputs
                     .diagnostics
                     .write_all(&batches.warnings[first_query])?;
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297
+                // deltablast writes one search strategy request per query batch, before
+                // `CDeltaBlast::Run`.
+                if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests) {
+                    requests.write(
+                        strategy,
+                        first_query,
+                        &searched_queries[batch_queries.clone()],
+                        query_input.placements.get(first_query),
+                    )?;
+                    super::write_request_posts(args, &mut *outputs.diagnostics)?;
+                }
                 if plan.num_iterations != 1 {
                     carried_ascii = None;
                 }
@@ -1319,7 +1655,7 @@ fn run_queries(
                     pool,
                     modes,
                 };
-                search_delta_batch(
+                let done = search_delta_batch(
                     &run,
                     delta,
                     batch_queries.clone(),
@@ -1328,11 +1664,13 @@ fn run_queries(
                     &mut carried_ascii,
                     &mut calls,
                     outputs,
-                )?
+                )?;
+                (done.round_ones, done.first_searched, done.last_searched)
             }
-            None => Vec::new(),
+            None => (Vec::new(), None, None),
         };
         let mut round_ones = round_ones.into_iter();
+        let mut ran_later_round = false;
         // A one-round deltablast batch's last PSSM (`-save_pssm_after_last_round`, of its first
         // query's round 1): its messages, the PSSM and the ancillary data it was made with.
         let mut batch_last = None;
@@ -1389,8 +1727,10 @@ fn run_queries(
             // (`CallRequests::take_posts`); the later rounds' calls find all three done. NCBI's
             // handle keeps the last round's space, which is round 1's: every round's effective
             // lengths read the same `kbp_gap_std` (blast_setup.c:766-768).
-            if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests) {
-                requests.write(strategy, query, records, placement)?;
+            if delta.is_none() {
+                if let (Some(strategy), Some(requests)) = (args.strategy.as_ref(), requests) {
+                    requests.write(strategy, query, records, placement)?;
+                }
             }
             // deltablast: round 1 was the batch's (`search_delta_batch`): its outcome, and the
             // query of its PSSM's Bioseq, that of the later PSSMs and of round 2
@@ -1448,7 +1788,7 @@ fn run_queries(
                             }
                             _ => {}
                         }
-                        let round_args = pssm_round_args(
+                        let mut round_args = pssm_round_args(
                             args,
                             modes,
                             pssm.as_ref(),
@@ -1460,6 +1800,12 @@ fn run_queries(
                             cdd_query.as_ref(),
                             delta.and(placement).map(|_| record),
                         )?;
+                        // deltablast writes its one batch strategy request before round 1 and
+                        // notes the batch's searched space once after its rounds (`run_queries`).
+                        if delta.is_some() {
+                            round_args.strategy = None;
+                            ran_later_round = true;
+                        }
                         let results = RoundResults::of(args, round, subject_source);
                         let mut first_outcome: Option<RoundOutcome> = None;
                         for result_index in 0..results.count {
@@ -1634,6 +1980,18 @@ fn run_queries(
                 ));
             }
             write_round_pssm(args, &mut files, &last, outputs)?;
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297,326,536
+        // Update the shared options handle carried into the next batch's search strategy request:
+        // when round 2+ ran on the batch's first query its search set `EffectiveSearchSpace` last;
+        // otherwise round 1's last query left its space in the handle.
+        if let (Some(_), Some(strategy)) = (delta, args.strategy.as_ref()) {
+            let searched = if ran_later_round {
+                delta_first_searched
+            } else {
+                delta_last_searched
+            };
+            strategy.note_searched(batch_queries.clone(), searched)?;
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

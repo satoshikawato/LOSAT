@@ -58,24 +58,20 @@ impl BlastpApp {
 
     /// The program's name in NCBI's messages (`Warning: [psiblast] ...`) and reports
     /// (`# PSIBLAST 2.17.0+` in upper case): its application's name
-    /// (`options::RequestKind::application`, the table of the names), except deltablast's: its
-    /// options handle is psiblast's (`request_kind`), its name its own. The archive and the search
-    /// strategy of deltablast, which LOSAT refuses, will need a `RequestKind` of their own
-    /// (item PS15b-3); until then `request_kind().application()` is not deltablast's name.
+    /// (`options::RequestKind::application`, the table of the names).
     pub fn ncbi_name(self) -> &'static str {
-        match self {
-            BlastpApp::Deltablast => "deltablast",
-            _ => self.request_kind().application(),
-        }
+        self.request_kind().application()
     }
 
     /// The program type of the app's Seq-aligns where BLASTP does not name it
-    /// (`RunRecord::program_type`): psiblast's (every round) and rpsblast's.
+    /// (`RunRecord::program_type`): psiblast's (every round), deltablast's (every round), and
+    /// rpsblast's.
     pub fn program_type(self) -> Option<crate::report::record::ProgramType> {
         use crate::report::record::ProgramType;
         match self {
             BlastpApp::Blastp => None,
-            BlastpApp::Psiblast | BlastpApp::Deltablast => Some(ProgramType::PsiBlast),
+            BlastpApp::Psiblast => Some(ProgramType::PsiBlast),
+            BlastpApp::Deltablast => Some(ProgramType::DeltaBlast),
             BlastpApp::Rpsblast => Some(ProgramType::RpsBlast),
         }
     }
@@ -85,7 +81,8 @@ impl BlastpApp {
         use crate::report::archive::options::RequestKind;
         match self {
             BlastpApp::Blastp => RequestKind::Blastp,
-            BlastpApp::Psiblast | BlastpApp::Deltablast => RequestKind::Psiblast,
+            BlastpApp::Psiblast => RequestKind::Psiblast,
+            BlastpApp::Deltablast => RequestKind::Deltablast,
             BlastpApp::Rpsblast => RequestKind::Rpsblast,
         }
     }
@@ -848,6 +845,19 @@ impl ResolvedBlastpArgs {
             .map_or(self.scoring.matrix, |formatter| formatter.matrix)
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
+    /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
+    /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
+    /// (`domain_formatter`), the search's otherwise.
+    pub(crate) fn shown_matrix_name(&self) -> &str {
+        self.domain_formatter
+            .as_deref()
+            .map_or(self.matrix_name.as_str(), |formatter| {
+                formatter.matrix_name.as_str()
+            })
+    }
+
     fn compute_traceback_hitlist_size(&self) -> usize {
         match self.app {
             // RPS-BLAST's traceback keeps `hitlist_size` lists per volume (`s_RPSComputeTraceback`,
@@ -889,6 +899,21 @@ impl ResolvedBlastpArgs {
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:351-365,490-497,538-544
+    /// Whether this run calls `BlastFormatter_PreFetchSequenceData` before `WriteArchive`: always
+    /// in `psiblast`, and in `deltablast` when `-num_iterations` is not 1 (`DoPsiBlastIterations`).
+    pub(crate) fn archive_after_prefetch(&self) -> bool {
+        match self.app {
+            BlastpApp::Psiblast => true,
+            BlastpApp::Deltablast => self
+                .psi_rounds
+                .as_ref()
+                .is_some_and(|plan| plan.num_iterations != 1),
+            BlastpApp::Blastp | BlastpApp::Rpsblast => false,
         }
     }
 }
@@ -1061,12 +1086,31 @@ impl BlastpArgs {
             crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
         });
         let request_kind = self.app.request_kind();
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
+        // With `-show_domain_hits` and `-num_iterations` other than 1, `-outfmt 11` falls through
+        // to pairwise formatting for the domain section, so `-html` builds HTML links.
+        let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
+            && self
+                .psiblast_pssm
+                .as_ref()
+                .and_then(|p| p.rounds)
+                .is_some_and(|rounds| rounds != 1)
+            && choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let html_formats: &[i32] = if domain_pairwise_html {
+            &[
+                choice.number,
+                crate::blastinput::app::output_format::PAIRWISE,
+            ]
+        } else {
+            &[choice.number]
+        };
         let html = crate::blastinput::app::html_links(
             self.html,
             request_kind,
             request_kind,
             db_name_bytes.as_deref(),
-            &[choice.number],
+            html_formats,
         )?;
         // The hit list size and the counts of the pairwise report
         // (`blastinput::report_counts`), with the handler's warnings.

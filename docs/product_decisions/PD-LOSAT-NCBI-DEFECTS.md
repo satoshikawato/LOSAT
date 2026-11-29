@@ -5525,17 +5525,42 @@ NCBI writes past its array.
     hit's cells at the range's own coordinates (q minus the range's start), which is the alignment NCBI builds when
     the range's letters are given as a query of their own, and otherwise takes NCBI's steps. So its PSSM files are
     those of NCBI's run of the range's letters as their own query, and so are its report's coordinates, scores and
-    E-values. Its reports show the range as NCBI's reports of the ranges it completes show them: the range's
-    coordinates, `Length=` of the record, and the letters of the record at the range's coordinates. Its domain
-    section (`-show_domain_hits`) is rpsblast `-query_loc`'s. The rule is decided per query by NCBI's index, not by
+    E-values. Its reports show the range as NCBI's reports of the ranges it completes show them (`db.dl.r2.ql1.*`,
+    `db.dl.r2.qlt5.*`, `db.dl.r2.qld2.*`):
+    - **Pairwise, query-anchored and HTML (`-outfmt` 0 to 4, `-html`):** the range's coordinates, `Length=` of the
+      whole record, and the letters of the record at the range's coordinates.
+    - **Tabular and CSV (`-outfmt` 6, 7, 10, 20):** the range's coordinates, `qlen` of the range as given, and any
+      letter-reading fields from the record's letters at the range's coordinates.
+    - **BLAST XML (`-outfmt` 5):** `<BlastOutput_query-len>` and `<Iteration_query-len>` of the range's length (cut
+      to the record's end), `<Hsp_query-from>` / `<Hsp_query-to>` in the range's coordinates, and `<Hsp_qseq>`,
+      `<Hsp_identity>`, `<Hsp_positive>` and `<Hsp_midline>` from the record's letters at the range's coordinates.
+    - **ASN.1 and JSON Seq-annot (`-outfmt` 8, 9, 12):** 0-based range coordinates in `starts`, the engine's
+      `num_ident` and `num_positives` on the searched range, and `hsp_percent_coverage` against the range's length
+      (reading no query letter from the record, so byte-identical to NCBI's run of the range's letters as their own
+      query).
+    - **BLAST Archive (`-outfmt` 11) and `-export_search_strategy`:** the `Blast4-request` (round 1 archive and the
+      exported strategy, which NCBI itself writes before crashing) holds the whole query record in `queries
+      bioseq-set` and the 0-based range `RequiredStart` / `RequiredEnd` in `program-options`; round 1's archive
+      `results` (`alignments`, `ka-blocks`, `search-stats`) and `EffectiveSearchSpace` are those of the range's
+      search (matching NCBI's run of the range's letters as their own query), and round 2+'s archive holds the
+      range-length PSSM in `queries pssm` without `RequiredStart` / `RequiredEnd`.
+    - **Organism report (`-outfmt` 18, plain and `-html`):** `Query=` with the whole record's `Length=` and the
+      hits of the range's search.
+    - **Domain section (`-show_domain_hits`):** rpsblast `-query_loc`'s report in the record's coordinates across
+      the formats above (omitted in `-outfmt 11` for `-num_iterations 1`, and preceding the archives as pairwise when
+      `-num_iterations` is not 1, as in NCBI).
+    The rule is decided per query by NCBI's index, not by
     whether NCBI happened to crash. Fixtures (`ncbi-near` rows: NCBI's run of the range's letters as their own
-    query, in the fields that read no query letter, with the PSSM files): `db.dl.ql.dd300.s6`,
-    `db.dl.ql.dd300.pssm`, `db.dl.ql.dd933.s6`, `db.dl.ql.serp2.s6`, `db.dl.ql.serp100.s6`, `db.dl.ql.serp10.s6`,
-    `db.dl.ql.serp300.s6`, `db.dl.ql.head701.s6`, `db.dl.ql.m100.s6`, `db.dl.ql.m100.pssm`,
-    `db.dl.ql.s.serp100.s6`. The tests of `LOSAT/tests/deltablast_query_loc.rs` check the same with
-    `-show_domain_hits` (`a_range_past_ncbis_alignment_writes_the_domain_rows_of_the_range_and_the_rows_of_its_letters`)
-    and in a batch where one query's cells stay in their rows, which keeps NCBI's placement, NCBI's run of that
-    query alone with the range (`a_batch_of_ranges_keeps_each_querys_placement`). Code:
+    query, in the fields that read no query letter, with the PSSM files, and in Seq-annot/no-hit XML):
+    `db.dl.ql.dd300.s6`, `db.dl.ql.dd300.pssm`, `db.dl.ql.dd933.s6`, `db.dl.ql.serp2.s6`, `db.dl.ql.serp100.s6`,
+    `db.dl.ql.serp10.s6`, `db.dl.ql.serp300.s6`, `db.dl.ql.head701.s6`, `db.dl.ql.m100.s6`, `db.dl.ql.m100.pssm`,
+    `db.dl.ql.s.serp100.s6`, `db.dl.r2.qle.dd300.8`, `db.dl.r2.qle.dd300.9`, `db.dl.r2.qle.dd300.12`,
+    `db.dl.r2.qle.dd300.s10`, `db.dl.r2.qle.dd300.s20`, `db.dl.r2.qle.dd300.it0.8`, `db.dl.r2.qle.dd300.it2.8`,
+    `db.dl.r2.qle.s10_200.8`, `db.dl.r2.qle.s10_200.12`, `db.dl.r2.qle.s10_20.5`. The tests of
+    `LOSAT/tests/deltablast_query_loc.rs` and `LOSAT/tests/deltablast_archive_roundtrip.rs` check the same with
+    `-show_domain_hits`, `-outfmt 5`, `-outfmt 11`, `-export_search_strategy`, `blast_formatter` round trips, and in
+    a batch where one query's cells stay in their rows, which keeps NCBI's placement, NCBI's run of that query alone
+    with the range (`a_batch_of_ranges_keeps_each_querys_placement`). Code:
     `rps_search::cdd_input::build_msa`.
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)

@@ -2268,9 +2268,12 @@ impl BlastpReport {
         )
     }
 
-    /// The report as the first format of a run of `app` that NCBI's prefetch of each query batch
+    /// The report as the first format of a run that NCBI's prefetch of each query batch
     /// asks (`shared::PrefetchFormat`, the one owner of whether a batch prefetches).
-    fn prefetch_format(self, app: BlastpApp) -> crate::algorithm::common::database::PrefetchFormat {
+    fn prefetch_format(
+        self,
+        archive_after_prefetch: bool,
+    ) -> crate::algorithm::common::database::PrefetchFormat {
         use crate::blastinput::app::output_format::{
             ARCHIVE_FORMAT, JSON, JSON_S, TABULAR, TABULAR_WITH_COMMENTS, XML, XML2, XML2_S,
         };
@@ -2296,19 +2299,21 @@ impl BlastpReport {
                 },
                 BlastpReport::Archive => ARCHIVE_FORMAT,
             },
-            app.request_kind(),
+            archive_after_prefetch,
         )
     }
 
     /// Whether NCBI prefetches the subjects that each query batch reports before the batch's
     /// reports (outfmt 0 to 7 and 13 to 18, 10 and 20 as 6 and 7; with
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's archive 11,
-    /// `database::prefetches_subjects`): as the call's first
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` also 8, 9 and 12, and psiblast's / multi-round
+    /// deltablast's archive 11, `database::prefetches_subjects`): as the call's first
     /// report, the posts of that prefetch go with the query warnings. The archive of the other
     /// applications fetches nothing; the XML2 and JSON `Hit`s write only the texts of their own
     /// lookups (`database::RowLookups::Taxids`).
-    fn prefetches_subjects(self, app: BlastpApp) -> bool {
-        crate::algorithm::common::database::prefetches_subjects(Some(self.prefetch_format(app)))
+    fn prefetches_subjects(self, archive_after_prefetch: bool) -> bool {
+        crate::algorithm::common::database::prefetches_subjects(Some(
+            self.prefetch_format(archive_after_prefetch),
+        ))
     }
 
     /// Whether the report reads the sequence that NCBI's formatters find by a subject's Seq-align
@@ -2338,14 +2343,19 @@ impl BlastpReport {
     /// read the aligned letters of the subjects from that scope for a PSSM, whatever the format,
     /// where the call can make one (`psi_reads`, `psi_reads_scope`; review 3 of line RG-KB item
     /// 12, F1).
-    fn resolve_subjects(formats: &[BlastpReport], app: BlastpApp, psi_reads: bool) -> bool {
+    fn resolve_subjects(
+        formats: &[BlastpReport],
+        app: BlastpApp,
+        archive_after_prefetch: bool,
+        psi_reads: bool,
+    ) -> bool {
         (app.is_psi() && psi_reads)
             || formats.iter().any(|format| format.reads_subjects())
             || (formats
                 .first()
-                .is_some_and(|format| format.prefetches_subjects(app))
+                .is_some_and(|format| format.prefetches_subjects(archive_after_prefetch))
                 && !crate::algorithm::common::database::prefetch_always_off(
-                    report_prep::prefetch_format(app, formats),
+                    report_prep::prefetch_format(archive_after_prefetch, formats),
                 ))
     }
 
@@ -5097,6 +5107,25 @@ fn open_search_database(
     ) {
         phi_hooks::note_handle_sets(handle)?;
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
+    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
+    // options handle (`delta_hooks::note_handle_sets`), with `-db` and with `-subject`.
+    if let (Some(_), Some(handle)) = (
+        resolved.delta.as_deref(),
+        args.archive
+            .as_ref()
+            .map(crate::report::archive::ArchiveHandle::options)
+            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
+    ) {
+        if matches!(
+            resolved.comp_based_stats.mode,
+            BlastpCompositionMode::CompositionMatrixAdjust
+                | BlastpCompositionMode::ForceFullMatrixAdjust
+        ) {
+            delta_hooks::note_handle_sets(handle)?;
+        }
+    }
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
@@ -6450,9 +6479,9 @@ fn blastp_xml_matrix_failure(
 ) -> Option<crate::report::blast_xml::matrix::XmlMatrixFailure> {
     crate::report::blast_xml::matrix::xml_formatting_failure(
         outputs.formats.iter().map(|format| format.outfmt),
-        &args.matrix_name,
+        args.shown_matrix_name(),
         !database,
-        args.app
+        args.formatter_app()
             .program_type()
             .is_some_and(crate::report::record::ProgramType::is_iterative),
     )
@@ -7057,7 +7086,7 @@ fn search(
                                 .map(|choice| {
                                     crate::algorithm::common::database::PrefetchFormat::of(
                                         choice.number,
-                                        args.app.request_kind(),
+                                        args.archive_after_prefetch(),
                                     )
                                 }),
                         )
@@ -9140,6 +9169,15 @@ fn reports_then_batch_error(
     error
 }
 
+/// The domain search's results handed to a `-show_domain_hits` formatting call
+/// (`BlastpReports::domain_results`): each query's hit list and its RPS gapped K
+/// (`CCmdLineBlastXMLReportData::GetKappa`).
+#[derive(Clone, Copy)]
+struct DomainResults<'a> {
+    lists: &'a [Option<BlastpHitList>],
+    gapped_k: Option<&'a [f64]>,
+}
+
 /// What the reports of the searched batches need besides the search: the reader's
 /// messages before each query's report (`read_query_batches`) and whether the reports end
 /// with the epilog.
@@ -9203,11 +9241,11 @@ struct BlastpReports<'a> {
     /// block of the block search (whose plan was made for all queries), a query chunk, a block of
     /// the preliminary stage, a psiblast round or the batches before a failing one.
     x_plan_blocks: bool,
-    /// deltablast `-show_domain_hits`: the domain search's final hit list of each query of a
-    /// domain section's call (`delta_hooks::DomainSide::report_calls`), which the call's RPS step
+    /// deltablast `-show_domain_hits`: the domain search's final hit list and gapped K of each
+    /// query of a domain section's call (`delta_hooks::DomainReports`), which the call's RPS step
     /// takes in place of a search of its own (`prelim_run::run_preliminary`; NCBI formats the
     /// domain search's results, `CDeltaBlast::GetDomainResults`). `None` for every other call.
-    domain_results: Option<&'a [Option<BlastpHitList>]>,
+    domain_results: Option<DomainResults<'a>>,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -9969,8 +10007,12 @@ fn x_lookup_after_prelim(
 enum PrelimOnly<'a> {
     Chunk(&'a mut Vec<Option<BlastpHitList>>),
     /// deltablast's domain search (`delta_hooks`): the RPS engine's whole search is its
-    /// preliminary stage, so the lists it hands over are the search's final ones.
-    Domain(&'a mut Vec<Option<BlastpHitList>>),
+    /// preliminary stage, so the lists and per-query gapped K it hands over are the search's final
+    /// ones.
+    Domain {
+        lists: &'a mut Vec<Option<BlastpHitList>>,
+        gapped_k: &'a mut Vec<f64>,
+    },
     /// The block's lists, and what the call of all queries made once for all its blocks: its
     /// subjects, encoded, with `-lcase_masking` their scan ranges (`x_soft_subject`), and the
     /// block's query frames (SEG made once); `first_query`: the index among the call's queries of
@@ -9996,9 +10038,13 @@ impl PrelimOnly<'_> {
         self,
         mut preliminary_hit_lists: Vec<Option<BlastpHitList>>,
         mut x_compact_hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>>,
+        rps_gapped_k: Option<Vec<f64>>,
     ) {
         match self {
-            PrelimOnly::Domain(domain_lists) => *domain_lists = preliminary_hit_lists,
+            PrelimOnly::Domain { lists, gapped_k } => {
+                *lists = preliminary_hit_lists;
+                *gapped_k = rps_gapped_k.unwrap_or_default();
+            }
             PrelimOnly::Chunk(chunk_lists) => {
                 // A chunk's lists leave as `BlastpHitList`s of full HSPs, so the chunk merge
                 // (`query_split.rs`) reads what it reads from a search without chunks.
@@ -10220,7 +10266,12 @@ fn resolve_seen_queries(
     let (Some(titles), Some(scopes), true) = (
         listed_titles,
         reports.query_scopes,
-        BlastpReport::resolve_subjects(requested_formats, args.app, psi_reads),
+        BlastpReport::resolve_subjects(
+            requested_formats,
+            args.app,
+            args.archive_after_prefetch(),
+            psi_reads,
+        ),
     ) else {
         return Ok(());
     };
@@ -10828,7 +10879,7 @@ fn search_call<'a>(
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {
-        prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists);
+        prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists, rps_gapped_k);
         // EXPERIMENT (LOSAT_X_BPLKPAHEAD), item SC2d: the last query chunk of its block's split batch
         // (`XAheadBlock::x_last_table`): no scan of the block runs any more; the pool's arrays of
         // initial hits are freed and the chunk's flat table's vectors go to the next block's build,
@@ -11191,7 +11242,7 @@ fn search_call<'a>(
     // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
     // with the reader messages of the batch, before its first query's report (`report_call`).
     if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.app.ncbi_name()) {
+        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -11989,7 +12040,7 @@ fn report_call(
             .map_or_else(Vec::new, CallRequests::take_posts),
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        reads.header_read(args.app.ncbi_name()),
+        reads.header_read(args.formatter_app().ncbi_name()),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {
         if let Some(after) = query_posts.get_mut(query).filter(|_| !posts.is_empty()) {
@@ -12064,6 +12115,17 @@ fn report_call(
     {
         // A format that failed alone writes nothing more; the next takes the warnings.
         if format.refusal.refused() {
+            continue;
+        }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+        // deltablast's round 1 writes one archive for the whole query batch in
+        // `psi_round::search_delta_batch`, not one per query or subject call; with one round,
+        // `-show_domain_hits` skips domain results for `-outfmt 11` (`skip_archive`).
+        if outfmt == BlastpReport::Archive
+            && (args.domain_formatter.is_some()
+                || (args.app == BlastpApp::Deltablast
+                    && reports.psi_round.is_some_and(|io| io.state.number() == 1)))
+        {
             continue;
         }
         // NCBI makes the titles of the subjects that the pairwise report shows, those with hits

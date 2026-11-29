@@ -333,15 +333,17 @@ where
     if let (Some(_), Some(given)) = (args.rps_search.as_deref(), reports.domain_results) {
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:90
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:253-269
         // A domain section of deltablast's `-show_domain_hits`: the results are those of the
         // domain search of the query's batch (`CDeltaBlast::GetDomainResults`), not a search of
-        // the call's own. Their footer's gapped K is then the matrix table's
-        // (`rps_gapped_k` stays `None`): deltablast's formatter prints `kbp_gap_psi`, which
-        // `BlastSetup_ScoreBlkInit` copied from the table's block before the RPS traceback set
-        // `kbp_gap_std`'s K.
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:115-120
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:462-470
-        for (index, (slot, list)) in preliminary_hit_lists.iter_mut().zip(given).enumerate() {
+        // the call's own. `rps_gapped_k` keeps the domain search's `kbp_gap_std->K` so XML
+        // (`CCmdLineBlastXMLReportData::GetKappa`) reports it, while `report_write::write_pairwise`
+        // omits it for the outfmt 0 footer (which prints `kbp_gap_psi->K`, the matrix table's).
+        for (index, (slot, list)) in preliminary_hit_lists
+            .iter_mut()
+            .zip(given.lists)
+            .enumerate()
+        {
             slot.clone_from(list);
             // The batch's search numbered its own queries (lists, HSPs and their contexts, one
             // context per protein query); this call has one query per list.
@@ -353,6 +355,7 @@ where
                 }
             }
         }
+        rps_gapped_k = given.gapped_k.map(|k| k.to_vec());
         rps_multi_volume = false;
     } else if let Some(rps) = args.rps_search.as_deref() {
         let run = rps_hooks::RpsSearchRun {

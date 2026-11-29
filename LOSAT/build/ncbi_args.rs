@@ -164,12 +164,9 @@ const REFUSED: &[(&str, &str, Refused)] = &[
     ("psiblast", "import_search_strategy", Refused::Read(None)),
     ("psiblast", "remote", Refused::Read(None)),
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
-    // deltablast (items PS13a and PS13b): the search strategy file and the archive are PS15b-3's,
-    // and the arguments of every program that LOSAT does not run (`-html`, the remote options,
-    // `-import_search_strategy`).
+    // deltablast (items PS13a, PS13b and PS15b-3): the arguments of every program that LOSAT does
+    // not run (the remote options, `-import_search_strategy`).
     ("deltablast", "entrez_query", Refused::Read(None)),
-    ("deltablast", "export_search_strategy", Refused::Read(None)),
-    ("deltablast", "html", Refused::Read(None)),
     ("deltablast", "import_search_strategy", Refused::Read(None)),
     ("deltablast", "remote", Refused::Read(None)),
     (

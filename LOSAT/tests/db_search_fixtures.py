@@ -1423,10 +1423,13 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     range's letters as their own query). Both rows have the same PSSM `files` kind."""
     if not (xinclude.wants_pssm(row) and xinclude.wants_pssm(source)) or row["files"] != source["files"]:
         raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has other files ({source.get('files', '')!r})")
+    new, _ = xinclude.pssm_files(FROZEN, source["row_id"])
+    if not new:
+        raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has no frozen PSSM files")
     old, _ = xinclude.pssm_files(FROZEN, row["row_id"])
     for name, _ in old:
         (FROZEN / name).unlink()
-    for name, data in xinclude.pssm_files(FROZEN, source["row_id"])[0]:
+    for name, data in new:
         (FROZEN / (row["row_id"] + name[len(source["row_id"]):])).write_bytes(data)
     row.update(side_sha256=source.get("side_sha256", ""))
 

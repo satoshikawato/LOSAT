@@ -124,3 +124,64 @@ fn a_batch_of_ranges_keeps_each_querys_placement() {
     );
     assert_eq!(got, others + &qtail);
 }
+
+#[test]
+fn exception_37_range_writes_xml_archive_and_search_strategy() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let temp = std::env::temp_dir().join(format!(
+        "losat-deltablast-qle37-struct-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::create_dir_all(&temp);
+    let strat_path = temp.join("strat.asn");
+
+    // `q_serpin.faa -query_loc 10-200` is an exception 37 range (NCBI crashes in the domain
+    // alignment after writing the search strategy): verify XML (outfmt 5), archive (outfmt 11),
+    // and `-export_search_strategy` all complete with the exact NCBI range structure.
+    let xml = deltablast(
+        root,
+        "tests/db_search/delta/q_serpin.faa",
+        &[
+            "-query_loc",
+            "10-200",
+            "-outfmt",
+            "5",
+            "-export_search_strategy",
+            strat_path.to_str().unwrap(),
+        ],
+    );
+    assert!(xml.contains("<BlastOutput_program>deltablast</BlastOutput_program>"));
+    assert!(xml.contains("<BlastOutput_query-len>191</BlastOutput_query-len>"));
+    assert!(xml.contains("<Iteration_query-len>191</Iteration_query-len>"));
+    assert!(xml.contains("</BlastOutput>"));
+
+    let strat = std::fs::read_to_string(&strat_path).expect("strategy written");
+    assert!(strat.contains("service \"delta_blast\""));
+    assert!(strat.contains("length 364,"));
+    assert!(strat.contains("name \"RequiredStart\",\n        value integer 9"));
+    assert!(strat.contains("name \"RequiredEnd\",\n        value integer 199"));
+
+    let archive = deltablast(
+        root,
+        "tests/db_search/delta/q_serpin.faa",
+        &["-query_loc", "10-200", "-outfmt", "11"],
+    );
+    assert!(archive.contains("Blast4-archive ::="));
+    assert!(archive.contains("length 364,"));
+    assert!(archive.contains("name \"RequiredStart\",\n          value integer 9"));
+    assert!(archive.contains("name \"RequiredEnd\",\n          value integer 199"));
+
+    // With `-show_domain_hits`, iteration 1 is the domain section in record coordinates (>= 10)
+    // and iteration 2 is round 1 in range coordinates.
+    let xml_sh = deltablast(
+        root,
+        "tests/db_search/delta/q_serpin.faa",
+        &["-query_loc", "10-200", "-show_domain_hits", "-outfmt", "5"],
+    );
+    assert!(xml_sh.contains("<Iteration_iter-num>1</Iteration_iter-num>"));
+    assert!(xml_sh.contains("<Hit_id>gnl|CDD|29117</Hit_id>"));
+    assert!(xml_sh.contains("<Hsp_query-from>10</Hsp_query-from>"));
+    assert!(xml_sh.contains("<Iteration_iter-num>2</Iteration_iter-num>"));
+
+    let _ = std::fs::remove_dir_all(&temp);
+}

@@ -413,6 +413,7 @@ impl TabularNeeds {
 impl TabularSpec {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:245-249
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:501-505
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:283-288
     // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:186-189
     // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:183-186
     /// The tabular report of `format` with the custom specification of `choice` as the formatter
@@ -421,12 +422,12 @@ impl TabularSpec {
     /// and the other programs with their own writers. The applications of blastn, blastp, blastx, tblastn (PSI-TBLASTN too) and
     /// tblastx hand `-outfmt`'s custom delimiter to their formatter (`SetCustomDelimiter`,
     /// blastn_app.cpp:254, blastx_app.cpp:250, tblastn_app.cpp:266, tblastx_app.cpp:169);
-    /// psiblast's, rpsblast's and rpstblastn's never do, so their reports keep the format's own
-    /// delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a `delim=` with the
-    /// `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=` is still checked
-    /// against the fields (`custom_delimiter_conflict`). The one reading of a tabular `-outfmt`
-    /// value, of the command line and the library, for every program: no other function makes a
-    /// spec of a format choice.
+    /// psiblast's, deltablast's, rpsblast's and rpstblastn's never do, so their reports keep the
+    /// format's own delimiter, the tab or the comma (blast_format.cpp:783-785 above), and a
+    /// `delim=` with the `std` fields leaves the default outfmt 6 and 7 (`None`). Their `delim=`
+    /// is still checked against the fields (`custom_delimiter_conflict`). The one reading of a
+    /// tabular `-outfmt` value, of the command line and the library, for every program: no other
+    /// function makes a spec of a format choice.
     pub fn of_app(
         format: ReportFormat,
         choice: &FormatChoice,
@@ -436,6 +437,7 @@ impl TabularSpec {
         let delimiter: &[u8] = match app {
             RequestKind::Psiblast
             | RequestKind::Phiblastp
+            | RequestKind::Deltablast
             | RequestKind::Rpsblast
             | RequestKind::Rpstblastn => b"",
             RequestKind::Blastn

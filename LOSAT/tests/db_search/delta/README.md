@@ -20,6 +20,11 @@ letters), `q_head.faa` (a kinase then a serpin), `q_dd.faa` (serpin letters 1-20
 `q_tt.faa` (two records like `q_tail.faa`), `q_tp.faa` (`q_tail.faa` and the kinase of `q_pk.faa`), `q_three.faa`
 (`q_serpin.faa`, `q_pk.faa`, `q_tail.faa`) and `q_empty.faa` (no bytes), letters of `q_serpin.faa` and `q_pk.faa`.
 The `o_*.faa` files are the oracles of the rows `db.dl.ql.or.*`: each record is a record of the named query cut to the
-range of its name (`o_serp_100_364.faa` = `q_serpin.faa` letters 100-364, `o_m_100_500.faa` = each record of
-`multi.faa` cut to 100-500, as NCBI's `-query_loc` cuts them), under the record's definition line, so NCBI's run of
-the range's letters as a query of their own (PD-LOSAT-NCBI-DEFECTS exception 37).
+range of its name (`o_serp_100_364.faa` = `q_serpin.faa` letters 100-364, `o_serp_10_200.faa` = `q_serpin.faa` letters
+10-200, `o_m_100_500.faa` = each record of `multi.faa` cut to 100-500, as NCBI's `-query_loc` cuts them), under the
+record's definition line, so NCBI's run of the range's letters as a query of their own (PD-LOSAT-NCBI-DEFECTS
+exception 37).
+
+PS13b R2 (2026-11-29) adds `deltatest_utf8` (a copy of `deltatest` whose OID 0 `.phr` title tag byte at offset 6 is
+re-encoded from ASN.1 `VisibleString` `0x1a` to `UTF8String` `0x0c`, like `../t5/phd_utf8`, to check NCBI's
+`Warning: (803.10) [deltablast]` post on domain databases).

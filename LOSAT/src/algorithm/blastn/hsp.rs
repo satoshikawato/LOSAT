@@ -206,7 +206,7 @@ impl BlastnOutputFormat {
                 BlastnOutputFormat::Xml2(_) => JSON,
                 BlastnOutputFormat::Archive => ARCHIVE_FORMAT,
             },
-            crate::report::archive::options::RequestKind::Blastn,
+            false,
         )
     }
 

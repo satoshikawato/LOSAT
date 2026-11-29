@@ -53,17 +53,38 @@ pub(crate) struct DeltaRun {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:677-744
 /// What a domain section of `-show_domain_hits` takes of deltablast's formatter (NCBI formats the
 /// domain search's results with the application's `CBlastFormat`, `PrintOneResultSet`), where
 /// the section is otherwise rpsblast's report of the domain search (`DomainReports`): the
-/// application's name (`ResolvedBlastpArgs::formatter_app`), outfmt 7's `# Database:` line and
-/// the matrix of the positives and the middle line (`ResolvedBlastpArgs::shown_matrix`).
+/// application's name (`ResolvedBlastpArgs::formatter_app`), `-db`'s name and report (outfmt 7's
+/// `# Database:`, outfmt 5's `<BlastOutput_db>` / `<Statistics_db-*>`, and outfmt 8/9/12's
+/// `Blast Database Title`), deltablast's `-matrix` (positives, middle line, and XML parameters),
+/// its XML search parameters (`-evalue`, gap costs, `-seg` / `-soft_masking`), and whether
+/// `-outfmt 11` skips the domain section (`-num_iterations 1`, `deltablast_app.cpp:360-362`) or
+/// formats it as pairwise (`-num_iterations` other than 1, `deltablast_app.cpp:409-418`).
 #[derive(Debug)]
 pub(crate) struct DomainFormatter {
-    /// `-db` as NCBI keeps it (`# Database:`).
+    /// `-db` as NCBI keeps it (`# Database:` in outfmt 7, `<BlastOutput_db>` in outfmt 5).
     pub(crate) database_name: Vec<u8>,
+    /// deltablast's `-db` report (`<Statistics_db-num>`, `<Statistics_db-len>` in outfmt 5 and
+    /// `Blast Database Title` in outfmt 8, 9 and 12).
+    pub(crate) database: Option<PairwiseDatabase>,
     /// deltablast's `-matrix`.
     pub(crate) matrix: ScoringMatrix,
+    /// deltablast's `-matrix` name as typed (outfmt 5 `<Parameters_matrix>` and matrix check).
+    pub(crate) matrix_name: String,
+    /// deltablast's `-evalue` (outfmt 5 `<Parameters_expect>`).
+    pub(crate) evalue: f64,
+    /// deltablast's gap costs (outfmt 5 `<Parameters_gap-open>`, `<Parameters_gap-extend>`).
+    pub(crate) gap_open: i32,
+    pub(crate) gap_extend: i32,
+    /// deltablast's `-seg` / `-soft_masking` filter string (outfmt 5 `<Parameters_filter>`).
+    pub(crate) filter: Vec<u8>,
+    /// `true` when `-num_iterations 1`: NCBI writes only the archive for `-outfmt 11` and skips
+    /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
+    /// domain results even for `-outfmt 11`, falling through to pairwise format.
+    pub(crate) skip_archive: bool,
 }
 
 /// The domain sections of a batch of `-show_domain_hits` (`DeltaRun::domain_reports`): each is
@@ -127,6 +148,7 @@ pub(super) struct CddDomains {
     letters: Vec<u8>,
     valid: bool,
     list: Option<BlastpHitList>,
+    gapped_k: Option<f64>,
 }
 
 impl CddDomains {
@@ -134,6 +156,12 @@ impl CddDomains {
     /// without hits), which `-show_domain_hits` reports (`DomainReports`).
     pub(super) fn list(&self) -> &Option<BlastpHitList> {
         &self.list
+    }
+
+    /// The query's RPS gapped K from the domain search (`kbp_gap_std->K`, printed in XML by
+    /// `CCmdLineBlastXMLReportData::GetKappa`).
+    pub(super) fn gapped_k(&self) -> Option<&f64> {
+        self.gapped_k.as_ref()
     }
 }
 
@@ -147,6 +175,27 @@ impl CddDomains {
 pub(super) struct CddPssm {
     pub(super) pssm: QueryPssm,
     pub(super) query: FastaRecord,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297,326
+/// What deltablast's first PSSM search resets in the shared options handle when composition-based
+/// statistics 2 or 3 were given (`PsiBlastSetupScoreBlock` resets mode to 1): batch 1's search
+/// strategy request keeps the given mode, while batch 1's archive and every later batch's search
+/// strategy request hold 1.
+#[cold]
+#[inline(never)]
+pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -> Result<()> {
+    use crate::report::archive::fields;
+    use crate::report::archive::options::{Param, ParamValue};
+    handle.set_search_sets(
+        Vec::new(),
+        Vec::new(),
+        vec![Param::new(
+            fields::COMPOSITION_BASED_STATS,
+            ParamValue::Integer(1),
+        )],
+    )
 }
 
 impl DeltaRun {
@@ -214,13 +263,16 @@ impl DeltaRun {
     }
 
     /// `-show_domain_hits`: the domain sections' calls of a batch whose domain search gave
-    /// `domains` (`DomainReports`), for deltablast's arguments `args` and its `-db` named
-    /// `database_name`; `None` without the option (or a batch without a searched query).
+    /// `domains` (`DomainReports`), for deltablast's arguments `args`, its `-db` (`database`),
+    /// and whether the run is one round (`one_round`: `-outfmt 11` skips domain sections in one
+    /// round and formats them as pairwise when rounds follow); `None` without the option (or a
+    /// batch without a searched query).
     pub(super) fn domain_reports(
         &self,
         args: &ResolvedBlastpArgs,
-        database_name: &[u8],
+        database: Option<&database::BlastpDatabase>,
         domains: &[CddDomains],
+        one_round: bool,
     ) -> Option<DomainReports> {
         if !self.options.show_domain_hits {
             return None;
@@ -243,9 +295,25 @@ impl DeltaRun {
         report.sort = args.sort;
         report.num_threads = args.num_threads;
         report.first_query_ordinal = args.first_query_ordinal;
+        let database_name = database.map_or_else(Vec::new, |db| db.name().to_vec());
+        let shown_db = database.map(|db| db.pairwise_database());
+        let filter = crate::report::blast_xml::filter::filter_string(
+            None,
+            args.seg.filter_options(),
+            None,
+            None,
+            args.soft_masking,
+        );
         report.domain_formatter = Some(Arc::new(DomainFormatter {
-            database_name: database_name.to_vec(),
+            database_name,
+            database: shown_db,
             matrix: args.scoring.matrix,
+            matrix_name: args.matrix_name.clone(),
+            evalue: args.evalue,
+            gap_open: args.scoring.gap_open,
+            gap_extend: args.scoring.gap_extend,
+            filter,
+            skip_archive: one_round,
         }));
         Some(DomainReports { side, args: report })
     }
@@ -329,12 +397,15 @@ impl DeltaRun {
     /// query, and the redo reads the batch's first valid query: the others' hits do not depend on
     /// it) and fails at its own place (`cdd_pssm`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn cdd_domains(
         &self,
         queries: &[CddQuery<'_>],
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Vec<CddDomains>> {
         let side = self.side(&mut *diagnostics)?;
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
@@ -356,21 +427,58 @@ impl DeltaRun {
             .filter(|(_, valid)| **valid)
             .map(|(query, _)| query)
             .collect();
-        let mut lists = if searched.is_empty() {
-            Vec::new()
+        let (lists, gapped_ks) = if searched.is_empty() {
+            (Vec::new(), Vec::new())
         } else {
             side.search(&searched, range_length, pool, diagnostics)?
-        }
-        .into_iter();
+        };
+        let mut lists = lists.into_iter();
+        let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
         for (letters, valid) in letters.into_iter().zip(valid) {
-            let list = if valid { lists.next().flatten() } else { None };
+            let (list, gapped_k) = if valid {
+                (lists.next().flatten(), gapped_ks.next())
+            } else {
+                (None, None)
+            };
             domains.push(CddDomains {
                 side: Arc::clone(&side),
                 letters,
                 valid,
                 list,
+                gapped_k,
             });
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:267-275
+        // `CDeltaBlast::x_FindDomainHits` builds Seq-aligns for the domain search and reads each
+        // hit profile's header from `-rpsdb` before building any query's PSSM, posting NCBI's
+        // UTF8String warning once per process under `[deltablast]` (and into the archive).
+        let seqdb = side.database.seqdb();
+        let already_posted =
+            seqdb.utf8_posted() || main_database.is_some_and(|db| db.seqdb().utf8_posted());
+        if !already_posted {
+            'utf8: for domain in &domains {
+                let Some(list) = domain.list.as_ref() else {
+                    continue;
+                };
+                let count = list.hsplist_count.min(list.hsplist_array.len());
+                for hsp_list in &list.hsplist_array[..count] {
+                    if let Some(path) = seqdb
+                        .location_of(hsp_list.oid)
+                        .and_then(|at| seqdb.take_utf8_post_at(at))
+                    {
+                        let posts = crate::report::diag_log::Posts::of_lines(
+                            crate::seqid::ber::utf8_string_warning(Some("deltablast"), &path),
+                        );
+                        posts.write(&mut *diagnostics, archive)?;
+                        if let Some(main_db) = main_database {
+                            let _ = main_db.seqdb().take_utf8_post();
+                        }
+                        break 'utf8;
+                    }
+                }
+            }
         }
         Ok(domains)
     }
@@ -410,6 +518,7 @@ impl DeltaRun {
             letters,
             valid,
             list,
+            gapped_k: _,
         } = domains;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:95-97
         // A query whose letters give no Karlin-Altschul parameters has no Seq-align set in the
@@ -526,7 +635,7 @@ impl DomainSide {
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),
-    ) -> Result<Vec<Option<BlastpHitList>>> {
+    ) -> Result<(Vec<Option<BlastpHitList>>, Vec<f64>)> {
         let records: Vec<FastaRecord> = queries.iter().map(|query| query.record.clone()).collect();
         let inputs: Vec<FastaRecord> = queries.iter().map(|query| query.input.clone()).collect();
         let placements: Option<Vec<seq_range::RecordPlacement>> =
@@ -548,6 +657,7 @@ impl DomainSide {
             html_posts: None,
         };
         let mut lists = Vec::new();
+        let mut gapped_k = Vec::new();
         run_resolved_in_pool(
             self.args.clone(),
             &records,
@@ -556,7 +666,10 @@ impl DomainSide {
             "",
             &mut outputs,
             pool,
-            Some(PrelimOnly::Domain(&mut lists)),
+            Some(PrelimOnly::Domain {
+                lists: &mut lists,
+                gapped_k: &mut gapped_k,
+            }),
             &BlastpRanges {
                 input_records: &inputs,
                 query_input: &query_input,
@@ -568,7 +681,7 @@ impl DomainSide {
             &BlastpReports::prelim_only(false),
             super::x_lookup_ahead::XAheadBlock::none(),
         )?;
-        Ok(lists)
+        Ok((lists, gapped_k))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165

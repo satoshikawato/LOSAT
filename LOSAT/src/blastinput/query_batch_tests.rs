@@ -139,7 +139,8 @@ fn the_scope_of_a_batch_holds_its_input_records() {
 
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
-// `sp||KCPIR7` (a release); a batch's scope keeps those keys as the scope of shown records does.
+// `sp||KCPIR7` (a release); a batch's scope finds them (its `index`, not `QueryScope::keys`) as the
+// scope of shown records does.
 #[test]
 fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
     use super::{index_of_shown_records, QueryScopeSpan, QueryScopes};
@@ -168,6 +169,84 @@ fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
         assert_eq!(scopes.of_query(0).found(&keys), found, "batch {at}");
         let shown = index_of_shown_records(&records[at..=at]);
         assert_eq!(shown.found(&keys), found, "shown {at}");
+    }
+}
+
+// Decision XT-X7-2a1-9: `QueryScope::keys` holds what its readers ask (`scope_keys` and the own
+// kinds of `name_keys` and `version_keys`), not the only-name key of `kind_keys` by which a `pir` or
+// `prf` accession alone finds a query weakly (`index`'s, above). Each reader answers as it did with
+// that key: `meets` and `duplicate_id` take `pir|KCPIR7|` and `pir||KCPIR7` for new ids either way
+// round, a repeat by `scope_keys`, a name with and without an accession (`name_keys`), BLASTN's
+// accession with and without a version and another form of it in any program (`version_keys`).
+#[test]
+fn a_query_scope_keeps_the_keys_that_its_readers_read() {
+    use super::{Meets, QueryScope};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    let text = |accession: Option<&[u8]>, name: Option<&[u8]>, version: Option<i32>| TextseqId {
+        name: name.map(<[u8]>::to_vec),
+        accession: accession.map(<[u8]>::to_vec),
+        release: None,
+        version,
+    };
+    let pir_accession = ParsedSeqId::Pir(text(Some(b"KCPIR7"), None, None));
+    let pir_name = ParsedSeqId::Pir(text(None, Some(b"KCPIR7"), None));
+    let gb_named = ParsedSeqId::Genbank(text(Some(b"AAA00007"), Some(b"NAMEA"), Some(1)));
+    let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
+    let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
+    let one = std::slice::from_ref::<ParsedSeqId>;
+    // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_ids` after a
+    // refusal.
+    let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
+        let mut scope = QueryScope::default();
+        if refused {
+            assert!(!scope.add_after_refusal(one(held), (0, 2)));
+        } else {
+            assert!(!scope.add(one(held), (0, 2), program, program).unwrap());
+        }
+        scope
+    };
+    for refused in [false, true] {
+        for program in ["BLASTP", "BLASTN"] {
+            for held in [&pir_name, &pir_accession, &gb_named] {
+                let mut keys = Vec::new();
+                crate::seqid::defline_set::scope_keys(held, &mut keys);
+                keys.extend(crate::seqid::id_scope::name_keys(held).map(|(own, _)| own));
+                keys.extend(crate::seqid::id_scope::version_keys(held).map(|(own, _)| own));
+                let keys: std::collections::HashSet<u64> = keys.into_iter().collect();
+                let scope = holding(held, program, refused);
+                assert_eq!(scope.keys, keys, "{held:?} {program} {refused}");
+            }
+            for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
+                let mut scope = holding(held, program, refused);
+                assert_eq!(
+                    scope.meets(one(id), program),
+                    Meets::New,
+                    "{id:?} {refused}"
+                );
+                assert!(!scope.add(one(id), (1, 2), program, program).unwrap());
+            }
+            let scope = holding(&pir_accession, program, refused);
+            assert_eq!(
+                scope.meets(one(&pir_accession), program),
+                Meets::Repeat { first: Some(2) }
+            );
+            let mut scope = holding(&gb_named, program, refused);
+            assert_eq!(scope.meets(one(&gb_name), program), Meets::Other);
+            let error = scope.add(one(&gb_name), (1, 2), program, program);
+            let error = error.unwrap_err().to_string();
+            assert!(error.contains("with and without an accession"), "{error}");
+            let mut scope = holding(&gb_named, program, refused);
+            let meets = scope.meets(one(&gb_unversioned), program);
+            let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
+            if program == "BLASTN" {
+                assert_eq!(meets, Meets::Other);
+                let error = added.unwrap_err().to_string();
+                assert!(error.contains("with and without a version"), "{error}");
+            } else {
+                assert_eq!(meets, Meets::New);
+                assert!(added.unwrap(), "another form of an earlier id");
+            }
+        }
     }
 }
 

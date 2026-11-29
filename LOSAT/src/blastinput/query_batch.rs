@@ -307,12 +307,17 @@ impl BatchCount {
 }
 
 /// The ids of the query records of one scope (`QueryScopes`) as NCBI's reader meets them: the
-/// keys of each id (`seqid::defline_set::scope_keys`, and `id_scope::kind_keys`) and their forms
-/// (`forms`). What the scope finds for a reported sequence is asked of `index`
-/// (`seqid::relation::QueryIndex`, the one owner of that answer), which `QueryScopes` fills with
-/// the same ids.
+/// keys of each id that the reader's questions read (`keys`), the record first with each id
+/// (`first_records`) and their forms (`forms`). What the scope finds for a reported sequence, by
+/// an id itself or weakly, is asked of `index` (`seqid::relation::QueryIndex`, the one owner of
+/// that answer), which `QueryScopes` fills with the same ids.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueryScope {
+    /// The keys of the scope's ids: `seqid::defline_set::scope_keys`, and the own kinds of
+    /// `id_scope::name_keys` and `id_scope::version_keys`, which their readers ask of a record's
+    /// ids: `believed::duplicate_id` (`add`) and `meets` the first two kinds and, in BLASTN, the
+    /// third; `add_version_form` the third in every program. Nothing more: the keys by which an id
+    /// finds a query weakly (`id_scope::kind_keys`) are `index`'s (decision XT-X7-2a1-9).
     keys: std::collections::HashSet<u64>,
     /// The scope's records (by their number in the scope) as NCBI's scope finds them.
     index: crate::seqid::relation::QueryIndex,
@@ -359,7 +364,10 @@ impl QueryScope {
     /// Adds the ids `ids` of a query record (`record`: its number in the scope and its letters), or
     /// LOSAT's refusal of a record whose id another record of the scope has
     /// (`believed::duplicate_id`). Whether an earlier id of the scope may be one of `ids` in
-    /// another form (`add_version_form`). `program` and `name` as `duplicate_id` reads them.
+    /// another form (`add_version_form`). `program` and `name` as `duplicate_id` reads them. The
+    /// keys of `ids` that `keys` holds: `duplicate_id` adds their `scope_keys` and the own kind of
+    /// `name_keys` (in BLASTN also of `version_keys`), `add_version_form` the own kind of
+    /// `version_keys` in every program.
     fn add(
         &mut self,
         ids: &[crate::seqid::ParsedSeqId],
@@ -376,15 +384,10 @@ impl QueryScope {
         ) {
             return Err(refusal);
         }
-        // `duplicate_id` keeps the version's kind of two BLASTN queries only. The scope keeps the
-        // `kind_keys` of every id, as `add_ids` does (a database sequence's id that matches a query
-        // weakly, `id_scope::weak_keys`, finds it in `index`).
-        let (mut other_form, mut kinds) = (false, Vec::new());
+        // `duplicate_id` keeps the version's kind of two BLASTN queries only.
+        let mut other_form = false;
         for id in ids {
             other_form |= self.add_version_form(id);
-            kinds.clear();
-            crate::seqid::id_scope::kind_keys(id, &mut kinds);
-            self.keys.extend(kinds.iter().copied());
         }
         self.note_first(ids, record);
         Ok(other_form)
@@ -456,17 +459,19 @@ impl QueryScope {
         other_form
     }
 
-    /// Adds the keys of each of the Seq-ids `ids` (`scope_keys` and `kind_keys`, as `add` keeps
-    /// them). Whether an earlier id
-    /// of the scope may be one of `ids` in another form (`add_version_form`).
+    /// Adds the keys of each of the Seq-ids `ids` that `add` keeps (`keys`: `scope_keys`, the own
+    /// kind of `name_keys`, and by `add_version_form` that of `version_keys`), whatever the scope
+    /// holds. Whether an earlier id of the scope may be one of `ids` in another form
+    /// (`add_version_form`).
     fn add_ids(&mut self, ids: &[crate::seqid::ParsedSeqId]) -> bool {
         let mut keys = Vec::new();
         let mut other_form = false;
         for id in ids {
             keys.clear();
             crate::seqid::defline_set::scope_keys(id, &mut keys);
-            crate::seqid::id_scope::kind_keys(id, &mut keys);
             self.keys.extend(keys.iter().copied());
+            self.keys
+                .extend(crate::seqid::id_scope::name_keys(id).map(|(own, _)| own));
             other_form |= self.add_version_form(id);
         }
         other_form

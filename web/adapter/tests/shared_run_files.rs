@@ -233,9 +233,10 @@ fn a_file_that_the_log_and_a_pssm_option_name_is_the_command_lines_file() {
 /// the file of `-logfile` alone, and the standard error has the run's warnings and error only).
 /// NCBI's default run also writes the post to the standard error before its application starts
 /// (its usage report reads `.ncbirc`); LOSAT does not do that read (Owner decision of 2026-11-28,
-/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15). PSIBLAST's column is NCBI's two warnings (the
-/// second ends with NCBI's space) and the Web's own third, which its runs write for their other
-/// formats (docs/web/abi_v2.md §5, stream 3).
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15). PSIBLAST's column with `-out_pssm` is NCBI's
+/// two warnings (the second ends with NCBI's space) and the Web's own third, which its runs write
+/// for their other formats (docs/web/abi_v2.md §5, stream 3); without `-out_pssm` it is the one
+/// warning before NCBI's option error, which is the run's error.
 #[test]
 fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
     bad_registry();

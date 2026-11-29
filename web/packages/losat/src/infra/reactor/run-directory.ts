@@ -15,9 +15,13 @@
 // order is read ahead, as an OS reads ahead (`readBase`): a read of a Blob costs about a millisecond up to a few hundred
 // KiB, whatever it takes (the browser's process reads the file), so makeblastdb's FASTA reader, which asks for 32 KiB at
 // a time, spent 83 to 87 % of its run in those reads (line NP WW4b1, 2026-11-27: 4,474 reads of a 146 MB genome in
-// Chromium; 143 with the read-ahead). The
-// Node hosts of LOSAT's tests give the engine the same view from the OS
-// (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
+// Chromium; 143 with the read-ahead). The bytes that the reads took are kept, a few MiB on each thread, as an OS keeps
+// them in its cache: a search of `-db` reads a file in several places in turn (the index file's offsets of a block of
+// sequences and the last offset, again for every block), begins a block of protein letters one byte before where the
+// last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
+// place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
+// 333 reads of the Blobs in Chromium, 95 with the bytes kept). The Node hosts of LOSAT's tests give the engine the same
+// view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
 // reading only (a search writes no named file on the Web: its outputs are streams). A tool's directory is writable
@@ -32,6 +36,14 @@
 // are still there are its output (`takeWritten`, by name in byte order): what the command line leaves in its folder.
 // A file that it removed (a lock, a volume's name before its rename, what a failed run cleans up) is not there. Writes
 // are possible only on the serial instance, whose table is its own: tool runs are serial (runtime.ts).
+//
+// The directory has a second preopen, `/outside` (descriptor 4, `OUTSIDE_DIRECTORY`; line NP WW4i, 2026-11-28): a folder
+// that is empty at the start of each run, where a tool run that writes through the file system makes the files that the
+// engine puts outside the run's directory (makeblastdb's `-out ../db`, `-out /tmp/db`: the engine places them there,
+// reads them back and gives them on stream 12 under their names, leaving the folder empty; abi_v2.md §3, §4). It is
+// writable when the run's directory is, read-only for a search, holds no user's file, and is never part of the run's
+// output (`takeWritten`). A name does not leave it (`..` past it is ENOTCAPABLE) and nothing moves between it and the
+// run's directory (EXDEV), as between two file systems.
 //
 // LOSAT opens a database file when a search needs it (once for a run; the repeat database of BLASTN's -filtering_db at
 // each query batch) (LOSAT/src/seqdb/file.rs: on WASI, a seek and a read under a lock) and
@@ -48,6 +60,12 @@ import type { DirectoryFile } from '../../domain/run-files.js';
 export const PREOPEN_FD = 3;
 /** The run directory's name: the preopen's, which the engine makes its current directory (abi_v2.md §3). */
 export const RUN_DIRECTORY = '/work';
+/** The descriptor of the preopened folder of the files that the engine puts outside the run's directory. */
+export const OUTSIDE_FD = 4;
+/** That folder's name (abi_v2.md §3; `OUTSIDE_DIRECTORY` in web/adapter/src/tool.rs). */
+export const OUTSIDE_DIRECTORY = '/outside';
+/** The number of that folder among the folders (`RunDirectory.dirNodes`), after the run directory's 0. */
+const OUTSIDE_ID = 1;
 /** The first descriptor of an open file of the directory: far from the shim's own (0-2 and the few it opens). */
 export const FILE_FD_BASE = 0x40000000;
 /** How many files of the directory may be open at once. */
@@ -63,14 +81,21 @@ const READ_LIMIT = 16 * 1024 * 1024;
 export const CHUNK_BYTES = 1024 * 1024;
 /** The smallest chunk: a small file does not take a whole chunk. */
 const MIN_CHUNK_BYTES = 4096;
+/** Linux's limit on a single path component's UTF-8 byte length (NAME_MAX = 255). */
+const NAME_MAX = 255;
+/** Shared UTF-8 encoder for path-component length checks, preopen names, and directory listings. */
+const UTF8_ENCODER = new TextEncoder();
 /** The most bytes that a read of a file in order takes beyond what it asks for (`readBase`); the first time, 64 KiB. */
 export const AHEAD_BYTES = 1024 * 1024;
 const FIRST_AHEAD_BYTES = 64 * 1024;
 /**
- * How many files keep the bytes read ahead of them, on each thread: those read last (a search's reads in OID order take
- * up to 8 places of a volume's files at once, LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`).
+ * The most bytes of the user's files that a thread keeps from its reads (`readBase`), and in how many pieces: those used
+ * last. 8 MiB is room for a full read-ahead in each of the 8 places that a search's reads in OID order take at once
+ * (LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`); 64 pieces also hold the small reads around them (the last offset of an
+ * index, the sequences that a search fetches again).
  */
-export const AHEAD_FILES = 8;
+export const KEEP_BYTES = 8 * AHEAD_BYTES;
+export const KEEP_PIECES = 64;
 
 // WASI preview1's values (wasi_snapshot_preview1.witx).
 const ERRNO_SUCCESS = 0;
@@ -209,11 +234,17 @@ interface FileNode {
   /** The folder that holds it under `name`; undefined once it is removed. */
   parent: DirNode | undefined;
   name: string;
-  /** The user's bytes read ahead (`readBase`): from `start`, of the Blob; undefined when none are kept. */
-  ahead: { readonly start: number; readonly bytes: Uint8Array } | undefined;
-  /** Where the last read of the user's bytes ended (0 before the first), and how many it took beyond what it asked for. */
-  readEnd: number;
-  aheadBytes: number;
+}
+
+/** Bytes of a user's file that a read took from its Blob, kept for the next reads (`RunDirectory.readBase`). */
+interface KeptPiece {
+  readonly node: FileNode;
+  readonly start: number;
+  readonly bytes: Uint8Array;
+  /** How many bytes the read took beyond what it asked for (0: only its own); a read that goes on from here takes twice. */
+  readonly ahead: number;
+  /** When a read last used it (`RunDirectory.keptUses`): the piece used longest ago goes first. */
+  used: number;
 }
 
 /** A folder of the directory: the run directory (number 0), a folder of the user's paths, or one that the run made. */
@@ -269,7 +300,10 @@ export class RunDirectory {
   private writable = false;
   /** The files, those of the list first (in its order), then those that the run made. */
   private fileNodes: FileNode[] = [];
-  /** The folders: the run directory first, then those of the list's paths (in the order they come), then the run's. */
+  /**
+   * The folders: the run directory first, then the folder outside it (`OUTSIDE_ID`), then those of the list's paths (in
+   * the order they come), then the run's.
+   */
   private dirNodes: DirNode[] = [];
   private nextIno = 2n;
   private readonly slots: Int32Array;
@@ -278,8 +312,11 @@ export class RunDirectory {
   private readonly modes = new Uint8Array(OPEN_FILES);
   /** Per slot of a folder that is being listed, the entries as the listing began (`fd_readdir`). */
   private readonly listings = new Map<number, readonly ListEntry[]>();
-  /** The files that keep bytes read ahead (`FileNode.ahead`), the one read last at the end; at most AHEAD_FILES. */
-  private aheadNodes: FileNode[] = [];
+  /** The bytes that this thread's reads took from the user's files (`readBase`): at most KEEP_BYTES in KEEP_PIECES pieces. */
+  private kept: KeptPiece[] = [];
+  private keptTotal = 0;
+  /** The reads of the user's bytes so far, which date a piece's last use. */
+  private keptUses = 0;
 
   /**
    * @param table the table of descriptors (`TABLE_BYTES`), a SharedArrayBuffer that every thread of the threaded
@@ -299,6 +336,11 @@ export class RunDirectory {
   /** The files that the user gave the directory. */
   get list(): readonly DirectoryFile[] {
     return this.files;
+  }
+
+  /** The bytes of the user's files that this thread keeps from its reads (`readBase`; at most KEEP_BYTES). */
+  get keptBytes(): number {
+    return this.keptTotal;
   }
 
   /** The bytes that the run's writes hold in this worker's memory (its chunks, also those of removed files still open). */
@@ -330,10 +372,11 @@ export class RunDirectory {
   /** Gives the directory the files of a run that the Engine worker opened (`open`): a thread worker's. */
   take(files: readonly DirectoryFile[]): void {
     const root: DirNode = { kind: 'dir', id: 0, ino: 1n, children: new Map(), parent: undefined, name: '', removed: false, mtime: 0n };
+    const outside: DirNode = { kind: 'dir', id: OUTSIDE_ID, ino: BigInt(files.length + 1 + OUTSIDE_ID), children: new Map(), parent: undefined, name: '', removed: false, mtime: 0n };
     const fileNodes: FileNode[] = [];
-    // The folders are numbered in the order that the list's paths give them (the same on every thread), and their
-    // inode numbers come after the files'.
-    const dirNodes: DirNode[] = [root];
+    // The folders are numbered in the order that the list's paths give them (the same on every thread), after the
+    // folder outside the directory, and their inode numbers come after the files'.
+    const dirNodes: DirNode[] = [root, outside];
     files.forEach((file, id) => {
       const names = pathNames(file.name);
       if (names === undefined || names.length === 0) throw new Error(`the file name ${JSON.stringify(file.name)} is not a path in the run's directory`);
@@ -371,9 +414,6 @@ export class RunDirectory {
         changed: false,
         parent: folder,
         name,
-        ahead: undefined,
-        readEnd: 0,
-        aheadBytes: 0,
       };
       folder.children.set(name, node);
       fileNodes.push(node);
@@ -381,7 +421,8 @@ export class RunDirectory {
     this.files = files;
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
-    this.aheadNodes = [];
+    this.kept = [];
+    this.keptTotal = 0;
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);
   }
 
@@ -392,12 +433,11 @@ export class RunDirectory {
    */
   takeWritten(): WrittenFile[] {
     const found: Array<{ readonly node: FileNode; readonly name: string; readonly bytes: Uint8Array }> = [];
-    const encoder = new TextEncoder();
     const walk = (folder: DirNode, prefix: string) => {
       for (const [name, child] of folder.children) {
         const path = `${prefix}${name}`;
         if (child.kind === 'dir') walk(child, `${path}/`);
-        else if (child.changed || child.origin !== path) found.push({ node: child, name: path, bytes: encoder.encode(path) });
+        else if (child.changed || child.origin !== path) found.push({ node: child, name: path, bytes: UTF8_ENCODER.encode(path) });
       }
     };
     walk(this.dirNodes[0]!, '');
@@ -431,42 +471,73 @@ export class RunDirectory {
   }
 
   /**
-   * The user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob, which the caller copies. A file read in order
-   * is read ahead, as an OS reads ahead: a read that starts where the file's last read ended (at the file's start for its
-   * first) or inside the bytes read ahead goes on in order, and takes from the Blob, beyond its own bytes, twice what the
-   * last such read took beyond its own (FIRST_AHEAD_BYTES the first time, at most AHEAD_BYTES), which the next reads
-   * take without a read of the Blob. A read elsewhere takes only its own bytes, so that reads here and there (a search's
-   * fetch of the sequences that it found) read no more than they did, and leaves the bytes read ahead where they are;
-   * a read in order after it starts again from FIRST_AHEAD_BYTES. The bytes read ahead are the Blob's, which never
-   * changes; the last AHEAD_FILES files that were read ahead keep theirs.
+   * The user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob, which the caller copies. The bytes that reads
+   * took from the Blob are kept (at most KEEP_BYTES in KEEP_PIECES pieces on this thread, those used longest ago going
+   * first), as an OS keeps them in its cache: a read of bytes that are kept takes them from there, also when they lie in
+   * several pieces. Where the bytes are not all kept, the rest is read from the Blob, and as an OS reads ahead: a read that
+   * goes on from kept bytes (its first bytes are kept, or it begins where kept bytes end) or begins at the file's start goes
+   * on in order, and takes from the Blob, beyond its own bytes, twice what the read of the piece it goes on from took
+   * (FIRST_AHEAD_BYTES after a piece of no more than its own bytes, at most AHEAD_BYTES). Each place of a file thus has
+   * its read-ahead, however its reads alternate with the file's other places. A read elsewhere takes only its own bytes, so
+   * that reads here and there (a search's fetch of the sequences that it found) read no more than they ask for; a read
+   * that goes on from there reads ahead from FIRST_AHEAD_BYTES. The kept bytes are the Blob's, which never changes; what
+   * the run writes is read from its chunks before this (`readNode`), and a cut file reads none of them past its size.
    */
   private readBase(node: FileNode, start: number, end: number): Uint8Array {
     if (this.read === undefined) throw new Error('this thread cannot read a file synchronously');
-    const held = node.ahead;
-    const heldEnd = held === undefined ? 0 : held.start + held.bytes.length;
-    if (held !== undefined && start >= held.start && end <= heldEnd) {
-      node.readEnd = end;
-      return held.bytes.subarray(start - held.start, end - held.start);
+    const use = ++this.keptUses;
+    const parts: Uint8Array[] = [];
+    let at = start;
+    // The piece that the read goes on from: the last that holds some of its bytes, or one that ends where it begins.
+    let from: KeptPiece | undefined;
+    while (at < end) {
+      const piece = this.kept.find((kept) => kept.node === node && kept.start <= at && at < kept.start + kept.bytes.length);
+      if (piece === undefined) break;
+      piece.used = use;
+      from = piece;
+      const until = Math.min(end, piece.start + piece.bytes.length);
+      parts.push(piece.bytes.subarray(at - piece.start, until - piece.start));
+      at = until;
     }
-    const inOrder = start === node.readEnd || (held !== undefined && start >= held.start && start <= heldEnd);
-    node.aheadBytes = inOrder ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * node.aheadBytes)) : 0;
-    const stop = Math.min(node.baseSize, Math.max(end, start + node.aheadBytes));
-    const data = this.read(node.base!, start, stop);
-    if (data.length !== stop - start) throw new Error(`a read of ${stop - start} bytes of a file gave ${data.length}`);
-    node.readEnd = end;
-    if (stop === end) return data;
-    this.keepAhead(node, { start, bytes: data });
-    return data.subarray(0, end - start);
+    if (at < end) {
+      from ??= this.kept.find((kept) => kept.node === node && kept.start + kept.bytes.length === at);
+      const ahead = from !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (from?.ahead ?? 0))) : 0;
+      const stop = Math.min(node.baseSize, Math.max(end, at + ahead));
+      const data = this.read(node.base!, at, stop);
+      if (data.length !== stop - at) throw new Error(`a read of ${stop - at} bytes of a file gave ${data.length}`);
+      this.keep({ node, start: at, bytes: data, ahead, used: use });
+      parts.push(data.subarray(0, end - at));
+    }
+    if (parts.length === 1) return parts[0]!;
+    const joined = new Uint8Array(end - start);
+    let offset = 0;
+    for (const part of parts) {
+      joined.set(part, offset);
+      offset += part.length;
+    }
+    return joined;
   }
 
-  /** `node` keeps `ahead` (the file read last), or no bytes read ahead; the file read longest ago past AHEAD_FILES lets its go. */
-  private keepAhead(node: FileNode, ahead: FileNode['ahead']): void {
-    node.ahead = ahead;
-    const at = this.aheadNodes.indexOf(node);
-    if (at >= 0) this.aheadNodes.splice(at, 1);
-    if (ahead === undefined) return;
-    this.aheadNodes.push(node);
-    if (this.aheadNodes.length > AHEAD_FILES) this.aheadNodes.shift()!.ahead = undefined;
+  /** Keeps `piece` (unless it alone is more than KEEP_BYTES); the pieces used longest ago go past KEEP_BYTES or KEEP_PIECES. */
+  private keep(piece: KeptPiece): void {
+    if (piece.bytes.length > KEEP_BYTES) return;
+    this.kept.push(piece);
+    this.keptTotal += piece.bytes.length;
+    while (this.keptTotal > KEEP_BYTES || this.kept.length > KEEP_PIECES) {
+      let oldest = 0;
+      for (let i = 1; i < this.kept.length; i++) if (this.kept[i]!.used < this.kept[oldest]!.used) oldest = i;
+      this.keptTotal -= this.kept[oldest]!.bytes.length;
+      this.kept.splice(oldest, 1);
+    }
+  }
+
+  /** `node`'s kept bytes go (a file that the run removed and that no descriptor has open). */
+  private forget(node: FileNode): void {
+    for (let i = this.kept.length - 1; i >= 0; i--) {
+      if (this.kept[i]!.node !== node) continue;
+      this.keptTotal -= this.kept[i]!.bytes.length;
+      this.kept.splice(i, 1);
+    }
   }
 
   /** `length` bytes of `node` from `start` (within its size): its chunks, the user's bytes below them, zeros in a hole. */
@@ -572,8 +643,8 @@ export class RunDirectory {
     /**
      * What a path of the directory names, looked up from `from`. Each name is looked up in the folder that the names
      * before it give, as the OS looks a path up: a name (`..` too) after a file is ENOTDIR, after a name that is not
-     * there ENOENT (a final `/` after it asks for a folder: `slash`); `..` past the directory is ENOTCAPABLE, as WASI
-     * gives it; a folder that the run removed holds nothing.
+     * there ENOENT (a final `/` after it asks for a folder: `slash`); `..` past the directory (or past the folder
+     * outside it) is ENOTCAPABLE, as WASI gives it; a folder that the run removed holds nothing.
      */
     const lookup = (path: string, from: DirNode): Found => {
       let node: DirectoryNode | undefined = from;
@@ -594,10 +665,13 @@ export class RunDirectory {
         }
         if (node.removed) return { errno: ERRNO_NOENT };
         if (part === '..') {
-          if (node.parent === undefined) return node.id === 0 ? { errno: ERRNO_NOTCAPABLE } : { errno: ERRNO_NOENT };
+          if (node.parent === undefined) return node.id === 0 || node.id === OUTSIDE_ID ? { errno: ERRNO_NOTCAPABLE } : { errno: ERRNO_NOENT };
           node = node.parent;
           name = part;
           continue;
+        }
+        if (part.length > NAME_MAX || (part.length > 85 && UTF8_ENCODER.encode(part).byteLength > NAME_MAX)) {
+          return { errno: ERRNO_NAMETOOLONG };
         }
         parent = node;
         name = part;
@@ -617,8 +691,17 @@ export class RunDirectory {
       const state = Atomics.load(this.slots, slotOf(fd));
       return state < 0 ? this.dirNodes[-state - 1] : undefined;
     };
-    /** The folder that a path is looked up from: the preopen's, or an open folder's; undefined for any other descriptor. */
-    const baseOf = (fd: number): DirNode | undefined => (fd === PREOPEN_FD ? this.dirNodes[0] : isFile(fd) ? openFolder(fd) : undefined);
+    /** The folder of a preopen's descriptor: the run directory, or the folder outside it; undefined for another. */
+    const preopened = (fd: number): DirNode | undefined =>
+      fd === PREOPEN_FD ? this.dirNodes[0] : fd === OUTSIDE_FD ? this.dirNodes[OUTSIDE_ID] : undefined;
+    /** The folder that a path is looked up from: a preopen's, or an open folder's; undefined for any other descriptor. */
+    const baseOf = (fd: number): DirNode | undefined => preopened(fd) ?? (isFile(fd) ? openFolder(fd) : undefined);
+    /** The top folder of `node`: the run directory, the folder outside it, or a removed folder. */
+    const topOf = (node: DirectoryNode): DirectoryNode => {
+      let top = node;
+      while (top.parent !== undefined) top = top.parent;
+      return top;
+    };
     /** The errno of a path call on a descriptor of the directory that is no folder (a free slot's, a file's). */
     const notFolder = (fd: number) => (Atomics.load(this.slots, slotOf(fd)) === 0 ? ERRNO_BADF : ERRNO_NOTDIR);
     const writeFilestat = (pointer: number, node: DirectoryNode) => {
@@ -673,7 +756,7 @@ export class RunDirectory {
       if (node.parent !== undefined) return;
       for (let slot = 0; slot < OPEN_FILES; slot++) if (Atomics.load(this.slots, slot) === node.id + 1) return;
       node.chunks.clear();
-      this.keepAhead(node, undefined);
+      this.forget(node);
     };
     /** Takes `node` out of its folder (the folder changes; a file stays readable through its open descriptors). */
     const unlink = (node: DirectoryNode) => {
@@ -722,17 +805,21 @@ export class RunDirectory {
       };
     };
 
+    /** The name of a preopen's descriptor; undefined for another (the shim's: EBADF past them ends the C library's scan). */
+    const preopenName = (fd: number): string | undefined => (fd === PREOPEN_FD ? RUN_DIRECTORY : fd === OUTSIDE_FD ? OUTSIDE_DIRECTORY : undefined);
     own.fd_prestat_get = (fd, pointer) => {
-      if (Number(fd) !== PREOPEN_FD) return fallback.fd_prestat_get!(fd, pointer);
+      const name = preopenName(Number(fd));
+      if (name === undefined) return fallback.fd_prestat_get!(fd, pointer);
       const out = view(Number(pointer), 8);
       out.setUint8(0, 0); // a directory
-      out.setUint32(4, RUN_DIRECTORY.length, true); // the length of its name
+      out.setUint32(4, name.length, true); // the length of its name
       return ERRNO_SUCCESS;
     };
     own.fd_prestat_dir_name = (fd, pointer, length) => {
-      if (Number(fd) !== PREOPEN_FD) return fallback.fd_prestat_dir_name!(fd, pointer, length);
-      if (Number(length) < RUN_DIRECTORY.length) return ERRNO_NAMETOOLONG;
-      bytes(Number(pointer), RUN_DIRECTORY.length).set(new TextEncoder().encode(RUN_DIRECTORY));
+      const name = preopenName(Number(fd));
+      if (name === undefined) return fallback.fd_prestat_dir_name!(fd, pointer, length);
+      if (Number(length) < name.length) return ERRNO_NAMETOOLONG;
+      bytes(Number(pointer), name.length).set(UTF8_ENCODER.encode(name));
       return ERRNO_SUCCESS;
     };
     onPath('path_open', (from, _dirflags, path, pathLength, oflags, rightsBase, _rightsInheriting, fdflags, opened) => {
@@ -761,9 +848,6 @@ export class RunDirectory {
           changed: true,
           parent: found.parent,
           name: found.name,
-          ahead: undefined,
-          readEnd: 0,
-          aheadBytes: 0,
         };
         this.fileNodes.push(made);
         found.parent.children.set(made.name, made);
@@ -860,6 +944,8 @@ export class RunDirectory {
       const node = source.node;
       // As Linux: the names `.` and `..` and the run directory itself do not move (EBUSY).
       if (source.name === '.' || source.name === '..' || node.parent === undefined) return ERRNO_BUSY;
+      // Between the run directory and the folder outside it, as between two file systems (EXDEV).
+      if (topOf(node) !== topOf(target.node ?? target.parent)) return ERRNO_XDEV;
       if (target.node === undefined) {
         // `new/` names a folder: a file does not go there (ENOTDIR).
         if (target.slash && node.kind === 'file') return ERRNO_NOTDIR;
@@ -883,8 +969,9 @@ export class RunDirectory {
       return ERRNO_SUCCESS;
     };
     own.fd_filestat_get = (fd, pointer) => {
-      if (Number(fd) === PREOPEN_FD) {
-        writeFilestat(Number(pointer), this.dirNodes[0]!);
+      const top = preopened(Number(fd));
+      if (top !== undefined) {
+        writeFilestat(Number(pointer), top);
         return ERRNO_SUCCESS;
       }
       if (!isFile(Number(fd))) return fallback.fd_filestat_get!(fd, pointer);
@@ -894,7 +981,7 @@ export class RunDirectory {
       return ERRNO_SUCCESS;
     };
     own.fd_fdstat_get = (fd, pointer) => {
-      const folder = Number(fd) === PREOPEN_FD || (isFile(Number(fd)) && openFolder(Number(fd)) !== undefined);
+      const folder = preopened(Number(fd)) !== undefined || (isFile(Number(fd)) && openFolder(Number(fd)) !== undefined);
       if (!folder && !isFile(Number(fd))) return fallback.fd_fdstat_get!(fd, pointer);
       if (!folder && openFile(Number(fd)) === undefined) return ERRNO_BADF;
       const mode = folder ? 0 : this.modes[slotOf(Number(fd))]!;
@@ -1030,16 +1117,15 @@ export class RunDirectory {
       const next0 = Number(BigInt.asUintN(32, BigInt(cookie!)));
       let entries = next0 === 0 ? undefined : this.listings.get(slot);
       if (entries === undefined) {
-        const encoder = new TextEncoder();
         const children = [...folder.children.values()].map((child) => ({
-          bytes: encoder.encode(child.name),
+          bytes: UTF8_ENCODER.encode(child.name),
           type: child.kind === 'dir' ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE,
           ino: child.ino,
         }));
         children.sort((a, b) => compareBytes(a.bytes, b.bytes));
         entries = [
-          { bytes: encoder.encode('.'), type: FILETYPE_DIRECTORY, ino: folder.ino },
-          { bytes: encoder.encode('..'), type: FILETYPE_DIRECTORY, ino: (folder.parent ?? folder).ino },
+          { bytes: UTF8_ENCODER.encode('.'), type: FILETYPE_DIRECTORY, ino: folder.ino },
+          { bytes: UTF8_ENCODER.encode('..'), type: FILETYPE_DIRECTORY, ino: (folder.parent ?? folder).ino },
           ...children,
         ];
         this.listings.set(slot, entries);

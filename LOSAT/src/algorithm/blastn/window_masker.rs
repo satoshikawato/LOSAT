@@ -10,7 +10,7 @@
 //! and query chunk (`s_BuildSeqMasker`); LOSAT reads it once, when the filtering options are
 //! read (`BlastnArgs::resolve_window_masker`), and keeps the result for the run.
 
-use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
+use crate::wording::QUERY_OPTIONS_ERROR;
 use std::fmt;
 use std::sync::Arc;
 
@@ -134,12 +134,14 @@ pub(crate) fn open_taxid(
     taxid: i32,
     registry: &WindowMaskerRegistry,
     source: &dyn CountsSource,
-    app: &'static str,
+    program: crate::blastinput::app::Program,
 ) -> anyhow::Result<WindowMasker> {
+    let app = program.ncbi_name();
     let directory = registry.path.as_deref();
     let file = crate::utils::winmask::taxid_stat_file(directory, taxid, source).map_err(|error| {
         anyhow::anyhow!(
-            "-window_masker_taxid {taxid}: the current directory, where NCBI BLAST+ looks for the counts file, cannot be read ({error}); this is not supported by LOSAT's BLASTN"
+            "-window_masker_taxid {taxid}: the current directory, where NCBI BLAST+ looks for the counts file, cannot be read ({error}); this is not supported by LOSAT's {}",
+            program.name()
         )
     })?;
     let name = match &file {
@@ -153,7 +155,7 @@ pub(crate) fn open_taxid(
     if let Err(error @ (WinMaskError::UnitSize { .. } | WinMaskError::UnsetHashParameter { .. })) =
         &masker
     {
-        return Err(rejection(&name, error));
+        return Err(rejection(&name, error, program.name()));
     }
     let first_load = load_posts(&registry.load_posts, &masker, app);
     let later_loads = if registry.posts_once {
@@ -294,18 +296,16 @@ pub(crate) fn batch_error(
     };
     // NCBI reference (598d8ae6): c++/src/algo/winmask/seq_masker_istat_obinary.cpp:171-174
     let mut warnings = Posts::new();
-    let mut message = format!("{ENGINE_ERROR} ").into_bytes();
     for query in 0..queries {
         warnings.append(if query == 0 { first_load } else { later_loads });
         for warning in error.warnings() {
             warnings.lines(format!("Warning: [{app}] {warning}\n").as_bytes());
         }
-        message.extend_from_slice(b"Warning: ");
-        message.extend_from_slice(&text);
-        message.push(b' ');
     }
-    message.push(b'\n');
-    Some((warnings, NativeError { exit: 3, message }))
+    Some((
+        warnings,
+        crate::report::query_warnings::each_query_error(&text, queries),
+    ))
 }
 
 /// LOSAT's rejection of the errors that NCBI does not report as `batch_error` does: an ascii
@@ -313,10 +313,11 @@ pub(crate) fn batch_error(
 /// NCBI's result is undefined; `open_taxid` refuses them before any output), a cache bit array of 0 words that NCBI reads past (`WinMaskError::EmptyCacheBitArray`), a
 /// query of 2^32 letters or more, an error of a counts source of LOSAT Web, and an error of the
 /// masks of a chunk of a split batch whose whole queries were masked (NCBI masks each chunk
-/// when it searches it, after the batch's set-up).
-pub(crate) fn rejection(name: &[u8], error: &WinMaskError) -> anyhow::Error {
+/// when it searches it, after the batch's set-up). `program` names the running application
+/// (`BlastnArgs::app`).
+pub(crate) fn rejection(name: &[u8], error: &WinMaskError, program: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "the windowmasker unit counts {} give an error that LOSAT's BLASTN does not report as NCBI BLAST+ does ({error}); this is not supported by LOSAT's BLASTN",
+        "the windowmasker unit counts {} give an error that LOSAT's {program} does not report as NCBI BLAST+ does ({error}); this is not supported by LOSAT's {program}",
         String::from_utf8_lossy(name)
     )
 }

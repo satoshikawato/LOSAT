@@ -271,10 +271,7 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
 
     let blastx = parse(&["-outfmt", "8"]).resolve().unwrap();
     assert_eq!(blastx.request_kind(), RequestKind::Blastx);
-    assert_eq!(
-        blastx.prefetch_format(),
-        PrefetchFormat::of(8, RequestKind::Blastx)
-    );
+    assert_eq!(blastx.prefetch_format(), PrefetchFormat::of(8, false));
 
     #[derive(Debug)]
     struct DummyRps;
@@ -315,10 +312,7 @@ fn resolved_options_request_kind_matches_rpstblastn_presence() {
     args.rpstblastn = Some(std::sync::Arc::new(DummyRps));
     let rpst = args.resolve().unwrap();
     assert_eq!(rpst.request_kind(), RequestKind::Rpstblastn);
-    assert_eq!(
-        rpst.prefetch_format(),
-        PrefetchFormat::of(8, RequestKind::Rpstblastn)
-    );
+    assert_eq!(rpst.prefetch_format(), PrefetchFormat::of(8, false));
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-175

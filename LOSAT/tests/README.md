@@ -440,7 +440,7 @@ checks the layout of the frozen files);
 `run_oracle.py --freeze --only sa.` and `db_search_fixtures.py freeze --only db.sa.`
 freeze those rows alone (`--only` takes any id prefix, so `--only sa.multi.megablast.9` freezes
 one row). A row that needs NCBI's settings of its process (the `-html` rows of a run directory's `.ncbirc`,
-FMTCFG, `$NCBI`, GETURL_DEBUG or NCBI_DONT_USE_NCBIRC) is a row of `db_search_manifest/` with the tokens `cwd=DIR`
+FMTCFG, `$NCBI` or NCBI_DONT_USE_NCBIRC) is a row of `db_search_manifest/` with the tokens `cwd=DIR`
 and `NAME=VALUE` (its README.md), which `freeze` and `check` run alike and `check --library` skips;
 `outfmt0_manifest.tsv` has no such row (`run_oracle.py` refuses those variables). The readers of
 `outfmt0_manifest.tsv`, `check_losat.py` (with `--library` too) and the Web's checks

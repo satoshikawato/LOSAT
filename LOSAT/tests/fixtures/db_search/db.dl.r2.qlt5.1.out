@@ -1,0 +1,229 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: dbs.faa
+           492 sequences; 341,132 total letters
+
+
+
+Query= qtail serpin then kinase
+
+Length=1094
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+BDV50182.1 wsv423-like protein [Chiromantes dehaani nimavirus]        554     0.0   
+BDT63551.1 wsv423-like protein [Pasiphaea japonica whispovirus]       516     4e-170
+BDU62129.1 wsv423-like protein [Chionoecetes opilio bacilliform v...  475     7e-157
+BDT63084.1 wsv423-like protein [Sicyonia whispovirus]                 454     5e-145
+s1 serpin variant a                                                   404     2e-133
+s2 serpin variant b                                                   247     5e-75 
+BDT61690.1 wsv423-like protein [Marsupenaeus japonicus endogenous...  111     2e-27 
+BDT61653.1 reverse transcriptase [Marsupenaeus japonicus endogeno...  31.4    0.10  
+BDT63142.1 wsv137-like protein [Sicyonia whispovirus]                 29.8    0.24  
+BDT63124.1 wsv343-like protein [Sicyonia whispovirus]                 26.7    2.9   
+BDV50239.1 wsv161-like protein [Chiromantes dehaani nimavirus]        25.6    6.6   
+
+
+
+Query_1  5     FELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQ  64
+0        6     .AFI..KW.S.KS..QNIFL.P.A.STG..MR...GR..CAE.RLSVR.F.K...KEI.K  65
+1        2        ..HKET..MS.LKNRF.DPVD.SD..IMLD..I..D.AE.ITEVT.FTMTSMADR..  60
+                                                                 \         
+                                                                 |         
+                                                                WL
+138      2755                    L..PHLVSA..SMA---VE.T.LA.                   2776
+375      173                           .RTL..NLAKASREK.ASE..HG-.KNNKKEKHHAP  212
+                                                      \  \                 
+                                                      |  |                 
+                                                    ALP TL
+
+Query_1  65    AIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAA  124
+0        66    GFQA..SA.NKVD..FT..P.N.R..DQ..KR.P.LLQ.R.K.FG.ED...I.SDVAE.Y  125
+1        61    PFQQ..QL.WRPLSQTE.ST.WA.N.DSS.SL.LS.TEDR.KT.GIE.A..L.SKAME.S  121
+                                                                     \     
+                                                                     |     
+                                                                     L
+182      217                            LQEK.KIDRNDLR.IN.L..DEKKAIN.H------  245
+375      213   .F.NVGSDIVKVLSQPVWA.VH.----RDFKFD.W.EN.IRLLNNGNA.NINA.MKT.VT  274
+                           \                  \      \                     
+                           |                  |      |                     
+                           C                 RG    SDN
+
+Query_1  125   ATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSE  184
+0        126   KQ.TS.VKK..T...QD..VE.SR..DC...R...PY..M.W.C..DV...QEE.LH.DT  185
+1        122   KQR.DGV.S..A..R.DT..--L..DD.C..T..I.YN..SW.E..L..T.RMEDNH.L.  179
+182      246   RK..D.IDM.                                                    255
+375      275   KQ..DAIK.R                                                    284
+
+Query_1  185   GHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAE  244
+0        186   .TTDK.PS.S.K.T.YY..I.E.MCKVR...F..NR-...PI..I.GGM.EER.KSRT..  244
+1        180   TET.S.PV.SAT.T.WYGQ..M.NK.VT..YY.-PNAD..RI.-YDEP..MK.MKATTPM  238
+                            \                                              
+                            |                                              
+                            C
+
+Query_1  245   KPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVS  304
+0        245   RLEEE.SSR.PRQ.KL..V..KP...F...KV.KQ.G.C.AFASK.IF.GPS.SK.L.D.  306
+                             \                                             
+                             |                                             
+                            RE
+1        239   TLSKWVKSTTKCS.ML.T..NK.MGTH..SDVTEKTG.E..N.N..DT.GRSELKDTK.D  298
+
+Query_1  305   KAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV  364
+0        307   .VD...L...TE..C.A.G..GDV..V.A.VP.PK.V.I..FR...Y.NSCGS.R.M.Y.  366
+1        299   .VT..IVLM..M..E.AI..EG.RA.--YR.T.PM.KIN.YF.N..C.NS.GD..NM.S.  356
+
+Query_1  365   MEGGDQRTKLTPATVMGLYQSKTPGEGEGGEGGGQFKIPSAIAVKSCCSKNATRRSPPSD  424
+0        367   VN                                                            368
+1        357   V                                                             357
+
+Query_1  425   SPYSLRPMKRLKKNNGEVGGKAPPPVTLRLREDYESTPYNFNRNKKKRPITIDENQFATL  484
+318      343                            INKSYQST---VDPRKKKTPIVILDHQQSTKRSDY  374
+55       186                                  SRHFNNNSHSKKIITHI.KSQMATKNNSY  214
+
+Query_1  485   NPTYATDIIKKQQLPSVSAASVLRKHRANADTQYRKRFSHPNCAKFSTVNLKARDYTPLS  544
+318      375   IDELLP----PPPSSITTISYTQSSAPQQQRKN----NQVNYFKINL.TRVYDSLSIFR.  426
+55       215   AADII.SSSSSAIVTRSTTQRHSNN------KYFQQPKRACFQNISLKARVYTPLSILR.  277
+                         \                                                 
+                         |                                                 
+                 MSYRSNNTK
+396      76                                             FFDISLNTVVYNSHSIL..  94
+98       360                 AATGKRNERDAQS.QFSKRPQ.PRCRAFA---ISAKAYSPLTVFRA  407
+                                               \    \                      
+                                               |    |                      
+                                            VPGT    Y
+
+Query_1  545   VLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGLES  604
+318      427   HIGGGKHLGSSCNPVTE.ILLKRNCD.VEKWGKLTEPPVYFERVE.D.NICGGAYSSSSF  486
+55       278   QILGGDHLGSLCEPVTE.IIIRRDANSLEKWLTLKDTPSYFQRAEVNTNISCAQNSNYSF  337
+396      95    HIQQDKHLGSSCRTIT..LLVNRNKNSIGRWALIEKPPPYFVHVESDMNICNS.CSSSSF  154
+98       408   H.PGGCHTGAPCPPVV..LVVNRNDFHTEKWERMMEPPSYFVRAEVN.DISSCGNSSMNF  467
+
+Query_1  605   PFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGF  664
+318      487   RRQAAQLGLFGSIQNVILQFDTLKRQCNDC-------IKDTDKTVKVPNHWWPVGIEG--  537
+55       338   IRRVANF.LIKPIQRVIERY.EIHTNCELAITKSYTLTPNQTRGYKLPDNMWPVGYDDKP  400
+                                                                        \  
+                                                                        |  
+                                                                      GGC
+396      155   ERKAASM.LVPE.QLAITEFTQTRIKCNNIYRGRLNF----DNEVSPGSNLWPVGEEGSN  210
+98       468   RKRAVELGLVGEIWNF.RNFEM.RHRSYAARRPVSNYLMYD--------SLWPVGYGSQN  526
+                                          \                            \   
+                                          |                            |   
+                                      RMVCK                           DG
+
+Query_1  665   GSKNLSVLDTSPLLNWNRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLG  724
+318      538   -.VYQHRTCID.R.LRANSN.RKI.--DIEYMAREVF.LSDSAIANVLNKTSSLLYEVSA  594
+55       401   TMCVDISPFKTYRNYCTTH-------LDLLYLARDVF.LSQESYERIMKKETTLLFEVSW  453
+396      211   MKPSSMFPI---NTLRSKTPVG--RRMSIAHTARDIF.VSDEAFARIITKRSSLLLEVHK  265
+98       528   KTMLDITPL-----------AGSI.QVSLSFM.EDIFSLGPEAAARVVAKQTTLLREVAS  579
+               \                       \                                   
+               |                       |                                   
+               G                     PSD
+
+Query_1  725   EVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIGPSELYLEVKVGVYYMLETGKVIKFMT  784
+318      595   VCSQWH..RSLLSMPGH...KYASTTILIGPNERFL.VKDG.YYMLERGTVIKFM.HPTR  654
+55       454   CCKQW.NNRKGVS.PPH..EAYF.YTVFITPSERFL.VK.G.YYMLDTGRVIKFMTRPEC  513
+396      266   ICEGWLNDRKKIDVPSY..KAYA.YT.IIGPSERFL.VK.G.YFMLEKGTVIKFLTEKAC  325
+98       580   LCK.WVARRDTLPKPPH..EAYL.HTTVVGPDELFL.VKRG.YYVIASGKVVKFMM.HSS  639
+219      139                          SNVCIISP---------G.YYISKSDSIIKFLF.ISN  166
+
+Query_1  785   DKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLNGDLKCKMD  844
+318      655   FTDFVL.TAIGYSIQNNIK.AVGVIGTCPEAFCIEMEFAGVTLQDVINGD..CV.--NHP  712
+55       514   LT.FVL.SL.GFGIQGN.K.AVGVLSVCPEGFCLEMEFAGMALQDVLNGD..CN.NGPVP  574
+                                                                          \
+                                                                          |
+                                                                          P
+396      326   FSDFVI.TEIGFSIDKKIK.AVGVIHTCPEAFCVEMSFAGVALQDVLNGD..CI.--NV-  382
+98       640   MADFVA.VNVGLHI-G.VK.MSSISWVCPEAFCTVMDFAGLALQDVINGD..CE.-----  693
+219      167   IEHFLN.LF.GLLVQ-EVK.TVPIQHVYPEAFCYEMPFIGLS----LNYL.YDATD--VV  219
+
+Query_1  845   ENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITD  904
+318      713   RAPGVP.TKTVCQQELIQHH.AMTKMRGVLYGVRMLQVTGRLPEP.Q.ICKIPISDSY.A  775
+                                     \                                     
+                                     |                                     
+                                   PTK
+55       575   H.QN.HLRIDKP--EMIQHH.APSKLKGILYNVRMLQVTGNLPDE.KKKCTLHITDSHAA  632
+396      383   ----PVSTDGK--REFIQHH.IPVKATGALYGVRMLQVTGRLPPG.RS--VRPIIDSYSA  434
+98       694   ---NLRTTREEGRPELVQHH.PPSNMRGLLYGVIMLQATGRLPSN.QSDCRLRILDSFSA  750
+219      220   KRPFLHCIAKKHCQPYNHD--------ETVY.-------------.VSTCTQTLAE----  254
+156      182   .GPSC.TISGRPVAEFLYDDEALSRLR-TIFG-RAFSVDDASPAHTSVRCV.PDHD      235
+
+Query_1  905   SISAIAIVGKMRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMI  964
+318      776   VGVTHVMRE.LLGELPFVAAEIVNVVTRLSQQGLVNPDIKS.NVVIDG.TGQPKMIDFGL  835
+55       633   VGV.NLMRDRFLNQLPFA.TEIINIVTRLSQQGLVNPDIKA.NIVIDGSTGQPKMIDFGL  692
+396      435   VGVTGCMRK.LL.DIPFVIAEIINIVTRLSQQGLVNPDIKS.NIVIDGYSGQPMMIDFGL  494
+98       751   VGV.NIMRNRLLDQLPFA.AEMVNIVTRLAQQGLVNPDIKS.NIVLDGLTGQPKMIDFGL  810
+219      255   -------------QLPYVIAEMINILTRLNNQKIVYLDIK..NFAID.CTGQPYLIDMGL  301
+
+Query_1  965   DFGLIVPCKKYYNFKCWGTDERFFSNHPHTAPEFINSELCSETAMTFGLAYLLIDMLSIL  1024
+318      836   VIPVGKRETARISSSSASVYSDYPQTA.EYLMGEKCQ.AAMTYGLSYMINDM.NTLVRRT  897
+                          \                                                
+                          |                                                
+                         EV
+55       693   LLPCDKVKR-RN.PYPENVYNLYPQTA.EYLQGRMCN.AAMTYGLSYLISFVIATLS.RT  754
+                  \                                                        
+                  |                                                        
+                ADY
+396      495   VIPVGKRDTSRSMLHEKNMYVDYPQTA.EYLKGECCN.AAMTYGLAYL.TDM.NTLSTRT  555
+                                \                                          
+                                |                                          
+                                T
+98       811   VVPAGTQDICRGSVSSERAACS.PQTA.EYLKGEPCN.SAMAYGLCYMVGS..EVLSRRT  871
+                                    \                                      
+                                    |                                      
+                                    L
+219      302   MTFAGTKYSDIDFDVDESNFYKYPQSP.ELLRAEKCESKSMSYG.SYN.N.I.SNLDYKG  361
+
+Query_1  1025  IKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGACFPFKDNIAKLFQSP  1084
+318      898   GDMG.VSMSVN.PLRAFMVKAYAQDFRERPRAYLM.PL.GACFPFRHSIAKLFNEPKHTL  957
+55       755   TDFAVGSMKTN.KLSFLLGLAYD.CASKRPKPYILTKA..GCFPLQEKIMKLFLNPKH    812
+396      556   QDISPVSMSVN.PLVNFIAAAYDENPYKRPRAYLM.AL.GACFPLPDHIASLFSDPKHTI  615
+98       872   GDMA.VSMSVN.PLINF.AKSYKEDQKLRPRVHEM.PI..SCFPFKPHIARLFCEPKHTI  931
+219      362   YNVEPLS--KNSHFIKWLKNAKRENINLRPRMSELMDILKKCF                   402
+
+Query_1  1085  KH  1086
+396      616   FS  617
+
+
+Lambda      K        H        a         alpha
+   0.320    0.157    0.502    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0481    0.140     1.90     42.6     43.6 
+
+Effective search space used: 300015280
+
+
+  Database: dbs.faa
+    Posted date:  Oct 25, 2026  12:08 AM
+  Number of letters in database: 341,132
+  Number of sequences in database:  492
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

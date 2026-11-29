@@ -5,7 +5,7 @@ use super::{
 };
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
 use crate::config::{ProteinScoringSpec, ScoringMatrix};
-use crate::stats::cutoffs::{cutoff_score, CutoffConversion, SumStatsCutoffs};
+use crate::stats::cutoffs::{cutoff_score, SumStatsCutoffs};
 use crate::stats::karlin_calc::{
     apply_check_ideal, compute_aa_composition, compute_karlin_params_ungapped,
     compute_score_freq_profile_for_matrix, compute_std_aa_composition,
@@ -278,7 +278,7 @@ pub fn effective_lengths(
             db_count,
             &ka,
             space,
-            options.program().upper,
+            options.program().refusal,
         )?;
         p.length_adjustment = lengths.length_adjustment;
         p.search_space = lengths.eff_searchsp;
@@ -342,44 +342,14 @@ pub fn subject_parameters(
     numbers: SubjectNumbers,
     fixed_spaces: Option<&[i64]>,
 ) -> Result<i32> {
+    let n = subject_checks(options, numbers)?;
     let SubjectNumbers {
         total: db_length,
         count: db_count,
         gumbel_total,
-        shortest,
         average,
-        request_count: _,
+        ..
     } = numbers;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
-    // BLASTX's subject is not translated, so the shortest length is not divided by 3. Without the
-    // Gumbel block (`ResolvedOptions::has_gumbel_block`: `-ungapped`, `-searchsp`, `OLD_FSC`) the
-    // statistics' average divides by their number of sequences, which an alias file's `NSEQ 0`
-    // makes 0: NCBI crashes there (SIGFPE), LOSAT refuses (`common::database::check_setup_count`,
-    // DECISIONS 14 of line RG). A set of subjects whose average is below one letter fails the
-    // batch's setup: the engine error after the start of the outfmt 0 report, exit status 3, as
-    // every other error of this setup (`native::database_search_error`; NCBI 2.17.0 blastx
-    // `-subject` of three empty records, or of `M`, `` and ``, with `-searchsp`, `OLD_FSC` or
-    // `-ungapped -comp_based_stats 0`, env parity probe f_probe of 2026-11-12).
-    let gumbel_block_used = options.has_gumbel_block();
-    crate::algorithm::common::database::check_setup_count(
-        db_length,
-        db_count,
-        gumbel_block_used,
-        "BLASTX",
-    )?;
-    let Some(n) = crate::stats::setup::setup_subject_length(
-        db_length,
-        db_count,
-        gumbel_block_used.then_some((shortest, false)),
-    ) else {
-        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
-    };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
-    // `stats::setup::hit_saving_parameters_fail`)
-    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
-        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
-    }
     effective_lengths(
         batch,
         parameters,
@@ -403,6 +373,51 @@ pub fn subject_parameters(
     } else {
         0
     })
+}
+
+/// The checks of `subject_parameters` that read the subjects alone (`numbers`), in NCBI's order:
+/// LOSAT's refusal of a count of 0, the average or shortest subject length, the hit-saving
+/// parameters. The length that the hit-saving parameters read (`min_subject_length`) where they
+/// pass. A batch with a valid context meets them whatever its letters
+/// (`reader_batch::set_up_error`).
+pub(crate) fn subject_checks(options: &ResolvedOptions, numbers: SubjectNumbers) -> Result<i32> {
+    let SubjectNumbers {
+        total: db_length,
+        count: db_count,
+        shortest,
+        ..
+    } = numbers;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:969-980
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_message.c:215-217
+    // BLASTX's subject is not translated, so the shortest length is not divided by 3. Without the
+    // Gumbel block (`ResolvedOptions::has_gumbel_block`: `-ungapped`, `-searchsp`, `OLD_FSC`) the
+    // statistics' average divides by their number of sequences, which an alias file's `NSEQ 0`
+    // makes 0: NCBI crashes there (SIGFPE), LOSAT refuses (`common::database::check_setup_count`,
+    // DECISIONS 14 of line RG). A set of subjects whose average is below one letter fails the
+    // batch's setup: the engine error after the start of the outfmt 0 report, exit status 3, as
+    // every other error of this setup (`native::database_search_error`; NCBI 2.17.0 blastx
+    // `-subject` of three empty records, or of `M`, `` and ``, with `-searchsp`, `OLD_FSC` or
+    // `-ungapped -comp_based_stats 0`, env parity probe f_probe of 2026-11-12).
+    let gumbel_block_used = options.has_gumbel_block();
+    crate::algorithm::common::database::check_setup_count(
+        db_length,
+        db_count,
+        gumbel_block_used,
+        options.app.name(),
+    )?;
+    let Some(n) = crate::stats::setup::setup_subject_length(
+        db_length,
+        db_count,
+        gumbel_block_used.then_some((shortest, false)),
+    ) else {
+        bail!(crate::stats::setup::SUBJECT_LENGTH_TOO_SHORT);
+    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:759-760 (cited at
+    // `stats::setup::hit_saving_parameters_fail`)
+    if crate::stats::setup::hit_saving_parameters_fail(options.sum_stats, options.gapped, n) {
+        bail!(crate::stats::setup::HIT_SAVING_PARAMETERS_ERROR);
+    }
+    Ok(n)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-220 and
@@ -438,7 +453,7 @@ pub(crate) fn preliminary_spaces(
                 0,
                 false,
                 &ka,
-                options.program().upper,
+                options.program().refusal,
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -519,14 +534,7 @@ fn word_cutoff(
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_parameters.c:356-363
         let searchsp = i64::from((length as i32).min(average)) * i64::from(average);
-        cutoff_score(
-            CUTOFF_E_BLASTX,
-            &p.ungapped,
-            searchsp,
-            Some(decay),
-            CutoffConversion::PROTEIN,
-        )
-        .min(trigger)
+        cutoff_score(CUTOFF_E_BLASTX, &p.ungapped, searchsp, Some(decay)).min(trigger)
     }
     .min(p.hit_cutoff_max)
 }
@@ -564,7 +572,7 @@ pub(crate) fn subject_word_cutoff_min(
             options.effective_search_space,
             false,
             &ungapped,
-            options.program().upper,
+            options.program().refusal,
         )?;
         let lengths = crate::stats::setup::subject_eff_lengths(
             query_length as i64,
@@ -574,7 +582,7 @@ pub(crate) fn subject_word_cutoff_min(
             option_space,
             false,
             &ungapped,
-            options.program().upper,
+            options.program().refusal,
         )?;
         let p = ContextParameters {
             valid,
@@ -585,13 +593,7 @@ pub(crate) fn subject_word_cutoff_min(
             word_xdrop_init: 0,
             word_xdrop: 0,
             hit_cutoff: 0,
-            hit_cutoff_max: cutoff_score(
-                options.evalue,
-                &ungapped,
-                lengths.eff_searchsp,
-                None,
-                CutoffConversion::PROTEIN,
-            ),
+            hit_cutoff_max: cutoff_score(options.evalue, &ungapped, lengths.eff_searchsp, None),
         };
         let cutoff = word_cutoff(options, query_length, average, decay, &p);
         minimum = Some(minimum.map_or(cutoff, |m| m.min(cutoff)));
@@ -627,7 +629,7 @@ fn context_cutoffs(
     // (`PreparedQueryBatch::batch_valid_before`). They all read the gapped block and the space
     // of `avg_q` and `n`, so one step gives the state after any number of them
     // (`SumStatsCutoffs::next_valid_context`).
-    let mut sum_stats = SumStatsCutoffs::new(avg_q, n, decay, CutoffConversion::PROTEIN);
+    let mut sum_stats = SumStatsCutoffs::new(avg_q, n, decay);
     if options.gapped && decay != 0.0 && batch.batch_valid_before {
         sum_stats.next_valid_context(&gapped);
     }
@@ -639,13 +641,7 @@ fn context_cutoffs(
         p.hit_cutoff_max = if let Some(gbp) = gumbel {
             blast_spouge_etos(prelim_evalue, &ka, gbp, c.length as i32, n)
         } else {
-            cutoff_score(
-                options.evalue,
-                &ka,
-                p.search_space,
-                None,
-                CutoffConversion::PROTEIN,
-            )
+            cutoff_score(options.evalue, &ka, p.search_space, None)
         };
         p.hit_cutoff = p.hit_cutoff_max;
         if options.gapped && decay != 0.0 {
@@ -686,7 +682,7 @@ pub(crate) fn check_gapped_x_drops(options: &ResolvedOptions) -> Result<()> {
     // The final X-drop reaches the unscaled `ALIGN_EX` only on the ordinary traceback
     // (composition 0, `runtime.rs`).
     crate::core::x_drop::check_gapped_x_dropoffs(
-        "BLASTX",
+        options.app.name(),
         (options.gap_x_dropoff, options.gap_x_dropoff_final),
         gapped_x_drops(options, &gapped_karlin(options)),
         (options.gap_open, options.gap_extend),

@@ -50,7 +50,10 @@ fn row_read(inst: &str, plus: bool, from: u32, to: u32) -> (String, Vec<u8>) {
     assert!(posts.is_empty(), "{posts:?}");
     let value = value.unwrap_or_else(|error| panic!("{error:?}"));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let map = SeqMap::of(Bioseq::of(entry.choice().1)).unwrap_or_else(|e| panic!("{e:?}"));
     match RowVector::new(&map, plus).read(from, to) {
         Ok(()) => {

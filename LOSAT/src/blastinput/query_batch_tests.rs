@@ -1551,3 +1551,444 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     .unwrap_err();
     assert!(ScopeRefusal::of(&err).is_some(), "{err}");
 }
+
+/// The plan of the query batches `batches` as two are compared: each searched query's reader
+/// messages, the records and queries searched and where each batch starts, the stop (its messages,
+/// its error's text and whether the error is NCBI's), the queries of a stopping batch whose set-up
+/// fails, the refusals of two queries of one scope with one id, and how NCBI's XML formatter shows
+/// each query and which query it fails at.
+fn plan_of(batches: &super::QueryBatches) -> String {
+    use super::QueryScopes;
+    use crate::report::blast_xml::matrix::XmlMatrixFailure;
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    let error = |error: &anyhow::Error| {
+        let native = error.is::<crate::cli::NativeError>();
+        format!("{error:#} (NCBI's: {native})")
+    };
+    let scopes = batches.query_scopes.as_ref();
+    let shows: Vec<_> = (0..batches.warnings.len())
+        .map(|query| QueryScopes::xml_show(scopes, query))
+        .collect();
+    let warnings: Vec<String> = batches
+        .warnings
+        .iter()
+        .map(|warnings| text(&warnings[..]))
+        .collect();
+    let stop = batches
+        .stop
+        .as_ref()
+        .map(|(warnings, stop)| (text(&warnings[..]), error(stop)));
+    let xml_refusals: Vec<(usize, String)> = batches
+        .xml_refusals
+        .iter()
+        .map(|(batch, refusal)| (*batch, error(refusal)))
+        .collect();
+    let failing = QueryScopes::xml_failing_query(scopes, XmlMatrixFailure::SecondQueryOrEnd);
+    format!(
+        "{:?}",
+        (
+            warnings,
+            (batches.input_done, batches.searched_done),
+            &batches.starts,
+            stop,
+            &batches.stop_batch,
+            batches.scope_refusal,
+            xml_refusals,
+            shows,
+            failing.query(),
+        )
+    )
+}
+
+/// The query batches of `records` (cut by the `-query_loc` range `range`; the reading ends as
+/// `reading` says; batches of `batch_size` letters; the set-up error `batch_error`; the scopes
+/// `scopes`): as `read_batches` reads them from the run's records, and as `BatchPlanner` plans the
+/// batches that BLASTX's reader cuts from the same records (`blastx::input_source::BatchCutter`),
+/// each batch's records copied on their own as a reader of one batch at a time holds them, and
+/// the reading's end in the batch being read when the records run out before it reaches its size,
+/// else in a batch of its own.
+fn read_and_planned(
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    reading: &dyn Fn() -> super::QueryReading,
+    batch_size: u32,
+    batch_error: &dyn Fn(&[crate::blastinput::fasta_reader::FastaRecord]) -> Option<anyhow::Error>,
+    scopes: &dyn Fn() -> Option<super::QueryScopes>,
+) -> (super::QueryBatches, super::QueryBatches) {
+    use super::{plan_batches, read_batches, BatchCount, BatchPlanner, ReadBatch};
+    use crate::algorithm::blastx::input_source::{from_shared_ref, BatchCutter, CutSettings};
+    use crate::blastinput::seq_range::{cut_queries, QueryInput};
+    let (searched, input) = match range {
+        Some(range) => {
+            let cut = cut_queries(records, range);
+            (cut.records, cut.input)
+        }
+        None => (records.to_vec(), QueryInput::whole(records)),
+    };
+    let read = read_batches(
+        records,
+        &searched,
+        &input,
+        reading(),
+        batch_size,
+        batch_error,
+        scopes(),
+    );
+    let query_scopes = scopes();
+    let mut cutter = BatchCutter::new(CutSettings {
+        range,
+        keep_whole: false,
+        around: 0,
+        keep_skipped: true,
+        batch_size: batch_size as usize,
+        count: BatchCount::of(query_scopes.as_ref()),
+        blank_batch: false,
+    });
+    // Each batch the cutter gives: the input records it read, and by searched query whether the
+    // query has no letters.
+    let mut cuts: Vec<(usize, Vec<bool>)> = Vec::new();
+    let mut inputs = 0;
+    for record in records {
+        inputs += 1;
+        let mut given: Option<Vec<bool>> = None;
+        let reached = cutter
+            .add(from_shared_ref(record, false).unwrap(), &mut |batch| {
+                given = Some(
+                    batch
+                        .iter()
+                        .map(|query| query.sequence.is_empty())
+                        .collect(),
+                );
+                Ok(())
+            })
+            .unwrap();
+        if reached {
+            cuts.push((std::mem::take(&mut inputs), given.unwrap()));
+        }
+    }
+    let mut last: Option<Vec<bool>> = None;
+    cutter
+        .finish(&mut |batch| {
+            last = Some(
+                batch
+                    .iter()
+                    .map(|query| query.sequence.is_empty())
+                    .collect(),
+            );
+            Ok(())
+        })
+        .unwrap();
+    let end = reading();
+    let reads_past = end.reads_past_records();
+    match last {
+        Some(last) => cuts.push((inputs, last)),
+        None if reads_past => cuts.push((0, Vec::new())),
+        None => {}
+    }
+    let mut ends: Vec<Option<super::QueryReading>> = cuts.iter().map(|_| None).collect();
+    if reads_past {
+        *ends.last_mut().expect("the batch the reading ends in") = Some(end);
+    }
+    // Each batch's records, copied on their own.
+    let mut copies = Vec::new();
+    let (mut input_start, mut searched_start) = (0, 0);
+    for (inputs, empty) in &cuts {
+        let input_span = input_start..input_start + inputs;
+        let queries = searched[searched_start..searched_start + empty.len()].to_vec();
+        let queries_empty: Vec<bool> = queries.iter().map(|query| query.seq().is_empty()).collect();
+        assert_eq!(&queries_empty, empty, "the cutter's queries are the run's");
+        copies.push((
+            records[input_span.clone()].to_vec(),
+            input.skipped[input_span].to_vec(),
+            queries,
+            (input_start, searched_start),
+        ));
+        input_start += inputs;
+        searched_start += empty.len();
+    }
+    assert_eq!(
+        (input_start, searched_start),
+        (records.len(), searched.len())
+    );
+    let batches =
+        copies.iter().zip(ends).map(
+            |((input_records, skipped, queries, start), end)| ReadBatch {
+                input_records,
+                skipped,
+                searched: queries,
+                start: *start,
+                end,
+            },
+        );
+    let planned = plan_batches(
+        BatchPlanner::new(batch_error, query_scopes),
+        searched.len(),
+        batches,
+    );
+    (read, planned)
+}
+
+/// `read_and_planned`'s two plans are the same (`plan_of`), also after the program's set-up of
+/// the batches whose refusal the run's XML failure may take passes, or is one that LOSAT does not
+/// follow (`QueryBatches::resolve_refusals`); `read_batches`' plan.
+fn assert_same_plans(
+    case: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    range: Option<&crate::blastinput::seq_range::SequenceRange>,
+    reading: &dyn Fn() -> super::QueryReading,
+    batch_size: u32,
+    batch_error: &dyn Fn(&[crate::blastinput::fasta_reader::FastaRecord]) -> Option<anyhow::Error>,
+    scopes: &dyn Fn() -> Option<super::QueryScopes>,
+) -> super::QueryBatches {
+    use super::BatchSetUp;
+    let what = format!("{case}, batches of {batch_size}");
+    let (read, planned) =
+        read_and_planned(records, range, reading, batch_size, batch_error, scopes);
+    assert_eq!(plan_of(&planned), plan_of(&read), "{what}");
+    if read.scope_refusal || !read.xml_refusals.is_empty() {
+        for passes in [true, false] {
+            let setup = |_: (usize, usize), _: &[bool]| {
+                if passes {
+                    BatchSetUp::Searched
+                } else {
+                    BatchSetUp::Unknown
+                }
+            };
+            let (mut read, mut planned) =
+                read_and_planned(records, range, reading, batch_size, batch_error, scopes);
+            read.resolve_refusals(false, setup);
+            planned.resolve_refusals(false, setup);
+            assert_eq!(
+                plan_of(&planned),
+                plan_of(&read),
+                "{what}, set-up passes: {passes}"
+            );
+        }
+    }
+    read
+}
+
+// The planner of one batch at a time (`BatchPlanner`, `plan_batches`), fed the batches that
+// BLASTX's reader cuts with each batch's records copied on their own, plans as `read_batches` over
+// the run's records: the same batches, reader messages, stops (NCBI's set-up of blastp, psiblast
+// and deltablast; an `eEOF` or a reader error after the records; a batch without a query),
+// `-query_loc` skips, scopes with their refusals, and refusals that the XML failure may take.
+#[test]
+fn the_planner_of_one_batch_at_a_time_plans_as_the_read_of_every_record() {
+    use super::{deltablast_batch_error, no_data_batch_error, psiblast_batch_error};
+    use super::{QueryReading, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::fasta_reader::{FastaRecord, ParseErrorCode, ReadError};
+    use crate::blastinput::seq_range::SequenceRange;
+    use crate::report::blast_xml::matrix::XmlMatrixFailure;
+    // Each record with a reader message of its own.
+    let with_messages = |mut records: Vec<FastaRecord>| {
+        for (i, record) in records.iter_mut().enumerate() {
+            record.warnings = format!("message of record {i}\n").into_bytes();
+        }
+        records
+    };
+    let of_lengths = |lengths: &[usize]| {
+        with_messages(
+            lengths
+                .iter()
+                .enumerate()
+                .map(|(i, &len)| FastaRecord::new(format!("q{i}"), b"", &vec![b'A'; len]))
+                .collect(),
+        )
+    };
+    let records_end = || QueryReading::Records;
+    let blank_lines = || QueryReading::BlankLines;
+    let failure = || QueryReading::Error {
+        error: ReadError::Parse {
+            code: ParseErrorCode::Format,
+            message: "a reader error".to_owned(),
+            line: 9,
+        },
+        warnings: b"message of the record the reader failed on\n".to_vec(),
+    };
+    let readings: [&dyn Fn() -> QueryReading; 3] = [&records_end, &blank_lines, &failure];
+    let no_scopes = || -> Option<QueryScopes> { None };
+    type BatchError<'e> = &'e dyn Fn(&[FastaRecord]) -> Option<anyhow::Error>;
+    let (blastp, psiblast, deltablast): (BatchError<'_>, BatchError<'_>, BatchError<'_>) = (
+        &no_data_batch_error,
+        &psiblast_batch_error,
+        &deltablast_batch_error,
+    );
+    let mut plans = Vec::new();
+    let blastp_cases: [(&[usize], u32); 6] = [
+        (&[4, 7, 3, 12, 1], 10),
+        (&[4, 7, 3], 1),
+        (&[4, 7, 3], 100),
+        (&[4], 1),
+        (&[4, 0], 1),
+        (&[0, 0], 1),
+    ];
+    for (lengths, batch_size) in blastp_cases {
+        let records = of_lengths(lengths);
+        let case = format!("blastp {lengths:?}");
+        plans.push(assert_same_plans(
+            &case,
+            &records,
+            None,
+            &records_end,
+            batch_size,
+            blastp,
+            &no_scopes,
+        ));
+    }
+    let psiblast_cases: [&[usize]; 4] = [&[4, 7, 3], &[4, 0, 3], &[4, 0], &[0]];
+    for lengths in psiblast_cases {
+        let records = of_lengths(lengths);
+        let case = format!("psiblast {lengths:?}");
+        plans.push(assert_same_plans(
+            &case,
+            &records,
+            None,
+            &records_end,
+            1,
+            psiblast,
+            &no_scopes,
+        ));
+    }
+    let deltablast_cases: [&[usize]; 2] = [&[4, 0, 3], &[0, 0]];
+    for lengths in deltablast_cases {
+        let records = of_lengths(lengths);
+        let case = format!("deltablast {lengths:?}");
+        plans.push(assert_same_plans(
+            &case,
+            &records,
+            None,
+            &records_end,
+            100,
+            deltablast,
+            &no_scopes,
+        ));
+    }
+    // The reading's end after the records: in the last batch, or in a batch of its own after a
+    // batch that reached its size; without records, alone.
+    let ending_cases: [(&[usize], u32); 3] = [(&[4, 7, 3], 1), (&[4, 7, 3], 100), (&[], 1)];
+    for (i, reading) in readings.iter().enumerate() {
+        for (lengths, batch_size) in ending_cases {
+            let records = of_lengths(lengths);
+            let case = format!("reading {i}, {lengths:?}");
+            plans.push(assert_same_plans(
+                &case, &records, None, *reading, batch_size, blastp, &no_scopes,
+            ));
+        }
+    }
+    // `-query_loc`: `qb` is skipped (3 letters), and alone it is a last batch without a query.
+    let range = SequenceRange { from: 5, to: 8 };
+    let lettered = with_messages(vec![
+        FastaRecord::new("qa", b"", b"ACDEFGHIKL"),
+        FastaRecord::new("qb", b"", b"ACD"),
+        FastaRecord::new("qc", b"", b"ACDEFGHIKL"),
+    ]);
+    for (i, reading) in readings.iter().enumerate() {
+        for batch_size in [1, 10, 100] {
+            let case = format!("query_loc, reading {i}");
+            plans.push(assert_same_plans(
+                &case,
+                &lettered,
+                Some(&range),
+                *reading,
+                batch_size,
+                blastp,
+                &no_scopes,
+            ));
+        }
+    }
+    plans.push(assert_same_plans(
+        "query_loc, a last batch of a skipped record",
+        &lettered[..2],
+        Some(&range),
+        &records_end,
+        10,
+        blastp,
+        &no_scopes,
+    ));
+    // `-parse_deflines`: two queries of one id; repeats counted by their first record's letters,
+    // also after a first record that the range skips; refusals that the XML failure may take.
+    let two = with_messages(parsed_records(b">a x\nAC\n>a y\nAC\n"));
+    let repeats = with_messages(parsed_records(
+        b">q1\nMKVLA\n>q1\nMK\n>q2\nMKV\n>q1\nMKVLAMKVLA\n",
+    ));
+    let skipped_first = with_messages(parsed_records(b">q1\nMK\n>q1\nMKVLAMKVLA\n>q2\nMKV\n"));
+    let skipping = SequenceRange { from: 4, to: 7 };
+    let xml_records = with_messages(parsed_records(b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n>q2\nMKV\n"));
+    let taken = with_messages(parsed_records(b">q1\nMKV\n>q2\nMKV\n>q1\nMK\n"));
+    for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+        let scopes = || Some(QueryScopes::new(span, "BLASTP"));
+        let scoped: [(&str, &[FastaRecord], Option<&SequenceRange>, u32); 10] = [
+            ("two of one id", &two, None, 1),
+            ("two of one id", &two, None, 10),
+            ("repeats", &repeats, None, 8),
+            ("repeats", &repeats, None, 10),
+            ("repeats", &repeats, None, 11),
+            ("repeats", &repeats, None, 14),
+            ("skipped first", &skipped_first, Some(&skipping), 1),
+            ("skipped first", &skipped_first, Some(&skipping), 2),
+            ("skipped first", &skipped_first, Some(&skipping), 3),
+            ("skipped first", &skipped_first, Some(&skipping), 100),
+        ];
+        for (name, records, range, batch_size) in scoped {
+            let case = format!("{name}, {span:?}");
+            plans.push(assert_same_plans(
+                &case,
+                records,
+                range,
+                &records_end,
+                batch_size,
+                blastp,
+                &scopes,
+            ));
+        }
+        for xml_failure in [
+            XmlMatrixFailure::FirstQuery,
+            XmlMatrixFailure::SecondQueryOrEnd,
+        ] {
+            let scopes = || {
+                Some(QueryScopes::new(span, "BLASTP").with_xml_matrix_failure(Some(xml_failure)))
+            };
+            let xml: [(&[FastaRecord], u32); 5] = [
+                (&xml_records, 3),
+                (&xml_records, 6),
+                (&xml_records, 100),
+                (&taken, 1),
+                (&taken, 100),
+            ];
+            for (records, batch_size) in xml {
+                let case = format!("xml {xml_failure:?}, {span:?}");
+                plans.push(assert_same_plans(
+                    &case,
+                    records,
+                    None,
+                    &records_end,
+                    batch_size,
+                    blastp,
+                    &scopes,
+                ));
+            }
+        }
+    }
+    // The cases reach every kind of plan.
+    let stops_with = |text: &str| {
+        plans.iter().any(|batches| {
+            batches
+                .stop
+                .as_ref()
+                .is_some_and(|(_, error)| format!("{error:#}").contains(text))
+        })
+    };
+    assert!(stops_with("a reader error"));
+    assert!(stops_with("Empty CBlastQueryVector"));
+    assert!(stops_with(
+        "PSI-BLAST only accepts one protein sequence as query"
+    ));
+    assert!(stops_with("Bad argument to function detected"));
+    assert!(plans.iter().any(|batches| batches.stop_batch.is_some()));
+    assert!(plans.iter().any(|batches| batches.scope_refusal));
+    assert!(plans.iter().any(|batches| !batches.xml_refusals.is_empty()));
+    assert!(plans
+        .iter()
+        .any(|batches| batches.stop.is_none() && batches.starts.len() > 1));
+}

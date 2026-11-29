@@ -786,3 +786,153 @@ fn blastx_other_molecule_accession_follows_ncbis_reading() {
         "{warnings}"
     );
 }
+
+/// The events of a read of `data` in order (a wait with its answer, a record's messages, a batch's
+/// records with the ids of its scope, the error that ended the read): with `pull`, as a caller of
+/// `BatchReader::next_batch` takes the batches one at a time, else as `read_source_batches` gives
+/// them to its `deliver`. `readable`: the answers of the waits in turn (`true` past its end).
+fn read_events(
+    data: &[u8],
+    config: ReaderConfig,
+    range: Option<&SequenceRange>,
+    batch_size: usize,
+    readable: &[bool],
+    pull: bool,
+) -> Vec<String> {
+    let mut source = FastaInputSource::from_bytes(data, config);
+    let events = std::cell::RefCell::new(Vec::new());
+    let settings = CutSettings {
+        range,
+        keep_whole: false,
+        around: 0,
+        keep_skipped: true,
+        batch_size,
+        count: None,
+        blank_batch: true,
+    };
+    let batch = |records: &[FastaRecord]| {
+        let ids: Vec<String> = shown_ids(records).map(|(id, _)| id.to_owned()).collect();
+        format!("batch {:?} {ids:?}", summary(records))
+    };
+    let mut warn = |message: &[u8]| -> Result<()> {
+        let message = String::from_utf8_lossy(message);
+        events.borrow_mut().push(format!("message {message}"));
+        Ok(())
+    };
+    let mut waits = readable.iter().copied();
+    let mut wait = || -> Result<bool> {
+        let answer = waits.next().unwrap_or(true);
+        events.borrow_mut().push(format!("wait {answer}"));
+        Ok(answer)
+    };
+    let read = if pull {
+        let mut reader = BatchReader::new(&mut source, true, settings, ReadError::into_app_error);
+        loop {
+            match reader.next_batch(batch_size, &mut warn, &mut wait) {
+                Ok(Some(records)) => {
+                    let records = batch(records);
+                    events.borrow_mut().push(records);
+                }
+                Ok(None) => break Ok(()),
+                Err(error) => break Err(error),
+            }
+        }
+    } else {
+        read_source_batches(
+            &mut source,
+            true,
+            settings,
+            &mut |records| {
+                let records = batch(records);
+                events.borrow_mut().push(records);
+                Ok(())
+            },
+            &mut warn,
+            &mut wait,
+            ReadError::into_app_error,
+        )
+    };
+    if let Err(error) = read {
+        events.borrow_mut().push(format!("error {error:#}"));
+    }
+    events.into_inner()
+}
+
+/// The batch reader's pull form (`BatchReader::next_batch`, one batch per call) and its push form
+/// (`read_source_batches`) give the same batches, with the same messages and waits between them,
+/// and end with the same error: batch sizes of 1, several records, the whole input and 0; waits
+/// that find the input unreadable before the first read and after a batch; `-query_loc` ranges
+/// that skip records (kept for the batch's scope), a last batch of skipped records alone; blank
+/// lines alone, no line at all, and readers that fail at their first record.
+#[test]
+fn the_pull_and_push_forms_of_the_reader_give_the_same_batches_and_messages() {
+    let query = ReaderConfig::query("BLASTX", false, false);
+    let range = SequenceRange { from: 4, to: 7 };
+    // `b`'s hyphen gives reader messages, read with `b`'s batch.
+    let records: &[u8] = b">a\nACG\n>b\nAC-GT\n>c\nAC\n";
+    let ranged: &[u8] = b">a\nACGTACGTAC\n>b\nACG\n>c\nTTTTGGGG\n>d\nACGT\n>e\nACGTA\n";
+    type Case<'c> = (
+        &'c [u8],
+        ReaderConfig,
+        Option<&'c SequenceRange>,
+        usize,
+        &'c [bool],
+    );
+    let cases: [Case<'_>; 14] = [
+        (records, query, None, 1, &[]),
+        (records, query, None, 4, &[]),
+        (records, query, None, usize::MAX, &[]),
+        (records, query, None, 0, &[]),
+        (records, query, None, 1, &[false]),
+        (records, query, None, 1, &[true, false]),
+        (records, query, None, 1, &[true, true, false]),
+        (ranged, query, Some(&range), 15, &[]),
+        (ranged, query, Some(&range), 1, &[]),
+        (
+            b">a\nACGTACGTAC\n>b\nACG\n>c\nA\n",
+            query,
+            Some(&range),
+            10,
+            &[],
+        ),
+        (b"\n\n", query, None, 10, &[]),
+        (b"", query, None, 10, &[]),
+        (
+            b"lcl|abc\n>q1 x\nACGTACGT\n",
+            ReaderConfig::query("BLASTX", false, true),
+            None,
+            100,
+            &[],
+        ),
+        (
+            b">?5\nACGT\n>r1\nACGT\n",
+            query.with_parse_deflines(true),
+            None,
+            1,
+            &[],
+        ),
+    ];
+    for (data, config, range, batch_size, readable) in cases {
+        let push = read_events(data, config, range, batch_size, readable, false);
+        let pull = read_events(data, config, range, batch_size, readable, true);
+        assert_eq!(
+            pull,
+            push,
+            "{} (batch size {batch_size}, waits {readable:?})",
+            String::from_utf8_lossy(data)
+        );
+    }
+    // The events themselves: batches of one record; `b`'s messages come after the wait that
+    // follows `a`'s batch, before `b`'s batch; no wait after `c`, read with the input's end.
+    let events = read_events(records, query, None, 1, &[], true);
+    let kinds: Vec<&str> = events
+        .iter()
+        .map(|event| event.split(' ').next().unwrap())
+        .collect();
+    let first_message = kinds.iter().position(|&kind| kind == "message").unwrap();
+    assert_eq!(&kinds[..3], ["wait", "batch", "wait"]);
+    assert_eq!(first_message, 3);
+    assert_eq!(kinds.iter().filter(|&&kind| kind == "batch").count(), 3);
+    assert_eq!(kinds.iter().filter(|&&kind| kind == "wait").count(), 3);
+    assert_eq!(kinds.last(), Some(&"batch"));
+}

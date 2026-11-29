@@ -102,6 +102,8 @@ pub(crate) struct CutSettings<'r> {
     pub(crate) keep_whole: bool,
     pub(crate) around: usize,
     pub(crate) keep_skipped: bool,
+    /// The letters of each batch of `BatchCutter::add` and `read_source_batches`; a caller of
+    /// `BatchReader::next_batch` gives the size of each batch with its call instead.
     pub(crate) batch_size: usize,
     pub(crate) count: Option<BatchCount>,
     /// Whether an input of no record (blank lines alone) gives one empty batch (NCBI's query
@@ -161,16 +163,17 @@ impl<'r> BatchCutter<'r> {
     /// The next record read: cut to its interval and added to the batch, which is delivered when
     /// it holds `batch_size` letters. Whether the batch was delivered.
     pub(crate) fn add(&mut self, record: FastaRecord, deliver: Deliver<'_>) -> Result<bool> {
-        if !self.add_record(record) {
+        if !self.add_record(record, self.settings.batch_size) {
             return Ok(false);
         }
         self.deliver_batch(deliver)?;
         Ok(true)
     }
 
-    /// `add` without the delivery: whether the batch now holds `batch_size` letters, so that it is
-    /// cut there (`batch` gives it until the next call of `add_record` or `clear`).
-    fn add_record(&mut self, mut record: FastaRecord) -> bool {
+    /// `add` without the delivery, for a batch of `batch_size` letters: whether the batch now holds
+    /// them, so that it is cut there (`batch` gives it until the next call of `add_record` or
+    /// `clear`).
+    fn add_record(&mut self, mut record: FastaRecord, batch_size: usize) -> bool {
         let settings = &mut self.settings;
         let length = record.sequence.len();
         self.read += 1;
@@ -203,7 +206,7 @@ impl<'r> BatchCutter<'r> {
                 }
             }
         }
-        if self.letters >= self.settings.batch_size {
+        if self.letters >= batch_size {
             self.cut_batch();
             self.letters = 0;
             self.read = 0;
@@ -456,11 +459,14 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
         }
     }
 
-    /// The next reader batch, `None` once the reading has ended, each record's messages going to
-    /// `warn` as the record is read. The batch given before is dropped first (one batch is held at
-    /// a time); the records of the returned batch stay until the next call.
+    /// The next reader batch, of `batch_size` letters (the batch ends with the record that reaches
+    /// them; the size in the reader's `CutSettings` is not read), `None` once the reading has
+    /// ended, each record's messages going to `warn` as the record is read. The batch given before
+    /// is dropped first (one batch is held at a time); the records of the returned batch stay
+    /// until the next call.
     pub(crate) fn next_batch(
         &mut self,
+        batch_size: usize,
         warn: &mut dyn FnMut(&[u8]) -> Result<()>,
         wait: Wait<'_>,
     ) -> Result<Option<&[FastaRecord]>> {
@@ -475,7 +481,7 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
                     return Ok(None);
                 }
                 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
-                if self.cutter.settings.batch_size == 0 {
+                if batch_size == 0 {
                     return Ok(Some(&[]));
                 }
             }
@@ -488,7 +494,7 @@ impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
         while !self.source.end() {
             match next_record(self.source, self.lowercase, warn) {
                 Ok(Some(record)) => {
-                    if self.cutter.add_record(record) {
+                    if self.cutter.add_record(record, batch_size) {
                         self.at = ReaderAt::AfterBatch;
                         return Ok(Some(self.cutter.batch()));
                     }
@@ -516,8 +522,9 @@ pub(crate) fn read_source_batches<R: Read>(
     wait: Wait<'_>,
     error: fn(ReadError) -> anyhow::Error,
 ) -> Result<()> {
+    let batch_size = settings.batch_size;
     let mut reader = BatchReader::new(source, lowercase, settings, error);
-    while let Some(batch) = reader.next_batch(warn, wait)? {
+    while let Some(batch) = reader.next_batch(batch_size, warn, wait)? {
         deliver(batch)?;
     }
     Ok(())

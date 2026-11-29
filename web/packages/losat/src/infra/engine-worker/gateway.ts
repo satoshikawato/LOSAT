@@ -17,8 +17,8 @@
 // with the worker the worker waits while the sinks are behind (tool-credit.ts, D-WW3-11). `validateTool` runs on the Engine
 // worker too, with the run's directory (D-WW3-10): the Gateway keeps the checks that are pending and posts them again to
 // the next worker when the one they went to ends. A generation starts on the serial module alone, which is all that a check,
-// a tool run and a search of one thread need; the threaded module is loaded after it and given to a generation before its
-// first search or preparation of more than one thread (serialModule, giveThreads; line NP WW4k).
+// a tool run and a search of one thread need; the threaded module is loaded for the first search or preparation of more than
+// one thread, and given to a generation before its first such command (modulesFor, giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
@@ -86,8 +86,8 @@ export interface WasmEngineOptions {
   /** Starts an Engine worker (tests may start a test build). */
   readonly createWorker?: () => Worker;
   /**
-   * Loads one module; by default it is fetched, checked and compiled (tests replace it). The serial module is loaded first,
-   * the threaded one once the serial one is loaded (serialModule).
+   * Loads one module; by default it is fetched, checked and compiled (tests replace it). Each is loaded once, for the first
+   * command that needs it (modulesFor).
    */
   readonly loadModule?: (module: EngineModule) => Promise<ModuleSource>;
   /** Told how each runtime ended (tests record it). */
@@ -185,8 +185,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   private current: Generation | undefined;
   private active: ActiveRun | undefined;
   private generations = 0;
-  private serialLoad: Promise<ModuleSource> | undefined;
-  private threadsLoad: Promise<ModuleSource> | undefined;
+  private readonly loads = new Map<EngineModule, Promise<ModuleSource>>();
   private readonly renewal: RenewalLimits;
   private readonly locks: LifeLocks | undefined;
   private readonly validations = new Map<string, PendingValidation>();
@@ -334,7 +333,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private async launchTool(active: ActiveRun, argv: readonly string[], files: ToolRunOptions['directory']): Promise<void> {
-    const serial = await this.serialModule();
+    const { serial } = await this.modulesFor(1);
     if (active.settled) return;
     if (this.current?.renew !== undefined) this.retire();
     const generation = this.current ?? this.startGeneration(serial);
@@ -353,8 +352,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   /** Posts the checks that wait for a worker (`validateTool`; those whose worker ended) to the current generation, starting one if needed. */
   private postValidations(): void {
-    this.serialModule().then(
-      (serial) => {
+    this.modulesFor(1).then(
+      ({ serial }) => {
         const waiting = [...this.validations.values()].filter((validation) => validation.generation === undefined);
         if (waiting.length === 0) return;
         let generation: Generation;
@@ -459,47 +458,32 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   /**
-   * The serial module, fetched, checked and compiled once: every generation starts on it, and it is all that a check, a
-   * tool run and a search of one thread need. Once it is loaded, the threaded module's load starts (threadsModule): loaded
-   * after the serial module rather than beside it, the serial module was ready about twice as soon, and both no later
-   * (line NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s against 1.61 s in WebKit). A failed load is
-   * tried again by the next call.
-   */
-  private serialModule(): Promise<ModuleSource> {
-    if (this.serialLoad === undefined) {
-      const loading = this.load('serial');
-      this.serialLoad = loading;
-      loading.then(
-        // A failure of the threaded module's load fails the search that needs it (modulesFor).
-        () => void this.threadsModule().catch(() => undefined),
-        () => {
-          if (this.serialLoad === loading) this.serialLoad = undefined;
-        },
-      );
-    }
-    return this.serialLoad;
-  }
-
-  /** The threaded module, loaded once after the serial one (serialModule); a failed load is tried again by the next call. */
-  private threadsModule(): Promise<ModuleSource> {
-    if (this.threadsLoad === undefined) {
-      const loading = this.serialModule().then(() => this.load('threads'));
-      this.threadsLoad = loading;
-      loading.catch(() => {
-        if (this.threadsLoad === loading) this.threadsLoad = undefined;
-      });
-    }
-    return this.threadsLoad;
-  }
-
-  /**
-   * What a search or a preparation of `threads` threads needs before it is posted: the serial module, and for more than one
-   * thread the threaded one, which the worker then starts (runtime.ts, `load`). Neither a check nor a tool run waits for the
-   * threaded module, and nor does a search of one thread.
+   * What a command of `threads` threads needs before it is posted: the serial module, on which every generation starts and
+   * which is all that a check, a tool run and a search of one thread need, and for more than one thread also the threaded
+   * module, which the worker then starts (runtime.ts, `load`). Each is fetched, checked and compiled once, when the first
+   * command that needs it comes; a failed load is tried again by the next one (`loaded`). Loaded alone, the serial module is
+   * ready about twice as soon as beside the threaded one (line NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s
+   * against 1.61 s in WebKit). Nothing loads the threaded module ahead: in WebKit a module's load keeps the page's main
+   * thread busy until it ends, and the Engine worker that a check had started waited for it, so the first check came later
+   * than with both loaded together (line NP WW4k: 2.79 s against 2.63 s). A command that needs both loads them together,
+   * which made both ready no later than one after the other.
    */
   private async modulesFor(threads: number): Promise<{ readonly serial: ModuleSource; readonly threads?: ModuleSource }> {
-    const serial = await this.serialModule();
-    return threads > 1 ? { serial, threads: await this.threadsModule() } : { serial };
+    if (threads <= 1) return { serial: await this.loaded('serial') };
+    const [serial, threaded] = await Promise.all([this.loaded('serial'), this.loaded('threads')]);
+    return { serial, threads: threaded };
+  }
+
+  /** `module`, loaded once (modulesFor); a failed load is tried again by the next call. */
+  private loaded(module: EngineModule): Promise<ModuleSource> {
+    const held = this.loads.get(module);
+    if (held !== undefined) return held;
+    const loading = this.load(module);
+    this.loads.set(module, loading);
+    loading.catch(() => {
+      if (this.loads.get(module) === loading) this.loads.delete(module);
+    });
+    return loading;
   }
 
   private load(module: EngineModule): Promise<ModuleSource> {

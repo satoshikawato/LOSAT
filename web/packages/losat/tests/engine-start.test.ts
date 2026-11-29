@@ -1,7 +1,8 @@
-// How the Gateway starts the engine (line NP WW4k, 2026-11-29): it loads the serial module first and the threaded one once
-// the serial one is loaded, starts each generation of the Engine worker on the serial module alone, and gives a generation
-// the threaded module (`threads`) only before its first search or preparation of more than one thread. A check, a tool run
-// and a search of one thread do not wait for the threaded module. With a fake Engine worker and a loader that the test
+// How the Gateway starts the engine (line NP WW4k, 2026-11-29): it loads each module for the first command that needs it (the
+// serial one for every command, the threaded one, together with it, for a search or preparation of more than one thread),
+// starts each generation of the Engine worker on the serial module alone, and gives a generation the threaded module
+// (`threads`) only before its first search or preparation of more than one thread. A check, a tool run and a search of one
+// thread neither wait for the threaded module nor load it. With a fake Engine worker and a loader that the test
 // settles; the real worker runs in the browsers (web/app/tests/e2e).
 import { describe, expect, it, vi } from 'vitest';
 import { RunCancelledError, type EngineRunRequest } from '../src/ports/engine.ts';
@@ -136,18 +137,27 @@ function endSearch(worker: FakeWorker, result: WorkerRunResult = RESULT): void {
 }
 
 describe('the start of the engine', () => {
-  it('loads the serial module first, and the threaded one once the serial one is loaded', async () => {
+  it('loads the serial module alone for a check, and both together for the first search of more than one thread', async () => {
     const { engine, asked, settle } = setup();
     void engine.validateTool(['windowmasker', '-mk_counts']);
     await tick();
-    // Not at once: loaded beside the serial module, the threaded one made the serial one ready later (line NP WW4j).
+    // Loaded beside the serial module, the threaded one made it ready later (line NP WW4j), and in WebKit it kept the page
+    // busy until it ended, so it is not loaded ahead either (line NP WW4k).
     expect(asked()).toEqual(['serial']);
     settle('serial');
     await tick();
+    expect(asked()).toEqual(['serial']);
+    void engine.run(request('r1', 4), output(), () => undefined);
+    await tick();
     expect(asked()).toEqual(['serial', 'threads']);
+    // A first command that needs both loads them together.
+    const fresh = setup();
+    void fresh.engine.run(request('r1', 4), output(), () => undefined);
+    await tick();
+    expect(fresh.asked()).toEqual(['serial', 'threads']);
   });
 
-  it('answers a check, a tool run and a search of one thread while the threaded module still loads', async () => {
+  it('answers a check, a tool run and a search of one thread without the threaded module', async () => {
     const { engine, workers, asked, settle } = setup();
     const check = engine.validateTool(['windowmasker', '-mk_counts']);
     settle('serial');
@@ -169,14 +179,14 @@ describe('the start of the engine', () => {
     endSearch(worker);
     expect((await search).runtimeGeneration).toBe(1);
 
-    // All of it before the threaded module was loaded, and the worker never got it.
-    expect(asked()).toEqual(['serial', 'threads']);
+    // All of it without loading the threaded module, and the worker never got it.
+    expect(asked()).toEqual(['serial']);
     expect(worker.threads).toEqual([]);
     expect(workers).toHaveLength(1);
   });
 
   it('starts a search of more than one thread once the threaded module is loaded, and gives the worker that module first', async () => {
-    const { engine, workers, settle } = setup();
+    const { engine, workers, asked, settle } = setup();
     const check = engine.validateTool(['windowmasker']);
     settle('serial');
     await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
@@ -185,6 +195,7 @@ describe('the start of the engine', () => {
     await check;
     const search = engine.run(request('r1', 4), output(), () => undefined);
     await tick();
+    expect(asked()).toEqual(['serial', 'threads']);
     expect(worker.types).toEqual(['init', 'tool-validate']);
     settle('threads');
     await vi.waitFor(() => expect(worker.types).toContain('run'));
@@ -227,12 +238,10 @@ describe('the start of the engine', () => {
     const { engine, workers, asked, settle } = setup();
     const threaded = engine.run(request('r1', 4), output(), () => undefined);
     await tick();
-    // Also for a search that needs the threaded module, the serial module is loaded first.
-    expect(asked()).toEqual(['serial']);
-    settle('serial');
-    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'threads']));
+    expect(asked()).toEqual(['serial', 'threads']);
     settle('threads', new Error('The engine file /threads.wasm was not downloaded: HTTP 404'));
     await expect(threaded).rejects.toThrow('The engine file /threads.wasm was not downloaded: HTTP 404');
+    settle('serial');
     // No worker was started for it, and the serial work starts one and is answered.
     expect(workers).toHaveLength(0);
     const check = engine.validateTool(['windowmasker']);
@@ -261,11 +270,10 @@ describe('the start of the engine', () => {
     settle('serial', new Error('The engine file /serial.wasm was not downloaded: network error'));
     await expect(check).rejects.toThrow('/serial.wasm was not downloaded');
     await expect(search).rejects.toThrow('/serial.wasm was not downloaded');
-    // The threaded module's load waits for the serial one: it never started.
-    expect(asked()).toEqual(['serial']);
+    expect(asked()).toEqual(['serial', 'threads']);
     expect(workers).toHaveLength(0);
     const again = engine.validateTool(['windowmasker']);
-    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'serial']));
+    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'threads', 'serial']));
     settle('serial');
     await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
     answerCheck(workers[0]!);

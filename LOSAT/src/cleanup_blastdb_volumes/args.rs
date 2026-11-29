@@ -300,7 +300,12 @@ pub(crate) enum ParseOutcome {
     Run(ParsedArgs),
     Help(String),
     Version(String),
-    Error(String),
+    /// An argument error: `argparse` writes the usage and then the error line to standard
+    /// error, as two writes.
+    Error {
+        usage: String,
+        line: String,
+    },
 }
 
 /// Single-dash multi-character options in parser registration order (matches NCBI's `ambiguous
@@ -368,14 +373,13 @@ pub(crate) fn version_text_for_columns(columns: usize) -> String {
     fill_text(&raw, formatter_width(columns).max(11))
 }
 
-/// Formats an argument error with the wrapped usage banner and program error line.
-fn error_text(columns: usize, message: &str) -> String {
-    format!("{}{PROG}: error: {message}\n", usage_text(columns))
-}
-
-/// Builds a `ParseOutcome::Error` from `message`.
+/// Builds a `ParseOutcome::Error` from `message`: the wrapped usage banner and the program's
+/// error line.
 fn err_outcome(columns: usize, message: &str) -> ParseOutcome {
-    ParseOutcome::Error(error_text(columns, message))
+    ParseOutcome::Error {
+        usage: usage_text(columns),
+        line: format!("{PROG}: error: {message}\n"),
+    }
 }
 
 /// Builds a `ParseOutcome::Error` for a flag that does not accept an explicit `=value`.

@@ -12,14 +12,15 @@
 mod args;
 mod config;
 mod glob;
-mod py_stdout;
+mod py_stdio;
 mod unicode;
 mod work;
 
 use std::ffi::OsString;
+#[cfg(test)]
 use std::io::Write;
 
-use py_stdout::PyStdout;
+use py_stdio::PyStdStream;
 pub(crate) use work::Env;
 
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-161
@@ -31,14 +32,16 @@ pub(crate) fn run(words: &[OsString]) -> i32 {
     let mut out = crate::cli::standard_output();
     let mut err = std::io::stderr();
     let line_buffered = std::io::IsTerminal::is_terminal(&std::io::stdout());
-    let block_size = py_stdout::block_size();
-    run_with_buffering_and_blksize(words, &env, &mut out, line_buffered, block_size, &mut err)
+    let (out_size, err_size) = py_stdio::block_sizes();
+    let mut stdout = PyStdStream::new(&mut out, line_buffered, out_size);
+    let mut stderr = PyStdStream::new(&mut err, true, err_size);
+    run_on(words, &env, &mut stdout, &mut stderr)
 }
 
 /// Runs `cleanup-blastdb-volumes.py` with `words`, `env`, block-buffered `out`, and `err`; returns
 /// the exit status (`0` on success, `-h`, or `-version`; `1` when the database or alias file is
 /// missing or a mid-run I/O or config error occurs; `2` on argument errors; `120` when exit-time
-/// stdout flushing fails).
+/// flushing fails).
 #[cfg(test)]
 pub(crate) fn run_with(
     words: &[OsString],
@@ -64,16 +67,15 @@ pub(crate) fn run_with_buffering(
         env,
         out,
         line_buffered,
-        py_stdout::DEFAULT_BUFFER_SIZE,
+        py_stdio::DEFAULT_BUFFER_SIZE,
         err,
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-141
 /// Runs `cleanup-blastdb-volumes.py` with explicit stdout line-buffering control (true for a
-/// terminal, false for a pipe or file) and the size of Python's buffer over it (`st_blksize`).
-/// `-h` and `-version` ignore a failed write and exit `0` before the interpreter's end, as
-/// Python's `argparse` does.
+/// terminal, false for a pipe or file) and the size of Python's buffer over it (`st_blksize`);
+/// `err` is line-buffered with the default buffer size, as Python's standard error.
+#[cfg(test)]
 pub(crate) fn run_with_buffering_and_blksize(
     words: &[OsString],
     env: &Env,
@@ -82,19 +84,35 @@ pub(crate) fn run_with_buffering_and_blksize(
     block_size: usize,
     err: &mut dyn Write,
 ) -> i32 {
+    let mut stdout = PyStdStream::new(out, line_buffered, block_size);
+    let mut stderr = PyStdStream::new(err, true, py_stdio::DEFAULT_BUFFER_SIZE);
+    run_on(words, env, &mut stdout, &mut stderr)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-141
+/// Runs `cleanup-blastdb-volumes.py` with `words` and `env` on Python's standard output `stdout`
+/// and standard error `stderr`, and ends the run as the interpreter does
+/// ([`py_stdio::end`]). `-h` and `-version` ignore a failed write and end with status `0`, and an
+/// argument error ignores a failed write of the usage and of its error line and ends with status
+/// `2`, as Python's `argparse` does; the end turns either into `120` when the last flush fails.
+fn run_on(
+    words: &[OsString],
+    env: &Env,
+    stdout: &mut PyStdStream<'_>,
+    stderr: &mut PyStdStream<'_>,
+) -> i32 {
     let columns = args::resolve_columns(env.columns.as_deref(), env.stdout_columns);
-    let mut stdout = PyStdout::new(out, line_buffered, block_size);
     let outcome = match args::parse_with_columns(words, columns) {
         args::ParseOutcome::Help(text) | args::ParseOutcome::Version(text) => {
             let _ = stdout.write_text(&[text.as_bytes()]);
             Ok(0)
         }
-        args::ParseOutcome::Error(text) => {
-            let _ = err.write_all(text.as_bytes());
-            let _ = err.flush();
+        args::ParseOutcome::Error { usage, line } => {
+            let _ = stderr.write_text(&[usage.as_bytes()]);
+            let _ = stderr.write_text(&[line.as_bytes()]);
             Ok(2)
         }
-        args::ParseOutcome::Run(parsed) => work::run(&parsed, env, &mut stdout, err),
+        args::ParseOutcome::Run(parsed) => work::run(&parsed, env, stdout, stderr),
     };
-    stdout.end(outcome, err)
+    py_stdio::end(outcome, stdout, stderr)
 }

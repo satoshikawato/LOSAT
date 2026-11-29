@@ -434,13 +434,13 @@ fn write_device2(
     write_device_down_to(device, landed, first, second, 1)
 }
 
-/// The one loop of LOSAT's writes to a device: writes `first` and then `second` to `device` (as
-/// one `writev` where the device takes it) while `keep` or more of their bytes are left, so that
-/// fewer than `keep` (none for `keep` 1) are left unwritten, counting the bytes the device takes
-/// in `landed`. A write that the device takes in part is followed by a write of the rest, which
+/// The write loop of LOSAT's report streams and of `cleanup-blastdb-volumes.py`'s standard
+/// output and standard error: writes `first` and then `second` to `device` (as one `writev` where
+/// the device takes it) while `keep` or more of their bytes are left, so that fewer than `keep`
+/// (none for `keep` 1) are left unwritten, counting the bytes the device takes in `landed`. A write that the device takes in part is followed by a write of the rest, which
 /// fails where the first stopped at a file's size limit. `keep` above 1 is Python's
 /// `BufferedWriter`, which keeps a tail shorter than its buffer
-/// (`crate::cleanup_blastdb_volumes::py_stdout`).
+/// (`crate::cleanup_blastdb_volumes::py_stdio`).
 pub(crate) fn write_device_down_to(
     device: &mut dyn std::io::Write,
     landed: &mut u64,

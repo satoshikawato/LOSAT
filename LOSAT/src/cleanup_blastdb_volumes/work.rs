@@ -3,14 +3,14 @@
 //! NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:67-142
 
 use std::collections::VecDeque;
-use std::io::{Read, Write};
+use std::io::Read;
 
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_of_bytes};
 
 use super::args::ParsedArgs;
 use super::config::{get_blastdb_from_ncbi_config, py_split_whitespace};
 use super::glob::{glob, glob_sorted};
-use super::py_stdout::{write_failed, PyStdout};
+use super::py_stdio::{write_failed, PyStdStream};
 use super::unicode::py_stderr_escape;
 
 /// Chunk size used by Python 3.13's `TextIOWrapper` when decoding the alias file (`8 KiB`).
@@ -446,7 +446,7 @@ fn process_dblist_line(
     line: &str,
     vol_glob: &[u8],
     args: &ParsedArgs,
-    out: &mut PyStdout<'_>,
+    out: &mut PyStdStream<'_>,
 ) -> Result<(), String> {
     let vols: Vec<String> = py_split_whitespace(line)
         .skip(1)
@@ -497,24 +497,24 @@ fn process_dblist_line(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-142
 /// Executes the cleanup logic after argument parsing: the exit status of `main`, or the failure
-/// that ends the run (LOSAT's line where Python raises; `PyStdout::end` writes it).
+/// that ends the run (LOSAT's line where Python raises; `py_stdio::end` writes it).
 pub(crate) fn run(
     args: &ParsedArgs,
     env: &Env,
-    out: &mut PyStdout<'_>,
-    err: &mut dyn Write,
+    out: &mut PyStdStream<'_>,
+    err: &mut PyStdStream<'_>,
 ) -> Result<i32, String> {
     let ext = args.dbtype.ext_letter();
     let db = match find_blastdb(&args.db, args.dbtype.is_prot(), env) {
         Ok(Some(db)) => db,
         Ok(None) => {
-            let _ = writeln!(
-                err,
+            let line = format!(
                 "Cannot find {} {} BLAST database",
                 args.dbtype.label(),
                 py_stderr_escape(&args.db)
             );
-            let _ = err.flush();
+            err.print_line(b"", line.as_bytes())
+                .map_err(|e| write_failed(&e))?;
             return Ok(1);
         }
         Err(msg) => return Err(format!("Error: {msg}")),

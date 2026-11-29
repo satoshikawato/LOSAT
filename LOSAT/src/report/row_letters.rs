@@ -2,7 +2,7 @@
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
 //! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
 //! columns whose `-` is a residue (`stored_gap_columns`), and the letters that a row shows of a
-//! subject's holder (`shown_subject_row`).
+//! subject's holder (`shown_subject_row`, `shown_subject_letter`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2520-2521
@@ -224,7 +224,7 @@ pub(crate) fn shown_subject_row(
         .map(|op| op.num() as usize)
         .sum();
     let mut row: Vec<u8> = (start..start + span)
-        .map(|position| holder.get(position).copied().unwrap_or(gap))
+        .map(|position| shown_subject_letter(holder, position, gap))
         .collect();
     if minus && start + span > holder.len() {
         // The subject's segments upward: `first` the row offset of the current one's first
@@ -246,6 +246,17 @@ pub(crate) fn shown_subject_row(
         }
     }
     row
+}
+
+/// The letter that a plus-strand row shows of a subject at `position` (0-based) of the letters
+/// `holder` of its Bioseq ([`shown_subject_row`]'s plus-strand rule): the letter, or past the end
+/// of a holder shorter than the subject's aligned range, `gap`. A protein row reads its subject
+/// letter by letter through this (BLASTX's rows; BLASTP's rebuild the whole holder,
+/// `blastp::blast_engine::report_prep::HeldLetters`); a subject's own letters always reach the
+/// row's end.
+#[inline]
+pub(crate) fn shown_subject_letter(holder: &[u8], position: usize, gap: u8) -> u8 {
+    holder.get(position).copied().unwrap_or(gap)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373

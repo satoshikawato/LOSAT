@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "aH2",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "aH2.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-29T12:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49661,
+  "bytes-to-cache": 248,
+  "files": [
+    "aH2.pdb",
+    "aH2.phr",
+    "aH2.pin",
+    "aH2.pog",
+    "aH2.pos",
+    "aH2.pot",
+    "aH2.psq",
+    "aH2.ptf",
+    "aH2.pto"
+  ]
+}

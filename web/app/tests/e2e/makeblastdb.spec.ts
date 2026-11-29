@@ -24,6 +24,7 @@ import type { MakeblastdbCase, MakeblastdbResult } from './harness/engine';
 import { buildHarness } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, REPOSITORY, startHarnessServer, type HarnessServer } from './support/harness-server';
+import { watched } from './support/harness-watch';
 import { asNative, maskedOf, nativeRun, treeOf, type Written } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { test } from './support/test';
@@ -119,7 +120,7 @@ for (const zone of ZONES) {
       for (const item of CASES) {
         const label = `${browserName} ${zone} ${item.id}`;
         const before = nativeRun(item.argv, inputsOf(item), zone);
-        const [result]: MakeblastdbResult[] = await page.evaluate((list) => window.losatHarness!.engine.makeblastdbRuns(list), [item]);
+        const [result]: MakeblastdbResult[] = await watched(page, (list) => window.losatHarness!.engine.makeblastdbRuns(list), [item]);
         const after = nativeRun(item.argv, inputsOf(item), zone);
         expect(result!.error, label).toBeUndefined();
         expect(ZONE_NAMES[zone], `${label}: the page's zone`).toContain(result!.zone);

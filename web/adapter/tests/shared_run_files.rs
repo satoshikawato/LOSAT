@@ -126,8 +126,6 @@ const START_POST: (usize, &str) = (
     57,
     "eb0e621d721702ff333211f96cf83cf390e719b998a0ba67d3ea574cc77a925c",
 );
-/// The start's post, which NCBI writes to the standard error as well as to the file of `-logfile`.
-const START_POST_TEXT: &str = "Error: (110.4) Error reading the registry after line 1: \n";
 /// The strategy files of the probes: blastp of `psiblast/q1b_gi.faa` against `q1_subj_ids.faa`,
 /// tblastx `-max_target_seqs 1` of the first 6,000 bytes of `LC738868.fasta` against those of
 /// `LC738869.fasta` (the tblastx warning that the log took before is written over).
@@ -230,14 +228,12 @@ fn a_file_that_the_log_and_a_pssm_option_name_is_the_command_lines_file() {
 /// opening made it or last emptied it; the run's error is the command line's. Before, LOSAT Web
 /// refused each as the file of `-logfile`.
 ///
-/// Stream 3 is not asserted: the last column is NCBI's standard error, which LOSAT does not give
-/// yet. Line WQA D39's item "the start's post on the standard error" (I-D37e, 2026-11-30, NCBI
-/// BLAST+ 2.17.0 on ws: blastn, blastp, tblastx and psiblast with a `.ncbirc` of the byte 0xEF):
-/// with `-logfile` naming a file, NCBI writes `Error: (110.4) Error reading the registry after
-/// line 1: ` to the standard error as well as to that file, with or without
-/// `-export_search_strategy`, `-out_pssm`, `-out_ascii_pssm` or `-out` and whatever their files;
-/// LOSAT's command line and LOSAT Web write it to the file alone (dev too). That item asserts the
-/// column here when it gives NCBI's standard error.
+/// Stream 3 is NCBI BLAST+ 2.17.0's standard error with `BLAST_USAGE_REPORT=false` (probed
+/// 2026-11-30, `.ncbirc` of the byte 0xEF, every case of this test: the start's post is then in
+/// the file of `-logfile` alone, and the standard error has the run's warnings and error only).
+/// NCBI's default run also writes the post to the standard error before its application starts
+/// (its usage report reads `.ncbirc`); LOSAT does not do that read (Owner decision of 2026-11-28,
+/// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15).
 #[test]
 fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
     bad_registry();
@@ -277,13 +273,13 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
         statistics\n";
     let examining = "Warning: [psiblast] Examining 5 or more matches is recommended\n";
     let words = |program: &[&'static str], more: &[&'static str]| [program, more].concat();
-    for (argv, inputs, error, expected, _ncbi_stream_3) in [
+    for (argv, inputs, error, expected, diagnostics) in [
         (
             words(&blastp, &["-logfile", "L", "-export_search_strategy", "L"]),
             (&protein, &proteins),
             None,
             vec![row("L", "export_search_strategy", STRATEGY_BLASTP)],
-            START_POST_TEXT.to_string(),
+            String::new(),
         ),
         (
             words(
@@ -300,7 +296,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
             (&n1, &n2),
             None,
             vec![row("L", "export_search_strategy", STRATEGY_TBLASTX)],
-            START_POST_TEXT.to_string(),
+            String::new(),
         ),
         (
             words(
@@ -326,7 +322,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
                 "export_search_strategy",
                 TBLASTX_WARNING_AND_ERROR,
             )],
-            START_POST_TEXT.to_string(),
+            String::new(),
         ),
         (
             words(
@@ -343,7 +339,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
             (&protein, &proteins),
             None,
             vec![row("X", "out_pssm", PSSM)],
-            format!("{START_POST_TEXT}{warnings}"),
+            warnings.to_string(),
         ),
         // NCBI's own error (`-save_pssm_after_last_round` without a PSSM option), after the
         // strategy file emptied the log's file: the file stays, empty.
@@ -358,11 +354,12 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
                  or out_ascii_pssm\nPlease refer to the LOSAT user manual.\n",
             ),
             vec![row("X", "export_search_strategy", EMPTY)],
-            format!("{START_POST_TEXT}{examining}"),
+            examining.to_string(),
         ),
     ] {
-        let (result, files, _stream_3) = run_of(&argv, inputs.0, inputs.1);
+        let (result, files, stream_3) = run_of(&argv, inputs.0, inputs.1);
         assert_eq!(result.err().as_deref(), error, "{argv:?}");
         assert_eq!(files, expected, "{argv:?}");
+        assert_eq!(stream_3, diagnostics, "{argv:?}");
     }
 }

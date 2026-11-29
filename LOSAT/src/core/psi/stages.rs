@@ -53,12 +53,15 @@ pub(super) struct PackedMsa {
 
 impl PackedMsa {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:159-178
-    pub(super) fn new(msa: &PsiMsa) -> Self {
+    // `_PSIPackedMsaNew` copies the rows; LOSAT's packed alignment takes them, as the engine reads
+    // the input alignment no more.
+    pub(super) fn new(msa: PsiMsa) -> Self {
+        let use_sequence = vec![true; msa.rows.len()];
         Self {
             query_length: msa.query_length,
             num_seqs: msa.rows.len() - 1,
-            data: msa.rows.clone(),
-            use_sequence: vec![true; msa.rows.len()],
+            data: msa.rows,
+            use_sequence,
         }
     }
 

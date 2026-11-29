@@ -575,10 +575,12 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
     let fasta_round = writer::ArchiveRound {
         number: 1,
         comp_based_stats: None,
+        takes_messages: true,
     };
     let pssm_round = writer::ArchiveRound {
         number: 2,
         comp_based_stats: Some(1),
+        takes_messages: true,
     };
     let whole = archive(Some("in/db"), None);
     assert!(whole.contains(&step(3)), "{whole}");
@@ -595,6 +597,77 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
     );
     let subject = archive(None, Some(pssm_round));
     assert!(!subject.contains("Web_StepNumber"), "{subject}");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
+/// deltablast's later rounds write their archives without the messages saved since the last
+/// archive (`ArchiveRound::takes_messages`): the PSSM reads' warnings before round 2 stay for
+/// the error archive at the end of the run, as NCBI 2.17.0 writes them (line DBID hr-3's probe
+/// `dx`, `-num_iterations 2 -outfmt 11` with a failed read).
+#[test]
+fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    let inputs = options::OptionInputs::new(options::RequestKind::Deltablast, "deltablast");
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest::for_inputs(&inputs, Some(b"in/db")),
+        OptionsHandle::default(),
+    );
+    let write = |takes_messages: bool| {
+        let batch = BatchArchive {
+            request: writer::RequestInputs {
+                queries: writer::RequestQueries::Bioseqs(&[]),
+                subjects: &[],
+                required: None,
+                lcase_masks: &[],
+            },
+            masks: &[],
+            ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+            search_space: 0,
+            length_adjustment: 0,
+            searched_space: None,
+            round: Some(writer::ArchiveRound {
+                number: 2,
+                comp_based_stats: Some(1),
+                takes_messages,
+            }),
+        };
+        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+        write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+        String::from_utf8(sink).unwrap()
+    };
+    handle.post(
+        1,
+        b"Warning: [deltablast] Failed to retrieve sequence ref|NP_100001.1|",
+    );
+    let later = write(false);
+    assert!(!later.contains("messages"), "{later}");
+    assert!(handle.has_messages());
+    let mut sink = Vec::new();
+    write_error_archive(&handle, &[], &mut sink).unwrap();
+    let error = String::from_utf8(sink).unwrap();
+    assert!(
+        error.contains("request-id \"Error\"") && error.contains("Failed to retrieve sequence"),
+        "{error}"
+    );
+    assert!(!handle.has_messages());
+    // psiblast's rounds and deltablast's round 1 take them.
+    handle.post(
+        1,
+        b"Warning: [deltablast] Failed to retrieve sequence ref|NP_100001.1|",
+    );
+    let taking = write(true);
+    assert!(taking.contains("Failed to retrieve sequence"), "{taking}");
+    assert!(!handle.has_messages());
 }
 
 // Review fixes of line PS item PS15b-1, XA (2026-11-23), and line RG-F3's PR 2: what LOSAT's

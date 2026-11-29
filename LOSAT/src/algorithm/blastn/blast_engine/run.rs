@@ -5044,6 +5044,7 @@ fn blastn_pairwise_report(
                     .collect::<Arc<[u32]>>()
             },
         ),
+        ancillary: None,
     };
     Ok((queries, pairwise_report))
 }
@@ -6048,7 +6049,7 @@ fn write_custom_tabular(
     let (lengths, taxonomy) = match (report.database_ordinals, report.database_reader) {
         (Some(ordinals), Some(database)) => (
             if spec.has(crate::report::tabular::TabularField::SubjectLength) {
-                database.sam_lengths(ordinals)?
+                database.tabular_lengths(ordinals, report.database_parsed)?
             } else {
                 Vec::new()
             },
@@ -10212,7 +10213,8 @@ fn write_reports_untimed(
         _ => None,
     };
     let subject_letters = match (&reported, subjects.source) {
-        (Some(reported), _) => SubjectLetters::new(&reported.records, reported.stores.as_deref()),
+        (Some(reported), _) => SubjectLetters::new(&reported.records, reported.stores.as_deref())
+            .with_held(&reported.held),
         (None, SubjectSource::Prepared(prepared)) => prepared.letters(),
         (None, SubjectSource::Database(_)) => SubjectLetters::new(&[], None),
     };

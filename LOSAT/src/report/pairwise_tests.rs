@@ -94,6 +94,7 @@ fn every_prolog_flushes_after_its_two_newlines() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let blastp = |program: &'static str| -> Prolog<'_> {
         Box::new(move |out: &mut Flushes, html: Html<'_>| {
@@ -1271,6 +1272,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
         subject_oids: None,
+        ancillary: None,
     };
     // The prolog, which the search writes before the first query batch (`run`'s
     // `write_pairwise_prologs`), then the reports.
@@ -1905,6 +1907,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             show_linked_set_size: false,
             num_descriptions: 0,
             num_alignments: 1,
+            ancillary: None,
         };
         let config = PairwiseConfig {
             view,
@@ -1965,4 +1968,20 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         true,
     )
     .unwrap();
+}
+
+#[test]
+fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
+    // Archive-wide ancillary footer data lives boxed on the run-level report structs so search
+    // query vectors pay zero bytes per query (PR #1747 R2).
+    assert!(
+        std::mem::size_of::<BlastpPairwiseQuery>() <= 88,
+        "BlastpPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastpPairwiseQuery>()
+    );
+    assert!(
+        std::mem::size_of::<BlastnPairwiseQuery>() <= 128,
+        "BlastnPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastnPairwiseQuery>()
+    );
 }

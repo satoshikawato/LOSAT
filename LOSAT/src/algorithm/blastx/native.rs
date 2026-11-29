@@ -1572,6 +1572,10 @@ pub(super) fn reported_batch(
             // The pairwise report reads the subjects that it shows as its writer reads them.
             options.pairwise_reading(),
         ),
+        crate::algorithm::common::database::HolderTables::of(
+            crate::blastinput::app::Program::Blastx,
+            matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
+        ),
         &prefetch_scope,
     );
     super::x_timing::run(XRun::Titles, x_t);

@@ -2277,6 +2277,7 @@ fn write_round_epilogs(
             show_linked_set_size: false,
             num_descriptions: args.num_descriptions,
             num_alignments: args.num_alignments,
+            ancillary: None,
         };
         let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
         crate::report::pairwise::psiblast_round::write_psiblast_epilog(

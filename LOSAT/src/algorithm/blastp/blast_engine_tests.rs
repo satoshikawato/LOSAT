@@ -3639,7 +3639,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
                 shown_queries,
                 shown_subjects,
                 ScoringMatrix::Blosum62,
-                false,
+                (false, None),
                 &mut engine_counts,
             );
         } else {
@@ -3648,7 +3648,7 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
                 shown_queries,
                 shown_subjects,
                 ScoringMatrix::Blosum62,
-                false,
+                (false, None),
                 &mut engine_counts,
             );
         }

@@ -286,7 +286,7 @@ pub(crate) fn hsp_scores(
     Ok(crate::report::hit_sort::HspScores::of_values(
         hsp.bit_score,
         hsp.evalue,
-        hsp.identity,
+        hsp.identity as i64,
         length,
         (usize::try_from(qstart)?, usize::try_from(qend)?),
         (usize::try_from(raw.s_start + 1)?, usize::try_from(s_end)?),
@@ -1144,7 +1144,7 @@ pub(super) fn pairwise_hits(
                         // identities on the unmasked query frame (`statistics::identity_and_positive`),
                         // not those of the rows (`a.identity`), which the display's translation
                         // and the subject's stored gap characters make.
-                        seqalign_num_ident: hsp.identity,
+                        seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
                     });
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
@@ -1324,6 +1324,7 @@ fn pairwise_metadata(
         // BLASTX's sections read the counts of `BlastxPairwiseOptions` (`write_blastx_pairwise_report`).
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254

@@ -236,33 +236,43 @@ impl Write for FullDisk {
 }
 
 // As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0; the
-// serial writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's refusal.
+// `seqloc_*` writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's refusal; a
+// `maskinfo_*` object that the standard output's buffer holds (under 4 KiB) is posted by the
+// stream's failed `Close`, exit status 0.
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones() {
+fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_for_maskinfo() {
     for (outfmt, status) in [
         ("interval", 0),
         ("fasta", 0),
         ("seqloc_asn1_text", 1),
-        ("maskinfo_xml", 1),
+        ("maskinfo_xml", 0),
     ] {
         let words = [OsString::from("-outfmt"), OsString::from(outfmt)];
+        let input = b">a\nQQQQQQQQQQQQQQQQQQQQ\n";
         let mut err = Vec::new();
         assert_eq!(
-            run_with(
-                &words,
-                &mut &b">a\nQQQQQQQQQQQQQQQQQQQQ\n"[..],
-                &mut FullDisk,
-                &mut err
-            ),
+            run_with(&words, &mut &input[..], &mut FullDisk, &mut err),
             status,
             "{outfmt}"
         );
-        let expected = match status {
-            0 => String::new(),
-            _ => format!(
+        let expected = if outfmt.starts_with("maskinfo") {
+            // A maskinfo_* object under 4 KiB: the posts of the stream's failed `Close`.
+            let mut object = Vec::new();
+            assert_eq!(
+                run_with(&words, &mut &input[..], &mut object, &mut Vec::new()),
+                0
+            );
+            crate::report::ostream::close_failure_posts("", object.len())
+                .into_iter()
+                .map(|line| String::from_utf8(line).unwrap())
+                .collect()
+        } else if status == 0 {
+            String::new()
+        } else {
+            format!(
                 "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
                      reports it) is not supported by LOSAT's SEGMASKER\n"
-            ),
+            )
         };
         assert_eq!(String::from_utf8(err).unwrap(), expected, "{outfmt}");
     }

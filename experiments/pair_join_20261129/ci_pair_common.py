@@ -284,7 +284,11 @@ class Run:
             row["gnu_time_raw"] = time_path.read_text()
         self.records.append(row)
         self.append("commands.jsonl", row)
-        for kind, path, retain in (("stdout", stdout_path, preserve_stdout), ("stderr", stderr_path, True)):
+        # cargo's JSON diagnostics are on stdout. Preserve a failed command's
+        # stdout even when successful output is intentionally omitted, and make
+        # the rendered compiler errors visible without waiting for an artifact.
+        failed = code != 0 or expired
+        for kind, path, retain in (("stdout", stdout_path, preserve_stdout or failed), ("stderr", stderr_path, True)):
             if retain:
                 raw = path.read_bytes()
                 limit = 512 * 1024
@@ -292,6 +296,18 @@ class Run:
                 self.append("logs.jsonl", {"label": label, "stream": kind, "original": info(path, self.repo),
                                            "truncated": len(raw) > limit, "text": shown.decode("utf-8", "replace")})
         print("PAIR_COMMAND_JSON " + json.dumps(row, sort_keys=True), flush=True)
+        if failed:
+            compiler_errors = []
+            for line in stdout.decode("utf-8", "replace").splitlines():
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                detail = message.get("message", {}) if isinstance(message, dict) else {}
+                if isinstance(detail, dict) and detail.get("level") == "error":
+                    compiler_errors.append(detail.get("rendered") or detail.get("message", ""))
+            failure_excerpt = "\n".join(compiler_errors) or stderr.decode("utf-8", "replace")[-16000:]
+            print("PAIR_FAILURE_DIAGNOSTICS " + json.dumps({"label": label, "text": failure_excerpt[:64000]}), flush=True)
         if required and (code != 0 or expired):
             raise RuntimeError("command failed: " + label)
         return row

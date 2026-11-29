@@ -7,6 +7,7 @@
 // worker's searches run in the browsers in tests/e2e/unavailable.spec.ts and tests/e2e/engine.spec.ts.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifeLocks } from 'losat';
+import type { ReactorArtifact } from '../../../packages/losat/src/infra/reactor/artifact';
 import type { EngineCommand, EngineEvent, EngineInit, WorkerPrepare, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
 
 /** What the worker did, in order: the type of each message that it posted, and each call into its runtime. */
@@ -46,7 +47,7 @@ class LateLocks implements LifeLocks {
 const INIT: EngineInit = {
   type: 'init',
   generation: 1,
-  modules: { serial: { asset: { url: '/engine/serial.wasm', sha256: '' } }, threads: { asset: { url: '/engine/threads.wasm', sha256: '' } } },
+  serial: { asset: { url: '/engine/serial.wasm', sha256: '' } },
   builds: { serial: 'serial', threads: 'threads' },
   lifeLock: 'losat-web:engine-life:1',
 } as unknown as EngineInit;
@@ -152,5 +153,21 @@ describe('Engine worker', () => {
     linked.port.close();
     main.fault({ type: 'fault', tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
     expect(events.at(-1)).toEqual({ type: 'fault', generation: 3, tid: 2, message: 'The engine stopped: thread 2 did not start in time' });
+  });
+
+  // Line NP WW4k (2026-11-29): `init` carries the serial module only; the Gateway posts the threaded one (`threads`) before
+  // the first search or preparation of more than one thread. Its runtime's loader of the threaded module takes that one.
+  it("gives its runtime the threaded module that `threads` brought, and none before it came", async () => {
+    const { post } = await startWorker(undefined);
+    post(INIT);
+    const { threads } = made.options as { threads: () => Promise<{ readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }> };
+    // Without it the runtime runs serially and says why (runtime.ts, run: the reason of a fallback).
+    await expect(threads()).rejects.toThrow('the Engine worker was not given the threaded module');
+    const compiled = { module: {} as WebAssembly.Module, artifact: { memory: {} } as unknown as ReactorArtifact };
+    post({ type: 'threads', generation: 1, module: compiled });
+    expect(await threads()).toBe(compiled);
+    // A second one changes nothing: a generation gets it once.
+    post({ type: 'threads', generation: 1, module: { module: {} as WebAssembly.Module, artifact: compiled.artifact } });
+    expect(await threads()).toBe(compiled);
   });
 });

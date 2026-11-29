@@ -24,7 +24,11 @@ export type ModuleSource =
 export interface EngineInit {
   readonly type: 'init';
   readonly generation: number;
-  readonly modules: { readonly serial: ModuleSource; readonly threads: ModuleSource };
+  /**
+   * The serial module: a generation starts on it alone. The threaded module comes with `threads` (WorkerThreads) before the
+   * first search or preparation of more than one thread (gateway.ts, giveThreads; line NP WW4k).
+   */
+  readonly serial: ModuleSource;
   /** Engine build names for the run records. */
   readonly builds: { readonly serial: string; readonly threads: string };
   /**
@@ -38,6 +42,17 @@ export interface EngineInit {
    * where the page cannot share memory with a worker: no threaded instance starts then.
    */
   readonly use?: SharedArrayBuffer;
+}
+
+/**
+ * The threaded module, posted to a generation once, before its first search or preparation of more than one thread (the
+ * runtime's threaded instance starts then: runtime.ts, `load`). The worker takes it when it arrives, before any command
+ * posted after it takes its turn.
+ */
+export interface WorkerThreads {
+  readonly type: 'threads';
+  readonly generation: number;
+  readonly module: ModuleSource;
 }
 
 export interface WorkerInput {
@@ -158,7 +173,7 @@ export type WorkerTestCommand =
   | { readonly type: 'test-end'; readonly id: number; readonly writer: number }
   | { readonly type: 'test-post'; readonly id: number; readonly writer: number; readonly message: unknown };
 
-export type EngineCommand = EngineInit | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
+export type EngineCommand = EngineInit | WorkerThreads | WorkerRun | WorkerTool | WorkerToolValidate | WorkerPrepare | WorkerTestCommand;
 
 export interface MemoryRecord {
   /** Linear memory of the instance before and after the search, in bytes. */

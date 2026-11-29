@@ -1,0 +1,323 @@
+// How the Gateway starts the engine (line NP WW4k, 2026-11-29): it loads the serial module first and the threaded one once
+// the serial one is loaded, starts each generation of the Engine worker on the serial module alone, and gives a generation
+// the threaded module (`threads`) only before its first search or preparation of more than one thread. A check, a tool run
+// and a search of one thread do not wait for the threaded module. With a fake Engine worker and a loader that the test
+// settles; the real worker runs in the browsers (web/app/tests/e2e).
+import { describe, expect, it, vi } from 'vitest';
+import { RunCancelledError, type EngineRunRequest } from '../src/ports/engine.ts';
+import { WasmEngine, type EngineModule, type WasmEngineOptions } from '../src/infra/engine-worker/gateway.ts';
+import type { EngineCommand, EngineEvent, EngineInit, ModuleSource, WorkerRunResult, WorkerThreads } from '../src/infra/engine-worker/protocol.ts';
+
+class FakeWorker {
+  readonly posted: EngineCommand[] = [];
+  terminated = false;
+  onmessage: ((event: MessageEvent<EngineEvent>) => void) | null = null;
+  onerror: ((event: ErrorEvent) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+
+  constructor(private readonly refuseCompiled = false) {}
+
+  postMessage(command: EngineCommand): void {
+    // A browser that cannot post a compiled module (gateway.ts: the worker then fetches and compiles).
+    const source = command.type === 'init' ? command.serial : command.type === 'threads' ? command.module : undefined;
+    if (this.refuseCompiled && source !== undefined && 'module' in source) throw new DOMException('cannot clone', 'DataCloneError');
+    this.posted.push(command);
+  }
+
+  terminate(): void {
+    this.terminated = true;
+  }
+
+  /** The type of each command, in the order they were posted. */
+  get types(): string[] {
+    return this.posted.map((command) => command.type);
+  }
+
+  get init(): EngineInit {
+    return this.posted.find((command): command is EngineInit => command.type === 'init')!;
+  }
+
+  get threads(): WorkerThreads[] {
+    return this.posted.filter((command): command is WorkerThreads => command.type === 'threads');
+  }
+
+  /** The id of the latest command of `type` (a check's `id`, a run's `runId`). */
+  last(type: 'run' | 'tool' | 'tool-validate'): string {
+    const command = this.posted.filter((posted) => posted.type === type).at(-1)!;
+    return 'runId' in command ? command.runId : (command as { readonly id: string }).id;
+  }
+
+  send(event: EngineEvent): void {
+    this.onmessage?.({ data: event } as MessageEvent<EngineEvent>);
+  }
+}
+
+const ASSETS = {
+  serial: { url: '/serial.wasm', sha256: 'a'.repeat(64), size: 1, artifactSha256: 'a'.repeat(64) },
+  threads: { url: '/threads.wasm', sha256: 'b'.repeat(64), size: 1, artifactSha256: 'c'.repeat(64), transform: 'shared-memory guard' },
+};
+
+/** A module as the main thread compiles it (posted to the worker). */
+const COMPILED: Record<EngineModule, ModuleSource> = {
+  serial: { module: { name: 'serial' } as unknown as WebAssembly.Module, artifact: {} as never },
+  threads: { module: { name: 'threads' } as unknown as WebAssembly.Module, artifact: {} as never },
+};
+
+const RESULT: WorkerRunResult = {
+  path: 'serial',
+  threads: 1,
+  engineBuild: 'losat-web-serial.wasm sha256:aaaaaaaaaaaaaaaa',
+  memory: { linearBytesBefore: 1, linearBytesAfter: 2, instanceRuns: 1 },
+  subjectRetained: false,
+  messages: 'diagnostics',
+};
+
+/** A load of a module that the test settles. */
+interface Load {
+  readonly module: EngineModule;
+  readonly resolve: () => void;
+  readonly reject: (error: Error) => void;
+}
+
+function setup(extra: Partial<WasmEngineOptions> = {}, refuseCompiled = false) {
+  const workers: FakeWorker[] = [];
+  const loads: Load[] = [];
+  const engine = new WasmEngine({
+    assets: ASSETS,
+    control: {
+      describe: () => Promise.reject(new Error('unused')),
+      start: () => Promise.reject(new Error('unused')),
+      validate: () => Promise.reject(new Error('unused')),
+    },
+    hardwareConcurrency: 8,
+    createWorker: () => {
+      const worker = new FakeWorker(refuseCompiled);
+      workers.push(worker);
+      return worker as unknown as Worker;
+    },
+    loadModule: (module) =>
+      new Promise<ModuleSource>((resolve, reject) => loads.push({ module, resolve: () => resolve(COMPILED[module]), reject })),
+    ...extra,
+  });
+  /** The loads asked so far, by module. */
+  const asked = () => loads.map((load) => load.module);
+  /** Settles the latest load of `module`. */
+  const settle = (module: EngineModule, error?: Error) => {
+    const load = loads.filter((entry) => entry.module === module).at(-1)!;
+    if (error === undefined) load.resolve();
+    else load.reject(error);
+  };
+  return { engine, workers, asked, settle };
+}
+
+function request(runId: string, threads: number): EngineRunRequest {
+  const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };
+  return { runId, argv: ['blastp', '-query', 'q.fa', '-subject', 's.fa'], query: input, subject: input, requestedThreads: threads };
+}
+
+/** A port for a search's output; closed by the test's end. */
+function output(): MessagePort {
+  const channel = new MessageChannel();
+  channel.port2.close();
+  return channel.port1;
+}
+
+/** Lets the promises that are due settle. */
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+
+/** Answers the latest check of `worker`. */
+function answerCheck(worker: FakeWorker): void {
+  worker.send({ type: 'tool-validated', generation: worker.init.generation, id: worker.last('tool-validate'), verdict: { ok: true } });
+}
+
+/** Ends the latest search of `worker` with `result`. */
+function endSearch(worker: FakeWorker, result: WorkerRunResult = RESULT): void {
+  worker.send({ type: 'done', generation: worker.init.generation, runId: worker.last('run'), ok: true, result });
+}
+
+describe('the start of the engine', () => {
+  it('loads the serial module first, and the threaded one once the serial one is loaded', async () => {
+    const { engine, asked, settle } = setup();
+    void engine.validateTool(['windowmasker', '-mk_counts']);
+    await tick();
+    // Not at once: loaded beside the serial module, the threaded one made the serial one ready later (line NP WW4j).
+    expect(asked()).toEqual(['serial']);
+    settle('serial');
+    await tick();
+    expect(asked()).toEqual(['serial', 'threads']);
+  });
+
+  it('answers a check, a tool run and a search of one thread while the threaded module still loads', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const check = engine.validateTool(['windowmasker', '-mk_counts']);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    const worker = workers[0]!;
+    // The generation starts on the serial module alone.
+    expect(worker.init.serial).toBe(COMPILED.serial);
+    expect('threads' in worker.init).toBe(false);
+    answerCheck(worker);
+    expect(await check).toEqual({ ok: true });
+
+    const tool = engine.runTool(['windowmasker', '-mk_counts']);
+    await vi.waitFor(() => expect(worker.types).toContain('tool'));
+    worker.send({ type: 'tool-done', generation: 1, runId: worker.last('tool'), result: { status: 0, memory: RESULT.memory } });
+    expect((await tool).status).toBe(0);
+
+    const search = engine.run(request('r1', 1), output(), () => undefined);
+    await vi.waitFor(() => expect(worker.types).toContain('run'));
+    endSearch(worker);
+    expect((await search).runtimeGeneration).toBe(1);
+
+    // All of it before the threaded module was loaded, and the worker never got it.
+    expect(asked()).toEqual(['serial', 'threads']);
+    expect(worker.threads).toEqual([]);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('starts a search of more than one thread once the threaded module is loaded, and gives the worker that module first', async () => {
+    const { engine, workers, settle } = setup();
+    const check = engine.validateTool(['windowmasker']);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    const worker = workers[0]!;
+    answerCheck(worker);
+    await check;
+    const search = engine.run(request('r1', 4), output(), () => undefined);
+    await tick();
+    expect(worker.types).toEqual(['init', 'tool-validate']);
+    settle('threads');
+    await vi.waitFor(() => expect(worker.types).toContain('run'));
+    // In the generation that the check started: the threaded module, then the search.
+    expect(worker.types).toEqual(['init', 'tool-validate', 'threads', 'run']);
+    expect(worker.threads[0]).toEqual({ type: 'threads', generation: 1, module: COMPILED.threads });
+    endSearch(worker, { ...RESULT, path: 'threaded', threads: 4 });
+    expect((await search).threads).toBe(4);
+
+    // Once per generation: the next threaded search and a threaded preparation do not post it again.
+    engine.prepare({ requestedThreads: 2, inputBytes: 10 });
+    await vi.waitFor(() => expect(worker.types).toContain('prepare'));
+    const again = engine.run(request('r2', 4), output(), () => undefined);
+    await vi.waitFor(() => expect(worker.types.filter((type) => type === 'run')).toHaveLength(2));
+    endSearch(worker);
+    await again;
+    expect(worker.types).toEqual(['init', 'tool-validate', 'threads', 'run', 'prepare', 'run']);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('prepares one thread on the serial module at once, and more than one once the threaded module is there', async () => {
+    const { engine, workers, settle } = setup();
+    engine.prepare({ requestedThreads: 1, inputBytes: 10 });
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('prepare'));
+    const worker = workers[0]!;
+    expect(worker.types).toEqual(['init', 'prepare']);
+    engine.prepare({ requestedThreads: 2, inputBytes: 10 });
+    await tick();
+    expect(worker.types).toEqual(['init', 'prepare']);
+    settle('threads');
+    await vi.waitFor(() => expect(worker.types).toHaveLength(4));
+    expect(worker.posted.slice(2)).toEqual([
+      { type: 'threads', generation: 1, module: COMPILED.threads },
+      { type: 'prepare', generation: 1, threads: 2 },
+    ]);
+  });
+
+  it('fails a search of more than one thread with the reason of a failed load of the threaded module, and goes on with the serial work', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const threaded = engine.run(request('r1', 4), output(), () => undefined);
+    await tick();
+    // Also for a search that needs the threaded module, the serial module is loaded first.
+    expect(asked()).toEqual(['serial']);
+    settle('serial');
+    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'threads']));
+    settle('threads', new Error('The engine file /threads.wasm was not downloaded: HTTP 404'));
+    await expect(threaded).rejects.toThrow('The engine file /threads.wasm was not downloaded: HTTP 404');
+    // No worker was started for it, and the serial work starts one and is answered.
+    expect(workers).toHaveLength(0);
+    const check = engine.validateTool(['windowmasker']);
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    const worker = workers[0]!;
+    answerCheck(worker);
+    expect(await check).toEqual({ ok: true });
+    const serial = engine.run(request('r2', 1), output(), () => undefined);
+    await vi.waitFor(() => expect(worker.types).toContain('run'));
+    endSearch(worker);
+    await serial;
+    // The next search of more than one thread loads the threaded module again (the serial one stays loaded).
+    const again = engine.run(request('r3', 4), output(), () => undefined);
+    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'threads', 'threads']));
+    settle('threads');
+    await vi.waitFor(() => expect(worker.types.filter((type) => type === 'run')).toHaveLength(2));
+    expect(worker.types).toEqual(['init', 'tool-validate', 'run', 'threads', 'run']);
+    endSearch(worker);
+    await again;
+  });
+
+  it('fails what waits for a serial module that did not load, and loads it again for the next call', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const check = engine.validateTool(['windowmasker']);
+    const search = engine.run(request('r1', 4), output(), () => undefined);
+    settle('serial', new Error('The engine file /serial.wasm was not downloaded: network error'));
+    await expect(check).rejects.toThrow('/serial.wasm was not downloaded');
+    await expect(search).rejects.toThrow('/serial.wasm was not downloaded');
+    // The threaded module's load waits for the serial one: it never started.
+    expect(asked()).toEqual(['serial']);
+    expect(workers).toHaveLength(0);
+    const again = engine.validateTool(['windowmasker']);
+    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'serial']));
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    answerCheck(workers[0]!);
+    expect(await again).toEqual({ ok: true });
+  });
+
+  it('gives a renewed generation and the one after a cancel the threaded module again before their threaded search', async () => {
+    const { engine, workers, settle } = setup({ renewal: { maxRuns: 1 } });
+    const first = engine.run(request('r1', 4), output(), () => undefined);
+    settle('serial');
+    await tick();
+    settle('threads');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('run'));
+    expect(workers[0]!.types).toEqual(['init', 'threads', 'run']);
+    endSearch(workers[0]!);
+    await first;
+    // The instance ran its one search: the next search renews the runtime (retire), and the new worker starts on serial.
+    const renewed = engine.run(request('r2', 4), output(), () => undefined);
+    await vi.waitFor(() => expect(workers[1]?.types).toContain('run'));
+    expect(workers[0]!.terminated).toBe(true);
+    expect(workers[1]!.types).toEqual(['init', 'threads', 'run']);
+    expect(workers[1]!.init.generation).toBe(2);
+    expect(workers[1]!.threads[0]).toEqual({ type: 'threads', generation: 2, module: COMPILED.threads });
+
+    // A cancel ends that worker; a search of one thread starts the next on serial alone, and a threaded one gives it the module.
+    engine.cancel('r2');
+    await expect(renewed).rejects.toBeInstanceOf(RunCancelledError);
+    expect(workers[1]!.terminated).toBe(true);
+    const serial = engine.run(request('r3', 1), output(), () => undefined);
+    await vi.waitFor(() => expect(workers[2]?.types).toContain('run'));
+    expect(workers[2]!.types).toEqual(['init', 'run']);
+    endSearch(workers[2]!);
+    await serial;
+    const threaded = engine.run(request('r4', 4), output(), () => undefined);
+    // The instance of generation 3 ran its one search too: generation 4 takes this one.
+    await vi.waitFor(() => expect(workers[3]?.types).toContain('run'));
+    expect(workers[3]!.types).toEqual(['init', 'threads', 'run']);
+    endSearch(workers[3]!);
+    await threaded;
+  });
+
+  it('gives a browser that cannot post a compiled module the files of both modules, which the worker loads itself', async () => {
+    const { engine, workers, settle } = setup({}, true);
+    const search = engine.run(request('r1', 4), output(), () => undefined);
+    settle('serial');
+    await tick();
+    settle('threads');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('run'));
+    const worker = workers[0]!;
+    expect(worker.init.serial).toEqual({ asset: ASSETS.serial });
+    expect(worker.threads).toEqual([{ type: 'threads', generation: 1, module: { asset: ASSETS.threads } }]);
+    endSearch(worker);
+    await search;
+  });
+});

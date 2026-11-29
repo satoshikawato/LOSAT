@@ -356,14 +356,15 @@ Bioseq-set ::= {
     let (root, is_set) = parse_root(titled_with_feats);
     assert!(!entry_needs_feature_index(&root, is_set));
 
-    // Cases that may query TseFeatureIndex must return true.
+    // Cases that may query TseFeatureIndex, and the cheap superset's titles of only `.,;~ `
+    // (kept as they are, so they read no feature), must return true.
     let need_true: &[(&str, &[u8])] = &[
         (
             "untitled_dna",
             b"Seq-entry ::= seq { id { local str \"s1\" }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
         ),
         (
-            "punct_only_title",
+            "punct_only_title_superset",
             b"Seq-entry ::= seq { id { local str \"s1\" }, descr { title \"...\" }, inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" } }\n",
         ),
         (

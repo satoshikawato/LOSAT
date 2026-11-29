@@ -530,8 +530,8 @@ pub(crate) struct TseFeatureIndex {
     /// The same of the segments and references of `seg`, `delta` and `ref` Bioseqs, whose
     /// handles NCBI makes while it makes titles (`MapTextId`).
     map_text_ids: Vec<MapTextId>,
-    /// Per `seg`, `ref` and `delta` Bioseq: the pieces of its sequence map in order
-    /// (`BioseqFeatureView::map_resolves`).
+    /// Per Bioseq with a sequence map built from its ext: the pieces of the map in order
+    /// (`record_bioseq`, `BioseqFeatureView::walk`).
     map_pieces: HashMap<usize, Box<[MapPiece]>>,
     /// Per `ref` Bioseq whose reference has one Seq-id (`CSeq_loc::GetId`): that Seq-id, which
     /// `CSeqdesc_CI` resolves at the start of each of its titles.
@@ -652,24 +652,24 @@ struct DynamicName {
 /// - The segments with a range of the segmented-set master, from the start of the entry, unless
 ///   building them fails (`start_entry`).
 /// - The reference of a `ref` Bioseq, at the start of each of its titles, and through a reference
-///   that is itself a `ref` Bioseq, those that follow (`begin_title`, `resolve_references`;
-///   followed ones `Maybe`).
-/// - A feature iterator's walk of the Bioseq's sequence map (and of a CDS product's map in
-///   `GetLabel`): each piece the TSE finds, and a `whole` piece it does not find before the
-///   throw (`map_resolves`, `product_walk`); deeper levels `Maybe` (`note_made`).
-/// - `x_GetSegSeqInfoViaCDS`: every piece with a range, found or not (`segseq_info_via_cds`).
+///   that is itself a `ref` Bioseq, those that follow (`begin_title`, `resolve_references`).
+/// - The walks of the sequence maps by feature iterators (`BioseqFeatureView::walk`: on the
+///   Bioseq, by product, on a CDS product in `GetLabel`, on a location in `loc_walk`), level
+///   by level: each piece with a range the TSE finds at any depth, and a `whole` piece whose
+///   length no walk kept (`kept`) that the TSE does not find, before the throw.
+/// - `x_GetSegSeqInfoViaCDS`: every Seq-id of the ext's locations, found or not
+///   (`segseq_info_via_cds`), then its location walk.
 /// - The suffix's length walk: only a `whole` piece the TSE does not find, before the throw; the
 ///   TSE's own lookups keep nothing (`length_walk`).
-/// - A feature lookup on a CDS location (`CFeatTree`'s gene, the source by overlap): the maps
-///   of the Bioseqs it may walk, `Maybe` (`note_loc_lookup`).
 /// - The handles a title's own walks may make before it resolves a name: `Maybe` for that title
 ///   (`title_reach`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:219-246,953-960,1704-1716
 /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_base_info.cpp:175-182
 /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96,258-283
-/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,1920-1969,2303-2309,3432-3449
-/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-369
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,1920-1969,2236-2285,3432-3449
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-372
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:412-470
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:179-197
 #[derive(Default)]
 struct Progress {
@@ -725,12 +725,10 @@ struct TieState {
     dynamic_read: Vec<bool>,
     dynamic_passes: Vec<u32>,
     passes: u32,
-    /// The Seq-ids whose handles the pass being made made (`BioseqFeatureView::map_resolves`,
-    /// `segseq_info_via_cds`), and in how many passes of the title each was made.
+    /// The Seq-ids whose handles the pass being made made (`note_made`), and in how many passes
+    /// of the title each was made.
     made: Vec<IdRef>,
     made_passes: HashMap<IdRef, u32>,
-    /// The Seq-ids whose handles a pass of the title may have made (`note_made`).
-    made_maybe: Vec<IdRef>,
     /// The `whole` segments whose length the pass being made resolved (`Progress::kept`), and in
     /// how many passes of the title each was.
     kept: Vec<(u32, u32)>,
@@ -1670,7 +1668,6 @@ impl TseFeatureIndex {
             passes: 0,
             made: Vec::new(),
             made_passes: HashMap::new(),
-            made_maybe: Vec::new(),
             kept: Vec::new(),
             kept_passes: HashMap::new(),
         });
@@ -1912,7 +1909,6 @@ impl TseFeatureIndex {
         state.dynamic_passes.fill(0);
         state.made.clear();
         state.made_passes.clear();
-        state.made_maybe.clear();
         state.kept.clear();
         state.kept_passes.clear();
         for (d, name) in self.dynamic.iter().enumerate() {
@@ -1972,9 +1968,6 @@ impl TseFeatureIndex {
             if made == Made::Yes {
                 *held = Made::Yes;
             }
-        }
-        for &r in &state.made_maybe {
-            progress.handles.entry(r).or_insert(Made::Maybe);
         }
         for (&k, &n) in &state.kept_passes {
             let kept = if n == state.passes {

@@ -426,10 +426,14 @@ impl SeqEntrySource {
 /// `delta` suffix length walks, or segmented-set master segment handles).
 ///
 /// When `false`, every Bioseq in `root` is a non-`seg`/non-`ref`/non-`map`/non-`delta` Bioseq
-/// with no `Seq-inst.ext`, an explicit non-empty `Title` descriptor on the Bioseq itself, no
-/// HTGS-0/1/2 `MolInfo` reconstruction, and (if protein) no `BioSource` descriptor on the Bioseq
-/// or any ancestor set, so `generate_defline_core` never calls any `DeflineFeatures` method and
-/// `start_entry` has no segmented-set master.
+/// with no `Seq-inst.ext`, a first `Title` descriptor on the Bioseq itself with a byte other
+/// than `.,;~ `, no HTGS-0/1/2 `MolInfo` reconstruction, and (if protein) no `BioSource`
+/// descriptor on the Bioseq or any ancestor set, so `generate_defline_core` never calls any
+/// `DeflineFeatures` method and `start_entry` has no segmented-set master. The rule is a cheap
+/// superset of what the titles read: a title of only `.,;~ ` is kept as it is (NCBI strips
+/// those only when another byte is left, as `trim_end_of` does), yet builds the index.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3961
 ///
 /// The walk keeps one cursor over the children of each open `Bioseq-set` (as deep as the sets
 /// nest, not as wide as they are): an entry of one Bioseq allocates nothing.

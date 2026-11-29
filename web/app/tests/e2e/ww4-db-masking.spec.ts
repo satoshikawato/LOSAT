@@ -3,13 +3,14 @@
 // narrow-width checks, and real-engine byte parity against native CLI `losat`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
+import { GI_MASK_INPUTS, GI_MASK_MAKEBLASTDB, giMaskQuery, treeOf } from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, openParameters, openSearch, paste, program, result, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -89,6 +90,22 @@ function runNative(
     throw new Error(`native losat ${full.join(' ')} exited ${proc.status}: ${proc.stderr.toString()}`);
   }
   return proc.stdout.toString('utf8');
+}
+
+/**
+ * A nucleotide database with -parse_seqids and the GI-indexed dust mask of the GI mask fixtures' `nucl.fa`
+ * (`makeblastdb -gi_mask -gi_mask_name gm1 -out <out>`), made by the native losat in `folder`: the paths of the files it
+ * wrote (the inputs taken away). The GI mask's files are written under their name from the current directory, `folder`,
+ * wherever `-out` puts the database.
+ */
+function giMaskedDatabase(folder: string, out: string): string[] {
+  mkdirSync(folder, { recursive: true });
+  for (const [name, path] of GI_MASK_INPUTS) copyFileSync(path, join(folder, name));
+  const argv = ['makeblastdb', ...GI_MASK_MAKEBLASTDB, '-out', out];
+  const proc = spawnSync(NATIVE!, argv, { cwd: folder, maxBuffer: 1 << 28 });
+  if (proc.status !== 0) throw new Error(`native losat ${argv.join(' ')} exited ${proc.status}: ${proc.stderr.toString()}`);
+  for (const [name] of GI_MASK_INPUTS) rmSync(join(folder, name));
+  return [...treeOf(folder).keys()].map((name) => join(folder, name));
 }
 
 /** Verifies byte-identical outfmt 0/6/7 output vs native `losat` and returns the outfmt 6 bytes. */
@@ -285,6 +302,57 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
   });
 });
 
+test.describe('WW4l GI masks of a database in a folder', () => {
+  test('puts the folder of the GI masks on BLASTDB in the command, and refuses a GI mask that a search in the browser cannot open', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'Only Chromium lets the test choose a folder (webkitdirectory).');
+    test.skip(ENGINE !== undefined, 'stub database files: the real engine searches a made one in "finds the GI masks of a database in a folder …"');
+    await withTempWorkDir('losat-ww4l-fake-', async (work) => {
+      const write = (name: string, text: string) => {
+        mkdirSync(dirname(join(work, name)), { recursive: true });
+        writeFileSync(join(work, name), text);
+      };
+      // makeblastdb -gi_mask writes an alias whose MASKLIST names the GI masks, and their files beside the database.
+      write('gidb/nt.nal', 'TITLE t\nDBLIST nt\nMASKLIST gm1 \n');
+      for (const extension of ['nin', 'nhr', 'nsq', 'nog']) write(`gidb/nt.${extension}`, extension);
+      for (const extension of ['gni', 'gno', 'gnd']) write(`gidb/gm1.${extension}`, extension);
+
+      await openSearch(page);
+      await program(page, 'blastn');
+      await paste(page, 'query', '>q\nACGTACGTACGTACGTACGTACGTACGT\n');
+      await chooseDatabaseSource(page);
+      await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, 'gidb'));
+      await expect(page.getByTestId('subject-db-selected')).toContainText('gidb/nt');
+      await openDbFilters(page);
+      await selectDbMaskMode(page, 'soft');
+      await page.getByTestId('db-mask-algorithm').fill('0');
+      await submitReadyRun(page, 1);
+      const shown = await result(page, 1, 6);
+      expect(shown.command.startsWith('BLASTDB=gidb losat blastn '), shown.command).toBe(true);
+      expect(shown.command).toContain('-db gidb/nt -db_soft_mask 0');
+      await chooseRun(page, 1);
+      await page.getByTestId('results-view-details').click();
+      await expect(page.getByTestId('run-database-blastdb')).toContainText('BLASTDB=gidb');
+
+      // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and the
+      // run directory cannot hold it at `../gm2.gni` from its root, where the search looks for it. Run refuses it.
+      write('proj/dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 ../gm2\n');
+      write('proj/dbs/mydb.nin', 'nin');
+      write('proj/dbs/gm1.gni', 'gm1');
+      write('proj/gm2.gni', 'gm2');
+      await page.getByTestId('tab-search').click();
+      await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, 'proj'));
+      await expect(page.getByTestId('subject-db-selected')).toContainText('proj/dbs/mydb');
+      await page.getByTestId('run-losat').click();
+      await expect(page.getByTestId('search-message')).toHaveText(
+        'The database\'s GI mask "../gm2" is named with "..": a search in the browser cannot open the file it names ("proj/gm2.gni").',
+      );
+    });
+  });
+});
+
 test.describe('WW4 real engine byte parity vs native losat', () => {
   test.skip(ENGINE === undefined, NO_ENGINE_REASON);
   test.skip(NATIVE === undefined, NO_NATIVE_REASON);
@@ -396,6 +464,77 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
       });
       expect(hardProt6).not.toBe(softProt6);
       expect(hardProt6).not.toBe(unmaskedProt6);
+    });
+  });
+
+  test('finds the GI masks of a database in a folder as its command (BLASTDB=<folder>) does, and of files at the root as the current directory does (WW4l)', async ({
+    page,
+    browserName,
+  }) => {
+    await withTempWorkDir('losat-ww4l-gimask-', async (work) => {
+      // A database made with -gi_mask in its own folder (`-out mydb -gi_mask_name gm1`: the GI mask files beside the
+      // database), and one made from the folder above (`-out dbs/mydb -gi_mask_name gm1`: the GI mask files at the
+      // folder's top, the database in its subfolder `dbs`; the command line's current-directory case).
+      const beside = giMaskedDatabase(join(work, 'dbs'), 'mydb');
+      giMaskedDatabase(join(work, 'proj'), 'dbs/mydb');
+      const queryPath = join(work, 'q.fa');
+      const queryText = giMaskQuery();
+      writeFileSync(queryPath, queryText);
+      // The shown command, run natively from the folder that the run directory's root stands for (`cwd`).
+      const nativeOf = (command: string, cwd: string, db: string, mask: string[]) => {
+        const env = /^BLASTDB=(\S+) losat /.exec(command)?.[1];
+        return (format: 0 | 6) =>
+          runNative(['blastn', '-query', queryPath, '-db', db, ...mask], cwd, format, env === undefined ? {} : { BLASTDB: env });
+      };
+
+      await openSearch(page);
+      await program(page, 'blastn');
+      await paste(page, 'query', queryText);
+      await chooseDatabaseSource(page);
+      await openDbFilters(page);
+      // Only Chromium lets the test choose a folder (webkitdirectory); the other browsers open the files, at the root.
+      const folders = browserName === 'chromium';
+      const cases = folders
+        ? [
+            { dir: join(work, 'dbs'), cwd: work, db: 'dbs/mydb', blastdb: 'dbs' },
+            { dir: join(work, 'proj'), cwd: work, db: 'proj/dbs/mydb', blastdb: 'proj' },
+          ]
+        : [{ files: beside, cwd: join(work, 'dbs'), db: 'mydb', blastdb: undefined }];
+      let run = 0;
+      for (const c of cases) {
+        if ('dir' in c) await page.getByTestId('subject-db-folder-input').setInputFiles(c.dir!);
+        else await setSubjectDbFiles(page, c.files!);
+        await expect(page.getByTestId('subject-db-selected')).toContainText(c.db);
+        const prefix = c.blastdb === undefined ? 'losat blastn ' : `BLASTDB=${c.blastdb} losat blastn `;
+        let unmasked: string | undefined;
+        for (const [mode, flag] of [
+          ['soft', '-db_soft_mask'],
+          ['hard', '-db_hard_mask'],
+        ] as const) {
+          await selectDbMaskMode(page, mode);
+          await page.getByTestId('db-mask-algorithm').fill('0');
+          run += 1;
+          await submitReadyRun(page, run);
+          for (const format of [0, 6] as const) {
+            const shown = await result(page, run, format);
+            expect(shown.command.startsWith(prefix), `${c.db} ${flag} command: ${shown.command}`).toBe(true);
+            expect(shown.command).toContain(`-db ${c.db} `);
+            expect(shown.command).toContain(`${flag} 0`);
+            expect(shown.output, `${c.db} ${flag} 0 outfmt ${format}`).toBe(nativeOf(shown.command, c.cwd, c.db, [flag, '0'])(format));
+            if (format === 6 && mode === 'hard') {
+              unmasked ??= nativeOf(shown.command, c.cwd, c.db, [])(6);
+              expect(shown.output, 'the hard mask changed the hits').not.toBe(unmasked);
+            }
+          }
+        }
+        // The run's details say which folder the command puts on BLASTDB.
+        await chooseRun(page, run);
+        await page.getByTestId('results-view-details').click();
+        if (c.blastdb === undefined) await expect(page.getByTestId('run-database-blastdb')).toHaveCount(0);
+        else await expect(page.getByTestId('run-database-blastdb')).toContainText(`BLASTDB=${c.blastdb}`);
+        await page.getByTestId('tab-search').click();
+        await openDbFilters(page);
+      }
     });
   });
 

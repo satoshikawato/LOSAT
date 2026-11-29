@@ -112,7 +112,10 @@ export interface DatabaseSnapshot {
   readonly totalBytes: number;
   readonly taxdb: boolean;
   readonly sqlite: boolean;
-  /** Relative database folder whose taxonomy files were mounted at the run directory root (`BLASTDB=<dir>` on CLI). */
+  /**
+   * The relative folders of the database whose taxonomy or GI mask files were mounted at the run directory's root, `:`
+   * between them (`BLASTDB=<folders>` on the command line; `AssembledSearchDirectory.blastdbEnv`).
+   */
   readonly blastdbEnv?: string;
   readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];
 }

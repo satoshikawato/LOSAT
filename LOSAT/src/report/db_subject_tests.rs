@@ -4729,6 +4729,25 @@ fn a_lookup_holder_that_m_ids_holds_is_loaded_by_its_line_of_the_id() {
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
     walk.enter(Some(1));
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
+    // `gb|AAA00001|` of a holder whose second line holds `gb|AAA00001.1|` (row
+    // `db.id.blastn.stream.q25.found.6`): no line holds the id's own handle, and both loads build
+    // the Bioseq of the line that holds the id (`DeflineSet::bioseq_defline`).
+    let unversioned = {
+        let own = sequence(vec![gb_unversioned("AAA00001")], 2);
+        let keys = own.shown_keys(&record.set, holder);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        })
+    };
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.enter(Some(0));
+    assert_eq!(walk.load(&unversioned), shown_at(0, ShownBy::Holder, 1));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&unversioned), shown_at(0, ShownBy::Holder, 1));
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424

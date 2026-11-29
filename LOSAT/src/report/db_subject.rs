@@ -2393,13 +2393,10 @@ impl ScopeWalk {
 
     /// Where step 3 gave another sequence than `subject`'s own record, `holder`, for the handle
     /// `handle`: its new blob (by that handle) registers its lines again and puts its Bioseq into
-    /// the scope by the first line that holds the handle, where LOSAT holds its keys
-    /// ([`ScopeWalk::holder_keys`]): that line ([`NO_LINE`] where LOSAT does not hold them).
+    /// the scope by its line of the handle ([`ScopeWalk::holder_blob`]): that line ([`NO_LINE`]
+    /// where LOSAT does not hold its keys).
     fn held_blob(&mut self, subject: &ParsedSubject, holder: DbSequence, handle: HandleKey) -> u32 {
-        let Some(keys) = self.holder_keys(subject, holder) else {
-            return NO_LINE;
-        };
-        let Some(line) = keys.line_of(handle) else {
+        let Some((keys, line)) = self.holder_blob(subject, holder, handle) else {
             return NO_LINE;
         };
         self.load_blob(&keys, line, Some(handle));
@@ -2766,8 +2763,7 @@ impl ScopeWalk {
                         line,
                     });
                 }
-                let blob = self.holder_keys(subject, registrant.sequence)?;
-                let line = blob.line_of(handle)?;
+                let (blob, line) = self.holder_blob(subject, registrant.sequence, handle)?;
                 return Some(LoadedBlobRef::External {
                     sequence: registrant.sequence,
                     blob,
@@ -2792,16 +2788,38 @@ impl ScopeWalk {
     }
 
     /// The keys of `sequence`, another sequence than `subject`'s own record
-    /// ([`ParsedSubject::own`]), where LOSAT holds them: the walk's or the record's
-    /// ([`ScopeWalk::blob_of`]), else the lookup's where it is the holder that `subject`'s lookup
-    /// gives ([`ParsedSubject::lookup_gives_holder`]): never the subject's own lines.
+    /// ([`ParsedSubject::own`]), where LOSAT holds them: the lookup's where it is the holder that
+    /// `subject`'s lookup gives ([`ParsedSubject::lookup_holder_keys`]), else the walk's or the
+    /// record's ([`ScopeWalk::blob_of`]); never the subject's own lines.
     fn holder_keys(
         &self,
         subject: &ParsedSubject,
         sequence: DbSequence,
     ) -> Option<std::sync::Arc<BlobKeys>> {
-        self.blob_of(sequence)
-            .or_else(|| subject.lookup_holder_keys(sequence))
+        subject
+            .lookup_holder_keys(sequence)
+            .or_else(|| self.blob_of(sequence))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:46-73
+    /// [`ScopeWalk::holder_keys`] of `sequence` and the line by which its blob, loaded by the
+    /// handle `handle` of `subject`'s Seq-align id, puts its Bioseq into the scope: for the holder
+    /// that `subject`'s lookup gives, the lookup's line (the Bioseq that NCBI's loader builds for
+    /// the id, `BlobKeys::target`: the same blob whether `m_Ids` or the lookup gives it, review
+    /// hr2br of line DBID hr-2a, H1), else the first line that holds the handle.
+    fn holder_blob(
+        &self,
+        subject: &ParsedSubject,
+        sequence: DbSequence,
+        handle: HandleKey,
+    ) -> Option<(std::sync::Arc<BlobKeys>, usize)> {
+        if let Some(keys) = subject.lookup_holder_keys(sequence) {
+            let line = keys.target;
+            return Some((keys, line));
+        }
+        let keys = self.blob_of(sequence)?;
+        let line = keys.line_of(handle)?;
+        Some((keys, line))
     }
 
     /// Plans what `load_blob` / `load_subject_blob` would do for a single tie item against the
@@ -2947,15 +2965,9 @@ impl ScopeWalk {
                     let line = subject.line_of_handle(handle).unwrap_or(subject.target);
                     Some(self.plan_alone_blob(registrant.sequence, line, Some(handle), None))
                 } else {
-                    self.holder_keys(subject, registrant.sequence)
-                        .and_then(|ext| {
-                            let line = ext.line_of(handle)?;
-                            Some(self.plan_alone_blob(
-                                registrant.sequence,
-                                line,
-                                Some(handle),
-                                Some(ext),
-                            ))
+                    self.holder_blob(subject, registrant.sequence, handle)
+                        .map(|(ext, line)| {
+                            self.plan_alone_blob(registrant.sequence, line, Some(handle), Some(ext))
                         })
                 };
                 let line = blob_load
@@ -3785,21 +3797,19 @@ impl ParsedSubject {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:46-73
     /// The keys of the sequence `sequence`, whose definition lines are `set`, as a load by this
     /// subject's Seq-align id loads it ([`ScopeResolution::gives_keys`]): its Bioseq is made by
-    /// the first line that holds an id of the Seq-align id's handle (the first line where none
-    /// does).
+    /// the line that NCBI's data loader builds it of for the id of that id's handle
+    /// (`DeflineSet::bioseq_defline` of `loader_id`, as `common::database::scope_bioseq` reads it;
+    /// the first line where none holds it).
     pub fn shown_keys(
         &self,
         set: &crate::seqid::DeflineSet,
         sequence: DbSequence,
     ) -> std::sync::Arc<BlobKeys> {
-        let mut keys = BlobKeys::of_deflines(Some(sequence), 0, &set.deflines);
-        keys.target = self
-            .id_handle()
-            .and_then(|handle| keys.line_of(handle))
-            .unwrap_or(0);
-        std::sync::Arc::new(keys)
+        let target = set.bioseq_defline(&self.loader_id()).unwrap_or(0);
+        std::sync::Arc::new(BlobKeys::of_deflines(Some(sequence), target, &set.deflines))
     }
 
     /// The keys of the Seq-align id by which NCBI's places find a sequence for it ([`IdKeys`]).

@@ -5486,3 +5486,36 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
         }
     }
 }
+
+// Line DBID hr2c3 (survey hr2cs, class C: `mb.snH.AP.6l`, `bp.zh.a.6l`): a row that reads the
+// subject's length alone (`slen` by `sequence::GetLength`) loads no blob, so where the run has
+// loaded none it finds the lookup's sequence (the subject's own, or the holder that the lookup
+// gives); after a load LOSAT does not know what NCBI's data source still holds.
+#[test]
+fn a_read_of_the_length_alone_finds_the_lookups_sequence_where_nothing_was_loaded() {
+    let seq = DbSequence::of_unrestricted;
+    let o = lines(vec![vec![gb("OOO00001", 1)]]).in_database(seq(0));
+    // H holds S's Seq-align id on its second line; S's lookup gives S, T's gives O.
+    let s = lines(vec![vec![gb("SSS00001", 1)]]).in_database(seq(1));
+    let h = lines(vec![vec![gb("HHH00001", 1)], vec![gb("SSS00001", 1)]]).in_database(seq(2));
+    let t_lines = lines(vec![vec![gb("OOO00001", 1)]]);
+    let o_keys = t_lines.shown_keys(&o.set, seq(0));
+    let t = t_lines.in_database(seq(3)).resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(seq(0))),
+        gives: Some(seq(0)),
+        gives_keys: Some(o_keys),
+        ..Default::default()
+    });
+    let walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.light(&h), Some(HitLoad::Loaded));
+    assert_eq!(walk.light(&s), Some(HitLoad::Loaded));
+    let light = walk.light(&t);
+    assert!(
+        matches!(light, Some(HitLoad::Shown(shown)) if shown.holder() == Some(seq(0))),
+        "{light:?}"
+    );
+    let mut loaded = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(loaded.load(&h), HitLoad::Loaded);
+    assert_eq!(loaded.light(&s), None);
+    assert_eq!(loaded.light(&t), None);
+}

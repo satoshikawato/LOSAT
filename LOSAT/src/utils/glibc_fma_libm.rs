@@ -972,8 +972,7 @@ mod x86_fma {
     // pointer boundary is required even with inline(never): rustc 1.92 can inline a direct
     // target_feature call and move its FMAs into a caller outside this allowed module.
     type SliceEntry = unsafe fn(&[f64], &mut [f64]);
-    static LN_SLICE_SLOT: AtomicPtr<()> =
-        AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
+    static LN_SLICE_SLOT: AtomicPtr<()> = AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
     // Diagnostic identity only: 0 unresolved, 1 Fused, 2 Emulated; no per-value update.
     static LN_SLICE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -1023,8 +1022,8 @@ mod x86_fma {
 }
 #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
 use x86_fma::{
-    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable,
-    log10 as log10_portable, pow as pow_portable,
+    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable, log10 as log10_portable,
+    pow as pow_portable,
 };
 
 /// glibc's `exp` on x86-64 with FMA, bit for bit.

@@ -1,5 +1,5 @@
 {
-  "status": "frozen; independent read-only source review PASS for experimental CI admission; strict Rust formatting/build/runtime gates pending",
+  "status": "frozen formatted follow-up; original independent source review retained with root-reviewed exact rustfmt addendum; compilation/runtime gates pending",
   "baseline_commit": "c5df90e6ec0054fca22d2174942b76112d6b3ac6",
   "files": [
     {
@@ -7,16 +7,18 @@
       "classification": "log runtime",
       "baseline_git_blob": "3845ff4b3cb805555962ae20fdb7af80617cf6f7",
       "baseline_sha256": "de9fac5c27f0b37210b76b6f1a818bcf42b9a59decf4da887ef8209b46c772b4",
-      "candidate_sha256": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
-      "candidate_bytes": 44724
+      "candidate_sha256": "e400e9ea642bae76d995c237228a77266589a6ee0190923689147174a2b54bd6",
+      "candidate_bytes": 44716,
+      "candidate_git_blob": "ad354eef390d86fa59ab1ce4c10dc6fd8d4ec66c"
     },
     {
       "path": "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs",
       "classification": "new sibling unit tests",
       "baseline_git_blob": null,
       "baseline_sha256": null,
-      "candidate_sha256": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
-      "candidate_bytes": 5029
+      "candidate_sha256": "5f2e3685caf4108090738f4c8105e3e41657cfda005f9206b97da22fded9fabb",
+      "candidate_bytes": 5165,
+      "candidate_git_blob": "4560a8476628ff006b0a67c2d3e598f9eef3f4de"
     },
     {
       "path": "LOSAT/src/utils/x_logclone.rs",
@@ -31,8 +33,9 @@
       "classification": "new sibling unit tests",
       "baseline_git_blob": null,
       "baseline_sha256": null,
-      "candidate_sha256": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490",
-      "candidate_bytes": 2178
+      "candidate_sha256": "f4016b408e39e17cbf3c45fbb3dba8a0af2958acb994520b78d4a15a20758cbd",
+      "candidate_bytes": 2319,
+      "candidate_git_blob": "040eca9d5723f5e46a36a4916f524daad809acf2"
     },
     {
       "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
@@ -106,7 +109,7 @@
   "source_table_files_modified": false,
   "runtime_patch": {
     "path": "log_slice_runtime.patch",
-    "sha256": "27a07c6c8dcc8ac94341db1c577e7148407f35457d36c30feba3c750b3b1c4ea"
+    "sha256": "7e9ace476ada597262f859dd781e77121f3f5388ad1aac4809a96bc2879a1376"
   },
   "inherited_format_manifest": {
     "path": "inherited_format_manifest.json",
@@ -127,5 +130,40 @@
     "requested_source_edits": [],
     "scope": "Exact four hashes;36468-byte arithmetic prefix;unchanged scalar APIs;complementary native/portable/WASI cfg branches;opaque SliceEntry and independent FMA guard;debug/zip semantics;allocation-free helpers;40088-case tests. Compilation and whole-binary FMA confinement remain CI checks."
   },
-  "isa_evidence_scope": "Preserve repository generic target flags; remove inherited host-specific overrides; fix LEVEL1 and glibc hwcaps mask; inspect selected kernels. No whole-process ISA exclusion claim."
+  "isa_evidence_scope": "Preserve repository generic target flags; remove inherited host-specific overrides; fix LEVEL1 and glibc hwcaps mask; inspect selected kernels. No whole-process ISA exclusion claim.",
+  "format_followup": {
+    "path": "format_followup.json",
+    "sha256": "2649cf9c1fd8b1eeb46f90d439c7d618502d2a507753c901f34a069153104b7f",
+    "source_commit": "718b2c63096d0d22c5e08f4c9e8069ea30687cff",
+    "run_id": 46255202480,
+    "job_id": 141322138886,
+    "artifact_id": 15307792456,
+    "artifact_zip_sha256": "badf088c0b25e2b68cc7fdc54da9cb10e2cf6ba26fc0fa6a342e3557a117863f",
+    "patch_path": "strict_preflight_rustfmt.patch",
+    "patch_sha256": "4ef79285ec06fcef552e063194801e722ba555238d0c8f36de07347413e34de6",
+    "review": "Root inspected complete exact CI patch; runtime changes whitespace only; tests also add one optional trailing array comma. Normalized token comparison passed. Existing 36468-byte arithmetic prefix unchanged. No test or speed claim from failed preflight.",
+    "files": [
+      {
+        "path": "LOSAT/src/utils/glibc_fma_libm.rs",
+        "before_sha256": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
+        "sha256": "e400e9ea642bae76d995c237228a77266589a6ee0190923689147174a2b54bd6",
+        "bytes": 44716,
+        "git_blob_sha": "ad354eef390d86fa59ab1ce4c10dc6fd8d4ec66c"
+      },
+      {
+        "path": "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs",
+        "before_sha256": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+        "sha256": "5f2e3685caf4108090738f4c8105e3e41657cfda005f9206b97da22fded9fabb",
+        "bytes": 5165,
+        "git_blob_sha": "4560a8476628ff006b0a67c2d3e598f9eef3f4de"
+      },
+      {
+        "path": "LOSAT/src/utils/x_logclone_tests.rs",
+        "before_sha256": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490",
+        "sha256": "f4016b408e39e17cbf3c45fbb3dba8a0af2958acb994520b78d4a15a20758cbd",
+        "bytes": 2319,
+        "git_blob_sha": "040eca9d5723f5e46a36a4916f524daad809acf2"
+      }
+    ]
+  }
 }

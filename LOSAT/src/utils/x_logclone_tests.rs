@@ -8,7 +8,16 @@ use super::*;
 fn log_slice_dispatch_preserves_public_semantics() {
     let src = [0.0, -0.0, 1.0, 0.5, 2.0, f64::from_bits(1), f64::INFINITY];
     for bulk in [false, true] {
-        for (src_len, out_len) in [(0, 0), (1, 1), (7, 7), (0, 5), (5, 0), (1, 4), (7, 3), (3, 7)] {
+        for (src_len, out_len) in [
+            (0, 0),
+            (1, 1),
+            (7, 7),
+            (0, 5),
+            (5, 0),
+            (1, 4),
+            (7, 3),
+            (3, 7),
+        ] {
             let mut actual = vec![f64::from_bits(0x7ff8_0000_0000_8217); out_len];
             let mut expected = actual.clone();
             for (output, &input) in expected.iter_mut().zip(&src[..src_len]) {
@@ -38,6 +47,9 @@ fn log_slice_dispatch_preserves_public_semantics() {
             log_slice(&src[..src_len], &mut actual);
         }));
         assert!(result.is_err(), "debug length assertion must remain");
-        assert_eq!(actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), before);
+        assert_eq!(
+            actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+            before
+        );
     }
 }

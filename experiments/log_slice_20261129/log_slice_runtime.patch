@@ -31,7 +31,7 @@
  /// x86-64 builds without the `fma` feature: each entry point is chosen on its first call, a copy
  /// compiled with `fma` ([`Fused`]) when the CPU has FMA, else [`Emulated`] (the same bits), and
  /// then called through a pointer, as glibc's ifunc does. A direct call would let a caller compiled
-@@ -943,10 +967,64 @@
+@@ -943,10 +967,63 @@
          fn log10(x) = log10_impl;
          fn pow(x, y) = pow_impl;
      }
@@ -40,8 +40,7 @@
 +    // pointer boundary is required even with inline(never): rustc 1.92 can inline a direct
 +    // target_feature call and move its FMAs into a caller outside this allowed module.
 +    type SliceEntry = unsafe fn(&[f64], &mut [f64]);
-+    static LN_SLICE_SLOT: AtomicPtr<()> =
-+        AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
++    static LN_SLICE_SLOT: AtomicPtr<()> = AtomicPtr::new(ln_slice_resolve as SliceEntry as *mut ());
 +    // Diagnostic identity only: 0 unresolved, 1 Fused, 2 Emulated; no per-value update.
 +    static LN_SLICE_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 +
@@ -92,12 +91,12 @@
  #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
  use x86_fma::{
 -    exp as exp_portable, ln as ln_portable, log10 as log10_portable, pow as pow_portable,
-+    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable,
-+    log10 as log10_portable, pow as pow_portable,
++    exp as exp_portable, ln as ln_portable, ln_slice as ln_slice_portable, log10 as log10_portable,
++    pow as pow_portable,
  };
  
  /// glibc's `exp` on x86-64 with FMA, bit for bit.
-@@ -959,6 +1037,39 @@
+@@ -959,6 +1036,39 @@
  #[inline]
  pub fn ln(x: f64) -> f64 {
      ln_portable(x)
@@ -137,7 +136,7 @@
  }
  
  /// glibc's `log10` on x86-64 with FMA, bit for bit.
-@@ -1008,3 +1119,7 @@
+@@ -1008,3 +1118,7 @@
  #[cfg(test)]
  #[path = "glibc_fma_libm_tests.rs"]
  mod tests;
@@ -147,26 +146,43 @@
 +mod slice_tests;
 --- /dev/null
 +++ b/LOSAT/src/utils/glibc_fma_libm_slice_tests.rs
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,135 @@
 +use super::*;
 +
 +// No NCBI counterpart: deterministic IEEE-754 edge, reduction-boundary and raw-bit inputs.
 +// These test the existing log implementation's behavior, including its NaN result bits.
 +fn corpus() -> Vec<f64> {
 +    let mut bits = vec![
-+        0x0000_0000_0000_0000, 0x8000_0000_0000_0000,
-+        0x3ff0_0000_0000_0000, 0x3fef_ffff_ffff_ffff, 0x3ff0_0000_0000_0001,
-+        0x7ff0_0000_0000_0000, 0xfff0_0000_0000_0000,
-+        0x7fef_ffff_ffff_ffff, 0xffef_ffff_ffff_ffff,
-+        0x0000_0000_0000_0001, 0x000f_ffff_ffff_ffff,
-+        0x0010_0000_0000_0000, 0x0010_0000_0000_0001,
-+        0x7ff8_0000_0000_0001, 0xfff8_0000_0000_0001,
-+        0x7ff0_0000_0000_0001, 0xfff0_0000_0000_0001,
-+        0x7fff_ffff_ffff_ffff, 0xffff_ffff_ffff_ffff,
-+        0xbff0_0000_0000_0000, 0x8000_0000_0000_0001, 0x8010_0000_0000_0000,
-+        0x3fee_0000_0000_0000, 0x3fed_ffff_ffff_ffff, 0x3fee_0000_0000_0001,
-+        0x3ff1_0900_0000_0000, 0x3ff1_08ff_ffff_ffff, 0x3ff1_0900_0000_0001,
-+        0x3fe0_0000_0000_0000, 0x4000_0000_0000_0000,
++        0x0000_0000_0000_0000,
++        0x8000_0000_0000_0000,
++        0x3ff0_0000_0000_0000,
++        0x3fef_ffff_ffff_ffff,
++        0x3ff0_0000_0000_0001,
++        0x7ff0_0000_0000_0000,
++        0xfff0_0000_0000_0000,
++        0x7fef_ffff_ffff_ffff,
++        0xffef_ffff_ffff_ffff,
++        0x0000_0000_0000_0001,
++        0x000f_ffff_ffff_ffff,
++        0x0010_0000_0000_0000,
++        0x0010_0000_0000_0001,
++        0x7ff8_0000_0000_0001,
++        0xfff8_0000_0000_0001,
++        0x7ff0_0000_0000_0001,
++        0xfff0_0000_0000_0001,
++        0x7fff_ffff_ffff_ffff,
++        0xffff_ffff_ffff_ffff,
++        0xbff0_0000_0000_0000,
++        0x8000_0000_0000_0001,
++        0x8010_0000_0000_0000,
++        0x3fee_0000_0000_0000,
++        0x3fed_ffff_ffff_ffff,
++        0x3fee_0000_0000_0001,
++        0x3ff1_0900_0000_0000,
++        0x3ff1_08ff_ffff_ffff,
++        0x3ff1_0900_0000_0001,
++        0x3fe0_0000_0000_0000,
++        0x4000_0000_0000_0000,
 +    ];
 +    // Every normal power of two and its immediate bit neighbors.
 +    for exponent in 1u64..=2046 {
@@ -364,7 +380,7 @@
 +mod tests;
 --- /dev/null
 +++ b/LOSAT/src/utils/x_logclone_tests.rs
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,55 @@
 +use super::*;
 +
 +// No NCBI counterpart: compare both real wrapper paths without mutating the process environment.
@@ -375,7 +391,16 @@
 +fn log_slice_dispatch_preserves_public_semantics() {
 +    let src = [0.0, -0.0, 1.0, 0.5, 2.0, f64::from_bits(1), f64::INFINITY];
 +    for bulk in [false, true] {
-+        for (src_len, out_len) in [(0, 0), (1, 1), (7, 7), (0, 5), (5, 0), (1, 4), (7, 3), (3, 7)] {
++        for (src_len, out_len) in [
++            (0, 0),
++            (1, 1),
++            (7, 7),
++            (0, 5),
++            (5, 0),
++            (1, 4),
++            (7, 3),
++            (3, 7),
++        ] {
 +            let mut actual = vec![f64::from_bits(0x7ff8_0000_0000_8217); out_len];
 +            let mut expected = actual.clone();
 +            for (output, &input) in expected.iter_mut().zip(&src[..src_len]) {
@@ -405,6 +430,9 @@
 +            log_slice(&src[..src_len], &mut actual);
 +        }));
 +        assert!(result.is_err(), "debug length assertion must remain");
-+        assert_eq!(actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), before);
++        assert_eq!(
++            actual.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
++            before
++        );
 +    }
 +}

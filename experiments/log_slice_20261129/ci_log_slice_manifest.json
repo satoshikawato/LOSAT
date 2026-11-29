@@ -51,7 +51,7 @@
       "bytes": 27796,
       "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/log_slice_stage/ci_log_slice_gates.py",
       "repository_path": "experiments/log_slice_20261129/ci_log_slice_gates.py",
-      "sha256": "59afb54544de199d324e8c189ea1939849afa1d054e6a3449be21dacfc704cef"
+      "sha256": "d94a36f06e55f780be92119adec7ca2479e43f7a58f89982d277ae5e6d719a62"
     },
     {
       "bytes": 10691,
@@ -84,6 +84,24 @@
       "sha256": "4d4dcb6a2e1184cf8c9417440ce65af7b2a51c2fd1dbec563a5ede55b791b4f0"
     }
   ],
+  "formatter_followup": {
+    "artifact_id": 15307792456,
+    "heavy_builds_started_on_failed_preflight": false,
+    "patch_sha256": "4ef79285ec06fcef552e063194801e722ba555238d0c8f36de07347413e34de6",
+    "previous_harness_manifest": {
+      "bytes": 8791,
+      "path": "ci_log_slice_manifest.initial-freeze.json",
+      "sha256": "f4aaa0ad6ca47438912c6cf6ab0604b526c2705cd02f47145607c86f77f45ba5"
+    },
+    "provenance": {
+      "bytes": 1638,
+      "path": "format_followup.json",
+      "sha256": "2649cf9c1fd8b1eeb46f90d439c7d618502d2a507753c901f34a069153104b7f"
+    },
+    "review": "Parent reviewed and applied the exact CI rustfmt patch. This harness update changes only three reviewed source hash pins; no runtime file was edited by the harness owner.",
+    "run_id": 46255202480,
+    "source_commit": "718b2c63096d0d22c5e08f4c9e8069ea30687cff"
+  },
   "glibc_tunables": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512ER,-AVX512PF,-AVX512VL",
   "inherited_format_manifest": {
     "bytes": 1506,
@@ -108,7 +126,7 @@
       "sha256": "24f39b045136cece5a78c7df4e313536afe35f9f6b29f5df368c8ec50bf66a95"
     },
     "source_and_harness_only": true,
-    "staging_selfcheck": "pass"
+    "staging_selfcheck": "pass after exact formatter follow-up"
   },
   "protocol": {
     "diagnostic_processes_excluded_from_formal": true,
@@ -203,10 +221,10 @@
   "runtime_source_sha256": {
     "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs": "43f55e9c01176f3968e1be29703ff5577651baa4932d5d7baa7f9fe72b166079",
     "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs": "c2e0f21cf377330fd63a81a94d8121319d4dd41029514720520ee10f4f8aa37a",
-    "LOSAT/src/utils/glibc_fma_libm.rs": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
-    "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+    "LOSAT/src/utils/glibc_fma_libm.rs": "e400e9ea642bae76d995c237228a77266589a6ee0190923689147174a2b54bd6",
+    "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs": "5f2e3685caf4108090738f4c8105e3e41657cfda005f9206b97da22fded9fabb",
     "LOSAT/src/utils/x_logclone.rs": "33711de8adf656311fbfda8f418158d72654836f576d7fca3a3ffe9c9464967e",
-    "LOSAT/src/utils/x_logclone_tests.rs": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490"
+    "LOSAT/src/utils/x_logclone_tests.rs": "f4016b408e39e17cbf3c45fbb3dba8a0af2958acb994520b78d4a15a20758cbd"
   },
   "status": "frozen_for_parent_publication"
 }

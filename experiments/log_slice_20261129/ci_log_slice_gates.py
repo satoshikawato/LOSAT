@@ -33,10 +33,10 @@ LOG_TESTS = (
 )
 # Reviewed source identities; refresh only after a concrete source or formatter review.
 REVIEWED_RUNTIME_SHA256 = {
-    "LOSAT/src/utils/glibc_fma_libm.rs": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
-    "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+    "LOSAT/src/utils/glibc_fma_libm.rs": "e400e9ea642bae76d995c237228a77266589a6ee0190923689147174a2b54bd6",
+    "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs": "5f2e3685caf4108090738f4c8105e3e41657cfda005f9206b97da22fded9fabb",
     "LOSAT/src/utils/x_logclone.rs": "33711de8adf656311fbfda8f418158d72654836f576d7fca3a3ffe9c9464967e",
-    "LOSAT/src/utils/x_logclone_tests.rs": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490",
+    "LOSAT/src/utils/x_logclone_tests.rs": "f4016b408e39e17cbf3c45fbb3dba8a0af2958acb994520b78d4a15a20758cbd",
     "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs": "43f55e9c01176f3968e1be29703ff5577651baa4932d5d7baa7f9fe72b166079",
     "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs": "c2e0f21cf377330fd63a81a94d8121319d4dd41029514720520ee10f4f8aa37a"
 }

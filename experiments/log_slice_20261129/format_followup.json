@@ -1,0 +1,33 @@
+{
+  "status": "reviewed-format-only",
+  "source_commit": "718b2c63096d0d22c5e08f4c9e8069ea30687cff",
+  "run_id": 46255202480,
+  "job_id": 141322138886,
+  "artifact_id": 15307792456,
+  "artifact_zip_sha256": "badf088c0b25e2b68cc7fdc54da9cb10e2cf6ba26fc0fa6a342e3557a117863f",
+  "patch_sha256": "4ef79285ec06fcef552e063194801e722ba555238d0c8f36de07347413e34de6",
+  "review": "Root inspected complete exact CI patch; runtime changes whitespace only; tests also add one optional trailing array comma. Normalized token comparison passed. Existing 36468-byte arithmetic prefix unchanged. No test or speed claim from failed preflight.",
+  "files": [
+    {
+      "path": "LOSAT/src/utils/glibc_fma_libm.rs",
+      "before_sha256": "fc0f106476b848bc00cd308f8b5a1f56e341d3ca6681c8e222fd4d67f481c7d5",
+      "sha256": "e400e9ea642bae76d995c237228a77266589a6ee0190923689147174a2b54bd6",
+      "bytes": 44716,
+      "git_blob_sha": "ad354eef390d86fa59ab1ce4c10dc6fd8d4ec66c"
+    },
+    {
+      "path": "LOSAT/src/utils/glibc_fma_libm_slice_tests.rs",
+      "before_sha256": "61ab580a7e225531af8fef6a45a3bc8b1ba3530c7ff3099eb933d62efa22509a",
+      "sha256": "5f2e3685caf4108090738f4c8105e3e41657cfda005f9206b97da22fded9fabb",
+      "bytes": 5165,
+      "git_blob_sha": "4560a8476628ff006b0a67c2d3e598f9eef3f4de"
+    },
+    {
+      "path": "LOSAT/src/utils/x_logclone_tests.rs",
+      "before_sha256": "eb9ed160c1b2366830d09e5bab5eafcf10bc4ce0744c80d83799c36d3a1cf490",
+      "sha256": "f4016b408e39e17cbf3c45fbb3dba8a0af2958acb994520b78d4a15a20758cbd",
+      "bytes": 2319,
+      "git_blob_sha": "040eca9d5723f5e46a36a4916f524daad809acf2"
+    }
+  ]
+}

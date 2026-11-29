@@ -52,8 +52,8 @@ use crate::report::blast_xml::writer::{
     caught_post, BlastXmlWriter, DocumentPosts, HitSink, StructuredXml,
 };
 use crate::report::blast_xml::{
-    REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST, REFERENCE_GAPPED_BLAST, REFERENCE_MEGABLAST,
-    REFERENCE_PHI_BLAST,
+    CaughtException, REFERENCE_COMP_BASED_STATS, REFERENCE_DELTA_BLAST, REFERENCE_GAPPED_BLAST,
+    REFERENCE_MEGABLAST, REFERENCE_PHI_BLAST,
 };
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
@@ -92,13 +92,14 @@ fn query_bioseq<'r>(query: &QueryEntry<'r>) -> Bioseq<'r> {
         .expect("a query Bioseq: queries given as locations are refused")
 }
 
-/// Refusal helper for unread sequence letters.
-fn unread_letters(end: LetterEnd) -> anyhow::Error {
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:768-778
+/// How the reads of an HSP's letters end its report: NCBI's exception, which the XML report
+/// catches (`CaughtException`: no `try` around the HSP's `CAlnVec` reads), or LOSAT's refusal.
+fn letter_failure(end: LetterEnd) -> anyhow::Error {
     match end {
         LetterEnd::Refusal(error) => error,
-        LetterEnd::Exception(_) => {
-            refused("a sequence whose letters NCBI BLAST+'s XML formatter cannot read")
-        }
+        LetterEnd::Exception(exception) => CaughtException(exception).into(),
     }
 }
 
@@ -195,6 +196,9 @@ struct HeldHit {
     names: SubjectNames,
     slen: i32,
     hsps: Vec<(OwnedHsp, Vec<GapEditOp>)>,
+    /// The exception that the HSP after `hsps` raised (`CaughtException`), raised again where
+    /// the report writes that HSP; the query's later hits are not made.
+    thrown: Option<crate::ncbi_exception::NcbiException>,
     tax_note: Vec<u8>,
 }
 
@@ -794,7 +798,7 @@ impl Document {
                     if is_xml2 {
                         tax_printer.at_names(names, &mut tax_note)?;
                     }
-                    let hsps = collect_group_hsps(
+                    let (hsps, thrown) = collect_group_hsps(
                         aligns,
                         q_idx,
                         &subjects.sources[*src_idx],
@@ -805,12 +809,17 @@ impl Document {
                         &mut letters,
                         &mut map_bufs,
                     )?;
+                    let threw = thrown.is_some();
                     held_hits.push(HeldHit {
                         names: clone_subject_names(names),
                         slen,
                         hsps,
+                        thrown,
                         tax_note,
                     });
+                    if threw {
+                        break;
+                    }
                 }
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone(),
@@ -1142,7 +1151,10 @@ fn flush_held_iters(
                     for (owned, ops) in &h.hsps {
                         hsp_sink.hsp(&owned.as_xml_hsp(ops))?;
                     }
-                    Ok(())
+                    match &h.thrown {
+                        Some(exception) => Err(CaughtException(exception.clone()).into()),
+                        None => Ok(()),
+                    }
                 })?;
             }
             Ok(())
@@ -1303,7 +1315,9 @@ fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNam
     Ok((names, len))
 }
 
-/// Collects owned HSPs of one subject group for a held XML2/JSON query.
+/// Collects owned HSPs of one subject group for a held XML2/JSON query, up to the one whose
+/// letters raise NCBI's exception that the report catches (`CaughtException`), returned with
+/// them.
 #[allow(clippy::too_many_arguments)]
 fn collect_group_hsps<'r>(
     aligns: &[ReadAlign<'r>],
@@ -1315,7 +1329,10 @@ fn collect_group_hsps<'r>(
     unloaded: bool,
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
-) -> Result<Vec<(OwnedHsp, Vec<GapEditOp>)>> {
+) -> Result<(
+    Vec<(OwnedHsp, Vec<GapEditOp>)>,
+    Option<crate::ncbi_exception::NcbiException>,
+)> {
     let codes = GeneticCodes::new(1, 0);
     let mut out = Vec::with_capacity(aligns.len());
     if unloaded {
@@ -1343,34 +1360,22 @@ fn collect_group_hsps<'r>(
                 Vec::new(),
             ));
         }
-        return Ok(out);
+        return Ok((out, None));
     }
     for align in aligns {
-        let scores = align.scores().map_err(read_stop)?;
-        let raw_score =
-            i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
-        let ds = align.dense_seg(false).map_err(read_stop)?;
-        let span = subject_span(&ds);
-        let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
-        let row_letters = letters
-            .letters(span, Some(plus), &codes, scope, inputs, source, q_idx)
-            .map_err(unread_letters)?;
         let mut ops = Vec::new();
-        let hsp = build_xml_hsp(
-            &ds,
-            align.variant() == "dendiag",
-            raw_score,
-            scores.bit_score,
-            scores.evalue,
-            scores.num_ident as i32,
-            nucleotide,
-            &row_letters,
-            map_bufs,
-            &mut ops,
-        )?;
-        out.push((hsp, ops));
+        let hsp = group_hsp(
+            align, q_idx, source, scope, inputs, nucleotide, &codes, letters, map_bufs, &mut ops,
+        );
+        match hsp {
+            Ok(hsp) => out.push((hsp, ops)),
+            Err(error) => match error.downcast::<CaughtException>() {
+                Ok(CaughtException(exception)) => return Ok((out, Some(exception))),
+                Err(error) => return Err(error),
+            },
+        }
     }
-    Ok(out)
+    Ok((out, None))
 }
 
 /// Writes all HSPs of one subject group to `hsp_sink`.
@@ -1406,30 +1411,65 @@ fn write_group_hsps<'r>(
     }
     let mut ops = Vec::new();
     for align in aligns {
-        let scores = align.scores().map_err(read_stop)?;
-        let raw_score =
-            i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
-        let ds = align.dense_seg(false).map_err(read_stop)?;
-        let span = subject_span(&ds);
-        let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
-        let row_letters = letters
-            .letters(span, Some(plus), &codes, scope, inputs, source, q_idx)
-            .map_err(unread_letters)?;
-        let hsp = build_xml_hsp(
-            &ds,
-            align.variant() == "dendiag",
-            raw_score,
-            scores.bit_score,
-            scores.evalue,
-            scores.num_ident as i32,
-            nucleotide,
-            &row_letters,
-            map_bufs,
-            &mut ops,
+        let hsp = group_hsp(
+            align, q_idx, source, scope, inputs, nucleotide, &codes, letters, map_bufs, &mut ops,
         )?;
         hsp_sink.hsp(&hsp.as_xml_hsp(&ops))?;
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:213-241
+/// The HSP of the Seq-align `align` of the query `q_idx` and the subject `source`
+/// (`build_xml_hsp`), after the reads of its rows' letters that its `CAlnVec` makes
+/// (`LetterCache::read_rows`, then `LetterCache::letters`): NCBI's exception at one ends the
+/// report (`letter_failure`).
+#[allow(clippy::too_many_arguments)]
+fn group_hsp<'r>(
+    align: &ReadAlign<'r>,
+    q_idx: usize,
+    source: &SubjectSource,
+    scope: &ScopeBioseqs<'_, 'r>,
+    inputs: &ObjectInputs<'_>,
+    nucleotide: bool,
+    codes: &GeneticCodes,
+    letters: &mut LetterCache<'r>,
+    map_bufs: &mut MapBuffers,
+    ops: &mut Vec<GapEditOp>,
+) -> Result<OwnedHsp> {
+    let scores = align.scores().map_err(read_stop)?;
+    let raw_score =
+        i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
+    let ds = align.dense_seg(false).map_err(read_stop)?;
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        &ds.starts,
+        &ds.lens,
+        ds.strands,
+        ds.widths,
+        ds.first_minus,
+    );
+    let aln = AlnMap::new_in(&denseg, map_bufs).map_err(refused)?;
+    letters
+        .read_rows(&aln, scope, q_idx, source)
+        .map_err(letter_failure)?;
+    let span = subject_span(&ds);
+    let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
+    let row_letters = letters
+        .letters(span, Some(plus), codes, scope, inputs, source, q_idx)
+        .map_err(letter_failure)?;
+    build_xml_hsp(
+        &ds,
+        &aln,
+        align.variant() == "dendiag",
+        raw_score,
+        scores.bit_score,
+        scores.evalue,
+        scores.num_ident as i32,
+        nucleotide,
+        &row_letters,
+        ops,
+    )
 }
 
 /// Subject 0-based inclusive span read by `ds`.
@@ -1494,6 +1534,7 @@ impl OwnedHsp {
 #[allow(clippy::too_many_arguments)]
 fn build_xml_hsp(
     ds: &PairDenseg,
+    aln: &AlnMap<'_>,
     from_dendiag: bool,
     score: i32,
     bit_score: f64,
@@ -1501,26 +1542,16 @@ fn build_xml_hsp(
     alignment_identities: i32,
     nucleotide: bool,
     letters: &RowLetters<'_>,
-    map_bufs: &mut MapBuffers,
     ops: &mut Vec<GapEditOp>,
 ) -> Result<OwnedHsp> {
-    let denseg = Denseg::pair(
-        [SeqKey::Query, SeqKey::Subject(0)],
-        &ds.starts,
-        &ds.lens,
-        ds.strands,
-        ds.widths,
-        ds.first_minus,
-    );
-    let aln = AlnMap::new_in(&denseg, map_bufs).map_err(refused)?;
     let qrow = aln
         .whole_aln_seq_string(0, 0, letters)
         .map(|s| s.buffer)
-        .map_err(|_| refused("a translated alignment row"))?;
+        .map_err(row_string_end)?;
     let srow = aln
         .whole_aln_seq_string(1, 0, letters)
         .map(|s| s.buffer)
-        .map_err(|_| refused("a translated alignment row"))?;
+        .map_err(row_string_end)?;
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
@@ -1575,6 +1606,15 @@ fn build_xml_hsp(
         query_first: aln.seq_start(0) as i32,
         alignment_identities,
     })
+}
+
+/// How `GetWholeAlnSeqString` of a row ends the HSP (it ends only where it translates a row):
+/// NCBI's exception, which the XML report catches (`CaughtException`), or LOSAT's refusal.
+fn row_string_end(error: std::io::Error) -> anyhow::Error {
+    match crate::ncbi_exception::NcbiException::of_io_error(&error) {
+        Some(exception) => CaughtException(exception.clone()).into(),
+        None => refused("a translated alignment row"),
+    }
 }
 
 /// First aligned coordinate of `row` on the unreversed Dense-seg (`CDense_seg::GetSeqStart`).

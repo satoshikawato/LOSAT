@@ -1110,3 +1110,30 @@ of5_prefetch_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn -outfmt 5
 of16_prefetch_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn -outfmt 16
 of5_warn	-archive in/warn.asn -outfmt 5
 of16_warn	-archive in/warn.asn -outfmt 16
+# Rows from of5_dq2 on (line RG item F3 PR 5a, agent 5A7, 2026-11-29; probes of agent 5A4, same day): NCBI BLAST+ 2.17.0 blast_formatter (official local release build under unshare -rn), outfmt 5, 15 and 16 (and 13 and 14 of slen_short) of archives with a Bioseq whose letters throw: a query's (dq2, lq_2048_3000), whose throw at an HSP's letters the XML report catches (BLAST XML: its post after the Iteration's hits before the HSP; XML2 and JSON: the report left out, its post after it), and a -subject Bioseq's (d2, d7, d9, lp_2048_3000, e_nodata, slen_short), whose throw ends the run with no report (exit status 3).
+of5_dq2	-archive in/dq2.asn -outfmt 5
+of15_dq2	-archive in/dq2.asn -outfmt 15
+of16_dq2	-archive in/dq2.asn -outfmt 16
+of5_lq_2048_3000	-archive in/lq_2048_3000.asn -outfmt 5
+of15_lq_2048_3000	-archive in/lq_2048_3000.asn -outfmt 15
+of16_lq_2048_3000	-archive in/lq_2048_3000.asn -outfmt 16
+of5_d2	-archive in/d2.asn -outfmt 5
+of15_d2	-archive in/d2.asn -outfmt 15
+of16_d2	-archive in/d2.asn -outfmt 16
+of5_d7	-archive in/d7.asn -outfmt 5
+of15_d7	-archive in/d7.asn -outfmt 15
+of16_d7	-archive in/d7.asn -outfmt 16
+of5_d9	-archive in/d9.asn -outfmt 5
+of15_d9	-archive in/d9.asn -outfmt 15
+of16_d9	-archive in/d9.asn -outfmt 16
+of5_lp_2048_3000	-archive in/lp_2048_3000.asn -outfmt 5
+of15_lp_2048_3000	-archive in/lp_2048_3000.asn -outfmt 15
+of16_lp_2048_3000	-archive in/lp_2048_3000.asn -outfmt 16
+of5_e_nodata	-archive in/e_nodata.asn -outfmt 5
+of15_e_nodata	-archive in/e_nodata.asn -outfmt 15
+of16_e_nodata	-archive in/e_nodata.asn -outfmt 16
+of5_slen_short	-archive in/slen_short.asn -outfmt 5
+of15_slen_short	-archive in/slen_short.asn -outfmt 15
+of16_slen_short	-archive in/slen_short.asn -outfmt 16
+of13_slen_short	-archive in/slen_short.asn -outfmt 13 -out @OUT@/o
+of14_slen_short	-archive in/slen_short.asn -outfmt 14 -out @OUT@/o

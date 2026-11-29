@@ -42,6 +42,7 @@ use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request};
 use crate::report::archive::read::{seq_align_id, Stop};
 use crate::report::db_subject::{HitLoad, LoadsBefore, ParsedSubject, ScopeWalk};
+use crate::report::query_anchored::aln_vec::AlnMap;
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
@@ -1931,31 +1932,19 @@ impl<'p> PrePass<'p, '_, '_> {
             // A query location's letters are its database sequence's, read at the row.
             let keys = [query_key, subject_key];
             self.maps.set(self.scope, keys);
-            let maps = &self.maps;
-            let mut vectors: [Option<RowVector<'_, '_>>; 2] = [None, None];
+            let scope = self.scope;
+            let mut vectors = RowVectors::new(&self.maps, keys);
             // The rows before the one whose reads end the row read whole (each is translated).
             let mut reached = 0;
             let read = row_reads(&plan, &ctx, &mut self.buffers, |row, plus, from, to| {
                 reached = row;
-                let Some(key) = keys[row] else {
-                    return Ok(());
-                };
-                let vector = match &mut vectors[row] {
-                    Some(vector) => vector,
-                    vector @ None => match maps.map(row) {
-                        Some(map) => vector.insert(RowVector::new(map, plus)),
-                        None => return Err(LetterError::Read(maps.error(row, self.scope), key)),
-                    },
-                };
-                vector
-                    .read(from, to)
-                    .map_err(|error| LetterError::Read(error, key))
+                vectors
+                    .read(scope, row, plus, from, to)
+                    .map_err(|(error, key)| LetterError::Read(error, key))
             });
             // `CAlnVec`'s vector of a row makes its Bioseq's sequence map.
-            for (vector, key) in vectors.iter().zip(keys) {
-                if let (Some(_), Some(key)) = (vector, key) {
-                    self.made.make(key);
-                }
+            for key in vectors.made() {
+                self.made.make(key);
             }
             // `GetWholeAlnSeqString` translates each row after its letters (row 0, then row 1),
             // reading the sequence map's length where the map has been made.
@@ -2132,6 +2121,63 @@ impl<'r> BioseqMaps<'r> {
             Err(error) => error,
             Ok(_) => unreachable!("a map whose constructor ended the run"),
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140 (`x_GetSeqVector`)
+/// The vectors of the rows of one alignment (`CAlnVec`, made for each row it reads) of a query and
+/// a subject Bioseq of the request (`keys`; none for a database subject or a query location, whose
+/// letters are read with the row's), each made at its row's first read from the Bioseq's sequence
+/// map (`BioseqMaps`): the reads `GetSeqString` makes of each (`RowVector::read`), whose throw (of
+/// the map's constructor or of the read) is NCBI's exception at the row. One owner of these reads
+/// for the tabular formats' pre-pass (`PrePass::row`) and the structured formats' HSPs
+/// (`LetterCache::read_rows`).
+struct RowVectors<'m, 'r> {
+    maps: &'m BioseqMaps<'r>,
+    keys: [Option<BioseqKey>; 2],
+    vectors: [Option<RowVector<'m, 'r>>; 2],
+}
+
+impl<'m, 'r> RowVectors<'m, 'r> {
+    /// The vectors of the rows whose Bioseqs are `keys`, unmade, after `maps.set(.., keys)`.
+    fn new(maps: &'m BioseqMaps<'r>, keys: [Option<BioseqKey>; 2]) -> Self {
+        RowVectors {
+            maps,
+            keys,
+            vectors: [None, None],
+        }
+    }
+
+    /// `GetSeqString` of row `row` (0 the query, 1 the subject; on the plus strand where `plus`)
+    /// from `from` to `to`; none for a row of no Bioseq of the request. The end of the read, with
+    /// the row's Bioseq.
+    fn read(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        row: usize,
+        plus: bool,
+        from: u32,
+        to: u32,
+    ) -> std::result::Result<(), (RenderError, BioseqKey)> {
+        let Some(key) = self.keys[row] else {
+            return Ok(());
+        };
+        let vector = match &mut self.vectors[row] {
+            Some(vector) => vector,
+            vector @ None => match self.maps.map(row) {
+                Some(map) => vector.insert(RowVector::new(map, plus)),
+                None => return Err((self.maps.error(row, scope), key)),
+            },
+        };
+        vector.read(from, to).map_err(|error| (error, key))
+    }
+
+    /// The Bioseqs whose vector a read made (each makes its Bioseq's sequence map).
+    fn made(&self) -> impl Iterator<Item = BioseqKey> + '_ {
+        self.vectors
+            .iter()
+            .zip(self.keys)
+            .filter_map(|(vector, key)| vector.as_ref().and(key))
     }
 }
 
@@ -2497,6 +2543,30 @@ impl<'r> LetterCache<'r> {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
+    /// The reads of the letters of the alignment `aln` of the query `q_idx` and the subject
+    /// `source` that `GetWholeAlnSeqString` makes of row 0, then of row 1
+    /// (`AlnMap::seq_string_reads`), through the rows' vectors (`RowVectors`), before `letters`
+    /// takes the row's letters: the throw of one is NCBI's exception there
+    /// (`LetterEnd::Exception`).
+    pub(super) fn read_rows(
+        &mut self,
+        aln: &AlnMap<'_>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        q_idx: usize,
+        source: &SubjectSource,
+    ) -> std::result::Result<(), LetterEnd> {
+        let keys = row_keys(scope, q_idx, source);
+        self.maps.set(scope, keys);
+        let mut vectors = RowVectors::new(&self.maps, keys);
+        for row in 0..2 {
+            let plus = aln.is_positive_strand(row);
+            aln.seq_string_reads(row, |from, to| vectors.read(scope, row, plus, from, to))
+                .map_err(|(error, key)| letter_end(error, key.what()))?;
+        }
+        Ok(())
+    }
+
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the
     /// subject's letters `range` (from the first to the last, plus strand) with its rows on the
     /// strands `plus` (query, subject: plus where set); none where either is `None`.
@@ -2518,12 +2588,7 @@ impl<'r> LetterCache<'r> {
                 codes,
             });
         };
-        let keys = [
-            scope.queries[q_idx]
-                .bioseq()
-                .map(|_| BioseqKey::Query(q_idx)),
-            BioseqKey::of_subject(source),
-        ];
+        let keys = row_keys(scope, q_idx, source);
         self.maps.set(scope, keys);
         let db_failed = |error| LetterEnd::Refusal(database_error(error, PROGRAM));
         if let QuerySequence::Database(ordinal) = scope.queries[q_idx].sequence {
@@ -2592,6 +2657,21 @@ impl<'r> LetterCache<'r> {
             codes,
         })
     }
+}
+
+/// The Bioseqs of the request that a row of the query `q_idx` and the subject `source` reads
+/// (`BioseqKey`): a query location's and a database subject's are none.
+fn row_keys(
+    scope: &ScopeBioseqs<'_, '_>,
+    q_idx: usize,
+    source: &SubjectSource,
+) -> [Option<BioseqKey>; 2] {
+    [
+        scope.queries[q_idx]
+            .bioseq()
+            .map(|_| BioseqKey::Query(q_idx)),
+        BioseqKey::of_subject(source),
+    ]
 }
 
 /// The row's sequence of the Bioseq of `map` (`RowSequence`), on the plus strand where `plus`.

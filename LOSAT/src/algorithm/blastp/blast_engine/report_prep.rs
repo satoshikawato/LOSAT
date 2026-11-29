@@ -1131,7 +1131,8 @@ pub(super) fn prefetch_reported_subjects(
                 database.seqdb(),
                 seq_aligns > 0,
                 prefetch_format.batch_prefetches(seq_aligns),
-            );
+            )
+            .joined();
             search_posts.push((batch.searched.start, search));
             scope_posts.push((batch.searched.start, scope));
         }
@@ -1894,6 +1895,7 @@ pub(super) fn refuse_prefetch_environment(
                     first_batch_hits,
                     false,
                 )
+                .joined()
                 .0
             } else {
                 crate::algorithm::common::database::search_start_posts(database.seqdb())

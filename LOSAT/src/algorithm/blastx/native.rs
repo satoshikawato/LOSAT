@@ -877,7 +877,26 @@ fn run_inner(
         // The batch's set-up has written its `EffectiveSearchSpace` option, which the next batch's
         // search strategy request holds (`take` below).
         batch_take.note_searched(queries, results, queries_before)?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
+        // rpstblastn: the lines of the batch's RPS search where its reads of its hits' Seq-ids
+        // build its OID list, after the search (`common::database::RpsBatchPosts::read`), and those
+        // of the scope's first prefetch of a batch with hits (`scope`, after the reads of the
+        // batch's titles, before its prefetch's posts; an archive makes no prefetch). Probes O4-5
+        // and O4-6 of line RG-F3.
+        let rps_posts = match (&database, options.rpstblastn.is_some()) {
+            (Some(database), true) => {
+                let prefetch =
+                    batch_prefetch(results, &options, super::empty_rows::SubjectLoc::Whole);
+                crate::algorithm::common::database::rps_batch_posts(
+                    &database.db,
+                    prefetch.seq_aligns > 0,
+                    archive.is_none() && !prefetch.off,
+                )
+            }
+            _ => crate::algorithm::common::database::RpsBatchPosts::default(),
+        };
         if let (Some(handle), Some(archive_requests)) = (&archive, &archive_requests) {
+            rps_posts.read.write(diagnostics, Some(handle))?;
             return ArchiveBatch {
                 handle,
                 archive_requests,
@@ -907,6 +926,7 @@ fn run_inner(
         // line DBID pf7, H2).
         let mut posts =
             crate::report::query_warnings::PostsAfterReport::new(&mut *writer, &mut *diagnostics);
+        rps_posts.read.write(&mut posts, None)?;
         let titles = match &database {
             Some(database) => batch_titles(
                 database,
@@ -920,6 +940,9 @@ fn run_inner(
             None => None,
         };
         app::check_prefetch_environment(false)?;
+        if titles.is_some() {
+            rps_posts.scope.write(&mut posts, None)?;
+        }
         // The run stops after this batch (`stops_after`).
         let stops = stops_after == Some(queries_before + queries.len());
         match (&database, &pairwise_database) {
@@ -2079,11 +2102,17 @@ impl<'a> BatchTake<'a> {
         )?;
         // The search's first request of the database's OIDs follows the batch's request: NCBI's
         // lines of the alias files' id lists where it builds the OID list there (the run's first
-        // batch; none after).
+        // batch; none after). rpstblastn's search asks none: the batch's RPS search opens the
+        // database again, its lines here where that open builds the list
+        // (`common::database::RpsBatchPosts::start`; the others after the batch's search,
+        // `rps_read_posts`).
         let search_start = self
             .subjects
             .seqdb()
-            .map(crate::algorithm::common::database::search_start_posts)
+            .map(|db| match self.options.rpstblastn {
+                Some(_) => crate::algorithm::common::database::rps_batch_posts(db, false, false).start,
+                None => crate::algorithm::common::database::search_start_posts(db),
+            })
             .unwrap_or_default();
         let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) else {
             if search_start.is_empty() {

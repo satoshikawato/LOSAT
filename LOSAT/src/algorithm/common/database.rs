@@ -275,30 +275,65 @@ pub(crate) fn search_start_posts(db: &SeqDb) -> crate::report::diag_log::Posts {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
 /// The posts of the alias files' id lists of one query batch of an RPS search (rpsblast,
 /// rpstblastn), where NCBI writes them (probes O4-5 and O4-6 of line RG-F3), in place of
-/// `search_start_posts`: NCBI's RPS search of each batch (`CLocalRPSBlast::Run`,
-/// `s_RunLocalRpsSearch`) opens the database again, without a list (`SeqDb::reopen_cerr`): its
-/// lines come at the batch's search start where that open builds the OID list, else where the
-/// batch has a hit (`hits`: its search reads the subjects' Seq-ids). The search asks no OIDs of
-/// the run's database (`open_database`'s, the scope's), which builds its list where it did not at
-/// its open at the first prefetch of a batch with hits (`prefetches`: the batch's prefetch runs,
-/// `PrefetchFormat::batch_prefetches`; an archive makes none), its lines once
-/// (`SeqDb::take_search_cerr`). Returns the posts of the batch's search start and those of its
-/// prefetch, which come before the prefetch's own.
-pub(crate) fn rps_batch_posts(
-    db: &SeqDb,
-    hits: bool,
-    prefetches: bool,
-) -> (
-    crate::report::diag_log::Posts,
-    crate::report::diag_log::Posts,
-) {
-    let search = crate::report::diag_log::Posts::cerr(db.reopen_cerr().lines_if(hits));
+/// `search_start_posts` ([`rps_batch_posts`]); none for the other programs (`Default`).
+#[derive(Default)]
+pub(crate) struct RpsBatchPosts {
+    /// The lines of the batch's RPS search's database (`CLocalRPSBlast::Run`,
+    /// `s_RunLocalRpsSearch`: the database opened again, without a list, `SeqDb::reopen_cerr`)
+    /// where its constructor builds the OID list: at the batch's search start, after the batch's
+    /// reader messages and request posts.
+    pub(crate) start: crate::report::diag_log::Posts,
+    /// Its lines where its first use of the list builds it: where the batch has a hit (the
+    /// search reads the subjects' Seq-ids), after the batch's search, before the reads of its
+    /// titles.
+    pub(crate) read: crate::report::diag_log::Posts,
+    /// The lines of the run's database (`open_database`'s, the scope's), which the RPS search
+    /// does not ask for OIDs: where its open did not build the list, at the first prefetch of a
+    /// batch with hits, before the prefetch's own posts (once, `SeqDb::take_search_cerr`).
+    pub(crate) scope: crate::report::diag_log::Posts,
+}
+
+impl RpsBatchPosts {
+    /// The posts of the batch's RPS search, `start` then `read`, for an engine that writes them
+    /// in one place (blastp's: the batch's posts after its request), and `scope`.
+    pub(crate) fn joined(
+        self,
+    ) -> (
+        crate::report::diag_log::Posts,
+        crate::report::diag_log::Posts,
+    ) {
+        let mut search = self.start;
+        search.append(&self.read);
+        (search, self.scope)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:250-262
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
+/// The one owner of the RPS batch lines ([`RpsBatchPosts`]) of a batch whose results have a hit
+/// where `hits` (a Seq-align) and whose prefetch runs where `prefetches`
+/// (`PrefetchFormat::batch_prefetches`; an archive makes none): NCBI's RPS search of each batch
+/// opens the database again; the run's database builds its list, where it did not at its open,
+/// at the first prefetch of a batch with hits. `scope` is taken (later calls give none); a call
+/// with neither (`false, false`) takes nothing, for `start` alone.
+pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, prefetches: bool) -> RpsBatchPosts {
+    let reopen = db.reopen_cerr();
+    let read = if reopen.at_open {
+        Vec::new()
+    } else {
+        reopen.lines_if(hits)
+    };
     let scope = if hits && prefetches {
         db.take_search_cerr()
     } else {
         Vec::new()
     };
-    (search, crate::report::diag_log::Posts::cerr(scope))
+    RpsBatchPosts {
+        start: crate::report::diag_log::Posts::cerr(reopen.lines_if(false)),
+        read: crate::report::diag_log::Posts::cerr(read),
+        scope: crate::report::diag_log::Posts::cerr(scope),
+    }
 }
 
 /// `restrict_database` with a list.

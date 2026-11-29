@@ -7,8 +7,8 @@ use super::super::translation::QueryFrame;
 #[cfg(test)]
 use super::encode_kmer_3;
 use super::{
-    compute_backbone_size, compute_mask, ilog2, pv_set, QueryContext, LOOKUP_ALPHABET_SIZE,
-    LOOKUP_WORD_LENGTH, PV_ARRAY_BTS,
+    compute_backbone_size, compute_mask, ilog2, pv_set, QueryContext, TableWords,
+    LOOKUP_ALPHABET_SIZE, LOOKUP_WORD_LENGTH, PV_ARRAY_BTS,
 };
 use crate::config::ScoringMatrix;
 use crate::stats::karlin_calc::{
@@ -1421,9 +1421,13 @@ fn x_count_tbn_lut(which: usize) {
 }
 
 /// The `[X_STATS] TBNLUTLEAN lean= chain=` line (printed by `main` at exit) with `LOSAT_X_STATS`,
-/// when TBLASTN built any table.
+/// when TBLASTN built any table (the counters count only with `LOSAT_X_STATS`; the test here is
+/// the one `utils/xexit.rs` asks of every report).
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn x_tbn_lut_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
     let [lean, chain] = X_TBN_LUT_BUILDS
         .each_ref()
         .map(|c| c.load(std::sync::atomic::Ordering::Relaxed));
@@ -2019,13 +2023,15 @@ pub fn build_ncbi_lookup(
 /// `build_ncbi_lookup` (the BLOSUM62 3-letter table of [`build_ncbi_lookup_for_profile`]) for BLASTP:
 /// the table is filled in place from the per-cell counts, in
 /// the same append order as the loop above and BlastAaLookupFinalize (x_lut_direct.rs), so the
-/// chains of the reference builder are never held.
+/// chains of the reference builder are never held. The table holds the words of the queries of
+/// `words` (a BLASTP call's, `TableWords`).
 pub(crate) fn x_bp_build_ncbi_lookup(
     queries: &[Vec<QueryFrame>],
+    words: TableWords<'_>,
     threshold: i32,
     check_ideal: bool,
 ) -> (BlastAaLookupTable, Vec<QueryContext>) {
-    x_lut_direct::x_bp_build_lookup(queries, threshold, check_ideal)
+    x_lut_direct::x_bp_build_lookup(queries, words, threshold, check_ideal)
 }
 
 /// EXPERIMENT (LOSAT_X_BPLK16): [`x_bp_build_ncbi_lookup`] with the width of the table's hits
@@ -2034,13 +2040,22 @@ pub(crate) fn x_bp_build_ncbi_lookup(
 /// of the search's `matrix` and word size (`word_length`: 3, or 2 for `-word_size 2`, item SC3).
 pub(crate) fn x_bp_build_ncbi_lookup_as(
     queries: &[Vec<QueryFrame>],
+    words: TableWords<'_>,
     threshold: i32,
     check_ideal: bool,
     narrow: bool,
     matrix: ScoringMatrix,
     word_length: usize,
 ) -> (x_lut_direct::XBpLookup, Vec<QueryContext>) {
-    x_lut_direct::x_bp_build_lookup_as(queries, threshold, check_ideal, narrow, matrix, word_length)
+    x_lut_direct::x_bp_build_lookup_as(
+        queries,
+        words,
+        threshold,
+        check_ideal,
+        narrow,
+        matrix,
+        word_length,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:356-360

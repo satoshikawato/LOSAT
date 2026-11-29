@@ -74,7 +74,8 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
-        program: PROGRAM,
+        program: "BLASTX",
+        app: crate::blastinput::app::Program::Blastx,
     }
 }
 
@@ -214,6 +215,8 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             },
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
+            crate::algorithm::common::database::HolderTables::default(),
+            &crate::blastinput::query_batch::QueryScope::default,
         )
         .unwrap();
         let scope = crate::blastinput::query_batch::QueryScope::default;
@@ -300,6 +303,8 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             },
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
+            crate::algorithm::common::database::HolderTables::default(),
+            &crate::blastinput::query_batch::QueryScope::default,
         )
         .unwrap();
         for hsp in batches
@@ -316,10 +321,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 true,
                 (
                     rows,
-                    crate::algorithm::common::database::PrefetchFormat::of(
-                        6,
-                        crate::report::archive::options::RequestKind::Blastx,
-                    ),
+                    crate::algorithm::common::database::PrefetchFormat::of(6, false),
                 ),
                 false,
                 crate::algorithm::common::database::RowLookups::None,
@@ -416,7 +418,8 @@ fn read_titles_does_not_let_shown_source_refusal_overtake_earlier_refusal_or_hea
         name: spec.into_bytes(),
         taxdb: shared::TaxdbRun::default(),
         parsed_seqids: false,
-        program: PROGRAM,
+        program: "BLASTX",
+        app: crate::blastinput::app::Program::Blastx,
     };
     let read = |lists: &[(usize, i32)]| {
         let batches = one_query(lists);

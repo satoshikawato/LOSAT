@@ -8,7 +8,7 @@ use std::collections::{BTreeSet, HashSet};
 use std::io::Write;
 
 use crate::algorithm::common::database::losat_reader_error;
-use crate::blastinput::ncbi_environment::{ApplicationSettings, ReadVerification};
+use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
 use crate::ncbi_app::files::{standard_output_file, Cin, OutputFile};
 use crate::ncbi_app::Diag;
@@ -269,7 +269,6 @@ fn check(
     };
     let walk = Walk {
         path: &path,
-        read_verification: &settings.read_verification,
         tests: &mut tests,
         diag,
     };
@@ -290,7 +289,6 @@ fn search_path(settings: &ApplicationSettings) -> SearchPath {
 /// The walk of the run's volumes and alias files with its tests.
 struct Walk<'r, 'd> {
     path: &'r SearchPath,
-    read_verification: &'r ReadVerification,
     tests: &'r mut Tests,
     diag: &'r mut Diag<'d>,
 }
@@ -442,11 +440,8 @@ impl Walk<'_, '_> {
             Some(SeqType::Nucleotide) => &[SeqType::Nucleotide],
             None => &[SeqType::Protein, SeqType::Nucleotide],
         };
-        let opened = SeqDb::open_guessing(types, |seqtype| {
-            let mut db = SeqDb::open_in(volume, seqtype, self.path)?;
-            db.refuse_unchecked_reads(self.read_verification);
-            Ok(db)
-        });
+        let opened =
+            SeqDb::open_guessing(types, |seqtype| SeqDb::open_in(volume, seqtype, self.path));
         match opened {
             Ok(db) => self.tests.run(log, &db, volume, seen, self.diag),
             Err(error) => {

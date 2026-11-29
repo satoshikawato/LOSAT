@@ -13,6 +13,7 @@ import {
   buildMakeblastdbArgv,
   changedMakeblastdbOptionsCount,
   fileListNames,
+  handedOverRunFiles,
   maskDataName,
   refusedToolFields,
 } from '../../src/domain/tool-argv';
@@ -543,7 +544,7 @@ describe('MakeblastdbDraft', () => {
 });
 
 describe('the results of a makeblastdb run', () => {
-  function makeCoordinator() {
+  function makeCoordinator(engine: FakeEngine = new FakeEngine()) {
     let tok = 0;
     const data = new DataService({
       store: new MemoryBlockStore(),
@@ -557,7 +558,7 @@ describe('the results of a makeblastdb run', () => {
     const saved: { readonly name: string; readonly blob: Blob }[] = [];
     let id = 0;
     const coordinator = new Coordinator({
-      engine: new FakeEngine(),
+      engine,
       data,
       downloader: { save: () => undefined, saveBlob: (name, blob) => saved.push({ name, blob }) },
       now: () => 10_000,
@@ -597,6 +598,152 @@ describe('the results of a makeblastdb run', () => {
     const tar = new Uint8Array(await saved[0]!.blob.arrayBuffer());
     expect(tar.length % 512).toBe(0);
     expect(new TextDecoder().decode(tar.subarray(0, 100)).replace(/\0+$/, '')).toMatch(/^db\/mydb\.p(hr|in|sq)$/);
+  });
+
+  it('hands a database made outside the run\'s directory under the names that the folder gives it, and downloads it so (line NP WW4i)', async () => {
+    const { coordinator, saved } = makeCoordinator();
+    for (const [index, out] of ['../mydb', '/tmp/x/mydb'].entries()) {
+      const runId = await finished(coordinator, {
+        tool: 'makeblastdb',
+        stage: 'build',
+        argv: ['makeblastdb', '-in', 'input.fa', '-dbtype', 'prot', '-out', out],
+        directory: [{ name: 'input.fa', file: new Blob(['>p\nMKV\n']), origin: { kind: 'pasted' } }],
+      });
+      const made = await coordinator.madeDatabase(runId);
+      const folder = madeDatabaseFolder(index + 1);
+      expect([...made.names].sort()).toEqual([`${folder}/mydb.phr`, `${folder}/mydb.pin`, `${folder}/mydb.psq`]);
+      const directory = assembleSearchDirectory({
+        subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: `${folder}/mydb` },
+      });
+      expect(directory.files.map((file) => file.name).sort()).toEqual([...made.names].sort());
+      await coordinator.exportToolFiles(runId);
+      expect(saved.at(-1)!.name).toMatch(/\.mydb\.tar$/);
+      const tar = new Uint8Array(await saved.at(-1)!.blob.arrayBuffer());
+      expect(new TextDecoder().decode(tar.subarray(0, 100)).replace(/\0+$/, '')).toMatch(/^mydb\.p(hr|in|sq)$/);
+    }
+  });
+
+  it('keeps colliding outside files in distinct folders for both tar download and Use as Database (PR #1737 R2)', async () => {
+    // Domain helper cases: inside vs outside, two outside folders, primary DB folder priority,
+    // file-vs-directory collision, and avoiding an existing `outside-1` top-level name.
+    expect(
+      handedOverRunFiles(['db.nhr', 'db.nin', 'db.nsq', 'm.gmi', 'm.gnd', 'm.gni', '../m.gmi', '../m.gnd', '../m.gni']),
+    ).toEqual([
+      'db.nhr',
+      'db.nin',
+      'db.nsq',
+      'm.gmi',
+      'm.gnd',
+      'm.gni',
+      'outside-1/m.gmi',
+      'outside-1/m.gnd',
+      'outside-1/m.gni',
+    ]);
+    expect(
+      handedOverRunFiles(['db.nhr', 'db.nin', 'db.nsq', '../m.gnd', '/tmp/x/m.gnd']),
+    ).toEqual(['db.nhr', 'db.nin', 'db.nsq', 'm.gnd', 'outside-1/m.gnd']);
+    expect(
+      handedOverRunFiles(['../db.nal', '../db.00.nin', '../m.gnd', '/tmp/x/m.gnd']),
+    ).toEqual(['db.nal', 'db.00.nin', 'm.gnd', 'outside-1/m.gnd']);
+    expect(
+      handedOverRunFiles(['m.gnd', '../db.nal', '../db.00.nin', '../m.gnd']),
+    ).toEqual(['m.gnd', 'outside-1/db.nal', 'outside-1/db.00.nin', 'outside-1/m.gnd']);
+    expect(
+      handedOverRunFiles(['outside-1/db.nin', 'sub/a.txt', '../sub', 'm.gnd', '../m.gnd']),
+    ).toEqual(['outside-1/db.nin', 'sub/a.txt', 'outside-2/sub', 'm.gnd', 'outside-2/m.gnd']);
+
+    // End-to-end through Coordinator with two same-sized GI masks (`m` in run dir and `../m` outside).
+    class CollidingMasksEngine extends FakeEngine {
+      override async runTool(argv: readonly string[], options: Parameters<FakeEngine['runTool']>[1] = {}) {
+        const encoder = new TextEncoder();
+        const outputs: ReadonlyArray<readonly [string, string]> = [
+          ['db.nhr', 'nhr'],
+          ['db.nin', 'nin'],
+          ['db.nsq', 'nsq'],
+          ['m.gmi', 'gmi-1'],
+          ['m.gnd', 'mask-1'],
+          ['m.gni', 'gni-1'],
+          ['../m.gmi', 'gmi-2'],
+          ['../m.gnd', 'mask-2'],
+          ['../m.gni', 'gni-2'],
+        ];
+        const files = [];
+        for (const [name, content] of outputs) {
+          const bytes = encoder.encode(content);
+          const sink = options.sinks?.onFile !== undefined ? await options.sinks.onFile(name) : undefined;
+          if (sink !== undefined) {
+            await sink.write(bytes, 0);
+            await sink.close();
+          } else {
+            files.push({ name, file: new Blob([bytes]) });
+          }
+        }
+        return {
+          status: 0,
+          stdout: new Blob([`Built ${argv.join(' ')}\n`]),
+          stderr: new Blob([]),
+          files,
+        };
+      }
+    }
+
+    const { coordinator, saved } = makeCoordinator(new CollidingMasksEngine());
+    const runId = await finished(coordinator, {
+      tool: 'makeblastdb',
+      stage: 'build',
+      argv: ['makeblastdb', '-in', 'input.fa', '-dbtype', 'nucl', '-out', 'db', '-mask_data', 'd.asnb,w.asnb', '-gi_mask', '-gi_mask_name', 'm,../m'],
+      directory: [{ name: 'input.fa', file: new Blob(['>n\nACGT\n']), origin: { kind: 'pasted' } }],
+    });
+
+    const made = await coordinator.madeDatabase(runId);
+    expect([...made.names].sort()).toEqual([
+      'run1/db.nhr',
+      'run1/db.nin',
+      'run1/db.nsq',
+      'run1/m.gmi',
+      'run1/m.gnd',
+      'run1/m.gni',
+      'run1/outside-1/m.gmi',
+      'run1/outside-1/m.gnd',
+      'run1/outside-1/m.gni',
+    ]);
+    const directory = assembleSearchDirectory({
+      subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: 'run1/db' },
+    });
+    expect(directory.files.map((file) => file.name).sort()).toEqual([...made.names].sort());
+    const mountedIn = directory.files.find((file) => file.name === 'run1/m.gnd')!;
+    const mountedUp = directory.files.find((file) => file.name === 'run1/outside-1/m.gnd')!;
+    expect(await mountedIn.file.text()).toBe('mask-1');
+    expect(await mountedUp.file.text()).toBe('mask-2');
+
+    await coordinator.exportToolFiles(runId);
+    const tar = new Uint8Array(await saved.at(-1)!.blob.arrayBuffer());
+    const entries = new Map<string, string>();
+    const decoder = new TextDecoder();
+    let offset = 0;
+    while (offset + 512 <= tar.length) {
+      const header = tar.subarray(offset, offset + 512);
+      if (header.every((byte) => byte === 0)) break;
+      const entryName = decoder.decode(header.subarray(0, 100)).replace(/\0+$/, '');
+      const size = Number.parseInt(decoder.decode(header.subarray(124, 136)).replace(/\0+$/, '').trim(), 8);
+      const body = decoder.decode(tar.subarray(offset + 512, offset + 512 + size));
+      expect(entries.has(entryName), `duplicate tar entry ${entryName}`).toBe(false);
+      entries.set(entryName, body);
+      offset += 512 + Math.ceil(size / 512) * 512;
+    }
+    expect([...entries.keys()].sort()).toEqual([
+      'db.nhr',
+      'db.nin',
+      'db.nsq',
+      'm.gmi',
+      'm.gnd',
+      'm.gni',
+      'outside-1/m.gmi',
+      'outside-1/m.gnd',
+      'outside-1/m.gni',
+    ]);
+    expect(entries.get('m.gnd')).toBe('mask-1');
+    expect(entries.get('outside-1/m.gnd')).toBe('mask-2');
   });
 
   it("hands two runs' databases of one name to one search in two folders, one per run (WW4b2 R1 finding 3)", async () => {

@@ -411,7 +411,7 @@ fn a_negative_seqid_list_excludes_an_oid_only_when_every_id_is_covered() {
     assert_eq!(db.num_seqs(), whole - 1);
     // A definition line whose only ids are gis or `ti` general ids is dropped by a
     // negative seqid list (`CSeqDBNegativeList::FindId` matches no type): an OID of such
-    // lines alone keeps none: its hits get no Seq-align (`keeps_line`), and a read of its
+    // lines alone keeps none: its hits get no Seq-align (`SeqDb::line_read`), and a read of its
     // lines still refuses (no report reads it); every other kept OID reads.
     let unrestricted = ids_db("prot_v5", SeqType::Protein);
     let gi_only: Vec<u32> = (0..unrestricted.num_seqs())
@@ -435,7 +435,10 @@ fn a_negative_seqid_list_excludes_an_oid_only_when_every_id_is_covered() {
         match db.volumes[at.volume].defline_set(at.vol_oid) {
             Ok(set) => {
                 assert!(!gi_only.contains(&oid), "{oid}");
-                assert!(db.keeps_line(ordinal).unwrap(), "{oid}");
+                assert!(
+                    db.line_read(ordinal).map(|(kept, _)| kept).unwrap(),
+                    "{oid}"
+                );
                 assert!(set.deflines.iter().all(|d| {
                     d.ids.iter().all(|id| {
                         let mut out = Vec::new();
@@ -447,7 +450,10 @@ fn a_negative_seqid_list_excludes_an_oid_only_when_every_id_is_covered() {
             Err(error) => {
                 assert!(gi_only.contains(&oid), "{oid}: {error}");
                 assert!(error.to_string().contains("none of its definition lines"));
-                assert!(!db.keeps_line(ordinal).unwrap(), "{oid}");
+                assert!(
+                    !db.line_read(ordinal).map(|(kept, _)| kept).unwrap(),
+                    "{oid}"
+                );
             }
         }
     }
@@ -606,7 +612,7 @@ fn a_binary_list_selects_what_its_text_list_selects() {
 fn a_sequence_kept_without_a_definition_line_gets_no_seq_align() {
     // `lcl|Subject_29|pdb|3ABC|C`: the molecule name is a lookup key, no line's id. The
     // list keeps the sequence (it is searched and counted), but none of its lines: NCBI
-    // makes no Seq-align of its hits (`keeps_line`); a read of its lines refuses.
+    // makes no Seq-align of its hits (`SeqDb::line_read`); a read of its lines refuses.
     let mut db = ids_db("prot_v5", SeqType::Protein);
     db.restrict(
         &DbList::Seqids(list_of(b"3ABC\nDAA10001.1\n", false)),
@@ -616,7 +622,7 @@ fn a_sequence_kept_without_a_definition_line_gets_no_seq_align() {
     assert_eq!(db.num_seqs(), 2);
     assert!(db.drops_lineless_hits());
     let kept: Vec<bool> = (0..2)
-        .map(|ordinal| db.keeps_line(ordinal).unwrap())
+        .map(|ordinal| db.line_read(ordinal).map(|(kept, _)| kept).unwrap())
         .collect();
     assert_eq!(kept.iter().filter(|&&kept| kept).count(), 1, "{kept:?}");
     let lineless = kept.iter().position(|&kept| !kept).unwrap() as u32;
@@ -631,7 +637,7 @@ fn a_sequence_kept_without_a_definition_line_gets_no_seq_align() {
     // Without a seqid list every sequence keeps its lines, and none is read.
     let whole = ids_db("prot_v5", SeqType::Protein);
     assert!(!whole.drops_lineless_hits());
-    assert!(whole.keeps_line(0).unwrap());
+    assert!(whole.line_read(0).map(|(kept, _)| kept).unwrap());
 }
 
 #[test]
@@ -648,7 +654,7 @@ fn a_sequence_whose_lines_hold_no_seqid_keeps_no_line_without_a_list() {
         let db = SeqDb::open(idlist.join(name).to_str().unwrap(), seqtype).unwrap();
         assert!(!db.drops_lineless_hits());
         let read: Vec<bool> = (0..db.num_seqs())
-            .map(|ordinal| db.keeps_line(ordinal).unwrap())
+            .map(|ordinal| db.line_read(ordinal).map(|(kept, _)| kept).unwrap())
             .collect();
         assert_eq!(read, kept, "{name}");
         // The walk reads no string, so it reports no UTF8String.
@@ -673,7 +679,7 @@ fn every_negative_list_excludes_its_lineless_sequences_at_the_fetches() {
     assert!(db.drops_lineless_hits());
     assert!(db.excludes_lineless_at_fetch());
     let lineless: Vec<u32> = (0..db.num_seqs() as u32)
-        .filter(|&ordinal| !db.keeps_line(ordinal).unwrap())
+        .filter(|&ordinal| !db.line_read(ordinal).map(|(kept, _)| kept).unwrap())
         .collect();
     assert_eq!(lineless, [11, 14, 28]);
     // A positive list leaves NCBI's id set blank: its sequences without a line are not
@@ -701,7 +707,8 @@ fn every_negative_list_excludes_its_lineless_sequences_at_the_fetches() {
         .unwrap();
         assert!(gis.drops_lineless_hits());
         assert_eq!(gis.excludes_lineless_at_fetch(), negative);
-        assert!((0..gis.num_seqs() as u32).all(|ordinal| gis.keeps_line(ordinal).unwrap()));
+        assert!((0..gis.num_seqs() as u32)
+            .all(|ordinal| gis.line_read(ordinal).map(|(kept, _)| kept).unwrap()));
     }
 }
 
@@ -832,7 +839,7 @@ fn every_list_tests_each_line_as_ncbis() {
         Ok(Some(vec![true, true]))
     );
     // A sequence of lines without Seq-ids keeps none: a seqid list's reads refuse it, a taxid
-    // list's give no line (both drop its hits, `SeqDb::keeps_line`).
+    // list's give no line (both drop its hits, `SeqDb::line_read`).
     let lineless = DeflineSet {
         deflines: vec![defline(Some(5), None)],
         utf8: false,
@@ -1193,5 +1200,74 @@ fn alias_taxid_list_rescues_lines_before_negative_user_taxids() {
         )
         .unwrap(),
         Some(vec![false, true, true])
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
+/// `approx_nucleotide_length` is NCBI's `GetSeqLengthApprox` as its build computes it: the whole
+/// bytes narrowed to a signed 32-bit `int`, then four bases a byte and `oid & 3` in 32-bit `int`
+/// arithmetic, which wraps past `2^29` whole bytes; `ScanTotals::add_length` adds it as
+/// `x_ScanTotals` does (`total` wraps a negative one, `shortest` takes it, `longest` and
+/// `searchable_total` take only a positive one). The offsets past `2^29` are those of the frozen
+/// blastdbcmd `-info` rows `ap_*` of `nonasc_xprog` (test `nonasc_approx_length_info_parity`;
+/// OID 2 of `mv3db/v0`: start 55, oid & 3 = 2,
+/// the other four OIDs 432 bases): NCBI BLAST+ 2.17.0 prints the totals of the wrapped lengths.
+#[test]
+fn approx_nucleotide_length_is_ncbis_32_bit_int_and_totals_add_it() {
+    // amb == seq: -1 whole bytes, `oid & 3` bases more.
+    assert_eq!(approx_nucleotide_length(&[100], &[100], 0, 0), -4);
+    assert_eq!(approx_nucleotide_length(&[100], &[100], 0, 7), -1);
+    // amb before seq: -(seq - amb + 1) whole bytes.
+    assert_eq!(approx_nucleotide_length(&[1000], &[10], 0, 1), 4 * -991 + 1);
+    // A short positive one.
+    assert_eq!(approx_nucleotide_length(&[100], &[126], 0, 6), 4 * 25 + 2);
+    // The rows `ap_*`: NCBI's totals are 432 plus these lengths.
+    let start = 55u32;
+    let at =
+        |delta: u64| approx_nucleotide_length(&[start], &[(u64::from(start) + delta) as u32], 0, 2);
+    // ap_pos29: 2^29 + 5 whole bytes; the product 2^31 + 20 wraps.
+    assert_eq!(at((1 << 29) + 6), i32::MIN + 22);
+    // ap_pos30: 2^30 + 5 whole bytes; the product 2^32 + 20 wraps to 20.
+    assert_eq!(at((1 << 30) + 6), 22);
+    // ap_neg30: the difference 2^31 + 2^30 - 1 narrows to -2^30 - 1 whole bytes.
+    assert_eq!(at((1 << 31) + (1 << 30)), -2);
+    // ap_neg31: the difference 2^31 + 5 narrows to -2^31 + 5 whole bytes.
+    assert_eq!(at((1 << 31) + 6), 22);
+    // ap_eq: amb == seq.
+    assert_eq!(at(0), -2);
+    // NCBI's printed totals (`N total bases` of the rows).
+    for (delta, total) in [
+        ((1u64 << 29) + 6, 18_446_744_071_562_068_422u64),
+        ((1 << 30) + 6, 454),
+        ((1 << 31) + (1 << 30), 430),
+        ((1 << 31) + 6, 454),
+        (0, 430),
+    ] {
+        let mut totals = ScanTotals::default();
+        for length in [100, 109, 131, 92] {
+            totals.add_length(length);
+        }
+        totals.add_length(at(delta));
+        assert_eq!(
+            (totals.count, totals.total, totals.longest),
+            (5, total, 131)
+        );
+    }
+
+    let mut totals = ScanTotals::default();
+    totals.add_length(102);
+    totals.add_length(approx_nucleotide_length(&[100], &[100], 0, 1));
+    assert_eq!(totals.count, 2);
+    assert_eq!(totals.total, 102u64.wrapping_add(-3i64 as u64));
+    assert_eq!(totals.total, 99);
+    assert_eq!(totals.shortest, -3);
+    assert_eq!(totals.longest, 102);
+    assert_eq!(totals.searchable_total, 102);
+    let mut negative = ScanTotals::default();
+    negative.add_length(-4);
+    assert_eq!(
+        (negative.total, negative.shortest, negative.longest),
+        (u64::MAX - 3, -4, 0)
     );
 }

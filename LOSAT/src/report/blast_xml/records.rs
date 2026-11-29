@@ -49,11 +49,9 @@ pub struct XmlRun<'a> {
     /// Whether the sum of `db_len` passes NCBI's `Int8` (`PairwiseDatabase::total_letters_overflow`),
     /// which LOSAT refuses when it writes a document (`XmlRun::check_sums`).
     pub db_len_overflow: bool,
-    /// The positives table of the recount; `None` for BLASTN (a nucleotide search shows `|`).
+    /// The positives table of the recount; `None` for BLASTN (NCBI passes no matrix for a
+    /// nucleotide search).
     pub positives: Option<&'a FormattingMatrix>,
-    /// The letter of a masked query position: `N` for BLASTN, `X` otherwise
-    /// (blastxml_format.cpp:280-283).
-    pub mask_char: u8,
 }
 
 impl XmlRun<'_> {
@@ -263,6 +261,14 @@ pub struct XmlHsp<'a> {
     /// nucleotide of the first residue).
     pub query_first: i32,
     pub query_step: i32,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:197-203, 280-283
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:186-192, 236-246
+    /// NCBI's `kIsBlastn` of the HSP: its query and subject are nucleotide sequences (`IsNa` of
+    /// their Bioseqs) and its Seq-align is no Std-seg (no translated search). The midline then
+    /// shows an identity as `|` (`hsp::recount`), outfmt 5 masks the query with `N` (else `X`),
+    /// and XML2 and JSON write the strands and no `positive`. Every HSP of a BLASTN search has
+    /// it, none of another search; `blast_formatter` reads it from each `Hit`'s Bioseqs.
+    pub blastn: bool,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:810-849
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1199-1203, 1491-1495
     /// The Seq-align's `num_ident` as `GetAlnScores` reads it: the engine's identities, -1 where
@@ -295,6 +301,7 @@ impl XmlHsp<'_> {
             ops: None,
             query_first: 0,
             query_step: 1,
+            blastn: false,
             alignment_identities,
         }
     }

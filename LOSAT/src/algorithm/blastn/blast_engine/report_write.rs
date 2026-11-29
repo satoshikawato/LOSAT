@@ -505,7 +505,6 @@ pub(super) fn write_structured_xml(
                 .database
                 .is_some_and(|database| database.total_letters_overflow),
             positives: None,
-            mask_char: b'N',
         },
         queries: report.queries,
         query_records: report.query_records,

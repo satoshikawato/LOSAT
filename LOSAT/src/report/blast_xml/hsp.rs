@@ -136,12 +136,15 @@ pub fn mask_query_row(
 /// The identities, positives and midline of an HSP, recounted from the unmasked rows
 /// (blastxml_format.cpp:296-331):
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:302-314
-/// `matrix` is `None` for BLASTN. The midline starts as a copy of the query row (an identity
-/// keeps its letter). Returns `(identity, positive)`.
+/// `matrix` is `None` for BLASTN (NCBI's null matrix); `blastn` is the HSP's `kIsBlastn`
+/// (`XmlHsp::blastn`), which shows an identity as `|` and counts no other positive. The midline
+/// starts as a copy of the query row (an identity keeps its letter). Returns
+/// `(identity, positive)`.
 pub fn recount(
     qrow: &[u8],
     srow: &[u8],
     matrix: Option<&FormattingMatrix>,
+    blastn: bool,
     midline: &mut Vec<u8>,
 ) -> (i32, i32) {
     midline.clear();
@@ -151,10 +154,10 @@ pub fn recount(
         if q == s {
             identity += 1;
             positive += 1;
-            if matrix.is_none() {
+            if blastn {
                 midline[i] = b'|';
             }
-        } else if matrix.is_some_and(|matrix| matrix.positive(q, s)) {
+        } else if !blastn && matrix.is_some_and(|matrix| matrix.positive(q, s)) {
             positive += 1;
             midline[i] = b'+';
         } else {

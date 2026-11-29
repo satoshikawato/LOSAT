@@ -201,10 +201,27 @@ impl SubjectNames {
                 ..Self::of_unloaded(subject.alignment_fasta())
             };
         }
+        Self::of_lookup_throw(subject.alignment_fasta(), exception)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:405-417
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:360-370
+    /// The names of a subject whose `Hit` throws `exception` where it reads the subject's length
+    /// or loads it, of the Seq-align id's FASTA form `fasta_id`: outfmt 5's `catch` (`of_unknown`:
+    /// `Unknown`, `Hit_len` 0, the caught HSPs), while XML2 and JSON raise `exception`
+    /// (`lookup_throws`). A database sequence whose lookup throws (`of_thrown`), and a Bioseq of
+    /// the request that declares 4294967295 letters whose sequence map NCBI's scope has made
+    /// (`GetBioseqLength` is then the map's length, which throws at a segment of 4294967295
+    /// letters).
+    pub fn of_lookup_throw(
+        fasta_id: Vec<u8>,
+        exception: crate::ncbi_exception::NcbiException,
+    ) -> Self {
         SubjectNames {
             defline_thrown: false,
             lookup_throws: Some(exception),
-            ..Self::of_unknown(subject.alignment_fasta())
+            ..Self::of_unknown(fasta_id)
         }
     }
 

@@ -240,7 +240,7 @@ pub(super) struct QueryEntry<'r> {
     ids: BelievedIds,
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
-    nucleotide: bool,
+    pub(super) nucleotide: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
     /// pairwise report's `Query=` text.
     pub(super) title: Vec<u8>,
@@ -481,6 +481,12 @@ pub(super) struct Subjects<'db> {
 }
 
 impl<'db> Subjects<'db> {
+    /// Whether the subject `s_idx` is a nucleotide sequence (`GetSequenceType`, `IsNa` of its
+    /// Bioseq: `source_facts`).
+    pub(super) fn nucleotide(&self, s_idx: usize) -> bool {
+        self.facts[s_idx].0
+    }
+
     /// The subject index of the Seq-align subject id `id`, found where no Seq-align before had
     /// it.
     pub(super) fn index_of(
@@ -1120,7 +1126,15 @@ pub(super) fn print_object(
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
     if prefetched {
-        prefetch_maps(sets, alignments, &mut subjects, inputs, &scope, &mut made)?;
+        prefetch_maps(
+            sets,
+            alignments,
+            &mut subjects,
+            inputs,
+            &scope,
+            &mut made,
+            super::refusals::TABULAR_FORMATS,
+        )?;
     }
     let length_throws = made.length_throws(&subjects.sources, &scope);
 
@@ -2062,14 +2076,14 @@ fn end_at_row(sink: &mut dyn ReportSink, before: &[u8], end: LetterEnd) -> anyho
 
 /// A Bioseq of the request that a row reads: a query's or a `-subject` Bioseq.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum BioseqKey {
+pub(super) enum BioseqKey {
     Query(usize),
     Subject(usize),
 }
 
 impl BioseqKey {
     /// The Bioseq of the subject `source`, none for a database sequence.
-    fn of_subject(source: &SubjectSource) -> Option<Self> {
+    pub(super) fn of_subject(source: &SubjectSource) -> Option<Self> {
         match *source {
             SubjectSource::Database { .. } => None,
             SubjectSource::Bioseq(at) => Some(BioseqKey::Subject(at)),
@@ -2077,7 +2091,7 @@ impl BioseqKey {
         }
     }
 
-    fn bioseq<'r>(self, scope: &ScopeBioseqs<'_, 'r>) -> Bioseq<'r> {
+    pub(super) fn bioseq<'r>(self, scope: &ScopeBioseqs<'_, 'r>) -> Bioseq<'r> {
         match self {
             BioseqKey::Query(at) => scope.queries[at].bioseq().expect("a query Bioseq"),
             BioseqKey::Subject(at) => scope.subjects[at],
@@ -2194,14 +2208,15 @@ impl<'m, 'r> RowVectors<'m, 'r> {
 /// made the map's `GetLength` (`map_length`), which differs only for a Bioseq that declares
 /// 4294967295 letters (`SeqMap::length`: it resolves the segments, and throws at one of
 /// 4294967295 letters; probes L1 of agent E3L and t_dlen, t_huge* of agent E3, 2026-11-27).
-struct MadeMaps {
+/// One owner for the tabular formats' rows and the structured formats' `Hit` lengths.
+pub(super) struct MadeMaps {
     queries: Vec<bool>,
     subjects: Vec<bool>,
 }
 
 impl MadeMaps {
     /// No map made, of `queries` query and `subjects` -subject Bioseqs.
-    fn new(queries: usize, subjects: usize) -> Self {
+    pub(super) fn new(queries: usize, subjects: usize) -> Self {
         MadeMaps {
             queries: vec![false; queries],
             subjects: vec![false; subjects],
@@ -2216,14 +2231,14 @@ impl MadeMaps {
     }
 
     /// The map of `key` made.
-    fn make(&mut self, key: BioseqKey) {
+    pub(super) fn make(&mut self, key: BioseqKey) {
         *self.slot(key) = true;
     }
 
     /// `GetBioseqLength` of the Bioseq `key` (`bioseq`) where its made map gives it (a Bioseq
     /// that declares 4294967295 letters): the segments' end, or the map's throw; `None`: the
     /// declared length.
-    fn map_length(
+    pub(super) fn map_length(
         &self,
         key: BioseqKey,
         bioseq: Bioseq<'_>,
@@ -2264,16 +2279,21 @@ impl MadeMaps {
 /// reaches, interval by interval, and stops at the first throw (its catch, no warning): a map
 /// whose constructor throws, or an iteration of the interval that resolves a segment of
 /// 4294967295 letters (`SeqMap::plus_range_throws`). The maps change no length but of a Bioseq
-/// that declares 4294967295 letters (`MadeMaps::map_length`); without one nothing is read. Where
-/// one is, ranges that NCBI does not read as these intervals, and Seq-ids that NCBI orders by
-/// their addresses, are refused.
-fn prefetch_maps<'db, 'r>(
+/// that declares 4294967295 letters (`MadeMaps::map_length`); without one nothing is read. The
+/// interval of a Seq-align id that no Bioseq of an object without a database holds
+/// (`ScopeBioseqs::holds_none`) ends the iteration there (`CSeqMap_CI` throws `Cannot resolve`,
+/// seq_map_ci.cpp:398-404). Where one is, ranges that NCBI does not read as these intervals, and
+/// Seq-ids that NCBI orders by their addresses, are refused, as a form that the formats
+/// `formats` do not write.
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:390-405
+pub(super) fn prefetch_maps<'db, 'r>(
     sets: &[std::ops::Range<usize>],
     alignments: &[V<'_>],
     subjects: &mut Subjects<'db>,
     inputs: &ObjectInputs<'db>,
     scope: &ScopeBioseqs<'_, 'r>,
     made: &mut MadeMaps,
+    formats: &'static str,
 ) -> Result<()> {
     let declares_huge = |bioseq: Bioseq<'_>| bioseq.length() == Some(i64::from(u32::MAX));
     if !scope
@@ -2285,12 +2305,21 @@ fn prefetch_maps<'db, 'r>(
         return Ok(());
     }
     let unread = |what: &str| {
-        refused(&format!(
-            "a Bioseq declaring 4294967295 letters with {what}, which NCBI BLAST+'s prefetch \
-             reads into its sequence maps"
-        ))
+        refused_in(
+            formats,
+            &format!(
+                "a Bioseq declaring 4294967295 letters with {what}, which NCBI BLAST+'s prefetch \
+                 reads into its sequence maps"
+            ),
+        )
     };
-    let mut entries: Vec<(&ParsedSeqId, usize, u32, u32, bool)> = Vec::new();
+    let read_stop = |stop: ReadStop| match stop {
+        ReadStop::Stop(stop) => super::archive::stop_error(stop),
+        ReadStop::Unsupported(what) => refused_in(formats, what),
+    };
+    // By Seq-align: its subject id, the subject's index (`None`: an id that no Bioseq holds),
+    // the range, and whether the range is taken back from the subject's length.
+    let mut entries: Vec<(&ParsedSeqId, Option<usize>, u32, u32, bool)> = Vec::new();
     for set in sets {
         for align in read_set(&alignments[set.clone()], false) {
             let id = seq_align_id(align.align, 1).map_err(super::archive::stop_error)?;
@@ -2310,7 +2339,11 @@ fn prefetch_maps<'db, 'r>(
                 })?;
                 (from, to, ds.strands == [Strand::Minus, Strand::Plus])
             };
-            let s_idx = subjects.index_of(inputs, scope, id)?;
+            let s_idx = if inputs.database.is_none() && scope.holds_none(id) {
+                None
+            } else {
+                Some(subjects.index_of(inputs, scope, id)?)
+            };
             entries.push((id, s_idx, from, to, flipped));
         }
     }
@@ -2327,8 +2360,20 @@ fn prefetch_maps<'db, 'r>(
         ));
     }
     let mut intervals = Vec::with_capacity(entries.len());
+    // The intervals up to the first of an id that no Bioseq holds, whose resolution throws.
+    let mut resolved = None;
     let mut total = 0u64;
     for &(_, s_idx, from, to, flipped) in &entries {
+        let Some(s_idx) = s_idx else {
+            if flipped {
+                return Err(unread(
+                    "a minus query row over a plus row of a subject id that no Bioseq holds",
+                ));
+            }
+            resolved.get_or_insert(intervals.len());
+            total += u64::from(to - from) + 1;
+            continue;
+        };
         let key = BioseqKey::of_subject(&subjects.sources[s_idx]);
         let (from, to) = match (flipped, key) {
             (false, _) => (from, to),
@@ -2363,17 +2408,20 @@ fn prefetch_maps<'db, 'r>(
     if total >= u64::from(u32::MAX) {
         return Err(unread("subject ranges of 2^32 - 1 letters or more"));
     }
-    resolve_maps(&intervals, &|key| key.bioseq(scope), made)
+    let resolved = &intervals[..resolved.unwrap_or(intervals.len())];
+    resolve_maps(resolved, &|key| key.bioseq(scope), made, formats)
 }
 
 /// `CanResolveRange` over the prefetch's intervals (`prefetch_maps`: the Bioseq of each, `None`
 /// for a database sequence, and its first and last position): the map of each Bioseq reached
 /// made, up to the first whose constructor throws or whose iteration of the interval resolves a
-/// segment of 4294967295 letters. A map that LOSAT does not read is refused.
+/// segment of 4294967295 letters. A map that LOSAT does not read is refused, as a form that the
+/// formats `formats` do not write.
 fn resolve_maps<'r>(
     intervals: &[(Option<BioseqKey>, u32, u32)],
     bioseq_of: &dyn Fn(BioseqKey) -> Bioseq<'r>,
     made: &mut MadeMaps,
+    formats: &'static str,
 ) -> Result<()> {
     let mut current: Option<(BioseqKey, Option<SeqMap<'r>>)> = None;
     for &(key, from, to) in intervals {
@@ -2386,7 +2434,7 @@ fn resolve_maps<'r>(
                 Ok(map) => Some(map),
                 Err(RenderError::Exception(_)) => None,
                 Err(error) => {
-                    return Err(match letter_end(error, key.what()) {
+                    return Err(match letter_end_in(formats, error, key.what()) {
                         LetterEnd::Refusal(error) => error,
                         LetterEnd::Exception(_) => unreachable!("an exception kept above"),
                     })
@@ -2461,10 +2509,16 @@ impl From<ReadStop> for LetterError {
 
 /// How the read of the letters of a Bioseq that `what` names ends the run.
 fn letter_end(error: RenderError, what: &str) -> LetterEnd {
+    letter_end_in(super::refusals::TABULAR_FORMATS, error, what)
+}
+
+/// `letter_end` where a form that LOSAT does not read is refused as one that the formats
+/// `formats` do not write.
+fn letter_end_in(formats: &'static str, error: RenderError, what: &str) -> LetterEnd {
     match error {
         RenderError::Exception(exception) => LetterEnd::Exception(exception),
         RenderError::Unsupported(part) => {
-            LetterEnd::Refusal(refused(&format!("{what} with {part}")))
+            LetterEnd::Refusal(refused_in(formats, &format!("{what} with {part}")))
         }
         RenderError::Write(error) => LetterEnd::Refusal(error.into()),
     }
@@ -2554,23 +2608,31 @@ impl<'r> LetterCache<'r> {
     /// `source` that `GetWholeAlnSeqString` makes of row 0, then of row 1
     /// (`AlnMap::seq_string_reads`), through the rows' vectors (`RowVectors`), before `letters`
     /// takes the row's letters: the throw of one is NCBI's exception there
-    /// (`LetterEnd::Exception`).
+    /// (`LetterEnd::Exception`). The vector of each row read makes its Bioseq's sequence map
+    /// (`made`), also where a read throws.
     pub(super) fn read_rows(
         &mut self,
         aln: &AlnMap<'_>,
         scope: &ScopeBioseqs<'_, 'r>,
         q_idx: usize,
         source: &SubjectSource,
+        made: &mut MadeMaps,
     ) -> std::result::Result<(), LetterEnd> {
         let keys = row_keys(scope, q_idx, source);
         self.maps.set(scope, keys);
         let mut vectors = RowVectors::new(&self.maps, keys);
+        let mut read = Ok(());
         for row in 0..2 {
             let plus = aln.is_positive_strand(row);
-            aln.seq_string_reads(row, |from, to| vectors.read(scope, row, plus, from, to))
-                .map_err(|(error, key)| letter_end(error, key.what()))?;
+            read = aln.seq_string_reads(row, |from, to| vectors.read(scope, row, plus, from, to));
+            if read.is_err() {
+                break;
+            }
         }
-        Ok(())
+        for key in vectors.made() {
+            made.make(key);
+        }
+        read.map_err(|(error, key)| letter_end(error, key.what()))
     }
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the

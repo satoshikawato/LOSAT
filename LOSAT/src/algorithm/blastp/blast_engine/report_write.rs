@@ -668,7 +668,6 @@ pub(super) fn write_xml(
             db_len: xml_database.map_or(0, |shown| shown.total_letters),
             db_len_overflow: xml_database.is_some_and(|shown| shown.total_letters_overflow),
             positives: Some(&positives),
-            mask_char: b'X',
         },
         queries: &query_names,
         stats: xml_stats,

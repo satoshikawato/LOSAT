@@ -430,7 +430,7 @@ impl<E: Encoder> HspWrite for Xml2Hsps<'_, E> {
             return Ok(());
         }
         let program = self.run.program;
-        let blastn = program == "blastn";
+        let blastn = hsp.blastn;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:159-170
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:247-259
         // A frame is written for a nucleotide sequence of a Std-seg (translated) Seq-align: the

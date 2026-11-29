@@ -888,7 +888,13 @@ pub(crate) fn count_hsp(
         &mut scratch.masked,
         &mut scratch.columns,
     );
-    let (identity, positive) = recount(hsp.qrow, hsp.srow, positives, &mut scratch.midline);
+    let (identity, positive) = recount(
+        hsp.qrow,
+        hsp.srow,
+        positives,
+        hsp.blastn,
+        &mut scratch.midline,
+    );
     let ops = hsp.ops.unwrap_or_default();
     end_gaps_as_spaces(&mut scratch.masked, ops, AlignRow::Query);
     // The subject row is written as it is (`HspCounts::hseq`), copied only where it has end gaps.
@@ -956,7 +962,7 @@ impl HspWrite for Xml5Hsps<'_, '_> {
             run.positives,
             self.masks,
             hsp.query_frame,
-            MaskLetter::Fixed(run.mask_char),
+            MaskLetter::Fixed(if hsp.blastn { b'N' } else { b'X' }),
             scratch,
         );
         let enc = &mut *self.hit;

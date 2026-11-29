@@ -118,7 +118,13 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
             .map(|&at| (Some(BioseqKey::Subject(at)), 0, 3))
             .collect();
         let mut made = MadeMaps::new(0, 4);
-        resolve_maps(&intervals, &bioseq_of, &mut made).unwrap();
+        resolve_maps(
+            &intervals,
+            &bioseq_of,
+            &mut made,
+            super::super::refusals::TABULAR_FORMATS,
+        )
+        .unwrap();
         made
     };
     let length = |made: &MadeMaps, at: usize| {

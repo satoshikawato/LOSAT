@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
-use super::defline_set::scope_keys;
+use super::defline_set::{scope_keys, upper_part, KEY_PART};
 use super::label;
 use super::model::ParsedSeqId;
 
@@ -159,7 +159,8 @@ impl IdScope {
 /// of DECISIONS 15, 2026-11-02).
 pub(crate) fn name_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
-    let name = text.name.as_ref()?.to_ascii_uppercase();
+    let mut buf = [0; KEY_PART];
+    let name = upper_part(text.name.as_ref()?, &mut buf);
     let accession = text.accession.is_some();
     Some((
         name_kind_key(&name, accession),
@@ -203,7 +204,10 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
         (id, &text.accession, text.version, &text.name, &text.release)
     {
-        keys.push(name_kind_key(&accession.to_ascii_uppercase(), false));
+        keys.push(name_kind_key(
+            &upper_part(accession, &mut [0; KEY_PART]),
+            false,
+        ));
     }
 }
 
@@ -218,7 +222,8 @@ pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 /// resolved to another Bioseq` for the pair (probe `db.pd.blastn.ver`, 2026-10-31).
 pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
     let text = id.textseq()?;
-    let accession = text.accession.as_ref()?.to_ascii_uppercase();
+    let mut buf = [0; KEY_PART];
+    let accession = upper_part(text.accession.as_ref()?, &mut buf);
     let versioned = text.version.is_some();
     Some((
         version_kind_key(&accession, versioned),
@@ -230,7 +235,8 @@ pub(crate) fn version_keys(id: &ParsedSeqId) -> Option<(u64, u64)> {
 /// (`own`), or of the other kind.
 pub(crate) fn version_key(id: &ParsedSeqId, own: bool) -> Option<u64> {
     let text = id.textseq()?;
-    let accession = text.accession.as_ref()?.to_ascii_uppercase();
+    let mut buf = [0; KEY_PART];
+    let accession = upper_part(text.accession.as_ref()?, &mut buf);
     Some(version_kind_key(&accession, text.version.is_some() == own))
 }
 

@@ -3440,30 +3440,6 @@ fn write_tblastn_unsearched_query_footer_spacing<W: crate::report::ostream::Repo
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478:
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:477-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1491
-fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    ungapped_karlin: KarlinParams,
-    gapped_karlin: KarlinParams,
-    gumbel: Option<BlastGumbelBlk>,
-    gapped: bool,
-    effective_search_space: i64,
-    trailing: bool,
-) -> io::Result<()> {
-    write_query_footer(
-        writer,
-        &Ancillary::of_search(
-            Some((ungapped_karlin, gapped_karlin)),
-            gumbel,
-            gapped,
-            effective_search_space,
-        ),
-        trailing,
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2268
 // Observed, not taken from a library's source: inserting a null `const char*` into NCBI's
 // stream sets `badbit` (see `write_matrix_line`).
@@ -5750,9 +5726,30 @@ pub struct TblastxPairwiseQuery {
     /// The query's title bytes (`Query=`; empty without a title).
     pub query_name: Vec<u8>,
     pub query_length: usize,
-    /// The ungapped block of the query's first valid context; `None` for an invalid query.
-    pub karlin: Option<KarlinParams>,
-    pub effective_search_space: i64,
+    /// The query's footer (`write_query_footer`): the search's of the ungapped block of the
+    /// query's first valid context (`TblastxPairwiseQuery::of_search`), blast_formatter's of
+    /// the archive (`Ancillary::of_archive`).
+    pub ancillary: Ancillary,
+}
+
+impl TblastxPairwiseQuery {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-100
+    /// The search's footer of a query whose first valid context has the ungapped block
+    /// `karlin` (`None` for an invalid query): TBLASTX is ungapped and has no Gumbel block, and
+    /// a query without a valid context in a searched batch prints neither block and a search
+    /// space of 0 (blast_results.cpp:92-94).
+    pub fn of_search(karlin: Option<KarlinParams>, effective_search_space: i64) -> Ancillary {
+        Ancillary::of_search(
+            karlin.map(|block| (block, block)),
+            None,
+            false,
+            if karlin.is_some() {
+                effective_search_space
+            } else {
+                0
+            },
+        )
+    }
 }
 
 /// Run-level data of the TBLASTX pairwise report.
@@ -5762,8 +5759,10 @@ pub struct TblastxPairwiseReport {
     /// NCBI's `Int8` (`BlastpPairwiseReport::database_num_sequences`).
     pub database_num_sequences: i64,
     pub database_total_letters: i64,
-    /// The `-matrix` name as typed (`options.GetMatrixName()`), BLOSUM62 when omitted.
-    pub matrix_name: String,
+    /// The `-matrix` name as typed (`options.GetMatrixName()`), BLOSUM62 when omitted; `None`
+    /// where the options of an archive name none (blast_formatter's), whose matrix line sets
+    /// badbit (`write_matrix_line`).
+    pub matrix_name: Option<String>,
     /// `-threshold` and `-window_size` (the epilog prints them when they are not 0).
     pub word_threshold: f64,
     pub window_size: i32,
@@ -5912,36 +5911,6 @@ fn write_tblastx_alignment<W: Write>(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:451-478
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:583-603
-// TBLASTX is ungapped and has no Gumbel block: only the ungapped Karlin block of the
-// query's first valid context is printed. A query without a valid context in a searched
-// batch prints neither block and a search space of 0 (blast_results.cpp:92-94).
-fn write_tblastx_query_footer<W: crate::report::ostream::ReportWrite>(
-    writer: &mut W,
-    query: &TblastxPairwiseQuery,
-) -> io::Result<()> {
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    if let Some(karlin) = query.karlin {
-        writeln!(writer, "Lambda      K        H")?;
-        write_ncbi_ka_field(writer, karlin.lambda)?;
-        write_ncbi_ka_field(writer, karlin.k)?;
-        write_ncbi_ka_field(writer, karlin.h)?;
-        writeln!(writer)?;
-    }
-    writeln!(writer)?;
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        if query.karlin.is_some() {
-            query.effective_search_space
-        } else {
-            0
-        }
-    )
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249,2256-2259
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2288
 // TBLASTX is ungapped, so the gap penalties are not printed.
@@ -5963,7 +5932,7 @@ fn write_tblastx_epilog<W: crate::report::ostream::ReportWrite>(
             report.database_total_letters,
         )?,
     }
-    write_matrix_line(writer, Some(&report.matrix_name))?;
+    write_matrix_line(writer, report.matrix_name.as_deref())?;
     write_epilog_end(
         writer,
         report.word_threshold,
@@ -6269,7 +6238,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else {
-                write_tblastx_query_footer(writer, query)?;
+                write_query_footer(writer, &query.ancillary, false)?;
             }
             return Ok(());
         };
@@ -6398,7 +6367,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
     ) -> io::Result<()> {
-        write_tblastx_query_footer(writer, &self.queries[q_idx])
+        write_query_footer(writer, &self.queries[q_idx].ancillary, false)
     }
 }
 
@@ -7459,7 +7428,9 @@ pub fn write_blastx_epilog(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:583-613
 /// The footer of a BLASTX or TBLASTN query (`BlastpPairwiseQuery::valid` and `batch_skipped`: its
-/// Karlin blocks, `gapped`: the gapped one, `gapped_karlin`: the query's, `query_gapped_karlin`).
+/// Karlin blocks, `gapped`: the gapped one, `gapped_karlin`: the query's, `query_gapped_karlin`):
+/// the report's `ancillary` where blast_formatter has the object's footer whole
+/// (`Ancillary::of_archive`), as BLASTP's (`BlastpPairwiseQuery::footer`).
 fn write_translated_query_footer(
     writer: &mut impl crate::report::ostream::ReportWrite,
     query: &BlastpPairwiseQuery,
@@ -7467,45 +7438,26 @@ fn write_translated_query_footer(
     gapped_karlin: KarlinParams,
     gapped: bool,
 ) -> io::Result<()> {
-    let (valid, skipped) = (query.valid, query.batch_skipped);
-    if skipped {
+    if query.batch_skipped {
         return write_tblastn_unsearched_query_footer_spacing(writer, false);
     }
-    if valid && gapped {
-        return write_blastp_query_footer_spacing(
+    if query.valid {
+        return write_query_footer(
             writer,
-            query.ungapped_karlin,
-            gapped_karlin,
-            report.gumbel,
-            true,
-            query.effective_search_space,
+            &query.footer(
+                report.ancillary.as_deref(),
+                gapped_karlin,
+                report.gumbel,
+                gapped,
+            ),
             false,
         );
     }
     // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
-    if valid {
-        writeln!(writer, "Lambda      K        H")?;
-        for v in [
-            query.ungapped_karlin.lambda,
-            query.ungapped_karlin.k,
-            query.ungapped_karlin.h,
-        ] {
-            write_ncbi_ka_field(writer, v)?;
-        }
-        writeln!(writer)?;
-    }
     writeln!(writer)?;
     writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        if valid {
-            query.effective_search_space
-        } else {
-            0
-        }
-    )?;
+    writeln!(writer, "Effective search space used: 0")?;
     Ok(())
 }
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1596-1627

@@ -276,15 +276,14 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
         .map(|q_idx| TblastxPairwiseQuery {
             query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
             query_length: 300,
-            karlin: Some(karlin),
-            effective_search_space: 10_000,
+            ancillary: TblastxPairwiseQuery::of_search(Some(karlin), 10_000),
         })
         .collect();
     let report = TblastxPairwiseReport {
         database_name: b"subjects".to_vec(),
         database_num_sequences: 3,
         database_total_letters: 900,
-        matrix_name: "BLOSUM62".to_string(),
+        matrix_name: Some("BLOSUM62".to_string()),
         word_threshold: 13.0,
         window_size: 40,
         num_descriptions: 500,

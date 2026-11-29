@@ -443,6 +443,11 @@ class DbSearchFixtureTests(unittest.TestCase):
                 self.assertEqual(db_fixtures.thread_counts("db.ps.n"), [])
                 self.assertFalse((frozen / "n4").exists())
 
+    def test_the_n_thread_freezes_are_those_of_manifest_rows(self):
+        # `check` refuses to start with a file under fixtures/db_search/n<N>/ that is no N-thread freeze of a
+        # manifest row without a 1-thread contract (`stray_thread_freezes`).
+        self.assertEqual(db_fixtures.stray_thread_freezes(db_fixtures.read_manifest()[1]), [])
+
     def test_clean_env_drops_what_changes_a_result_and_seals_home(self):
         dirty = {"PATH": "/bin", "HOME": "/home/someone", "USERPROFILE": "C:/Users/someone",
                  "NCBI_CONFIG__BLAST__BLASTDB": "/x", "NCBI_CONFIG_PATH": "/y", "NCBI": "/z",
@@ -497,7 +502,7 @@ class DbSearchFixtureTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "the stand-in NCBI programs are shell scripts")
     def test_freeze_runs_ncbi_with_the_usage_report_off(self):
         # `freeze` with stand-in NCBI programs that print the variable: a plain row, an RPS row
-        # (`freeze_rps`) and a rejection row whose NCBI stdout is frozen; the manifest is not written.
+        # (`ncbi_row_run`) and a rejection row whose NCBI stdout is frozen; the manifest is not written.
         rows = db_fixtures.read_manifest()[1]
         def first(test):
             return dict(next(r for r in rows if test(r)))
@@ -694,6 +699,246 @@ def xml_iteration(number: int, query: str, hits: list[str]) -> str:
 
 XML_HEAD = "<?xml version=\"1.0\"?>\n<BlastOutput>\n  <BlastOutput_query-def>A a protein</BlastOutput_query-def>\n<BlastOutput_iterations>\n"
 XML_TAIL = "</BlastOutput_iterations>\n</BlastOutput>\n\n"
+
+
+# A stand-in NCBI program and LOSAT (`losat <program> ...`) for the rules of the N-thread freezes: a run at
+# min(-num_threads, the CPUs of spec.json) threads, as NCBI 2.17.0 and LOSAT run, writes that count's entry of
+# spec.json beside it (entry "1" when it has none): stdout, or the `-out` master and its side file
+# `<master>_1.json` ("side"), the `-out_ascii_pssm` file ("pssm"), stderr, then ends by its signal or with its rc;
+# "race" adds the run's number to stdout. Each run appends [program, arguments...] to runs.log.
+STAND_IN_SEARCH = r"""
+import json, os, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+name, args = Path(sys.argv[0]).name, sys.argv[1:]
+if name == "losat":
+    name, args = args[0], args[1:]
+with open(here / "runs.log", "a") as log:
+    log.write(json.dumps([name, *args]) + "\n")
+spec = json.loads((here / "spec.json").read_text())
+options = dict(zip(args, args[1:]))
+run = spec["runs"].get(str(min(int(options.get("-num_threads", "1")), spec["cpus"])), spec["runs"]["1"])
+out = run.get("out", "") + (f"run {len((here / 'runs.log').read_text().splitlines())}\n" if run.get("race") else "")
+if "-out" in options:
+    Path(options["-out"]).write_text(out)
+    Path(options["-out"] + "_1.json").write_text(run.get("side", "{}\n"))
+else:
+    sys.stdout.write(out)
+if "-out_ascii_pssm" in options:
+    Path(options["-out_ascii_pssm"]).write_text(run.get("pssm", "pssm\n"))
+sys.stderr.write(run.get("err", ""))
+sys.stdout.flush()
+sys.stderr.flush()
+if run.get("signal"):
+    os.kill(os.getpid(), run["signal"])
+sys.exit(run.get("rc", 0))
+"""
+
+
+@unittest.skipUnless(os.name == "posix", "the stand-in programs are scripts with a #! line")
+class ThreadFreezeRuleTests(unittest.TestCase):
+    """The rules of the N-thread freezes (`freeze_threads`, `threads_contract`, `check_row`, `stray_thread_freezes`)
+    with the stand-ins of STAND_IN_SEARCH, a manifest of the test's rows and a FROZEN of its own."""
+
+    ONE = {"out": "one\n"}
+    FOUR = {"out": "four\n", "err": "many\n", "rc": 3}
+
+    def setUp(self):
+        stack = contextlib.ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.bin, self.frozen, self.rows, self.cpus = root / "bin", root / "frozen", [], 4
+        self.bin.mkdir()
+        for name in ("psiblast", "losat"):
+            (self.bin / name).write_text(f"#!{sys.executable} -I\n{STAND_IN_SEARCH}")
+            (self.bin / name).chmod(0o755)
+        for patch in (unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, self.rows)),
+                      unittest.mock.patch.object(db_fixtures, "write_manifest", lambda *a: None),
+                      unittest.mock.patch.object(db_fixtures, "FROZEN", self.frozen),
+                      unittest.mock.patch.object(db_fixtures, "online_cpus", lambda: self.cpus)):
+            stack.enter_context(patch)
+        stack.callback(db_fixtures.thread_dirs.cache_clear)
+
+    def spec(self, runs: dict, cpus: int = 4) -> None:
+        """The stand-ins' entries by thread count on `cpus` online CPUs, which the harness sees too."""
+        self.cpus = cpus
+        (self.bin / "spec.json").write_text(json.dumps({"cpus": cpus, "runs": runs}))
+
+    def row(self, row_id: str = "db.ps.n", **cells: str) -> dict[str, str]:
+        row = {"row_id": row_id, "program": "psiblast", "kind": "ncbi", "db": "tests/d", "query": "tests/q.faa",
+               "outfmt": "6", "covers": "x", "rc": "", "stdout_sha256": "", "stdout_bytes": "", "stderr_sha256": "",
+               "extra_args": "", **cells}
+        self.rows.append(row)
+        return row
+
+    def freeze(self, threads: int = 1, only: str = "") -> str:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(db_fixtures.freeze(argparse.Namespace(ncbi_bin=str(self.bin), program="", only=only,
+                                                                   threads=threads, valgrind="")), 0)
+        return out.getvalue()
+
+    def check(self, threads: int) -> tuple[int, str]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = db_fixtures.check(argparse.Namespace(losat=self.bin / "losat", threads=threads, program="", only="",
+                                                      outfmts="", out=None, library=False))
+        return rc, out.getvalue()
+
+    def ran(self) -> list[list[str]]:
+        """The stand-ins' runs since the last call."""
+        log = self.bin / "runs.log"
+        runs = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        log.unlink(missing_ok=True)
+        return runs
+
+    def n4(self) -> dict[str, bytes]:
+        directory = self.frozen / "n4"
+        return {path.name: path.read_bytes() for path in directory.iterdir()} if directory.is_dir() else {}
+
+    def put(self, name: str, data: bytes = b"0\n") -> None:
+        path = self.frozen / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        db_fixtures.thread_dirs.cache_clear()
+
+    def frozen_at_four(self) -> dict[str, str]:
+        """db.ps.n, whose NCBI run at 4 threads is not its 1-thread run, frozen at 1 and 4 threads on 4 CPUs."""
+        row = self.row()
+        self.spec({1: self.ONE, 4: self.FOUR})
+        self.freeze()
+        self.freeze(4)
+        self.assertEqual(self.n4(), {"db.ps.n.out": b"four\n", "db.ps.n.err": b"many\n", "db.ps.n.rc": b"3\n"})
+        self.assertEqual(sum(run[-2:] == ["-num_threads", "4"] for run in self.ran()), 3)
+        return row
+
+    def test_three_runs_that_differ_stop_the_freeze(self):
+        # NCBI's runs at 4 threads that change from run to run are no expectation: a row without an n4 gets none,
+        # and a row with one stops its refreeze, plain or --threads 4 (a row keeps NCBI's 1-thread bytes at more
+        # threads only with its record, `ncbi-threads: 1`).
+        self.frozen_at_four()
+        kept = self.n4()
+        self.row("db.ps.m")
+        self.spec({1: self.ONE, 4: {**self.FOUR, "race": True}})
+        self.freeze(only="db.ps.m")
+        for threads, only in ((4, "db.ps.m"), (4, "db.ps.n"), (1, "db.ps.n")):
+            with self.subTest(threads=threads, only=only), \
+                    self.assertRaisesRegex(SystemExit, f"{re.escape(only)}: NCBI's three runs at -num_threads 4 differ"):
+                self.freeze(threads, only)
+        self.assertEqual(self.n4(), kept)
+
+    def test_a_run_ended_by_a_signal_stops_the_freeze(self):
+        self.row()
+        self.spec({1: self.ONE, 4: {"out": "part", "signal": 15}})
+        self.freeze()
+        with self.assertRaisesRegex(SystemExit, "db.ps.n: NCBI ended a run at -num_threads 4 by signal 15"):
+            self.freeze(4)
+        self.assertEqual(self.n4(), {})
+
+    def test_a_subject_row_keeps_the_1_thread_expectation(self):
+        # NCBI runs a -subject search on one thread and says so at more (`IGNORED_THREADS`): no n4, and one that
+        # exists stops the freeze.
+        self.row(db="subject:tests/s.faa")
+        warning = f"Warning: [psiblast] {db_fixtures.IGNORED_THREADS.decode()}\n"
+        self.spec({1: self.ONE, 4: {**self.ONE, "err": warning}})
+        self.freeze()
+        self.assertIn("n4 kept 1-thread expectation: NCBI runs a -subject search on one thread", self.freeze(4))
+        self.assertIn("-subject", self.ran()[-1])
+        self.assertEqual(self.n4(), {})
+        self.put("n4/db.ps.n.rc")
+        with self.assertRaisesRegex(SystemExit, "db.ps.n: NCBI runs a -subject search on one thread, but it has a "
+                                                "4-thread freeze"):
+            self.freeze(4)
+
+    def test_side_and_pssm_files_that_differ_at_more_threads_stop_the_freeze(self):
+        # `check` compares a row's master, side and PSSM files with its manifest cells at every thread count.
+        for cells, entry in (({"files": "pssm"}, {"pssm": "pssm at 4\n"}),
+                             ({"files": "xinclude", "outfmt": "13"}, {"side": "{\"at\": 4}\n"})):
+            with self.subTest(cells["files"]):
+                row = self.row(f"db.ps.{cells['files']}", **cells)
+                self.spec({1: self.ONE, 4: {**self.ONE, **entry}})
+                self.freeze(only=row["row_id"])
+                self.assertTrue(row["side_sha256"])
+                with self.assertRaisesRegex(SystemExit, "files at 4 threads are not its 1-thread files"):
+                    self.freeze(4, row["row_id"])
+                self.assertEqual(self.n4(), {})
+
+    def test_rows_with_a_1_thread_contract_have_no_n_thread_freeze(self):
+        # A near row (compared with its near row's freezes), a copy row, the rows frozen under valgrind or on a
+        # device, rpsblast's, a row recorded with `ncbi-threads: 1` and a rejection row: `freeze --threads 4` runs
+        # none of them, and one with an n4 stops it.
+        rows = [self.row("db.ps.near", covers="x | ncbi-near: db.ps.n"),
+                self.row("db.ps.copy", covers="x | ncbi-copies: tests/q.faa"),
+                self.row("db.ps.vg", covers="x | ncbi-valgrind"),
+                self.row("db.ps.dev", covers="x | device: out-full"),
+                self.row("db.rps.n", program="rpsblast"),
+                self.row("db.ps.rec", covers=f"x | {db_fixtures.ONE_THREAD_RECORD}"),
+                self.row("db.ps.rej", kind="losat-rejection")]
+        self.spec({1: self.ONE, 4: self.FOUR})
+        self.assertEqual((self.freeze(4), self.ran(), self.n4()), ("", [], {}))
+        for row in rows:
+            with self.subTest(row["row_id"]):
+                self.assertIsNotNone(db_fixtures.threads_contract(row))
+                self.put(f"n4/{row['row_id']}.rc", b"3\n")
+                with self.assertRaisesRegex(SystemExit, f"{re.escape(row['row_id'])}: .*, but it has a 4-thread freeze"):
+                    self.freeze(4)
+                (self.frozen / "n4" / f"{row['row_id']}.rc").unlink()
+        self.assertEqual(self.ran(), [])
+
+    def test_check_runs_at_min_of_its_threads_and_the_online_cpus(self):
+        # NCBI 2.17.0 and LOSAT run min(-num_threads, online CPUs) threads: on 4 CPUs a check at 4 or 8 threads
+        # compares with the n4 freeze, on 1 CPU a check at 4 threads with the 1-thread freeze.
+        self.frozen_at_four()
+        for cpus, threads in ((4, 8), (4, 4), (4, 1), (1, 4)):
+            with self.subTest(cpus=cpus, threads=threads):
+                self.spec({1: self.ONE, 4: self.FOUR}, cpus)
+                self.assertEqual(self.check(threads), (0, f"db.ps.n\tsame\t\n# rows=1 differing=0 threads={threads} "
+                                                          "threads_skipped=0\n"))
+                self.assertEqual([run[-1] for run in self.ran()], [str(threads)])
+        # a LOSAT whose 4-thread run is the 1-thread one differs from the n4 freeze
+        self.spec({1: self.ONE}, 4)
+        rc, text = self.check(8)
+        self.assertEqual((rc, text.split("\t")[1]), (1, "differs"))
+
+    def test_a_plain_freeze_refuses_n_thread_freezes_above_the_online_cpus_before_any_run(self):
+        row = self.frozen_at_four()
+        self.row("db.ps.m")
+        self.spec({1: {"out": "new\n"}, 4: self.FOUR}, 2)
+        with self.assertRaisesRegex(SystemExit, r"need more than the 2 online CPUs .*: db\.ps\.n \(n4\);"):
+            self.freeze()
+        with self.assertRaisesRegex(SystemExit, "--threads 4: N must be at least 2 and at most the 2 online CPUs"):
+            self.freeze(4)
+        self.assertEqual(self.ran(), [])
+        self.assertEqual(((self.frozen / "db.ps.n.out").read_bytes(), row["stdout_bytes"]), (b"one\n", "4"))
+        # leaving the row out (--only) freezes the others
+        self.freeze(only="db.ps.m")
+        self.assertEqual((self.frozen / "db.ps.m.out").read_bytes(), b"new\n")
+
+    def test_check_counts_the_rows_it_does_not_compare_at_its_thread_count(self):
+        self.frozen_at_four()
+        self.spec({1: self.ONE, 4: self.FOUR}, 2)
+        self.assertEqual(self.check(4), (0, "db.ps.n\tthreads-skip\tfrozen at 1 and 4 threads, this run has 2\n"
+                                            "# rows=1 differing=0 threads=4 threads_skipped=1\n"))
+        self.assertEqual(self.ran(), [])
+
+    def test_check_refuses_files_under_n_dirs_that_are_no_n_thread_freeze(self):
+        self.frozen_at_four()
+        self.row("db.ps.m")
+        self.row("db.ps.rec", covers=f"x | {db_fixtures.ONE_THREAD_RECORD}")
+        self.spec({1: self.ONE, 4: self.FOUR})
+        for names, why in ((["n4/db.gone.6.rc"], r"n4/db\.gone\.6\.rc: no manifest row db\.gone\.6"),
+                           (["n4/db.ps.rec.out", "n4/db.ps.rec.rc"], r"db\.ps\.rec keeps the 1-thread expectation"),
+                           (["n4/db.ps.m.out"], r"the freeze of db\.ps\.m has no \.rc"),
+                           (["n8/notes.txt"], r"n8/notes\.txt: not a file <row_id>\.out, \.err or \.rc")):
+            with self.subTest(names[0]):
+                for name in names:
+                    self.put(name)
+                with self.assertRaisesRegex(SystemExit, "no N-thread freeze .*" + why):
+                    self.check(4)
+                self.assertEqual(self.ran(), [])
+                for name in names:
+                    (self.frozen / name).unlink()
+        self.assertEqual(db_fixtures.stray_thread_freezes(self.rows), [])
 
 
 class CopyRowTests(unittest.TestCase):
@@ -1288,10 +1533,11 @@ class RunTasksTests(unittest.TestCase):
             tasks = [self.task("a", "import time, sys; time.sleep(0.5); sys.exit(1)"),
                      self.task("b", "import sys; print('b-out'); sys.stderr.write('b-err')", log),
                      self.task("c", "import sys; sys.exit(2)")]
-            failures, seconds = fast.run_tasks(tasks, 3)
+            failures, seconds, skipped = fast.run_tasks(tasks, 3)
             self.assertEqual(failures, ["a exit 1", "c exit 2"])
             self.assertEqual(log.read_text(), "b-out\nb-err")
             self.assertEqual(list(seconds), ["a", "b", "c"])
+            self.assertEqual(skipped, {})
 
     def test_the_tasks_run_at_once(self):
         # Each task writes its flag, then waits (at most 60 s) for the other's: both pass only when they run
@@ -1302,12 +1548,36 @@ class RunTasksTests(unittest.TestCase):
                         f"end = time.time() + 60\n"
                         f"while not (d / {other!r}).exists() and time.time() < end: time.sleep(0.05)\n"
                         f"sys.exit(0 if (d / {other!r}).exists() else 1)")
-            failures, _ = fast.run_tasks([self.task("x", waiter("x", "y")), self.task("y", waiter("y", "x"))], 2)
+            failures, _, _ = fast.run_tasks([self.task("x", waiter("x", "y")), self.task("y", waiter("y", "x"))], 2)
             self.assertEqual(failures, [])
 
     def test_the_default_jobs_are_the_cpus_this_process_may_use(self):
         expected = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 4
         self.assertEqual(fast.default_jobs(), expected)
+
+
+class DbSearchTaskTests(unittest.TestCase):
+    """ci_fast's `db_search_task`: its failure lines are the differing rows of db_search_fixtures.py check, its
+    `skipped` rows the `threads-skip` ones, whatever the exit status."""
+
+    OUT = ("db.a\tsame\t\ndb.b\tdiffers\tstdout at byte 3\ndb.c\tthreads-skip\tfrozen at 1 and 4 threads, this run "
+           "has 2\ndb.d\trejection\t\ndb.e\tdevice-skip\t\n# rows=5 differing=1 threads=4 threads_skipped=1\n")
+
+    def test_failures_and_skipped_rows(self):
+        task = fast.db_search_task(Path("losat"), "psiblast", Path("out"), 4)
+        failed = subprocess.CompletedProcess(task.argv, 1, self.OUT, "")
+        self.assertEqual(task.failures(failed), ["PSIBLAST -db fixture at 4 thread(s) db.b\tdiffers\tstdout at byte 3",
+                                                 "PSIBLAST -db fixtures differ at 4 thread(s): see "
+                                                 "db-search-fixtures-psiblast-n4.tsv"])
+        passed = subprocess.CompletedProcess(task.argv, 0, self.OUT.replace("\tdiffers\t", "\tsame\t"), "")
+        self.assertEqual(task.failures(passed), [])
+        self.assertEqual((task.skipped(failed), task.skipped(passed)), (["db.c"], ["db.c"]))
+        library = fast.db_search_task(Path("example"), "psiblast", Path("out"), None)
+        out = self.OUT.replace("threads-skip", "library-skip")
+        self.assertEqual(library.failures(subprocess.CompletedProcess(library.argv, 1, out, "")),
+                         ["PSIBLAST -db fixture through the library db.b\tdiffers\tstdout at byte 3",
+                          "PSIBLAST -db fixtures differ through the library: see db-search-library-psiblast.tsv"])
+        self.assertEqual(library.skipped(subprocess.CompletedProcess(library.argv, 1, out, "")), [])
 
 
 STAND_IN_NCBI = '#!/bin/sh\nprintf "%s" "${BLAST_USAGE_REPORT-unset}"\n'

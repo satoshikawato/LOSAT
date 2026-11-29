@@ -4180,7 +4180,7 @@ fn a_line_without_a_seq_id_is_unknown_in_the_tabular_ids_and_its_sallacc_stops()
 
 // The organism report's lines end before the first line without a Seq-id (NCBI's walk stops
 // there), none where it is the first line; LOSAT then takes the subject as shown, so its rows come
-// once (approved exception 37). A set with no Seq-id at all gets no Seq-align (PR 2a) and is an
+// once (approved exception 38). A set with no Seq-id at all gets no Seq-align (PR 2a) and is an
 // internal error here.
 #[test]
 fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal() {
@@ -4205,13 +4205,21 @@ fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any
         (vec![gb("A00003", 1)], Some("c")),
     ]);
     assert_eq!(labels(&middle), one("A00001", "a"));
+    // Under a positive list, `MatchSeqInSeqList` still hits the lineless line before checking
+    // whether a later line matches, so a listed line after it is not reached.
+    let mut middle_listed = middle;
+    middle_listed.use_this_seqid = vec![b"A00003.1".to_vec()];
+    assert!(labels(&middle_listed).is_empty());
     // An untitled or empty-titled line without a Seq-id ends it the same way (x1 OID4, OID6).
     for title in [None, Some("")] {
         let last = titled(vec![(vec![gb("A00001", 1)], Some("e1")), (vec![], title)]);
         assert_eq!(labels(&last), one("A00001", "e1"), "{title:?}");
     }
     // The line without a Seq-id first (x1 OID3): no line.
-    let first = titled(vec![(vec![], None), (vec![gb("A00002", 1)], Some("delta2"))]);
+    let first = titled(vec![
+        (vec![], None),
+        (vec![gb("A00002", 1)], Some("delta2")),
+    ]);
     assert!(labels(&first).is_empty());
     let none = DeflineSet {
         deflines: vec![BlastDefline {

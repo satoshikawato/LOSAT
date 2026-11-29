@@ -295,7 +295,9 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
 /// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
 /// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
 /// shown, so its row comes once, with its first HSP's scores, and its later HSPs read nothing
-/// (approved exception 37 of PD-LOSAT-NCBI-DEFECTS).
+/// (approved exception 38 of PD-LOSAT-NCBI-DEFECTS). A sequence whose first line has no Seq-id
+/// (x1 OID3) writes no row and is also read once across multiple HSPs. Both text and HTML forms
+/// follow the same rule.
 #[test]
 fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     use crate::report::db_subject::ParsedSubject;
@@ -324,7 +326,14 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
         Some(std::sync::Arc::new(ParsedSubject::new(set).unwrap()))
     };
     let parsed = [
-        subject(vec![(refseq("NP_000110"), "g1", 9606), (vec![], "g2", 10090)]),
+        subject(vec![
+            (refseq("NP_000110"), "g1", 9606),
+            (vec![], "g2", 10090),
+        ]),
+        subject(vec![
+            (vec![], "lead", 10090),
+            (refseq("NP_000106"), "delta2", 9606),
+        ]),
         subject(vec![(refseq("NP_000101"), "alpha", 9606)]),
     ];
     let queries = [TaxQuery {
@@ -334,7 +343,9 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
             hsp(0, 2.2, 15.4),
             hsp(0, 5.2, 14.6),
             hsp(0, 6.8, 14.2),
-            hsp(1, 3.0, 15.0),
+            hsp(1, 2.5, 15.2),
+            hsp(1, 4.1, 14.8),
+            hsp(2, 3.0, 15.0),
         ]),
     }];
     let source = crate::report::defline::SourceTaxname::Unnamed;
@@ -357,8 +368,34 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
         b" NP_000101                  alpha                                                      15.0  3.0     ",
     ];
     assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
-    // The taxid of the line without a Seq-id is never looked up, and the subject is read once.
-    assert_eq!(steps, [Step::Read(0), Step::LookUp(9606), Step::Read(1)]);
+    // The taxid of a line without a Seq-id is never looked up, and each subject is read once.
+    assert_eq!(
+        steps,
+        [
+            Step::Read(0),
+            Step::LookUp(9606),
+            Step::Read(1),
+            Step::Read(2)
+        ]
+    );
+    // HTML form shows the same two rows once each and lists both accessions once in accList.
+    let (html_steps, html_text) =
+        organism_report(hsps, &table, &mut lookups(names.as_ref()), true).unwrap();
+    let mut html_bytes = Vec::new();
+    html_text
+        .insert_into(
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut html_bytes)).unwrap(),
+        )
+        .unwrap();
+    let html_str = String::from_utf8_lossy(&html_bytes);
+    assert_eq!(html_steps, steps);
+    assert_eq!(html_str.matches(">NP_000110</a>").count(), 1, "{html_str}");
+    assert_eq!(html_str.matches(">NP_000101</a>").count(), 1, "{html_str}");
+    assert!(
+        html_str.contains("value=\"NP_000110, NP_000101\""),
+        "{html_str}"
+    );
+    assert!(!html_str.contains("NP_000106"), "{html_str}");
 }
 
 #[test]

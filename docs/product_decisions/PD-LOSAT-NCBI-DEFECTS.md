@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.135
+- Version: 1.136
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1144,7 +1144,10 @@
   2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776
   of 2026-11-29, then 1.131 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item
   RG-XTetos8b's 1.130, then 1.133 at the merge of dev 1ecbc3958c, then 1.134 after 1.133, then
-  1.135 after 1.134 at the merge of dev 3ba16f7f6c)
+  1.135 after 1.134 at the merge of dev 3ba16f7f6c);
+  1.136 2026-11-29 (approved exception 38, organism report (`-outfmt 18`) for a database sequence
+  with a definition line without a Seq-id, line RG item `d18once`: the Owner's answer of 2026-11-28
+  14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.135)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5664,6 +5667,51 @@ NCBI writes past its array.
     a batch where one query's cells stay in their rows, which keeps NCBI's placement, NCBI's run of that query alone
     with the range (`a_batch_of_ranges_keeps_each_querys_placement`). Code:
     `rps_search::cdd_input::build_msa`.
+
+## Approved exception 38 (organism report (`-outfmt 18`) for a database sequence with a definition line without a Seq-id, version 1.136)
+
+Version 1.136, line RG (series D) item `d18once`. Decided by the Owner on 2026-11-28 at 14:04 JST
+(`qbatch-20261128/ANSWERS.md` Q-D1c1cb-18; `remaining-gaps-20261112/DECISIONS.md` OQ-1128-1), with
+the words 「subject ごとに 1 回（推奨）」, whose option text read 「最初の HSP で 1 回だけ書く（NCBI の印が働いた時の出力）。新しい承認済み例外、違いは outfmt 18 で HSP 2 個以上 + Seq-id の無い行がある subject だけ。」
+("write once, at the first HSP — NCBI's output when its mark works; new approved exception; differs
+only in outfmt 18 for a subject with 2+ HSPs and a definition line without a Seq-id"). Not taken
+(`remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §4.3): option A (reproducing NCBI's per-HSP
+duplication) and option C (formatting lineless definition lines without `catch` fallbacks across
+every output format).
+
+38. **Organism report (`-outfmt 18`) for a database sequence with a definition line without a
+    Seq-id.** In `CTaxFormat::x_InitTaxInfoMap` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:987-1035), NCBI BLAST+ 2.17.0 skips consecutive
+    HSPs of one subject by updating `previousId` after walking the sequence's definition lines. For
+    each definition line, `x_FillTaxDispParams` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:944-947) passes the line's `WorstRank`-best Seq-id
+    to `MatchSeqInSeqList` before checking any positive id list; for a definition line without a
+    Seq-id (only a hand-edited database has one; `makeblastdb` and `makeprofiledb` write none) that
+    id is null and throws `CCoreException::eNullPtr`. Each line before the lineless one was already
+    added to the report's map, and the `catch` handler continues to the next HSP before setting
+    `previousId` (NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034).
+    For a sequence with one HSP, or whose first definition line lacks a Seq-id (no row added), the
+    skipped mark has no effect. For a sequence with two or more HSPs and one or more id-bearing
+    lines before a lineless line, NCBI repeats those rows once per HSP, each with that HSP's bit
+    score and E-value (for example three times for `x1` OID 6 in `blastp` and ten times for `pn`
+    OID 1 in `tblastx`, `remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §1.9). LOSAT stops each
+    subject's walk before the first definition line without a Seq-id
+    (`ParsedSubject::tax_deflines`, before filtering by a positive id list, matching
+    `x_FillTaxDispParams`) and marks the subject shown after its first HSP, writing those rows once
+    per subject with its first HSP's bit score and E-value in both text and `-html` output across
+    every search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`,
+    `deltablast`, `rpsblast`, `rpstblastn`) and the library/Web path. Where a subject has one HSP
+    or a lineless first line, LOSAT's bytes equal NCBI BLAST+ 2.17.0's (`db.il.bp.x1.q3.18`,
+    `db.il.bp.x1.q4.18`, `db.il.bn.pn.qa.18`, `db.il.tbn.pn.qa.18`, `db.il.rps.ln.b.q102.18`).
+    Where a subject has two or more HSPs, LOSAT's bytes equal NCBI BLAST+ 2.17.0's run of the same
+    command with `-max_hsps 1`, which leaves each subject's first HSP intact (`ncbi-near` rows
+    `db.il.bp.x1.q1.18`, `db.il.bp.x1.q1.h18`, `db.il.bp.x1.q6.18`, `db.il.bx.ln.q1.18`,
+    `db.il.tbx.pn.qa.18`, `db.il.ps.x1.q1.18`, `db.il.rps.ln.txa.q101d.18`,
+    `db.il.rtbn.ln.txa.q101.18`). Unit tests:
+    `the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal`
+    (`LOSAT/src/report/db_subject_tests.rs`),
+    `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
+    (`LOSAT/src/report/tax_report_tests.rs`).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

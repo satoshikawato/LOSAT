@@ -1,0 +1,7 @@
+<h1>Tax BLAST report</h1><pre><b>Query=</b> AB000011.1 nuc one
+
+Length=400
+</pre><table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table><h1>Tax BLAST report</h1><pre><b>Query=</b> nuc two
+
+Length=400
+</pre><table><caption><h2>Organism Report</h2></caption><tr><th>Accession</th><th>Descr</th><th>Score</th><th>E-value</th></tr></table>

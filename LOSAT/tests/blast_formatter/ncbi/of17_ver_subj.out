@@ -1,0 +1,6 @@
+@HD	VN:1.2	SO:coordinate	GO:reference
+@SQ	SN:AB000011	LN:300
+@SQ	SN:lq2	LN:300
+@PG	ID:0	VN:2.17.0+	CL:@BLAST_FORMATTER@ -archive in/ver_subj.asn -outfmt 17 	PN:blastn
+AB000011.1	0	AB000011	1	255	300M200H	*	0	0	*	*	AS:i:276	EV:f:4.8578e-149	NM:i:0	PI:f:97.33	BS:f:510.796
+AB000022.1	0	lq2	1	255	50H300M150H	*	0	0	*	*	AS:i:300	EV:f:2.21265e-162	NM:i:0	PI:f:100.00	BS:f:555.115

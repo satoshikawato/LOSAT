@@ -974,3 +974,124 @@ of6_bx_qlen274	-archive in/bx_qlen274.asn -outfmt '6 qseqid sseqid qstart qend s
 of6_bx_qlen275	-archive in/bx_qlen275.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_bx_qlen270	-archive in/bx_qlen270.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_tn_slen396	-archive in/tn_slen396.asn -outfmt '6 qseqid sseqid qstart qend sstart send sframe frames qseq sseq btop'
+# Rows from of17_bn on (line RG item F3 PR 5b, agent 5B of ad-RG-F3-16, 2026-11-29): -outfmt 17 (SAM) and -outfmt 18 (organism report): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/5b/fix/fix5b.py, every NCBI run under unshare -rn, twice with identical bytes. In every .out the @PG line's `CL:<path of NCBI's blast_formatter> ` is written `CL:@BLAST_FORMATTER@ ` (nothing else is normalized; the run's @OUT@ directory is written @OUT@ as in the rows before). of17_* are the blastn archives of in/ (non-blastn archives get NCBI's own refusal `SAM format is only applicable to blastn results`: one row, of17_bp_db); of17_ids1_q2 is not frozen (NCBI crashes in CCIGAR_Formatter with a stack trace whose addresses change at each run). of18_bx and of18_rtn are Std-seg (translated) archives, of18_* the others Dense-seg; of18_notax: in/bnt2tax.asn is blastn -query (the 1335 letters of the S5 survey's q/bn_multi.fna) -db in/dbtax/bnt2 -outfmt 11 (official blastn, NCBI_CONFIG_PATH this directory), in/dbtax/bnt2.* the 10 files (52340 bytes) of the S5 survey's database with taxids; its taxdb (177 MB) is not copied, so NCBI's report has no organism lines and the rows of18_tax, of18_tax_html, of18_tax_pd and of17_tax are not frozen.
+of17_bn	-archive in/bn.asn -outfmt 17
+of17_db	-archive in/db.asn -outfmt 17
+of17_batch	-archive in/batch.asn -outfmt 17
+of17_bn_ungapped	-archive in/bn_ungapped.asn -outfmt 17
+of17_dcmb	-archive in/dcmb.asn -outfmt 17
+of17_mask_n	-archive in/mask_n.asn -outfmt 17
+of17_gi	-archive in/gi.asn -outfmt 17
+of17_minus	-archive in/minus.asn -outfmt 17
+of17_minus_subj	-archive in/minus_subj.asn -outfmt 17
+of17_self_subj	-archive in/self_subj.asn -outfmt 17
+of17_ver_db	-archive in/ver_db.asn -outfmt 17
+of17_ver_subj	-archive in/ver_subj.asn -outfmt 17
+of17_warn	-archive in/warn.asn -outfmt 17
+of17_err	-archive in/err.asn -outfmt 17
+of17_cut2	-archive in/cut2.asn -outfmt 17
+of17_garbage	-archive in/garbage.asn -outfmt 17
+of17_real_nan	-archive in/real_nan.asn -outfmt 17
+of17_real_pinf	-archive in/real_pinf.asn -outfmt 17
+of17_bit_nan	-archive in/bit_nan.asn -outfmt 17
+of17_bit_pinf	-archive in/bit_pinf.asn -outfmt 17
+of17_bnt	-archive in/bnt.asn -outfmt 17
+of17_bom	-archive in/bom.asn -outfmt 17
+of17_bn_sr	-archive in/bn.asn -outfmt "17 SR"
+of17_bn_sq	-archive in/bn.asn -outfmt "17 SQ"
+of17_bn_sqsr	-archive in/bn.asn -outfmt "17 SQ SR"
+of17_bn_bo	-archive in/bn.asn -outfmt "17 BO"
+of17_db_sr	-archive in/db.asn -outfmt "17 SR"
+of17_db_sq	-archive in/db.asn -outfmt "17 SQ"
+of17_db_sqsr	-archive in/db.asn -outfmt "17 SQ SR"
+of17_db_bo	-archive in/db.asn -outfmt "17 BO"
+of17_batch_sr	-archive in/batch.asn -outfmt "17 SR"
+of17_batch_sq	-archive in/batch.asn -outfmt "17 SQ"
+of17_batch_sqsr	-archive in/batch.asn -outfmt "17 SQ SR"
+of17_batch_bo	-archive in/batch.asn -outfmt "17 BO"
+of17_bn_ungapped_sr	-archive in/bn_ungapped.asn -outfmt "17 SR"
+of17_bn_ungapped_sq	-archive in/bn_ungapped.asn -outfmt "17 SQ"
+of17_bn_ungapped_sqsr	-archive in/bn_ungapped.asn -outfmt "17 SQ SR"
+of17_bn_ungapped_bo	-archive in/bn_ungapped.asn -outfmt "17 BO"
+of17_dcmb_sr	-archive in/dcmb.asn -outfmt "17 SR"
+of17_dcmb_sq	-archive in/dcmb.asn -outfmt "17 SQ"
+of17_dcmb_sqsr	-archive in/dcmb.asn -outfmt "17 SQ SR"
+of17_dcmb_bo	-archive in/dcmb.asn -outfmt "17 BO"
+of17_minus_sr	-archive in/minus.asn -outfmt "17 SR"
+of17_minus_sq	-archive in/minus.asn -outfmt "17 SQ"
+of17_minus_sqsr	-archive in/minus.asn -outfmt "17 SQ SR"
+of17_minus_bo	-archive in/minus.asn -outfmt "17 BO"
+of17_minus_subj_sr	-archive in/minus_subj.asn -outfmt "17 SR"
+of17_minus_subj_sq	-archive in/minus_subj.asn -outfmt "17 SQ"
+of17_minus_subj_sqsr	-archive in/minus_subj.asn -outfmt "17 SQ SR"
+of17_minus_subj_bo	-archive in/minus_subj.asn -outfmt "17 BO"
+of17_db_srbosq	-archive in/db.asn -outfmt "17 SR BO SQ"
+of17_db_pd	-archive in/db.asn -outfmt 17 -parse_deflines
+of17_db_mts1	-archive in/db.asn -outfmt 17 -max_target_seqs 1
+of17_db_html	-archive in/db.asn -outfmt 17 -html
+of17_batch_out	-archive in/batch.asn -outfmt 17 -out @OUT@/o.sam
+of17_bn_bin	-archive in/bn.asnb -outfmt 17
+of17_bn_xml	-archive in/bn.xml -outfmt 17
+of17_bp_db	-archive in/bp_db.asn -outfmt 17
+of18_bn	-archive in/bn.asn -outfmt 18
+of18_bn_html	-archive in/bn.asn -outfmt 18 -html
+of18_db	-archive in/db.asn -outfmt 18
+of18_db_html	-archive in/db.asn -outfmt 18 -html
+of18_batch	-archive in/batch.asn -outfmt 18
+of18_batch_html	-archive in/batch.asn -outfmt 18 -html
+of18_bn_ungapped	-archive in/bn_ungapped.asn -outfmt 18
+of18_bn_ungapped_html	-archive in/bn_ungapped.asn -outfmt 18 -html
+of18_dcmb	-archive in/dcmb.asn -outfmt 18
+of18_dcmb_html	-archive in/dcmb.asn -outfmt 18 -html
+of18_bp_db	-archive in/bp_db.asn -outfmt 18
+of18_bp_db_html	-archive in/bp_db.asn -outfmt 18 -html
+of18_bp_subject	-archive in/bp_subject.asn -outfmt 18
+of18_bp_subject_html	-archive in/bp_subject.asn -outfmt 18 -html
+of18_bp_ungapped	-archive in/bp_ungapped.asn -outfmt 18
+of18_bp_ungapped_html	-archive in/bp_ungapped.asn -outfmt 18 -html
+of18_ps	-archive in/ps.asn -outfmt 18
+of18_ps_html	-archive in/ps.asn -outfmt 18 -html
+of18_rps	-archive in/rps.asn -outfmt 18
+of18_rps_html	-archive in/rps.asn -outfmt 18 -html
+of18_delta	-archive in/delta.asn -outfmt 18
+of18_delta_html	-archive in/delta.asn -outfmt 18 -html
+of18_phi	-archive in/phi.asn -outfmt 18
+of18_phi_html	-archive in/phi.asn -outfmt 18 -html
+of18_mask_p	-archive in/mask_p.asn -outfmt 18
+of18_mask_p_html	-archive in/mask_p.asn -outfmt 18 -html
+of18_gi	-archive in/gi.asn -outfmt 18
+of18_gi_html	-archive in/gi.asn -outfmt 18 -html
+of18_pd	-archive in/pd.asn -outfmt 18
+of18_pd_html	-archive in/pd.asn -outfmt 18 -html
+of18_pdq	-archive in/pdq.asn -outfmt 18
+of18_pdq_html	-archive in/pdq.asn -outfmt 18 -html
+of18_bnt	-archive in/bnt.asn -outfmt 18
+of18_bnt_html	-archive in/bnt.asn -outfmt 18 -html
+of18_warn	-archive in/warn.asn -outfmt 18
+of18_warn_html	-archive in/warn.asn -outfmt 18 -html
+of18_err	-archive in/err.asn -outfmt 18
+of18_err_html	-archive in/err.asn -outfmt 18 -html
+of18_cut2	-archive in/cut2.asn -outfmt 18
+of18_cut2_html	-archive in/cut2.asn -outfmt 18 -html
+of18_garbage	-archive in/garbage.asn -outfmt 18
+of18_garbage_html	-archive in/garbage.asn -outfmt 18 -html
+of18_real_nan	-archive in/real_nan.asn -outfmt 18
+of18_real_nan_html	-archive in/real_nan.asn -outfmt 18 -html
+of18_bit_nan	-archive in/bit_nan.asn -outfmt 18
+of18_bit_nan_html	-archive in/bit_nan.asn -outfmt 18 -html
+of18_self_subj	-archive in/self_subj.asn -outfmt 18
+of18_self_subj_html	-archive in/self_subj.asn -outfmt 18 -html
+of18_two_ids	-archive in/two_ids.asn -outfmt 18
+of18_two_ids_html	-archive in/two_ids.asn -outfmt 18 -html
+of18_ver_db	-archive in/ver_db.asn -outfmt 18
+of18_ver_db_html	-archive in/ver_db.asn -outfmt 18 -html
+of18_db_pd	-archive in/db.asn -outfmt 18 -parse_deflines
+of18_bp_db_pd	-archive in/bp_db.asn -outfmt 18 -parse_deflines
+of18_bn_pd	-archive in/bn.asn -outfmt 18 -parse_deflines
+of18_db_mts1	-archive in/db.asn -outfmt 18 -max_target_seqs 1
+of18_db_na1	-archive in/db.asn -outfmt 18 -num_alignments 1
+of18_db_nd1	-archive in/db.asn -outfmt 18 -num_descriptions 1
+of18_batch_out	-archive in/batch.asn -outfmt 18 -out @OUT@/o.txt
+of18_bx	-archive in/bx.asn -outfmt 18
+of18_rtn	-archive in/rtn.asn -outfmt 18
+of18_notax	-archive in/bnt2tax.asn -outfmt 18

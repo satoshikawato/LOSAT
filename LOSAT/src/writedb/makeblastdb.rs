@@ -8,12 +8,12 @@ use std::ffi::OsString;
 use std::io::{BufRead, Read, Write};
 
 use super::asn_source::AsnFormat;
-use super::build_db::{endl, BuildDatabase};
+use super::build_db::{endl, stop_at_closed_pipe, BuildDatabase};
 use super::data_size::uint8_to_string_data_size;
 use super::format_guess::appears_fasta;
 use super::mask_data::process::{process_mask_data, MaskDataOptions};
 use super::metadata::{db_files_metadata, metadata_user_path, write_metadata_file, DbMetadata};
-use super::ofstream::StreamBuf;
+use super::ofstream::{end_at_closed_pipe, ended_at_closed_pipe, StreamBuf};
 use super::platform::Platform;
 use super::raw_source::{scan_leaf_tax_ids, RawCopyError, RawSeqDbSource};
 use super::taxid_set::{TaxIdMapError, TaxIdSet};
@@ -23,6 +23,7 @@ use super::WriteDbError;
 use crate::blastinput::compressed::{compression_of_name, Compression};
 use crate::blastinput::ncbi_environment::{ApplicationSettings, DiagTarget};
 use crate::ncbi_str::string_to_uint8_data_size_bytes;
+use crate::report::ostream::ends_like_sigpipe;
 use crate::report::run_files::{LogOutput, OpenFiles, ToolLog, Unopened};
 use crate::seqdb::date::iso8601_date_time_exception;
 use crate::seqdb::{SearchPath, SeqDb, SeqDbError, SeqType};
@@ -953,6 +954,13 @@ fn build_database_with_log(
     };
     // One rule for every input and every point of a refusal: a build that LOSAT refuses leaves
     // no file of its own.
+    // A post that met a closed pipe ended the run where SIGPIPE ends NCBI's process (`Posts`):
+    // what the build gave after it is not looked at, and the files stay as they were then (no
+    // refusal's erasure, no destructor's close).
+    let result = match ended_at_closed_pipe() {
+        true => Err(MakedbError::Build(WriteDbError::ClosedPipe)),
+        false => result,
+    };
     if result.as_ref().is_err_and(is_losat_error) {
         db.erase_after_refusal();
     }
@@ -1309,6 +1317,8 @@ fn open_new_database(
     registry_blastdb: Option<&[u8]>,
     err: &mut dyn Write,
 ) -> Result<(), MakedbError> {
+    // The serializer's posts of `EndBuild` may have ended the run: no metadata file after them.
+    stop_at_closed_pipe()?;
     // The database's files where the run made them (`BuildDatabase::database_path`), while any
     // not-found diagnostic names NCBI's `m_OutputDbName` (`BuildDatabase::output_dbname`).
     let new_db = db.database_path();
@@ -1431,8 +1441,11 @@ pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
         &mut out,
         &mut err,
     );
-    // The exit's flush of `cout`.
-    let _ = out.flush();
+    // The exit's flush of `cout`; none after the end at a closed pipe, where NCBI's process,
+    // ended by SIGPIPE, loses what the buffer holds (`CoutLog`).
+    if !ended_at_closed_pipe() {
+        let _ = out.flush();
+    }
     status
 }
 
@@ -1441,6 +1454,8 @@ pub fn run(args: &MakedbArgs, settings: &ApplicationSettings) -> i32 {
 /// makeblastdb does not read it), but for a write that found the pipe closed where SIGPIPE ends
 /// NCBI's process (`StreamBuf::closed_pipe`): from that write on, every write and flush returns
 /// the error of a closed pipe, and the build ends at the end of the line (`build_db::endl`).
+/// After the run ended at a post that met a closed pipe (`Posts`), a write or a flush adds and
+/// writes nothing and returns that error: NCBI's process wrote no more.
 struct CoutLog<'a>(super::cout::Cout<'a>);
 
 impl CoutLog<'_> {
@@ -1455,11 +1470,17 @@ impl CoutLog<'_> {
 
 impl Write for CoutLog<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         self.0.insert(buf);
         self.closed_pipe().map(|()| buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         self.0.flush();
         self.closed_pipe()
     }
@@ -1576,6 +1597,7 @@ pub(crate) fn run_in(
     let mut end_messages = Vec::new();
     let name = match args.logfile.as_deref() {
         None => {
+            let mut posts = Posts(err);
             let result = build_database_with_log(
                 args,
                 env,
@@ -1585,15 +1607,16 @@ pub(crate) fn run_in(
                 stdin,
                 out,
                 None,
-                err,
+                &mut posts,
                 None,
                 &mut end_messages,
                 files,
             );
             let result = handed_back(files, result);
-            return finish(result, &end_messages, err);
+            return finish(result, &end_messages, &mut posts);
         }
         Some(name) if crate::utils::os_bytes::os_str_bytes(name).as_ref() == b"-" => {
+            let mut posts = Posts(err);
             let result = build_database_with_log(
                 args,
                 env,
@@ -1603,13 +1626,13 @@ pub(crate) fn run_in(
                 stdin,
                 out,
                 None,
-                err,
+                &mut posts,
                 None,
                 &mut end_messages,
                 files,
             );
             let result = handed_back(files, result);
-            return finish(result, &end_messages, err);
+            return finish(result, &end_messages, &mut posts);
         }
         Some(name) => name,
     };
@@ -1630,14 +1653,19 @@ pub(crate) fn run_in(
         Err(reason) => {
             // A refusal of the start's, which comes first (`api::tools::makeblastdb_call`).
             let refusal = MakedbError::Unsupported(reason);
-            return finish(Err(refusal), &end_messages, &mut **err.borrow_mut());
+            return finish(
+                Err(refusal),
+                &end_messages,
+                &mut Posts(&mut **err.borrow_mut()),
+            );
         }
     };
-    let mut diag = LogDiagnostics {
+    let mut diagnostics = LogDiagnostics {
         target: target.as_ref(),
         out: &out,
         err: &err,
     };
+    let mut diag = Posts(&mut diagnostics);
     let opened = match files.log_output(name) {
         Ok(LogOutput::File(file)) => Ok(Box::new(file) as Box<dyn Write>),
         Ok(LogOutput::Stdout) => Ok(Box::new(Shared(&out)) as Box<dyn Write>),
@@ -1725,9 +1753,10 @@ impl Write for Shared<'_, '_> {
 }
 
 /// makeblastdb's diagnostics with `-logfile` (`run_in`): each write goes where the diagnostics go
-/// (`DiagTarget::write_text`, the standard error for `cerr`), or, where the target is the run's
-/// standard output (`ToolLog::Stdout`, LOSAT Web's `-logfile /dev/stdout`), to the standard output
-/// as it is written, as the command line's file of that name writes it.
+/// (`DiagTarget::try_write_text`, the standard error for `cerr`), or, where the target is the
+/// run's standard output (`ToolLog::Stdout`, LOSAT Web's `-logfile /dev/stdout`), to the standard
+/// output as it is written, as the command line's file of that name writes it. A write gives its
+/// error, which the run's diagnostic stream reads (`Posts`).
 struct LogDiagnostics<'a, 'w> {
     target: Option<&'a DiagTarget>,
     out: &'a RefCell<&'w mut dyn Write>,
@@ -1737,15 +1766,58 @@ struct LogDiagnostics<'a, 'w> {
 impl Write for LogDiagnostics<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         match self.target {
-            Some(target) => target.write_text(buf, &mut **self.err.borrow_mut()),
-            None => {
-                let _ = self.out.borrow_mut().write_all(buf);
-            }
+            Some(target) => target.try_write_text(buf, &mut **self.err.borrow_mut())?,
+            None => self.out.borrow_mut().write_all(buf)?,
         }
         Ok(buf.len())
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6683-6697 (the handler writes each post
+// at once and ignores what the write returns)
+// NCBI reference (598d8ae6): c++/src/connect/ncbi_socket.c:866-873 (cited at
+// `report::ostream::ends_like_sigpipe`: NCBI keeps SIGPIPE's default action)
+/// makeblastdb's diagnostic stream (`run_in`): `cerr`, or the target of `-logfile`
+/// (`LogDiagnostics`). Each post (a warning of the readers, `warn_to`; the serializer's,
+/// `BuildDatabase::post_diagnostics`; the end's report and `~CBuildDatabase`'s messages, `finish`)
+/// is written at once and a failed write is dropped, as NCBI's handler drops it, except a write
+/// that meets a pipe whose reader has closed it, where SIGPIPE ends NCBI's process at the post
+/// (NCBI BLAST+ 2.17.0 makeblastdb with its standard error such a pipe and no `-logfile`, or
+/// `-logfile /dev/stdout` or `/dev/stderr` on it; line RG item T8c round 4): the command line's run
+/// ends there (`ofstream::end_at_closed_pipe`), every later post is dropped, the build stops
+/// before its next sequence, its `EndBuild` or its log's next line (`build_db::stop_at_closed_pipe`,
+/// `CoutLog`, `LogLines`), and the exit status is 0 (`finish`; PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+/// exception 10). A library run or a run of LOSAT Web is no process that the signal ends: its
+/// posts are dropped as any failed write, and the run keeps its own result.
+struct Posts<'a>(&'a mut dyn Write);
+
+impl Posts<'_> {
+    /// Notes a write's error: one of a closed pipe ends the run.
+    fn note(result: std::io::Result<()>) {
+        if let Err(error) = result {
+            if ends_like_sigpipe(&error) {
+                end_at_closed_pipe();
+            }
+        }
+    }
+}
+
+impl Write for Posts<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if !ended_at_closed_pipe() {
+            Self::note(self.0.write_all(buf));
+        }
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        if !ended_at_closed_pipe() {
+            Self::note(self.0.flush());
+        }
         Ok(())
     }
 }
@@ -1761,7 +1833,12 @@ struct LogLines<'a> {
 }
 
 impl Write for LogLines<'_> {
+    /// After the end at a post that met a closed pipe (`Posts`), a write or a flush writes
+    /// nothing and gives the error of a closed pipe, as `CoutLog`.
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         let mut rest = buf;
         while let Some(at) = rest.iter().position(|&byte| byte == b'\n') {
             self.line.extend_from_slice(&rest[..=at]);
@@ -1774,6 +1851,9 @@ impl Write for LogLines<'_> {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
+        if ended_at_closed_pipe() {
+            return Err(std::io::ErrorKind::BrokenPipe.into());
+        }
         if !self.line.is_empty() {
             let line = std::mem::take(&mut self.line);
             self.file.write_all(&line)?;
@@ -1783,22 +1863,31 @@ impl Write for LogLines<'_> {
 }
 
 /// The error message and the exit code of a build, then the messages of
-/// `~CBuildDatabase` (`end_messages`); nothing after a closed pipe.
+/// `~CBuildDatabase` (`end_messages`), to the run's diagnostic stream (`Posts`); nothing after a
+/// closed pipe. Where the report or a message met a closed pipe, the run ends there with exit
+/// status 0, as SIGPIPE ends NCBI's process (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10),
+/// but for an argument error, which keeps its exit status 1 as the reader's do (version 1.19:
+/// NCBI's `-taxid_map` and `-logfile` that are not accessible), and LOSAT's refusals, which keep
+/// theirs (`ncbi_app::Diag::refuse`).
 fn finish(result: Result<(), MakedbError>, end_messages: &[Vec<u8>], err: &mut dyn Write) -> i32 {
-    let status = match result {
-        Ok(()) => 0,
+    let (status, kept) = match result {
+        Ok(()) => (0, false),
         // A closed pipe ends the run where SIGPIPE ends NCBI's process: no message, and none of
         // `~CBuildDatabase`'s (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10).
         Err(error) if error.is_closed_pipe() => return error.exit_code(),
         Err(error) => {
             let _ = err.write_all(&catch_all_report(&error));
-            error.exit_code()
+            let kept = matches!(error, MakedbError::Argument(_)) || is_losat_error(&error);
+            (error.exit_code(), kept)
         }
     };
     for message in end_messages {
         let _ = err.write_all(&[message.as_slice(), b"\n"].concat());
     }
-    status
+    match ended_at_closed_pipe() && !kept {
+        true => 0,
+        false => status,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-263

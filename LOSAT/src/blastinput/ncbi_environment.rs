@@ -1471,13 +1471,21 @@ impl DiagTarget {
     /// enough: makeblastdb writes its log through the target's file while its diagnostics go to the
     /// target (`writedb::makeblastdb::run_with`).
     pub fn write_text(&self, text: &[u8], stderr: &mut dyn Write) {
+        let _ = self.try_write_text(text, stderr);
+    }
+
+    /// `write_text`, with the error of the write: makeblastdb's diagnostic stream reads it, as a
+    /// post that meets a pipe whose reader has closed ends NCBI's process by SIGPIPE
+    /// (`writedb::makeblastdb::Posts`); the standard error is flushed also after a failed write.
+    pub fn try_write_text(&self, text: &[u8], stderr: &mut dyn Write) -> std::io::Result<()> {
         match self.place() {
-            TextPlace::LogFile => self.write_to_file(text),
+            TextPlace::LogFile => self.try_write_to_file(text),
             TextPlace::StandardError => {
-                let _ = stderr.write_all(text);
-                let _ = stderr.flush();
+                let written = stderr.write_all(text);
+                let flushed = stderr.flush();
+                written.and(flushed)
             }
-            TextPlace::Nowhere => {}
+            TextPlace::Nowhere => Ok(()),
         }
     }
 

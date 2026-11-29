@@ -144,7 +144,11 @@
   organism report where they read what NCBI finds by the id, psiblast's rounds that make the next
   PSSM; with outfmt 5 also the id of a later batch's query, which NCBI searches as the database
   sequence), and in outfmt 0 too a display id that is such an id, which LOSAT wrote as the
-  sequence's own (row "A Seq-align id or display id" below); the rest of this history
+  sequence's own (row "A Seq-align id or display id" below); on 2026-11-29 line RG (series D) item
+  `d18once` wrote the organism report (outfmt 18) for a sequence with a definition line without a
+  Seq-id once per subject, at its first HSP, per the Owner's answer of 2026-11-28 to question
+  Q-D1c1cb-18 (`PD-LOSAT-NCBI-DEFECTS` approved exception 39, version 1.137), removing that refusal
+  across all search programs and profile databases; the rest of this history
   under the maintainer's standing delegation (Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07))
 - Status: Accepted by the maintainer on 2026-10-12, after the probe and design of the
@@ -1230,7 +1234,6 @@ a result that LOSAT does not reproduce.
 | In a query batch whose prefetch `PRE_FETCH_SEQS_LIMIT` turns off (0 or below, or a value below the batch's number of Seq-aligns): a Seq-align id that an id of another sequence matches weakly, as in the row above, in any letter case and across the alternatives (`tpg|X.1|NAME` and `prf||NAME`). In version 4 where the lookup of the Seq-align id or of its name alone finds such a sequence; in version 5 an accession without a version where the lookup finds a version of it, and any Seq-align id with a name or of `pir` or `prf` (version 5 keys a name only in its own letter case and only without an accession, and a `pir` or `prf` id by its FASTA text) | 0, 5, 6, 7, 10, 13 to 17, 20 | It reads the batch's reported sequences one by one (the prefetch of a batch loads each by its own id), and where it has read that other sequence first, it writes that sequence's names (in BLASTP also its identities; psiblast's PSSM also reads its letters) | 2 |
 | A stored Seq-id with a byte outside ' ' to '~', or a stored title with such a byte in the remaining refused cases of `PD-LOSAT-NCBI-DEFECTS` 1.120 (makeblastdb stores `#` for such a byte; line RG-KB item 9(b)) | stored Seq-id: every format; stored title (except a query batch that ends at a header NCBI cannot read, which writes NCBI's `Error: (803.7)` messages then NCBI's error in any format of all eight search programs): every format for `psiblast`, `rpsblast` and `rpstblastn`, formats other than 8, 9, 11 and 12 (or 8, 9 and 12 with `PRE_FETCH_SEQS_LIMIT=2147483647`), searches with a seqid, GI or taxid list or an alias/volume list or OID mask, or a query batch with a UTF8String header warning | Prints `#` and an error message (`Error: (803.7)`) each time it reads the line, exit 0 | 2 |
 | A definition line without a Seq-id (makeblastdb writes none) that no list of the search erases, in a sequence with a Seq-id in another line (the paragraph below the table): the `sallacc` of each row of the sequence | 6, 7, 10, 20 with `sallacc` | Stops at the row's `sallacc` after its earlier fields (null pointer, exit 255) | 3 |
-| The same line in the organism report | 18 | Stops at that line for each HSP of the sequence and shows the lines before it once per HSP (Owner question Q-D1c1cb-18 of line RG item D1c-1c-b) | 2 |
 | An outfmt 0 description id of 65 bytes or more | 0 | Pads the line without end, from 65 bytes with a title of 3 bytes or more, from 67 with any title | 3 |
 | A protein title of punctuation that `x_CleanAndCompress` reads past | 0; tabular formats for an `lcl|Subject_N` id | Crashes | 3 |
 | A title in no encoding that NCBI recognises (or the name in the taxonomy database from which NCBI makes an empty title, or which `x_AdjustProteinTitleSuffix` writes at the end of a protein title ending in ` [ ]`), for an `lcl|Subject_N` id: the rows that `SetSubjectId` cannot make (the subject Bioseq's ids hold that id), and the first row of a query's report that either `SetSubjectId` or `x_SetSubjectIds` cannot make (`sallseqid`, `sallgi` or `sallacc` of a sequence whose definition line with that id follows one with another id): `x_SetTaxInfo` comes after them in the same `try` and never runs (`tabular.cpp:839-854`) | 6, 7, 10, 20 with `sacc` or `saccver` (the default fields of 6, 7, 10); `staxid` in such a first row | Stops at the row's `sacc` or `saccver` (null pointer, exit 255); prints an uninitialised `staxid` | 3 |
@@ -1240,23 +1243,40 @@ places (its scope, its data loader, its lookup or its prefetch) give another dat
 holder, for its Seq-align id, LOSAT writes NCBI's record of the holder in outfmt 5, 6, 7, 10, 13 to
 16, 18 and 20 of BLASTP, psiblast, BLASTN, BLASTX, TBLASTN and TBLASTX: the ids and title of the
 holder's definition line that NCBI loaded it by, its other lines, tax ids, length and letters, with
-the subject's coordinates and scores (rows `db.hr2.*` and the rows that hr-2 re-froze). It still
-refuses, naming the holder, outfmt 0 to 4 and 17; a holder shorter than the subject's aligned range
-in BLASTX (in TBLASTN and TBLASTX, of another length); a holder of other letters in a TBLASTN table
-that prints identities without its rows; a table whose only field of the subject is `slen` where a
-batch's prefetch is off; a subject whose own lookup gives the holder first (`FoundInstead::Sequence`:
-the holder's volume comes first in NCBI's order of the `-db` list); a subject that one of its loads
-gives as itself or as a failing lookup; a
-load whose line is not known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String
-header; taxonomy database texts where the subject's or the holder's lines have a tax id that a
-lookup writes them for (any tax id for the texts of opening, one of the offset error's slot of the
-volume's cache); a subject or a holder whose Seq-align id the scope of a `-parse_deflines` query
-finds (NCBI writes the query's record for the subject, or never loads the holder); a holder whose
-lines do not hold the Seq-align id or hold it only as an id of another type of the same accession;
-and a holder whose own Seq-align id is the subject's in other letter case only. The holder's record
-is read by its ordinal id, also where an earlier query batch reported it (BLASTX's batches). The
-library's record of the subject (`ReportedSubject`) gives the holder's `saccver` and length, as the
-tables do.
+the subject's coordinates and scores (rows `db.hr2.*` and the rows that hr-2 re-froze); and, since
+item hr-2b (2026-11-28), in the pairwise reports, outfmt 0 to 4 (rows `db.hr2.*.0`, `.1`, `.3`):
+there NCBI's description line writes the title of the Bioseq that its second lookup, by the line's
+display id, gives (showdefline.cpp: the walk follows that lookup in the same places), and outfmt 1
+to 4 write the subjects of one Bioseq as one sequence, whose rows follow each other (CAlnMix groups
+the alignments by Bioseq handle: one by one, one sequence by one loaded line of the scope; in a
+prefetched batch, one Seq-align id; the copies of one record in two databases, whose one Seq-align
+id the scope answers once, are one Bioseq too, also where a hit of another sequence sorts between
+them, item hr2b3, and where `-num_alignments` leaves out the copy that the batch loaded first, item
+hr2b4). Since item hr2b4, where a subject's load throws at its description line and its alignment's
+later load gives the holder (the prefetch off), the description line writes the line of NCBI's
+`catch` (the Seq-align id and `Unknown`) and the alignment the holder's record; and TBLASTN's outfmt
+0 to 4 count the identities of a holder of other letters on the holder's letters, as NCBI counts the
+rows. It still refuses, naming the holder, outfmt 17; a holder shorter than the subject's aligned
+range in BLASTX (in TBLASTN and TBLASTX, of another length); a holder of other letters in a TBLASTN
+table that prints identities without its rows; a description line whose second lookup gives a Bioseq
+that LOSAT does not know; rows of outfmt 1 to 4 whose merge LOSAT does not know (a held subject's
+Bioseq loaded as its own record by two Seq-align ids, by another line than its record's, or by a
+load whose sequence or line LOSAT does not know; held subjects of one Bioseq by two Seq-align ids
+without an own load; a held subject whose rows in two queries or batches are two sequences' rows); a
+table whose only field of the subject is `slen` where a batch's prefetch is off; a subject whose own
+lookup gives the holder first (`FoundInstead::Sequence`: the holder's volume comes first in NCBI's
+order of the `-db` list); a subject that one of its loads gives as itself or as a failing lookup
+(but the description line's throw above); a load whose line is not known (`ShownBy::Order`, hr-1's
+ties); a positive id list; a UTF8String header; taxonomy database texts where the subject's or the
+holder's lines have a tax id that a lookup writes them for (any tax id for the texts of opening, one
+of the offset error's slot of the volume's cache); a subject or a holder whose Seq-align id the
+scope of a `-parse_deflines` query finds (NCBI writes the query's record for the subject, or never
+loads the holder); a holder whose lines do not hold the Seq-align id or hold it only as an id of
+another type of the same accession; and a holder whose own Seq-align id is the subject's in other
+letter case only. The holder's record is read by its ordinal id, also where an earlier query batch
+reported it (BLASTX's batches; TBLASTX's batches whose reports are a call of their own read such a
+holder's letters then, `tblastx::database::written_letters`, item hr2b6). The library's record of the subject (`ReportedSubject`) gives the
+holder's `saccver` and length, as the tables do.
 
 A definition line without a Seq-id (a hand-edited database: makeblastdb writes none; under any list,
 also one left without ids or taxids, NCBI's header read erases such a line and LOSAT does the same:
@@ -1276,7 +1296,10 @@ the display id or the walk after the title meets it before the text passes 4096 
 `Hit` is the Seq-align id's FASTA form, `Unknown`, `Unknown` and length 0 where a titled line without
 one (an empty title counts) follows the first titled line, its HSPs as always; XML2 and JSON keep
 the `HitDescr` of the lines before the first such line, with their taxonomy, and then the Seq-align
-id alone, with the sequence's length; the tabular formats print `Unknown` in `sallseqid`, 0 in
+id alone, with the sequence's length; the organism report (outfmt 18, text and `-html`) writes the
+rows of the lines before the first such line once per subject with its first HSP's scores (none
+where the first line lacks one; `PD-LOSAT-NCBI-DEFECTS` approved exception 39, version 1.137:
+rows `db.il.*.18`, `db.il.bp.x1.q1.h18`); the tabular formats print `Unknown` in `sallseqid`, 0 in
 `sallgi` and `N/A` for an untitled line in `salltitles`, and are refused only at `sallacc` (the
 table above), after the reports of the query batches before, which NCBI writes before it stops
 there (rows `db.il.*.qab1.rej.6`, `db.il.ps.ln.qa*.rej.6`, `db.il.bp.x1.q01b1.rej.6`; so does every

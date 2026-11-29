@@ -1,0 +1,39 @@
+{
+  "files": [
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_auxiliary_recheck.yml",
+      "remote_path": ".github/workflows/experimental-integrated-auxiliary-recheck.yml",
+      "bytes": 11023,
+      "sha256": "1cb74efc26bb03f91d1715c4cc11e47601745871e3a5f50283a799107ca2c5d8",
+      "git_blob_sha1": "6406404fb3e2b3417b6659053a75d1c39d17c83c"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/ci_auxiliary_recheck.py",
+      "remote_path": "docs/evidence/adjusted_tables_20261129/ci_auxiliary_recheck.py",
+      "bytes": 27363,
+      "sha256": "e1ed2e6adf381975181b1ea9610d3d16b9b43082b89f870b79ecca5dc53cd9f5",
+      "git_blob_sha1": "2ef9413dfe17d185c0bde2079443fdcb6ca89275"
+    }
+  ],
+  "branch": "experiment/ncbi-compatible-integrated-20261129",
+  "runtime_reference_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+  "required_execution_parent": "909486b78e1ea5f731072f63cac073dfdbece43c",
+  "trigger": "push own workflow path only",
+  "formal_repeated": false,
+  "concurrency_group": "losat-integrated-auxiliary-recheck-20261129",
+  "runtime_equivalence": [
+    "15 selected crate files SHA256 matched to original native artifact before formatting",
+    "complete LOSAT git tree OID equality plus git diff --exit-code before formatting",
+    "native post-format diff and source hashes saved separately"
+  ],
+  "source_hash_reference_artifact_id": 15299117090,
+  "static_validation": [
+    "YAML parse and job/trigger/concurrency assertions",
+    "all run blocks bash -n",
+    "all actions pinned to 40 hex SHA",
+    "helper Python AST",
+    "reviewed helper diff: exact protein wrapper plus metadata and source equality checks"
+  ],
+  "original_failures_preserved": "results-candidate/{native-gate,wasm-gate}",
+  "recheck_results_directory": "results-candidate-recheck"
+}

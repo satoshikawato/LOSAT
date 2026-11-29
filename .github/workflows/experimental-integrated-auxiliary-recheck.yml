@@ -1,0 +1,194 @@
+name: Experimental integrated auxiliary recheck
+on:
+  push:
+    branches: [experiment/ncbi-compatible-integrated-20261129]
+    paths:
+      - .github/workflows/experimental-integrated-auxiliary-recheck.yml
+permissions:
+  contents: read
+concurrency:
+  group: losat-integrated-auxiliary-recheck-20261129
+  cancel-in-progress: false
+env:
+  RUNTIME_SOURCE_COMMIT: 909486b78e1ea5f731072f63cac073dfdbece43c
+jobs:
+  native_auxiliary:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      LC_ALL: C
+      LANG: C
+      TZ: UTC
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - name: Checkout unchanged runtime and revised helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Match original candidate source hashes before formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          expected = {
+              "LOSAT/.cargo/config.toml": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+              "LOSAT/Cargo.lock": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+              "LOSAT/Cargo.toml": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+              "LOSAT/src/algorithm/blastp/blast_engine.rs": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+              "LOSAT/src/algorithm/blastp/gapalign.rs": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+              "LOSAT/src/utils/xdrop_adjtable_tests.rs": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+              "LOSAT/src/utils/xdrop_simd.rs": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+              "LOSAT/src/utils/xstats.rs": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+              "LOSAT/src/wording.rs": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+              "LOSAT/tests/check_foreign_quotes.py": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+              "LOSAT/tests/check_pure_rust_runtime_boundary.py": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+              "LOSAT/tests/losat_wording.py": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+              "LOSAT/tests/run_losat_wasi.js": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+              "LOSAT/tests/wasi_artifact.js": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+              "LOSAT/tests/wasi_files.js": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584"
+          }
+          folder = pathlib.Path('evidence/native-gate')
+          folder.mkdir(parents=True, exist_ok=True)
+          files = []
+          for name, wanted in expected.items():
+              path = pathlib.Path(name)
+              actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+              files.append({'path': name, 'expected_sha256': wanted, 'actual_sha256': actual, 'match': actual == wanted})
+          record = {'reference_source_commit': '909486b78e1ea5f731072f63cac073dfdbece43c',
+                    'execution_commit': os.environ['GITHUB_SHA'], 'reference_artifact_id': 15299117090,
+                    'reference_artifact_zip_sha256': '7b1f5ca7bf5d8914f89a725df85cd02aa583d5c8ff4710de001d9ee2104b8be9',
+                    'reference_file': 'source-before-format.json', 'scope': '15 selected crate files before any rustfmt repair; helper also checks the complete LOSAT tree and diff',
+                    'status': 'pass' if all(item['match'] for item in files) else 'fail', 'files': files}
+          (folder / 'source-hash-equivalence.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+          print('SOURCE_HASH_EQUIVALENCE_JSON ' + json.dumps(record, sort_keys=True), flush=True)
+          assert record['status'] == 'pass', 'source differs from the formal-candidate artifact'
+          PY
+      - name: Rust 1.92 with formatter
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Isolated native unit and diagnostic caches
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: auxiliary-native-v1
+          workspaces: |
+            LOSAT -> ../targets/aux-native-unit
+            LOSAT -> ../targets/aux-native-diag
+          cache-workspace-crates: true
+          cache-bin: false
+      - name: Formatter evidence, narrow native gates, and real CBS cache-use counts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 docs/evidence/adjusted_tables_20261129/ci_auxiliary_recheck.py \
+            --mode native --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/native-gate"
+      - name: Preserve small native gate evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-native-recheck-${{ github.sha }}
+          path: evidence/native-gate/
+          if-no-files-found: error
+          retention-days: 1
+
+  wasm_auxiliary:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: "0"
+      NODE_NO_WARNINGS: "1"
+      LC_ALL: C
+      LANG: C
+      TZ: UTC
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    steps:
+      - name: Checkout unchanged runtime and revised helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Match original candidate source hashes before formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          expected = {
+              "LOSAT/.cargo/config.toml": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+              "LOSAT/Cargo.lock": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+              "LOSAT/Cargo.toml": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+              "LOSAT/src/algorithm/blastp/blast_engine.rs": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+              "LOSAT/src/algorithm/blastp/gapalign.rs": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+              "LOSAT/src/utils/xdrop_adjtable_tests.rs": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+              "LOSAT/src/utils/xdrop_simd.rs": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+              "LOSAT/src/utils/xstats.rs": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+              "LOSAT/src/wording.rs": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+              "LOSAT/tests/check_foreign_quotes.py": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+              "LOSAT/tests/check_pure_rust_runtime_boundary.py": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+              "LOSAT/tests/losat_wording.py": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+              "LOSAT/tests/run_losat_wasi.js": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+              "LOSAT/tests/wasi_artifact.js": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+              "LOSAT/tests/wasi_files.js": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584"
+          }
+          folder = pathlib.Path('evidence/wasm-gate')
+          folder.mkdir(parents=True, exist_ok=True)
+          files = []
+          for name, wanted in expected.items():
+              path = pathlib.Path(name)
+              actual = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+              files.append({'path': name, 'expected_sha256': wanted, 'actual_sha256': actual, 'match': actual == wanted})
+          record = {'reference_source_commit': '909486b78e1ea5f731072f63cac073dfdbece43c',
+                    'execution_commit': os.environ['GITHUB_SHA'], 'reference_artifact_id': 15299117090,
+                    'reference_artifact_zip_sha256': '7b1f5ca7bf5d8914f89a725df85cd02aa583d5c8ff4710de001d9ee2104b8be9',
+                    'reference_file': 'source-before-format.json', 'scope': '15 selected crate files before any rustfmt repair; helper also checks the complete LOSAT tree and diff',
+                    'status': 'pass' if all(item['match'] for item in files) else 'fail', 'files': files}
+          (folder / 'source-hash-equivalence.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+          print('SOURCE_HASH_EQUIVALENCE_JSON ' + json.dumps(record, sort_keys=True), flush=True)
+          assert record['status'] == 'pass', 'source differs from the formal-candidate artifact'
+          PY
+      - name: Rust 1.92 with serial WASI target
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+      - name: Node used by existing WASI CI
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.21.0
+      - name: Separate serial test and command caches
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: auxiliary-wasm-v1
+          workspaces: |
+            LOSAT -> ../targets/aux-wasm-unit
+            LOSAT -> ../targets/aux-wasm-command
+          cache-workspace-crates: true
+          cache-bin: false
+      - name: Serial WASI units and full viral CBS search against live NCBI
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 docs/evidence/adjusted_tables_20261129/ci_auxiliary_recheck.py \
+            --mode wasm --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/wasm-gate"
+      - name: Preserve small serial WASI evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-wasm-recheck-${{ github.sha }}
+          path: evidence/wasm-gate/
+          if-no-files-found: error
+          retention-days: 1

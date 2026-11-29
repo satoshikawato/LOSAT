@@ -751,6 +751,22 @@ impl Kept {
             Self::Raw => 0.0,
         }
     }
+
+    /// An HSP's identities and positives as the redo hands them back, the engine's counts that
+    /// the Seq-aligns show: `counted` (`s_ComputeNumIdentities`'s) for a significant list, 0 and 0
+    /// (`Blast_HSPInit`'s) for a raw list, whose reports count its letters
+    /// (`blastp::blast_engine::recount_shown_identities`). The one owner of those counts for
+    /// every redo that builds the lists: the X-drop and Smith-Waterman redo of a protein subject
+    /// and the redo of windows.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
+    #[inline(always)]
+    pub(crate) fn counts(self, counted: impl FnOnce() -> (usize, usize)) -> (usize, usize) {
+        match self {
+            Self::Normalized => counted(),
+            Self::Raw => (0, 0),
+        }
+    }
 }
 
 impl RedoMatch<'_> {
@@ -871,6 +887,7 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
+            (hsp.num_ident, hsp.num_positives) = kept.counts(|| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
             hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k);
@@ -1118,16 +1135,15 @@ impl RedoMatch<'_> {
                 kind.frame_letters(subject, align.frame),
                 self.matrix,
             );
-            // The engine's counts, which the Seq-aligns show (see `translation_buffer_counts`):
-            // none for a raw list, whose reports count the letters
-            // (`blastp::blast_engine::recount_shown_identities`).
-            (hsp.num_ident, hsp.num_positives) = match kept {
-                Kept::Normalized if C::SUBJECT_IS_TRANSLATED => {
+            // The engine's counts, which the Seq-aligns show (`Kept::counts`; a translated
+            // subject's on the translation buffer, `translation_buffer_counts`).
+            (hsp.num_ident, hsp.num_positives) = kept.counts(|| {
+                if C::SUBJECT_IS_TRANSLATED {
                     translation_buffer_counts::<C>(&hsp, run.query_nomask, subject, self.matrix)
+                } else {
+                    (hsp.num_ident, hsp.num_positives)
                 }
-                Kept::Normalized => (hsp.num_ident, hsp.num_positives),
-                Kept::Raw => (0, 0),
-            };
+            });
             hsp.e_value = e_value;
             hsp.num = num;
             hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k);

@@ -164,6 +164,9 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// its rows and keeps the traceback's count, which opens NCBI's alignment block for `nident`
 /// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The roles are swapped already
 /// (`swap_roles`: query offsets on the user query, subject offsets on the profile).
+/// An HSP whose engine counted none (`BlastpHsp::engine_counted_none`: a list that the redo hands
+/// back raw) keeps its counts of 0: the reports' recount counts its identities and positives on the
+/// letters and its Seq-align keeps 0 (`blastp::blast_engine::recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-1007
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2140
@@ -182,6 +185,9 @@ pub(super) fn formatter_identities<'l>(
             let Some(ops) = hsp.gap_info.as_ref() else {
                 continue;
             };
+            if hsp.engine_counted_none() {
+                continue;
+            }
             // The letters as read of the HSP's query context (its frame).
             let Some(nomask) = query.context(hsp.query_frame).aa_seq_nomask else {
                 continue;

@@ -87,3 +87,16 @@ fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
         (28.0 * (0.267 / 32.0) * 32.0 - -3.34) / std::f64::consts::LN_2
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733 (cited at
+// `Kept::counts`): a significant list's identities and positives are counted, a raw list's are
+// `Blast_HSPInit`'s 0 and 0, which its Seq-aligns show; no count is made for a raw list.
+#[test]
+fn a_raw_list_hands_back_no_counts() {
+    use super::Kept;
+    assert_eq!(Kept::Normalized.counts(|| (188, 190)), (188, 190));
+    assert_eq!(
+        Kept::Raw.counts(|| unreachable!("a raw list is not counted")),
+        (0, 0)
+    );
+}

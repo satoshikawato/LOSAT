@@ -185,6 +185,17 @@ impl BlastpHsp {
             .map(PhiOccurrenceIndex)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
+    /// Whether the engine counted none of the HSP's identities and positives (0 and 0): the HSPs
+    /// of a list that RPS-BLAST's composition-based redo hands back raw (`redo1::Kept::counts`),
+    /// whose Seq-aligns show `num_ident` 0 and whose reports count the letters
+    /// (`blast_engine::recount_shown_identities`). The counts of an HSP that the engine counted
+    /// and that are 0 and 0 come out of that recount as 0 and 0 again.
+    #[inline]
+    pub(crate) fn engine_counted_none(&self) -> bool {
+        (self.num_ident, self.num_positives) == (0, 0)
+    }
+
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478-478
     /// The gap columns: the alignment's columns that are neither identities nor mismatches, as
     /// the default report's mismatches are the columns of neither (`Hit::gap_letters`).

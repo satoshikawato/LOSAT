@@ -3659,9 +3659,8 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// report reads that `num_ident` back for `-sorthits` and `-sorthsps`
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
 /// kept in `engine_counts` first. An HSP whose engine counted no identities and positives
-/// (rpsblast's list that its composition-based redo hands back raw, `redo1::Kept::Raw`: 0 and 0)
-/// is counted from its letters, its engine counts 0; the letters of an HSP that the engine counted
-/// and that counts 0 and 0 give 0 and 0 again.
+/// (`BlastpHsp::engine_counted_none`: rpsblast's list that its composition-based redo hands back
+/// raw, `redo1::Kept::counts`) is counted from its letters, its engine counts 0.
 ///
 /// With `held` (the letters of the holders whose records the reports write for subjects,
 /// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
@@ -3721,8 +3720,7 @@ fn recount_shown_identities<const PHI: bool>(
                 } else {
                     query.recounted() || subject.recounted()
                 };
-            let uncounted = (hsp.num_ident, hsp.num_positives) == (0, 0);
-            if !recounted && !uncounted {
+            if !recounted && !hsp.engine_counted_none() {
                 continue;
             }
             let implicit = [GapEditOp::Sub(hsp.length as u32)];

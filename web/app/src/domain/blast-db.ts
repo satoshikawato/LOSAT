@@ -13,7 +13,12 @@ export const NO_TAXID_EXPANSION_FLAG = '-no_taxid_expansion';
 export const TAXDB_INDEX_FILE = 'taxdb.bti';
 export const TAXDB_DATA_FILE = 'taxdb.btd';
 export const TAXONOMY_SQLITE_FILE = 'taxonomy4blast.sqlite3';
-const AUX_TAXONOMY_FILES = [TAXDB_INDEX_FILE, TAXDB_DATA_FILE, TAXONOMY_SQLITE_FILE] as const;
+/**
+ * The extensions of a GI-indexed mask's index, offset and data files (`makeblastdb -gi_mask`) that a little-endian host
+ * reads, the browser's engine and the command line on x86-64 and arm64 (LOSAT `seqdb/gi_mask.rs` `EXTENSIONS`): a mask of
+ * several data volumes has `<mask>.NN.gnd`. The big-endian files (`.gmi`, `.gmo`, `.gmd`) are not read.
+ */
+const GI_MASK_EXTENSIONS = ['gni', 'gno', 'gnd'] as const;
 
 /** Safety cap for reading small `.nal`/`.pal` alias text files during folder discovery. */
 const MAX_ALIAS_BYTES = 256 * 1024;
@@ -188,17 +193,19 @@ export interface BlastDbCandidate {
   readonly title?: string;
   /** Component volumes listed in `DBLIST` (for alias files). */
   readonly volumes?: readonly string[];
+  /** The GI-indexed masks named in the alias file's `MASKLIST` (`makeblastdb -gi_mask`), which a search of it reads. */
+  readonly giMasks?: readonly string[];
   /** An alias of the pick lists this database in its `DBLIST`: the alias, not this member, is the default. */
   readonly listed?: true;
 }
 
 export type DirectoryEntries = readonly DirectoryFile[];
 
+/** The taxonomy files that a search of a database finds along the search path (`searchPathFiles`). */
 export interface BlastDbTaxonomy {
+  /** `taxdb.bti` and the `taxdb.btd` beside it. */
   readonly taxdb: boolean;
   readonly sqlite: boolean;
-  /** Present auxiliary taxonomy files in the database's own folder. */
-  readonly entries: DirectoryEntries;
 }
 
 export interface BlastDbDiscovery {
@@ -215,8 +222,10 @@ export interface BlastDbDiscovery {
 export interface AssembledSearchDirectory {
   readonly files: DirectoryEntries;
   /**
-   * Relative folder of the selected `-db` whose auxiliary taxonomy files were mounted at the
-   * run directory root (`/work`); CLI reproduction commands prepend `BLASTDB=<blastdbEnv>`.
+   * The folders of the selected `-db` where its search finds the files that NCBI looks for by name along its search path
+   * (`searchPathFiles`), nearest the database first, `:` between them: the command line's `BLASTDB`. CLI reproduction
+   * commands prepend `BLASTDB=<blastdbEnv>`, and the run's engine has it in its environment (EngineRunRequest.blastdb),
+   * so that the run looks for every file along the path of its command.
    */
   readonly blastdbEnv?: string;
 }
@@ -342,15 +351,26 @@ export class RunDirectoryBuilder {
 }
 
 /**
- * The `TITLE` and the `DBLIST` names of a BLAST `.nal` or `.pal` alias file, as NCBI's SeqDB reads them: its lines by
+ * The `TITLE`, the `DBLIST` names and the `MASKLIST` names of a BLAST `.nal` or `.pal` alias file, as NCBI's SeqDB reads them: its lines by
  * `aliasValues`, and `DBLIST`'s value as a SeqDB name list (`seqdbNames`: only a space separates two names, a double
  * quote starts or ends one), each name with its backslashes read as slashes (SeqDB's `SeqDB_ConvertOSPath`).
  */
-export function parseAliasMetadata(text: string): { readonly title?: string; readonly dblist: readonly string[] } {
+export function parseAliasMetadata(text: string): {
+  readonly title?: string;
+  readonly dblist: readonly string[];
+  readonly masklist?: readonly string[];
+} {
   const values = aliasValues(text);
   const title = values.get('TITLE');
   const dblist = seqdbNames(values.get('DBLIST') ?? '').map((name) => name.replaceAll('\\', '/'));
-  return title === undefined || title === '' ? { dblist } : { title, dblist };
+  // `MASKLIST`'s names as NCBI splits them (a SeqDB name list, LOSAT `seqdb/alias.rs` `gi_mask_list`), each a file name
+  // as it is written: NCBI looks for `<name>.gni` along its search path without changing the name's backslashes.
+  const masklist = seqdbNames(values.get('MASKLIST') ?? '');
+  return {
+    ...(title === undefined || title === '' ? {} : { title }),
+    dblist,
+    ...(masklist.length === 0 ? {} : { masklist }),
+  };
 }
 
 /**
@@ -496,8 +516,8 @@ export async function discoverBlastDatabases(picked: readonly File[], relativeNa
   const names = files.map((entry) => entry.name);
   const initial = discoverBlastDatabaseNames(names);
 
-  // Read alias metadata (`TITLE`, `DBLIST`) for the picker's words.
-  const aliasMeta = new Map<string, { readonly title?: string; readonly dblist: readonly string[] }>();
+  // Read alias metadata (`TITLE`, `DBLIST`) for the picker's words, and `MASKLIST` for the search's run directory.
+  const aliasMeta = new Map<string, ReturnType<typeof parseAliasMetadata>>();
 
   for (const item of initial) {
     if (item.entry !== 'alias') continue;
@@ -547,6 +567,7 @@ export async function discoverBlastDatabases(picked: readonly File[], relativeNa
         ...item,
         ...(meta.title === undefined ? {} : { title: meta.title }),
         ...(meta.dblist.length > 0 ? { volumes: Object.freeze([...meta.dblist]) } : {}),
+        ...(meta.masklist === undefined ? {} : { giMasks: Object.freeze([...meta.masklist]) }),
       });
     });
 
@@ -559,30 +580,103 @@ export async function discoverBlastDatabases(picked: readonly File[], relativeNa
 }
 
 /**
- * Auxiliary taxonomy files (`taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3`) present in the
- * selected database's own folder (never from unrelated sibling subfolders).
+ * The places where a search of the database `selectedName` of a pick finds a file by its name along NCBI's search path
+ * (the current directory, `BLASTDB`, the registry; `SeqDB_ResolveDbPath`), in NCBI's order: the run directory's root
+ * (`''`, the command line's current directory), then the folders of the database's path, its own first and then each
+ * folder above it up to the pick's top folder (`a/b/db`: `a/b`, `a`), which the command line's `BLASTDB` holds. A
+ * folder whose path has a `:` is left out: NCBI splits `BLASTDB` at `:`, so it cannot be one of its folders.
  */
-export function databaseTaxonomy(discovery: BlastDbDiscovery, selectedName: string): BlastDbTaxonomy {
-  const dbDir = parentDir(selectedName);
-  const byName = new Map(discovery.files.map((entry) => [entry.name, entry]));
-  const present: DirectoryFile[] = [];
-  let hasBti = false;
-  let hasBtd = false;
-  let hasSqlite = false;
+function searchPlaces(selectedName: string): readonly string[] {
+  const parts = parentDir(selectedName).split('/');
+  const folders: string[] = [];
+  for (let end = parts.length; end > 0 && parts[0] !== ''; end--) folders.push(parts.slice(0, end).join('/'));
+  return ['', ...folders.filter((folder) => !folder.includes(':'))];
+}
 
-  for (const aux of AUX_TAXONOMY_FILES) {
-    const entry = byName.get(joinPath(dbDir, aux));
-    if (entry === undefined) continue;
-    present.push(entry);
-    if (aux === TAXDB_INDEX_FILE) hasBti = true;
-    else if (aux === TAXDB_DATA_FILE) hasBtd = true;
-    else if (aux === TAXONOMY_SQLITE_FILE) hasSqlite = true;
+/**
+ * The path of a pick that the file name `name` (`taxdb.bti`, `<mask>.gni` of a `MASKLIST` name) reads as from its folder
+ * `place`, as the file system looks a path up (run-directory.ts `lookup`): each name before the last is one of the pick's
+ * folders (`folders`), `.` and empty parts stay in the folder, and `..` goes to the folder above. `undefined` for an
+ * absolute name, a name that leaves the root (which the run directory cannot hold) and a name through a folder that the
+ * pick does not have.
+ */
+function pathFrom(folders: ReadonlySet<string>, place: string, name: string): string | undefined {
+  if (name.startsWith('/')) return undefined;
+  const parts = place === '' ? [] : place.split('/');
+  const names = name.split('/');
+  const last = names.pop()!;
+  for (const part of names) {
+    if (part === '' || part === '.') continue;
+    if (part !== '..') parts.push(part);
+    else if (parts.pop() === undefined) return undefined;
+    if (parts.length > 0 && !folders.has(parts.join('/'))) return undefined;
+  }
+  return last === '' || last === '.' || last === '..' ? undefined : [...parts, last].join('/');
+}
+
+/**
+ * The files of a pick that a search of its database `selectedName` finds by their names along NCBI's search path
+ * (`searchPlaces`), each name at the first place that holds it (`pathFrom`), never in a sibling folder: the taxonomy
+ * files (`taxdb.bti`, with the `taxdb.btd` beside it, LOSAT `seqdb/taxdb.rs`; `taxonomy4blast.sqlite3`) and the index,
+ * offset and data files of each GI-indexed mask of `giMasks` (the database alias file's `MASKLIST`, which makeblastdb
+ * names from its current directory, LOSAT `seqdb/gi_mask.rs`: `<mask>.gni`, `.gno`, `.gnd` or `<mask>.NN.gnd`; a name
+ * with `..` from a folder below the one it names). `names`: the names found. `blastdb`: the folders where a name was
+ * found outside the root, nearest the database first, `:` between them: the command line's `BLASTDB`. The run's engine
+ * has the same `BLASTDB` (EngineRunRequest.blastdb) and looks every file up itself, as the command does: these, and the
+ * others that NCBI looks for along its search path (a `DBLIST` member that the alias's folder does not hold, an index's
+ * volumes).
+ */
+function searchPathFiles(
+  discovery: BlastDbDiscovery,
+  selectedName: string,
+  giMasks: readonly string[],
+): { readonly names: ReadonlySet<string>; readonly blastdb?: string } {
+  const picked = new Set(discovery.files.map((entry) => entry.name));
+  const folders = new Set<string>();
+  for (const name of picked) for (let at = name.indexOf('/'); at !== -1; at = name.indexOf('/', at + 1)) folders.add(name.slice(0, at));
+  const places = searchPlaces(selectedName);
+  // Each name found, and the place that holds it.
+  const found = new Map<string, string>();
+  const lookUp = (name: string): void => {
+    if (found.has(name)) return;
+    const place = places.find((candidate) => {
+      const path = pathFrom(folders, candidate, name);
+      return path !== undefined && picked.has(path);
+    });
+    if (place !== undefined) found.set(name, place);
+  };
+
+  lookUp(TAXDB_INDEX_FILE);
+  const index = found.get(TAXDB_INDEX_FILE);
+  if (index !== undefined && picked.has(joinPath(index, TAXDB_DATA_FILE))) found.set(TAXDB_DATA_FILE, index);
+  lookUp(TAXONOMY_SQLITE_FILE);
+  for (const mask of giMasks) {
+    for (const extension of GI_MASK_EXTENSIONS) lookUp(`${mask}.${extension}`);
+    // The data volumes `<mask>.NN.gnd` of a mask written in several volumes, each looked up by its own name.
+    for (const place of places) {
+      const data = pathFrom(folders, place, `${mask}.gnd`);
+      if (data === undefined) continue;
+      const stem = data.slice(0, -'gnd'.length);
+      for (const name of picked) {
+        if (!name.startsWith(stem) || !name.endsWith('.gnd')) continue;
+        const volume = name.slice(stem.length, -'.gnd'.length);
+        if (/^\d{2,}$/.test(volume)) lookUp(`${mask}.${volume}.gnd`);
+      }
+    }
   }
 
+  const used = new Set(found.values());
+  const blastdb = places.filter((place) => place !== '' && used.has(place));
+  const names = new Set(found.keys());
+  return blastdb.length === 0 ? { names } : { names, blastdb: blastdb.join(':') };
+}
+
+/** The taxonomy files that a search of the database `selectedName` finds along NCBI's search path (`searchPathFiles`). */
+export function databaseTaxonomy(discovery: BlastDbDiscovery, selectedName: string): BlastDbTaxonomy {
+  const { names } = searchPathFiles(discovery, selectedName, []);
   return Object.freeze({
-    taxdb: hasBti && hasBtd,
-    sqlite: hasSqlite,
-    entries: Object.freeze(present),
+    taxdb: names.has(TAXDB_INDEX_FILE) && names.has(TAXDB_DATA_FILE),
+    sqlite: names.has(TAXONOMY_SQLITE_FILE),
   });
 }
 
@@ -618,9 +712,10 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
 
 /**
  * Builds the `DirectoryFile[]` mounted into `RunDirectory` for a search run:
- * - all picked files of the subject DB (with `taxdb.bti`, `taxdb.btd`, `taxonomy4blast.sqlite3`
- *   from the selected DB's own folder also mounted at root so NCBI's `SeqDB_ResolveDbPath` finds
- *   them in `/work`, recording `blastdbEnv` so CLI reproduction commands prepend `BLASTDB=<dir>`)
+ * - all picked files of the subject DB, at their paths, recording as `blastdbEnv` the folders where its search finds the
+ *   files that NCBI looks for by name along its search path (`searchPathFiles`: the taxonomy files and the GI masks of
+ *   the database's `MASKLIST`): CLI reproduction commands prepend `BLASTDB=<folders>`, and the run's engine has the
+ *   same `BLASTDB` (EngineRunRequest.blastdb)
  * - all picked files of BLASTN's `-filtering_db` repeats DB
  * - all picked DB filter list files (`-seqidlist`, `-taxidlist`, etc.), mounted at root by `file.name`
  *
@@ -629,7 +724,8 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
  * file (`name`, `size`, and `lastModified` equal) is mounted once.
  */
 export function assembleSearchDirectory(parts: {
-  readonly subjectDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string };
+  /** The database of `-db`: its pick, its name and its molecule type (whose alias file `-db` names: `.nal` or `.pal`). */
+  readonly subjectDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string; readonly kind: SequenceKind };
   readonly filterFiles?: Readonly<Record<string, File>>;
   readonly filteringDb?: { readonly discovery: BlastDbDiscovery; readonly selectedName: string };
   /** File-based query (`-in_pssm` or `-in_msa`) mounted at root by `file.name`. */
@@ -639,18 +735,11 @@ export function assembleSearchDirectory(parts: {
   let blastdbEnv: string | undefined;
 
   if (parts.subjectDb !== undefined) {
-    for (const entry of parts.subjectDb.discovery.files) dir.add(entry.name, entry.file);
-    // Alias auxiliary taxonomy files from the selected DB's own folder to root (`/work`)
-    // so `SeqDB_ResolveDbPath` resolves them as `BLASTDB=<dbDir>` does on the CLI.
-    const dbDir = parentDir(parts.subjectDb.selectedName);
-    if (dbDir !== '') {
-      const tax = databaseTaxonomy(parts.subjectDb.discovery, parts.subjectDb.selectedName);
-      for (const entry of tax.entries) {
-        const auxName = entry.name.slice(dbDir.length + 1);
-        dir.add(auxName, entry.file);
-        blastdbEnv = dbDir;
-      }
-    }
+    const { discovery, selectedName, kind } = parts.subjectDb;
+    for (const entry of discovery.files) dir.add(entry.name, entry.file);
+    // The folders on the search path of the command (`BLASTDB=<folders>`), which the run's engine is given too.
+    const giMasks = discovery.databases.find((db) => db.name === selectedName && db.kind === kind)?.giMasks ?? [];
+    blastdbEnv = searchPathFiles(discovery, selectedName, giMasks).blastdb;
   }
 
   if (parts.filteringDb !== undefined) {

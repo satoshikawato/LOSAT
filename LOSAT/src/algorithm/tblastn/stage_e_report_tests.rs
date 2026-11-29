@@ -131,6 +131,7 @@ fn initial_tabular_oracle_bytes() {
                 expect_value: 10.0,
                 max_target_seqs: 500,
                 query_records: &[],
+                query_repeats: (None, 0),
                 subject_set: Default::default(),
                 engine_positives: false,
                 culling_limit: 0,

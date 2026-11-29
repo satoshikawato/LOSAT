@@ -89,14 +89,52 @@ fn a_raw_list_keeps_the_scaled_score_and_a_bit_score_of_0() {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733 (cited at
-// `Kept::counts`): a significant list's identities and positives are counted, a raw list's are
-// `Blast_HSPInit`'s 0 and 0, which its Seq-aligns show; no count is made for a raw list.
+// `Kept::hand_back_counts`): a significant list's identities and positives are counted, a raw
+// list's are `Blast_HSPInit`'s 0 and 0, which its Seq-aligns show, and it is marked uncounted for
+// the reports' recount; no count is made for a raw list.
 #[test]
 fn a_raw_list_hands_back_no_counts() {
     use super::Kept;
-    assert_eq!(Kept::Normalized.counts(|| (188, 190)), (188, 190));
+    let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
+        identity: 0.0,
+        length: 190,
+        mismatch: 2,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 190,
+        s_start: 1,
+        s_end: 190,
+        e_value: 1e-5,
+        bit_score: 10.0,
+        num_ident: 188,
+        query_frame: 0,
+        query_length: 190,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 20,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: None,
+        num_positives: 190,
+    });
+    let mut normalized = hsp.clone();
+    Kept::Normalized.hand_back_counts(&mut normalized, |hsp| {
+        (hsp.num_ident - 1, hsp.num_positives - 1)
+    });
     assert_eq!(
-        Kept::Raw.counts(|| unreachable!("a raw list is not counted")),
-        (0, 0)
+        (
+            normalized.num_ident,
+            normalized.num_positives,
+            normalized.engine_uncounted
+        ),
+        (187, 189, false)
+    );
+    Kept::Raw.hand_back_counts(&mut hsp, |_| unreachable!("a raw list is not counted"));
+    assert_eq!(
+        (hsp.num_ident, hsp.num_positives, hsp.engine_uncounted),
+        (0, 0, true)
     );
 }

@@ -808,6 +808,7 @@ fn make_local_match_hsp(preliminary_hsp: &BlastpPreliminaryHsp) -> BlastpHsp {
         num_positives: 0,
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -3676,4 +3677,80 @@ fn the_recount_of_a_phi_call_reads_gaps_past_the_end_of_the_query() {
     assert_eq!(engine_counts.num_ident((0, 0, 0), 0), 0);
     assert_eq!((hsps[1].num_ident, hsps[1].num_positives), (4, 4));
     assert_eq!((hsps[2].num_ident, hsps[2].num_positives), (1, 5));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
+// The recount of an HSP that the engine handed back uncounted (`BlastpHsp::engine_uncounted`, a
+// list that RPS-BLAST's composition-based redo hands back raw): its letters, which have no O and
+// no gap character, are counted all the same, and its Seq-align keeps the engine's 0 and 0; an
+// HSP that the engine counted, on the same letters, is left as it is.
+#[test]
+fn the_recount_counts_an_uncounted_hsp_and_keeps_its_engine_counts_of_0() {
+    let mut counted = BlastpHsp::from_hit(Hit {
+        identity: 100.0,
+        length: 5,
+        mismatch: 0,
+        gapopen: 0,
+        q_start: 1,
+        q_end: 5,
+        s_start: 1,
+        s_end: 5,
+        e_value: 0.0,
+        bit_score: 0.0,
+        num_ident: 4,
+        query_frame: 0,
+        query_length: 5,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score: 30,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(vec![GapEditOp::Sub(5)]),
+        num_positives: 4,
+    });
+    let mut uncounted = counted.clone();
+    (
+        uncounted.num_ident,
+        uncounted.num_positives,
+        uncounted.engine_uncounted,
+    ) = (0, 0, true);
+    counted.mismatch = 1;
+    let queries = vec![FastaRecord::new("q".to_string(), b"", b"MKVLA")];
+    let subjects = vec![FastaRecord::new("s".to_string(), b"", b"MKVLA")];
+    let mut hit_list = BlastpHitList::new(10);
+    hit_list.update(BlastpHspList {
+        oid: 0,
+        query_index: 0,
+        hsps: vec![counted, uncounted],
+        best_evalue: 0.0,
+    });
+    let mut hit_lists = vec![Some(hit_list)];
+    let mut engine_counts = super::super::seqalign::EngineCounts::default();
+    recount_shown_identities::<false>(
+        &mut hit_lists,
+        ShownQueries {
+            records: &queries,
+            bioseq: None,
+            phi_shown: &[],
+        },
+        ShownSubjects::Records(&subjects),
+        ScoringMatrix::Blosum62,
+        (false, None),
+        &mut engine_counts,
+    );
+    let hsps = &hit_lists[0].as_ref().unwrap().hsplist_array[0].hsps;
+    assert_eq!(
+        (hsps[0].num_ident, hsps[0].num_positives, hsps[0].mismatch),
+        (4, 4, 1)
+    );
+    assert_eq!(engine_counts.num_ident((0, 0, 0), 4), 4);
+    assert_eq!(
+        (hsps[1].num_ident, hsps[1].num_positives, hsps[1].mismatch),
+        (5, 5, 0)
+    );
+    assert_eq!(hsps[1].identity, 100.0);
+    assert_eq!(engine_counts.num_ident((0, 0, 1), 5), 0);
 }

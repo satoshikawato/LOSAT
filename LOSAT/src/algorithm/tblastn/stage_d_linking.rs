@@ -528,7 +528,11 @@ fn x_link_values(
                         subject_nt_length,
                         link,
                     );
-                    if evalue < best_evalue.min(work[candidate].value.evalue) {
+                    if crate::core::link_hsps::link_candidate_wins(
+                        evalue,
+                        best_evalue,
+                        work[candidate].value.evalue,
+                    ) {
                         best = Some(candidate);
                         best_evalue = evalue;
                         best_sum_score = sum_score;
@@ -555,10 +559,8 @@ fn x_link_values(
 /// (`Blast_HSPListSortByScore`, stable), with the best e-value.
 fn x_link_list(mut hsps: Vec<LinkedHsp>) -> LinkedHspList {
     hsps.sort_by(|a, b| score_compare(&a.hsp, &b.hsp));
-    let best_evalue = hsps
-        .iter()
-        .map(|hsp| hsp.evalue)
-        .reduce(f64::min)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1805-1809
+    let best_evalue = crate::core::link_hsps::linked_best_evalue(hsps.iter().map(|hsp| hsp.evalue))
         .unwrap_or(f64::MAX);
     LinkedHspList { hsps, best_evalue }
 }

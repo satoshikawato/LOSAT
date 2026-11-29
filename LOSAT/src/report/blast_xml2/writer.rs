@@ -710,7 +710,7 @@ where
     report.clear();
     let mut search = 0..0;
     let masks = &searches.masks;
-    let (result, posts, thrown) = match kind {
+    let (result, posts, mut thrown) = match kind {
         Xml2Kind::Single16 | Xml2Kind::Files14 => {
             let mut enc = if kind == Xml2Kind::Single16 {
                 XmlEncoder::xml2_report(report)
@@ -773,10 +773,14 @@ where
             .as_ref()
             .map_or(end, |thrown| thrown.at().clamp(search.start, end));
         let lines = |bytes: &[u8]| bytes.iter().filter(|&&byte| byte == b'\n').count() as i64;
-        let line_shift = match posts.is_empty() {
+        // The lines of the posts and of the JSON stream's throw count in the joined report.
+        let line_shift = match posts.is_empty() && !matches!(thrown, Some(StreamThrow::Json(_))) {
             true => 0,
             false => lines(&held.report[..searches.end]) - lines(&report[..search.start]),
         };
+        if let Some(StreamThrow::Json(thrown)) = &mut thrown {
+            thrown.line = (thrown.line as i64 + line_shift) as u64;
+        }
         let tail = held.report.split_off(searches.end);
         if matches!(kind, Xml2Kind::Single15 | Xml2Kind::Files13) {
             held.report.push(b',');

@@ -673,14 +673,20 @@ pub struct HeapEntry {
     pub list: HspList,
     pub best_score: i32,
 }
+/// `s_CompoHeapRecordCompare`: whether `a` is worse than `b`, by `CMP` of the best e-values, then
+/// of the scores, then of the subjects (a NaN e-value compares as neither, as `CMP` gives 0; the
+/// form of `tblastn::kappa_heap`).
 fn worse(a: &HeapEntry, b: &HeapEntry) -> bool {
-    a.list
-        .best_evalue
-        .partial_cmp(&b.list.best_evalue)
-        .unwrap()
-        .then_with(|| b.best_score.cmp(&a.best_score))
-        .then_with(|| b.list.oid.cmp(&a.list.oid))
-        == Ordering::Greater
+    if a.list.best_evalue > b.list.best_evalue {
+        return true;
+    }
+    if a.list.best_evalue < b.list.best_evalue {
+        return false;
+    }
+    match b.best_score.cmp(&a.best_score) {
+        Ordering::Equal => b.list.oid > a.list.oid,
+        order => order == Ordering::Greater,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:402-419

@@ -118,7 +118,9 @@ impl KappaResultHitList {
         );
         refresh_best_evalue(&mut incoming.hsps);
         if self.lists.len() < self.max {
-            self.worst_evalue = self.worst_evalue.max(incoming.hsps.best_evalue);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue =
+                crate::common::ncbi_max_evalue(incoming.hsps.best_evalue, self.worst_evalue);
             self.low_score = self.low_score.min(incoming.hsps.hsps[0].hsp.score);
             self.lists.push(incoming);
             return Ok(None);

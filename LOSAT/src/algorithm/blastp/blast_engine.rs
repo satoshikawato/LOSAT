@@ -1560,6 +1560,7 @@ pub(super) fn blastp_hsp_from_preliminary(hit: &BlastpPreliminaryHsp, e_value: f
         // Blast_HSPInit callocs the HSP: no composition adjustment yet.
         comp_adjustment_method: 0,
         seqalign_ends_from_ops: false,
+        engine_uncounted: false,
     }
 }
 
@@ -3658,9 +3659,10 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// `num_positives` of the search's letters (blast_seqalign.cpp:1199-1222), and the outfmt 0
 /// report reads that `num_ident` back for `-sorthits` and `-sorthsps`
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
-/// kept in `engine_counts` first. An HSP whose engine counted no identities and positives
-/// (`BlastpHsp::engine_counted_none`: rpsblast's list that its composition-based redo hands back
-/// raw, `redo1::Kept::counts`) is counted from its letters, its engine counts 0.
+/// kept in `engine_counts` first. An HSP that the engine handed back uncounted
+/// (`BlastpHsp::engine_uncounted`: rpsblast's and rpstblastn's lists that their composition-based
+/// redo hands back raw, `redo1::Kept::hand_back_counts`) is counted from its letters, its engine
+/// counts 0 and 0.
 ///
 /// With `held` (the letters of the holders whose records the reports write for subjects,
 /// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
@@ -3720,7 +3722,7 @@ fn recount_shown_identities<const PHI: bool>(
                 } else {
                     query.recounted() || subject.recounted()
                 };
-            if !recounted && !hsp.engine_counted_none() {
+            if !recounted && !hsp.engine_uncounted {
                 continue;
             }
             let implicit = [GapEditOp::Sub(hsp.length as u32)];

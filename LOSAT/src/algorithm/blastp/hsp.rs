@@ -44,6 +44,15 @@ pub(crate) struct BlastpHsp {
     /// skip scanning `gap_info` in [`Self::seqalign_ends`]. Fits in existing struct padding
     /// (struct stays 168 bytes).
     pub(crate) seqalign_ends_from_ops: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
+    /// Whether the engine handed the HSP back without counting its identities and positives: an
+    /// HSP of a list that RPS-BLAST's composition-based redo hands back raw (`redo1::Kept::Raw`,
+    /// set by `redo1::Kept::hand_back_counts`), whose `Blast_HSPInit` counts are 0 and 0. Its
+    /// Seq-aligns show `num_ident` 0 and no `num_positives`, and its reports count its letters
+    /// (`blast_engine::recount_shown_identities`, which keeps 0 and 0 as its engine counts;
+    /// `rps_search::traceback::formatter_identities` leaves it to that recount). Fits in the
+    /// struct's padding (it stays 168 bytes).
+    pub(crate) engine_uncounted: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:135-138
     /// The size of the HSP's linked set with sum statistics (psiblast's `-sum_stats true`,
     /// `core::link_hsps`), 1 otherwise; above 1 the report shows it in parentheses after `Expect`.
@@ -185,17 +194,6 @@ impl BlastpHsp {
             .map(PhiOccurrenceIndex)
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
-    /// Whether the engine counted none of the HSP's identities and positives (0 and 0): the HSPs
-    /// of a list that RPS-BLAST's composition-based redo hands back raw (`redo1::Kept::counts`),
-    /// whose Seq-aligns show `num_ident` 0 and whose reports count the letters
-    /// (`blast_engine::recount_shown_identities`). The counts of an HSP that the engine counted
-    /// and that are 0 and 0 come out of that recount as 0 and 0 again.
-    #[inline]
-    pub(crate) fn engine_counted_none(&self) -> bool {
-        (self.num_ident, self.num_positives) == (0, 0)
-    }
-
     // NCBI reference (598d8ae6): c++/include/objtools/align_format/tabular.hpp:478-478
     /// The gap columns: the alignment's columns that are neither identities nor mismatches, as
     /// the default report's mismatches are the columns of neither (`Hit::gap_letters`).
@@ -285,6 +283,7 @@ impl BlastpHsp {
             num_positives,
             comp_adjustment_method: 0,
             seqalign_ends_from_ops: false,
+            engine_uncounted: false,
             num: 1,
         }
     }
@@ -1187,9 +1186,11 @@ impl<H: HitListHsp> BlastpHitList<H> {
             }
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue,
+                self.worst_evalue,
+            );
             if let Some(score) = self
                 .hsplist_array
                 .last()

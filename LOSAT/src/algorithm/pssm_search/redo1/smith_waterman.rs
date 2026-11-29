@@ -472,7 +472,7 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
-            (hsp.num_ident, hsp.num_positives) = kept.counts(|| (hsp.num_ident, hsp.num_positives));
+            kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
             hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k);

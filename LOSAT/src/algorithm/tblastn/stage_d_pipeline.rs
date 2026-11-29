@@ -3698,14 +3698,18 @@ impl PreliminarySink for PreliminaryCollector {
                 .filter(|h| h.context == context)
                 .collect();
             if !hsps.is_empty() {
-                let best_evalue = hsps.iter().map(|h| h.evalue).reduce(f64::min).unwrap();
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/hspfilter_collector.c:129-161:
                 // Each context owns an independently capped preliminary list.
                 let collector = self.hitlists[context]
                     .get_or_insert(KappaResultHitList::new(self.prelim_size)?);
                 collector.update(KappaResultList {
                     oid: i32::try_from(oid)?,
-                    hsps: LinkedHspList { hsps, best_evalue },
+                    // `update` sets the list's best e-value (`s_BlastGetBestEvalue` in
+                    // `Blast_HitListUpdate`, `stage_d_results::refresh_best_evalue`).
+                    hsps: LinkedHspList {
+                        hsps,
+                        best_evalue: 0.0,
+                    },
                     payloads: Vec::new(),
                 })?;
             }
@@ -4220,11 +4224,8 @@ fn direct_local_evalues(
             source_index,
         })
         .collect();
-    let best_evalue = hsps
-        .iter()
-        .map(|h| h.evalue)
-        .reduce(f64::min)
-        .unwrap_or(0.0);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
+    let best_evalue = crate::common::best_evalue(hsps.iter().map(|h| h.evalue));
     LinkedHspList { hsps, best_evalue }
 }
 

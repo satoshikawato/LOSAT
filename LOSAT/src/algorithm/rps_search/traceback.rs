@@ -164,9 +164,10 @@ pub(super) fn swap_roles(hsp_list: &mut BlastpHspList, query_length: impl Fn(i32
 /// its rows and keeps the traceback's count, which opens NCBI's alignment block for `nident`
 /// (`blastp::tabular::needs_rows`, `rps_hooks::rps_search`). The roles are swapped already
 /// (`swap_roles`: query offsets on the user query, subject offsets on the profile).
-/// An HSP whose engine counted none (`BlastpHsp::engine_counted_none`: a list that the redo hands
-/// back raw) keeps its counts of 0: the reports' recount counts its identities and positives on the
-/// letters and its Seq-align keeps 0 (`blastp::blast_engine::recount_shown_identities`).
+/// An HSP that the engine handed back uncounted (`BlastpHsp::engine_uncounted`: a list that the
+/// redo hands back raw) keeps its counts of 0: the reports' recount counts its identities and
+/// positives on the letters and its Seq-align keeps 0
+/// (`blastp::blast_engine::recount_shown_identities`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:973-1007
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2140
@@ -185,7 +186,7 @@ pub(super) fn formatter_identities<'l>(
             let Some(ops) = hsp.gap_info.as_ref() else {
                 continue;
             };
-            if hsp.engine_counted_none() {
+            if hsp.engine_uncounted {
                 continue;
             }
             // The letters as read of the HSP's query context (its frame).
@@ -475,11 +476,9 @@ impl RpsTraceback<'_> {
             hsp.bit_score =
                 (f64::from(hsp.raw_score) * karlin.lambda - log_k) / std::f64::consts::LN_2;
         }
-        hsp_list.best_evalue = hsp_list
-            .hsps
-            .iter()
-            .map(|hsp| hsp.e_value)
-            .fold(f64::MAX, f64::min);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1922
+        hsp_list.best_evalue =
+            crate::common::best_evalue(hsp_list.hsps.iter().map(|hsp| hsp.e_value));
     }
 }
 
@@ -568,12 +567,10 @@ pub(crate) fn filter_results(
                 }
                 pct >= query_cov_hsp_perc
             });
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:2042-2044
             if hsp_list.hsps.len() != count {
-                hsp_list.best_evalue = hsp_list
-                    .hsps
-                    .iter()
-                    .map(|hsp| hsp.e_value)
-                    .fold(f64::MAX, f64::min);
+                hsp_list.best_evalue =
+                    crate::common::best_evalue(hsp_list.hsps.iter().map(|hsp| hsp.e_value));
             }
         }
     }

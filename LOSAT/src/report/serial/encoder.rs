@@ -533,8 +533,8 @@ enum Frame {
 
 /// NCBI's object stack of a document (`CObjectStack`): the root's type and the frames open, the
 /// names of the members and variants in one buffer. `Traced` keeps it for the documents that it
-/// follows; NCBI's JSON stream (`json::JsonEncoder`) for its throw at a NaN or an infinity
-/// (`json::JsonThrow`), which any real of any document can meet.
+/// follows; NCBI's JSON stream (`json::JsonEncoder`) rebuilds it from its bytes at its throw at a
+/// NaN or an infinity (`json::JsonThrow`), which any real of any document can meet.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ObjectStack {
     root: String,
@@ -648,10 +648,9 @@ impl ObjectStack {
 /// before they write, `report::archive`; the mask writers, the Seq-annots of outfmt 8 and 9
 /// (`seqalign::write_query_to`) and psiblast's PSSM file (`pssm::asn_text_posting`) write a
 /// document again when the first writing reported `SerialError::NonVisibleChar`); it writes the
-/// strings with `visible_str_replacing`. The encoders by themselves replace nothing, and keep no
-/// stack but the JSON stream's (`ObjectStack`, for its throw at a NaN or an infinity, which no
-/// check before a document can foresee: a report's hits are written once), so that the documents
-/// without such a byte are written as before.
+/// strings with `visible_str_replacing`. The encoders by themselves replace nothing and keep no
+/// stack (the JSON stream rebuilds its stack from its bytes at its throw, `json::JsonThrow`), so
+/// that the documents without such a byte are written as before.
 ///
 /// The positions count from the document's start: `flush_to` counts the bytes that it hands on
 /// (the bytes for the binary stream, the ends of line for the text and XML streams), and `base`

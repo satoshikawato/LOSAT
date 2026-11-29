@@ -455,11 +455,11 @@ fn the_reports_identities_count_the_letters_as_read() {
     inserted.num_ident = 3;
     inserted.num_positives = 4;
     inserted.gap_info = Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(5)]);
-    // The same alignment in a list that the redo handed back raw: the engine counted none
-    // (`BlastpHsp::engine_counted_none`), and the counts stay 0 for the reports' recount
-    // (blast_kappa.c:3724-3733, cited at `redo1::Kept::counts`).
+    // The same alignment in a list that the redo handed back raw: the engine handed it back
+    // uncounted (`BlastpHsp::engine_uncounted`), and the counts stay 0 for the reports' recount
+    // (blast_kappa.c:3724-3733, cited at `redo1::Kept::hand_back_counts`).
     let mut raw = inserted.clone();
-    (raw.num_ident, raw.num_positives) = (0, 0);
+    (raw.num_ident, raw.num_positives, raw.engine_uncounted) = (0, 0, true);
     let mut hit_list = BlastpHitList::new(10);
     hit_list.update(BlastpHspList {
         oid: 1,

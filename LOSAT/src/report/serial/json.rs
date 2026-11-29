@@ -23,10 +23,12 @@ pub struct JsonEncoder<'b> {
     /// one level in (`array_element`).
     array_element: bool,
     error: Option<SerialError>,
-    /// The length of `out` before the document (`JsonThrow::line` counts from there).
+    /// The length of `out` before the document (`JsonThrow::at` and `JsonThrow::line` count from
+    /// there).
     start: usize,
-    /// NCBI's object stack, which its throw names (`JsonThrow`).
-    stack: super::encoder::ObjectStack,
+    /// The document's type (`begin_document`), the root of NCBI's object stack, which its throw
+    /// names (`JsonThrow`, `written_stack`).
+    root: String,
     /// NCBI's throw at a NaN or an infinity (`real`), after which the stream writes nothing.
     thrown: Option<Box<JsonThrow>>,
 }
@@ -94,6 +96,89 @@ impl JsonThrow {
     }
 }
 
+/// NCBI's object stack where its JSON stream stands (`JsonThrow`), rebuilt from the bytes
+/// `written` of the document of type `root`: the encoder keeps no stack while it writes (the
+/// documents without a throw pay nothing for it), and its bytes name every frame of NCBI's stack.
+/// An object `{` is a SEQUENCE or a CHOICE, whose last key is its member or variant frame (a
+/// member's frame closes before the next member's key); the keys are written with `_` for each `-`
+/// (`write_key`), and an ASN.1 identifier has no `_`, so a key maps back to its name exactly. An
+/// array `[` is a container frame, whose element frame opens at the end of line that starts each
+/// element (`next_element`) and closes with the array. A string's bytes never hold an end of line,
+/// a quote or a bracket unescaped (`write_encoded`). `wrapped`: the document's own object around
+/// the root (`begin_document` outside a 15 document), whose one key is the root's type, no frame.
+#[cold]
+#[inline(never)]
+fn written_stack(root: &str, written: &[u8], wrapped: bool) -> super::encoder::ObjectStack {
+    enum Open {
+        Object { named: bool },
+        Array,
+    }
+    let mut stack = super::encoder::ObjectStack::default();
+    stack.set_root(root);
+    let mut open = Vec::new();
+    let mut wrapper_key = wrapped;
+    let mut at = 0;
+    while let Some(&byte) = written.get(at) {
+        at += 1;
+        match byte {
+            b'"' => {
+                let from = at;
+                while let Some(&byte) = written.get(at) {
+                    at += 1;
+                    match byte {
+                        b'\\' => at += 1,
+                        b'"' => break,
+                        _ => {}
+                    }
+                }
+                // A key is followed by the name separator `: `, a string value by `,`, an end of
+                // line, `}` or `]`.
+                if written.get(at) != Some(&b':') {
+                    continue;
+                }
+                let Some(Open::Object { named }) = open.last_mut() else {
+                    continue;
+                };
+                if std::mem::take(&mut wrapper_key) {
+                    continue;
+                }
+                if *named {
+                    stack.pop();
+                }
+                let key = &written[from..at - 1];
+                let name: String = key
+                    .iter()
+                    .map(|&byte| if byte == b'_' { '-' } else { char::from(byte) })
+                    .collect();
+                stack.push_named(&name);
+                *named = true;
+            }
+            b'{' => open.push(Open::Object { named: false }),
+            b'}' => {
+                if let Some(Open::Object { named: true }) = open.pop() {
+                    stack.pop();
+                }
+            }
+            b'[' => {
+                open.push(Open::Array);
+                stack.push_list();
+            }
+            b']' => {
+                open.pop();
+                stack.end_element();
+                stack.pop();
+            }
+            b'\n' => {
+                if matches!(open.last(), Some(Open::Array)) {
+                    stack.element();
+                }
+            }
+            _ => {}
+        }
+    }
+    stack
+}
+
 impl<'b> JsonEncoder<'b> {
     /// The error of a value that the JSON documents do not hold (`Encoder::null`, `utf8_str`,
     /// `delayed`).
@@ -111,7 +196,7 @@ impl<'b> JsonEncoder<'b> {
             array_element: false,
             error: None,
             start: out.len(),
-            stack: super::encoder::ObjectStack::default(),
+            root: String::new(),
             thrown: None,
             out,
         }
@@ -134,19 +219,19 @@ impl<'b> JsonEncoder<'b> {
         self.thrown.take()
     }
 
-    /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands.
+    /// The throw at a NaN or an infinity (`JsonThrow`) where the stream stands: NCBI's object
+    /// stack there rebuilt from the document's bytes (`written_stack`).
     #[cold]
     #[inline(never)]
     fn throw(&mut self, error: super::real::JsonDoubleError) {
-        let trace = self.stack.stack_trace();
-        let frames = self.stack.frame_names(false);
         let held = &self.out[self.start..];
+        let stack = written_stack(&self.root, held, !self.array_element);
         self.thrown = Some(Box::new(JsonThrow {
             error,
             at: held.len(),
             line: 1 + held.iter().filter(|&&byte| byte == b'\n').count() as u64,
-            trace,
-            frames,
+            trace: stack.stack_trace(),
+            frames: stack.frame_names(false),
         }));
     }
 
@@ -235,6 +320,13 @@ impl<'b> JsonEncoder<'b> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:780-788
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:858-865
     fn write_key(&mut self, key: &str) {
+        // `written_stack` maps the keys back to the names: an ASN.1 identifier (letters, digits
+        // and hyphens) has no `_`.
+        debug_assert!(
+            key.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
+            "a JSON key that is not an ASN.1 identifier: {key:?}"
+        );
         self.out.push(b'"');
         for (i, part) in key.as_bytes().split(|&byte| byte == b'-').enumerate() {
             if i > 0 {
@@ -269,7 +361,8 @@ impl Encoder for JsonEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:137-150
     fn begin_document(&mut self, type_name: &str) {
-        self.stack.set_root(type_name);
+        self.root.clear();
+        self.root.push_str(type_name);
         if self.array_element {
             return;
         }
@@ -302,19 +395,15 @@ impl Encoder for JsonEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:517-521
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:715-719
     fn member(&mut self, name: &str, _tag: u8) {
-        self.stack.push_named(name);
         self.next_element();
         self.write_key(name);
     }
 
-    fn end_member(&mut self) {
-        self.stack.pop();
-    }
+    fn end_member(&mut self) {}
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:442-452
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:840-847
     fn begin_list(&mut self, _set: bool) {
-        self.stack.push_list();
         self.out.push(b'[');
         self.indent += 2;
         self.block_start = true;
@@ -322,14 +411,11 @@ impl Encoder for JsonEncoder<'_> {
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:463-466
     fn element(&mut self) {
-        self.stack.element();
         self.next_element();
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:849-856
     fn end_list(&mut self) {
-        self.stack.end_element();
-        self.stack.pop();
         self.indent -= 2;
         self.eol();
         self.out.push(b']');
@@ -340,7 +426,6 @@ impl Encoder for JsonEncoder<'_> {
     ///
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:533-559
     fn variant(&mut self, _type_name: &str, name: &str, _tag: u8) {
-        self.stack.push_named(name);
         self.start_block();
         self.next_element();
         self.write_key(name);
@@ -349,7 +434,6 @@ impl Encoder for JsonEncoder<'_> {
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:541-547
     fn end_variant(&mut self) {
         self.end_block();
-        self.stack.pop();
     }
 
     /// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:180-183

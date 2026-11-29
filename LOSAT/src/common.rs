@@ -130,6 +130,20 @@ pub(crate) fn ncbi_min_evalue(best: f64, evalue: f64) -> f64 {
     }
 }
 
+/// NCBI's MAX macro of two e-values in its argument order, `a` when `a >= b` and `b` otherwise: a
+/// NaN on either side gives `b` (the hit lists' and the culling's worst e-value of their best
+/// ones); for numbers, the larger.
+///
+/// NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_std.h:117
+#[inline]
+pub(crate) fn ncbi_max_evalue(a: f64, b: f64) -> f64 {
+    if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
 /// NCBI's reaps by e-value, which remove an HSP only when `evalue > cutoff`: whether an HSP with
 /// `evalue` stays. A NaN on either side stays (a PSSM whose statistics are NaN, an `-evalue` of
 /// NaN, which NCBI's option check lets pass).

@@ -752,20 +752,28 @@ impl Kept {
         }
     }
 
-    /// An HSP's identities and positives as the redo hands them back, the engine's counts that
-    /// the Seq-aligns show: `counted` (`s_ComputeNumIdentities`'s) for a significant list, 0 and 0
-    /// (`Blast_HSPInit`'s) for a raw list, whose reports count its letters
+    /// Sets `hsp`'s identities and positives as the redo hands them back, the engine's counts
+    /// that the Seq-aligns show: `counted` (`s_ComputeNumIdentities`'s, of the HSP as built) for a
+    /// significant list; for a raw list 0 and 0 (`Blast_HSPInit`'s) and
+    /// `BlastpHsp::engine_uncounted`, so that its reports count its letters
     /// (`blastp::blast_engine::recount_shown_identities`). The one owner of those counts for
     /// every redo that builds the lists: the X-drop and Smith-Waterman redo of a protein subject
     /// and the redo of windows.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3724-3733
     #[inline(always)]
-    pub(crate) fn counts(self, counted: impl FnOnce() -> (usize, usize)) -> (usize, usize) {
-        match self {
-            Self::Normalized => counted(),
+    pub(crate) fn hand_back_counts(
+        self,
+        hsp: &mut BlastpHsp,
+        counted: impl FnOnce(&BlastpHsp) -> (usize, usize),
+    ) {
+        let (num_ident, num_positives) = match self {
+            Self::Normalized => counted(hsp),
             Self::Raw => (0, 0),
-        }
+        };
+        hsp.num_ident = num_ident;
+        hsp.num_positives = num_positives;
+        hsp.engine_uncounted = self == Self::Raw;
     }
 }
 
@@ -887,7 +895,7 @@ impl RedoMatch<'_> {
                 subject,
                 self.matrix,
             );
-            (hsp.num_ident, hsp.num_positives) = kept.counts(|| (hsp.num_ident, hsp.num_positives));
+            kept.hand_back_counts(&mut hsp, |hsp| (hsp.num_ident, hsp.num_positives));
             hsp.e_value = e_value;
             hsp.num = num;
             hsp.bit_score = kept.bit_score(score, run.karlin.lambda, run.log_k);
@@ -1135,11 +1143,11 @@ impl RedoMatch<'_> {
                 kind.frame_letters(subject, align.frame),
                 self.matrix,
             );
-            // The engine's counts, which the Seq-aligns show (`Kept::counts`; a translated
-            // subject's on the translation buffer, `translation_buffer_counts`).
-            (hsp.num_ident, hsp.num_positives) = kept.counts(|| {
+            // The engine's counts, which the Seq-aligns show (`Kept::hand_back_counts`; a
+            // translated subject's on the translation buffer, `translation_buffer_counts`).
+            kept.hand_back_counts(&mut hsp, |hsp| {
                 if C::SUBJECT_IS_TRANSLATED {
-                    translation_buffer_counts::<C>(&hsp, run.query_nomask, subject, self.matrix)
+                    translation_buffer_counts::<C>(hsp, run.query_nomask, subject, self.matrix)
                 } else {
                     (hsp.num_ident, hsp.num_positives)
                 }
@@ -1621,14 +1629,7 @@ fn link_redone(
     // `Blast_HSPListSortByScore`: glibc's `qsort`, a stable merge sort, when the list is not
     // sorted (a stable sort of a sorted list keeps it).
     redone.sort_by(|a, b| score_compare(&a.align, &b.align));
-    let best_evalue = redone[1..].iter().fold(redone[0].e_value, |best, hsp| {
-        if hsp.e_value < best {
-            hsp.e_value
-        } else {
-            best
-        }
-    });
-    Some(best_evalue)
+    crate::core::link_hsps::linked_best_evalue(redone.iter().map(|hsp| hsp.e_value))
 }
 
 /// `BLAST_Nint`.

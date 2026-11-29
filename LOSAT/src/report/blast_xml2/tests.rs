@@ -1736,3 +1736,42 @@ fn the_json_streams_throw_names_its_frames_as_ncbis_object_stack() {
     // the bytes before the value stay
     assert_eq!(&out[7 + thrown.at - 8..7 + thrown.at], b"\"pick\": ");
 }
+
+#[test]
+fn the_json_streams_rebuilt_stack_holds_the_frames_open_at_the_value() {
+    // The stack rebuilt from the bytes (`json::written_stack`): the members and the variant closed
+    // before the value leave no frame, a string's quote, colon and brackets open none, and nested
+    // containers give a container and an element frame each.
+    let mut out = Vec::new();
+    let mut enc = JsonEncoder::new(&mut out);
+    enc.begin_document("Doc");
+    enc.begin_sequence("Doc");
+    enc.member("done-list", 0);
+    enc.begin_list(false);
+    enc.element();
+    enc.visible_str(b"a\": [{x");
+    enc.end_list();
+    enc.end_member();
+    enc.member("done-choice", 1);
+    enc.variant("Choice", "inner", 0);
+    enc.int(1);
+    enc.end_variant();
+    enc.end_member();
+    enc.member("lists", 2);
+    enc.begin_list(false);
+    enc.element();
+    enc.int(0);
+    enc.element();
+    enc.begin_list(false);
+    enc.element();
+    enc.begin_sequence("Item");
+    enc.member("value", 0);
+    enc.real(f64::INFINITY);
+    let thrown = enc.take_thrown().expect("the stream threw");
+    assert_eq!(thrown.trace, "Doc.lists.E.E.value");
+    assert_eq!(thrown.line, 13);
+    assert_eq!(
+        thrown.exception().text(),
+        b"line 13: invalid double: infinite ( at Doc.lists.[].[].[].[].value)"
+    );
+}

@@ -14,12 +14,38 @@ fn the_best_evalue_is_ncbis_min_from_int4_max_so_a_nan_takes_its_place() {
     assert!(best_evalue([1e-5, f64::NAN]).is_nan());
     assert_eq!(best_evalue([f64::NAN, 1e-5]), 1e-5);
     assert_eq!(best_evalue([f64::NAN, 1e12]), 1e12);
-    for (best, evalue) in [(1.0, 2.0), (2.0, 1.0), (1.0, 1.0), (0.0, -0.0), (-0.0, 0.0)] {
-        assert_eq!(
-            ncbi_min_evalue(best, evalue).to_bits(),
-            (if evalue > best { best } else { evalue }).to_bits()
-        );
+    // `MIN(evalue, best)` is `evalue > best ? best : evalue` (ncbi_std.h:112), written out: the
+    // second argument only when the first is above it, so for equal zeros the e-value's sign.
+    for (best, evalue, min) in [
+        (1.0, 2.0, 1.0),
+        (2.0, 1.0, 1.0),
+        (1.0, 1.0, 1.0),
+        (0.0, -0.0, -0.0),
+        (-0.0, 0.0, 0.0),
+        (f64::INFINITY, 1e300, 1e300),
+        (1e300, f64::INFINITY, 1e300),
+    ] {
+        assert_eq!(ncbi_min_evalue(best, evalue).to_bits(), f64::to_bits(min));
     }
+    assert!(ncbi_min_evalue(1e-5, f64::NAN).is_nan());
+    assert_eq!(ncbi_min_evalue(f64::NAN, 1e-5), 1e-5);
+}
+
+// NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_std.h:117
+// `MAX(a, b)` is `a >= b ? a : b`, written out: `a` for equal zeros, `b` when either is NaN.
+#[test]
+fn ncbis_max_takes_its_second_argument_for_a_nan() {
+    for (a, b, max) in [
+        (1.0, 2.0, 2.0),
+        (2.0, 1.0, 2.0),
+        (0.0, -0.0, 0.0),
+        (-0.0, 0.0, -0.0),
+        (f64::INFINITY, 1e300, f64::INFINITY),
+    ] {
+        assert_eq!(ncbi_max_evalue(a, b).to_bits(), f64::to_bits(max));
+    }
+    assert!(ncbi_max_evalue(0.0, f64::NAN).is_nan());
+    assert_eq!(ncbi_max_evalue(f64::NAN, 0.0), 0.0);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1996

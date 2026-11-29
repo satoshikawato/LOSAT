@@ -891,9 +891,11 @@ impl<L: HitListEntry> HitList<L> {
             self.x_room_for_one();
             self.hsplist_array.push(hsp_list);
             self.hsplist_count += 1;
-            self.worst_evalue = self
-                .worst_evalue
-                .max(self.hsplist_array.last().unwrap().best_evalue());
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3263-3264
+            self.worst_evalue = crate::common::ncbi_max_evalue(
+                self.hsplist_array.last().unwrap().best_evalue(),
+                self.worst_evalue,
+            );
             if let Some(score) = self.hsplist_array.last().unwrap().first_score() {
                 self.low_score = self.low_score.min(score);
             }

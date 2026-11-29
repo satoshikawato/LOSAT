@@ -241,21 +241,10 @@ fn refused_batch_setup_error(
         }
         Ok(_) => match read {
             None | Some(Ok(_)) => BatchSetUp::Searched,
-            Some(Err((error, _))) => database_read_failure(error).ok().into(),
+            Some(Err((error, _))) => {
+                Some(crate::algorithm::common::database::batch_read_error(error)).into()
+            }
         },
-    }
-}
-
-/// What NCBI's engine error is of a failed first read of the database (`first_database_read`)
-/// in a batch with a valid context (`database::batch_read_error`): the preliminary search's text,
-/// or SeqDB's own error with `-in_pssm` (`TblastnDatabase::pssm_search_read_failure`); `Err`:
-/// LOSAT's refusal.
-fn database_read_failure(error: anyhow::Error) -> Result<anyhow::Error> {
-    let error = crate::algorithm::common::database::batch_read_error(error);
-    if error.is::<crate::cli::NativeError>() {
-        Ok(error)
-    } else {
-        Err(error)
     }
 }
 

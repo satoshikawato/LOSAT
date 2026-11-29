@@ -235,7 +235,7 @@ fn buffers_freed_at_the_end_of_a_threads_loop_give_the_same_reports() {
 // comes where NCBI's read error of that batch would, after the reports of the batches before (for
 // the first batch, the outfmt 0 prolog) and the batch's reader messages, as TBLASTX's (line RG
 // series D, item tbn-unr-fold; before, the run stopped there without the reports of the batches
-// before), in every format and at every thread count.
+// before), in outfmt 0, 6 and 7 at 1, 2 and 4 threads (5 and 11: rows db.tbnunr.*).
 #[test]
 fn an_unreadable_database_fails_the_same_batch_with_the_same_error() {
     let dir = temp_dir("unreadable");

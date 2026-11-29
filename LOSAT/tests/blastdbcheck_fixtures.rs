@@ -2625,7 +2625,8 @@ fn assert_tail_refusal_after_lines(label: &str, got: &(Vec<u8>, Vec<u8>, i32), n
         ncbi_out.ends_with(b"\n"),
         "{label}: NCBI's output ends with a line"
     );
-    assert_eq!(text(&got.0), text(ncbi_out), "{label}: stdout");
+    let expected_out = losat::wording::losat_output_bytes(ncbi_out);
+    assert_eq!(text(&got.0), text(&expected_out), "{label}: stdout");
     assert_tail_refusal(label, &(Vec::new(), got.1.clone(), got.2));
 }
 

@@ -377,3 +377,8 @@ ww4f_ok_maskinfo_asn1_bin_full	-in in/basic.fa -outfmt maskinfo_asn1_bin -out /d
 ww4f_ok_maskinfo_xml_full	-in in/basic.fa -outfmt maskinfo_xml -out /dev/full
 ww4f_noin_seqloc_asn1_text_full	-in in/does_not_exist.fa -outfmt seqloc_asn1_text -out /dev/full
 ww4f_noin_seqloc_xml_full	-in in/does_not_exist.fa -outfmt seqloc_xml -out /dev/full
+# The inputs of masker_fixtures' standard-output test (in/stdout_full_*.fa: line WW item WW4f, R2 part N, probe 4's, 49 and 19 records), read as the reader reads them: -outfmt fasta -parse_seqids. Frozen 2026-11-30 by ad-WW-28 (WW4f R2 part N) with the local official NCBI BLAST+ 2.17.0 release (dustmasker 1.0.0, build Jul  1 2025).
+stdout_full_bin_4095_fasta_ps	-in in/stdout_full_bin_4095.fa -outfmt fasta -parse_seqids
+stdout_full_bin_4096_fasta_ps	-in in/stdout_full_bin_4096.fa -outfmt fasta -parse_seqids
+stdout_full_text_4096_fasta_ps	-in in/stdout_full_text_4096.fa -outfmt fasta -parse_seqids
+stdout_full_text_4097_fasta_ps	-in in/stdout_full_text_4097.fa -outfmt fasta -parse_seqids

@@ -183,10 +183,15 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
         OsString::from("maskinfo_asn1_text"),
         OsString::from("-parse_seqids"),
     ];
+    // `n` records whose ids take `pad` more bytes, from the last id back: each id stays a local
+    // id under `-parse_seqids` (at most `kMaxLocalIDLength`, 50 bytes; a longer one fails the
+    // read, exit status 3).
     let input = |n: usize, pad: usize, fail: bool| {
+        let room = crate::seqid::parse::MAX_LOCAL_ID_LENGTH - "s0000".len();
+        assert!(pad <= n * room, "{pad} bytes of padding in {n} ids");
         let mut text = String::new();
         for i in 0..n {
-            let pad = if i + 1 == n { pad } else { 0 };
+            let pad = pad.saturating_sub((n - 1 - i) * room).min(room);
             text.push_str(&format!(
                 ">s{i:04}{}\nACGTTGCAGGCTAACGTAGCTAGGATCCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGCTAGC\n",
                 "x".repeat(pad)

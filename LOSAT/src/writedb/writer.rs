@@ -168,17 +168,18 @@ fn post_bad_title_chars(
     title: &[u8],
     bad: &[BadTitleChar],
 ) {
-    let tag = diag_prefix.map_or_else(String::new, |prefix| format!("[{prefix}] "));
+    let header = bad_char_header(diag_prefix);
     for bad_char in bad {
-        diagnostics.extend_from_slice(
+        let message = [
             format!(
-                "Error: (803.7) {tag}Blast-def-line-set.E.title\nBad char [0x{:X}] in string at \
-                 byte {}\n",
+                "Blast-def-line-set.E.title\nBad char [0x{:X}] in string at byte {}\n",
                 bad_char.byte, bad_char.stream_offset
             )
             .as_bytes(),
-        );
-        diagnostics.extend_from_slice(title);
+            title,
+        ]
+        .concat();
+        diagnostics.extend_from_slice(&crate::ncbi_exception::post_text(&header, &message));
         diagnostics.push(b'\n');
     }
 }
@@ -188,18 +189,26 @@ fn post_bad_title_chars(
 /// [0xE9] in string at byte 38` and the string (makeblastdb 2.17.0, survey B fixture
 /// p23_nonascii; the member paths of the other alternatives from the S3a probes).
 fn post_bad_chars(diagnostics: &mut Vec<u8>, diag_prefix: Option<&str>, bad: &[BadChar]) {
-    let tag = diag_prefix.map_or_else(String::new, |prefix| format!("[{prefix}] "));
+    let header = bad_char_header(diag_prefix);
     for bad_char in bad {
-        diagnostics.extend_from_slice(
+        let message = [
             format!(
-                "Error: (803.7) {tag}{}\nBad char [0x{:X}] in string at byte {}\n",
+                "{}\nBad char [0x{:X}] in string at byte {}\n",
                 bad_char.path, bad_char.byte, bad_char.stream_offset
             )
             .as_bytes(),
-        );
-        diagnostics.extend_from_slice(&bad_char.string);
+            &bad_char.string,
+        ]
+        .concat();
+        diagnostics.extend_from_slice(&crate::ncbi_exception::post_text(&header, &message));
         diagnostics.push(b'\n');
     }
+}
+
+/// The header of the 803.7 posts of `post_bad_title_chars` and `post_bad_chars`.
+fn bad_char_header(diag_prefix: Option<&str>) -> Vec<u8> {
+    let tag = diag_prefix.map_or_else(String::new, |prefix| format!("[{prefix}] "));
+    format!("Error: (803.7) {tag}").into_bytes()
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostrasnb.cpp:1232-1256
@@ -467,7 +476,7 @@ impl WriteDb {
             return error;
         }
         self.reset_sequence_data();
-        WriteDbError::LengthError("basic_string::_M_create")
+        WriteDbError::Std("basic_string::_M_create".to_string())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:110-137
@@ -895,8 +904,8 @@ impl WriteDb {
     // the last volume open and both writers alive: their destructors run when the writer is
     // destroyed, after `x_EndBuild` has removed the files of the build
     // (`destroy_after_failed_close`). An exception that leaves one of these destructors ends
-    // makeblastdb (`std::terminate`): LOSAT ends with an error there, and no destructor runs
-    // after it (`lmdb` and `taxdb` are dropped without their work).
+    // makeblastdb (`std::terminate`): LOSAT refuses the database there (`destructor_refusal`),
+    // and no destructor runs after it (`lmdb` and `taxdb` are dropped without their work).
     //
     // The GI masks close between the last volume and the renames, and the alias file follows
     // them, before the LMDB step: a version 5 build whose LMDB step fails (duplicate Seq-ids)
@@ -961,11 +970,11 @@ impl WriteDb {
                 if let Some(lmdb) = self.lmdb.take() {
                     if let Err(error) = lmdb.close() {
                         self.taxdb = None;
-                        return Err(error);
+                        return Err(destructor_refusal(error));
                     }
                 }
                 if let Some(taxdb) = self.taxdb.take() {
-                    taxdb.close()?;
+                    taxdb.close().map_err(destructor_refusal)?;
                 }
             }
         }
@@ -1030,16 +1039,31 @@ impl WriteDb {
     /// `name` is the name of the mask file for makeblastdb (with `-gi_mask`, the name of the
     /// algorithm's GI-mask files). The first registration creates the mask column; with
     /// `-gi_mask` every registration creates the GI masks of the algorithm instead.
-    pub fn register_mask_algorithm(
+    #[cfg(test)]
+    pub(crate) fn register_mask_algorithm(
         &mut self,
         program: i32,
         options: &[u8],
         name: &[u8],
     ) -> Result<i32, WriteDbError> {
+        self.register_mask_algorithm_at(program, options, name, name)
+    }
+
+    /// `register_mask_algorithm` whose GI-mask files (with `-gi_mask`) are made under `path`
+    /// rather than `name`, which names the algorithm (`MASKLIST`): where the run's files place
+    /// them (`OpenFiles::place`, LOSAT Web's names outside the run's directory; line NP WW4i).
+    pub(crate) fn register_mask_algorithm_at(
+        &mut self,
+        program: i32,
+        options: &[u8],
+        name: &[u8],
+        path: &[u8],
+    ) -> Result<i32, WriteDbError> {
         let id = self.mask.register_program(
             program,
             options,
             name,
+            path,
             !self.volumes.is_empty(),
             self.max_file_size,
             &self.column_dates,
@@ -1296,6 +1320,39 @@ impl WriteDb {
         }
         files
     }
+
+    /// Every file of the build written so far: those of `list_files` and those that NCBI's
+    /// `ListFiles` leaves out (the other files of the LMDB writers and their lock files, the
+    /// alias file of a single volume with GI masks, the GI-mask files). A build that LOSAT
+    /// refuses removes them all (`BuildDatabase::erase_after_refusal`); a failed build of
+    /// NCBI's leaves the others.
+    pub(crate) fn every_file(&self) -> Vec<Vec<u8>> {
+        let mut files = self.list_files();
+        if self.version == DbVersion::V5 {
+            if let Ok(lmdb) = build_lmdb_file_name(&self.dbname, self.protein) {
+                let lmdb = crate::utils::os_bytes::path_of_bytes(&lmdb);
+                let taxdb = lmdb_file_name(&lmdb, "tf");
+                let others = [
+                    lmdb_file_name(&lmdb, "os"),
+                    lmdb_file_name(&lmdb, "ot"),
+                    lmdb_file_name(&taxdb, "to"),
+                    lmdb_file_name(&lmdb, "db-lock"),
+                    lmdb_file_name(&lmdb, "tf-lock"),
+                    taxdb,
+                ];
+                files.extend(
+                    others
+                        .iter()
+                        .map(|name| crate::utils::os_bytes::path_bytes(name).into_owned()),
+                );
+            }
+        }
+        if self.volumes.len() == 1 && self.mask.uses_gi_masks() {
+            files.push(self.alias_name());
+        }
+        self.mask.gi_mask_files(&mut files);
+        files
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1032-1041
@@ -1313,6 +1370,23 @@ fn cook_sequence(bioseq: &Bioseq, cout: &mut Vec<u8>) -> Result<BinarySequence, 
             bioseq.first_id_string()
         ))
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:378-394
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:65-72,437-444
+// `Close` resets the two LMDB writers, whose destructors do their work: an exception that leaves
+// one of them ends makeblastdb 2.17.0 (`std::terminate`, SIGABRT) with the files written so far,
+// and with `MAX_LMDB_TXN_ENTRY=0` or a split chunk of 0 or 1 the destructor never ends. LOSAT
+// refuses the database there, whatever the error: as every refusal of LOSAT's, it leaves no file
+// of the build (`BuildDatabase::end_build`). A failed write of LMDB's data file is LOSAT's own
+// end already (`WriteDbError::Io`) and keeps its report.
+/// The error of a destructor of the LMDB writers inside `Close`, as LOSAT's refusal
+/// (`WriteDbError::CloseRefusal`).
+fn destructor_refusal(error: WriteDbError) -> WriteDbError {
+    match error {
+        WriteDbError::Io { .. } => error,
+        error => WriteDbError::CloseRefusal(Box::new(error)),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:383-392
@@ -1359,7 +1433,7 @@ pub(crate) fn build_lmdb_file_name(
     is_protein: bool,
 ) -> Result<Vec<u8>, WriteDbError> {
     if basename.is_empty() {
-        return Err(WriteDbError::InvalidArgument("Basename is empty"));
+        return Err(WriteDbError::Std("Basename is empty".to_string()));
     }
     let extension: &[u8] = if is_protein { b".pdb" } else { b".ndb" };
     Ok([basename, extension].concat())

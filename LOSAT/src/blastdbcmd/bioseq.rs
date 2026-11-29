@@ -29,7 +29,8 @@ pub(super) struct DbBioseq<'s> {
     kept: Option<DeflineSet>,
     /// The target's Seq-id.
     pub target: Option<ParsedSeqId>,
-    /// `GetSeqLength` of `oid`, at least 1 (NCBI makes no Bioseq of no letters).
+    /// The length that `GetBioseq` takes from `x_GetSequence` for `oid`
+    /// (`Source::sequence_length`), at least 1 (NCBI makes no Bioseq of no letters).
     pub length: u32,
 }
 
@@ -80,7 +81,7 @@ impl DbBioseq<'_> {
         let length = if set.deflines.is_empty() {
             0i64
         } else {
-            source.length(oid)?
+            source.sequence_length(oid)?
         };
         let made = length >= 1;
         if !made && !set.deflines.is_empty() {
@@ -126,9 +127,7 @@ impl DbBioseq<'_> {
 /// of its label.
 fn target_set(set: &DeflineSet, target_id: &ParsedSeqId) -> Result<DeflineSet, Stop> {
     let Some(index) = set.bioseq_defline(target_id) else {
-        return Err(Stop::Ncbi(
-            "Error: oid headers do not contain target gi/seq_id.".to_string(),
-        ));
+        return Err(Stop::Ncbi(crate::seqdb::NO_TARGET_IN_HEADERS.to_string()));
     };
     Ok(DeflineSet {
         deflines: vec![set.deflines[index].clone()],

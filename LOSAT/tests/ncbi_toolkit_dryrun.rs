@@ -164,8 +164,8 @@ fn words_of<'a>(
 /// read (a missing `-query`, `-in` or `-db`, or none), no file is made or truncated (`-out`), a
 /// setting that NCBI reads in `Run` (`BL2SEQ_LEGACY`) is not looked at: nothing written, exit
 /// status 0. The registry and environment settings that LOSAT refuses in a run are refused with
-/// `-dryrun` too (line RG DECISIONS E1b-6: some of them, `DIAG_POST_LEVEL` and the registry's
-/// `[DEBUG]`, make NCBI write `DryRun`'s `Info` post).
+/// `-dryrun` too (line RG DECISIONS E1b-6: some of them, such as the registry's `[DEBUG]`
+/// entries, make NCBI write `DryRun`'s `Info` post).
 #[test]
 fn a_dry_run_reads_the_arguments_and_runs_nothing() {
     let dir = scratch("nothing");
@@ -271,7 +271,8 @@ fn a_dry_run_reads_the_arguments_and_runs_nothing() {
         for (registry, envs) in [
             ("[BLAST]\nLONG_SEQID=1\n", &[][..]),
             ("[DEBUG]\nDIAG_POST_LEVEL=Info\n", &[]),
-            ("", &[("DIAG_POST_LEVEL", "Info")]),
+            ("", &[("NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL", "Info")]),
+            ("", &[("OBJECTS_PACK_TEXTID", "0")]),
         ] {
             if !registry.is_empty() {
                 fs::write(dir.join(".ncbirc"), registry).unwrap();

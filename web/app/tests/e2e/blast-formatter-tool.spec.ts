@@ -13,7 +13,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { openSearch, paste, program, submit, waitStatus } from './support/search';
+import { checked, described, openSearch, paste, program, submit, waitStatus } from './support/search';
 
 const BF_DIR = join(REPOSITORY, 'LOSAT/tests/blast_formatter');
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
@@ -63,7 +63,7 @@ async function openFormatArchive(page: Page): Promise<void> {
   await openSearch(page);
   await clickBfTab(page);
   await expectBfPanelVisible(page);
-  await expect(page.getByTestId('bf-panel')).toHaveAttribute('data-describe', 'ready');
+  await described(page, 'bf-panel', 'ready');
 }
 
 /** Runs the Format Archive form as run `run` of the session, and waits until it exits 0. */
@@ -187,13 +187,13 @@ test('Format Archive tab layout, -xmlhelp options, responsive viewports and -rid
   // -rid in Additional options is refused in-place by validateTool.
   await resetDesktopViewport(page);
   await page.getByTestId('bf-param-extra').fill('-rid ABCDEFGH01R');
-  await expect(page.getByTestId('bf-argv-validation')).toHaveAttribute('data-state', 'invalid');
+  await checked(page, 'bf-panel', 'invalid');
   await expect(page.getByTestId('bf-argv-validation')).toContainText("BLAST_FORMATTER");
 
   expectNoExternalRequests(external);
 });
 
-test('real engine: Format Archive matches native losat blast_formatter byte-for-byte (-subject, -db, outfmt 8/9/12, and Search -outfmt 11 shortcut)', async ({
+test('real engine: Format Archive matches native losat blast_formatter byte-for-byte (-subject, -db, every offered outfmt, and Search -outfmt 11 shortcut)', async ({
   page,
 }) => {
   test.skip(!BUILD_HAS_ENGINE, 'requires built Wasm reactors');

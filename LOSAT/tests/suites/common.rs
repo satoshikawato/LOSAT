@@ -47,6 +47,8 @@ mod database_sequence_without_letters;
 mod db_empty_title;
 #[path = "../db_seqidlist.rs"]
 mod db_seqidlist;
+#[path = "../db_stop_held_batches.rs"]
+mod db_stop_held_batches;
 #[path = "../db_taxdb_unreadable.rs"]
 mod db_taxdb_unreadable;
 #[path = "../db_taxid_root.rs"]
@@ -57,6 +59,8 @@ mod db_unreadable_files;
 mod default_bundle;
 #[path = "../entry_names.rs"]
 mod entry_names;
+#[path = "../exit_reports.rs"]
+mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
 #[path = "../function_size_limit.rs"]

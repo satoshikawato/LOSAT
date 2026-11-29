@@ -9,15 +9,13 @@
 //!
 //! NCBI's handler of the `-logfile` file writes each post at once and does not look at what the
 //! write returns, so the first post that meets the closed pipe ends NCBI by SIGPIPE (exit status
-//! 141 from the shell, no message): the messages NCBI collected before it opened the file (the
-//! usage report's), the configuration's, and the run's warnings and errors. LOSAT ends there with
+//! 141 from the shell, no message): the configuration's messages and the run's warnings and errors. LOSAT ends there with
 //! exit status 0 and no message: the output NCBI wrote before the post (its flushes: blastdbcmd's
 //! `endl`, each ASN.1 object, the end of the FASTA formatter) is written, and what NCBI's buffers
 //! still held is lost, as NCBI's ended process loses it (blastdb_aliastool's GI list file: empty)
 //! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10). Without `-logfile` the posts go to `cerr`,
 //! and so do the reports that segmasker and convert2blastmask write to it themselves, makembindex's
-//! progress and the usage report's messages before the arguments: the first that meets the closed
-//! pipe ends NCBI there, and LOSAT there. An argument
+//! progress: the first that meets the closed pipe ends NCBI there, and LOSAT there. An argument
 //! error keeps its exit status 1. windowmasker with `-infmt seqids` runs on to its exit status 1:
 //! NCBI's GenBank loader, which it registers first, ignores SIGPIPE.
 //!
@@ -167,20 +165,9 @@ const CASES: &[Case] = &[
         kept: Kept::Bytes(b""),
         files: &[],
     },
-    // blastdbcmd: the usage report's message of a malformed `.ncbirc`, written into the file
-    // as NCBI opens it, before any entry.
-    Case {
-        name: "ncbirc_log_setup",
-        program: "blastdbcmd",
-        place: Place::MalformedNcbirc,
-        words: &["-db", "{F}/blastdbcmd/db/nm5", "-entry", "all"],
-        variables: &[],
-        log: Log::Stderr,
-        status: 141,
-        kept: Kept::Bytes(b""),
-        files: &[],
-    },
-    // blastdbcmd: the same message of the configuration's load (no usage report).
+    // blastdbcmd: the configuration load's message of a malformed `.ncbirc`, before any entry
+    // (`.ncbirc` is read once, at the configuration's load, as NCBI's with
+    // `BLAST_USAGE_REPORT=false`: PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 15).
     Case {
         name: "ncbirc_config_load",
         program: "blastdbcmd",
@@ -592,13 +579,14 @@ const CASES: &[Case] = &[
         kept: Kept::Prefix("blastdbcmd/expected/Q123.stdout", 3658),
         files: &[],
     },
-    // blastdbcmd: the usage report's message of a malformed `.ncbirc`, before `-version` is read.
+    // blastdbcmd: the configuration load's message of a malformed `.ncbirc` on `cerr`, before
+    // any entry (exception 15, as `ncbirc_config_load`).
     Case {
-        name: "ncbirc_usage_report",
+        name: "ncbirc_config_load",
         program: "blastdbcmd",
         place: Place::MalformedNcbirc,
-        words: &["-version"],
-        variables: &[],
+        words: &["-db", "{F}/blastdbcmd/db/nm5", "-entry", "all"],
+        variables: &[("BLAST_USAGE_REPORT", "false")],
         log: Log::Cerr,
         status: 141,
         kept: Kept::Bytes(b""),

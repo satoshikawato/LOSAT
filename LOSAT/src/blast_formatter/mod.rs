@@ -7,9 +7,12 @@
 
 mod archive;
 mod archive_out;
+mod formatter_options;
 mod formatting;
+mod pairwise;
 pub(crate) mod refusals;
 mod search_program;
+mod tabular;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -226,8 +229,10 @@ fn run_body(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:499-545
 /// The checks of `run_body` before opening `-archive` (LOSAT Web's validation, `check_in`):
-/// when `-archive` is given, only checks whether `-out` is a name LOSAT Web refuses to overwrite;
-/// without `-archive`, `run_body`'s own `-rid` steps (`rid`), which open no files.
+/// none when `-archive` is given (the run opens `-out` only once it has read the archive's first
+/// search, so an `-out` that LOSAT Web refuses is the run's refusal, made when the run reaches
+/// `-out`; review of WW4c, F1); without `-archive`, `run_body`'s own `-rid` steps (`rid`), which
+/// open no files.
 fn check_body(
     args: &Args,
     _settings: &ApplicationSettings,
@@ -236,12 +241,6 @@ fn check_body(
     diag: &mut Diag,
 ) -> i32 {
     if args.os_value("archive").is_some() {
-        let out = args.os_value("out").unwrap_or(OsStr::new("-"));
-        if out != OsStr::new("-") {
-            if let Some(reason) = args.files().refused_output(out) {
-                return diag.refuse(&crate::seqmasks_io::run::unsupported(&reason, PROGRAM));
-            }
-        }
         return 0;
     }
     rid(args, diag)
@@ -277,8 +276,14 @@ fn rid(args: &Args, diag: &mut Diag) -> i32 {
 /// `CATCH_ALL` of `Run` for `error`: the text of a `NativeError` (made by the shared producers:
 /// `cli::command_line_argument_error`, `blastinput::app::options_error`, `engine_error`) posted
 /// where the diagnostics go (`-logfile`), and its exit status; any other error is LOSAT's refusal.
+/// A negative status is `std::terminate` (`report::ostream::ReportStream::finish`), whose text the
+/// C++ runtime writes to the standard error itself (`Diag::runtime_text`).
 fn catch_all(diag: &mut Diag, error: anyhow::Error) -> i32 {
     match error.downcast_ref::<NativeError>() {
+        Some(native) if native.exit < 0 => {
+            diag.runtime_text(&native.message);
+            native.exit
+        }
         Some(native) => {
             diag.write_text(&native.message);
             native.exit

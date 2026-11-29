@@ -13,10 +13,7 @@ use super::ncbi_registry::{
     running_error_reading_post, running_syntax_error_notice, syntax_error_notice, Layer,
     RegistryEntry, RegistryRead,
 };
-use crate::ncbi_exception::NcbiException;
-use crate::ncbi_str::string_to_bool;
 use crate::report::diag_log::{Posts, CRITICAL, ERROR, WARNING};
-use crate::report::serial::object_frame::DataCheck;
 
 /// Registry entries (section, name; case-insensitive) that change no output of a search with
 /// `-subject`: the database and data-loader settings, the data directory, the directory of
@@ -56,44 +53,27 @@ const HARMLESS_ENTRIES: &[(&str, &str)] = &[
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3453-3456, 3462-3463
 const LOCAL_ID_URL_ENTRIES: &[&str] = &["LOCAL_ID_HOST_PORT", "LOCAL_ID_FORMAT"];
 
-/// Environment variables, besides the `DIAG_` and `NCBI_CONFIG__` families, that the NCBI
-/// C++ Toolkit reads for every application and that change its error output or exit status.
+/// Environment variables, besides the `NCBI_CONFIG_*` family, that LOSAT rejects at startup.
 ///
-/// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
-const REJECTED_VARIABLES: &[&str] = &[
-    "ABORT_ON_THROW",
-    "DEBUG_STACK_TRACE_LEVEL",
-    "EXCEPTION_STACK_TRACE_LEVEL",
-    "NCBI_ABORT_ON_COBJECT_THROW",
-    "NCBI_ABORT_ON_NULL",
-    "LOG_TRUNCATE",
-    "LOG_NOCREATE",
-    "LOG_PERFLOGGING",
-    "THREAD_STACK_SIZE",
-    // Not diagnostics: they change how NCBI's `CSeq_id_Mapper` matches Seq-ids, and with it which
-    // sequence a mask of `makeblastdb -mask_data` reaches (`seqid::mask_handle`); LOSAT
-    // implements the default (both on) and has its own message for them (`rejected_variable`).
-    //
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:692-707
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:692-703
-    // With `OBJECTS_PACK_TEXTID=0` a GenBank, EMBL or DDBJ accession no longer matches the same
-    // accession of another of the three; with `OBJECTS_PACK_GENERAL=0` the order of the ranges of
-    // two `general` ids changes (and both change the order of the messages of a PSSM query's
-    // annotations, `algorithm::pssm_search::annot_index`). Refused at any value, NCBI's default 1 included: accepting it
-    // would mean porting how NCBI reads a bool parameter, for a setting nobody gives. The registry
-    // forms (`[OBJECTS] PACK_TEXTID` in a registry file, `NCBI_CONFIG__OBJECTS__PACK_TEXTID`) are
-    // not harmless entries, so they are refused like every entry LOSAT does not know.
-    "OBJECTS_PACK_TEXTID",
-    "OBJECTS_PACK_GENERAL",
-];
+/// They change how NCBI's `CSeq_id_Mapper` matches Seq-ids, and with it which sequence a mask of
+/// `makeblastdb -mask_data` reaches (`seqid::mask_handle`); LOSAT implements the default (both
+/// on) and has its own message for them (`rejected_variable`).
+///
+/// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:692-707
+/// With `OBJECTS_PACK_TEXTID=0` a GenBank, EMBL or DDBJ accession no longer matches the same
+/// accession of another of the three; with `OBJECTS_PACK_GENERAL=0` the order of the ranges of
+/// two `general` ids changes (and both change the order of the messages of a PSSM query's
+/// annotations, `objmgr::annot_index`). Refused at any value, NCBI's default 1
+/// included: accepting it would mean porting how NCBI reads a bool parameter, for a setting nobody
+/// gives. The registry forms (`[OBJECTS] PACK_TEXTID` in a registry file,
+/// `NCBI_CONFIG__OBJECTS__PACK_TEXTID`) are not harmless entries, so they are refused like every
+/// entry LOSAT does not know.
+const REJECTED_VARIABLES: &[&str] = &["OBJECTS_PACK_TEXTID", "OBJECTS_PACK_GENERAL"];
 
 fn is_harmless_entry(section: &str, name: &str) -> bool {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:209-211
-    // A Boolean only decides whether the usage is reported. Only the usage report's registry
-    // reads the entry, and another value aborts NCBI there, which `application_start` refuses
-    // (`usage_report_entry_refusal`); the application's registry never reads it (NCBI BLAST+
-    // 2.17.0 with `[BLAST] BLAST_USAGE_REPORT=maybe` in `blastn.ini`, or in `.ncbirc` with
-    // `BLAST_USAGE_REPORT=false`: rc 0, g_reg probes `l1.ini`, `l1.rc_ur0`).
+    // LOSAT has no usage telemetry and ignores `[BLAST] BLAST_USAGE_REPORT` (any value) in
+    // registry files and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`
+    // (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
     if section.eq_ignore_ascii_case("BLAST") && name.eq_ignore_ascii_case("BLAST_USAGE_REPORT") {
         return true;
     }
@@ -122,10 +102,10 @@ fn is_harmless_entry(section: &str, name: &str) -> bool {
 /// `kPrefix` is "NCBI_CONFIG_" (env_reg.cpp:362): `NCBI_CONFIG__<SECTION>__<NAME>` sets a
 /// registry entry, `NCBI_CONFIG_<NAME>__<SECTION>` a special one, and
 /// `NCBI_CONFIG_OVERRIDES` names a file of entries (ncbireg.cpp:1585-1602), while
-/// `NCBI_CONFIG_PATH` is the search path of the files (`registry_search_path`). The
-/// `DIAG_` variables are the parameters of the diagnostics (`DIAG_POST_LEVEL`,
-/// `DIAG_OLD_POST_FORMAT`, `DIAG_TEE_TO_STDERR`, ...; ncbidiag.cpp), each of which changes
-/// stderr or, with a value its parser rejects, stops NCBI.
+/// `NCBI_CONFIG_PATH` is the search path of the files (`registry_search_path`).
+/// NCBI's diagnostic/error-handling/thread-stack variables (`DIAG_*`, `ABORT_ON_THROW`,
+/// `THREAD_STACK_SIZE`, etc.) and `BLAST_USAGE_REPORT` are ignored
+/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 fn rejected_variable(name: &OsStr) -> Option<String> {
     let name = name.to_str()?;
     if name == "NCBI_CONFIG_PATH" {
@@ -146,18 +126,11 @@ fn rejected_variable(name: &OsStr) -> Option<String> {
             "the environment variable {name}, which sets entries of NCBI BLAST+'s registry, is not supported by LOSAT"
         ));
     }
-    if name.starts_with("OBJECTS_PACK_") && REJECTED_VARIABLES.contains(&name) {
+    if REJECTED_VARIABLES.contains(&name) {
         return Some(format!(
             "the environment variable {name} is not supported by LOSAT: NCBI BLAST+ reads it to change how Seq-ids are matched (which sequences a mask of makeblastdb reaches); LOSAT does not read it, whatever its value"
         ));
     }
-    if name.starts_with("DIAG_") || REJECTED_VARIABLES.contains(&name) {
-        return Some(format!(
-            "the environment variable {name}, a parameter of NCBI BLAST+'s diagnostics or error handling (LOSAT rejects the whole family: some members change NCBI's messages or exit status, some only on errors), is not supported by LOSAT"
-        ));
-    }
-    // `BLAST_USAGE_REPORT` and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT` that are not Booleans
-    // abort NCBI's usage report, which `application_start` refuses where NCBI aborts.
     None
 }
 
@@ -167,23 +140,11 @@ fn rejected_variable(name: &OsStr) -> Option<String> {
 /// `kConfigPathDelim` is ":;" outside Windows (metareg.cpp:54-56). An empty `NCBI_CONFIG_PATH`
 /// splits into no directory (`NStr::Split` of an empty string adds nothing,
 /// include/corelib/ncbistr_util.hpp:271-272), so it has no empty element and the search path
-/// is empty. The home directory is `ncbi_home`'s, the program's directories are
-/// `process.program_dirs`' (`program_directories`) for the time the path is made.
-///
-/// NCBI makes the path once, the first time a registry file is looked for (`CMetaRegistry`'s
-/// one instance, metareg.hpp:258-261), and that is when the program's usage report object is
-/// made, before `AppMain` sets the program's arguments, unless that object looks for no file
-/// (`BLAST_USAGE_REPORT` with a false value, or `.ncbirc` turned off in the environment): then
-/// it is when the application loads its configuration, after they are set.
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:84-86, 195-209
-/// (`CBlastUsageReport`, a member of every BLAST+ application, e.g. blastn_app.cpp)
-/// NCBI BLAST+ 2.17.0 (`blastn` run by a link on `PATH`, a malformed `.ncbirc` or
-/// `blastn.ini`): one in the link's directory is read only with `BLAST_USAGE_REPORT=false` or
-/// `=0`, or (`blastn.ini`) with `NCBI_DONT_USE_NCBIRC` or `NCBI_CONFIG__NCBI__DONT_USE_NCBIRC`;
-/// one in the directory of the executable in every case.
+/// is empty. The home directory is `ncbi_home`'s, and the program's directories are
+/// `process.program_dirs`' (`program_directories`), built when the application loads its
+/// configuration after arguments are set (LOSAT has no `CBlastUsageReport` pre-`AppMain` read;
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 fn registry_search_path(
-    program: &str,
     env: &dyn Fn(&str) -> Option<OsString>,
     process: &ProcessFacts,
 ) -> Result<Vec<PathBuf>, String> {
@@ -233,10 +194,7 @@ fn registry_search_path(
     } else {
         path.push(PathBuf::from("/etc"));
     }
-    // The path is made when the usage report's registry looks for `.ncbirc`, or else later
-    // (`usage_report_reads_ncbirc`).
-    let arguments_set = !usage_report_reads_ncbirc(program, env);
-    path.extend((process.program_dirs)(arguments_set)?);
+    path.extend((process.program_dirs)()?);
     path.extend(tail);
     Ok(path)
 }
@@ -247,9 +205,8 @@ struct ProcessFacts<'a> {
     /// The home directory of the user ID's entry in the user database (`s_GetHomeByUID`):
     /// `None` when the user ID has no entry. Asked only on Unix when `HOME` is not set.
     home_by_uid: &'a dyn Fn() -> Option<OsString>,
-    /// The program's directories, in order, before or after the program's arguments are set
-    /// (`program_directories`), or why LOSAT cannot tell them.
-    program_dirs: &'a dyn Fn(bool) -> Result<Vec<PathBuf>, String>,
+    /// The program's directories, in order (`program_directories`), or why LOSAT cannot tell them.
+    program_dirs: &'a dyn Fn() -> Result<Vec<PathBuf>, String>,
     /// The files that the registry reads look at.
     files: &'a dyn RegistryFiles,
 }
@@ -335,34 +292,25 @@ fn ncbi_home(
 
 /// The program's directories on NCBI's registry search path (`registry_search_path`): the
 /// directory of the program's name, then that of its resolved name when it is another one,
-/// as they are before the program's arguments are set or after (`arguments_set`).
+/// after the program's arguments are set.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:378-385
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbienv.cpp:373-415
-/// Before the arguments are set (`CNcbiArguments` made with two zeros, ncbiapp.cpp:190) the name is "ncbi",
-/// which has no directory, and the resolved name is on Linux the target of `/proc/<pid>/exe`
-/// (Rust's `current_exe`, the same `readlink` of `/proc/self/exe`: a path the system made, with
-/// no link in it to follow), elsewhere "ncbi" normalized (on Unix a link "ncbi" in the working
-/// directory is followed).
-///
-/// After they are set (`m_Arguments->Reset` with the argument count, the
-/// arguments, `exepath` and `m_RealExePath`, ncbiapp.cpp:882, 1026) the name is the path that
-/// `FindProgramExecutablePath` found (`unix_program_name` on Unix: for a link `blastn` on `PATH` that runs LOSAT, the link's
-/// path) and the resolved name on Linux the target of `/proc/<pid>/exe` (ncbiapp.cpp:1511-1524),
-/// elsewhere on Unix the name normalized with its links followed. On Windows both come from
-/// `GetModuleFileName` (Rust's `current_exe`), the resolved name lexically normalized (no link
-/// is read outside Unix, ncbifile.cpp:928-946), which names the same directory as the full
-/// name that the loader gives, so LOSAT adds that one directory. A target that is neither
-/// (WASI) has no program path: no directory. `cwd` is the working directory as NCBI reads it
-/// (`ncbi_cwd`, `None` for one of 4095 bytes or more), in which `FindProgramExecutablePath` makes
-/// a relative name absolute on Unix (`unix_program_name`).
-fn program_directories(arguments_set: bool, cwd: Option<&OsStr>) -> Result<Vec<PathBuf>, String> {
+/// After arguments are set (`m_Arguments->Reset` with the argument count, the arguments,
+/// `exepath` and `m_RealExePath`, ncbiapp.cpp:882, 1026) the name is the path that
+/// `FindProgramExecutablePath` found (`unix_program_name` on Unix: for a link `blastn` on `PATH`
+/// that runs LOSAT, the link's path) and the resolved name on Linux the target of `/proc/<pid>/exe`
+/// (ncbiapp.cpp:1511-1524), elsewhere on Unix the name normalized with its links followed. On
+/// Windows both come from `GetModuleFileName` (Rust's `current_exe`), the resolved name lexically
+/// normalized (no link is read outside Unix, ncbifile.cpp:928-946), which names the same directory
+/// as the full name that the loader gives, so LOSAT adds that one directory. A target that is
+/// neither (WASI) has no program path: no directory. `cwd` is the working directory as NCBI reads
+/// it (`ncbi_cwd`, `None` for one of 4095 bytes or more), in which `FindProgramExecutablePath`
+/// makes a relative name absolute on Unix (`unix_program_name`).
+fn program_directories(cwd: Option<&OsStr>) -> Result<Vec<PathBuf>, String> {
     #[cfg(windows)]
     {
         let _ = cwd;
-        if !arguments_set {
-            return Ok(Vec::new());
-        }
         Ok(std::env::current_exe()
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf))
@@ -373,8 +321,8 @@ fn program_directories(arguments_set: bool, cwd: Option<&OsStr>) -> Result<Vec<P
     {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
         let argv0 = std::env::args_os().next();
-        let name = match (&argv0, arguments_set) {
-            (Some(argv0), true) => {
+        let name = match &argv0 {
+            Some(argv0) => {
                 let path_env = std::env::var_os("PATH").unwrap_or_default();
                 let is_file = |name: &[u8]| Path::new(OsStr::from_bytes(name)).is_file();
                 unix_program_name(
@@ -384,8 +332,8 @@ fn program_directories(arguments_set: bool, cwd: Option<&OsStr>) -> Result<Vec<P
                     &is_file,
                 )
             }
-            // No argument at all is also "ncbi" after they are set (`m_Args` is empty).
-            _ => b"ncbi".to_vec(),
+            // No argument at all is "ncbi" (`m_Args` is empty).
+            None => b"ncbi".to_vec(),
         };
         let read_link = |name: &[u8]| {
             std::fs::read_link(OsStr::from_bytes(name))
@@ -401,11 +349,9 @@ fn program_directories(arguments_set: bool, cwd: Option<&OsStr>) -> Result<Vec<P
             })
         };
         // Linux: `/proc/<pid>/exe`'s target; when it cannot be read, NCBI's resolved name is
-        // after the arguments are set the name with its links followed (ncbiapp.cpp:1603-1607),
-        // before `/proc/<pid>/exe` itself, a directory with no file.
+        // the name with its links followed (ncbiapp.cpp:1603-1607).
         let resolved = match (cfg!(target_os = "linux"), std::env::current_exe()) {
             (true, Ok(exe)) => Some(exe.into_os_string().into_vec()),
-            (true, Err(_)) if !arguments_set => None,
             _ => Some(following()?),
         };
         Ok(program_dirs_of(&name, resolved.as_deref())
@@ -415,15 +361,15 @@ fn program_directories(arguments_set: bool, cwd: Option<&OsStr>) -> Result<Vec<P
     }
     #[cfg(not(any(unix, windows)))]
     {
-        let _ = (arguments_set, cwd);
+        let _ = cwd;
         Ok(Vec::new())
     }
 }
 
 /// The program's directories (`program_directories`) in this process's working directory as NCBI
 /// reads it (`ncbi_cwd`: "" for one of 4095 bytes or more).
-fn this_program_directories(arguments_set: bool) -> Result<Vec<PathBuf>, String> {
-    program_directories(arguments_set, ncbi_cwd().as_deref())
+fn this_program_directories() -> Result<Vec<PathBuf>, String> {
+    program_directories(ncbi_cwd().as_deref())
 }
 
 /// The directories of the program's `name` and of its `resolved` name, in order, the second
@@ -1036,13 +982,12 @@ fn check_registry_entries(path: &Path, entries: &[RegistryEntry]) -> Result<(), 
 /// `Critical`), after the warning of each entry above it that sets an entry again
 /// (`repeated_entry_post`, which the start's post level hides). It keeps a read that did not
 /// throw (a stream that failed, `Error`, or entries set again): a load then posts only when no
-/// read of the file was made before with the registry's flags (`kept`: those of the usage
-/// report's registry, and of the application's load without a `.ini`), and only the first
-/// (NCBI BLAST+ 2.17.0 on 2026-11-12, line NP M3c: 3 query batches give 3 `Critical` posts of
-/// a syntax error, and one `Error reading the registry` of a one-byte `.ncbirc` with a
-/// `blastn.ini` and `BLAST_USAGE_REPORT=0`, none without the `.ini` or with the usage report;
-/// its review's `d1` and `d3`: one `Found multiple` warning of a well-formed file so read, and
-/// one before each `Critical` of a malformed file).
+/// read of the file was made before with the registry's flags (`kept`: the application's load
+/// without a `.ini`), and only the first (NCBI BLAST+ 2.17.0 with `BLAST_USAGE_REPORT=0`, line
+/// NP M3c: 3 query batches give 3 `Critical` posts of a syntax error, and one `Error reading the
+/// registry` of a one-byte `.ncbirc` with a `blastn.ini`, none without the `.ini`; its review's
+/// `d1` and `d3`: one `Found multiple` warning of a well-formed file so read, and one before each
+/// `Critical` of a malformed file).
 /// `Err` is LOSAT's refusal, which only `-window_masker_taxid` gives: a file LOSAT cannot read,
 /// and `[NCBI] .Inherits`, whose files NCBI loads into the same layer.
 ///
@@ -1090,7 +1035,7 @@ fn window_masker_ncbirc(
             if read.stream_failed {
                 load_posts.post(ERROR, running_error_reading_post(program));
             }
-            true
+            !load_posts.is_empty()
         }
     };
     Ok(NcbircWindowMasker {
@@ -1141,12 +1086,6 @@ pub struct ApplicationSettings {
     /// a database has to refuse to run then (`algorithm::common::database::
     /// check_seqids`), since the ids of the other searches are local or ordinal.
     pub seq_id_rank_variable: Option<&'static str>,
-    /// `SERIAL_VERIFY_DATA_WRITE` when its value changes what NCBI's object streams write; only
-    /// the runs that write what it changes have to refuse to run then (`WriteVerification`).
-    pub write_verification: Option<WriteVerification>,
-    /// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` where they turn NCBI's checks off;
-    /// only a run whose input fails the check has to refuse to run then (`ReadVerification`).
-    pub read_verification: ReadVerification,
     /// The value of the registry entry `[BLAST] MAX_SEQID_LENGTH` in the first layer that has
     /// the entry (the environment, then the program's `.ini` file, then `.ncbirc`), an empty
     /// value too: `registry.Get` answers from that layer, and an empty value there hides the
@@ -1176,182 +1115,13 @@ pub struct ApplicationSettings {
 /// read.)
 pub const SEQ_ID_RANK_VARIABLES: [&str; 2] = ["SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI"];
 
-/// `SERIAL_VERIFY_DATA_WRITE` with a value that changes what NCBI's object streams write. NCBI reads
-/// the variable only while the parameter `[SERIAL] VERIFY_DATA_WRITE` is unset; LOSAT refuses that
-/// parameter's registry forms (a registry file's entry, `NCBI_CONFIG__SERIAL__VERIFY_DATA_WRITE`) at
-/// every value, as entries it does not know (`rejected_variable`).
-///
-/// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:233-262
-/// NCBI reference (598d8ae6): c++/include/serial/impl/objostr.inl:376-383
-/// NCBI reference (598d8ae6): c++/include/serial/impl/objostr.inl:396-410
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:784-793
-/// The value is compared with six words, without case; any other value (an empty one, `N`, a
-/// word with a space) keeps NCBI's default, as `YES` does. `NO`, `NEVER`, `DEFVALUE` and
-/// `DEFVALUE_ALWAYS` turn off the check of what is written: a list element stated as NULL is left
-/// out instead of NCBI's throw (`off`). `NEVER`, `ALWAYS` and `DEFVALUE_ALWAYS` also hold against a
-/// writer's own choice, and the BLAST XML report's writer turns the check off for its document,
-/// whose iterations it writes itself (`blast_xml_changed`): under `ALWAYS` it throws at the unset
-/// iterations, under `DEFVALUE_ALWAYS` it writes them empty (`NEVER` is off as the writer's own
-/// choice). NCBI BLAST+ 2.17.0, probe D3c-3c review `probeF`: those are the only changes, every
-/// other report and file is the same with each value.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WriteVerification {
-    /// The value as the process has it.
-    value: String,
-    off: bool,
-    blast_xml_changed: bool,
-}
-
-impl WriteVerification {
-    /// The setting of `SERIAL_VERIFY_DATA_WRITE` set to `value`; `None` when the value changes
-    /// nothing (a value that is not UTF-8 is none of the six words).
-    pub fn of(value: &OsStr) -> Option<Self> {
-        let text = value.to_str()?;
-        let off = verification_off(text);
-        let blast_xml_changed = ["ALWAYS", "DEFVALUE_ALWAYS"]
-            .iter()
-            .any(|word| text.eq_ignore_ascii_case(word));
-        (off || blast_xml_changed).then(|| Self {
-            value: text.to_owned(),
-            off,
-            blast_xml_changed,
-        })
-    }
-
-    /// Whether a list element stated as NULL is left out where NCBI throws by default
-    /// (`report::serial::encoder::NullElement`).
-    pub fn off(&self) -> bool {
-        self.off
-    }
-
-    /// Whether the BLAST XML report (outfmt 5) changes.
-    pub fn blast_xml_changed(&self) -> bool {
-        self.blast_xml_changed
-    }
-
-    /// The setting in LOSAT's refusals: the variable and its value as given.
-    pub fn variable(&self) -> String {
-        format!(
-            "the environment variable SERIAL_VERIFY_DATA_WRITE={}",
-            self.value
-        )
-    }
-
-    /// LOSAT's refusal of a run that writes the BLAST XML report (`formats`: the numbers of the
-    /// run's `-outfmt` values) under a setting that changes it; `None` for any other run. The
-    /// report's writer is the same in every program, so is the refusal.
-    pub fn blast_xml_refusal(
-        setting: Option<&Self>,
-        mut formats: impl Iterator<Item = i32>,
-    ) -> Option<String> {
-        let setting = setting.filter(|setting| setting.blast_xml_changed)?;
-        formats
-            .any(|number| number == crate::blastinput::app::output_format::XML)
-            .then(|| {
-                format!(
-                    "{}, which changes NCBI BLAST+'s XML report (-outfmt 5), is not supported by LOSAT",
-                    setting.variable()
-                )
-            })
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:257-287
-// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:233-262
-// NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:180-221
-/// Whether `value` of `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` or
-/// `SERIAL_VERIFY_DATA_WRITE` turns NCBI's check of the data off: `NO`, `NEVER`, `DEFVALUE` or
-/// `DEFVALUE_ALWAYS`, without case. Every other value (`YES`, `ALWAYS`, an empty one, any other
-/// word) keeps NCBI's default, the check (NCBI BLAST+ 2.17.0, probe D3c-3d `probeA` for the read
-/// and get variables, D3c-3c review `probeF` for the write one). The one owner of the words for
-/// the three variables (`WriteVerification`, `ReadVerification`, rpsbproc's refusal).
-pub fn verification_off(value: &str) -> bool {
-    ["NO", "NEVER", "DEFVALUE", "DEFVALUE_ALWAYS"]
-        .iter()
-        .any(|word| value.eq_ignore_ascii_case(word))
-}
-
-/// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` where their value turns NCBI's check
-/// off (`verification_off`). NCBI reads each variable only while the registry parameter of its
-/// own (`[SERIAL] VERIFY_DATA_READ`, `VERIFY_DATA_GET`) is unset; LOSAT refuses those
-/// parameters' registry forms at every value (`rejected_variable`).
-///
-/// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
-/// NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:266-306
-/// The read check stops a read where a mandatory member is missing ("member X expected"); off,
-/// NCBI posts "member X is missing" and reads on with the member unset. The get check stops the
-/// getter of a member that is not set ("Attempt to get unassigned member"); off, the getter gives
-/// the member's default. Neither changes anything else: every input that NCBI reads without these
-/// errors gives the same output with every value (probes D3c-3d `probeA`, `probeB`, `probeC`:
-/// 58 inputs of every program with such a reader: the search programs, makeblastdb,
-/// makeprofiledb, blastdbcmd, the maskers and makembindex). Where NCBI's check
-/// stops a run, the same run with the check off goes on in ways LOSAT does not follow (an unset
-/// member that later code reads, another exception, makeblastdb `-input_type blastdb` stopping
-/// with an error while it writes the database): LOSAT refuses the run there (`ReadVerification::refused`), where the check
-/// would have stopped it, after what NCBI writes before that point.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ReadVerification {
-    /// The value of `SERIAL_VERIFY_DATA_READ` when it turns the read check off.
-    read: Option<String>,
-    /// The value of `SERIAL_VERIFY_DATA_GET` when it turns the get check off.
-    get: Option<String>,
-}
-
-impl ReadVerification {
-    /// The setting of the values `read` of `SERIAL_VERIFY_DATA_READ` and `get` of
-    /// `SERIAL_VERIFY_DATA_GET` (`None`: the variable is not set; a value that is not UTF-8 is
-    /// none of NCBI's words).
-    pub fn of(read: Option<&OsStr>, get: Option<&OsStr>) -> Self {
-        let off = |value: Option<&OsStr>| {
-            value
-                .and_then(OsStr::to_str)
-                .filter(|text| verification_off(text))
-                .map(str::to_owned)
-        };
-        Self {
-            read: off(read),
-            get: off(get),
-        }
-    }
-
-    /// Whether the setting turns the read check off (`SERIAL_VERIFY_DATA_READ`): the only check
-    /// that a database's header records meet (`seqdb::SeqDb::refuse_unchecked_reads`).
-    pub(crate) fn turns_read_check_off(&self) -> bool {
-        self.read.is_some()
-    }
-
-    /// What LOSAT refuses (the noun phrase before "is not supported by LOSAT's PSIBLAST") where
-    /// NCBI's check threw `exception` while it read `what` (an input: "a PSSM (-in_pssm)"), when
-    /// the setting turns that check off: the variable and its value, with the input and what the
-    /// check found. `None` for an exception of no check (`DataCheck::of`) and for a check that
-    /// the setting keeps: the run reports NCBI's error then. The one test of every reader's and
-    /// getter's error that depends on these variables.
-    pub(crate) fn refused(&self, exception: &NcbiException, what: &str) -> Option<String> {
-        Some(match DataCheck::of(exception)? {
-            DataCheck::Read => format!(
-                "the environment variable SERIAL_VERIFY_DATA_READ={} with {what} that lacks a \
-                 mandatory member",
-                self.read.as_ref()?
-            ),
-            DataCheck::Get => format!(
-                "the environment variable SERIAL_VERIFY_DATA_GET={} with {what} of which NCBI \
-                 BLAST+ gets a member that is not set",
-                self.get.as_ref()?
-            ),
-        })
-    }
-}
-
 /// What a program's reader of a database takes of its application settings
-/// (`ApplicationSettings::database`): the search path's registry entry and the checks of NCBI's
-/// reads of the definition lines.
+/// (`ApplicationSettings::database`): the search path's registry entry.
 #[derive(Clone, Copy, Debug)]
 pub struct DatabaseSettings<'a> {
     /// `ApplicationSettings::blastdb` as the search path takes it (`seqdb::SearchPath::
     /// from_environment`): the bytes of the registry entry, `None` without one.
     pub registry: Option<&'a [u8]>,
-    /// `ApplicationSettings::read_verification` (`seqdb::SeqDb::refuse_unchecked_reads`).
-    pub read_verification: &'a ReadVerification,
 }
 
 impl ApplicationSettings {
@@ -1359,7 +1129,6 @@ impl ApplicationSettings {
     pub fn database(&self) -> DatabaseSettings<'_> {
         DatabaseSettings {
             registry: self.blastdb.as_deref(),
-            read_verification: &self.read_verification,
         }
     }
 }
@@ -1373,8 +1142,6 @@ impl Default for ApplicationSettings {
             data_loaders: true,
             blastdb: None,
             seq_id_rank_variable: None,
-            write_verification: None,
-            read_verification: ReadVerification::default(),
             max_seqid_length: Ok(None),
             matrix_search: MatrixSearch::default(),
             window_masker_registry: Ok(WindowMaskerRegistry::default()),
@@ -1661,22 +1428,19 @@ pub enum DiagTarget {
     /// Nowhere: `-logfile ""` and `-logfile /dev/null` (a stream handler without a stream).
     Discard,
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host
-    /// (`report::run_files::RunFiles::Receiver`): its bytes, kept until the run ends. Behind a
-    /// lock, so that every target is written through a shared reference, as a file is
-    /// (`Write for &File`), and a target stays `Sync` and `RefUnwindSafe` (`api::Batches` holds
-    /// one; a `RefCell` would take both away from that public type).
-    Memory(std::sync::Mutex<Vec<u8>>),
-    /// The file of `-logfile` of a tool's run whose files LOSAT Web gives its host
-    /// (`report::run_files::OpenFiles`, line NP WW3a, 2026-11-22): an opening of the run's file of
-    /// that path that appends to it, as NCBI's does, and that the run's other openings of the
-    /// file share (`-out x -logfile x`, D-WW3-9). Behind a lock, as `Memory`.
+    /// (`report::run_files::RunFiles::Receiver`; a tool's run since line NP WW3a, 2026-11-22, a
+    /// search's since line RG item F1w-r3): an opening of the run's file of that path in the run's
+    /// table that appends to it, as NCBI's does, and that the run's other openings of the file
+    /// share (`-out x -logfile x`, D-WW3-9; `-logfile L -out_pssm L`). Behind a lock, so that
+    /// every target is written through a shared reference, as a file is (`Write for &File`), and
+    /// a target stays `Sync` and `RefUnwindSafe` (`api::Batches` holds one; a `RefCell` would take
+    /// both away from that public type).
     Stream(std::sync::Mutex<Box<dyn Write + Send>>),
     /// The file of `-logfile` of a run whose files LOSAT Web gives its host, where the name is the
     /// process's standard error (`report::run_files::RunFiles::log_target`: `/dev/stderr`): a file,
-    /// as NCBI opens one there (`CFileHandleDiagHandler`), whose bytes go to `cerr`. It differs from
-    /// `Stderr` only in that it gets the messages collected before it was opened
-    /// (`write_collected`), which `cerr` then has twice, as on the command line (line WQA's sweep,
-    /// D11, 2026-11-20).
+    /// as NCBI opens one there (`CFileHandleDiagHandler`), whose bytes go to `cerr`. Unlike
+    /// `Stderr`, it is a file handler rather than `cerr` itself (`ncbi_app::Diag::is_cerr` is
+    /// `false`, so argument errors include the log-file notice as on the command line).
     StderrFile,
 }
 
@@ -1687,7 +1451,7 @@ pub enum DiagTarget {
 pub enum TextPlace {
     /// The standard error (`cerr`): the caller's diagnostics.
     StandardError,
-    /// The file of `-logfile`, on disk or in memory.
+    /// The file of `-logfile`, on disk or in the run's table.
     LogFile,
     /// Nowhere (`-logfile ""` and `-logfile /dev/null`).
     Nowhere,
@@ -1698,9 +1462,7 @@ impl DiagTarget {
     pub fn place(&self) -> TextPlace {
         match self {
             DiagTarget::Stderr | DiagTarget::StderrFile => TextPlace::StandardError,
-            DiagTarget::File(_) | DiagTarget::Memory(_) | DiagTarget::Stream(_) => {
-                TextPlace::LogFile
-            }
+            DiagTarget::File(_) | DiagTarget::Stream(_) => TextPlace::LogFile,
             DiagTarget::Discard => TextPlace::Nowhere,
         }
     }
@@ -1719,8 +1481,8 @@ impl DiagTarget {
         }
     }
 
-    /// Writes `text` to the file of `-logfile` (on disk or in memory); nothing for `cerr` and for
-    /// no output, nor for a file that is the standard error (`StderrFile`), whose text the caller's
+    /// Writes `text` to the file of `-logfile` (on disk or in the run's table); nothing for `cerr`
+    /// and for no output, nor for a file that is the standard error (`StderrFile`), whose text the caller's
     /// diagnostics have where the caller writes it: the error that ends a run there is the run's
     /// error, as for `cerr` (`api::start::RunLog::post`).
     pub fn write_to_file(&self, text: &[u8]) {
@@ -1737,34 +1499,11 @@ impl DiagTarget {
                 let mut file: &std::fs::File = file;
                 file.write_all(text)
             }
-            DiagTarget::Memory(bytes) => {
-                bytes
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .extend_from_slice(text);
-                Ok(())
-            }
             DiagTarget::Stream(writer) => writer
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .write_all(text),
             DiagTarget::Stderr | DiagTarget::Discard | DiagTarget::StderrFile => Ok(()),
-        }
-    }
-
-    /// Writes `text`, the messages that NCBI collected before `-logfile` set up its diagnostics
-    /// (`ApplicationStart::write_log_setup`), to the file of `-logfile`, which gets them when it is
-    /// opened: the file (`write_to_file`), or `stderr` for a file that is the standard error
-    /// (`StderrFile`), where `cerr` has them already (NCBI BLAST+ 2.17.0 `-logfile /dev/stderr`
-    /// writes the usage report's messages to its standard error twice); nothing for `cerr` and for
-    /// no output.
-    pub fn write_collected(&self, text: &[u8], stderr: &mut dyn Write) {
-        match self {
-            DiagTarget::StderrFile => {
-                let _ = stderr.write_all(text);
-                let _ = stderr.flush();
-            }
-            _ => self.write_to_file(text),
         }
     }
 }
@@ -1807,9 +1546,6 @@ impl DiagTarget {
                     .write(true)
                     .open(null)
                     .map_err(|error| refusal(format!("{null}: {error}")))?
-            }
-            DiagTarget::Memory(_) => {
-                return Err(refusal("the file is kept in memory".to_string()));
             }
             DiagTarget::Stream(_) => {
                 return Err(refusal("the file goes to LOSAT Web's host".to_string()));
@@ -1871,26 +1607,6 @@ fn replace_standard_error(file: std::fs::File) -> Result<(), String> {
 #[cfg(not(any(unix, windows)))]
 fn replace_standard_error(_file: std::fs::File) -> Result<(), String> {
     Err("this platform cannot replace the standard error of a process".to_string())
-}
-
-/// No NCBI counterpart: a `DiagTarget` as a stream, each write going where the diagnostics go
-/// (`DiagTarget::write_text`; `stderr` stands for `cerr`). It holds the target by a shared
-/// reference, so that a log can write through the target's file at the same time
-/// (`writedb::makeblastdb::run_with`).
-pub struct DiagStream<'a> {
-    pub target: &'a DiagTarget,
-    pub stderr: &'a mut dyn Write,
-}
-
-impl Write for DiagStream<'_> {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.target.write_text(buf, self.stderr);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7570-7608
@@ -2305,32 +2021,26 @@ fn preparse_start<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Option<OsString>, bo
 }
 
 /// What NCBI's application start writes about the registry files, and the settings it leaves
-/// (`ApplicationStart::of_process`). NCBI reads the system-wide file (`.ncbirc`) twice: when the
-/// program's usage report is made (`CBlastUsageReport`, a member of every BLAST+ application,
-/// before `AppMain`; `usage_report`) and when the application loads its configuration
-/// (`<program>.ini`, then `.ncbirc`, after the `-logfile`, `-version` and `-conffile` words and
-/// before the program's arguments; `config`).
+/// (`ApplicationStart::of_process`). LOSAT has no `CBlastUsageReport` pre-`AppMain` read
+/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15), so every program reads `.ncbirc`
+/// once when the application loads its configuration (`<program>.ini`, then `.ncbirc`, after the
+/// `-logfile`, `-version` and `-conffile` words and before the program's arguments; `config`),
+/// matching NCBI BLAST+ 2.17.0 with `BLAST_USAGE_REPORT=false`.
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:208-210
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit`, which the
 /// `-version` word ends before, ncbiapp.cpp:972-977)
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1650-1663 (`IncludeNcbircIfAllowed`)
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:669-674 (`x_TryMain`: an exception of
 /// the configuration load ends the application with exit status 2)
-/// Where NCBI's messages go (NCBI BLAST+ 2.17.0, the official Linux x64 release and bioconda's;
-/// g_reg probes of 2026-11-11, env parity DECISIONS 13): the usage report's are written to
-/// `cerr` at once (`usage_report`). An application with a `-logfile` file writes the messages
-/// collected so far, the usage report's, into it when it opens it (`write_log_setup`), then
-/// posts the configuration's messages to its diagnostics (`write_config_load`): `cerr`, the
-/// file, or nowhere. A configuration whose `<program>.ini` throws ends the application with
-/// exit status 2, after the exception's report and then every message collected (the usage
-/// report's and the report again).
+/// Where NCBI's messages go: the configuration's messages are posted to the application's
+/// diagnostics (`write_config_load`): `cerr`, the `-logfile` file, or nowhere. A configuration
+/// whose `<program>.ini` throws ends the application with exit status 2, after the exception's
+/// report and then the report again (replayed to `cerr` in programs with a `CBlastAppDiagHandler`,
+/// `replays_to_stderr`, and not replayed in segmasker or convert2blastmask, `replays_collected`).
 #[derive(Clone, Debug)]
 pub struct ApplicationStart {
     /// The program whose start this is (the name of its `.ini`).
     program: String,
-    /// The usage report's messages, or LOSAT's refusal of the run there (before `-version`).
-    usage_report: Result<String, String>,
     /// The configuration load's messages, or LOSAT's refusal there.
     config: Result<ConfigLoad, String>,
     /// The settings after the start (`settings`).
@@ -2338,9 +2048,6 @@ pub struct ApplicationStart {
     /// Registry files read by this start (or looked up by its configuration load before
     /// `-logfile` is opened): `.ncbirc` / `ncbi.ini`, `<program>.ini`, or `-conffile`.
     registry_inputs: Vec<PathBuf>,
-    /// The usage report's messages met a pipe whose reader has closed it at the standard error
-    /// (`write_usage_report`), which ended NCBI's process there by SIGPIPE.
-    report_met_closed_pipe: bool,
 }
 
 /// The configuration load of an application start.
@@ -2406,7 +2113,7 @@ impl ApplicationStart {
                 // An empty home, which the search path leaves out (`registry_search_path`), as a
                 // target without a user database has (`ncbi_home`).
                 home_by_uid: &|| Some(OsString::new()),
-                program_dirs: &|_| Ok(Vec::new()),
+                program_dirs: &|| Ok(Vec::new()),
                 files,
             },
         )
@@ -2430,59 +2137,11 @@ impl ApplicationStart {
         self.settings.clone()
     }
 
-    /// The usage report's messages, which go to `cerr` at once, or LOSAT's refusal there: a
-    /// registry file that LOSAT does not read as NCBI does, a `[BLAST] BLAST_USAGE_REPORT` that
-    /// is not a Boolean (NCBI aborts), or a refused environment variable when there are
-    /// messages to write (LOSAT does not write them under it).
-    pub fn usage_report(&self) -> Result<&str, &str> {
-        self.usage_report.as_deref().map_err(String::as_str)
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:208-210 (cited at
-    // `ApplicationStart`: the usage report's messages go to `cerr` at once)
-    /// Writes the usage report's messages (`usage_report`) to `stderr`, the process's standard
-    /// error, and notes whether the write met a pipe whose reader has closed it, where SIGPIPE
-    /// ended NCBI's process before it read its arguments (`report_met_closed_pipe`: NCBI BLAST+
-    /// 2.17.0 with a malformed `.ncbirc` and the standard error a pipe closed before the start,
-    /// exit status 141 and no output, line RG item T8c round 3). `Err` with LOSAT's refusal of
-    /// the run there, unwritten.
-    pub fn write_usage_report(&mut self, stderr: &mut dyn Write) -> Result<(), String> {
-        let text = self
-            .usage_report
-            .as_deref()
-            .map_err(|reason| reason.to_string())?;
-        if let Err(error) = stderr
-            .write_all(text.as_bytes())
-            .and_then(|()| stderr.flush())
-        {
-            self.report_met_closed_pipe = crate::report::ostream::ends_like_sigpipe(&error);
-        }
-        Ok(())
-    }
-
-    /// Whether the usage report's messages met a closed pipe (`write_usage_report`): a program of
-    /// PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10 ends there with exit status 0
-    /// (`ncbi_app::run_app`); the search programs and blast_formatter lose the messages only
-    /// (exception 5).
-    pub fn report_met_closed_pipe(&self) -> bool {
-        self.report_met_closed_pipe
-    }
-
-    /// NCBI's first `SetupDiag` with a `-logfile` file: the file gets the messages collected
-    /// so far, the usage report's (`CDiagContext::SetupDiag` with `eDCM_NoChange` flushes them
-    /// to a new log; ncbiapp.cpp:868-871, ncbidiag.cpp:3863-3874), wherever the file's bytes go
-    /// (`DiagTarget::write_collected`: `stderr` for a file that is the standard error).
-    pub fn write_log_setup(&self, target: &mut DiagTarget, stderr: &mut dyn Write) {
-        if let Ok(text) = &self.usage_report {
-            target.write_collected(text.as_bytes(), stderr);
-        }
-    }
-
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a
     /// load, `Ok(Some(2))` when the program's `.ini` (or the file of `-conffile`) threw (the
-    /// application then exits with that status, having posted the report and then every
-    /// collected message, the replay), `Ok(Some(255))` when the file of `-conffile` is not a
-    /// file (NCBI's post, then its abort), `Err` with LOSAT's refusal. The replay goes to `target`, except in the programs whose
+    /// application then exits with that status, having posted the report and then the replay),
+    /// `Ok(Some(255))` when the file of `-conffile` is not a file (NCBI's post, then its abort),
+    /// `Err` with LOSAT's refusal. The replay goes to `target`, except in the programs whose
     /// application holds a `CBlastAppDiagHandler` (`replays_to_stderr`).
     pub fn write_config_load(
         &self,
@@ -2518,14 +2177,7 @@ impl ApplicationStart {
                 if !replays_collected(&self.program) {
                     return Ok(Some(2));
                 }
-                let mut replay = self
-                    .usage_report
-                    .as_deref()
-                    .unwrap_or("")
-                    .as_bytes()
-                    .to_vec();
-                replay.extend_from_slice(report);
-                write(&replay, replays_to_stderr(&self.program));
+                write(report, replays_to_stderr(&self.program));
                 Ok(Some(2))
             }
         }
@@ -2538,11 +2190,7 @@ impl ApplicationStart {
 /// tblastn, psiblast). The handler takes the default handler (`cerr`) when the application is
 /// made, before `AppMain`, and puts it back when the application ends, before the collected
 /// messages are posted; tblastx, rpsblast and rpstblastn make theirs in `Run`, and makeblastdb and
-/// blastdbcmd have none, so their messages go to the `-logfile` target. NCBI BLAST+ 2.17.0, the
-/// official Linux x64 release (g_reg probes `probe_h`, 2026-11-12, a malformed `.ncbirc` and
-/// `<program>.ini`): blastn, blastp, blastx, tblastn and psiblast with `-logfile log.txt` write
-/// U U P on stderr and U P in the file, with `-logfile /dev/null` U U P on stderr; tblastx,
-/// rpsblast, makeblastdb and blastdbcmd U on stderr and U P U P in the file.
+/// blastdbcmd have none, so their messages go to the `-logfile` target.
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:80 (likewise c++/src/app/blast/blastp_app.cpp:80,
 /// blastx_app.cpp:80, tblastn_app.cpp:79, psiblast_app.cpp:122 `m_bah`)
@@ -2555,10 +2203,10 @@ impl ApplicationStart {
 // `x_TryInit` too)
 /// Whether `program`'s application posts again, when it ends after a failed configuration load,
 /// the messages it collected before its diagnostics were set up (the replay of
-/// `write_config_load`): not segmasker, whose `Exit` takes the diagnostic stream away before
-/// (NCBI BLAST+ 2.17.0 segmasker, the official release and the conda build, `-conffile` of a
-/// malformed file: the report once, exit status 2; dustmasker writes it twice; fixtures
-/// `conf_malformed`).
+/// `write_config_load`): not segmasker or convert2blastmask, whose `Exit` takes the diagnostic
+/// stream away before (NCBI BLAST+ 2.17.0 segmasker, the official release and the conda build,
+/// `-conffile` of a malformed file: the report once, exit status 2; dustmasker writes it twice;
+/// fixtures `conf_malformed`).
 fn replays_collected(program: &str) -> bool {
     !matches!(program, "segmasker" | "convert2blastmask")
 }
@@ -2566,47 +2214,8 @@ fn replays_collected(program: &str) -> bool {
 fn replays_to_stderr(program: &str) -> bool {
     matches!(
         program,
-        "blastn" | "blastp" | "blastx" | "tblastn" | "psiblast"
+        "blastn" | "blastp" | "blastx" | "tblastn" | "psiblast" | "deltablast"
     )
-}
-
-/// Whether the usage report's registry reads `.ncbirc`: not with `BLAST_USAGE_REPORT` set to a
-/// false value (the report then makes no registry), nor with `.ncbirc` turned off in the
-/// environment (`NCBI_DONT_USE_NCBIRC`, or the entry `[NCBI] DONT_USE_NCBIRC`, whose only layer
-/// with entries there is the environment's: `NCBI_CONFIG__NCBI__DONT_USE_NCBIRC`, an empty
-/// value too).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:195-206
-/// NCBI reference (598d8ae6): c++/src/corelib/ncbireg.cpp:1634-1648 (`IncludeNcbircIfAllowed`,
-/// cited at `settings_of`)
-fn usage_report_reads_ncbirc(program: &str, env: &dyn Fn(&str) -> Option<OsString>) -> bool {
-    has_usage_report(program)
-        && usage_report_variable(env) != Some(Some(false))
-        && !ncbirc_turned_off(env)
-}
-
-/// Whether `program`'s NCBI application has BLAST's usage report (`CBlastUsageReport`, a member
-/// of the BLAST+ applications, which reads `BLAST_USAGE_REPORT` and `.ncbirc` before `AppMain`).
-/// rpsbproc's has none (no `CBlastUsageReport` in RpsbProc 0.5.1's source): NCBI's rpsbproc
-/// (the 2025-05-13 package and bioconda's 0.5.1) with a `.ncbirc` of a malformed line posts
-/// nothing for `-version` and its `Critical` once for `-h` and for a run (env parity probe of
-/// 2026-11-12 on ws), the configuration load's only. dustmasker's has none either: its
-/// application is a `CNcbiApplication` with no member of BLAST's, as are segmasker's,
-/// windowmasker's and makembindex's (`CMkIndexApplication`).
-///
-/// NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.hpp:47-55
-/// NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.hpp:41-56
-fn has_usage_report(program: &str) -> bool {
-    !matches!(
-        program,
-        "rpsbproc" | "dustmasker" | "segmasker" | "windowmasker" | "makembindex"
-    )
-}
-
-/// `BLAST_USAGE_REPORT` as `NStr::StringToBool` reads it (`usage_report_reads_ncbirc`): `None`
-/// when it is not set, `Some(None)` for a value that is not a Boolean (NCBI aborts).
-fn usage_report_variable(env: &dyn Fn(&str) -> Option<OsString>) -> Option<Option<bool>> {
-    env("BLAST_USAGE_REPORT").map(|value| string_to_bool(&value.to_string_lossy()))
 }
 
 /// Whether the environment turns `.ncbirc` off for every registry (`IncludeNcbircIfAllowed`,
@@ -2680,30 +2289,15 @@ fn application_settings(
 
 /// The application start of `program` (`ApplicationStart`) over the environment `variables`
 /// (all of them) and `env` (one of them by name), and the facts of the process
-/// (`ProcessFacts`). The search path is made once for both reads of `.ncbirc`
-/// (`registry_search_path`), and the file found is read once: its two reads give the same.
-///
-/// The configuration load reads `.ncbirc` again unless `CMetaRegistry` keeps the usage report's
-/// read: it does when that read threw nothing and the application's load asks for it with the
-/// same flags, which it does when no `<program>.ini` was loaded (`LoadConfig` calls
-/// `IncludeNcbircIfAllowed` with `fWithNcbirc`, as the usage report's registry does; after a `.ini` it
-/// is called with `fJustCore` added, ncbireg.cpp:1687-1692 and metareg.cpp:90). Only a read that
-/// posts without throwing shows it: a one-byte `.ncbirc` of a byte order mark's first byte is
-/// reported once, twice with a `blastn.ini` (NCBI BLAST+ 2.17.0, g_reg probes `b1full`,
-/// `b1ini`); an exception is reported by both reads (`CMetaRegistry::x_Load` keeps no failed
-/// read).
+/// (`ProcessFacts`).
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/metareg.cpp:200-209 (`x_Load`: a read kept for
 /// the same name, style and flags is not read again unless the file changed)
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1247-1252, 1278-1279
 /// (`LoadConfig`: `.ncbirc` without a `.ini`)
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:210-211 (a
-/// `[BLAST] BLAST_USAGE_REPORT` of the usage report's registry that is not a Boolean throws
-/// in the constructor of the application, before `AppMain`: NCBI aborts)
 /// The environment layer of `HasEntry` for section "NCBI", entry "DONT_USE_NCBIRC"
-/// (`IncludeNcbircIfAllowed`,
-/// cited at `settings_of`) is `NCBI_CONFIG__NCBI__DONT_USE_NCBIRC`, set with
-/// any value.
+/// (`IncludeNcbircIfAllowed`, cited at `settings_of`) is `NCBI_CONFIG__NCBI__DONT_USE_NCBIRC`,
+/// set with any value.
 fn application_start(
     program: &str,
     conffile: Option<&OsStr>,
@@ -2715,11 +2309,9 @@ fn application_start(
     let environment_refusal = variables.find_map(|(name, _)| rejected_variable(&name));
     let mut start = ApplicationStart {
         program: program.to_string(),
-        usage_report: Ok(String::new()),
         config: Ok(ConfigLoad::Loaded(String::new())),
         settings: Err(String::new()),
         registry_inputs: Vec::new(),
-        report_met_closed_pipe: false,
     };
     // A start whose messages LOSAT would write under a variable that it refuses is refused
     // there.
@@ -2727,17 +2319,7 @@ fn application_start(
         Some(reason) if !posts.is_empty() => Err(reason.clone()),
         _ => Ok(posts),
     };
-    // The usage report reads `BLAST_USAGE_REPORT` first, before it makes its registry: a value
-    // that is not a Boolean aborts NCBI, `-version` and `-h` included (NCBI BLAST+ 2.17.0 with
-    // `abc` or an empty value: rc 134, g_reg probes `m2.ver`, `m2.h`, `m2.empty`).
-    if has_usage_report(program) && usage_report_variable(env) == Some(None) {
-        start.usage_report = Err(format!(
-            "the environment variable BLAST_USAGE_REPORT has the value {:?}, which is not a Boolean of NCBI BLAST+ (it aborts); this is not supported by LOSAT",
-            env("BLAST_USAGE_REPORT").unwrap_or_default().to_string_lossy()
-        ));
-        return ended(start);
-    }
-    let search_path = match registry_search_path(program, env, process) {
+    let search_path = match registry_search_path(env, process) {
         Ok(path) => path,
         Err(reason) => {
             if !is_version {
@@ -2775,22 +2357,13 @@ fn application_start(
             )
         })
     };
-    // Record the registry files read by this start (`.ncbirc` / `ncbi.ini`, and when not a
-    // `-version` run, `-conffile` or `<program>.ini` along `search_path` up to any existing hit),
+    // Record the registry files read by this start (when not a `-version` run: `.ncbirc` /
+    // `ncbi.ini`, and `-conffile` or `<program>.ini` along `search_path` up to any existing hit),
     // before any early return so self-referencing `-logfile` checks see them even on malformed or
     // missing config files.
-    let usage_report_reads = usage_report_reads_ncbirc(program, env);
-    if !dont_use_ncbirc {
-        let ncbirc_found = ncbirc.as_ref().map(|(_, path)| path.as_path());
-        if usage_report_reads {
-            if let Some(ncbirc_path) = ncbirc_found {
-                crate::report::log_inputs::push_file(
-                    &mut start.registry_inputs,
-                    ncbirc_path.to_path_buf(),
-                );
-            }
-        }
-        if !is_version {
+    if !is_version {
+        if !dont_use_ncbirc {
+            let ncbirc_found = ncbirc.as_ref().map(|(_, path)| path.as_path());
             push_registry_search_candidates(
                 &mut start.registry_inputs,
                 &search_path,
@@ -2798,8 +2371,6 @@ fn application_start(
                 ncbirc_found,
             );
         }
-    }
-    if !is_version {
         match conffile {
             Some(name) => {
                 let path = Path::new(name);
@@ -2830,30 +2401,6 @@ fn application_start(
                     found.as_deref(),
                 );
             }
-        }
-    }
-    // The usage report.
-    let mut usage_read = None;
-    if usage_report_reads {
-        match &ncbirc {
-            Some((Err(reason), _)) => {
-                start.usage_report = Err(reason.clone());
-                return ended(start);
-            }
-            Some((Ok(Some(read)), path)) => usage_read = Some((read, path.as_path())),
-            Some((Ok(None), _)) | None => {}
-        }
-    }
-    if has_usage_report(program) && usage_report_variable(env) != Some(Some(false)) {
-        if let Some(reason) = usage_report_entry_refusal(env, usage_read) {
-            start.usage_report = Err(reason);
-            return ended(start);
-        }
-    }
-    if let Some((read, _)) = usage_read {
-        start.usage_report = unless_refused(system_wide_posts(read, program));
-        if start.usage_report.is_err() {
-            return ended(start);
         }
     }
     // The configuration: `<program>.ini` (or the file of `-conffile`), then `.ncbirc`.
@@ -2914,10 +2461,7 @@ fn application_start(
                 return ended(start);
             }
             Some((Ok(Some(read)), path)) => {
-                let kept = usage_report_reads && read.error.is_none() && ini.is_none();
-                if !kept {
-                    posts.push_str(&system_wide_posts(read, program));
-                }
+                posts.push_str(&system_wide_posts(read, program));
                 ncbirc_entries = Some((path.as_path(), read.entries.as_slice()));
             }
             Some((Ok(None), _)) | None => {}
@@ -2929,9 +2473,8 @@ fn application_start(
         .map(|(path, read)| (path.as_path(), read.entries.as_slice()));
     // The registry of `-window_masker_taxid` reads `.ncbirc` also when the program's `.ini`
     // turned it off for the application (`window_masker_path_of`). Its flags are those of the
-    // usage report's registry, and of the application's load without a `.ini`: a read of
-    // either is kept for it.
-    let window_masker_kept = usage_report_reads || (use_ncbirc && ini.is_none());
+    // application's load without a `.ini`: a non-throwing read there is kept for it.
+    let window_masker_kept = use_ncbirc && ini.is_none();
     let ncbirc_window_masker = window_masker_ncbirc(ncbirc.as_ref(), program, window_masker_kept);
     start.settings = match &environment_refusal {
         Some(reason) => Err(reason.clone()),
@@ -2959,46 +2502,13 @@ fn push_registry_search_candidates(
     }
 }
 
-/// LOSAT's refusal of the usage report's `[BLAST] BLAST_USAGE_REPORT` when it is not a Boolean
-/// (NCBI aborts, before `AppMain`): the value of the environment's layer
-/// (`NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`), else that of `.ncbirc` when the report reads it
-/// (`usage_read`). NCBI BLAST+ 2.17.0 (g_reg probes of 2026-11-12): `maybe` in the variable
-/// aborts (rc 134) also with `NCBI_DONT_USE_NCBIRC`, not with `BLAST_USAGE_REPORT=0`; in
-/// `.ncbirc` it aborts also with `[NCBI] DONT_USE_NCBIRC` in `blastn.ini`, not with
-/// `NCBI_DONT_USE_NCBIRC`, nor under a variable `yes` (probes `l1.env`, `l1.env_dont`,
-/// `l1.env_ur0`, `l1.rc_inidont`, `l1.rc_dont`, `l1.env_ok`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:208-211
-fn usage_report_entry_refusal(
-    env: &dyn Fn(&str) -> Option<OsString>,
-    usage_read: Option<(&RegistryRead, &Path)>,
-) -> Option<String> {
-    let not_a_boolean = |value: &str| string_to_bool(value).is_none();
-    if let Some(value) = env("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT") {
-        let value = value.to_string_lossy();
-        return not_a_boolean(&value).then(|| {
-            format!(
-                "the environment variable NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT has the value {value:?}, which is not a Boolean of NCBI BLAST+ (it aborts); this is not supported by LOSAT"
-            )
-        });
-    }
-    let (read, path) = usage_read?;
-    let value = String::from_utf8_lossy(read.last_value("BLAST", "BLAST_USAGE_REPORT")?);
-    not_a_boolean(&value).then(|| {
-        format!(
-            "the registry file {} sets [BLAST] BLAST_USAGE_REPORT to {value:?}, which is not a Boolean of NCBI BLAST+ (it aborts); this is not supported by LOSAT",
-            path.display()
-        )
-    })
-}
-
 /// A start that a stage refused or ended (`application_start`): its settings are that refusal,
 /// or the end (which the command line's entry and the library's calls reach first, at
 /// `ApplicationStart::write_config_load`).
 fn ended(mut start: ApplicationStart) -> ApplicationStart {
-    let reason = match (&start.usage_report, &start.config) {
-        (Err(reason), _) | (_, Err(reason)) => reason.clone(),
-        (_, Ok(ConfigLoad::NotFound(post))) => format!(
+    let reason = match &start.config {
+        Err(reason) => reason.clone(),
+        Ok(ConfigLoad::NotFound(post)) => format!(
             "{}; NCBI BLAST+ aborts there (exit status 255), and this is not supported by LOSAT",
             String::from_utf8_lossy(post).trim_end()
         ),
@@ -3070,12 +2580,6 @@ fn settings_of(
         seq_id_rank_variable: SEQ_ID_RANK_VARIABLES
             .into_iter()
             .find(|name| env(name).is_some()),
-        write_verification: env("SERIAL_VERIFY_DATA_WRITE")
-            .and_then(|value| WriteVerification::of(&value)),
-        read_verification: ReadVerification::of(
-            env("SERIAL_VERIFY_DATA_READ").as_deref(),
-            env("SERIAL_VERIFY_DATA_GET").as_deref(),
-        ),
         max_seqid_length: max_seqid_length.transpose(),
         matrix_search: MatrixSearch {
             data_path: env("NCBI_DATA_PATH"),

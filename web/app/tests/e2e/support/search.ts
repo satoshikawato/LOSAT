@@ -14,16 +14,64 @@ export type Role = 'query' | 'subject';
 /** A FASTA file of LOSAT/tests/fasta. */
 export const fasta = (path: string): Buffer => readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta', path));
 
+/** The panels whose `data-describe` tells whether the engine answered their describe: the search form and the tool tabs. */
+export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-panel' | 'bf-panel';
+
 /**
- * Waits until the engine's describe of the chosen program has come (or failed). It comes after
- * the page opens (the Data worker starts its session and loads the serial reactor first: up to
- * a second in Firefox) or the mode changes, and its help and task move every control below
- * "Task Selection" down. A click on such a control while it moves is lost: Firefox and
- * WebKit press and release some 20-300 ms apart, Playwright checks the target at the press
- * only, and the release lands on the panel (WF1, losat-baselines/web-flaky-20261016).
+ * How long a test waits for the engine to answer a panel's describe (`described`). The first describe of a page starts
+ * the engine (the Data worker's session and the serial reactor fetched and compiled), so its time follows the machine's
+ * load: 30 s ran out for the search form under a local load average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and
+ * WW4c final WebKit) where the same test passed alone, and the tool tabs had waited 60 s.
  */
-export async function described(page: Page): Promise<void> {
-  await expect(page.getByTestId('search-panel')).toHaveAttribute('data-describe', /^(ready|failed)$/, { timeout: 30_000 });
+export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
+
+/**
+ * Waits until the engine has answered the describe of `panel` (the search form's program, or a tool tab's `-xmlhelp`):
+ * `answered` accepts either answer, `ready` or `failed` waits for that one. The one wait for the engine's describe in the
+ * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (the Data worker starts
+ * its session and loads the serial reactor first: up to a second in Firefox) or the mode changes, and its help and task
+ * move every control below "Task Selection" down. A click on such a control while it moves is lost: Firefox and WebKit
+ * press and release some 20-300 ms apart, Playwright checks the target at the press only, and the release lands on the
+ * panel (WF1, losat-baselines/web-flaky-20261016).
+ */
+export async function described(
+  page: Page,
+  panel: DescribedPanel = 'search-panel',
+  answer: 'answered' | 'ready' | 'failed' = 'answered',
+): Promise<void> {
+  await expect(page.getByTestId(panel)).toHaveAttribute('data-describe', answer === 'answered' ? /^(ready|failed)$/ : answer, {
+    timeout: ENGINE_DESCRIBE_TIMEOUT,
+  });
+}
+
+/** The tool tabs, whose words the engine checks (`ToolEngine.validateTool`) and shows in `<prefix>-argv-validation`. */
+export type CheckedPanel = Exclude<DescribedPanel, 'search-panel'>;
+
+/** The states of a tool tab's check (`data-state` of `<prefix>-argv-validation`) that end it. */
+export type CheckAnswer = 'idle' | 'ok' | 'invalid' | 'unavailable';
+
+/**
+ * How long a test waits for the answer to a tool tab's check (`checked`). The check runs on the Engine worker, not on
+ * the Data worker that answers the describe: the first check of a page starts that worker (the engine's two files
+ * fetched, their SHA-256 checked and both compiled, then the worker and its serial instance started), and every check
+ * takes its turn there after the run in progress. Playwright's 5 s ran out before the first check reached the worker
+ * under a local load average of 60-97: in WebKit the two files took 3.0 s to arrive and the worker was created 5.0 s
+ * after the check was asked (line WW, WW4j: seqdb-names.spec.ts in WebKit, window-masker-tool.spec.ts in Chromium).
+ */
+export const ENGINE_CHECK_TIMEOUT = 60_000;
+
+/**
+ * Waits until the engine has answered the check of the words of a tool tab (`wm-panel`: WindowMasker, `ms-panel`:
+ * Masking, `mk-panel`: makeblastdb, `bf-panel`: Format Archive): `answered` accepts any answer (no longer `checking`),
+ * the others wait for that one. The one wait for a tool tab's check in the e2e tests (`ENGINE_CHECK_TIMEOUT`;
+ * tests/unit/e2e-waits.test.ts holds the specs to it). A check asked within the last 150 ms (the draft's debounce) has
+ * not started yet: until it does, the state is the answer to the words before (`idle` before the tab's first check),
+ * which `answered` accepts.
+ */
+export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnswer | 'answered' = 'answered'): Promise<void> {
+  const check = page.getByTestId(`${panel.slice(0, -'-panel'.length)}-argv-validation`);
+  const state = answer === 'answered' ? /^(idle|ok|invalid|unavailable)$/ : answer;
+  await expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT });
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */

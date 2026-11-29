@@ -11,4 +11,5 @@
   locations or whose Seq-aligns take a form that NCBI's search programs do not write.
 - `blastn` and `tblastx` `-outfmt 17`: a query or subject of 2^31 letters or more gets its length
   (`LN:` of `@SQ`) and its clips as NCBI BLAST+ 2.17.0 writes them; LOSAT wrote negative numbers.
-- LOSAT Web: the **Format Archive** tab offers `-outfmt` 17 and 18.
+- LOSAT Web: the **Format Archive** tab offers `-outfmt` 6, 7, 10, 11 and 20, which
+  `blast_formatter` writes, and 17 and 18.

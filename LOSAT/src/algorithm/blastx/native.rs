@@ -1087,7 +1087,7 @@ pub(super) struct ReportedAsks {
     /// headers (`HeaderReader::new`).
     one_by_one: bool,
     /// What the reports do with a subject whose lookup throws where a batch's prefetch is off
-    /// (`FormatThrow::and` of the reports, for `HitLoads::of`).
+    /// (`FormatThrow::and` of the reports, for `HitLoads::of_call`).
     throw: crate::report::db_subject::FormatThrow,
     /// Whether a report writes otherwise where every load of a subject with a positive taxid
     /// throws (not `report::db_subject::unchanged_by_load_throws`), for the batches' prefetch.

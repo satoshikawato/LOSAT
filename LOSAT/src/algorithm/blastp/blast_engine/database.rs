@@ -3625,7 +3625,7 @@ impl ListedTitles<'_> {
     }
 
     /// What the XML2 and JSON reports of the final hit lists `hit_lists` (in the order of the
-    /// reports) do at each subject's `Hit`, by rank (`HitLoads::of`, the one answer of the
+    /// reports) do at each subject's `Hit`, by rank (`HitLoads::of_call`, the one answer of the
     /// call): `prefetch` tells by query whether its batch loads one by one
     /// (`BatchPrefetch::report_read`); the `Hit`s are those that `blast_xml::write_blastp_xml`
     /// makes, of the lists with HSPs. `run`: what the run's formats do after a subject whose
@@ -3642,7 +3642,8 @@ impl ListedTitles<'_> {
     /// batch's prefetch (psiblast's traceback hit lists beyond `-max_target_seqs`), the PSSM's
     /// reads after each query's report (`PssmReads::after_reads`) and a stopping batch's prefetch,
     /// whose answers the prefetch's checks (`prefetched_ranks`, `check_prefetched`,
-    /// `batch_prefetch`) and the PSSM's (`pssm_holds`) read.
+    /// `batch_prefetch`) and the PSSM's (`pssm_holds`) read. The lines of a holder that no report
+    /// names are read from `database` (`shared::holder_lines`).
     pub(super) fn hit_loads(
         &self,
         (database, batch_base): (Option<&BlastpDatabase>, usize),
@@ -3700,7 +3701,9 @@ impl ListedTitles<'_> {
                     .max()
                     .unwrap_or(0)
             },
-            call,
+            (call, &|holder| {
+                database.and_then(|database| shared::holder_lines(&database.db, holder))
+            }),
         )
     }
 

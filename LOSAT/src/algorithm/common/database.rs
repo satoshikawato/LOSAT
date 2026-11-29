@@ -2655,7 +2655,7 @@ impl BatchPrefetch {
     }
 
     /// How the report of the call's query `query` reads its subjects, for the walk of the
-    /// reports' loads (`report::db_subject::HitLoads::of`): one by one or not
+    /// reports' loads (`report::db_subject::HitLoads::of_call`): one by one or not
     /// ([`BatchPrefetch::loads_one_by_one`]), after a prefetch that fails or not
     /// (`ReportRead::prefetch_fails`), in the scope of its query batch, named by the batch's
     /// first query as the call's batch ranges number it plus `base` (the number of the call's
@@ -3680,6 +3680,21 @@ pub(crate) fn read_header(
         (query, None),
         program,
     )
+}
+
+/// The definition lines of the database sequence `holder` of `db` with parsed Seq-ids, as its
+/// header holds them (`SeqDb::read_header`): the reader of a call's walk for a holder that no
+/// report of the call names (`report::db_subject::HolderLines`; the pairwise description line
+/// looks its title up again by their display id). `None` for a sequence without parsed Seq-ids
+/// or a header that LOSAT cannot read (the walk then does not know the title).
+pub(crate) fn holder_lines(
+    db: &SeqDb,
+    holder: crate::seqdb::DbSequence,
+) -> Option<crate::seqid::DeflineSet> {
+    match db.read_header(holder.ordinal()) {
+        Ok(crate::seqdb::SequenceHeader::Parsed(set)) => Some(set),
+        _ => None,
+    }
 }
 
 /// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be

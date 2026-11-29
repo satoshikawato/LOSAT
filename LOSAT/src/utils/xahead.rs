@@ -253,12 +253,6 @@ impl<R> Ahead<R> {
         announced.saturating_sub(cursor)
     }
 
-    // No NCBI counterpart (scheduling only): whether an announced index has not been claimed yet.
-    #[cfg(feature = "parallel")]
-    pub(crate) fn has_open(&self) -> bool {
-        self.open_count() > 0
-    }
-
     // No NCBI counterpart (scheduling only): indexes of the loop not yet claimed.
     #[cfg(feature = "parallel")]
     pub(crate) fn remaining(&self) -> usize {

@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { REPOSITORY } from './harness-server';
 import { NATIVE } from './native';
 
 /** What a run wrote: its exit status, its streams and the files of its folder that it made or changed, by name. */
@@ -115,4 +116,21 @@ export function untar(bytes: Buffer): Map<string, Buffer> {
 export async function downloadAll(page: Page): Promise<{ readonly name: string; readonly files: Map<string, Buffer> }> {
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByTestId('tool-made-files-download-all').click()]);
   return { name: download.suggestedFilename(), files: untar(readFileSync((await download.path())!)) };
+}
+
+/**
+ * The inputs of a database with GI-indexed masks (`LOSAT/tests/seqdb/gi_mask/in`): sequences with and without a GI and
+ * their dustmasker masks, by the names that the runs give them.
+ */
+export const GI_MASK_INPUTS: ReadonlyMap<string, string> = new Map(
+  ['nucl.fa', 'dust_nucl.asnb'].map((name) => [name, join(REPOSITORY, 'LOSAT/tests/seqdb/gi_mask/in', name)]),
+);
+
+/** makeblastdb's words for that database, before its `-out`: one GI-indexed mask named `gm1` (line NP WW4l). */
+export const GI_MASK_MAKEBLASTDB = ['-in', 'nucl.fa', '-dbtype', 'nucl', '-parse_seqids', '-mask_data', 'dust_nucl.asnb', '-gi_mask', '-gi_mask_name', 'gm1'];
+
+/** The first three sequences of that `nucl.fa` as a query, under names that read as no Seq-id (q1, q2, q3). */
+export function giMaskQuery(): string {
+  const records = readFileSync(GI_MASK_INPUTS.get('nucl.fa')!, 'utf8').split(/^>.*\n/m).slice(1, 4);
+  return records.map((sequence, index) => `>q${index + 1}\n${sequence}`).join('');
 }

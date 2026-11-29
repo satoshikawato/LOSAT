@@ -176,7 +176,9 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   `freeze` keeps only those N bytes (`own_cut`), and stops where NCBI wrote fewer. A rejection row whose
   `covers` cell has a part ` | ncbi-stderr` checks its whole stderr too: LOSAT's minus its last line (the
   refusal) must be NCBI's stderr of the row's own command up to its exception report
-  (`Error: NCBI C++ Exception:`), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
+  (`Error: NCBI C++ Exception:`, or the application's `BLAST engine error: ` of an engine exception,
+  exit 3, `CATCH_ALL` as cited at `cli::NativeError`; line RG item X7-1r: BLASTP's XML of a found
+  query), which `freeze` runs and writes as <row_id>.err with `stderr_sha256`
   (`ncbi_stderr`; a run without that report stops it).
 
 `freeze --ncbi-bin DIR [--program NAME] [--only PREFIX] [--valgrind CMD]` runs NCBI for the `ncbi` rows, writes the frozen files and
@@ -761,8 +763,16 @@ def near_cut(row: dict[str, str]) -> int | None:
     return near[1] if near else None
 
 
-# What starts NCBI's report of the exception at which it stops (`ncbi_stderr`).
-EXCEPTION_REPORT = b"Error: NCBI C++ Exception:"
+# What starts NCBI's report of the exception at which it stops (`ncbi_stderr`): a C++ exception's, or the
+# application's report of an engine exception (`CATCH_ALL`'s `CBlastException` clause, exit 3, as cited at
+# `cli::NativeError`).
+EXCEPTION_REPORTS = (b"Error: NCBI C++ Exception:", b"BLAST engine error: ")
+
+
+def exception_report_at(stderr: bytes) -> int:
+    """Where NCBI's first report of the exception at which it stops starts in its stderr (`EXCEPTION_REPORTS`),
+    or -1 where it has none."""
+    return min((at for at in (stderr.find(report) for report in EXCEPTION_REPORTS) if at >= 0), default=-1)
 
 
 def ncbi_stderr(row: dict[str, str]) -> bool:
@@ -1329,7 +1339,7 @@ def freeze(args: argparse.Namespace) -> int:
                                  preexec_fn=ncbi_stack(row))
             refuse_signal(row, run.returncode)
             if ncbi_stderr(row):
-                cut = run.stderr.find(EXCEPTION_REPORT)
+                cut = exception_report_at(run.stderr)
                 if cut < 0:
                     raise SystemExit(f"{row['row_id']}: ncbi-stderr, but NCBI wrote no exception report")
                 err, err_path = run.stderr[:cut], FROZEN / f"{row['row_id']}.err"

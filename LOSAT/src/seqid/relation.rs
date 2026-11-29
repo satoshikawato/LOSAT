@@ -52,14 +52,16 @@ fn name_kind_key(name: &[u8], accession: bool) -> u64 {
 /// Adds to `keys` the keys (`version_keys`, `name_keys`) of the text Seq-ids that NCBI's scope
 /// finds by `id` where no sequence it holds has `id` itself (`GetMatchingHandles` with
 /// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name
-/// with an accession, the name alone; for a name alone, the name with an accession; for a `pir` or
-/// `prf` accession alone, that text as a name of an id with nothing else (`eOnlyName`: not `sp||X`,
-/// whose release NCBI's reader sets; line RG-XT probe x72l); in any letter case and across
-/// the alternatives
-/// (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree), without the release that NCBI also
-/// compares for a name (a superset). A sequence that holds one of them has it among
-/// its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has one for a
-/// reported database sequence, and, where it reads the reported sequences one by one
+/// with an accession, the name alone; for a name alone, the name with an accession (the
+/// `name_keys` leave out the release that NCBI also compares for a name, so they are a superset);
+/// for a `pir` or `prf` accession alone, that text as the name of an id with nothing else, as
+/// NCBI's `eOnlyName` finds it (not `sp||X`, whose release NCBI's reader sets; line RG-XT probe
+/// x72l). NCBI skips that lookup for an accession that packs when its tree holds an unpacked
+/// accession of the same prefix; the key still finds the name there, so LOSAT refuses where NCBI
+/// writes, never the other way. In any letter case and across the alternatives
+/// (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree). A sequence that holds one of them
+/// has it among its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has
+/// one for a reported database sequence, and, where it reads the reported sequences one by one
 /// (`PRE_FETCH_SEQS_LIMIT`), another reported sequence read before (probe of line DBID N2c,
 /// `blastdb-ids-20261021/R/weak/p1.out`). Not the other way: `gb|X|` for `gb|X.1|`, `pir|ABCD|`
 /// for `pir||ABCD`.

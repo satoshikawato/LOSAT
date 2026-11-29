@@ -185,6 +185,7 @@ def command_freeze(args) -> int:
     for case, env_text, argv in rows:
         env = {key: value for key, value in os.environ.items()
                if not key.startswith(("LOSAT_", "RAYON_")) and key != "WINDOW_MASKER_PATH"}
+        env["BLAST_USAGE_REPORT"] = "false"
         for item in env_text.split():
             key, _, value = item.partition("=")
             env[key] = value

@@ -2122,6 +2122,12 @@ outfmt 0's prolog, which NCBI writes before the batch's setup, then the refusal;
 `db.ak.bp.l55.x1hba.7` (`aliaskeys/q_x1_hba.faa`: an X-only query of 10,000 letters, then `q_hba.faa`'s hba, in one
 batch: exit 0), `db.ak.bp.l55.hba.5` and `db.ak.bp.rej.l55.b2.5` (outfmt 5 up to the end of the first batch's iteration),
 `db.ak.ps.l55.hba.7` and `db.ak.ps.rej.l55.b2.7` (psiblast: the first query's report, then the plain refusal).
+Rows `db.ub.*` (line RG series D, item bp-SF2): NCBI's engine error of a query batch's setup (`The average subject length
+is too short`, exit 3) after first batches that NCBI does not search, in every format: `OLD_FSC=1 BATCH_SIZE=1` with
+`../fasta/rps/allx_q649.faa` (two X-only queries, then a valid one) against `-subject q1c/avg_s.faa` (2, 0 and 0 letters;
+BLASTP) or `rps_mini` with the alias `n1000rps` (RPSBLAST, `-comp_based_stats 0`). Rows `db.empty.unsearched.bs1.{5,11}`,
+`db.nopsq.unsearched.bs1.{7,5,11}` and `db.archtitle.blastp.nosq.{next,unsearched}` give BLASTP's database errors after such
+batches in the formats that LOSAT refused there before.
 Rows `db.cnt.avg2p32.g3.*`, `db.cnt.g3.*`, `db.ak.bn.rej.nseq0.g3.*` and `db.gr.bn.rej.mo00.g3.split.b1` (D1a-6 review A F1):
 `../fasta/rps/g3_acn.fna` (`>g3`, `aC` followed by 398 `N`) and `../fasta/rps/alln_g3.fna` (`alln.fna`, then `g3_acn.fna`)
 with `-task megablast -lcase_masking -soft_masking false -dust no -strand plus CHUNK_SIZE=200`: the whole batch keeps base `C`
@@ -2889,8 +2895,37 @@ organism report takes `BLASTDB=tests/seqdb/taxdb/t5`). NCBI's data loader makes 
 the description lines, the organism report's generated title and the heading's generated title of the untitled line
 show `t1`, while the heading, the tables and the XML documents list the sequence's own lines. Where no definition line
 holds the handle's id as NCBI's load reads the ids (one line with chain 321 then chain 65, the review probe
-`i12/review/p3` `e15b_oneline`), NCBI's load throws `oid headers do not contain target gi/seq_id`: LOSAT refuses the
-formats that read the Bioseq or prefetch it, outfmt 8 is NCBI's (no row here).
+`i12/review/p3` `e15b_oneline`), NCBI's load throws `oid headers do not contain target gi/seq_id` (line DBID pfoff-9:
+`pdbdual` below).
+`pdbchain/pdbdual` (line DBID pfoff-9; rows `db.pdbchain.pf9.*`) is the version 4 protein database of four records:
+`gb|AB600001.1|` `first`, the definition line `pdb|1AB1|A|pdb|1AB1|B` `dual` rewritten to `pdb 1AB1` chain 321 then
+`pdb 1AB1` chain 65, both without a chain-id, `gb|AB600003.1|` `after` and `gb|AB600004.1|` `alt` (other letters);
+`pdbchain/pdbndual` is its nucleotide database, the same letters back-translated. NCBI's lookup of the handle of the
+dual record's Seq-align id (chain 65) finds the record, whose Bioseq's build then throws: the batch's prefetch stops the
+run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` each format catches the throw as for a
+lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
+(the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
+second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
+records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
+`pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's
+letters. NCBI's lookup of X's Seq-align id (`pdb|1AB1|A`) gives the dual record first, whose Bioseq's build throws: X's
+load throws as the dual record's own, and with `PRE_FETCH_SEQS_LIMIT=0` each format catches it as the dual record's,
+with the dual record's length (220 residues, 660 bases) where `GetLength` reads it (`slen`, the XML2 and JSON `len`).
+Without `-evalue` both X and the dual record are reported.
+`pdbchain/pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1; rows `db.pdbchain.tagdual.*`) holds the
+three records of `ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and
+`pdbdual`'s dual record and `first`; `pdbchain/pdbntagdual` is its nucleotide database, `q_tagdual.faa` and
+`q_tagdual.fna` the queries `qd` (the duplicated record's letters) and `qa`, `qb` of `ids/nordtag_q.faa`. NCBI's prefetch
+looks the packed handles up first: it fails at the text tag (`Error pre-fetching sequence data`) before the dual record's
+lookup, and the reports read the dual record one by one, exit 0, as with `PRE_FETCH_SEQS_LIMIT=0`. The rows are outfmt 5,
+15, 16 and 18: the tables' and outfmt 0's rows of the text tag's sequence end NCBI with a null pointer (exit 255).
+`pdbchain/pdbtagdualx` (line DBID pf9b, review pf9br, M1; rows `db.pdbchain.tagdualx.*`) holds `pdbtagdual`'s records
+with `pdbdualx`'s X; `pdbchain/pdbntagdualx` is its nucleotide database, `q_tagdualx.faa` and `q_tagdualx.fna` the queries
+`qad` (the letters of `qa` of `ids/nordtag_q.faa`, then the dual record's) and `qx` (X's letters). With `BATCH_SIZE=1`
+(psiblast: one query per batch) the first batch's prefetch fails at the text tag and its reports load the dual record,
+whose throwing load registers the handle of `pdb|1AB1|A` with it in NCBI's data loader; the second batch's prefetch stops
+at X with the same throw (exit 2), the data loader giving the dual record without the lookup.
 `pdbchain/q_pdb1ab1.faa` (decision KB-12-1 of line RG-KB item 12; rows `db.pdbchain.seen.*`) is the query `pdb|1AB1|A`
 of the duplicated record's letters: read with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321
 (chain 65), so NCBI's scope finds the query for that sequence of `pdbonly` and `pdbtwo`: the tables show the query's ids,
@@ -2899,6 +2934,11 @@ item 12, F2; rows `db.pdbchain.seen.n.*` of TBLASTN, BLASTN and TBLASTX) is the 
 two records back-translated, with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them, and
 `pdbchain/q_pdb1ab1.fna` the nucleotide query `pdb|1AB1|A` of the same letters back-translated (also BLASTX's against
 `pdbonly`, rows `db.pdbchain.seen.only.blastx.*`): NCBI's scope finds the query for `1AB1` in each program.
+`pdbchain/pdbnthrow` (line DBID item rf-2, review 1 L1; rows `db.rf2.seen.tn.*`) is a nucleotide database of a sequence
+without hits, then `pdbn`'s first record with one definition line holding `pdb 1AB1` chain 321 without a chain-id (the
+Seq-align id) and `pdb|1AB1|A`: NCBI's load of it throws, but its scope finds `q_pdb1ab1.faa` (read with `-parse_deflines`)
+for it, so TBLASTN's tables and outfmt 18 show the query; the sequence is the first reported (rank 0) and the second in the
+database (ordinal 1).
 `pdbchain/pdbnonly` (rows `db.pdbchain.nonly.tblastn.*`) is the one-sequence nucleotide database of `1AB1` with chain 321
 and no `chain-id` (empty Bioseq handle), paired with `q_pdb1ab1.faa` (plus-strand rows: `GetFrame` computes `(start % 3) + 1`
 without touching the handle) and `q_pdbn_minus.faa` (minus-strand row: `GetFrame` throws `CCoreException::eNullPtr`).
@@ -3050,6 +3090,15 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   negative-pair gaps (`q_neg_gap*`, `q_first`), valid letters only in a gap (`q_gapvalid`),
   unsearchable batch (`q_alln310`), and split duplicate-id batches (`q_dup300`, `q_dup_lc_both`,
   `q_dup_lc_first`, `q_dup_alln`).
+- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qs,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{txbm0,txoe}.6`, `db.hr2.bx.{L1e.*,qsh.reject}`,
+  line DBID hr-2): `pP4` and `zpApP4` are `-blastdb_version 4` copies of `multidb/pP` and `multidb/zpApP` (the prefetch's bulk
+  pass gives `zpApP`'s `ref|XP_000050.1| ^A ref|NP_100001.1|` for `pP`'s `ref|NP_100001.1|`), `pPt4` and `zpApPt4` the
+  same with tax ids (`-taxid 100001`; `-taxid_map` XP_000050.1 100002, NP_100001.1 100003), `u8/` the copies whose
+  holder's first title is tagged as a UTF8String (0x1A to 0x0C, the patch of `t5/make_t5.py`), `c_both.txt` a positive
+  list of both ids, `pq_self.faa` and `pq_self_xp.faa` the query `multidb/pq_2.faa` whose `-parse_deflines` id is the
+  subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
+  (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
+  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`.
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

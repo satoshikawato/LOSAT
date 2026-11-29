@@ -536,8 +536,14 @@ struct BatchRequest<'a> {
 }
 
 impl RequestSource for BatchRequest<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:536-561
+    // A PSSM request switches `service` (including deltablast's `"delta_blast"`) to `"psi"`.
     fn program_and_service(&self) -> (&str, &str) {
-        (self.request.program, self.request.service)
+        if matches!(self.batch.queries, RequestQueries::Pssm(_)) {
+            (self.request.program, "psi")
+        } else {
+            (self.request.program, self.request.service)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-617,648-655
@@ -1021,8 +1027,14 @@ fn write_archive_object<A: AlignSource>(
                 ));
             }
             let request = handle.request();
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1099
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+            // `WriteArchive` sets `Web_StepNumber` only for a database search with a non-zero
+            // iteration number (deltablast passes 0 for one round, and the iteration number when
+            // running multiple iterations).
             round_request = super::ArchiveRequest {
-                step_number: request.database.is_some().then_some(round.number),
+                step_number: (request.database.is_some() && round.number != 0)
+                    .then_some(round.number),
                 ..request.clone()
             };
             &round_request

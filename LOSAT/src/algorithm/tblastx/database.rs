@@ -1241,7 +1241,7 @@ pub(crate) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, seen_all.contains(&ordinal)),
                 );
                 read_ordinal = written.ordinal;
                 shared::check_reported_parsed(

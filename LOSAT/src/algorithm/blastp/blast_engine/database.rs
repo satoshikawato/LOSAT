@@ -3338,7 +3338,7 @@ impl ListedTitles<'_> {
                     let written = crate::report::shown_bioseq::Written::of(
                         shown.as_ref(),
                         (ordinal, subject),
-                        || loads.load(rank),
+                        || loads.load_seen(rank, seen_by_scope),
                     );
                     written
                         .record

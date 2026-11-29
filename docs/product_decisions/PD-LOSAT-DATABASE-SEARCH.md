@@ -1242,8 +1242,11 @@ gives as itself or as a failing lookup; a
 load whose line is not known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String
 header; taxonomy database texts where the subject's or the holder's lines have a tax id that a
 lookup writes them for (any tax id for the texts of opening, one of the offset error's slot of the
-volume's cache); a subject or a holder whose Seq-align id the scope of a `-parse_deflines` query
-finds (NCBI writes the query's record for the subject, or never loads the holder); a holder whose
+volume's cache); a holder whose Seq-align id the scope of a `-parse_deflines` query finds (NCBI
+never loads it), and a subject whose id it finds in some of the batches that report it only (a
+subject whose id every reporting batch's query has is written as NCBI's BLASTP, BLASTN, TBLASTN
+and TBLASTX write it, the query's record, as for any subject: probe L-a, 2026-11-29, rows
+`db.hr2.*.qs.*`; NCBI's BLASTX writes the holder there, and LOSAT does); a holder whose
 lines do not hold the Seq-align id or hold it only as an id of another type of the same accession;
 and a holder whose own Seq-align id is the subject's in other letter case only. The holder's record
 is read by its ordinal id, also where an earlier query batch reported it (BLASTX's batches). The

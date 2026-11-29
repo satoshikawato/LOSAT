@@ -4662,12 +4662,17 @@ impl<'d> ShownHolders<'d> {
     /// (the program's rule, `HolderLength`). `tables`: what the tables read of
     /// a holder besides its record ([`HolderTables`]; NCBI looks the light `slen` up apart, by the
     /// Seq-align id: the holder's length where the batch's prefetch gave it,
-    /// `HitLoads::read_alone`). `None` where the loads give the subject itself. LOSAT's
+    /// `HitLoads::read_alone`). `None` where the loads give the subject itself, and where the
+    /// scope of every query that reports the subject finds a query for its Seq-align id
+    /// (`seen_by_scope`): NCBI's scope then gives that query's Bioseq before its data loader is
+    /// asked, so the writers write the query's record or LOSAT refuses it as for any subject
+    /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
+    /// hr-2a; BLASTX, whose NCBI writes the holder there, passes `false`). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
     /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's
-    /// load writes them where the subject's would not), a subject that a query's scope finds
-    /// (`seen_by_scope`), a holder that the scope of a query of `queries` finds (NCBI's data
+    /// load writes them where the subject's would not), a holder that the scope of a query of
+    /// `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
@@ -4684,6 +4689,9 @@ impl<'d> ShownHolders<'d> {
         let Some((holder, line)) = loads.written_holder(key) else {
             return Ok(None);
         };
+        if seen_by_scope {
+            return Ok(None);
+        }
         let refuse = |why: &str| {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
@@ -4691,11 +4699,6 @@ impl<'d> ShownHolders<'d> {
         if self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",
-            ));
-        }
-        if seen_by_scope {
-            return Err(refuse(
-                "where a query's scope finds the subject's Seq-align id",
             ));
         }
         if queries.finds(holder.ordinal()) {

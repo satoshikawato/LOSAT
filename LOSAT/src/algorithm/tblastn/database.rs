@@ -1120,7 +1120,7 @@ fn cut_check(
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
-        loads.load(ordinal as usize)
+        loads.load_seen(ordinal as usize, facts.2)
     });
     let refusal = check_parsed(database, written, shown, &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
@@ -1397,7 +1397,7 @@ pub(super) fn reported_subjects(
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, seen_all.contains(&ordinal)),
                 );
                 read_ordinal = written.ordinal;
                 let facts = (ordinal, taxdb, seen_all.contains(&ordinal));

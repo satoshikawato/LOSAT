@@ -7276,9 +7276,30 @@ impl HitLoads {
 
     /// What the reports do at the `Hit` of the subject `key`.
     pub fn load(&self, key: usize) -> HitLoad {
-        if let Some(&shown) = self.shown.get(&key) {
-            HitLoad::Shown(shown)
-        } else if self.throws.contains_key(&key) {
+        match self.shown.get(&key) {
+            Some(&shown) => HitLoad::Shown(shown),
+            None => self.own_load(key),
+        }
+    }
+
+    /// [`HitLoads::load`] of the subject `key` where `seen_by_scope`: the scope of every query
+    /// that reports it finds a query for its Seq-align id (`report::query_bioseq`), whose Bioseq
+    /// NCBI's scope gives before its data loader is asked. The other sequence whose record the
+    /// writers would write ([`HitLoads::written_holder`]) is then not loaded: the subject's place
+    /// is the query's, checked as any subject's (`ParsedSubject::fetched_with_scope`; probe L-a of
+    /// line DBID hr-2a: NCBI's BLASTP, BLASTN, TBLASTN and TBLASTX write the query's record).
+    pub fn load_seen(&self, key: usize, seen_by_scope: bool) -> HitLoad {
+        if seen_by_scope && self.written_holder(key).is_some() {
+            self.own_load(key)
+        } else {
+            self.load(key)
+        }
+    }
+
+    /// What the reports do at the `Hit` of the subject `key` but for another sequence that its
+    /// loads give ([`HitLoads::load`]).
+    fn own_load(&self, key: usize) -> HitLoad {
+        if self.throws.contains_key(&key) {
             HitLoad::Throws
         } else if self.unread.contains(&key) {
             HitLoad::Unread

@@ -3090,7 +3090,7 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   negative-pair gaps (`q_neg_gap*`, `q_first`), valid letters only in a gap (`q_gapvalid`),
   unsearchable batch (`q_alln310`), and split duplicate-id batches (`q_dup300`, `q_dup_lc_both`,
   `q_dup_lc_first`, `q_dup_alln`).
-- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qs,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{txbm0,txoe}.6`, `db.hr2.bx.{L1e.*,qsh.reject}`,
+- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{qs,txbm0,txoe}.6`, `db.hr2.*.qs.*`, `db.hr2.bx.{L1e.*,qsh.reject}`,
   line DBID hr-2): `pP4` and `zpApP4` are `-blastdb_version 4` copies of `multidb/pP` and `multidb/zpApP` (the prefetch's bulk
   pass gives `zpApP`'s `ref|XP_000050.1| ^A ref|NP_100001.1|` for `pP`'s `ref|NP_100001.1|`), `pPt4` and `zpApPt4` the
   same with tax ids (`-taxid 100001`; `-taxid_map` XP_000050.1 100002, NP_100001.1 100003), `u8/` the copies whose
@@ -3101,4 +3101,9 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`; `spP` (from `spP.fa`:
   `gi|5101|ref|NP_100001.1|`, the first 45 letters of `pP`'s 150, which the prefetch's bulk pass gives for `pP`'s
   `ref|NP_100001.1|`) with `nq_12x.fna` (two proteins back-translated) gives BLASTX's holder shorter than the subject's
-  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end).
+  aligned range (rows `db.hr2.bx.spP.*`: the rows end in the gap residue past the holder's end). `la_pq_r1.faa` (two
+  proteins, the first with the `-parse_deflines` id `ref|NP_100001.1|`, with `spP pP`), `la_nq_r1.fna` and
+  `la_nq_r2.fna` (seven queries: letters 0-150 of `multidb/slnH`'s holder, then letters 120-400 of `multidb/nP`'s
+  `ref|NM_100001.1|` on either strand with a deletion, an insertion or both; the first or the second has the id
+  `ref|NM_100001.1|`; with `multidb/nP multidb/slnH`) and `la_tq_r2.faa` (the frame 1 translations of `la_nq_r2.fna`, `*` as `X`) give a held subject whose Seq-align id a query of the batch has (rows `db.hr2.*.qs.*` and
+  `db.hr2.bp.zpA.qs.6`, probe L-a of line DBID hr-2a: NCBI writes the query's record).

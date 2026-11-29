@@ -87,6 +87,7 @@ export const FORMAT_NAMES: Readonly<Record<number, string>> = Object.freeze({
   15: 'Single-file BLAST JSON',
   16: 'Single-file BLAST XML2',
   17: 'Sequence Alignment/Map (SAM)',
+  18: 'Organism Report',
   20: 'Comma-separated values with header lines',
 });
 

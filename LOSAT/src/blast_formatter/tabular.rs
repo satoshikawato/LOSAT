@@ -308,18 +308,24 @@ impl<'r> QueryEntry<'r> {
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
     /// The query location of the local id `id` that neither the database nor the `-subject`
     /// Bioseqs hold (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
     /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
-    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`).
-    fn unresolved(id: &ParsedSeqId, believe: bool) -> Self {
+    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
+    /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
+    /// takes as found; without a database no place knows the id (`eMol_not_set`, not nucleotide).
+    fn unresolved(id: &ParsedSeqId, believe: bool, nucleotide: bool) -> Self {
         let ids = std::slice::from_ref(id);
         QueryEntry {
             sequence: QuerySequence::Unresolved,
             located_ids: ids.to_vec(),
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
-            nucleotide: false,
+            nucleotide,
             title: acknowledged_text(ids, [], believe),
             loaded: None,
         }
@@ -1626,7 +1632,7 @@ pub(super) fn located_queries<'r>(
             match index.finds(id).as_slice() {
                 [at] => out.push(QueryEntry::new(subjects[*at], believe)),
                 [] if matches!(id, ParsedSeqId::Local(_)) => {
-                    out.push(QueryEntry::unresolved(id, believe))
+                    out.push(QueryEntry::unresolved(id, believe, false))
                 }
                 [] => return Ok(Located::Elsewhere),
                 _ => {
@@ -1651,7 +1657,7 @@ pub(super) fn located_queries<'r>(
             if !matches!(id, ParsedSeqId::Local(_)) {
                 return Ok(Located::Elsewhere);
             }
-            out.push(QueryEntry::unresolved(id, believe));
+            out.push(QueryEntry::unresolved(id, believe, !protein));
             continue;
         }
         let SubjectSource::Database {
@@ -2080,8 +2086,8 @@ impl<'p> PrePass<'p, '_, '_> {
         }
         // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
         // `CAlnVec` reads the query row's letters first: a query that the scope does not give
-        // throws there.
-        if !query.found() && reads_letters(spec, self.blastn) {
+        // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
+        if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
             let exception = unresolved_row(query_id);
             return Err(at_row(
                 crate::cli::NativeError::exception(&exception).into(),

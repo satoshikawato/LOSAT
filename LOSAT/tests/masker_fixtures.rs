@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 18] = [
+const REFUSED_ROWS: [RefusedRow; 25] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -743,6 +743,71 @@ const REFUSED_ROWS: [RefusedRow; 18] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a FilterString number that NCBI's sscanf does not read",
+    }, // `-outfmt 11` of queries given as locations that neither the database nor the subjects hold
+    // (a protein query's Seq-id in a nucleotide database, an accession that the subjects lack,
+    // `gnl|BL_ORD_ID|0`, which NCBI's database loader does not give for a database of parsed
+    // ids): NCBI asks its servers for their sequences (`unshare -rnu`), also where
+    // `ARCHIVE_FORMAT` writes nothing.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_tn",
+        kind: "SeqLocQuery",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "is not in the local database or the subjects",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_bx",
+        kind: "SeqLocQuery",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "is not in the local database or the subjects",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_subj",
+        kind: "SeqLocQuery",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "is not in the local database or the subjects",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_af_other",
+        kind: "SeqLocQuery",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "is not in the local database or the subjects",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_ord",
+        kind: "ParsedHeader",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "has no definition line that holds its Seq-align id",
+    },
+    // A local id that neither holds: NCBI follows the null Bioseq handle (its exception with a
+    // stack trace of its own binary).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_lcl",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetBioseqCore",
+        losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    // A local id that the database holds: NCBI writes its database loader's Bioseq (the
+    // definition lines as an OCTET STRING, NCBI4na letters); no BLAST program writes such an
+    // archive.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_located_11_db_lcl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a query location of a local or general id that the database holds",
     },
 ];
 

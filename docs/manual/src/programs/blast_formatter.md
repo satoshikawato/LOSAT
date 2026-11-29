@@ -39,7 +39,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 | `6`, `7`, `10`, `20` | The tabular report: tab-separated, with comment lines, comma-separated, comma-separated with a header line; any field list (`-outfmt "6 qaccver saccver pident qcovs"`). The subjects of `-db` archives are read from the database the archive names, and so are the queries of a `-parse_deflines` search that the archive keeps as locations. The translated programs' rows show their frames and translated letters with the search's genetic codes. With `BL2SEQ_LEGACY` set, `-outfmt 7` names each query's subject (`# Subject:`) as NCBI does. |
 | `8` | The Seq-aligns as ASN.1 text. |
 | `9` | The Seq-aligns as binary ASN.1. |
-| `11` | The BLAST archive (`Blast4-archive`), controlled by `ARCHIVE_FORMAT` (default ASN.1 text; `xml` for XML; `bin*` for binary ASN.1; other values write nothing). |
+| `11` | The BLAST archive (`Blast4-archive`), controlled by `ARCHIVE_FORMAT` (default ASN.1 text; `xml` for XML; `bin*` for binary ASN.1; other values write nothing). Queries that a `-parse_deflines` search kept as locations are written again as NCBI writes them when the archive's database or `-subject` sequences hold their ids. |
 | `12` | The Seq-aligns as JSON. |
 
 ## Differences from NCBI BLAST+
@@ -56,7 +56,7 @@ None that change the output of a normal run. The options, NCBI's help and usage 
 - The pairwise and query-anchored reports (`-outfmt` `0` to `4`) of an archive of a translated search (`blastx`, `tblastn`, `tblastx`, `rpstblastn`) or of queries given as locations, of `-subject` sequences with `BL2SEQ_LEGACY` set (NCBI BLAST+ then writes the legacy bl2seq report, which LOSAT's search programs refuse too), of Seq-aligns in a form that NCBI's search programs do not write or whose Seq-ids do not read past those that the description table reads, and in `-outfmt` `1` to `4` of a query Bioseq among its own subjects (NCBI BLAST+ aborts on it); each with the case named.
 - `PRE_FETCH_SEQS_LIMIT=2147483647` with `-outfmt` `0` to `4`, `8`, `9` or `12`: NCBI BLAST+ then loads every subject sequence ahead, from NCBI's servers where the database lacks one.
 - Archives that NCBI's own programs do not write and on which NCBI BLAST+ has no defined result, a stored message of severity Fatal, and archives of the mapper.
-- `-outfmt 11` of an archive whose queries are a list of sequence locations (`seq-loc-list`): NCBI BLAST+ fetches those sequences through its data loaders.
+- `-outfmt 11` of an archive whose queries are a list of sequence locations (`seq-loc-list`) when the id of a location is not in the local database or the subjects (NCBI BLAST+ then asks NCBI's servers for its sequence), and in the archive output formats a location of a local or general id that names a database sequence (NCBI BLAST+ writes the database's own record of it; no BLAST program writes such an archive) or whose database sequence has a definition line that NCBI BLAST+ repairs; each with the case named.
 - A value in an archive's results that LOSAT does not yet write in the output format, such as a NaN or an infinite real number in `-outfmt` `12`.
 - `-rid`: the results of a search that NCBI's servers ran. The search programs refuse `-remote` in the same way.
 

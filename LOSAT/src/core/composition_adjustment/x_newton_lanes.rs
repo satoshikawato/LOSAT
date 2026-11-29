@@ -23,14 +23,9 @@
 //! sequence above.  When the queue is empty and at most four lanes hold a
 //! problem, those problems move to a four-lane state (bit copies of the values
 //! that persist between rounds) and finish there.  On x86-64 and Wasm the lanes
-//! stay four wide by default (on x86-64 the two 256-bit operations per value gave no gain;
-//! Wasm is not measured). The existing `LOSAT_X_NEWTONEXACT_LEVEL=2` opt-in also selects
-//! an AVX-512F eight-lane compilation when AVX2 and AVX-512F are both detected. This is
-//! one 512-bit operation per eight values where the compiler emits that width, not the
-//! earlier two-AVX2-vector experiment; disassembly is a required admission check. The
-//! same four-lane tail follows. Other levels keep the original four-lane allocation
-//! and dispatch; level 2 alone reuses the four-lane tail workspace for small batches.
-//! The unit tests compare the independent compilations in one process.
+//! stay four wide (on x86-64 the two 256-bit
+//! operations per value gave no gain; Wasm is not measured); the unit tests run
+//! the eight-lane body on every target.
 //!
 //! No NCBI counterpart: batching of independent problems, the result store
 //! and its lookup by bitwise-equal input. NCBI solves one problem per call;
@@ -61,46 +56,20 @@ const LANES: usize = 4;
 const MIN_LANE_BATCH: usize = 3;
 const STORE_CAPACITY: usize = 512;
 const NO_PROBLEM: usize = usize::MAX;
-// No NCBI counterpart: the eight-lane width (aarch64 or the explicit x86 AVX-512 experiment),
-// the smallest batch that uses it, and the number of lanes with a problem at or below which
-// an eight-lane batch whose queue is
+// No NCBI counterpart: the eight-lane width (aarch64), the smallest batch that uses
+// it, and the number of lanes with a problem at or below which an eight-lane batch whose queue is
 // empty moves to four lanes; they do not change any value NCBI computes.
 const LANES8: usize = 8;
 const MAX_LANES: usize = LANES8;
 const MIN_LANE8_BATCH: usize = LANES + 1;
 const HAND_OVER_LANES: usize = LANES;
 
-// No NCBI counterpart: aarch64 uses eight lanes, as before. x86-64 does so only for the
-// existing level-2 opt-in with both required CPU features; its default and Wasm stay four wide.
-// This selects only a compilation and layout of the same per-problem operations.
+// No NCBI counterpart: on aarch64 the lanes share a round among eight problems; on x86-64 and
+// Wasm the lanes stay four wide (x86-64 AVX2 measured no gain). It does not change any value NCBI
+// computes.
 /// Whether batches of `MIN_LANE8_BATCH` or more problems use eight lanes.
 fn eight_lanes() -> bool {
-    cfg!(target_arch = "aarch64") || avx512_lanes_selected()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-758,762-768
-// No NCBI counterpart: the existing level-2 opt-in selects another compilation of the same
-// per-problem operations. Both features are checked because the wrapper enables AVX2 as well
-// as AVX-512F, including its four-lane tail. Other levels retain the original production path.
-#[inline]
-fn avx512_lanes_selected() -> bool {
-    #[cfg(target_arch = "x86_64")]
-    {
-        super::x_newton_exact::x86_level() == 2
-            && std::is_x86_feature_detected!("avx2")
-            && std::is_x86_feature_detected!("avx512f")
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        false
-    }
-}
-
-// No NCBI counterpart: level 1 keeps its original fresh four-lane state. The experimental
-// level-2 path uses the already retained four-lane tail state for its small batches as well.
-#[inline]
-fn pooled_four_lanes_selected() -> bool {
-    avx512_lanes_selected()
+    cfg!(target_arch = "aarch64")
 }
 
 // No NCBI counterpart: counters of the LOSAT_X_STATS report; they do not change any value NCBI
@@ -114,9 +83,6 @@ static BUSY_LANE_ROUNDS: AtomicU64 = AtomicU64::new(0);
 static BATCHES8: AtomicU64 = AtomicU64::new(0);
 static ROUNDS8: AtomicU64 = AtomicU64::new(0);
 static TAIL_ROUNDS: AtomicU64 = AtomicU64::new(0);
-// No NCBI counterpart: actual experimental-path reach; diagnostics only.
-static BATCHES512: AtomicU64 = AtomicU64::new(0);
-static POOLED4_BATCHES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static KEPT: AtomicU64 = AtomicU64::new(0);
 
@@ -151,14 +117,6 @@ pub(crate) fn print_stats() {
                 BATCHES8.load(Ordering::Relaxed),
                 ROUNDS8.load(Ordering::Relaxed),
                 TAIL_ROUNDS.load(Ordering::Relaxed),
-            );
-        }
-        if avx512_lanes_selected() {
-            eprintln!(
-                "[X_STATS] NEWTONLANES512 batches={} pooled4_batches={} workspace_payload_cap_bytes={}",
-                BATCHES512.load(Ordering::Relaxed),
-                POOLED4_BATCHES.load(Ordering::Relaxed),
-                lane_workspace_payload_cap(),
             );
         }
     }
@@ -1117,24 +1075,6 @@ unsafe fn solve_lanes8_avx2<O: BorrowMut<NewtonOutput>>(
     solve_lanes8_body(inputs, outputs, st8, st4, hand_over_at)
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-758,762-768,774-777,781-785
-// No NCBI counterpart: the existing eight-lane body compiled for AVX-512F. Each lane performs
-// the same operations, sums and stopping tests; the logarithm implementation is unchanged.
-// Keep this boundary visible so disassembly can prove that the measured executable contains
-// 512-bit floating-point arithmetic in this wrapper, rather than assuming it from the flags.
-#[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,avx512f")]
-#[inline(never)]
-unsafe fn solve_lanes8_avx512<O: BorrowMut<NewtonOutput>>(
-    inputs: &[NewtonInput],
-    outputs: &mut [O],
-    st8: &mut LaneState<F8>,
-    st4: &mut LaneState<F4>,
-    hand_over_at: usize,
-) -> [u64; 4] {
-    solve_lanes8_body(inputs, outputs, st8, st4, hand_over_at)
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:752-752
 // No NCBI counterpart: the eight-lane loop without target features (aarch64 NEON through the
 // baseline target; other targets in the unit tests); it does not change any value NCBI computes.
@@ -1150,9 +1090,8 @@ fn solve_lanes8_plain<O: BorrowMut<NewtonOutput>>(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:686-687,693-696
 // Solves every problem of the batch, each with the result of this function (`x` and the status).
-// Batches of fewer than `MIN_LANE_BATCH` problems use `x_newton_exact` (same results).
-// Batches of `MIN_LANE8_BATCH` or more use eight lanes on aarch64 and in the explicitly
-// selected x86 AVX-512 experiment; other production paths retain four lanes.
+// Batches of fewer than `MIN_LANE_BATCH` problems use `x_newton_exact` (same results); with
+// aarch64, batches of `MIN_LANE8_BATCH` or more use eight lanes.
 /// Solves `inputs[i]` into `outputs[i]`.
 pub(crate) fn solve_batch<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outputs: &mut [O]) {
     // No NCBI counterpart: time the whole batch, including scalar tails, in BLASTP redo only.
@@ -1196,16 +1135,10 @@ fn solve_batch_with<O: BorrowMut<NewtonOutput>>(
         }
         return;
     }
-    if pooled_four_lanes_selected() {
-        solve_batch4_pooled(inputs, outputs);
-        return;
-    }
     let mut st = new_lane_state();
     #[cfg(target_arch = "x86_64")]
-    let (rounds, busy) = if std::is_x86_feature_detected!("avx2")
-        && super::x_newton_exact::x86_level() >= 1
-    {
-        // SAFETY: AVX2 was detected explicitly; level 2 alone checks only AVX-512F.
+    let (rounds, busy) = if super::x_newton_exact::x86_level() >= 1 {
+        // SAFETY: AVX2 was detected at run time (x86_level).
         unsafe { solve_lanes_avx2(inputs, outputs, &mut st) }
     } else {
         solve_lanes_plain(inputs, outputs, &mut st)
@@ -1217,89 +1150,29 @@ fn solve_batch_with<O: BorrowMut<NewtonOutput>>(
     BUSY_LANE_ROUNDS.fetch_add(busy, Ordering::Relaxed);
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:703-748
-// No NCBI counterpart: one four-lane state and, only when needed, one eight-lane state per
-// worker. The four-lane state is shared with the eight-lane tail, so alternating batch sizes
-// never retain a third state. Every persistent lane value is loaded, moved or mirrored before
-// use; the round writes every scratch value before reading it. Allocation reuse changes no
-// value or operation in the NCBI iteration, including failed or non-finite problems.
-struct LaneWorkspaces {
-    four: Box<LaneState<F4>>,
-    eight: Option<Box<LaneState<F8>>>,
-}
-
-impl LaneWorkspaces {
-    fn new() -> Self {
-        Self {
-            four: new_lane_state(),
-            eight: None,
-        }
-    }
-}
-
+// No NCBI counterpart: the working states of the eight-lane batches of this thread, allocated on the
+// first such batch and kept (a fresh zeroed pair per batch would cost about 5 % of the Newton time).
+// Every lane is loaded, moved or mirrored before its values are read, so values left by an earlier
+// batch are never used. It does not change any value NCBI computes.
 thread_local! {
-    static LANE_WORKSPACES: RefCell<Option<LaneWorkspaces>> = const { RefCell::new(None) };
-}
-
-// No NCBI counterpart: retained workspace payload only; allocator metadata, pending inputs and
-// results are additional. The number of states is fixed and does not grow with the input.
-fn lane_workspace_payload_cap() -> usize {
-    std::mem::size_of::<LaneWorkspaces>()
-        + std::mem::size_of::<LaneState<F4>>()
-        + std::mem::size_of::<LaneState<F8>>()
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:703-748,752-758,762-768
-// No NCBI counterpart: the same four-lane batch entry, retaining its workspace instead of
-// allocating and zeroing it again. Only the level-2 experiment selects this in production;
-// the unit test calls it directly to compare poisoned reused storage with a fresh state.
-fn solve_batch4_pooled<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outputs: &mut [O]) {
-    assert_eq!(inputs.len(), outputs.len());
-    LANE_WORKSPACES.with(|states| {
-        let mut states = states.borrow_mut();
-        let states = states.get_or_insert_with(LaneWorkspaces::new);
-        let st = &mut states.four;
-        #[cfg(target_arch = "x86_64")]
-        let (rounds, busy) = if std::is_x86_feature_detected!("avx2")
-            && super::x_newton_exact::x86_level() >= 1
-        {
-            // SAFETY: AVX2 was detected explicitly above.
-            unsafe { solve_lanes_avx2(inputs, outputs, st) }
-        } else {
-            solve_lanes_plain(inputs, outputs, st)
-        };
-        #[cfg(not(target_arch = "x86_64"))]
-        let (rounds, busy) = solve_lanes_plain(inputs, outputs, st);
-        BATCHES.fetch_add(1, Ordering::Relaxed);
-        LANE_ROUNDS.fetch_add(rounds * LANES as u64, Ordering::Relaxed);
-        BUSY_LANE_ROUNDS.fetch_add(busy, Ordering::Relaxed);
-        POOLED4_BATCHES.fetch_add(1, Ordering::Relaxed);
-    });
+    static LANES8_STATES: RefCell<Option<(Box<LaneState<F8>>, Box<LaneState<F4>>)>> =
+        const { RefCell::new(None) };
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:686-687,693-696
-// An eight-lane batch (`solve_lanes8_body`): guarded AVX-512, AVX2, or the plain compilation.
+// An eight-lane batch (`solve_lanes8_body`), AVX2 or plain as the four-lane batches.
 /// Solves `inputs[i]` into `outputs[i]` on eight lanes.
 fn solve_batch8<O: BorrowMut<NewtonOutput>>(
     inputs: &[NewtonInput],
     outputs: &mut [O],
     hand_over_at: usize,
 ) {
-    LANE_WORKSPACES.with(|states| {
+    LANES8_STATES.with(|states| {
         let mut states = states.borrow_mut();
-        let states = states.get_or_insert_with(LaneWorkspaces::new);
-        let st8 = states.eight.get_or_insert_with(new_lane_state);
-        let st4 = &mut states.four;
+        let (st8, st4) = states.get_or_insert_with(|| (new_lane_state(), new_lane_state()));
         #[cfg(target_arch = "x86_64")]
-        let counts = if avx512_lanes_selected() {
-            // SAFETY: the predicate checks AVX2 and AVX-512F, both wrapper requirements.
-            let counts = unsafe { solve_lanes8_avx512(inputs, outputs, st8, st4, hand_over_at) };
-            BATCHES512.fetch_add(1, Ordering::Relaxed);
-            counts
-        } else if std::is_x86_feature_detected!("avx2")
-            && super::x_newton_exact::x86_level() >= 1
-        {
-            // SAFETY: AVX2 was detected explicitly above.
+        let counts = if super::x_newton_exact::x86_level() >= 1 {
+            // SAFETY: AVX2 was detected at run time (x86_level).
             unsafe { solve_lanes8_avx2(inputs, outputs, st8, st4, hand_over_at) }
         } else {
             solve_lanes8_plain(inputs, outputs, st8, st4, hand_over_at)

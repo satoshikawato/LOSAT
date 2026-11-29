@@ -774,6 +774,7 @@ fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
             locations,
             pooled,
             appends,
+            None,
         ) {
             XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
             _ => panic!("the record fill builds this table"),
@@ -826,6 +827,91 @@ fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
             }
         }
     }
+}
+
+// No NCBI counterpart: the bound on the appends past which the reference builder makes the table
+// (`x_max_appends`, `TooLarge`; line RG item Q-BANK=B, review 1). The count pass (`x_flat_of`, its
+// counts after chunks of 1, 4,096 and `X_COUNT_CHUNK` appends) and the record fill (`x_buckets_with`,
+// blocks of 1, 64 and `X_RECORD_BLOCK` entries, on vectors lent by the pool too), with and without
+// the caller's count of the appends, for BLOSUM62 and BLOSUM45: `TooLarge` exactly when the appends
+// pass the bound (none, half of them, one below, at and one above them), else the unbounded table.
+#[test]
+fn the_serial_builders_stop_exactly_where_the_appends_pass_the_bound() {
+    fn record<T: CompressedScores, const BLOCK: usize>(
+        scores: T,
+        query: &[u8],
+        locations: &[(i32, i32)],
+        pooled: bool,
+        count: usize,
+        bound: usize,
+    ) -> Option<XFlatBuild> {
+        match x_buckets_with::<_, BLOCK>(
+            scores,
+            5,
+            1100,
+            query,
+            locations,
+            pooled,
+            count,
+            Some(bound),
+        ) {
+            XBucketBuild::Built(built) => built,
+            XBucketBuild::Declined => panic!("the record fill declines this query"),
+        }
+    }
+    fn check<S: CompressedScores>(scores: S, query: &[u8], locations: &[(i32, i32)], what: &str) {
+        let want = flat_table(x_flat_of(
+            scores,
+            5,
+            1100,
+            query,
+            locations,
+            X_COUNT_CHUNK,
+            0,
+            None,
+        ));
+        let appends = want.hits.len();
+        assert!(appends > 1, "{what}: {appends} appends");
+        for bound in [0, appends / 2, appends - 1, appends, appends + 1] {
+            for count in [0, appends] {
+                let outcome = |how: &str, pooled: bool, built: Option<XFlatBuild>| {
+                    let what =
+                        format!("{what}: {how}, bound {bound}, count {count}, {appends} appends");
+                    match built {
+                        Some(XFlatBuild::TooLarge) => assert!(appends > bound, "{what}: TooLarge"),
+                        Some(XFlatBuild::Table(mut got)) => {
+                            assert!(appends <= bound, "{what}: a table");
+                            x_assert_same_flat_tables_as(&what, &got, &want);
+                            if pooled {
+                                x_give_back_wide_flat(&mut got);
+                            }
+                        }
+                        None => panic!("{what}: no table"),
+                    }
+                };
+                for chunk in [1, 4_096, X_COUNT_CHUNK] {
+                    let built =
+                        x_flat_of(scores, 5, 1100, query, locations, chunk, count, Some(bound));
+                    outcome(&format!("count chunk {chunk}"), false, built);
+                }
+                for pooled in [false, true] {
+                    let how = |block: usize| format!("record blocks of {block}, pooled {pooled}");
+                    let built = record::<S, 1>(scores, query, locations, pooled, count, bound);
+                    outcome(&how(1), pooled, built);
+                    let built = record::<S, 64>(scores, query, locations, pooled, count, bound);
+                    outcome(&how(64), pooled, built);
+                    let built =
+                        record::<S, X_RECORD_BLOCK>(scores, query, locations, pooled, count, bound);
+                    outcome(&how(X_RECORD_BLOCK), pooled, built);
+                }
+            }
+        }
+    }
+    let mut rng = XorShift(0x1f83_d9ab_fb41_bd6b);
+    let (query, locations, _) = queries(&mut rng, &[40, 25], &LETTERS, 1);
+    check(Blosum62Compressed, &query, &locations, "BLOSUM62");
+    let (query, locations, _) = queries(&mut rng, &[50], &FEW_LETTERS, 0);
+    check(ScoringMatrix::Blosum45, &query, &locations, "BLOSUM45");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:340-404
@@ -1220,6 +1306,7 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
                 &segments,
                 false,
                 parts,
+                None,
                 |word| word,
             )
         };
@@ -1265,6 +1352,115 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
         }
     }
     assert!(longest > 32, "a cell passes 32 offsets ({longest})");
+}
+
+// No NCBI counterpart: the bound on the appends of BLASTX's bucket fill in parts
+// (`x_bx_buckets_with`, `x_max_appends`; line RG item Q-BANK=B, review 1), BLOSUM62's (`u16`) and
+// BLOSUM45's (`i32`), in 1, 2, 3 and 64 parts: `TooLarge` exactly when the appends pass the bound,
+// else the one-part table. The bounds: none; one below a run's most appends (that run stops); a
+// run's most, which no run passes alone but the runs' appends added together (`appended`, every
+// `X_COUNT_CHUNK` of a run's) do in 2 and 3 parts of this query; one below, at and one above the
+// appends (the runs' sum at their end).
+#[test]
+fn blastx_bucket_fill_in_parts_stops_exactly_where_the_appends_pass_the_bound() {
+    // The number of `build`'s parts counts where the runs' appends added together pass a run's most.
+    fn check<H: XQueryOffset>(
+        build: impl Fn(usize, Option<usize>) -> XBucketBuild<H>,
+        letters: usize,
+        segments: &[(i32, i32)],
+        what: &str,
+    ) -> usize {
+        let XBucketBuild::Built(Some(XFlatBuild::Table(want))) = build(1, None) else {
+            panic!("{what}: BLASTX's bucket fill builds this table");
+        };
+        let total = want.hits.len();
+        assert!(total > 0, "{what}: no appends");
+        let mut added_seen = 0;
+        for parts in [1, 2, 3, 64] {
+            // Each run's appends: the table's hits at the run's query offsets.
+            let runs = x_offset_parts(5, segments, parts);
+            let mut run_of = vec![usize::MAX; letters];
+            for (run, cuts) in runs.iter().enumerate() {
+                for &(left, right) in cuts {
+                    for offset in left..=right - 4 {
+                        run_of[offset as usize] = run;
+                    }
+                }
+            }
+            let mut appends = vec![0usize; runs.len()];
+            for &hit in &want.hits {
+                appends[run_of[hit.offset() as usize]] += 1;
+            }
+            let most = appends.iter().copied().max().unwrap_or(0);
+            // A run adds all but fewer than `X_COUNT_CHUNK` of its appends to `appended`.
+            if parts > 1 && total >= most + parts * X_COUNT_CHUNK {
+                added_seen += 1;
+            }
+            for bound in [0, most.saturating_sub(1), most, total - 1, total, total + 1] {
+                let what = format!(
+                    "{what}, {parts} parts, bound {bound}, {total} appends, a run's most {most}"
+                );
+                match build(parts, Some(bound)) {
+                    XBucketBuild::Built(Some(XFlatBuild::TooLarge)) => {
+                        assert!(total > bound, "{what}: TooLarge");
+                    }
+                    XBucketBuild::Built(Some(XFlatBuild::Table(got))) => {
+                        assert!(total <= bound, "{what}: a table");
+                        assert!(got.starts == want.starts, "{what}: starts");
+                        assert!(got.hits == want.hits, "{what}: hits");
+                        assert!(got.pv == want.pv, "{what}: pv");
+                        assert_eq!(got.longest_chain, want.longest_chain, "{what}");
+                        assert_eq!(got.pv_array_bts, want.pv_array_bts, "{what}");
+                    }
+                    _ => panic!("{what}: no table"),
+                }
+            }
+        }
+        added_seen
+    }
+    let mut rng = XorShift(0x5be0_cd19_137e_2179);
+    let query = random_subject(&mut rng, 1_600, 0);
+    let segments = [(0, 799), (803, 1_599)];
+    let narrow = check(
+        |parts, bound| {
+            x_bx_buckets_with::<_, u16, [u8; 5]>(
+                Blosum62Compressed,
+                5,
+                1100,
+                &query,
+                &segments,
+                false,
+                parts,
+                bound,
+                |word| word.try_into().expect("a word of 5 letters"),
+            )
+        },
+        query.len(),
+        &segments,
+        "BLOSUM62",
+    );
+    let wide = check(
+        |parts, bound| {
+            x_bx_buckets_with::<_, i32, [u8]>(
+                ScoringMatrix::Blosum45,
+                5,
+                1100,
+                &query,
+                &segments,
+                false,
+                parts,
+                bound,
+                |word| word,
+            )
+        },
+        query.len(),
+        &segments,
+        "BLOSUM45",
+    );
+    assert!(
+        narrow + wide >= 2,
+        "the runs' appends added together stop {narrow} + {wide} builds"
+    );
 }
 
 // Item SC9b (2) of line NP: BLASTX's table of a unit built in parts on a pool (`x_flat_in_parts`,

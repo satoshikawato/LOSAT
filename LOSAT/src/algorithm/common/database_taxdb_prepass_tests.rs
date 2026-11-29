@@ -5029,3 +5029,42 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
         vec![0, 1, 2, 3]
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+/// Line RG item X7-2a-2, step 0: a subject that the scope of its report's batch finds as a query
+/// (`found`) is not read: no lookup, no blob, so no entry and no text, and the texts of opening a
+/// damaged taxonomy database (`bad_magic`) wait for the first read that loads a blob.
+#[test]
+fn a_subject_found_as_a_query_reads_nothing_and_opens_no_taxdb() {
+    let cwd = TempDir::unique("x72a2-found");
+    let bad_magic = root().join("seqdb/taxdb/bad_magic");
+    let search = SearchPath::new(&cwd, Some(bad_magic.as_os_str()), None);
+    let list: Vec<String> = ["ldb", "ldp"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/multidb")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    let run = TaxdbRun::default();
+    let read = |found: &dyn Fn(u32) -> bool| {
+        subject_read_texts(
+            &db,
+            &run,
+            [(1, 1, None)],
+            (RowLookups::None, found),
+            "BLASTP",
+        )
+        .unwrap()
+    };
+    assert!(read(&|_| true).is_empty());
+    let reads = read(&nothing_found);
+    let text = String::from_utf8_lossy(&reads[0].text).into_owned();
+    assert!(text.contains("wrong magic number"), "{text}");
+}

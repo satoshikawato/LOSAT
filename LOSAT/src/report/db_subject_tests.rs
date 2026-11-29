@@ -5627,6 +5627,65 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
     }
 }
 
+// Line RG item X7-2a-2, step 0 (rows `db.hr2.bp.gmi3.b1.*`): batch 0 loads S2, whose second line
+// registers X in the loader's `m_Ids`; batch 1's scope finds S3 (Seq-align id X) as a query, batch
+// 2's does not. The found batch loads nothing of S3 and notes nothing for it (one by one and in its
+// prefetch: before, its prefetch counted S3 as read there, so that batch 2's holder was taken for
+// S3's own), so batch 2's load is S3's first: `m_Ids` gives S2, whose record the writers write for
+// S3, as where batch 1 does not find it.
+#[test]
+fn a_subject_found_in_one_batch_gets_the_holder_that_a_later_batch_loads() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = sequence(vec![gb("AB000001", 1)], 3);
+    let parsed = |key: usize| match key {
+        2 => Some(&s2),
+        3 => Some(&s3),
+        _ => None,
+    };
+    let run = FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    for one_by_one in [true, false] {
+        // Batch 0 loads S2 one by one (its lines registered); batches 1 and 2 by `one_by_one`.
+        let read = |batch: usize| ReportRead {
+            one_by_one: one_by_one || batch == 0,
+            batch: Some(batch),
+            prefetch_fails: false,
+        };
+        for found in [false, true] {
+            let call = CallReads {
+                found: if found {
+                    [(1, 3)].into_iter().collect()
+                } else {
+                    Default::default()
+                },
+                ..CallReads::default()
+            };
+            let record: SharedRecord =
+                std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+            record.write().unwrap().set_keeps_scope(Some(false));
+            let (loads, _) = HitLoads::of_noted(
+                LoadsBefore::new(&record, Some(0), false),
+                run,
+                [
+                    (read(0), vec![Some(2)]),
+                    (read(1), vec![Some(3)]),
+                    (read(2), vec![Some(3)]),
+                ],
+                parsed,
+                |_, _| 0,
+                &call,
+            );
+            let case = format!("one by one {one_by_one}, found {found}");
+            assert!(matches!(loads.load(3), HitLoad::Shown(_)), "{case}");
+            assert_eq!(
+                loads.written_holder(3).map(|(holder, _)| holder),
+                Some(DbSequence::of_unrestricted(2)),
+                "{case}"
+            );
+        }
+    }
+}
+
 // Line DBID hr2w (PR #1766's psiblast probe `R/ad49/hr2w/tmp/p1`, rows `db.hr2w.*`): H holds P's
 // and X's ids on its second and third lines, Y holds X's on its second. Batch 0 loads H, batch 1 Y
 // (X's handle -> Y). Batch 2 (the first round of a query) loads P, whose handle `m_Ids` holds for

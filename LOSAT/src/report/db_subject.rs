@@ -7615,8 +7615,16 @@ impl HitLoads {
                     }
                 }
                 if !ended.get() {
-                    loads.note_batch_answers(keys, &loaded);
-                    loaded.extend(keys.keys());
+                    // A found subject is neither loaded nor noted (`CallReads::found`): an
+                    // earlier batch's answer for it is not this batch's, and a later batch's
+                    // load of it is its first (rows `db.hr2.bp.gmi3.b1.*`).
+                    let (found, read): (Vec<usize>, Vec<usize>) = keys
+                        .keys()
+                        .into_iter()
+                        .partition(|&key| call.found(report, key));
+                    loads.note_batch_answers(&read, &loaded);
+                    loaded.extend(read);
+                    counted.extend(found);
                 }
                 continue;
             }
@@ -7774,11 +7782,12 @@ impl HitLoads {
 
     /// The answers of a batch's prefetch ([`ScopeWalk::bulk`], the last that `self.prefetched`
     /// holds for the subjects of the batch's reports) that a report of that batch finds in the
-    /// scope's cache for its subjects `keys`, after the loads `loaded` of the reports before:
-    /// each another sequence (`note_shown`), or anything else (`note_own`: the subject itself, a
-    /// throw, no load).
-    fn note_batch_answers(&mut self, keys: &ReportKeys, loaded: &std::collections::HashSet<usize>) {
-        for key in keys.keys() {
+    /// scope's cache for its subjects `keys` (not those that its scope finds as a query,
+    /// [`CallReads::found`]), after the loads `loaded` of the reports before: each another
+    /// sequence (`note_shown`), or anything else (`note_own`: the subject itself, a throw, no
+    /// load).
+    fn note_batch_answers(&mut self, keys: &[usize], loaded: &std::collections::HashSet<usize>) {
+        for &key in keys {
             match self.prefetched.get(&key).copied() {
                 Some(HitLoad::Shown(shown)) => self.note_shown(key, shown, loaded),
                 Some(_) => self.note_own(key),

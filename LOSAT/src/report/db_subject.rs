@@ -1139,6 +1139,10 @@ pub struct HeldLoad {
     requested: HandleKey,
     sequence: DbSequence,
     blob: Option<(std::sync::Arc<BlobKeys>, usize)>,
+    /// The B-line of the answer: the blob's line, or that by which the scope's Bioseq that it gave
+    /// was loaded (`Resolved::Blob`), which a later read of the recorded scope gives (line DBID
+    /// hr2w2: not the line of the scope's last load).
+    line: u32,
     ordered: bool,
 }
 
@@ -1407,8 +1411,9 @@ const BLOBS_KEPT: usize = 10;
 struct RecordedBatchScope {
     batch: usize,
     places: ScopePlaces,
-    /// By Seq-align id handle: `(load_index, sequence)` of each load in this scope.
-    by_id: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence)>>,
+    /// By Seq-align id handle: `(load_index, sequence, line)` of each load in this scope, `line`
+    /// the B-line of the Bioseq that it gave.
+    by_id: rustc_hash::FxHashMap<HandleKey, Vec<(u32, DbSequence, u32)>>,
     /// Handles that resolved to no Bioseq in this scope, with the notes that recorded them.
     unresolved: rustc_hash::FxHashMap<HandleKey, Vec<u32>>,
     /// Handles whose load in this scope LOSAT does not know the answer of ([`ScopeRecord::note_with`]),
@@ -1425,17 +1430,19 @@ impl RecordedBatchScope {
             let at = u32::try_from(self.places.loads.len()).unwrap_or(u32::MAX);
             blob.add_to_places(&mut self.places, subject);
             if let Some(id) = subject.id_handle() {
+                let line = self.places.line(at);
                 self.by_id
                     .entry(id)
                     .or_default()
-                    .push((at, blob.sequence()));
+                    .push((at, blob.sequence(), line));
             }
         }
     }
 
     /// Adds the loads `held` that NCBI's places answered before the lookup ([`HeldLoad`]): a new
     /// blob's Bioseq enters the scope by its line; each requested id resolves to the sequence
-    /// (one that the scope gave, after the loads that it gave it from).
+    /// (one that the scope gave, after the loads that it gave it from, by the line of the walk's
+    /// answer).
     fn add_held(&mut self, held: &[&HeldLoad]) {
         for load in held {
             let at = match &load.blob {
@@ -1451,7 +1458,7 @@ impl RecordedBatchScope {
             self.by_id
                 .entry(load.requested)
                 .or_default()
-                .push((at, load.sequence));
+                .push((at, load.sequence, load.line));
         }
     }
 
@@ -1483,13 +1490,13 @@ impl RecordedBatchScope {
             .get(&handle)
             .into_iter()
             .flatten()
-            .filter(|&&(at, _)| at < loads);
-        let Some(&(_, first)) = found.clone().next() else {
+            .filter(|&&(at, ..)| at < loads);
+        let Some(&(_, first, _)) = found.clone().next() else {
             return unresolved.then_some(Resolved::Nothing);
         };
         Some(
-            if !unresolved && found.clone().all(|&(_, sequence)| sequence == first) {
-                let line = one_line(found.map(|&(at, _)| self.places.line(at)));
+            if !unresolved && found.clone().all(|&(_, sequence, _)| sequence == first) {
+                let line = one_line(found.map(|&(.., line)| line));
                 Resolved::Blob(first, ShownBy::Holder, line)
             } else {
                 Resolved::Unknown(None, ShownBy::Order, None)
@@ -1586,9 +1593,20 @@ impl NoteUses {
     /// order, or perhaps), where one does: a load of the note by that handle may have come after
     /// it and given its blob, where LOSAT does not know the order of the note's loads.
     fn other_than(&self, handle: HandleKey, sequence: DbSequence) -> Option<DbSequence> {
-        let merged = self.merged.get(&handle).map(|registrant| registrant.sequence);
-        let ambiguous = self.extra_ambiguous.get(&handle).into_iter().flatten().copied();
-        let ordered = self.ordered.get(&handle).map(|registrant| registrant.sequence);
+        let merged = self
+            .merged
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
+        let ambiguous = self
+            .extra_ambiguous
+            .get(&handle)
+            .into_iter()
+            .flatten()
+            .copied();
+        let ordered = self
+            .ordered
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
         let maybe = self
             .maybe
             .iter()
@@ -2494,12 +2512,13 @@ impl ScopeWalk {
 
     /// Notes a load of `subject` by its handle `handle` that the places before the lookup answered
     /// with `sequence` ([`HeldLoad`]; `blob`: the new blob of a step 3 answer), where that is not
-    /// what the lookup gives (`ParsedSubject::lookup_gives_other_than`); `ordered`: not a tie of
-    /// the prefetch's pass ([`ScopeWalk::bulk_ties`]).
+    /// what the lookup gives (`ParsedSubject::lookup_gives_other_than`); `line`: the B-line of the
+    /// answer ([`HeldLoad`]); `ordered`: not a tie of the prefetch's pass
+    /// ([`ScopeWalk::bulk_ties`]).
     fn note_held(
         &mut self,
         subject: &ParsedSubject,
-        (handle, sequence): (HandleKey, DbSequence),
+        (handle, sequence, line): (HandleKey, DbSequence, u32),
         blob: Option<(std::sync::Arc<BlobKeys>, usize)>,
         ordered: bool,
     ) {
@@ -2508,6 +2527,7 @@ impl ScopeWalk {
                 requested: handle,
                 sequence,
                 blob,
+                line,
                 ordered,
             });
         }
@@ -2878,8 +2898,8 @@ impl ScopeWalk {
                     self.load_subject_blob(subject, registrant.sequence, line, Some(handle));
                     if subject.lookup_gives_other_than(registrant.sequence) {
                         let keys = subject.blob_keys_as(registrant.sequence);
-                        let blob = Some((keys, line));
-                        self.note_held(subject, (handle, registrant.sequence), blob, true);
+                        let held = (handle, registrant.sequence, line_number(line));
+                        self.note_held(subject, held, Some((keys, line)), true);
                     }
                     return Some(Resolved::Blob(
                         registrant.sequence,
@@ -2893,7 +2913,7 @@ impl ScopeWalk {
                 let line = blob
                     .as_ref()
                     .map_or(NO_LINE, |&(_, line)| line_number(line));
-                self.note_held(subject, (handle, registrant.sequence), blob, true);
+                self.note_held(subject, (handle, registrant.sequence, line), blob, true);
                 return Some(Resolved::Blob(registrant.sequence, ShownBy::Holder, line));
             }
         }
@@ -3152,8 +3172,8 @@ impl ScopeWalk {
                 // (`ScopeWalk::display`), which no held load notes, gives its sequence here,
                 // and the scope keeps it for the later reads of the batch (line DBID hr2w2, S1:
                 // psiblast's second round).
-                if let Resolved::Blob(sequence, ..) = resolved {
-                    self.note_held(subject, (handle, sequence), None, true);
+                if let Resolved::Blob(sequence, _, line) = resolved {
+                    self.note_held(subject, (handle, sequence, line), None, true);
                 }
                 return Some(resolved);
             }
@@ -3163,8 +3183,8 @@ impl ScopeWalk {
             match self.scope_match(&keys) {
                 Some((resolved, true)) => {
                     self.relock(subject, Some(resolved));
-                    if let (Some(handle), Resolved::Blob(sequence, ..)) = (handle, resolved) {
-                        self.note_held(subject, (handle, sequence), None, true);
+                    if let (Some(handle), Resolved::Blob(sequence, _, line)) = (handle, resolved) {
+                        self.note_held(subject, (handle, sequence, line), None, true);
                     }
                     Some(resolved)
                 }
@@ -3858,7 +3878,7 @@ impl ScopeWalk {
             }
             // A tie that the places answered before the lookup with another sequence than its
             // (`ScopeWalk::note_held`), for the run's record.
-            if let (Some(handle), Some(Resolved::Blob(sequence, ..)), false) =
+            if let (Some(handle), Some(Resolved::Blob(sequence, _, line)), false) =
                 (handle, alone.resolved, moved[index])
             {
                 if subject.lookup_gives_other_than(sequence) {
@@ -3873,7 +3893,7 @@ impl ScopeWalk {
                                 .unwrap_or_else(|| subject.blob_keys_as(sequence));
                             (keys, load.line)
                         });
-                    self.note_held(subject, (handle, sequence), blob, false);
+                    self.note_held(subject, (handle, sequence, line), blob, false);
                 }
             }
             if let Some(load) = &alone.blob_load {

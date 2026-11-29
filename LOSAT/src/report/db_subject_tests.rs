@@ -5514,15 +5514,9 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
     }
 }
 
-// Line DBID hr2w (PR #1766's psiblast probe `R/ad49/hr2w/tmp/p1`, rows `db.hr2w.*`): H holds P's
-// and X's ids on its second and third lines, Y holds X's on its second. Batch 0 loads H, batch 1 Y
-// (X's handle -> Y). Batch 2 (the first round of a query) loads P, whose handle `m_Ids` holds for
-// H: H's new blob by P's id registers its lines again, X's handle -> H; then X, whose lookup
-// gives H: `m_Ids` gives H, the lookup's blob. Its note reads `m_Ids` before the batch (X -> Y);
-// the walk read it at the load, so the note records X's load as H's, and the second round of the
-// query (the same batch, whose scope answers X) gives H by its third line, as NCBI does.
-#[test]
-fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_the_handle() {
+/// The subjects of line DBID hr2w's probe (`R/ad49/hr2w/tmp/p1`): H (5) holds P's and X's ids on
+/// its second and third lines, Y (6) holds X's on its second, P (1) and X (7), whose lookup gives H.
+fn hr2w_subjects() -> [ParsedSubject; 4] {
     let seq = DbSequence::of_unrestricted;
     let h = lines(vec![
         vec![gb("HHH00001", 1)],
@@ -5541,8 +5535,22 @@ fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_
             found: Some(FoundInstead::Sequence(seq(5))),
             gives: Some(seq(5)),
             gives_keys: Some(h_keys),
+            gives_build: GivenBuild::Bioseq,
             ..Default::default()
         });
+    [h, y, p, x]
+}
+
+// Line DBID hr2w (PR #1766's psiblast probe `R/ad49/hr2w/tmp/p1`, rows `db.hr2w.*`): H holds P's
+// and X's ids on its second and third lines, Y holds X's on its second. Batch 0 loads H, batch 1 Y
+// (X's handle -> Y). Batch 2 (the first round of a query) loads P, whose handle `m_Ids` holds for
+// H: H's new blob by P's id registers its lines again, X's handle -> H; then X, whose lookup
+// gives H: `m_Ids` gives H, the lookup's blob. Its note reads `m_Ids` before the batch (X -> Y);
+// the walk read it at the load, so the note records X's load as H's, and the second round of the
+// query (the same batch, whose scope answers X) gives H by its third line, as NCBI does.
+#[test]
+fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_the_handle() {
+    let [h, y, p, x] = hr2w_subjects();
     let parsed = |key: usize| match key {
         1 => Some(&p),
         7 => Some(&x),
@@ -5576,4 +5584,154 @@ fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_
     let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(2), false), Some(false));
     second.enter(Some(2));
     assert_eq!(second.load(&x), shown_at(5, ShownBy::Holder, 2));
+}
+
+// Line DBID hr2w2, S1 (psiblast probe `R/ad50/hr2w2/p1`): S1's display id is S2's Seq-align id
+// (a duplicated id across volumes). The description table's second lookup of S1 by it
+// (`ScopeWalk::display`) puts S1's Bioseq in the scope's cache for that id, and S2's load gets it,
+// as NCBI's scope gives it; no held load noted that answer, so the batch's record took S2's own
+// blob, and psiblast's second round wrote S2's record where NCBI writes S1's.
+#[test]
+fn a_load_that_a_display_lookup_answered_is_the_records_answer_too() {
+    let s1 = sequence(vec![ParsedSeqId::Gi(9101), gb("NPX00001", 1)], 1);
+    let s2 = sequence(vec![gb("NPX00001", 1)], 0);
+    assert!(s1.display_keys().is_some());
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    let mut first = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(false));
+    first.enter(Some(0));
+    assert_eq!(first.load(&s1), HitLoad::Loaded);
+    assert_eq!(first.display(&s1), None);
+    let answer = first.load(&s2);
+    let HitLoad::Shown(shown) = answer else {
+        panic!("S2 gives {answer:?}");
+    };
+    assert_eq!(
+        (shown.holder(), shown.by()),
+        (Some(DbSequence::of_unrestricted(1)), ShownBy::Holder)
+    );
+    let held = first.take_held();
+    let held: Vec<&HeldLoad> = held.iter().collect();
+    assert_eq!(held.len(), 1);
+    record
+        .write()
+        .unwrap()
+        .note_with(0, [&s1, &s2], &held, first.order());
+    // The second round of the query reads the batch's scope as the first left it.
+    let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(0), false), Some(false));
+    second.enter(Some(0));
+    assert_eq!(second.load(&s1), HitLoad::Loaded);
+    assert_eq!(second.display(&s1), None);
+    assert_eq!(second.load(&s2), answer);
+}
+
+// Line DBID hr2w2 (side note of session 1): a load that the scope answered without a new blob
+// (`HeldLoad` without one) gives the line of the walk's answer, not that of the batch's last load
+// (here P's holder H by its second line, a load of another sequence after S1's).
+#[test]
+fn a_load_that_the_scope_answered_keeps_the_line_of_its_answer() {
+    let seq = DbSequence::of_unrestricted;
+    let s1 = sequence(vec![ParsedSeqId::Gi(9101), gb("NPX00001", 1)], 1);
+    let s2 = sequence(vec![gb("NPX00001", 1)], 0);
+    let h = lines(vec![vec![gb("HHH00002", 1)], vec![gb("PPP00002", 1)]]).in_database(seq(5));
+    let p = sequence(vec![gb("PPP00002", 1)], 6);
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    record.write().unwrap().note(0, [&h]);
+    let walk = |record: &SharedRecord| {
+        let mut walk = ScopeWalk::new(LoadsBefore::new(record, Some(1), false), Some(false));
+        walk.enter(Some(1));
+        let answers = (
+            walk.load(&s1),
+            walk.display(&s1),
+            walk.load(&p),
+            walk.load(&s2),
+        );
+        (walk, answers)
+    };
+    let (mut first, answers) = walk(&record);
+    assert_eq!(answers.2, shown_at(5, ShownBy::Holder, 1));
+    let held = first.take_held();
+    let held: Vec<&HeldLoad> = held.iter().collect();
+    record
+        .write()
+        .unwrap()
+        .note_with(1, [&s1, &p, &s2], &held, first.order());
+    assert_eq!(walk(&record).1, answers);
+}
+
+// Line DBID hr2w2, S2 (ordered runs): A and B, whose loads' order LOSAT does not know, both hold
+// X's id on their second lines, so `m_Ids` may hold X for either. S's load by X in the next batch
+// reads `m_Ids` (the walk's answer is unknown); the record kept S's own blob as the batch scope's
+// sure answer, and psiblast's second round wrote S where NCBI may give A or B. It refuses now.
+#[test]
+fn a_load_whose_answer_the_walk_does_not_know_is_unknown_in_the_record() {
+    let seq = DbSequence::of_unrestricted;
+    let a = lines(vec![vec![gb("AAA00001", 1)], vec![gb("XXX00001", 1)]]).in_database(seq(2));
+    let b = lines(vec![vec![gb("BBB00001", 1)], vec![gb("XXX00001", 1)]]).in_database(seq(3));
+    let s = sequence(vec![gb("XXX00001", 1)], 4);
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    record.write().unwrap().note(0, [&a, &b]);
+    let mut first = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+    first.enter(Some(1));
+    let answer = first.load(&s);
+    let HitLoad::Shown(shown) = answer else {
+        panic!("S gives {answer:?}");
+    };
+    assert_eq!(shown.by(), ShownBy::Order);
+    let held = first.take_held();
+    let held: Vec<&HeldLoad> = held.iter().collect();
+    record
+        .write()
+        .unwrap()
+        .note_with(1, [&s], &held, first.order());
+    let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+    second.enter(Some(1));
+    match second.load(&s) {
+        HitLoad::Shown(shown) => assert_eq!(shown.by(), ShownBy::Order),
+        other => panic!("S gives {other:?} in the second round"),
+    }
+}
+
+// Line DBID hr2w2, S2 (refused-format runs: a library call of mixed formats, two walks and no
+// order): hr2w's state. The note without the walk's order took X's load as Y's (`m_Ids` before
+// the batch) where P's load registers H's lines again, X's among them: LOSAT does not know which
+// came first, so the second round refuses X where it wrote Y.
+#[test]
+fn a_note_without_an_order_keeps_a_handle_that_another_load_registers_unknown() {
+    let [h, y, p, x] = hr2w_subjects();
+    let parsed = |key: usize| match key {
+        1 => Some(&p),
+        7 => Some(&x),
+        _ => None,
+    };
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(None);
+    record.write().unwrap().note(0, [&h]);
+    record.write().unwrap().note(1, [&y]);
+    let (first, walk) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(2), false),
+        FormatThrow::Refused(ThrowRefusal::Mixed),
+        [(read(2), vec![Some(1)]), (read(2), vec![Some(7)])],
+        parsed,
+        |_, _| 0,
+        &CallReads::default(),
+    );
+    assert!(walk.is_none());
+    record
+        .write()
+        .unwrap()
+        .note_with(2, [&p, &x], &first.held_loads(0..2), None);
+    let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(2), false), None);
+    second.enter(Some(2));
+    match second.load(&x) {
+        HitLoad::Shown(shown) => assert_eq!(shown.by(), ShownBy::Order),
+        other => panic!("X gives {other:?} in the second round"),
+    }
 }

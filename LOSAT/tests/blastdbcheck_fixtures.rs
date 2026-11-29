@@ -2644,6 +2644,26 @@ fn nin_v5_layout(nin: &[u8]) -> (usize, usize, usize, usize) {
     (count, at, seq, seq + 4 * (count + 1))
 }
 
+/// A fresh canonicalized scratch directory under `scratch(name)`.
+fn fresh_scratch(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    root.canonicalize().unwrap()
+}
+
+/// Copies the files in `from` whose names satisfy `keep` into a newly created `dir`.
+fn copy_dir_files(from: &Path, dir: PathBuf, keep: impl Fn(&str) -> bool) -> PathBuf {
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() && keep(&entry.file_name().to_string_lossy()) {
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+    }
+    dir
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:165-201
 // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
 /// blastdbcmd's `%l` reads the length (`GetSeqLength`) where NCBI's `x_Print` reaches the
@@ -2661,29 +2681,19 @@ fn nin_v5_layout(nin: &[u8]) -> (usize, usize, usize, usize) {
 /// there. LOSAT is byte-identical and refuses the crashes.
 #[test]
 fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
-    let root = scratch("dbcmd-length-printed-line");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
-    let copy_files = |from: &Path, name: &str| -> PathBuf {
-        let dir = root.join(name);
-        fs::create_dir_all(&dir).unwrap();
-        for entry in fs::read_dir(from).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_type().unwrap().is_file() {
-                fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
-            }
-        }
-        dir
-    };
+    let root = fresh_scratch("dbcmd-length-printed-line");
     let oidmask = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
-    let omn = copy_files(&oidmask, "run_omn");
+    let omn = copy_dir_files(&oidmask, root.join("run_omn"), |_| true);
     let mut nin = fs::read(omn.join("omn.00.nin")).unwrap();
     let (count, _, _, amb) = nin_v5_layout(&nin);
     assert_eq!(count, 4);
     nin[amb + 8..amb + 12].copy_from_slice(&0x1000_0000u32.to_be_bytes());
     fs::write(omn.join("omn.00.nin"), nin).unwrap();
-    let nullhdr = copy_files(&fixtures().join("nonasc_xprog/mv3db"), "run_nullhdr");
+    let nullhdr = copy_dir_files(
+        &fixtures().join("nonasc_xprog/mv3db"),
+        root.join("run_nullhdr"),
+        |_| true,
+    );
     fs::write(nullhdr.join("n.nal"), "TITLE n\nDBLIST v0\n").unwrap();
     poke_amb_offset(&nullhdr.join("v0.nin"), 2, true);
     let mut nin = fs::read(nullhdr.join("v0.nin")).unwrap();
@@ -2779,20 +2789,12 @@ fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
 /// metadata test fails too (`Taxid 9606 not found`). LOSAT is byte-identical.
 #[test]
 fn nonasc_blastdbcheck_empty_sequence_file_parity() {
-    let root = scratch("check-empty-seq-file");
-    let _ = fs::remove_dir_all(&root);
-    fs::create_dir_all(&root).unwrap();
-    let root = root.canonicalize().unwrap();
+    let root = fresh_scratch("check-empty-seq-file");
     let base = fixtures().join("nonasc_xprog/mv3db");
     for (name, every) in [("v1z", true), ("v1z1", false)] {
-        let dir = root.join(format!("run_{name}"));
-        fs::create_dir_all(&dir).unwrap();
-        for entry in fs::read_dir(&base).unwrap() {
-            let entry = entry.unwrap();
-            if entry.file_name().to_string_lossy().starts_with("v1.") {
-                fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
-            }
-        }
+        let dir = copy_dir_files(&base, root.join(format!("run_{name}")), |file| {
+            file.starts_with("v1.")
+        });
         fs::write(dir.join("v1.nsq"), b"").unwrap();
         let mut nin = fs::read(dir.join("v1.nin")).unwrap();
         let (count, _, seq, _) = nin_v4_layout(&nin);

@@ -11,13 +11,14 @@ use std::path::Path;
 
 use super::asn_defline::title_pick_refusal;
 use super::asn_source::{
-    fix_asn_delta, write_serial_posts, AsnBioseq, AsnFormat, AsnStream, SeqEntrySource,
+    fix_asn_delta, null_pointer, write_serial_posts, AsnBioseq, AsnFormat, AsnStream,
+    SeqEntrySource,
 };
 use super::bioseq::{Bioseq, DeltaFix, ParsedIds};
 use super::convert::{short_nucleotide_data, ShortNucleotideData};
 use super::deflines;
 use super::dir_entry;
-use super::fasta_source::{FastaBioseqSource, SourceErrorKind, Warn};
+use super::fasta_source::{FixDelta, ResidueStore, SourceErrorKind, TypedBioseqSource, Warn};
 use super::header::encode_defline_set;
 use super::mask_data::range_set::address_order_refusal;
 use super::mask_data::{ranges_are_empty, MaskedRangeSet};
@@ -29,6 +30,7 @@ use super::writer::{DbVersion, Indices, WriteDb};
 use super::WriteDbError;
 use crate::ncbi_app::files::ends_like_sigpipe;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::report::run_files::{MadeFolder, OpenFiles};
 use crate::report::serial::asn_input::Utf8TagOnce;
 use crate::report::serial::asn_types::ReadError;
 use crate::seqdb::column::MASK_DATA_TITLE;
@@ -48,12 +50,16 @@ use crate::utils::os_bytes::path_of_bytes;
 /// A write of the line that found the pipe closed, where SIGPIPE ends NCBI's process
 /// (`ncbi_app::files::ends_like_sigpipe`; NCBI 2.17.0 exits with status 141 at the line's flush),
 /// ends makeblastdb at once: [`WriteDbError::ClosedPipe`] (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
-/// exception 10). Each line is made of values computed before its first insertion, so the end of
-/// the line is where NCBI's process ends. Any other failure of the log is not looked at, as
-/// makeblastdb does not read the stream's state.
+/// exception 10), the database's file buffers losing what they hold
+/// (`super::ofstream::end_at_closed_pipe`). Each line is made of values computed before its
+/// first insertion, so the end of the line is where NCBI's process ends. Any other failure of the
+/// log is not looked at, as makeblastdb does not read the stream's state.
 pub(crate) fn endl(log: &mut dyn Write) -> Result<(), WriteDbError> {
     match log.write_all(b"\n").and_then(|()| log.flush()) {
-        Err(error) if ends_like_sigpipe(&error) => Err(WriteDbError::ClosedPipe),
+        Err(error) if ends_like_sigpipe(&error) => {
+            super::ofstream::end_at_closed_pipe();
+            Err(WriteDbError::ClosedPipe)
+        }
         _ => Ok(()),
     }
 }
@@ -67,7 +73,14 @@ pub struct BuildDatabase<'a> {
     /// writes `ib=...,n4sz=...` directly to `cout`, not to the log file).
     cout: Option<&'a mut dyn Write>,
     output_db: WriteDb,
+    /// NCBI's name of the database (`m_OutputDbName`, the absolute name): reported in logs,
+    /// deletion lines, and post-build lookup errors.
     output_dbname: Vec<u8>,
+    /// The path of the database's files: `output_dbname`, or where the run's files place them
+    /// (`OpenFiles::place`: LOSAT Web's database outside the run's directory).
+    database_path: Vec<u8>,
+    /// The run's files (`new`), which place the files of the GI masks too.
+    files: OpenFiles,
     /// `m_ParseIDs` (`-parse_seqids`).
     parse_ids: bool,
     /// `m_Taxids` (`SetTaxids`).
@@ -222,6 +235,9 @@ fn dir_entry_path(path: &[u8]) -> &[u8] {
 /// also when it is there already.
 fn dir_create(path: &[u8]) -> bool {
     let path = path_of_bytes(path);
+    if crate::report::run_files::check_disk_path(&path).is_err() {
+        return false;
+    }
     match std::fs::create_dir(&path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -370,8 +386,18 @@ const fn create_directories_site(line: u32) -> ThrowSite {
     }
 }
 
-/// `CBuildDatabase::CreateDirectories`.
+/// `CBuildDatabase::CreateDirectories` on the file system (makeprofiledb's, and makeblastdb's of
+/// the command line: `create_directories_in` with `OpenFiles::disk`).
 pub(crate) fn create_directories(dbname: &[u8]) -> Result<(), WriteDbError> {
+    create_directories_in(dbname, &OpenFiles::disk())
+}
+
+// No NCBI counterpart for `files`: LOSAT Web's run answers NCBI's questions of the folder on the
+// model of its other tools' outputs (`OpenFiles::folder_is_directory`, `OpenFiles::make_folder`,
+// `OpenFiles::folder_writable`; line NP WW4i, 2026-11-28); the file system answers those that
+// `files` leaves to it (`Disk`, a folder made in the run's directory).
+/// `CBuildDatabase::CreateDirectories` of the run whose files are `files`.
+pub(crate) fn create_directories_in(dbname: &[u8], files: &OpenFiles) -> Result<(), WriteDbError> {
     let dir_entry = dir_entry_path(dbname);
     let Some(at) = dir_entry.iter().rposition(|&c| is_any_separator(c)) else {
         return Ok(());
@@ -381,13 +407,26 @@ pub(crate) fn create_directories(dbname: &[u8]) -> Result<(), WriteDbError> {
         .iter()
         .rposition(|&c| is_any_separator(c))
         .map_or(d, |at| &d[at + 1..]);
-    if !path_of_bytes(d).is_dir() && !create_path(d) {
+    let is_dir = files
+        .folder_is_directory(d)
+        .unwrap_or_else(|| path_of_bytes(d).is_dir());
+    let made = || match files.make_folder(d) {
+        None => create_path(d),
+        Some(MadeFolder::InRunDirectory(path)) => create_path(&path),
+        Some(MadeFolder::Outside(made)) => {
+            made && crate::report::run_files::fits_path(&create_absolute_path(d))
+        }
+    };
+    if !is_dir && !made() {
         return Err(WriteDbError::Exception(NcbiException::new(
             CREATE_PATH_FAILED,
             [b"Failed to create directory '".as_slice(), name, b"'"].concat(),
         )));
     }
-    if !check_access_write(d) {
+    if !files
+        .folder_writable(d)
+        .unwrap_or_else(|| check_access_write(d))
+    {
         return Err(WriteDbError::Exception(NcbiException::new(
             NO_WRITE_ACCESS,
             [
@@ -546,6 +585,15 @@ impl<'a> BuildDatabase<'a> {
     /// `indices` `indexing` (`eFullIndex` for `-parse_seqids`, `eAddHash` for
     /// `-hash_index`). `title` is bytes: the title of an input database (`-input_type
     /// blastdb`) is copied as it is stored.
+    ///
+    /// The folder of the database is checked and made as the run's `files` answer
+    /// (`create_directories_in`), and its files are made where `files` places them
+    /// (`OpenFiles::place`: LOSAT Web's database outside the run's directory, in a folder of the
+    /// host's, whose files the run hands back under their names, `OpenFiles::hand_back`); the
+    /// command line's `files` (`OpenFiles::disk`) leave both to the file system. The name in the
+    /// log and in the deletion's message is NCBI's (`m_OutputDbName`) wherever the files are.
+    // No NCBI counterpart for `files` (line NP WW4i, 2026-11-28): see `create_directories_in` and
+    // `OpenFiles::place`.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         dbname: &[u8],
@@ -556,11 +604,26 @@ impl<'a> BuildDatabase<'a> {
         version: DbVersion,
         platform: Platform,
         indices: Indices,
+        files: OpenFiles,
     ) -> Result<Self, WriteDbError> {
-        create_directories(dbname)?;
+        create_directories_in(dbname, &files)?;
         // The name is the bytes of NCBI's `std::string`: the current directory's bytes joined with
         // `-out`, in the log line, the deletion and the files.
         let output_dbname = create_absolute_path(dbname);
+        // The name that `create_absolute_path` reads (an absolute name as it is, a relative one
+        // without the C spaces at its ends), without its final separators.
+        let typed = if dbname.starts_with(b"/") {
+            dbname
+        } else {
+            crate::ncbi_str::truncate_spaces(dbname)
+        };
+        let database_path = files
+            .place(dir_entry_path(typed), &output_dbname, false)
+            .map_err(|source| WriteDbError::Io {
+                path: crate::utils::os_bytes::path_from_bytes(output_dbname.clone()),
+                source,
+            })?
+            .unwrap_or_else(|| output_dbname.clone());
         let mol_type = if is_protein { "Protein" } else { "Nucleotide" };
         let _ = write!(
             log,
@@ -579,7 +642,7 @@ impl<'a> BuildDatabase<'a> {
         endl(log)?;
         let _ = write!(log, "Sequence type: {mol_type}");
         endl(log)?;
-        if delete_blast_db(&output_dbname, is_protein)? {
+        if delete_blast_db(&database_path, is_protein)? {
             let _ = write!(log, "Deleted existing {mol_type} BLAST database named ")
                 .and_then(|()| log.write_all(&output_dbname));
             endl(log)?;
@@ -590,7 +653,7 @@ impl<'a> BuildDatabase<'a> {
         // The limit of 1000*1000*1000 that the constructor sets is replaced
         // by makeblastdb before a sequence is added.
         let output_db = WriteDb::new(
-            &output_dbname,
+            &database_path,
             is_protein,
             title,
             now.index_date().as_bytes(),
@@ -607,6 +670,8 @@ impl<'a> BuildDatabase<'a> {
             cout: None,
             output_db,
             output_dbname,
+            database_path,
+            files,
             parse_ids: indices.full,
             taxids: TaxIdSet::default(),
             mask_data: None,
@@ -638,22 +703,44 @@ impl<'a> BuildDatabase<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1211-1213
     /// The message of `~CBuildDatabase` about the taxids: `Some` when `-taxid_map` matched no
     /// sequence.
-    pub fn taxid_message(&self) -> Option<&'static str> {
-        (!self.taxids.has_ever_fixed_id())
-            .then_some("Error: [makeblastdb] No sequences matched any of the taxids provided.")
+    pub fn taxid_message(&self) -> Option<Vec<u8>> {
+        (!self.taxids.has_ever_fixed_id()).then(|| {
+            crate::ncbi_exception::post_text(
+                b"Error: [makeblastdb] ",
+                b"No sequences matched any of the taxids provided.",
+            )
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1583-1594
     /// `RegisterMaskingAlgorithm` of a program, its options and a name: see
-    /// [`WriteDb::register_mask_algorithm`].
+    /// [`WriteDb::register_mask_algorithm_at`].
+    ///
+    /// With `-gi_mask` the files of the algorithm's GI masks are made where the run's files place
+    /// `name` (`OpenFiles::place`: LOSAT Web's names outside the run's directory, as the
+    /// database's files; line NP WW4i, 2026-11-28).
     pub fn register_masking_algorithm(
         &mut self,
         program: i32,
         options: &[u8],
         name: &[u8],
     ) -> Result<i32, WriteDbError> {
-        self.output_db
-            .register_mask_algorithm(program, options, name)
+        let placed = if self.output_db.uses_gi_masks() {
+            self.files
+                .place(name, name, true)
+                .map_err(|source| WriteDbError::Io {
+                    path: crate::utils::os_bytes::path_from_bytes(name.to_vec()),
+                    source,
+                })?
+        } else {
+            None
+        };
+        self.output_db.register_mask_algorithm_at(
+            program,
+            options,
+            name,
+            placed.as_deref().unwrap_or(name),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1596-1607
@@ -702,11 +789,12 @@ impl<'a> BuildDatabase<'a> {
     /// when mask data were read and no sequence matched.
     pub fn post_destruction_diagnostics(&self, warn: Warn<'_>) {
         if self.mask_data.is_some() && !self.found_matching_masks {
-            warn(
-                b"Error: [makeblastdb] No sequences matched any of the masks provided.\n\
+            warn(&crate::ncbi_exception::post_text(
+                b"Error: [makeblastdb] ",
+                b"No sequences matched any of the masks provided.\n\
                   Please ensure that the -parse_seqids option is used in the\n\
                   filtering program as well as makeblastdb.",
-            );
+            ));
         }
     }
 
@@ -716,9 +804,15 @@ impl<'a> BuildDatabase<'a> {
         self.output_db.set_column_date(index, date);
     }
 
-    /// `GetOutputDbName`: the absolute name of the database.
-    pub fn output_dbname(&self) -> &[u8] {
+    /// NCBI's name of the database (`m_OutputDbName`, `GetOutputDbName`).
+    pub(crate) fn output_dbname(&self) -> &[u8] {
         &self.output_dbname
+    }
+
+    /// The path of the database's files (`new`): NCBI's name of the database
+    /// (`GetOutputDbName`), or where the run's files placed them.
+    pub(crate) fn database_path(&self) -> &[u8] {
+        &self.database_path
     }
 
     /// The log stream (`m_LogFile`).
@@ -749,9 +843,9 @@ impl<'a> BuildDatabase<'a> {
     // sequence over; its errors arrive as errors of the source. What it makes of a delta
     // that `Seq-inst.length` does not describe meets the sequence here (`delta_fix`).
     /// `AddSequences` of an `IBioseqSource`: `true` when a sequence was added.
-    fn add_sequences<R: Read>(
+    fn add_sequences<R: Read, S: ResidueStore, F: FixDelta<S::Delta>>(
         &mut self,
-        source: &mut FastaBioseqSource<R>,
+        source: &mut TypedBioseqSource<R, S, F>,
         warn: Warn<'_>,
     ) -> Result<bool, WriteDbError> {
         let mut found = false;
@@ -761,7 +855,7 @@ impl<'a> BuildDatabase<'a> {
             SourceErrorKind::Creation => WriteDbError::creation(error.message),
             SourceErrorKind::OutOfMemory => WriteDbError::OutOfMemory,
             SourceErrorKind::Std => {
-                WriteDbError::Other(String::from_utf8_lossy(&error.message).into_owned())
+                WriteDbError::Std(String::from_utf8_lossy(&error.message).into_owned())
             }
             SourceErrorKind::Refused => {
                 WriteDbError::Unsupported(String::from_utf8_lossy(&error.message).into_owned())
@@ -915,16 +1009,29 @@ impl<'a> BuildDatabase<'a> {
         fasta_file: R,
         warn: Warn<'_>,
     ) -> Result<(), WriteDbError> {
-        let mut source =
-            FastaBioseqSource::with_parse_ids(fasta_file, self.is_protein, self.parse_ids);
-        let result = match self.add_sequences(&mut source, &mut *warn) {
+        let added = if self.is_protein {
+            let mut source = TypedBioseqSource::protein(fasta_file, self.parse_ids);
+            self.add_sequences(&mut source, &mut *warn)
+        } else {
+            let mut source = TypedBioseqSource::nucleotide(fasta_file, self.parse_ids);
+            self.add_sequences(&mut source, &mut *warn)
+        };
+        let result = match added {
             Ok(true) => Ok(()),
             Ok(false) => Err(WriteDbError::Creation("No sequences added".to_string())),
             Err(error) => Err(error),
         };
         match result {
             Err(error) if !error.is_closed_pipe() => match self.end_build(true, warn) {
-                Err(stop) if stop.is_closed_pipe() => Err(stop),
+                Err(stop) if stop.is_closed_pipe() => {
+                    // A refusal of LOSAT's leaves no file of the build, also where a closed pipe
+                    // ends the run at the log of that `EndBuild` (makeblastdb removes them
+                    // after the refusal it returns otherwise).
+                    if error.is_losat_own() {
+                        self.erase_after_refusal();
+                    }
+                    Err(stop)
+                }
                 // The error of the build is the one already in hand.
                 _ => Err(error),
             },
@@ -954,7 +1061,10 @@ impl<'a> BuildDatabase<'a> {
             }
         }
         if !found {
-            warn(b"Warning: [makeblastdb] No sequences written");
+            warn(&crate::ncbi_exception::post_text(
+                b"Warning: [makeblastdb] ",
+                b"No sequences written",
+            ));
         }
         Ok(())
     }
@@ -1093,7 +1203,7 @@ impl<'a> BuildDatabase<'a> {
                     return Err(WriteDbError::Exception(e));
                 }
                 Err(ReadError::OutOfMemory) => return Err(WriteDbError::OutOfMemory),
-                Err(ReadError::Std(what)) => return Err(WriteDbError::Other(what.to_string())),
+                Err(ReadError::Std(what)) => return Err(WriteDbError::Std(what.to_string())),
                 Err(ReadError::Unsupported(what)) => return Err(WriteDbError::Unsupported(what)),
                 Err(ReadError::Eof) => {
                     return Err(WriteDbError::Unsupported(
@@ -1101,17 +1211,11 @@ impl<'a> BuildDatabase<'a> {
                     ));
                 }
             };
-            if decoded.null_defline {
-                return Err(WriteDbError::Unsupported(
-                    "a NULL element in Blast-def-line-set (NCBI makeblastdb dereferences a NULL pointer there)"
-                        .to_string(),
-                ));
-            }
-            if !decoded.null_seqids.is_empty() {
-                return Err(WriteDbError::Unsupported(
-                    "a NULL element in Blast-def-line.seqid (NCBI makeblastdb dereferences a NULL pointer there)"
-                        .to_string(),
-                ));
+            // A NULL definition line (`x_SetDeflinesFromBinary`) or Seq-id of one (`GetDeflineKeys`
+            // of `x_SetLinkAndMbit`): `CRef`'s dereference (probe D3c-6a b1, b3: an address report;
+            // b2, b4: after the stream failed, its line feed).
+            if decoded.null_defline || !decoded.null_seqids.is_empty() {
+                return Err(null_pointer(crate::ncbi_exception::main_diag_failbit()));
             }
             deflines::strip_empty_lists(&mut decoded.set);
             return Ok((decoded.set, true));
@@ -1340,7 +1444,8 @@ impl<'a> BuildDatabase<'a> {
     // destroyed, after the error's message and `~CBuildDatabase`'s, and writes what was added,
     // the sequence added last included. A `CWriteDBException` of that close is posted; NCBI's
     // destructor lets any other exception end the process, where LOSAT posts the error's
-    // message.
+    // message. A refusal of LOSAT's there (`WriteDbError::is_losat_own`) removes every file of
+    // the build, as `erase_after_refusal` does.
     /// The close of the writer by its destructor after an error: the messages it posts (the
     /// diagnostics of the sequence written last, the error of the close), each without its final
     /// newline.
@@ -1359,29 +1464,35 @@ impl<'a> BuildDatabase<'a> {
         }
         if let Some(error) = error {
             let _ = self.output_db.destroy_after_failed_close();
+            if error.is_losat_own() {
+                for file in &self.output_db.every_file() {
+                    let _ = dir_entry::remove(&path_of_bytes(file));
+                }
+            }
             messages.push(match error {
                 WriteDbError::Creation(_)
                 | WriteDbError::CreationBytes(_)
                 | WriteDbError::GiOnlyBetweenKeys { .. } => {
-                    [b"Error: [makeblastdb] ".as_slice(), &error.message()].concat()
+                    crate::ncbi_exception::post_text(b"Error: [makeblastdb] ", &error.message())
                 }
-                other => other.message(),
+                other => other.destructor_error().message(),
             });
         }
         messages
     }
 
-    /// Closes the writer and removes any partial files already opened without writing `EndBuild`'s
-    /// log lines, used when a LOSAT refusal stops an ASN.1 build so stdout matches what NCBI wrote
-    /// before that point and no partial database files remain.
+    /// Closes the writer, when it is open, without writing `EndBuild`'s log lines, and removes
+    /// every file of the build: those that NCBI's `ListFiles` leaves out too
+    /// (`WriteDb::every_file`). The end of a build that LOSAT refuses, whatever its input and
+    /// wherever the refusal comes (`makeblastdb::is_losat_error`): no file of the build remains.
     pub(crate) fn erase_after_refusal(&mut self) {
-        let close_error = self.output_db.close().err();
-        let files = self.output_db.list_files();
-        for file in &files {
-            let _ = dir_entry::remove(&path_of_bytes(file));
-        }
-        if close_error.is_some() {
+        // The writers that a failed close left alive write their files when they are destroyed:
+        // before the removal, so that none of them remains.
+        if self.output_db.close().is_err() {
             let _ = self.output_db.destroy_after_failed_close();
+        }
+        for file in &self.output_db.every_file() {
+            let _ = dir_entry::remove(&path_of_bytes(file));
         }
     }
 
@@ -1464,53 +1575,62 @@ impl<'a> BuildDatabase<'a> {
     // the removed files), and the writer's destructors run after the removal
     // (`WriteDb::destroy_after_failed_close`).
     //
-    // LOSAT's refusal of masks whose order NCBI takes from memory addresses (`address_order`)
-    // comes here, when the build would otherwise succeed: after a close that did not fail, in an
-    // `EndBuild` without `erase`. It ends the build as an error of NCBI's build ends it
-    // (`EndBuild` with `erase` true in `AddFasta`, build_db.cpp:1415-1417): the files that
-    // `ListFiles` names are removed, which leaves what NCBI leaves after its error at the last
-    // sequence (nothing in version 4; the `.nos`, `.not`, `.ntf` and `.nto` files in version 5).
-    // The other refusal raised inside the build, `mask_data`'s column that is created too late,
-    // comes from `SetMaskData` inside `AddFasta` and so ends the build in the same way. A build
-    // that ends with an error (`erase`, a failed close) reports that error and drops the refusal:
-    // NCBI's order never reaches a file there.
+    // LOSAT's refusals end the build here in two ways. One that the close raises (a LOSAT error,
+    // `WriteDbError::is_losat_own`: the LMDB writers' destructors that makeblastdb does not
+    // survive or that never end, `WriteDbError::CloseRefusal`; a version 5 database with a
+    // GI-only sequence between sequences with other ids; a refusal of the last sequence, which
+    // the close publishes). And the refusal of masks whose order NCBI takes from memory
+    // addresses (`address_order`), when the build would otherwise succeed: after a close that
+    // did not fail, in an `EndBuild` without `erase`. Either ends the build as an error of
+    // NCBI's build ends it (`EndBuild` with `erase` true in `AddFasta`, build_db.cpp:1415-1417:
+    // the log lines, the files removed), and removes every file of the build, those that
+    // `ListFiles` leaves out too (`WriteDb::every_file`, as `erase_after_refusal`): a build that
+    // LOSAT refuses leaves no file. The writers that a refused close left alive are destroyed
+    // first, so that the files their destructors write are removed too. The other refusal
+    // raised inside the build, `mask_data`'s column that is created too late, comes from
+    // `SetMaskData` inside `AddFasta`. A build that ends with an error (`erase`, a failed close)
+    // reports that error and drops the address-order refusal: NCBI's order never reaches a file
+    // there.
     /// `EndBuild`: closes the database; with `erase`, or when closing fails,
     /// removes its files. `Ok(false)` when no volume was created. `warn`
-    /// takes the diagnostics of the close. A pending refusal of LOSAT (`address_order`) is
-    /// raised after a close without `erase` that did not fail, with the files removed.
+    /// takes the diagnostics of the close. A refusal of LOSAT's that the close raises, or a
+    /// pending one (`address_order`) after a close without `erase` that did not fail, is raised
+    /// with every file of the build removed.
     pub fn end_build(&mut self, erase: bool, warn: Warn<'_>) -> Result<bool, WriteDbError> {
-        let close_error = self.output_db.close().err();
+        let closed = self.output_db.close();
         self.post_diagnostics(warn);
-        let refusal = self
-            .address_order
-            .take()
-            .filter(|_| !erase && close_error.is_none());
-        let erase = erase || close_error.is_some() || refusal.is_some();
+        let address_order = self.address_order.take();
+        let (close_error, refusal) = match closed {
+            Err(error) if error.is_losat_own() => {
+                let _ = self.output_db.destroy_after_failed_close();
+                (None, Some(error))
+            }
+            Err(error) => (Some(error), None),
+            Ok(()) => (None, address_order.filter(|_| !erase)),
+        };
+        let erase = erase || close_error.is_some();
         let vols = self.output_db.list_volumes();
-        let files = self.output_db.list_files();
         // `Remove` of a `CFile` is `CDirEntry::Remove` with `eRecursive`.
-        let remove_files = || {
+        let remove_files = |files: Vec<Vec<u8>>| {
             for file in &files {
                 let _ = dir_entry::remove(&path_of_bytes(file));
             }
         };
-        // A closed pipe at this line ends the build before the removals (`endl`), where SIGPIPE
-        // ends NCBI's process. A build that LOSAT refuses (`address_order`) loses its files all
-        // the same: a closed database whose masks are in LOSAT's order, where NCBI's is that of
-        // memory addresses, is never left.
-        if let Err(stop) = endl(self.log) {
-            if refusal.is_some() {
-                remove_files();
-            }
-            return Err(stop);
+        // A build that LOSAT refuses leaves no file of its own (`erase_after_refusal`), whatever
+        // the log lines meet: they are removed before them, since a closed pipe ends the run at
+        // a line of the log (`endl`, where SIGPIPE ends NCBI's process before its removals).
+        if refusal.is_some() {
+            remove_files(self.output_db.every_file());
         }
+        endl(self.log)?;
         let mut success = true;
         if vols.is_empty() {
             let _ = write!(self.log, "No volumes were created.");
             endl(self.log)?;
             success = false;
         } else if erase {
-            remove_files();
+            // NCBI's `EndBuild` removes the files of `ListFiles`.
+            remove_files(self.output_db.list_files());
         }
         endl(self.log)?;
         if let Some(refusal) = refusal {
@@ -1521,17 +1641,16 @@ impl<'a> BuildDatabase<'a> {
         }
         // `NCBI_RETHROW` of the close exception as a `CWriteDBException` of `eArgErr` with the
         // message of the close exception: an exception of the close becomes a creation error with
-        // its message only (no report).
+        // its message only (no report, `WriteDbError::close_message`).
         match close_error {
             Some(
-                WriteDbError::Creation(message)
-                | WriteDbError::Options(message)
-                | WriteDbError::Database(message)
-                | WriteDbError::Other(message),
-            ) => Err(WriteDbError::Creation(message)),
-            Some(WriteDbError::Exception(e)) => Err(WriteDbError::creation(e.get_msg().to_vec())),
-            // A creation error whose text is not UTF-8, an error of a write of LMDB's
-            // data file (`Io`) and a failed allocation keep their kind.
+                error @ (WriteDbError::Creation(_)
+                | WriteDbError::Options(_)
+                | WriteDbError::Database(_)
+                | WriteDbError::Lmdb(_)
+                | WriteDbError::Exception(_)),
+            ) => Err(WriteDbError::creation(error.close_message())),
+            // A creation error whose text is not UTF-8 and a failed allocation keep their kind.
             Some(error) => Err(error),
             None => Ok(success),
         }

@@ -352,7 +352,7 @@ pub(crate) fn hsp_scores(
     Ok(crate::report::hit_sort::HspScores::of_values(
         hsp.bit_score,
         hsp.evalue,
-        hsp.identity,
+        hsp.identity as i64,
         length,
         (usize::try_from(qstart)?, usize::try_from(qend)?),
         (usize::try_from(raw.s_start + 1)?, usize::try_from(s_end)?),
@@ -1229,7 +1229,7 @@ pub(super) fn pairwise_hits(
                         // identities on the unmasked query frame (`statistics::identity_and_positive`),
                         // not those of the rows (`a.identity`), which the display's translation
                         // and the subject's stored gap characters make.
-                        seqalign_num_ident: hsp.identity,
+                        seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
                     });
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
@@ -1409,6 +1409,7 @@ fn pairwise_metadata(
         // BLASTX's sections read the counts of `BlastxPairwiseOptions` (`write_blastx_pairwise_report`).
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -1438,9 +1439,15 @@ pub(crate) fn write_prolog(
             }),
         )?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
     // Outfmt 20's line of the field names, after its formatter's warning
-    // (`tabular::write_prolog`).
-    if let Some(spec) = options.tabular {
+    // (`tabular::write_prolog`), flushed as the formatter's destructor flushes NCBI's stream: the
+    // line reaches its device before the first search strategy request, also one written to
+    // another stream object (`-export_search_strategy /dev/stdout`, or `-` with `-out`).
+    if let Some(spec) = options
+        .tabular
+        .filter(|spec| spec.kind == crate::report::tabular::TabularKind::CsvWithHeader)
+    {
         super::tabular::write_prolog(
             options.program(),
             spec,
@@ -1448,6 +1455,7 @@ pub(crate) fn write_prolog(
             &mut *writer,
             diagnostics,
         )?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }

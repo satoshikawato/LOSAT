@@ -13,7 +13,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::sync::OnceLock;
 
 use rustc_hash::{FxHashMap, FxHasher};
 
@@ -28,8 +27,8 @@ use crate::report::defline::flags::{
 };
 use crate::report::defline::titles::cds_except_is_low_quality;
 use crate::report::defline::{classify_seq_ids_full, generate_defline_core};
-use crate::report::serial::asn_types::table::named;
-use crate::report::serial::asn_types::{member_index, members, Value};
+use crate::report::serial::asn_types::table::member;
+use crate::report::serial::asn_types::Value;
 use crate::seqid::defline_set::{compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
@@ -37,258 +36,6 @@ use crate::seqid::mask_handle::{
     TreeHandle,
 };
 use crate::seqid::model::{Date, Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
-
-/// Cached ASN.1 table member indices for `CDeflineGenerator` descriptor/feature extraction.
-struct DeflineSchema {
-    seqdesc_title: usize,
-    seqdesc_source: usize,
-    seqdesc_molinfo: usize,
-    seqdesc_user: usize,
-    seqdesc_comment: usize,
-    seqdesc_genbank: usize,
-    seqdesc_embl: usize,
-    seqdesc_pdb: usize,
-    molinfo_biomol: usize,
-    molinfo_tech: usize,
-    molinfo_completeness: usize,
-    user_obj_type: usize,
-    user_obj_data: usize,
-    user_field_label: usize,
-    user_field_data: usize,
-    user_field_str: usize,
-    object_id_id: usize,
-    object_id_str: usize,
-    dbtag_db: usize,
-    dbtag_tag: usize,
-    biosrc_genome: usize,
-    biosrc_org: usize,
-    biosrc_subtype: usize,
-    subsrc_subtype: usize,
-    subsrc_name: usize,
-    org_ref_taxname: usize,
-    org_ref_orgname: usize,
-    orgname_name: usize,
-    orgname_binomial: usize,
-    orgname_partial: usize,
-    orgname_mod: usize,
-    binomial_genus: usize,
-    binomial_species: usize,
-    taxelem_fixed_level: usize,
-    taxelem_level: usize,
-    taxelem_name: usize,
-    orgmod_subtype: usize,
-    orgmod_subname: usize,
-    gb_block_keywords: usize,
-    embl_block_keywords: usize,
-    pdb_block_compound: usize,
-    seq_inst_topology: usize,
-    seq_inst_seq_data: usize,
-    seq_inst_ext: usize,
-    seq_data_gap: usize,
-    seq_ext_seg: usize,
-    seq_ext_ref: usize,
-    seq_ext_map: usize,
-    seq_ext_delta: usize,
-    delta_loc: usize,
-    delta_literal: usize,
-    seq_lit_data: usize,
-    seq_annot_data: usize,
-    seq_annot_desc: usize,
-    seq_annot_ftable: usize,
-    seq_annot_graph: usize,
-    seq_annot_locs: usize,
-    seq_annot_ids: usize,
-    annotdesc_region: usize,
-    seq_graph_loc: usize,
-    seq_feat_id: usize,
-    seq_feat_ids: usize,
-    seq_feat_data: usize,
-    seq_feat_partial: usize,
-    seq_feat_except: usize,
-    seq_feat_comment: usize,
-    seq_feat_product: usize,
-    seq_feat_location: usize,
-    seq_feat_qual: usize,
-    seq_feat_xref: usize,
-    seq_feat_except_text: usize,
-    feat_id_local: usize,
-    gb_qual_qual: usize,
-    gb_qual_val: usize,
-    xref_id: usize,
-    xref_data: usize,
-    feat_gene: usize,
-    feat_cdregion: usize,
-    feat_prot: usize,
-    feat_rsite: usize,
-    feat_biosrc: usize,
-    rsite_str: usize,
-    prot_name: usize,
-    prot_desc: usize,
-    prot_activity: usize,
-    prot_db: usize,
-    prot_processed: usize,
-    gene_locus: usize,
-    gene_desc: usize,
-    gene_maploc: usize,
-    gene_db: usize,
-    gene_syn: usize,
-    gene_locus_tag: usize,
-    cdregion_orf: usize,
-    cdregion_frame: usize,
-    seqloc_null: usize,
-    seqloc_empty: usize,
-    seqloc_whole: usize,
-    seqloc_int: usize,
-    seqloc_packed_int: usize,
-    seqloc_pnt: usize,
-    seqloc_packed_pnt: usize,
-    seqloc_mix: usize,
-    seqloc_equiv: usize,
-    seqloc_bond: usize,
-    seqint_from: usize,
-    seqint_to: usize,
-    seqint_strand: usize,
-    seqint_id: usize,
-    seqpnt_point: usize,
-    seqpnt_strand: usize,
-    seqpnt_id: usize,
-    packed_pnt_strand: usize,
-    packed_pnt_id: usize,
-    packed_pnt_points: usize,
-    seqbond_a: usize,
-    seqbond_b: usize,
-}
-
-fn dschema() -> &'static DeflineSchema {
-    static CACHE: OnceLock<DeflineSchema> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        let user_field_data = member_index(named::USER_FIELD, "data");
-        let udata_ty = members(named::USER_FIELD)[user_field_data].ty;
-        let orgname_name = member_index(named::ORGNAME, "name");
-        let on_name_ty = members(named::ORGNAME)[orgname_name].ty;
-        let seq_annot_data = member_index(named::SEQ_ANNOT, "data");
-        let annot_data_ty = members(named::SEQ_ANNOT)[seq_annot_data].ty;
-        DeflineSchema {
-            seqdesc_title: member_index(named::SEQDESC, "title"),
-            seqdesc_source: member_index(named::SEQDESC, "source"),
-            seqdesc_molinfo: member_index(named::SEQDESC, "molinfo"),
-            seqdesc_user: member_index(named::SEQDESC, "user"),
-            seqdesc_comment: member_index(named::SEQDESC, "comment"),
-            seqdesc_genbank: member_index(named::SEQDESC, "genbank"),
-            seqdesc_embl: member_index(named::SEQDESC, "embl"),
-            seqdesc_pdb: member_index(named::SEQDESC, "pdb"),
-            molinfo_biomol: member_index(named::MOLINFO, "biomol"),
-            molinfo_tech: member_index(named::MOLINFO, "tech"),
-            molinfo_completeness: member_index(named::MOLINFO, "completeness"),
-            user_obj_type: member_index(named::USER_OBJECT, "type"),
-            user_obj_data: member_index(named::USER_OBJECT, "data"),
-            user_field_label: member_index(named::USER_FIELD, "label"),
-            user_field_data,
-            user_field_str: member_index(udata_ty, "str"),
-            object_id_id: member_index(named::OBJECT_ID, "id"),
-            object_id_str: member_index(named::OBJECT_ID, "str"),
-            dbtag_db: member_index(named::DBTAG, "db"),
-            dbtag_tag: member_index(named::DBTAG, "tag"),
-            biosrc_genome: member_index(named::BIOSOURCE, "genome"),
-            biosrc_org: member_index(named::BIOSOURCE, "org"),
-            biosrc_subtype: member_index(named::BIOSOURCE, "subtype"),
-            subsrc_subtype: member_index(named::SUBSOURCE, "subtype"),
-            subsrc_name: member_index(named::SUBSOURCE, "name"),
-            org_ref_taxname: member_index(named::ORG_REF, "taxname"),
-            org_ref_orgname: member_index(named::ORG_REF, "orgname"),
-            orgname_name,
-            orgname_binomial: member_index(on_name_ty, "binomial"),
-            orgname_partial: member_index(on_name_ty, "partial"),
-            orgname_mod: member_index(named::ORGNAME, "mod"),
-            binomial_genus: member_index(named::BINOMIALORGNAME, "genus"),
-            binomial_species: member_index(named::BINOMIALORGNAME, "species"),
-            taxelem_fixed_level: member_index(named::TAXELEMENT, "fixed-level"),
-            taxelem_level: member_index(named::TAXELEMENT, "level"),
-            taxelem_name: member_index(named::TAXELEMENT, "name"),
-            orgmod_subtype: member_index(named::ORGMOD, "subtype"),
-            orgmod_subname: member_index(named::ORGMOD, "subname"),
-            gb_block_keywords: member_index(named::GB_BLOCK, "keywords"),
-            embl_block_keywords: member_index(named::EMBL_BLOCK, "keywords"),
-            pdb_block_compound: member_index(named::PDB_BLOCK, "compound"),
-            seq_inst_topology: member_index(named::SEQ_INST, "topology"),
-            seq_inst_seq_data: member_index(named::SEQ_INST, "seq-data"),
-            seq_inst_ext: member_index(named::SEQ_INST, "ext"),
-            seq_data_gap: member_index(named::SEQ_DATA, "gap"),
-            seq_ext_seg: member_index(named::SEQ_EXT, "seg"),
-            seq_ext_ref: member_index(named::SEQ_EXT, "ref"),
-            seq_ext_map: member_index(named::SEQ_EXT, "map"),
-            seq_ext_delta: member_index(named::SEQ_EXT, "delta"),
-            delta_loc: member_index(named::DELTA_SEQ, "loc"),
-            delta_literal: member_index(named::DELTA_SEQ, "literal"),
-            seq_lit_data: member_index(named::SEQ_LITERAL, "seq-data"),
-            seq_annot_data,
-            seq_annot_desc: member_index(named::SEQ_ANNOT, "desc"),
-            seq_annot_ftable: member_index(annot_data_ty, "ftable"),
-            seq_annot_graph: member_index(annot_data_ty, "graph"),
-            seq_annot_locs: member_index(annot_data_ty, "locs"),
-            seq_annot_ids: member_index(annot_data_ty, "ids"),
-            annotdesc_region: member_index(named::ANNOTDESC, "region"),
-            seq_graph_loc: member_index(named::SEQ_GRAPH, "loc"),
-            seq_feat_id: member_index(named::SEQ_FEAT, "id"),
-            seq_feat_ids: member_index(named::SEQ_FEAT, "ids"),
-            seq_feat_data: member_index(named::SEQ_FEAT, "data"),
-            seq_feat_partial: member_index(named::SEQ_FEAT, "partial"),
-            seq_feat_except: member_index(named::SEQ_FEAT, "except"),
-            seq_feat_comment: member_index(named::SEQ_FEAT, "comment"),
-            seq_feat_product: member_index(named::SEQ_FEAT, "product"),
-            seq_feat_location: member_index(named::SEQ_FEAT, "location"),
-            seq_feat_qual: member_index(named::SEQ_FEAT, "qual"),
-            seq_feat_xref: member_index(named::SEQ_FEAT, "xref"),
-            seq_feat_except_text: member_index(named::SEQ_FEAT, "except-text"),
-            feat_id_local: member_index(named::FEAT_ID, "local"),
-            gb_qual_qual: member_index(named::GB_QUAL, "qual"),
-            gb_qual_val: member_index(named::GB_QUAL, "val"),
-            xref_id: member_index(named::SEQFEATXREF, "id"),
-            xref_data: member_index(named::SEQFEATXREF, "data"),
-            feat_gene: member_index(named::SEQFEATDATA, "gene"),
-            feat_cdregion: member_index(named::SEQFEATDATA, "cdregion"),
-            feat_prot: member_index(named::SEQFEATDATA, "prot"),
-            feat_rsite: member_index(named::SEQFEATDATA, "rsite"),
-            feat_biosrc: member_index(named::SEQFEATDATA, "biosrc"),
-            rsite_str: member_index(named::RSITE_REF, "str"),
-            prot_name: member_index(named::PROT_REF, "name"),
-            prot_desc: member_index(named::PROT_REF, "desc"),
-            prot_activity: member_index(named::PROT_REF, "activity"),
-            prot_db: member_index(named::PROT_REF, "db"),
-            prot_processed: member_index(named::PROT_REF, "processed"),
-            gene_locus: member_index(named::GENE_REF, "locus"),
-            gene_desc: member_index(named::GENE_REF, "desc"),
-            gene_maploc: member_index(named::GENE_REF, "maploc"),
-            gene_db: member_index(named::GENE_REF, "db"),
-            gene_syn: member_index(named::GENE_REF, "syn"),
-            gene_locus_tag: member_index(named::GENE_REF, "locus-tag"),
-            cdregion_orf: member_index(named::CDREGION, "orf"),
-            cdregion_frame: member_index(named::CDREGION, "frame"),
-            seqloc_null: member_index(named::SEQ_LOC, "null"),
-            seqloc_empty: member_index(named::SEQ_LOC, "empty"),
-            seqloc_whole: member_index(named::SEQ_LOC, "whole"),
-            seqloc_int: member_index(named::SEQ_LOC, "int"),
-            seqloc_packed_int: member_index(named::SEQ_LOC, "packed-int"),
-            seqloc_pnt: member_index(named::SEQ_LOC, "pnt"),
-            seqloc_packed_pnt: member_index(named::SEQ_LOC, "packed-pnt"),
-            seqloc_mix: member_index(named::SEQ_LOC, "mix"),
-            seqloc_equiv: member_index(named::SEQ_LOC, "equiv"),
-            seqloc_bond: member_index(named::SEQ_LOC, "bond"),
-            seqint_from: member_index(named::SEQ_INTERVAL, "from"),
-            seqint_to: member_index(named::SEQ_INTERVAL, "to"),
-            seqint_strand: member_index(named::SEQ_INTERVAL, "strand"),
-            seqint_id: member_index(named::SEQ_INTERVAL, "id"),
-            seqpnt_point: member_index(named::SEQ_POINT, "point"),
-            seqpnt_strand: member_index(named::SEQ_POINT, "strand"),
-            seqpnt_id: member_index(named::SEQ_POINT, "id"),
-            packed_pnt_strand: member_index(named::PACKED_SEQPNT, "strand"),
-            packed_pnt_id: member_index(named::PACKED_SEQPNT, "id"),
-            packed_pnt_points: member_index(named::PACKED_SEQPNT, "points"),
-            seqbond_a: member_index(named::SEQ_BOND, "a"),
-            seqbond_b: member_index(named::SEQ_BOND, "b"),
-        }
-    })
-}
 
 fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
@@ -315,33 +62,33 @@ enum FeatObjId {
 }
 
 fn feat_obj_id(val: &Value) -> Option<FeatObjId> {
-    let s = dschema();
     match as_choice(val) {
-        Some((c, Value::Int(n))) if c == s.object_id_id => Some(FeatObjId::Id(*n as i32)),
-        Some((c, Value::Str(b))) if c == s.object_id_str => Some(FeatObjId::Str(b.clone())),
+        Some((c, Value::Int(n))) if c == member::object_id::ID.index() => {
+            Some(FeatObjId::Id(*n as i32))
+        }
+        Some((c, Value::Str(b))) if c == member::object_id::STR.index() => {
+            Some(FeatObjId::Str(b.clone()))
+        }
         _ => None,
     }
 }
 
 fn local_feat_id(val: &Value) -> Option<FeatObjId> {
-    let s = dschema();
     as_choice(val)
-        .filter(|(c, _)| *c == s.feat_id_local)
+        .filter(|(c, _)| *c == member::feat_id::LOCAL.index())
         .and_then(|(_, v)| feat_obj_id(v))
 }
 
 fn obj_id_str(val: &Value) -> Option<&[u8]> {
-    let s = dschema();
     match as_choice(val) {
-        Some((c, Value::Str(b))) if c == s.object_id_str => Some(b),
+        Some((c, Value::Str(b))) if c == member::object_id::STR.index() => Some(b),
         _ => None,
     }
 }
 
 fn obj_id_int(val: &Value) -> Option<i32> {
-    let s = dschema();
     match as_choice(val) {
-        Some((c, Value::Int(n))) if c == s.object_id_id => Some(*n as i32),
+        Some((c, Value::Int(n))) if c == member::object_id::ID.index() => Some(*n as i32),
         _ => None,
     }
 }
@@ -1087,21 +834,23 @@ impl TseFeatureIndex {
             self.bioseq_lengths.resize(bio_idx + 1, None);
         }
         self.bioseq_lengths[bio_idx] = length;
-        let s = dschema();
-        let Some((ext_c, ext_v)) = inst.member(s.seq_inst_ext).and_then(as_choice) else {
+        let Some((ext_c, ext_v)) = inst
+            .member(member::seq_inst::EXT.index())
+            .and_then(as_choice)
+        else {
             return;
         };
         let bio = u32::try_from(bio_idx).expect("fewer than 2^32 Bioseqs in one TSE");
-        let locs: Vec<&Value> = if ext_c == s.seq_ext_seg {
+        let locs: Vec<&Value> = if ext_c == member::seq_ext::SEG.index() {
             as_list(ext_v).unwrap_or_default().iter().collect()
-        } else if ext_c == s.seq_ext_ref {
+        } else if ext_c == member::seq_ext::REF.index() {
             vec![ext_v]
-        } else if ext_c == s.seq_ext_delta {
+        } else if ext_c == member::seq_ext::DELTA.index() {
             as_list(ext_v)
                 .unwrap_or_default()
                 .iter()
                 .filter_map(as_choice)
-                .filter(|(c, _)| *c == s.delta_loc)
+                .filter(|(c, _)| *c == member::delta_seq::LOC.index())
                 .map(|(_, loc)| loc)
                 .collect()
         } else {
@@ -1128,7 +877,7 @@ impl TseFeatureIndex {
         // `CSeq_loc::GetId`: one Seq-id for the whole reference, `empty` pieces too.
         // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3550-3553
         // NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96
-        if ext_c == s.seq_ext_ref {
+        if ext_c == member::seq_ext::REF.index() {
             if let Some(first) = map.first() {
                 if map.iter().all(|p| p.id == first.id) {
                     self.ref_ids.insert(bio_idx, first.id);
@@ -1136,7 +885,7 @@ impl TseFeatureIndex {
             }
         }
         for (r, empty, (tree, accession)) in texts {
-            if ext_c == s.seq_ext_ref && self.ref_ids.get(&bio_idx) == Some(&r) {
+            if ext_c == member::seq_ext::REF.index() && self.ref_ids.get(&bio_idx) == Some(&r) {
                 self.map_text_ids.push(MapTextId {
                     bio,
                     kind: MapKind::RefDesc,
@@ -1158,7 +907,7 @@ impl TseFeatureIndex {
         if !map.is_empty() {
             self.map_pieces.insert(bio_idx, map.into_boxed_slice());
         }
-        if ext_c == s.seq_ext_seg {
+        if ext_c == member::seq_ext::SEG.index() {
             let pieces: Vec<LocPiece> = locs
                 .iter()
                 .flat_map(|loc| extract_loc(loc, &mut self.interner).pieces)
@@ -1236,14 +985,14 @@ impl TseFeatureIndex {
             let mut message = b"Cannot resolve ".to_vec();
             label::fasta(self.interner.id(r), &mut message);
             message.extend_from_slice(b": null scope pointer");
-            posts.push([b"Error: [makeblastdb] ".as_slice(), &message].concat());
-            posts.push(
-                [
-                    b"Error: [makeblastdb] Segment set cannot be initialized: ".as_slice(),
-                    &message,
-                ]
-                .concat(),
-            );
+            posts.push(crate::ncbi_exception::post_text(
+                b"Error: [makeblastdb] ",
+                &message,
+            ));
+            posts.push(crate::ncbi_exception::post_text(
+                b"Error: [makeblastdb] ",
+                &[b"Segment set cannot be initialized: ".as_slice(), &message].concat(),
+            ));
             return Ok(posts);
         }
         let mut progress = self.progress.borrow_mut();
@@ -1254,23 +1003,19 @@ impl TseFeatureIndex {
     }
 
     /// Scans one `Seq-annot` list and extracts only the four feature types read by
-    /// `CDeflineGenerator`, checking for `NULL` list elements as NCBI does.
-    pub(crate) fn scan_annots(&mut self, val: &Value) -> Result<(), WriteDbError> {
+    /// `CDeflineGenerator`. `join_scope` has already stopped on any `NULL` annotation or feature.
+    pub(crate) fn scan_annots(&mut self, val: &Value) {
         let Some(annots) = as_list(val) else {
-            return Ok(());
+            return;
         };
-        let s = dschema();
         for annot in annots {
-            if matches!(annot, Value::Null) {
-                return Err(WriteDbError::Unsupported(
-                    "a NULL element in Seq-annot list (NCBI makeblastdb dereferences a NULL pointer there)"
-                        .to_string(),
-                ));
-            }
-            let Some((choice, inner)) = annot.member(s.seq_annot_data).and_then(as_choice) else {
+            let Some((choice, inner)) = annot
+                .member(member::seq_annot::DATA.index())
+                .and_then(as_choice)
+            else {
                 continue;
             };
-            if choice != s.seq_annot_ftable {
+            if choice != member::seq_annot::data::FTABLE.index() {
                 self.scan_other_annot(annot, choice, inner);
                 continue;
             }
@@ -1278,16 +1023,9 @@ impl TseFeatureIndex {
                 continue;
             };
             for feat in feats {
-                if matches!(feat, Value::Null) {
-                    return Err(WriteDbError::Unsupported(
-                        "a NULL element in Seq-annot.data.ftable (NCBI makeblastdb dereferences a NULL pointer there)"
-                            .to_string(),
-                    ));
-                }
                 self.extract_feature(feat);
             }
         }
-        Ok(())
     }
 
     /// Notes the Seq-ids that NCBI's object manager indexes a `Seq-annot` other than a feature
@@ -1298,27 +1036,26 @@ impl TseFeatureIndex {
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:639-668,795-830,940-986
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:376-421,449-457
     fn scan_other_annot(&mut self, annot: &Value, choice: usize, inner: &Value) {
-        let s = dschema();
-        if choice == s.seq_annot_graph {
+        if choice == member::seq_annot::data::GRAPH.index() {
             for graph in as_list(inner).unwrap_or_default() {
-                if let Some(loc) = graph.member(s.seq_graph_loc) {
+                if let Some(loc) = graph.member(member::seq_graph::LOC.index()) {
                     self.note_indexed_ids(loc);
                 }
             }
-        } else if choice == s.seq_annot_locs {
+        } else if choice == member::seq_annot::data::LOCS.index() {
             if as_list(inner).is_some_and(|locs| locs.len() == 1) {
                 let region = annot
-                    .member(s.seq_annot_desc)
+                    .member(member::seq_annot::DESC.index())
                     .and_then(as_list)
                     .unwrap_or_default()
                     .iter()
                     .filter_map(as_choice)
-                    .find(|(c, _)| *c == s.annotdesc_region);
+                    .find(|(c, _)| *c == member::annotdesc::REGION.index());
                 if let Some((_, region)) = region {
                     self.note_indexed_ids(region);
                 }
             }
-        } else if choice != s.seq_annot_ids {
+        } else if choice != member::seq_annot::data::IDS.index() {
             self.unindexed_ids = true;
         }
     }
@@ -1336,36 +1073,41 @@ impl TseFeatureIndex {
     }
 
     fn extract_feature(&mut self, feat: &Value) {
-        let s = dschema();
-        let Some((fchoice, fval)) = feat.member(s.seq_feat_data).and_then(as_choice) else {
+        let Some((fchoice, fval)) = feat
+            .member(member::seq_feat::DATA.index())
+            .and_then(as_choice)
+        else {
             self.unindexed_ids = true;
             return;
         };
         // NCBI's object manager indexes every feature by the Seq-ids of its location and product.
         // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:720-760
         // NCBI reference (598d8ae6): c++/src/objmgr/annot_object.cpp:425-445
-        for loc in [s.seq_feat_location, s.seq_feat_product] {
+        for loc in [
+            member::seq_feat::LOCATION.index(),
+            member::seq_feat::PRODUCT.index(),
+        ] {
             if let Some(loc) = feat.member(loc) {
                 self.note_indexed_ids(loc);
             }
         }
-        if fchoice != s.feat_prot
-            && fchoice != s.feat_gene
-            && fchoice != s.feat_cdregion
-            && fchoice != s.feat_biosrc
+        if fchoice != member::seqfeatdata::PROT.index()
+            && fchoice != member::seqfeatdata::GENE.index()
+            && fchoice != member::seqfeatdata::CDREGION.index()
+            && fchoice != member::seqfeatdata::BIOSRC.index()
         {
             return;
         }
         let seq_order = self.next_order;
         self.next_order += 1;
         let loc = feat
-            .member(s.seq_feat_location)
+            .member(member::seq_feat::LOCATION.index())
             .map(|l| extract_loc(l, &mut self.interner))
             .unwrap_or_default();
 
-        if fchoice == s.feat_prot {
+        if fchoice == member::seqfeatdata::PROT.index() {
             let names = fval
-                .member(s.prot_name)
+                .member(member::prot_ref::NAME.index())
                 .and_then(as_list)
                 .map(|list| {
                     list.iter()
@@ -1376,12 +1118,12 @@ impl TseFeatureIndex {
                         .collect()
                 })
                 .unwrap_or_default();
-            let desc = match fval.member(s.prot_desc) {
+            let desc = match fval.member(member::prot_ref::DESC.index()) {
                 Some(Value::Str(b)) => Some(b.clone()),
                 _ => None,
             };
             let first_activity = fval
-                .member(s.prot_activity)
+                .member(member::prot_ref::ACTIVITY.index())
                 .and_then(as_list)
                 .and_then(|list| list.first())
                 .and_then(|v| match v {
@@ -1389,11 +1131,11 @@ impl TseFeatureIndex {
                     _ => None,
                 });
             let first_db_label = fval
-                .member(s.prot_db)
+                .member(member::prot_ref::DB.index())
                 .and_then(as_list)
                 .and_then(|list| list.first())
                 .and_then(dbtag_label);
-            let processed = match fval.member(s.prot_processed) {
+            let processed = match fval.member(member::prot_ref::PROCESSED.index()) {
                 Some(Value::Enum(v)) => *v,
                 _ => 0,
             };
@@ -1406,13 +1148,16 @@ impl TseFeatureIndex {
                 first_db_label,
                 processed,
             });
-        } else if fchoice == s.feat_gene {
+        } else if fchoice == member::seqfeatdata::GENE.index() {
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:1234-1241
             let mut feat_ids = Vec::new();
-            if let Some(fid) = feat.member(s.seq_feat_id).and_then(local_feat_id) {
+            if let Some(fid) = feat
+                .member(member::seq_feat::ID.index())
+                .and_then(local_feat_id)
+            {
                 feat_ids.push(fid);
             }
-            if let Some(ids) = feat.member(s.seq_feat_ids).and_then(as_list) {
+            if let Some(ids) = feat.member(member::seq_feat::IDS.index()).and_then(as_list) {
                 for item in ids {
                     if let Some(fid) = local_feat_id(item) {
                         feat_ids.push(fid);
@@ -1428,36 +1173,51 @@ impl TseFeatureIndex {
                 gene,
                 qual_comment_fallback,
             });
-        } else if fchoice == s.feat_cdregion {
+        } else if fchoice == member::seqfeatdata::CDREGION.index() {
             let product = feat
-                .member(s.seq_feat_product)
+                .member(member::seq_feat::PRODUCT.index())
                 .map(|p| extract_loc(p, &mut self.interner));
-            let partial_is_set = feat.member(s.seq_feat_partial).is_some();
-            let is_except = matches!(feat.member(s.seq_feat_except), Some(Value::Bool(true)));
-            let except_text = match feat.member(s.seq_feat_except_text) {
+            let partial_is_set = feat.member(member::seq_feat::PARTIAL.index()).is_some();
+            let is_except = matches!(
+                feat.member(member::seq_feat::EXCEPT.index()),
+                Some(Value::Bool(true))
+            );
+            let except_text = match feat.member(member::seq_feat::EXCEPT_TEXT.index()) {
                 Some(Value::Str(t)) => Some(t.as_slice()),
                 _ => None,
             };
             let low_quality_except =
                 is_except && except_text.is_some_and(cds_except_is_low_quality);
             let trans_splicing = except_text.is_some_and(|t| contains_bytes(t, b"trans-splicing"));
-            let orf = matches!(fval.member(s.cdregion_orf), Some(Value::Bool(true)));
-            let frame = match fval.member(s.cdregion_frame) {
+            let orf = matches!(
+                fval.member(member::cdregion::ORF.index()),
+                Some(Value::Bool(true))
+            );
+            let frame = match fval.member(member::cdregion::FRAME.index()) {
                 Some(Value::Enum(v)) => *v,
                 _ => 0,
             };
             let mut xref_prot_label = None;
             let mut xref_gene = None;
             let mut feat_id_xrefs = Vec::new();
-            if let Some(xrefs) = feat.member(s.seq_feat_xref).and_then(as_list) {
+            if let Some(xrefs) = feat
+                .member(member::seq_feat::XREF.index())
+                .and_then(as_list)
+            {
                 for xr in xrefs {
-                    if let Some(fid) = xr.member(s.xref_id).and_then(local_feat_id) {
+                    if let Some(fid) = xr
+                        .member(member::seqfeatxref::ID.index())
+                        .and_then(local_feat_id)
+                    {
                         feat_id_xrefs.push(fid);
                     }
-                    if let Some((dc, dv)) = xr.member(s.xref_data).and_then(as_choice) {
-                        if dc == s.feat_prot {
+                    if let Some((dc, dv)) = xr
+                        .member(member::seqfeatxref::DATA.index())
+                        .and_then(as_choice)
+                    {
+                        if dc == member::seqfeatdata::PROT.index() {
                             xref_prot_label = Some(prot_ref_label(dv));
-                        } else if dc == s.feat_gene {
+                        } else if dc == member::seqfeatdata::GENE.index() {
                             xref_gene = Some(extract_gene_ref(dv));
                         }
                     }
@@ -1478,23 +1238,23 @@ impl TseFeatureIndex {
                 feat_id_xrefs,
                 qual_comment_fallback,
             });
-        } else if fchoice == s.feat_biosrc {
+        } else if fchoice == member::seqfeatdata::BIOSRC.index() {
             let taxname = fval
-                .member(s.biosrc_org)
-                .and_then(|o| o.member(s.org_ref_taxname))
+                .member(member::biosource::ORG.index())
+                .and_then(|o| o.member(member::org_ref::TAXNAME.index()))
                 .and_then(|v| match v {
                     Value::Str(b) => Some(b.clone()),
                     _ => None,
                 });
             let has_clone = fval
-                .member(s.biosrc_subtype)
+                .member(member::biosource::SUBTYPE.index())
                 .and_then(as_list)
                 .is_some_and(|subs| {
                     subs.iter().any(|sbs| {
                         matches!(
-                            sbs.member(s.subsrc_subtype),
+                            sbs.member(member::subsource::SUBTYPE.index()),
                             Some(Value::Enum(subsource::CLONE))
-                        ) && sbs.member(s.subsrc_name).is_some()
+                        ) && sbs.member(member::subsource::NAME.index()).is_some()
                     })
                 });
             let qual_comment_fallback = extract_qual_comment_fallback(feat);
@@ -2623,9 +2383,12 @@ impl TseFeatureIndex {
                         }
                     }
                 } else {
-                    let mut msg = b"Error: [makeblastdb] cannot find sequence: ".to_vec();
-                    label::fasta(self.interner.id(id), &mut msg);
-                    warn(&msg);
+                    let mut body = b"cannot find sequence: ".to_vec();
+                    label::fasta(self.interner.id(id), &mut body);
+                    warn(&crate::ncbi_exception::post_text(
+                        b"Error: [makeblastdb] ",
+                        &body,
+                    ));
                 }
             }
             if !found_from_product {
@@ -3127,11 +2890,10 @@ fn index_loc_bioseqs(
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:187-209
 fn dbtag_label(val: &Value) -> Option<Vec<u8>> {
-    let s = dschema();
-    let Value::Str(db) = val.member(s.dbtag_db)? else {
+    let Value::Str(db) = val.member(member::dbtag::DB.index())? else {
         return None;
     };
-    let tag = val.member(s.dbtag_tag)?;
+    let tag = val.member(member::dbtag::TAG.index())?;
     if let Some(str_val) = obj_id_str(tag) {
         if str_val.len() > db.len()
             && str_val[db.len()] == b':'
@@ -3155,13 +2917,12 @@ fn dbtag_label(val: &Value) -> Option<Vec<u8>> {
 }
 
 fn extract_gene_ref(val: &Value) -> CompactGeneRef {
-    let s = dschema();
     let get_str = |idx: usize| match val.member(idx) {
         Some(Value::Str(b)) => Some(b.clone()),
         _ => None,
     };
     let first_syn = val
-        .member(s.gene_syn)
+        .member(member::gene_ref::SYN.index())
         .and_then(as_list)
         .and_then(|list| list.first())
         .and_then(|v| match v {
@@ -3169,34 +2930,33 @@ fn extract_gene_ref(val: &Value) -> CompactGeneRef {
             _ => None,
         });
     let first_db_label = val
-        .member(s.gene_db)
+        .member(member::gene_ref::DB.index())
         .and_then(as_list)
         .and_then(|list| list.first())
         .and_then(dbtag_label);
     CompactGeneRef {
-        locus: get_str(s.gene_locus),
-        desc: get_str(s.gene_desc),
-        locus_tag: get_str(s.gene_locus_tag),
+        locus: get_str(member::gene_ref::LOCUS.index()),
+        desc: get_str(member::gene_ref::DESC.index()),
+        locus_tag: get_str(member::gene_ref::LOCUS_TAG.index()),
         first_syn,
         first_db_label,
-        maploc: get_str(s.gene_maploc),
+        maploc: get_str(member::gene_ref::MAPLOC.index()),
     }
 }
 
 fn prot_ref_label(val: &Value) -> Vec<u8> {
-    let s = dschema();
     if let Some(Value::Str(first)) = val
-        .member(s.prot_name)
+        .member(member::prot_ref::NAME.index())
         .and_then(as_list)
         .and_then(|l| l.first())
     {
         return first.clone();
     }
-    if let Some(Value::Str(desc)) = val.member(s.prot_desc) {
+    if let Some(Value::Str(desc)) = val.member(member::prot_ref::DESC.index()) {
         return desc.clone();
     }
     if let Some(lbl) = val
-        .member(s.prot_db)
+        .member(member::prot_ref::DB.index())
         .and_then(as_list)
         .and_then(|l| l.first())
         .and_then(dbtag_label)
@@ -3208,16 +2968,18 @@ fn prot_ref_label(val: &Value) -> Vec<u8> {
 
 /// Extracts `Seq-feat.qual` + `Seq-feat.comment` fallback label (`feature.cpp:717-738`).
 fn extract_qual_comment_fallback(feat: &Value) -> Vec<u8> {
-    let s = dschema();
     let mut out = Vec::new();
-    if let Some(quals) = feat.member(s.seq_feat_qual).and_then(as_list) {
+    if let Some(quals) = feat
+        .member(member::seq_feat::QUAL.index())
+        .and_then(as_list)
+    {
         let mut prefix: &[u8] = b"/";
         for q in quals {
-            if let Some(Value::Str(qname)) = q.member(s.gb_qual_qual) {
+            if let Some(Value::Str(qname)) = q.member(member::gb_qual::QUAL.index()) {
                 out.extend_from_slice(prefix);
                 out.extend_from_slice(qname);
                 prefix = b" /";
-                if let Some(Value::Str(qval)) = q.member(s.gb_qual_val) {
+                if let Some(Value::Str(qval)) = q.member(member::gb_qual::VAL.index()) {
                     if !qval.is_empty() {
                         out.push(b'=');
                         out.extend_from_slice(qval);
@@ -3226,7 +2988,7 @@ fn extract_qual_comment_fallback(feat: &Value) -> Vec<u8> {
             }
         }
     }
-    if let Some(Value::Str(comment)) = feat.member(s.seq_feat_comment) {
+    if let Some(Value::Str(comment)) = feat.member(member::seq_feat::COMMENT.index()) {
         if out.is_empty() {
             out.extend_from_slice(comment);
         } else {
@@ -3584,15 +3346,16 @@ impl StrandFold {
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:300-513
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:3541-3630
 fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
-    let s = dschema();
     let mut out = CompactLoc::default();
     let Some((choice, inner)) = as_choice(root) else {
         return out;
     };
-    out.is_complex = choice == s.seqloc_mix || choice == s.seqloc_packed_int;
+    out.is_complex =
+        choice == member::seq_loc::MIX.index() || choice == member::seq_loc::PACKED_INT.index();
     let mut ci = std::mem::take(&mut interner.ci);
     ci.clear();
-    let node = if choice == s.seqloc_mix || choice == s.seqloc_equiv {
+    let node = if choice == member::seq_loc::MIX.index() || choice == member::seq_loc::EQUIV.index()
+    {
         NodeStrand::OneBioseq(extract_nested(root, interner, &mut out.pieces, &mut ci))
     } else {
         visit_flat(choice, inner, interner, &mut out.pieces, &mut ci)
@@ -3629,15 +3392,18 @@ fn extract_loc(root: &Value, interner: &mut SeqIdInterner) -> CompactLoc {
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-170
 fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, bool, bool)) {
-    let s = dschema();
     let mut stack = vec![loc];
     while let Some(loc) = stack.pop() {
         let Some((c, inner)) = as_choice(loc) else {
             continue;
         };
-        if c == s.seqloc_whole || c == s.seqloc_empty {
+        if c == member::seq_loc::WHOLE.index() || c == member::seq_loc::EMPTY.index() {
             if let Value::SeqId(sid) = inner {
-                f(sid, c == s.seqloc_empty, c == s.seqloc_whole);
+                f(
+                    sid,
+                    c == member::seq_loc::EMPTY.index(),
+                    c == member::seq_loc::WHOLE.index(),
+                );
             }
             continue;
         }
@@ -3646,31 +3412,34 @@ fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, bool, bool)
                 f(sid, empty, false);
             }
         };
-        let int_empty = |iv: &Value| match (iv.member(s.seqint_from), iv.member(s.seqint_to)) {
+        let int_empty = |iv: &Value| match (
+            iv.member(member::seq_interval::FROM.index()),
+            iv.member(member::seq_interval::TO.index()),
+        ) {
             (Some(Value::Int(from)), Some(Value::Int(to))) => to < from,
             _ => false,
         };
-        if c == s.seqloc_int {
-            member(inner, s.seqint_id, int_empty(inner));
-        } else if c == s.seqloc_pnt {
-            member(inner, s.seqpnt_id, false);
-        } else if c == s.seqloc_packed_pnt {
+        if c == member::seq_loc::INT.index() {
+            member(inner, member::seq_interval::ID.index(), int_empty(inner));
+        } else if c == member::seq_loc::PNT.index() {
+            member(inner, member::seq_point::ID.index(), false);
+        } else if c == member::seq_loc::PACKED_PNT.index() {
             let none = inner
-                .member(s.packed_pnt_points)
+                .member(member::packed_seqpnt::POINTS.index())
                 .and_then(as_list)
                 .is_none_or(|points| points.is_empty());
-            member(inner, s.packed_pnt_id, none);
-        } else if c == s.seqloc_packed_int {
+            member(inner, member::packed_seqpnt::ID.index(), none);
+        } else if c == member::seq_loc::PACKED_INT.index() {
             for iv in as_list(inner).unwrap_or_default() {
-                member(iv, s.seqint_id, int_empty(iv));
+                member(iv, member::seq_interval::ID.index(), int_empty(iv));
             }
-        } else if c == s.seqloc_bond {
-            for end in [s.seqbond_a, s.seqbond_b] {
+        } else if c == member::seq_loc::BOND.index() {
+            for end in [member::seq_bond::A.index(), member::seq_bond::B.index()] {
                 if let Some(pt) = inner.member(end) {
-                    member(pt, s.seqpnt_id, false);
+                    member(pt, member::seq_point::ID.index(), false);
                 }
             }
-        } else if c == s.seqloc_mix || c == s.seqloc_equiv {
+        } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
             stack.extend(as_list(inner).unwrap_or_default().iter().rev());
         }
     }
@@ -3707,17 +3476,18 @@ fn extract_nested(
             start: usize,
         },
     }
-    let s = dschema();
     let mut frames = vec![Frame::Visit(root)];
     let mut folds: Vec<StrandFold> = Vec::new();
     let mut top = 0;
     while let Some(frame) = frames.pop() {
         let value = match frame {
             Frame::Visit(loc) => match as_choice(loc) {
-                Some((c, inner)) if c == s.seqloc_mix || c == s.seqloc_equiv => {
+                Some((c, inner))
+                    if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() =>
+                {
                     frames.push(Frame::Close { start: ci.len() });
                     folds.push(StrandFold {
-                        sink: c == s.seqloc_equiv,
+                        sink: c == member::seq_loc::EQUIV.index(),
                         ..StrandFold::default()
                     });
                     if let Some(items) = as_list(inner) {
@@ -3770,15 +3540,14 @@ fn visit_flat(
     pieces: &mut Vec<LocPiece>,
     ci: &mut Vec<IdRef>,
 ) -> NodeStrand {
-    let s = dschema();
-    if choice == s.seqloc_empty {
+    if choice == member::seq_loc::EMPTY.index() {
         if let Value::SeqId(sid) = inner {
             ci.push(interner.intern(sid));
         }
         NodeStrand::Skip
-    } else if choice == s.seqloc_null {
+    } else if choice == member::seq_loc::NULL.index() {
         NodeStrand::Skip
-    } else if choice == s.seqloc_whole {
+    } else if choice == member::seq_loc::WHOLE.index() {
         if let Value::SeqId(sid) = inner {
             let r = interner.intern(sid);
             ci.push(r);
@@ -3791,11 +3560,11 @@ fn visit_flat(
             });
         }
         NodeStrand::Direct(3) // eNa_strand_both
-    } else if choice == s.seqloc_int {
+    } else if choice == member::seq_loc::INT.index() {
         NodeStrand::Direct(push_seq_int(inner, interner, pieces, ci))
-    } else if choice == s.seqloc_pnt {
+    } else if choice == member::seq_loc::PNT.index() {
         NodeStrand::Direct(push_seq_pnt(inner, interner, pieces, ci))
-    } else if choice == s.seqloc_packed_int {
+    } else if choice == member::seq_loc::PACKED_INT.index() {
         let mut fold = StrandFold::default();
         if let Some(ints) = as_list(inner) {
             for iv in ints {
@@ -3803,12 +3572,12 @@ fn visit_flat(
             }
         }
         NodeStrand::OneBioseq(fold.value())
-    } else if choice == s.seqloc_packed_pnt {
-        let strand = match inner.member(s.packed_pnt_strand) {
+    } else if choice == member::seq_loc::PACKED_PNT.index() {
+        let strand = match inner.member(member::packed_seqpnt::STRAND.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
-        let id = match inner.member(s.packed_pnt_id) {
+        let id = match inner.member(member::packed_seqpnt::ID.index()) {
             Some(Value::SeqId(sid)) => Some(interner.intern(sid)),
             _ => None,
         };
@@ -3824,7 +3593,7 @@ fn visit_flat(
                 strand,
             });
         };
-        match inner.member(s.packed_pnt_points) {
+        match inner.member(member::packed_seqpnt::POINTS.index()) {
             Some(Value::List(items)) => {
                 for p in items {
                     if let Value::Int(pt) = p {
@@ -3837,12 +3606,12 @@ fn visit_flat(
             _ => {}
         }
         NodeStrand::Direct(strand)
-    } else if choice == s.seqloc_bond {
+    } else if choice == member::seq_loc::BOND.index() {
         let mut a_strand = inner
-            .member(s.seqbond_a)
+            .member(member::seq_bond::A.index())
             .map_or(0, |a| push_seq_pnt(a, interner, pieces, ci));
         let mut b_strand = inner
-            .member(s.seqbond_b)
+            .member(member::seq_bond::B.index())
             .map_or(0, |b| push_seq_pnt(b, interner, pieces, ci));
         if a_strand == 0 && b_strand != 0 {
             a_strand = b_strand;
@@ -3862,20 +3631,19 @@ fn push_seq_int(
     pieces: &mut Vec<LocPiece>,
     ci: &mut Vec<IdRef>,
 ) -> i32 {
-    let s = dschema();
-    let from = match iv.member(s.seqint_from) {
+    let from = match iv.member(member::seq_interval::FROM.index()) {
         Some(Value::Int(v)) => *v as u64,
         _ => 0,
     };
-    let to = match iv.member(s.seqint_to) {
+    let to = match iv.member(member::seq_interval::TO.index()) {
         Some(Value::Int(v)) => *v as u64,
         _ => from,
     };
-    let strand = match iv.member(s.seqint_strand) {
+    let strand = match iv.member(member::seq_interval::STRAND.index()) {
         Some(Value::Enum(v)) => *v,
         _ => 0,
     };
-    let id = match iv.member(s.seqint_id) {
+    let id = match iv.member(member::seq_interval::ID.index()) {
         Some(Value::SeqId(sid)) => Some(interner.intern(sid)),
         _ => None,
     };
@@ -3897,16 +3665,15 @@ fn push_seq_pnt(
     pieces: &mut Vec<LocPiece>,
     ci: &mut Vec<IdRef>,
 ) -> i32 {
-    let s = dschema();
-    let pos = match pt.member(s.seqpnt_point) {
+    let pos = match pt.member(member::seq_point::POINT.index()) {
         Some(Value::Int(v)) => *v as u64,
         _ => 0,
     };
-    let strand = match pt.member(s.seqpnt_strand) {
+    let strand = match pt.member(member::seq_point::STRAND.index()) {
         Some(Value::Enum(v)) => *v,
         _ => 0,
     };
-    let id = match pt.member(s.seqpnt_id) {
+    let id = match pt.member(member::seq_point::ID.index()) {
         Some(Value::SeqId(sid)) => Some(interner.intern(sid)),
         _ => None,
     };
@@ -3942,36 +3709,40 @@ fn advance_strand_state(strand: &mut i32, strand_set: &mut bool, istrand: i32) -
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:219-292,1359-1435
 fn count_seq_map_gaps(inst: &Value, repr: i32, length: u64) -> u32 {
-    let s = dschema();
-    if let Some(sd) = inst.member(s.seq_inst_seq_data) {
-        return u32::from(matches!(as_choice(sd), Some((c, _)) if c == s.seq_data_gap));
+    if let Some(sd) = inst.member(member::seq_inst::SEQ_DATA.index()) {
+        return u32::from(
+            matches!(as_choice(sd), Some((c, _)) if c == member::seq_data::GAP.index()),
+        );
     }
-    if let Some((ec, ev)) = inst.member(s.seq_inst_ext).and_then(as_choice) {
-        if ec == s.seq_ext_delta {
+    if let Some((ec, ev)) = inst
+        .member(member::seq_inst::EXT.index())
+        .and_then(as_choice)
+    {
+        if ec == member::seq_ext::DELTA.index() {
             let mut gaps = 0u32;
             if let Some(items) = as_list(ev) {
                 for item in items {
                     let Some((dc, dv)) = as_choice(item) else {
                         continue;
                     };
-                    if dc == s.delta_literal {
-                        let is_gap = match dv.member(s.seq_lit_data) {
+                    if dc == member::delta_seq::LITERAL.index() {
+                        let is_gap = match dv.member(member::seq_literal::SEQ_DATA.index()) {
                             None => true,
                             Some(sd) => {
-                                matches!(as_choice(sd), Some((c, _)) if c == s.seq_data_gap)
+                                matches!(as_choice(sd), Some((c, _)) if c == member::seq_data::GAP.index())
                             }
                         };
                         if is_gap {
                             gaps = gaps.saturating_add(1);
                         }
-                    } else if dc == s.delta_loc {
+                    } else if dc == member::delta_seq::LOC.index() {
                         gaps = gaps.saturating_add(count_loc_gaps(dv));
                     }
                 }
             }
             return gaps;
         }
-        if ec == s.seq_ext_seg {
+        if ec == member::seq_ext::SEG.index() {
             let mut gaps = 0u32;
             if let Some(items) = as_list(ev) {
                 for loc in items {
@@ -3980,7 +3751,7 @@ fn count_seq_map_gaps(inst: &Value, repr: i32, length: u64) -> u32 {
             }
             return gaps;
         }
-        if ec == s.seq_ext_map {
+        if ec == member::seq_ext::MAP.index() {
             return 1;
         }
     }
@@ -3991,7 +3762,6 @@ fn count_seq_map_gaps(inst: &Value, repr: i32, length: u64) -> u32 {
 }
 
 fn count_loc_gaps(loc: &Value) -> u32 {
-    let s = dschema();
     let mut gaps = 0u32;
     let mut stack = vec![loc];
     while let Some(cur) = stack.pop() {
@@ -3999,9 +3769,9 @@ fn count_loc_gaps(loc: &Value) -> u32 {
             gaps = gaps.saturating_add(1);
             continue;
         };
-        if c == s.seqloc_null || c == s.seqloc_empty {
+        if c == member::seq_loc::NULL.index() || c == member::seq_loc::EMPTY.index() {
             gaps = gaps.saturating_add(1);
-        } else if c == s.seqloc_mix || c == s.seqloc_equiv {
+        } else if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
             if let Some(items) = as_list(v) {
                 for item in items {
                     stack.push(item);
@@ -4014,17 +3784,21 @@ fn count_loc_gaps(loc: &Value) -> u32 {
 
 /// Extracts the last restriction enzyme string from `Seq-inst.ext.map` (`x_SetFlags` lines 1152-1168).
 fn extract_map_r_enzyme(inst: &Value) -> Option<&[u8]> {
-    let s = dschema();
-    let (ec, ev) = inst.member(s.seq_inst_ext).and_then(as_choice)?;
-    if ec != s.seq_ext_map {
+    let (ec, ev) = inst
+        .member(member::seq_inst::EXT.index())
+        .and_then(as_choice)?;
+    if ec != member::seq_ext::MAP.index() {
         return None;
     }
     let mut enzyme = None;
     for feat in as_list(ev)? {
-        if let Some((fc, fv)) = feat.member(s.seq_feat_data).and_then(as_choice) {
-            if fc == s.feat_rsite {
+        if let Some((fc, fv)) = feat
+            .member(member::seq_feat::DATA.index())
+            .and_then(as_choice)
+        {
+            if fc == member::seqfeatdata::RSITE.index() {
                 if let Some((rc, Value::Str(text))) = as_choice(fv) {
-                    if rc == s.rsite_str {
+                    if rc == member::rsite_ref::STR.index() {
                         enzyme = Some(text.as_slice());
                     }
                 }
@@ -4481,12 +4255,11 @@ pub(crate) fn generate_asn_bioseq_title(
     index: &TseFeatureIndex,
     warn: Warn<'_>,
 ) -> Result<AsnTitle, WriteDbError> {
-    let s = dschema();
     let is_seg = repr == seq_repr::SEG;
     let is_delta = repr == seq_repr::DELTA;
     let is_virtual = repr == seq_repr::VIRTUAL;
     let is_map = repr == seq_repr::MAP;
-    let topo = match inst.member(s.seq_inst_topology) {
+    let topo = match inst.member(member::seq_inst::TOPOLOGY.index()) {
         Some(Value::Enum(v)) => *v,
         _ => topology::LINEAR,
     };
@@ -4496,6 +4269,24 @@ pub(crate) fn generate_asn_bioseq_title(
     let sid = classify_seq_ids_full(ids, is_virtual, &mut |w| {
         post_seq_id_warning(w, &mut |msg: &[u8]| posts.push(msg.to_vec()));
     });
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    // After the Seq-ids, `x_SetFlags` reads every descriptor of the Bioseq and of its sets
+    // through its reference (its loop needs the comments, so it ends at the last): one stated as
+    // NULL ends the run there (`null_pointer`; probe D3c-6a y13, y14).
+    if std::iter::once(bio_descr)
+        .chain(ancestors.iter().copied())
+        .flatten()
+        .any(|desc| matches!(desc, Value::Null))
+    {
+        let muted = crate::ncbi_exception::main_diag_failbit();
+        if muted {
+            for post in &posts {
+                warn(post);
+            }
+        }
+        return Err(super::asn_source::null_pointer(muted));
+    }
 
     let mut inp = DeflineInput {
         is_na,
@@ -4668,8 +4459,6 @@ fn scan_descriptors_into<'a>(
     if inp.is_pdb {
         needed |= F_PDB;
     }
-
-    let s = dschema();
     let mut keywords: Option<&'a [Value]> = None;
     let mut num_sk = 0usize;
     let mut sk_diff = false;
@@ -4681,19 +4470,19 @@ fn scan_descriptors_into<'a>(
     {
         let on_bioseq = level_idx == 0;
         for (choice, inner) in level.iter().filter_map(as_choice) {
-            if choice == s.seqdesc_molinfo {
+            if choice == member::seqdesc::MOLINFO.index() {
                 if needed & F_MOLINFO == 0 {
                     continue;
                 }
-                inp.mi_biomol = match inner.member(s.molinfo_biomol) {
+                inp.mi_biomol = match inner.member(member::molinfo::BIOMOL.index()) {
                     Some(Value::Enum(v)) => *v,
                     _ => 0,
                 };
-                inp.mi_tech = match inner.member(s.molinfo_tech) {
+                inp.mi_tech = match inner.member(member::molinfo::TECH.index()) {
                     Some(Value::Enum(v)) => *v,
                     _ => 0,
                 };
-                inp.mi_completeness = match inner.member(s.molinfo_completeness) {
+                inp.mi_completeness = match inner.member(member::molinfo::COMPLETENESS.index()) {
                     Some(Value::Enum(v)) => *v,
                     _ => 0,
                 };
@@ -4702,8 +4491,11 @@ fn scan_descriptors_into<'a>(
                     needed &= !F_TITLE;
                 }
                 needed &= !F_MOLINFO;
-            } else if choice == s.seqdesc_user {
-                if let Some(ty) = inner.member(s.user_obj_type).and_then(obj_id_str) {
+            } else if choice == member::seqdesc::USER.index() {
+                if let Some(ty) = inner
+                    .member(member::user_object::TYPE.index())
+                    .and_then(obj_id_str)
+                {
                     if ty.eq_ignore_ascii_case(b"AutodefOptions") {
                         has_autodef = true;
                     }
@@ -4713,17 +4505,23 @@ fn scan_descriptors_into<'a>(
                             needed &= !F_USER;
                             let (mut feat, mut mis, mut cont, mut org) =
                                 (false, false, false, false);
-                            if let Some(fields) = inner.member(s.user_obj_data).and_then(as_list) {
+                            if let Some(fields) = inner
+                                .member(member::user_object::DATA.index())
+                                .and_then(as_list)
+                            {
                                 for fld in fields {
-                                    if fld.member(s.user_field_label).and_then(obj_id_str)
+                                    if fld
+                                        .member(member::user_field::LABEL.index())
+                                        .and_then(obj_id_str)
                                         != Some(b"Type")
                                     {
                                         continue;
                                     }
-                                    if let Some((dc, Value::Str(val))) =
-                                        fld.member(s.user_field_data).and_then(as_choice)
+                                    if let Some((dc, Value::Str(val))) = fld
+                                        .member(member::user_field::DATA.index())
+                                        .and_then(as_choice)
                                     {
-                                        if dc == s.user_field_str {
+                                        if dc == member::user_field::data::STR.index() {
                                             match val.as_slice() {
                                                 b"Features" => feat = true,
                                                 b"Misassembled" => mis = true,
@@ -4740,17 +4538,23 @@ fn scan_descriptors_into<'a>(
                         } else if ty.eq_ignore_ascii_case(b"Unreviewed") {
                             inp.is_unreviewed = true;
                             let mut unannot = false;
-                            if let Some(fields) = inner.member(s.user_obj_data).and_then(as_list) {
+                            if let Some(fields) = inner
+                                .member(member::user_object::DATA.index())
+                                .and_then(as_list)
+                            {
                                 for fld in fields {
-                                    if fld.member(s.user_field_label).and_then(obj_id_str)
+                                    if fld
+                                        .member(member::user_field::LABEL.index())
+                                        .and_then(obj_id_str)
                                         != Some(b"Type")
                                     {
                                         continue;
                                     }
-                                    if let Some((dc, Value::Str(val))) =
-                                        fld.member(s.user_field_data).and_then(as_choice)
+                                    if let Some((dc, Value::Str(val))) = fld
+                                        .member(member::user_field::DATA.index())
+                                        .and_then(as_choice)
                                     {
-                                        if dc == s.user_field_str
+                                        if dc == member::user_field::data::STR.index()
                                             && val.as_slice() == b"Unannotated"
                                         {
                                             unannot = true;
@@ -4760,20 +4564,25 @@ fn scan_descriptors_into<'a>(
                             }
                             inp.unreviewed_prefix = unreviewed_prefix_from_unannotated(unannot);
                         } else if ty == b"AutodefOptions" {
-                            if let Some(fields) = inner.member(s.user_obj_data).and_then(as_list) {
+                            if let Some(fields) = inner
+                                .member(member::user_object::DATA.index())
+                                .and_then(as_list)
+                            {
                                 for fld in fields {
-                                    let Some(lbl) =
-                                        fld.member(s.user_field_label).and_then(obj_id_str)
+                                    let Some(lbl) = fld
+                                        .member(member::user_field::LABEL.index())
+                                        .and_then(obj_id_str)
                                     else {
                                         continue;
                                     };
                                     if !lbl.eq_ignore_ascii_case(b"Targeted Locus Name") {
                                         continue;
                                     }
-                                    if let Some((dc, Value::Str(val))) =
-                                        fld.member(s.user_field_data).and_then(as_choice)
+                                    if let Some((dc, Value::Str(val))) = fld
+                                        .member(member::user_field::DATA.index())
+                                        .and_then(as_choice)
                                     {
-                                        if dc == s.user_field_str {
+                                        if dc == member::user_field::data::STR.index() {
                                             inp.targeted_locus = val.as_slice();
                                         }
                                     }
@@ -4782,21 +4591,21 @@ fn scan_descriptors_into<'a>(
                         }
                     }
                 }
-            } else if choice == s.seqdesc_comment {
+            } else if choice == member::seqdesc::COMMENT.index() {
                 if let Value::Str(c) = inner {
                     inp.comment = c.as_slice();
                     if contains_bytes(c, b"[CAUTION] Could be the product of a pseudogene") {
                         inp.is_pseudogene = true;
                     }
                 }
-            } else if choice == s.seqdesc_source {
+            } else if choice == member::seqdesc::SOURCE.index() {
                 if needed & F_SOURCE != 0 {
                     needed &= !F_SOURCE;
                     inp.has_source = true;
                     populate_primary_biosource(inner, inp);
                 }
                 scan_biosource_for_mag_and_kingdom(inner, inp, &mut num_sk, &mut sk_diff);
-            } else if choice == s.seqdesc_title {
+            } else if choice == member::seqdesc::TITLE.index() {
                 if needed & F_TITLE != 0 {
                     if inp.is_pdb || on_bioseq {
                         if let Value::Str(t) = inner {
@@ -4805,22 +4614,31 @@ fn scan_descriptors_into<'a>(
                     }
                     needed &= !F_TITLE;
                 }
-            } else if choice == s.seqdesc_genbank {
+            } else if choice == member::seqdesc::GENBANK.index() {
                 if needed & F_GENBANK != 0 {
-                    if let Some(kw) = inner.member(s.gb_block_keywords).and_then(as_list) {
+                    if let Some(kw) = inner
+                        .member(member::gb_block::KEYWORDS.index())
+                        .and_then(as_list)
+                    {
                         keywords = Some(kw);
                     }
                     needed &= !(F_GENBANK | F_EMBL);
                 }
-            } else if choice == s.seqdesc_embl {
+            } else if choice == member::seqdesc::EMBL.index() {
                 if needed & F_EMBL != 0 {
-                    if let Some(kw) = inner.member(s.embl_block_keywords).and_then(as_list) {
+                    if let Some(kw) = inner
+                        .member(member::embl_block::KEYWORDS.index())
+                        .and_then(as_list)
+                    {
                         keywords = Some(kw);
                     }
                     needed &= !F_EMBL;
                 }
-            } else if choice == s.seqdesc_pdb && (needed & F_PDB != 0) {
-                if let Some(compounds) = inner.member(s.pdb_block_compound).and_then(as_list) {
+            } else if choice == member::seqdesc::PDB.index() && (needed & F_PDB != 0) {
+                if let Some(compounds) = inner
+                    .member(member::pdb_block::COMPOUND.index())
+                    .and_then(as_list)
+                {
                     for cp in compounds {
                         if inp.pdb_compound.is_empty() {
                             if let Value::Str(text) = cp {
@@ -4848,18 +4666,20 @@ fn scan_descriptors_into<'a>(
 }
 
 fn populate_primary_biosource<'a>(bsrc: &'a Value, inp: &mut DeflineInput<'a>) {
-    let s = dschema();
-    if let Some(Value::Enum(g)) = bsrc.member(s.biosrc_genome) {
+    if let Some(Value::Enum(g)) = bsrc.member(member::biosource::GENOME.index()) {
         inp.genome = *g;
         inp.is_plasmid = *g == genome::PLASMID;
         inp.is_chromosome = *g == genome::CHROMOSOME;
     }
-    if let Some(subs) = bsrc.member(s.biosrc_subtype).and_then(as_list) {
+    if let Some(subs) = bsrc
+        .member(member::biosource::SUBTYPE.index())
+        .and_then(as_list)
+    {
         for sbs in subs {
-            let Some(Value::Enum(sub)) = sbs.member(s.subsrc_subtype) else {
+            let Some(Value::Enum(sub)) = sbs.member(member::subsource::SUBTYPE.index()) else {
                 continue;
             };
-            let Some(Value::Str(name)) = sbs.member(s.subsrc_name) else {
+            let Some(Value::Str(name)) = sbs.member(member::subsource::NAME.index()) else {
                 continue;
             };
             match *sub {
@@ -4876,32 +4696,38 @@ fn populate_primary_biosource<'a>(bsrc: &'a Value, inp: &mut DeflineInput<'a>) {
             }
         }
     }
-    let Some(org) = bsrc.member(s.biosrc_org) else {
+    let Some(org) = bsrc.member(member::biosource::ORG.index()) else {
         return;
     };
-    if let Some(Value::Str(taxname)) = org.member(s.org_ref_taxname) {
+    if let Some(Value::Str(taxname)) = org.member(member::org_ref::TAXNAME.index()) {
         inp.taxname = taxname.as_slice();
     }
-    let Some(orgname) = org.member(s.org_ref_orgname) else {
+    let Some(orgname) = org.member(member::org_ref::ORGNAME.index()) else {
         return;
     };
-    if let Some((choice, inner)) = orgname.member(s.orgname_name).and_then(as_choice) {
-        if choice == s.orgname_binomial {
-            if let Some(Value::Str(g)) = inner.member(s.binomial_genus) {
+    if let Some((choice, inner)) = orgname
+        .member(member::orgname::NAME.index())
+        .and_then(as_choice)
+    {
+        if choice == member::orgname::name::BINOMIAL.index() {
+            if let Some(Value::Str(g)) = inner.member(member::binomialorgname::GENUS.index()) {
                 inp.genus = g.as_slice();
             }
-            if let Some(Value::Str(sp)) = inner.member(s.binomial_species) {
+            if let Some(Value::Str(sp)) = inner.member(member::binomialorgname::SPECIES.index()) {
                 inp.species = sp.as_slice();
             }
-        } else if choice == s.orgname_partial {
+        } else if choice == member::orgname::name::PARTIAL.index() {
             if let Some(elems) = as_list(inner) {
                 for te in elems {
-                    let Some(Value::Enum(fl)) = te.member(s.taxelem_fixed_level) else {
+                    let Some(Value::Enum(fl)) = te.member(member::taxelement::FIXED_LEVEL.index())
+                    else {
                         continue;
                     };
                     if *fl > 0 {
                         inp.multispecies_from_source = true;
-                    } else if let Some(Value::Str(lvl)) = te.member(s.taxelem_level) {
+                    } else if let Some(Value::Str(lvl)) =
+                        te.member(member::taxelement::LEVEL.index())
+                    {
                         if !lvl.eq_ignore_ascii_case(b"species") {
                             inp.multispecies_from_source = true;
                         }
@@ -4910,12 +4736,15 @@ fn populate_primary_biosource<'a>(bsrc: &'a Value, inp: &mut DeflineInput<'a>) {
             }
         }
     }
-    if let Some(mods) = orgname.member(s.orgname_mod).and_then(as_list) {
+    if let Some(mods) = orgname
+        .member(member::orgname::MOD.index())
+        .and_then(as_list)
+    {
         for m in mods {
-            let Some(Value::Enum(sub)) = m.member(s.orgmod_subtype) else {
+            let Some(Value::Enum(sub)) = m.member(member::orgmod::SUBTYPE.index()) else {
                 continue;
             };
-            let Some(Value::Str(val)) = m.member(s.orgmod_subname) else {
+            let Some(Value::Str(val)) = m.member(member::orgmod::SUBNAME.index()) else {
                 continue;
             };
             match *sub {
@@ -4942,20 +4771,22 @@ fn scan_biosource_for_mag_and_kingdom<'a>(
     num_sk: &mut usize,
     sk_diff: &mut bool,
 ) {
-    let s = dschema();
     let Some(orgname) = bsrc
-        .member(s.biosrc_org)
-        .and_then(|o| o.member(s.org_ref_orgname))
+        .member(member::biosource::ORG.index())
+        .and_then(|o| o.member(member::org_ref::ORGNAME.index()))
     else {
         return;
     };
-    if let Some(om_list) = orgname.member(s.orgname_mod).and_then(as_list) {
+    if let Some(om_list) = orgname
+        .member(member::orgname::MOD.index())
+        .and_then(as_list)
+    {
         for m in om_list {
             if matches!(
-                m.member(s.orgmod_subtype),
+                m.member(member::orgmod::SUBTYPE.index()),
                 Some(Value::Enum(orgmod::METAGENOME_SOURCE))
             ) {
-                if let Some(Value::Str(val)) = m.member(s.orgmod_subname) {
+                if let Some(Value::Str(val)) = m.member(member::orgmod::SUBNAME.index()) {
                     if inp.metagenome_source.is_empty() {
                         inp.metagenome_source = val.as_slice();
                     }
@@ -4964,21 +4795,29 @@ fn scan_biosource_for_mag_and_kingdom<'a>(
         }
     }
     if inp.is_wp {
-        if let Some((choice, partial_val)) = orgname.member(s.orgname_name).and_then(as_choice) {
-            if choice == s.orgname_partial {
+        if let Some((choice, partial_val)) = orgname
+            .member(member::orgname::NAME.index())
+            .and_then(as_choice)
+        {
+            if choice == member::orgname::name::PARTIAL.index() {
                 if let Some(tax_elems) = as_list(partial_val) {
                     for te in tax_elems {
-                        if !matches!(te.member(s.taxelem_fixed_level), Some(Value::Enum(0))) {
+                        if !matches!(
+                            te.member(member::taxelement::FIXED_LEVEL.index()),
+                            Some(Value::Enum(0))
+                        ) {
                             continue;
                         }
-                        let Some(Value::Str(lvl)) = te.member(s.taxelem_level) else {
+                        let Some(Value::Str(lvl)) = te.member(member::taxelement::LEVEL.index())
+                        else {
                             continue;
                         };
                         if !lvl.eq_ignore_ascii_case(b"superkingdom") {
                             continue;
                         }
                         *num_sk += 1;
-                        if let Some(Value::Str(name)) = te.member(s.taxelem_name) {
+                        if let Some(Value::Str(name)) = te.member(member::taxelement::NAME.index())
+                        {
                             if inp.first_super_kingdom.is_empty() {
                                 inp.first_super_kingdom = name.as_slice();
                             } else if !inp.first_super_kingdom.eq_ignore_ascii_case(name)

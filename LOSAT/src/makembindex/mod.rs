@@ -18,7 +18,7 @@ const HELP: &str = include_str!("help.txt");
 
 /// makembindex as NCBI's application runs it (`ncbi_app`): LOSAT's version where NCBI's prints
 /// the toolkit's release of the BLAST package (`2.17.0`; makembindex sets no version of its own),
-/// no usage report, the arguments of its XML (`ncbi_xmlhelp/makembindex.xml`, those of
+/// the arguments of its XML (`ncbi_xmlhelp/makembindex.xml`, those of
 /// `CMkIndexApplication::Init` and its `SetDependency` calls, mkindex_app.cpp:65-147) and no
 /// prefix on its diagnostics.
 // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/main.cpp:51-54
@@ -31,7 +31,6 @@ static TOOL: Tool = Tool {
     components: &[],
     help_full: None,
     short_description: None,
-    write_failure: None,
     dry_run: None,
 };
 

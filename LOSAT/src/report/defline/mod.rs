@@ -108,7 +108,33 @@ pub enum SourceTaxname {
     },
     Nameless,
     Refused(&'static str),
+    /// A lookup of the taxid that reads a record of an empty `taxdb.btd`
+    /// (`seqdb::SeqDbError::TaxdbNullMap`, kept as [`NullMappedLookup`]): NCBI BLAST+ maps the
+    /// file as a null pointer and crashes at the sequence's load, before any title is made. LOSAT's
+    /// refusal where a report shows the title is the load's, in its words, and fails the query
+    /// batch whose report shows the title (`common::database::null_mapped_refusal`,
+    /// `common::database::batch_loads_error`; lines DBID rf-1 and rf-2).
+    NullMapped(NullMappedLookup),
 }
+
+/// The lookup of a [`SourceTaxname::NullMapped`] source: the empty `taxdb.btd` that it reads and
+/// the reader's words of the record (`seqdb::SeqDbError::TaxdbNullMap`), from which LOSAT's
+/// refusal of the title is the refusal of the sequence's load
+/// (`common::database::null_mapped_refusal`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NullMappedLookup {
+    /// The path of the empty `taxdb.btd`.
+    pub path: std::sync::Arc<std::path::Path>,
+    /// The reader's words of the record that the lookup reads.
+    pub message: std::sync::Arc<str>,
+}
+
+/// What a database sequence whose source is [`SourceTaxname::NullMapped`] has, after "database
+/// sequence N has", for the readers of a source that make such words after the reports' loads
+/// (`report::tax_report`, the tabular words of `report::db_subject`): never shown, as the load
+/// of the sequence, which every report that shows a title made from its source makes first, is
+/// refused before (`common::database::null_mapped_refusal`).
+pub const NULL_MAPPED_SOURCE: &str = "a taxid whose lookup reads a record of an empty taxdb.btd (NCBI BLAST+ 2.17.0 maps the file as a null pointer and crashes at the sequence's load)";
 
 /// `SourceTaxname::Unnamed`, for a subject without a source.
 pub static UNNAMED_SOURCE: SourceTaxname = SourceTaxname::Unnamed;
@@ -130,6 +156,15 @@ impl SourceTaxname {
                 Ok(Some(std::sync::Arc::clone(name)))
             }
             SourceTaxname::Refused(reason) => Err(reason),
+            SourceTaxname::NullMapped(_) => Err(NULL_MAPPED_SOURCE),
+        }
+    }
+
+    /// The lookup of a [`SourceTaxname::NullMapped`] source, whose refusal is the load's.
+    pub fn null_mapped(&self) -> Option<&NullMappedLookup> {
+        match self {
+            SourceTaxname::NullMapped(lookup) => Some(lookup),
+            _ => None,
         }
     }
 
@@ -574,6 +609,19 @@ pub fn tabular_subject_id(
     } else {
         replaced
     };
+    listed_subject_id(replaced, title, protein)
+}
+
+/// The subject ID of the tabular formats of a subject whose local ID `s_ReplaceLocalId` made
+/// `replaced` (`tabular_subject_id`; blast_formatter's `-parse_deflines` keeps the local ID's
+/// text), its title `title`: `GetSeqIdList`'s first word of the title that `GenerateDefline`
+/// makes where `replaced` names a local `Subject_` ID, else `replaced`.
+#[inline]
+pub fn listed_subject_id(
+    replaced: &[u8],
+    title: &[u8],
+    protein: bool,
+) -> Result<Vec<u8>, UnknownEncoding> {
     if replaced.starts_with(b"Subject_") || contains_bytes(replaced, b"lcl|Subject_") {
         let defline = generate_defline(title, protein, false)?.text;
         let token = first_word(&defline);

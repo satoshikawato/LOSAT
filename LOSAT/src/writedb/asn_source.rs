@@ -3,12 +3,9 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:367-578
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:290-415
-//! NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-906
 //! NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:725-1375,2800-3045,3928-4107
 
-use std::collections::HashMap;
 use std::io::Read;
-use std::sync::OnceLock;
 
 use super::asn_defline::{generate_asn_bioseq_title, AsnTitle, HandleKey, TseFeatureIndex};
 use super::bioseq::SeqData;
@@ -16,135 +13,20 @@ use super::deflines::best_non_local_rank;
 use super::fasta_source::pack::Ncbi4naBuilder;
 use super::fasta_source::Warn;
 use super::WriteDbError;
-use crate::ncbi_exception::{NcbiException, ThrowSite};
+use crate::ncbi_exception::{main_diag_failbit, set_main_diag_failbit, NcbiException, ThrowSite};
+use crate::objmgr::annot_index::{self, End, Refusal, Subject};
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
 use crate::report::serial::asn_types::read::{ObjectStream, Post, ReadError};
-use crate::report::serial::asn_types::table::named;
-use crate::report::serial::asn_types::{member_index, members, Value};
+use crate::report::serial::asn_types::table::{member, named};
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::asn_types::Value;
 use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::label;
-use crate::seqid::mask_handle::{handle_seq_id, mask_handle_key, mask_info_key, TreeHandle};
+use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::rank::{best_rank_score, find_best};
-
-/// Cached ASN.1 table member indices used while walking `Seq-entry` / `Bioseq-set` trees.
-struct Schema {
-    seq_inst_repr: usize,
-    seq_inst_mol: usize,
-    seq_inst_length: usize,
-    seq_inst_seq_data: usize,
-    seq_inst_ext: usize,
-    seq_inst_hist: usize,
-    seq_entry_seq: usize,
-    seq_entry_set: usize,
-    bioseq_set_class: usize,
-    bioseq_set_descr: usize,
-    bioseq_set_seq_set: usize,
-    bioseq_set_annot: usize,
-    bioseq_id: usize,
-    bioseq_descr: usize,
-    bioseq_inst: usize,
-    bioseq_annot: usize,
-    seqdesc_title: usize,
-    seqdesc_org: usize,
-    seqdesc_source: usize,
-    seqdesc_user: usize,
-    user_obj_type: usize,
-    user_obj_data: usize,
-    user_field_label: usize,
-    user_field_data: usize,
-    user_field_oss: usize,
-    user_field_str: usize,
-    object_id_id: usize,
-    object_id_str: usize,
-    org_ref_db: usize,
-    dbtag_db: usize,
-    dbtag_tag: usize,
-    biosrc_org: usize,
-    seq_hist_assembly: usize,
-    seq_align_segs: usize,
-    seq_align_denseg: usize,
-    dense_seg_dim: usize,
-    dense_seg_ids: usize,
-    seq_data_iupacna: usize,
-    seq_data_iupacaa: usize,
-    seq_data_ncbi2na: usize,
-    seq_data_ncbi4na: usize,
-    seq_data_ncbieaa: usize,
-    seq_data_ncbistdaa: usize,
-    seq_data_gap: usize,
-    seq_ext_delta: usize,
-    delta_loc: usize,
-    delta_literal: usize,
-    seq_loc_null: usize,
-    seq_lit_length: usize,
-    seq_lit_data: usize,
-}
-
-fn schema() -> &'static Schema {
-    static CACHE: OnceLock<Schema> = OnceLock::new();
-    CACHE.get_or_init(|| {
-        let user_field_data = member_index(named::USER_FIELD, "data");
-        let udata_ty = members(named::USER_FIELD)[user_field_data].ty;
-        let seq_align_segs = member_index(named::SEQ_ALIGN, "segs");
-        let segs_ty = members(named::SEQ_ALIGN)[seq_align_segs].ty;
-        Schema {
-            seq_inst_repr: member_index(named::SEQ_INST, "repr"),
-            seq_inst_mol: member_index(named::SEQ_INST, "mol"),
-            seq_inst_length: member_index(named::SEQ_INST, "length"),
-            seq_inst_seq_data: member_index(named::SEQ_INST, "seq-data"),
-            seq_inst_ext: member_index(named::SEQ_INST, "ext"),
-            seq_inst_hist: member_index(named::SEQ_INST, "hist"),
-            seq_entry_seq: member_index(named::SEQ_ENTRY, "seq"),
-            seq_entry_set: member_index(named::SEQ_ENTRY, "set"),
-            bioseq_set_class: member_index(named::BIOSEQ_SET, "class"),
-            bioseq_set_descr: member_index(named::BIOSEQ_SET, "descr"),
-            bioseq_set_seq_set: member_index(named::BIOSEQ_SET, "seq-set"),
-            bioseq_set_annot: member_index(named::BIOSEQ_SET, "annot"),
-            bioseq_id: member_index(named::BIOSEQ, "id"),
-            bioseq_descr: member_index(named::BIOSEQ, "descr"),
-            bioseq_inst: member_index(named::BIOSEQ, "inst"),
-            bioseq_annot: member_index(named::BIOSEQ, "annot"),
-            seqdesc_title: member_index(named::SEQDESC, "title"),
-            seqdesc_org: member_index(named::SEQDESC, "org"),
-            seqdesc_source: member_index(named::SEQDESC, "source"),
-            seqdesc_user: member_index(named::SEQDESC, "user"),
-            user_obj_type: member_index(named::USER_OBJECT, "type"),
-            user_obj_data: member_index(named::USER_OBJECT, "data"),
-            user_field_label: member_index(named::USER_FIELD, "label"),
-            user_field_data,
-            user_field_oss: member_index(udata_ty, "oss"),
-            user_field_str: member_index(udata_ty, "str"),
-            object_id_id: member_index(named::OBJECT_ID, "id"),
-            object_id_str: member_index(named::OBJECT_ID, "str"),
-            org_ref_db: member_index(named::ORG_REF, "db"),
-            dbtag_db: member_index(named::DBTAG, "db"),
-            dbtag_tag: member_index(named::DBTAG, "tag"),
-            biosrc_org: member_index(named::BIOSOURCE, "org"),
-            seq_hist_assembly: member_index(named::SEQ_HIST, "assembly"),
-            seq_align_segs,
-            seq_align_denseg: member_index(segs_ty, "denseg"),
-            dense_seg_dim: member_index(named::DENSE_SEG, "dim"),
-            dense_seg_ids: member_index(named::DENSE_SEG, "ids"),
-            seq_data_iupacna: member_index(named::SEQ_DATA, "iupacna"),
-            seq_data_iupacaa: member_index(named::SEQ_DATA, "iupacaa"),
-            seq_data_ncbi2na: member_index(named::SEQ_DATA, "ncbi2na"),
-            seq_data_ncbi4na: member_index(named::SEQ_DATA, "ncbi4na"),
-            seq_data_ncbieaa: member_index(named::SEQ_DATA, "ncbieaa"),
-            seq_data_ncbistdaa: member_index(named::SEQ_DATA, "ncbistdaa"),
-            seq_data_gap: member_index(named::SEQ_DATA, "gap"),
-            seq_ext_delta: member_index(named::SEQ_EXT, "delta"),
-            delta_loc: member_index(named::DELTA_SEQ, "loc"),
-            delta_literal: member_index(named::DELTA_SEQ, "literal"),
-            seq_loc_null: member_index(named::SEQ_LOC, "null"),
-            seq_lit_length: member_index(named::SEQ_LITERAL, "length"),
-            seq_lit_data: member_index(named::SEQ_LITERAL, "seq-data"),
-        }
-    })
-}
-
 fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
         Value::Choice(choice, inner) => Some((usize::from(*choice), inner.as_ref())),
@@ -224,8 +106,9 @@ impl<'a> AsnStream<'a> {
 
     /// Reads the next top-level object (`Bioseq-set` when the first non-whitespace byte is `'B'`
     /// or `'0'`, else `Seq-entry`), drains reader posts to `warn`, and constructs a
-    /// [`SeqEntrySource`] (including `Unverified` marking and intra-object duplicate Seq-id
-    /// checks). Returns `Ok(None)` on clean EOF or top-level `CEofException::eEof`.
+    /// [`SeqEntrySource`] (including `Unverified` marking and the object's join of its scope,
+    /// `join_scope`, whose posts go to `warn`). Returns `Ok(None)` on clean EOF or top-level
+    /// `CEofException::eEof`.
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:437-497,559-578
     pub(crate) fn next_source(
@@ -259,17 +142,10 @@ impl<'a> AsnStream<'a> {
                 return Err(WriteDbError::Exception(e));
             }
             Err(ReadError::OutOfMemory) => return Err(WriteDbError::OutOfMemory),
-            Err(ReadError::Std(what)) => return Err(WriteDbError::Other(what.to_string())),
+            Err(ReadError::Std(what)) => return Err(WriteDbError::Std(what.to_string())),
             Err(ReadError::Unsupported(what)) => return Err(WriteDbError::Unsupported(what)),
         };
-        let source = SeqEntrySource::from_root(value, is_set, skip_unver)?;
-        // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
-        // whose Bioseqs makeblastdb then skips (`found`).
-        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:559-575
-        for post in source.features.start_entry()? {
-            warn(&post);
-        }
-        Ok(Some(source))
+        SeqEntrySource::from_root(value, is_set, skip_unver, warn).map(Some)
     }
 }
 
@@ -359,18 +235,34 @@ pub(crate) struct SeqEntrySource {
 
 impl SeqEntrySource {
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-497
-    // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-906
-    fn from_root(root: Value, is_set: bool, skip_unver: bool) -> Result<Self, WriteDbError> {
+    fn from_root(
+        root: Value,
+        is_set: bool,
+        skip_unver: bool,
+        warn: Warn<'_>,
+    ) -> Result<Self, WriteDbError> {
+        let ty = if is_set {
+            named::BIOSEQ_SET
+        } else {
+            named::SEQ_ENTRY
+        };
+        join_scope(V::new(ty, &root), is_set, warn)?;
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
         let mut features = TseFeatureIndex::default();
-        let segset_master = collect_tree(root, is_set, &mut sets, &mut bioseqs, &mut features)?;
-        check_duplicate_bioseq_ids(&bioseqs, &mut features)?;
+        let segset_master = collect_tree(root, is_set, &mut sets, &mut bioseqs, &mut features);
+        populate_bioseq_ids(&bioseqs, &mut features);
         if let Some(master) = segset_master {
             features.note_segset_master(master);
         }
         let bioseq_ids: Vec<&[ParsedSeqId]> = bioseqs.iter().map(|b| b.ids.as_slice()).collect();
         features.build_indices(&bioseq_ids);
+        // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
+        // whose Bioseqs makeblastdb then skips (`found`).
+        // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:559-575
+        for post in features.start_entry()? {
+            warn(&post);
+        }
         Ok(Self {
             sets,
             bioseqs: bioseqs.into_iter().map(Some).collect(),
@@ -408,22 +300,20 @@ impl SeqEntrySource {
         mut slot: BioseqSlot,
         warn: Warn<'_>,
     ) -> Result<AsnBioseq, WriteDbError> {
-        let s = schema();
-
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:729-733
         // `x_SetFlags` calls `bsh.GetInst_Length()` before returning to `AddSequences`, throwing
         // `CUnassignedMember::eGet` whenever `Seq-inst.length` is omitted.
-        let Some(Value::Int(length)) = slot.inst.member(s.seq_inst_length) else {
+        let Some(Value::Int(length)) = slot.inst.member(member::seq_inst::LENGTH.index()) else {
             return Err(WriteDbError::Exception(unassigned_member(
                 "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length",
             )));
         };
         let length = *length as u64;
-        let repr = match slot.inst.member(s.seq_inst_repr) {
+        let repr = match slot.inst.member(member::seq_inst::REPR.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
-        let mol = match slot.inst.member(s.seq_inst_mol) {
+        let mol = match slot.inst.member(member::seq_inst::MOL.index()) {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
@@ -454,7 +344,7 @@ impl SeqEntrySource {
         let mut had_title = false;
         for desc in &mut slot.descr {
             if let Some((idx, inner)) = as_choice_mut(desc) {
-                if idx == s.seqdesc_title {
+                if idx == member::seqdesc::TITLE.index() {
                     *inner = Value::Str(generated_title.clone());
                     had_title = true;
                 }
@@ -462,7 +352,7 @@ impl SeqEntrySource {
         }
         if !had_title {
             slot.descr.push(Value::Choice(
-                s.seqdesc_title as u16,
+                member::seqdesc::TITLE.at,
                 Box::new(Value::Str(generated_title)),
             ));
         }
@@ -490,24 +380,26 @@ impl SeqEntrySource {
             .iter()
             .rev()
             .find_map(|desc| match as_choice(desc) {
-                Some((idx, Value::Str(text))) if idx == s.seqdesc_title => Some(text.clone()),
+                Some((idx, Value::Str(text))) if idx == member::seqdesc::TITLE.index() => {
+                    Some(text.clone())
+                }
                 _ => None,
             })
             .unwrap_or_default();
 
         let hist_old_id = slot
             .inst
-            .member(s.seq_inst_hist)
+            .member(member::seq_inst::HIST.index())
             .and_then(|hist| extract_hist_old_id(hist, &slot.ids));
 
         // Move `Seq-data` / `Delta-ext` buffers out of `Value` without cloning.
         let seq_data = slot
             .inst
-            .take_member(s.seq_inst_seq_data)
+            .take_member(member::seq_inst::SEQ_DATA.index())
             .map(value_to_seq_data);
         let delta = if seq_data.is_none() {
             slot.inst
-                .take_member(s.seq_inst_ext)
+                .take_member(member::seq_inst::EXT.index())
                 .and_then(extract_delta_ext)
         } else {
             None
@@ -555,7 +447,7 @@ fn collect_tree(
     sets: &mut Vec<SetNode>,
     bioseqs: &mut Vec<BioseqSlot>,
     features: &mut TseFeatureIndex,
-) -> Result<Option<usize>, WriteDbError> {
+) -> Option<usize> {
     /// Where an entry is on the first entries from the top (`GetSegSetMaster`).
     #[derive(Clone, Copy, PartialEq)]
     enum Chain {
@@ -580,9 +472,7 @@ fn collect_tree(
     // `CBioseq_set::eClass_segset`.
     const SEGSET: i32 = 2;
 
-    let s = schema();
     let mut segset_master = None;
-
     let mut stack = vec![if is_set {
         Work::Set {
             val: root,
@@ -607,27 +497,26 @@ fn collect_tree(
                 inherited_unver,
                 chain,
             } => {
-                if matches!(val, Value::Null) {
-                    return Err(null_element_refusal("Bioseq-set.seq-set"));
-                }
                 let Some((choice, inner)) = as_choice_mut(&mut val) else {
                     continue;
                 };
                 let inner = inner.take();
-                if choice == s.seq_entry_seq {
+                if choice == member::seq_entry::SEQ.index() {
                     let mut bio = inner;
-                    let ids = extract_bioseq_ids(bio.take_member(s.bioseq_id))?;
-                    let descr = extract_descr_list(bio.take_member(s.bioseq_descr))?;
-                    if let Some(annot_val) = bio.member(s.bioseq_annot) {
-                        features.scan_annots(annot_val)?;
+                    let ids = extract_bioseq_ids(bio.take_member(member::bioseq::ID.index()));
+                    let descr = extract_descr_list(bio.take_member(member::bioseq::DESCR.index()));
+                    if let Some(annot_val) = bio.member(member::bioseq::ANNOT.index()) {
+                        features.scan_annots(annot_val);
                     }
                     let own_unver = is_unverified_descr(&descr);
-                    let inst = bio.take_member(s.bioseq_inst).unwrap_or(Value::Null);
+                    let inst = bio
+                        .take_member(member::bioseq::INST.index())
+                        .unwrap_or(Value::Null);
                     let bio_idx = bioseqs.len();
                     if chain == Chain::SegsetFirst {
                         segset_master = Some(bio_idx);
                     }
-                    let inst_len = match inst.member(s.seq_inst_length) {
+                    let inst_len = match inst.member(member::seq_inst::LENGTH.index()) {
                         Some(Value::Int(n)) => Some(*n as u64),
                         _ => None,
                     };
@@ -639,7 +528,7 @@ fn collect_tree(
                         descr,
                         inst,
                     });
-                } else if choice == s.seq_entry_set {
+                } else if choice == member::seq_entry::SET.index() {
                     stack.push(Work::Set {
                         val: inner,
                         parent_set,
@@ -658,13 +547,13 @@ fn collect_tree(
                 inherited_unver,
                 chain,
             } => {
-                let class = match val.member(s.bioseq_set_class) {
+                let class = match val.member(member::bioseq_set::CLASS.index()) {
                     Some(Value::Enum(c)) => *c,
                     _ => 0,
                 };
-                let descr = extract_descr_list(val.take_member(s.bioseq_set_descr))?;
-                if let Some(annot_val) = val.member(s.bioseq_set_annot) {
-                    features.scan_annots(annot_val)?;
+                let descr = extract_descr_list(val.take_member(member::bioseq_set::DESCR.index()));
+                if let Some(annot_val) = val.member(member::bioseq_set::ANNOT.index()) {
+                    features.scan_annots(annot_val);
                 }
                 // `CBioseq_set::eClass_nuc_prot` (1): Unverified on a nuc-prot set marks all
                 // Bioseqs beneath it (makeblastdb.cpp:474-480).
@@ -679,7 +568,9 @@ fn collect_tree(
                     Chain::On => Chain::On,
                     _ => Chain::Off,
                 };
-                if let Some(children) = take_list(val.take_member(s.bioseq_set_seq_set)) {
+                if let Some(children) =
+                    take_list(val.take_member(member::bioseq_set::SEQ_SET.index()))
+                {
                     for (i, child) in children.into_iter().enumerate().rev() {
                         stack.push(Work::Entry {
                             val: child,
@@ -692,39 +583,91 @@ fn collect_tree(
             }
         }
     }
-    Ok(segset_master)
+    segset_master
 }
 
-fn null_element_refusal(where_in: &str) -> WriteDbError {
+/// How LOSAT's refusals of the object manager's step, and of an element stated as NULL that
+/// makeblastdb reads, name an object of the ASN.1 input (`annot_index::Refusal::text`).
+pub(crate) const ASN_OBJECT: Subject = Subject {
+    annot: "an ASN.1 input object whose annot",
+    entry: "an ASN.1 input object",
+    null_lists: "NCBI's makeblastdb reads as it takes the object and makes its titles (a member of a \
+         Bioseq-set, a descriptor of a Bioseq or of a Bioseq-set, a Seq-id of a Bioseq, an \
+         annotation, a feature, an alignment or a graph, an annotation's id or desc, the parts of a \
+         location, a feature's ids or xref, a Seq-table column, a list inside an alignment, the parts \
+         of a Delta-ext, a Blast-def-line-set or its Seq-ids)",
+};
+
+/// LOSAT's refusal `refusal` of an object of the ASN.1 input.
+fn refused(refusal: Refusal) -> WriteDbError {
     WriteDbError::Unsupported(format!(
-        "a NULL element in {where_in} (NCBI makeblastdb dereferences a NULL pointer there)"
+        "{} is not supported by LOSAT's makeblastdb",
+        refusal.text(ASN_OBJECT)
     ))
 }
 
-fn extract_bioseq_ids(val: Option<Value>) -> Result<Vec<ParsedSeqId>, WriteDbError> {
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:1002-1014
+/// The end at an element stated as NULL that makeblastdb dereferences through its reference
+/// (`CCoreException::eNullPtr`): a report of memory addresses, which LOSAT refuses
+/// (`Refusal::NullElement`), or, after the main thread's diagnostic stream failed (`muted`), its
+/// line feed with the volumes written so far kept (`annot_index::End::NullPointer`; probe D3c-6a
+/// y02, y04, y05, y06, y10, review r03, r05). The one end of every such element of the ASN.1
+/// input: the object's walks, its join to the scope, its titles, its Delta-ext and the
+/// definition lines of a binary header (`build_db`).
+pub(crate) fn null_pointer(muted: bool) -> WriteDbError {
+    if muted {
+        WriteDbError::Native(End::NullPointer.native())
+    } else {
+        refused(Refusal::NullElement)
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:466-496
+/// The end of `CSeqEntrySource`'s constructor with `object` (a Bioseq-set when `is_set`, else a
+/// Seq-entry): the walks for `Unverified` and `Parentize`, then the object manager's step as the
+/// object joins the scope (`AddTopLevelSeqEntry`), both in `annot_index::index_object`,
+/// whose posts go to `warn` at this place and whose last may leave the main thread's diagnostic
+/// stream failed for the rest of the run (`set_main_diag_failbit`). Its exception ends the run as
+/// NCBI's does, the volumes written so far kept (`WriteDbError::Exception`, `WriteDbError::Std`,
+/// `WriteDbError::Native`, the failed write's silent end among them); what LOSAT refuses is
+/// `WriteDbError::Unsupported`, which leaves no volume (`makeblastdb::is_losat_error`).
+fn join_scope(object: V<'_>, is_set: bool, warn: Warn<'_>) -> Result<(), WriteDbError> {
+    let muted = main_diag_failbit();
+    let indexed = annot_index::index_object(object, is_set, muted).map_err(refused)?;
+    let posts = indexed.posts.text();
+    if !posts.is_empty() {
+        warn(posts.strip_suffix(b"\n").unwrap_or(&posts));
+    }
+    if indexed.muted {
+        set_main_diag_failbit();
+    }
+    match indexed.end {
+        None => Ok(()),
+        Some(End::Exception(e)) => Err(WriteDbError::Exception(e)),
+        Some(End::Std(what)) => Err(WriteDbError::Std(what.to_string())),
+        Some(end) => Err(WriteDbError::Native(end.native())),
+    }
+}
+
+fn extract_bioseq_ids(val: Option<Value>) -> Vec<ParsedSeqId> {
     let Some(items) = take_list(val) else {
-        return Ok(Vec::new());
+        return Vec::new();
     };
     let mut ids = Vec::with_capacity(items.len());
+    // The object manager's step stopped at a Seq-id stated as NULL (`join_scope`).
     for item in items {
-        if matches!(item, Value::Null) {
-            return Err(null_element_refusal("Bioseq.id"));
-        }
         if let Some(id) = item.into_seq_id() {
             ids.push(id);
         }
     }
-    Ok(ids)
+    ids
 }
 
-fn extract_descr_list(val: Option<Value>) -> Result<Vec<Value>, WriteDbError> {
-    let Some(items) = take_list(val) else {
-        return Ok(Vec::new());
-    };
-    if items.iter().any(|v| matches!(v, Value::Null)) {
-        return Err(null_element_refusal("Seq-descr"));
-    }
-    Ok(items)
+fn extract_descr_list(val: Option<Value>) -> Vec<Value> {
+    // A descriptor stated as NULL stays: makeblastdb reads it when it makes the title
+    // (`generate_asn_title`), or, before the first `Unverified` user object, in its walks
+    // (`objmgr::annot_index::index_object`).
+    take_list(val).unwrap_or_default()
 }
 
 /// `CSeqEntrySource::IsUnverified`: whether `descr` holds a `User-object` whose `type` is a
@@ -732,103 +675,54 @@ fn extract_descr_list(val: Option<Value>) -> Result<Vec<Value>, WriteDbError> {
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:413-435
 fn is_unverified_descr(descr: &[Value]) -> bool {
-    let s = schema();
     descr.iter().any(|desc| {
         as_choice(desc)
-            .filter(|(c, _)| *c == s.seqdesc_user)
-            .and_then(|(_, inner)| inner.member(s.user_obj_type))
+            .filter(|(c, _)| *c == member::seqdesc::USER.index())
+            .and_then(|(_, inner)| inner.member(member::user_object::TYPE.index()))
             .and_then(object_id_str)
             .is_some_and(|name| name.eq_ignore_ascii_case(b"Unverified"))
     })
 }
 
-/// `CTSE_Info::x_SetBioseqIds`: checks intra-object duplicate Seq-ids under `CSeq_id_Handle`
-/// identity (`seqid::mask_handle`), populates `features.id_to_bioseq`, and throws NCBI's exact
-/// `CObjMgrException::eAddDataError` on duplicates.
+/// Populates `features.id_to_bioseq` (and `features.interner` for `Giim` handles) from all Bioseqs
+/// of the entry after `join_scope` has already checked duplicate Seq-ids (`x_SetBioseqIds`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:891-906
-fn check_duplicate_bioseq_ids(
-    bioseqs: &[BioseqSlot],
-    features: &mut TseFeatureIndex,
-) -> Result<(), WriteDbError> {
-    const DUP_SITE: ThrowSite = ThrowSite {
-        file: "src/objmgr/tse_info.cpp",
-        line: 901,
-        kind: "CObjMgrException::eAddDataError",
-        function: Some("ncbi::objects::CTSE_Info::x_SetBioseqIds"),
-    };
-
-    let mut info_first: HashMap<Vec<u8>, ParsedSeqId> = HashMap::new();
-    let mut id_strings: Vec<Vec<u8>> = Vec::with_capacity(bioseqs.len());
-
+fn populate_bioseq_ids(bioseqs: &[BioseqSlot], features: &mut TseFeatureIndex) {
     for (b_idx, slot) in bioseqs.iter().enumerate() {
-        let mut handles: Vec<(Option<HandleKey>, Vec<u8>)> = Vec::with_capacity(slot.ids.len());
-        let mut joined = Vec::new();
-        for (i, id) in slot.ids.iter().enumerate() {
-            let (hkey, shown_id) = match mask_handle_key(id) {
-                Ok(Some(key)) => {
-                    let info_key = mask_info_key(id)
-                        .expect("non-giim info key")
-                        .expect("non-empty info key");
-                    let first = info_first.entry(info_key).or_insert_with(|| id.clone());
-                    (Some(HandleKey::Bytes(key)), handle_seq_id(first, id))
-                }
-                Ok(None) => (None, id.clone()),
+        for id in &slot.ids {
+            let hkey = match mask_handle_key(id) {
+                Ok(Some(key)) => HandleKey::Bytes(key),
+                Ok(None) => continue,
                 Err(TreeHandle::Giim { id: num }) => {
                     let ParsedSeqId::Giim(g) = id else {
                         unreachable!("TreeHandle::Giim only comes from ParsedSeqId::Giim");
                     };
-                    let (h, first) = features.interner.giim_find_or_create(g, num);
-                    (Some(HandleKey::Giim(num, h)), handle_seq_id(&first, id))
+                    let (h, _) = features.interner.giim_find_or_create(g, num);
+                    HandleKey::Giim(num, h)
                 }
             };
-            let mut fasta = Vec::new();
-            label::fasta(&shown_id, &mut fasta);
-            if i > 0 {
-                joined.extend_from_slice(b" | ");
-            }
-            joined.extend_from_slice(&fasta);
-            handles.push((hkey, fasta));
-        }
-        id_strings.push(joined);
-
-        for (hkey, fasta) in handles {
-            let Some(hkey) = hkey else {
-                continue;
-            };
-            if let Some(&prev_idx) = features.id_to_bioseq.get(&hkey) {
-                let mut msg = Vec::new();
-                msg.extend_from_slice(b"duplicate Bioseq id ");
-                msg.extend_from_slice(&fasta);
-                msg.extend_from_slice(b" present in\n  seq1: ");
-                msg.extend_from_slice(&id_strings[prev_idx]);
-                msg.extend_from_slice(b"\n  seq2: ");
-                msg.extend_from_slice(&id_strings[b_idx]);
-                return Err(WriteDbError::Exception(NcbiException::new(DUP_SITE, msg)));
-            }
             features.id_to_bioseq.insert(hkey, b_idx);
         }
     }
-    Ok(())
 }
-
 /// `CUnassignedMember::eGet` at `src/serial/serialobject.cpp:306` (`object_frame::UNASSIGNED_MEMBER`).
 fn unassigned_member(message: &str) -> NcbiException {
     NcbiException::new(UNASSIGNED_MEMBER, message)
 }
 
 fn object_id_str(val: &Value) -> Option<&[u8]> {
-    let s = schema();
     match as_choice(val) {
-        Some((choice, Value::Str(bytes))) if choice == s.object_id_str => Some(bytes),
+        Some((choice, Value::Str(bytes))) if choice == member::object_id::STR.index() => {
+            Some(bytes)
+        }
         _ => None,
     }
 }
 
 fn object_id_int(val: &Value) -> Option<i64> {
-    let s = schema();
     match as_choice(val) {
-        Some((choice, Value::Int(n))) if choice == s.object_id_id => Some(*n),
+        Some((choice, Value::Int(n))) if choice == member::object_id::ID.index() => Some(*n),
         _ => None,
     }
 }
@@ -837,13 +731,15 @@ fn object_id_int(val: &Value) -> Option<i64> {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqfeat/Org_ref.cpp:71-90
 fn org_taxids(org: &Value) -> impl Iterator<Item = i32> + '_ {
-    let s = schema();
-    let tags = org.member(s.org_ref_db).and_then(as_list).unwrap_or(&[]);
+    let tags = org
+        .member(member::org_ref::DB.index())
+        .and_then(as_list)
+        .unwrap_or(&[]);
     tags.iter().filter_map(move |tag| {
-        if !matches!(tag.member(s.dbtag_db), Some(Value::Str(db)) if db.as_slice() == b"taxon") {
+        if !matches!(tag.member(member::dbtag::DB.index()), Some(Value::Str(db)) if db.as_slice() == b"taxon") {
             return None;
         }
-        object_id_int(tag.member(s.dbtag_tag)?).map(|id| id as i32)
+        object_id_int(tag.member(member::dbtag::TAG.index())?).map(|id| id as i32)
     })
 }
 
@@ -852,17 +748,16 @@ fn org_taxids(org: &Value) -> impl Iterator<Item = i32> + '_ {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:177-199
 fn bioseq_own_taxid(descr: &[Value]) -> i32 {
-    let s = schema();
     let mut from_source = 0i32;
     let mut from_org = 0i32;
     for desc in descr {
         let Some((choice, inner)) = as_choice(desc) else {
             continue;
         };
-        if choice == s.seqdesc_org {
+        if choice == member::seqdesc::ORG.index() {
             from_org = org_taxids(inner).next().unwrap_or(0);
-        } else if choice == s.seqdesc_source {
-            if let Some(org) = inner.member(s.biosrc_org) {
+        } else if choice == member::seqdesc::SOURCE.index() {
+            if let Some(org) = inner.member(member::biosource::ORG.index()) {
                 from_source = org_taxids(org).next().unwrap_or(0);
             }
         }
@@ -883,16 +778,15 @@ fn bioseq_own_taxid(descr: &[Value]) -> i32 {
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:367-389
 fn s_get_taxid(bio_descr: &[Value], ancestors: Vec<&[Value]>) -> i32 {
-    let s = schema();
     for level in std::iter::once(bio_descr).chain(ancestors) {
         for (tag, inner) in level.iter().filter_map(as_choice) {
-            if tag == s.seqdesc_source {
+            if tag == member::seqdesc::SOURCE.index() {
                 return inner
-                    .member(s.biosrc_org)
+                    .member(member::biosource::ORG.index())
                     .and_then(|org| org_taxids(org).next())
                     .unwrap_or(0);
             }
-            if tag == s.seqdesc_org {
+            if tag == member::seqdesc::ORG.index() {
                 return org_taxids(inner).next().unwrap_or(0);
             }
         }
@@ -905,13 +799,12 @@ fn s_get_taxid(bio_descr: &[Value], ancestors: Vec<&[Value]>) -> i32 {
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:608-640
 fn collect_descr_taxids(descr: &[Value]) -> Vec<i32> {
-    let s = schema();
     let mut taxids = Vec::new();
     for (choice, inner) in descr.iter().filter_map(as_choice) {
-        let org = if choice == s.seqdesc_org {
+        let org = if choice == member::seqdesc::ORG.index() {
             Some(inner)
-        } else if choice == s.seqdesc_source {
-            inner.member(s.biosrc_org)
+        } else if choice == member::seqdesc::SOURCE.index() {
+            inner.member(member::biosource::ORG.index())
         } else {
             None
         };
@@ -928,26 +821,36 @@ fn collect_descr_taxids(descr: &[Value]) -> Vec<i32> {
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:441-489
 fn extract_binary_header(descr: &[Value]) -> Option<Vec<u8>> {
     const LABEL: &[u8] = b"ASN1_BlastDefLine";
-    let s = schema();
     for (choice, obj) in descr.iter().filter_map(as_choice) {
-        if choice != s.seqdesc_user {
+        if choice != member::seqdesc::USER.index() {
             continue;
         }
-        if obj.member(s.user_obj_type).and_then(object_id_str) != Some(LABEL) {
+        if obj
+            .member(member::user_object::TYPE.index())
+            .and_then(object_id_str)
+            != Some(LABEL)
+        {
             continue;
         }
         let Some(first) = obj
-            .member(s.user_obj_data)
+            .member(member::user_object::DATA.index())
             .and_then(as_list)
             .and_then(|f| f.first())
         else {
             continue;
         };
-        if first.member(s.user_field_label).and_then(object_id_str) != Some(LABEL) {
+        if first
+            .member(member::user_field::LABEL.index())
+            .and_then(object_id_str)
+            != Some(LABEL)
+        {
             continue;
         }
-        if let Some((fchoice, data)) = first.member(s.user_field_data).and_then(as_choice) {
-            if fchoice == s.user_field_oss {
+        if let Some((fchoice, data)) = first
+            .member(member::user_field::DATA.index())
+            .and_then(as_choice)
+        {
+            if fchoice == member::user_field::data::OSS.index() {
                 if let Some(Value::Octets(bytes)) = as_list(data).and_then(|oss| oss.first()) {
                     if !bytes.is_empty() {
                         return Some(bytes.clone());
@@ -965,26 +868,37 @@ fn extract_binary_header(descr: &[Value]) -> Option<Vec<u8>> {
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1737-1765
 fn extract_cfastareader_defline(descr: &[Value]) -> Option<Vec<u8>> {
-    let s = schema();
     let mut found = None;
     for (tag, obj) in descr.iter().filter_map(as_choice) {
-        if tag != s.seqdesc_user {
+        if tag != member::seqdesc::USER.index() {
             continue;
         }
-        if obj.member(s.user_obj_type).and_then(object_id_str) != Some(b"CFastaReader") {
+        if obj
+            .member(member::user_object::TYPE.index())
+            .and_then(object_id_str)
+            != Some(b"CFastaReader")
+        {
             continue;
         }
-        let Some(fields) = obj.member(s.user_obj_data).and_then(as_list) else {
+        let Some(fields) = obj
+            .member(member::user_object::DATA.index())
+            .and_then(as_list)
+        else {
             continue;
         };
         for field in fields {
-            if field.member(s.user_field_label).and_then(object_id_str) != Some(b"DefLine") {
+            if field
+                .member(member::user_field::LABEL.index())
+                .and_then(object_id_str)
+                != Some(b"DefLine")
+            {
                 continue;
             }
-            if let Some((fchoice, Value::Str(text))) =
-                field.member(s.user_field_data).and_then(as_choice)
+            if let Some((fchoice, Value::Str(text))) = field
+                .member(member::user_field::DATA.index())
+                .and_then(as_choice)
             {
-                if fchoice == s.user_field_str {
+                if fchoice == member::user_field::data::STR.index() {
                     found = Some(text.clone());
                     break;
                 }
@@ -1003,16 +917,20 @@ fn extract_hist_old_id(hist: &Value, bio_ids: &[ParsedSeqId]) -> Option<ParsedSe
     if !matches!(best_local, ParsedSeqId::Local(_)) {
         return None;
     }
-    let s = schema();
-    let aligns = hist.member(s.seq_hist_assembly).and_then(as_list)?;
+    let aligns = hist
+        .member(member::seq_hist::ASSEMBLY.index())
+        .and_then(as_list)?;
     for align in aligns {
-        let Some((choice, seg)) = align.member(s.seq_align_segs).and_then(as_choice) else {
+        let Some((choice, seg)) = align
+            .member(member::seq_align::SEGS.index())
+            .and_then(as_choice)
+        else {
             continue;
         };
-        if choice != s.seq_align_denseg {
+        if choice != member::seq_align::segs::DENSEG.index() {
             continue;
         }
-        let dim = match seg.member(s.dense_seg_dim) {
+        let dim = match seg.member(member::dense_seg::DIM.index()) {
             Some(Value::Int(d)) => *d,
             None => 2,
             _ => continue,
@@ -1020,7 +938,7 @@ fn extract_hist_old_id(hist: &Value, bio_ids: &[ParsedSeqId]) -> Option<ParsedSe
         if dim != 2 {
             continue;
         }
-        let Some(ids) = seg.member(s.dense_seg_ids).and_then(as_list) else {
+        let Some(ids) = seg.member(member::dense_seg::IDS.index()).and_then(as_list) else {
             continue;
         };
         if ids.len() != 2 {
@@ -1045,26 +963,25 @@ fn extract_hist_old_id(hist: &Value, bio_ids: &[ParsedSeqId]) -> Option<ParsedSe
 
 /// Moves `Seq-data` bytes out of a parsed `Value` without copying.
 fn value_to_seq_data(mut val: Value) -> SeqData {
-    let s = schema();
     let Some((idx, inner)) = as_choice_mut(&mut val) else {
         return SeqData::Other;
     };
-    if idx == s.seq_data_iupacna {
+    if idx == member::seq_data::IUPACNA.index() {
         return take_str(inner).map_or(SeqData::Other, SeqData::Iupacna);
     }
-    if idx == s.seq_data_iupacaa {
+    if idx == member::seq_data::IUPACAA.index() {
         return take_str(inner).map_or(SeqData::Other, SeqData::Iupacaa);
     }
-    if idx == s.seq_data_ncbi2na {
+    if idx == member::seq_data::NCBI2NA.index() {
         return take_octets(inner).map_or(SeqData::Other, SeqData::Ncbi2na);
     }
-    if idx == s.seq_data_ncbi4na {
+    if idx == member::seq_data::NCBI4NA.index() {
         return take_octets(inner).map_or(SeqData::Other, SeqData::Ncbi4na);
     }
-    if idx == s.seq_data_ncbieaa {
+    if idx == member::seq_data::NCBIEAA.index() {
         return take_str(inner).map_or(SeqData::Other, SeqData::Ncbieaa);
     }
-    if idx == s.seq_data_ncbistdaa {
+    if idx == member::seq_data::NCBISTDAA.index() {
         return take_octets(inner).map_or(SeqData::Other, SeqData::Ncbistdaa);
     }
     SeqData::Other
@@ -1072,9 +989,8 @@ fn value_to_seq_data(mut val: Value) -> SeqData {
 
 /// Extracts `Delta-ext` items from `Seq-inst.ext`, moving literal byte buffers out of `Value`.
 fn extract_delta_ext(mut ext: Value) -> Option<Vec<AsnDeltaItem>> {
-    let s = schema();
     let (choice, inner) = as_choice_mut(&mut ext)?;
-    if choice != s.seq_ext_delta {
+    if choice != member::seq_ext::DELTA.index() {
         return None;
     }
     let items = take_list(Some(inner.take()))?;
@@ -1087,31 +1003,38 @@ fn extract_delta_ext(mut ext: Value) -> Option<Vec<AsnDeltaItem>> {
         let Some((dchoice, dval)) = as_choice_mut(&mut item) else {
             continue;
         };
-        if dchoice == s.delta_loc {
-            let is_null = matches!(as_choice(dval), Some((lc, _)) if lc == s.seq_loc_null);
+        if dchoice == member::delta_seq::LOC.index() {
+            let is_null =
+                matches!(as_choice(dval), Some((lc, _)) if lc == member::seq_loc::NULL.index());
             out.push(if is_null {
                 AsnDeltaItem::LocNull
             } else {
                 AsnDeltaItem::LocOther
             });
-        } else if dchoice == s.delta_literal {
+        } else if dchoice == member::delta_seq::LITERAL.index() {
             let mut lit = dval.take();
-            let length = match lit.member(s.seq_lit_length) {
+            let length = match lit.member(member::seq_literal::LENGTH.index()) {
                 Some(Value::Int(n)) => Some(*n as u32),
                 _ => None,
             };
-            let entry = match lit.take_member(s.seq_lit_data) {
+            let entry = match lit.take_member(member::seq_literal::SEQ_DATA.index()) {
                 None => AsnDeltaItem::LiteralNoData(length),
                 Some(mut data) => match as_choice_mut(&mut data) {
-                    Some((c, v)) if c == s.seq_data_ncbi2na => match take_octets(v) {
-                        Some(bytes) => AsnDeltaItem::LiteralNcbi2na { length, bytes },
-                        None => AsnDeltaItem::LiteralUnhandled,
-                    },
-                    Some((c, v)) if c == s.seq_data_ncbi4na => match take_octets(v) {
-                        Some(bytes) => AsnDeltaItem::LiteralNcbi4na { length, bytes },
-                        None => AsnDeltaItem::LiteralUnhandled,
-                    },
-                    Some((c, _)) if c == s.seq_data_gap => AsnDeltaItem::LiteralGap { length },
+                    Some((c, v)) if c == member::seq_data::NCBI2NA.index() => {
+                        match take_octets(v) {
+                            Some(bytes) => AsnDeltaItem::LiteralNcbi2na { length, bytes },
+                            None => AsnDeltaItem::LiteralUnhandled,
+                        }
+                    }
+                    Some((c, v)) if c == member::seq_data::NCBI4NA.index() => {
+                        match take_octets(v) {
+                            Some(bytes) => AsnDeltaItem::LiteralNcbi4na { length, bytes },
+                            None => AsnDeltaItem::LiteralUnhandled,
+                        }
+                    }
+                    Some((c, _)) if c == member::seq_data::GAP.index() => {
+                        AsnDeltaItem::LiteralGap { length }
+                    }
                     _ => AsnDeltaItem::LiteralUnhandled,
                 },
             };
@@ -1174,7 +1097,9 @@ pub(crate) fn fix_asn_delta(bioseq: &mut AsnBioseq) -> Result<(), WriteDbError> 
     let mut total_letters = 0usize;
     for item in &items {
         let add = match item {
-            AsnDeltaItem::NullElement => return Err(null_element_refusal("Delta-ext")),
+            // A NULL element: `CRef`'s dereference (probe r03b: an address report; r03: after
+            // the stream failed, its line feed).
+            AsnDeltaItem::NullElement => return Err(null_pointer(main_diag_failbit())),
             AsnDeltaItem::LocNull => 1usize,
             AsnDeltaItem::LocOther => {
                 return Err(ncbi_err(
@@ -1224,7 +1149,7 @@ pub(crate) fn fix_asn_delta(bioseq: &mut AsnBioseq) -> Result<(), WriteDbError> 
             AsnDeltaItem::LiteralNcbi4na {
                 length: Some(len),
                 bytes,
-            } => builder.push_ncbi4na(&bytes, len as usize),
+            } => builder.push_ncbi4na(&bytes, 0, len as usize),
             _ => {}
         }
     }

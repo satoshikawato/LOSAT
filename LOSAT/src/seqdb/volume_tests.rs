@@ -782,6 +782,16 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     assert_eq!(ndb.nucleotide_length_i32(0).unwrap(), 4);
     assert_eq!(ndb.nucleotide_length_i32(1).unwrap(), -4);
     assert_eq!(ndb.nucleotide_length_i32(2).unwrap(), 12);
+    assert_eq!(
+        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(0).unwrap())
+            .unwrap(),
+        Some(4)
+    );
+    assert_eq!(
+        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(1).unwrap())
+            .unwrap(),
+        Some(-4)
+    );
     assert!(ndb
         .nucleotide_ambiguity(2)
         .unwrap_err()
@@ -1193,6 +1203,7 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     // length (`GetSeqLengthExact`) copies a byte out of the empty file, NCBI's crash.
     let db = SeqDb::open_search_in(b"nz", SeqType::Nucleotide, &path).unwrap();
     let volume = &db.volumes()[0];
+    assert_eq!(volume.nucleotide_sequence_or_null_i32(0, 0).unwrap(), None);
     assert_eq!(volume.nucleotide_sequence_len_i32(0, 0).unwrap(), -1);
     assert_eq!(volume.nucleotide_ambiguity(0, 0).unwrap().length, 0);
     assert!(matches!(

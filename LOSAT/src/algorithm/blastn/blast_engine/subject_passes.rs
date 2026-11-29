@@ -836,6 +836,17 @@ impl SubjectPasses<'_> {
                             .map(|hit| (hit.prelim_ss, hit.prelim_se))
                             .collect()
                     },
+                    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+                    // NCBI's batch of a sequence: one list per query, traced from the last
+                    // query to the first, each in the order kept.
+                    &|kept: &Vec<PrelimHit>| {
+                        let mut by_query: std::collections::BTreeMap<u32, Vec<PrelimHit>> =
+                            std::collections::BTreeMap::new();
+                        for hit in kept {
+                            by_query.entry(hit.query_idx).or_default().push(hit.clone());
+                        }
+                        by_query.into_values().rev().collect()
+                    },
                 )?;
                 // The final HSPs of the listed sequences in the order of their ordinal ids, as
                 // the subject set's traceback saves those of its subjects

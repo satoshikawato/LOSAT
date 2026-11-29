@@ -436,7 +436,11 @@ fn slices_read_each_range_as_its_own_rebuild() {
     sliced.ncbi4na_into(&mut codes);
     let mut done = 0;
     for &(from, to) in &ranges {
-        assert_eq!(codes[done..from], whole[done..from], "outside, before {from}");
+        assert_eq!(
+            codes[done..from],
+            whole[done..from],
+            "outside, before {from}"
+        );
         let slice = crate::seqdb::na8_slice_codes(&packed, &runs, from, to);
         assert_eq!(codes[from..to], slice[..], "range {from}..{to}");
         done = to;

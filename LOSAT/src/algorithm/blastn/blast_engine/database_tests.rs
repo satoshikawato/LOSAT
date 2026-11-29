@@ -148,6 +148,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
                 Some(subject.blastna.expect("the traceback's letters").to_vec())
             },
             &|_: &()| Vec::new(),
+            &|kept: &()| vec![*kept],
         )
     })
     .unwrap();
@@ -789,6 +790,7 @@ fn listed_sequences_are_read_again_with_their_ambiguity_codes() {
                     (ordinal != 7).then_some((ordinal, letters))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();
@@ -845,6 +847,7 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
                     (ordinal % 3 != 2).then(|| (*kept, work(*kept)))
                 },
                 &|_: &u32| Vec::new(),
+                &|kept: &u32| vec![*kept],
             )
         })
         .unwrap();

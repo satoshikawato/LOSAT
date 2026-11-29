@@ -1509,14 +1509,17 @@ where
 /// Where NCBI fetches parts of a sequence (`SeqDb::supports_partial_fetching`) and the slices'
 /// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
 /// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
-/// fences, and traced again whole when an alignment meets one, as NCBI's traceback is.
+/// fences, and its lists (`lists`: NCBI's batch of the sequence, one list per query, in the
+/// order NCBI traces them) are traced on them in turn until one meets a fence; that list and
+/// every later one are traced on the whole sequence, as NCBI's traceback does. Each list then
+/// gives its own result.
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases is decoded in
 /// the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`),
 /// with fences; when a traceback alignment meets one, the sequence is decoded whole and traced
 /// again from `kept`.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn traceback_listed<T, P, R, I, K, S>(
+pub(super) fn traceback_listed<T, P, R, I, K, S, L>(
     database: &BlastnDatabase,
     hard_mask: Option<i32>,
     pool: &SearchPool<'_>,
@@ -1525,6 +1528,7 @@ pub(super) fn traceback_listed<T, P, R, I, K, S>(
     new_scratch: &I,
     traceback: &K,
     spans: &S,
+    lists: &L,
 ) -> Result<Vec<R>>
 where
     T: Send,
@@ -1533,6 +1537,7 @@ where
     I: Fn() -> T + Sync + Send,
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R> + Sync + Send,
     S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
+    L: Fn(&P) -> Vec<P> + Sync + Send,
 {
     let db = &database.db;
     let (program, mt_threads) = (database.program, database.mt_threads);
@@ -1550,7 +1555,7 @@ where
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
     let partial = db.supports_partial_fetching();
-    let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<R>> {
+    let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<Traced<R>>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
@@ -1560,30 +1565,25 @@ where
         let fetch_error =
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
-        // The traceback on NCBI's partial fetch of `ranges` (with fences), or `None` when an
-        // alignment met a fence: NCBI then fetches the whole sequence and traces again. Where
-        // NCBI fetches whole (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the
-        // whole sequence's letters.
-        let in_ranges = |scratch: &mut T, ranges: &[(usize, usize)]| -> Result<Option<Option<R>>> {
+        // The letters of NCBI's partial fetch of `ranges` (with fences). Where NCBI fetches whole
+        // (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the whole sequence's
+        // letters.
+        let slices = |ranges: &[(usize, usize)]| -> Result<Vec<u8>> {
             let mut blastna = stored
                 .x_nucleotide_blastna_ranges(0, ranges, partial)
                 .map_err(fetch_error)?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, ranges);
             }
+            Ok(blastna)
+        };
+        // The traceback of `list` on the letters of the partial fetch, or `None` when an
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
+        let on_slices = |scratch: &mut T, blastna: &[u8], list: &P| -> Option<Option<R>> {
             let fenced = std::sync::atomic::AtomicBool::new(false);
-            let subject = BlastnSubjectRef {
-                length,
-                packed: stored.nucleotide_packed(0),
-                letters: None,
-                blastna: Some(&blastna[1..=length]),
-                store: None,
-                x_fenced: Some(&fenced),
-                block: None,
-            };
-            let result = traceback(scratch, ordinal, subject, kept);
-            drop(blastna);
-            Ok((!fenced.into_inner()).then_some(result))
+            let subject = x_listed_subject(&stored, length, blastna, Some(&fenced));
+            let result = traceback(scratch, ordinal, subject, list);
+            (!fenced.into_inner()).then_some(result)
         };
         let x_in_ranges = x_ranged && length >= x_min;
         if x_ranged {
@@ -1591,37 +1591,51 @@ where
         }
         if x_in_ranges {
             let ranges = shared::x_partial_ranges(spans(kept), length);
-            let traced = in_ranges(scratch, &ranges)?;
+            let blastna = slices(&ranges)?;
+            let traced = on_slices(scratch, &blastna, kept);
+            drop(blastna);
             x_tb_range_count(length, &ranges, traced.is_none());
             if let Some(result) = traced {
                 x_done_block(stored);
-                return Ok(result);
+                return Ok(result.map(Traced::One));
             }
         }
         let (_, runs) = stored.nucleotide_stored(0).map_err(fetch_error)?;
         // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
-        // offsets decrease (`na8_runs_descend`): only then is the traceback's first pass on the
-        // slices, whose alignments are those of the whole sequence when they meet no fence.
+        // offsets decrease (`na8_runs_descend`): only then are the traceback's lists traced on
+        // the slices, whose alignments are those of the whole sequence when they meet no fence.
         if partial && !x_in_ranges && crate::seqdb::na8_runs_descend(&runs) {
-            if let Some(result) =
-                in_ranges(scratch, &shared::x_partial_ranges(spans(kept), length))?
-            {
-                x_done_block(stored);
-                return Ok(result);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+            // NCBI's batch of the sequence, its lists in turn: on the slices until a list meets a
+            // fence; NCBI then fetches the whole sequence once, for that list and the later ones.
+            let blastna = slices(&shared::x_partial_ranges(spans(kept), length))?;
+            let mut whole: Option<Vec<u8>> = None;
+            let mut traced = Vec::new();
+            for list in lists(kept) {
+                if whole.is_none() {
+                    if let Some(result) = on_slices(scratch, &blastna, &list) {
+                        traced.extend(result);
+                        continue;
+                    }
+                    whole = Some(x_blastna_whole(&stored, length, &runs, masks.as_deref()));
+                }
+                let whole = whole.as_deref().expect("decoded at the first fenced list");
+                let subject = x_listed_subject(&stored, length, whole, None);
+                traced.extend(traceback(scratch, ordinal, subject, &list));
             }
+            drop(blastna);
+            if let Some(whole) = whole {
+                x_done_bytes(whole);
+            }
+            x_done_block(stored);
+            return Ok(Some(Traced::Lists(traced)));
         }
-        let result = x_traceback_whole(
-            &stored,
-            length,
-            &runs,
-            masks.as_deref(),
-            scratch,
-            ordinal,
-            kept,
-            traceback,
-        );
+        let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
+        let subject = x_listed_subject(&stored, length, &blastna, None);
+        let result = traceback(scratch, ordinal, subject, kept);
+        x_done_bytes(blastna);
         x_done_block(stored);
-        Ok(result)
+        Ok(result.map(Traced::One))
     };
     #[cfg(all(
         feature = "parallel",
@@ -1635,7 +1649,7 @@ where
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         };
-        let found: Vec<Result<Option<R>>> = pool.install(|| {
+        let found: Vec<Result<Option<Traced<R>>>> = pool.install(|| {
             listed
                 .par_iter()
                 .map(|entry| {
@@ -1650,7 +1664,7 @@ where
         });
         let mut results = Vec::with_capacity(found.len());
         for result in found {
-            results.extend(result?);
+            Traced::put(result?, &mut results);
         }
         return Ok(results);
     }
@@ -1663,45 +1677,63 @@ where
     let mut scratch = new_scratch();
     let mut results = Vec::new();
     for entry in listed {
-        results.extend(one(&mut scratch, entry)?);
+        Traced::put(one(&mut scratch, entry)?, &mut results);
     }
     Ok(results)
 }
 
-/// The traceback of `traceback_listed` on the whole sequence of `stored` (its `length` and `runs`:
-/// `SequenceBlock::nucleotide_stored`). `hard_masks`: the masks of a search with
-/// `-db_hard_mask` (`mask_hard_letters`).
-#[allow(clippy::too_many_arguments)]
-fn x_traceback_whole<T, P, R, K>(
-    stored: &SequenceBlock,
-    length: usize,
-    runs: &[crate::seqdb::AmbiguityRun],
-    hard_masks: Option<&[(u32, u32)]>,
-    scratch: &mut T,
-    ordinal: u32,
-    kept: &P,
-    traceback: &K,
-) -> Option<R>
-where
-    K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R>,
-{
-    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
-    if let Some(masks) = hard_masks {
-        mask_hard_letters(&mut blastna, masks, &[(0, length)]);
+/// What `traceback_listed` traced of a listed sequence: the result of its kept HSPs, or of each
+/// of its lists where they are traced in turn (a damaged sequence's traceback on slices).
+enum Traced<R> {
+    One(R),
+    Lists(Vec<R>),
+}
+
+impl<R> Traced<R> {
+    fn put(traced: Option<Self>, results: &mut Vec<R>) {
+        match traced {
+            Some(Traced::One(result)) => results.push(result),
+            Some(Traced::Lists(lists)) => results.extend(lists),
+            None => {}
+        }
     }
-    let subject = BlastnSubjectRef {
+}
+
+/// The traceback's subject of the sequence `stored` of `length` bases, its BLASTNA letters
+/// `blastna` (with the sentinel bytes) decoded whole or in slices (`fenced`: the flag that an
+/// alignment on slices sets when it meets a fence).
+fn x_listed_subject<'a>(
+    stored: &'a SequenceBlock,
+    length: usize,
+    blastna: &'a [u8],
+    fenced: Option<&'a std::sync::atomic::AtomicBool>,
+) -> BlastnSubjectRef<'a> {
+    BlastnSubjectRef {
         length,
         packed: stored.nucleotide_packed(0),
         letters: None,
         // The kernel's BLASTNA has no sentinel bytes.
         blastna: Some(&blastna[1..=length]),
         store: None,
-        x_fenced: None,
+        x_fenced: fenced,
         block: None,
-    };
-    let result = traceback(scratch, ordinal, subject, kept);
-    x_done_bytes(blastna);
-    result
+    }
+}
+
+/// The BLASTNA letters of the whole sequence of `stored` (its `length` and `runs`:
+/// `SequenceBlock::nucleotide_stored`), with the sentinel bytes. `hard_masks`: the masks of a
+/// search with `-db_hard_mask` (`mask_hard_letters`).
+fn x_blastna_whole(
+    stored: &SequenceBlock,
+    length: usize,
+    runs: &[crate::seqdb::AmbiguityRun],
+    hard_masks: Option<&[(u32, u32)]>,
+) -> Vec<u8> {
+    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
+    if let Some(masks) = hard_masks {
+        mask_hard_letters(&mut blastna, masks, &[(0, length)]);
+    }
+    blastna
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their

@@ -1121,12 +1121,13 @@ fn cut_check(
     let shown = parsed_shown(reading.formats);
     let taxdb = shown.pairwise && database.db.taxdb_found();
     let facts = (ordinal, taxdb, scope_seen(reading.seen, &cut, ordinal));
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
     // The subject's own record: `title_stop` runs before the holders are known
     // (`ShownHolders::shown` in `reported_subjects`).
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
         loads.load(ordinal as usize)
     });
-    let refusal = check_parsed(database, written, shown, &reads, facts).err();
+    let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
 
@@ -1359,10 +1360,13 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let mut taxdb_found: Option<bool> = None;
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
     let holders = shared::ShownHolders::new(
         &database.db,
         crate::blastinput::app::Program::Tblastn,
         PROGRAM,
+        lookups,
     );
     let mut recounted = Vec::new();
     for (rank, &ordinal) in ordinals.iter().enumerate() {
@@ -1414,7 +1418,7 @@ pub(super) fn reported_subjects(
                     }
                 }
                 let facts = (ordinal, taxdb, seen_all.contains(&ordinal));
-                check_parsed(database, written, shown, &reads, facts)?;
+                check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
@@ -1627,13 +1631,13 @@ fn scope_seen(
 /// show `shown` (`shared::check_reported_parsed`), of the record that the writers write for it
 /// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
 /// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
-/// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`) and whether the scopes of the queries
-/// that report it find a query for it (`seen`, `scope_seen`). The one check of
-/// `reported_subjects` and `title_stop`.
+/// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`), whether the scopes of the queries
+/// that report it find a query for it (`seen`, `scope_seen`) and the run's lookups that the
+/// batches' loads meet (`lookups`). The one check of `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
     written: crate::report::shown_bioseq::Written<'_>,
-    shown: shared::ParsedShown,
+    (shown, lookups): (shared::ParsedShown, shared::PrefetchLookups<'_>),
     reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
 ) -> Result<()> {
@@ -1644,7 +1648,7 @@ fn check_parsed(
         written.load,
         false,
         taxdb,
-        written.ordinal,
+        (written.ordinal, lookups),
         written.seen_by_scope(seen),
         PROGRAM,
     )

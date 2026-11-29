@@ -2585,10 +2585,14 @@ pub(super) fn reported_subjects(
     let db = &database.db;
     // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
     // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`): the checks follow
+    // the prefetch of the batch, or of every batch where they are several.
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, batches.len());
     let holders = shared::ShownHolders::new(
         db,
         crate::blastinput::app::Program::Blastn,
         database.program,
+        lookups,
     );
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
@@ -2631,7 +2635,7 @@ pub(super) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (written.ordinal, lookups),
                     written.seen_by_scope(seen_all.contains(&ordinal)),
                     database.program,
                 )?;

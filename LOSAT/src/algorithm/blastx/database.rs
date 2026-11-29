@@ -619,10 +619,13 @@ fn shown_records(
     if !loads.writes_any_shown() {
         return Ok(records);
     }
+    // The holders' loads come after the batches before, whose lookups the run recorded
+    // (`shared::PrefetchLookups`).
     let holders = shared::ShownHolders::new(
         &database.db,
         crate::blastinput::app::Program::Blastx,
         database.program,
+        shared::PrefetchLookups::now(&database.taxdb),
     );
     let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
     for list in batches.iter().flat_map(|batch| &batch.queries).flatten() {
@@ -1068,11 +1071,12 @@ impl ReportedSubjects {
                             )
                         })?;
                 } else if reports && prefetched {
+                    // Before the batch's prefetch, after the lookups of the batches before.
                     shared::check_prefetched_parsed(
                         &database.db,
                         subject,
                         load,
-                        ordinal,
+                        (ordinal, shared::PrefetchLookups::now(&database.taxdb)),
                         seen_by_scope,
                         database.program,
                     )?;

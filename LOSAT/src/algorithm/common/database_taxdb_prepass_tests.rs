@@ -508,7 +508,7 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
             &db,
             &subject,
             crate::report::db_subject::HitLoad::Loaded,
-            ordinal,
+            (ordinal, PrefetchLookups::unknown(&TaxdbRun::default())),
             false,
             "BLASTP",
         );
@@ -550,7 +550,9 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
         assert_eq!(shown.len(), 1, "{loads:?}");
         let (ordinal, subject) = shown[0];
         let load = loads[&(*ordinal as usize)];
-        let error = check_prefetched_parsed(&db, subject, load, *ordinal, false, "BLASTP")
+        let run = TaxdbRun::default();
+        let lookups = (*ordinal, PrefetchLookups::unknown(&run));
+        let error = check_prefetched_parsed(&db, subject, load, lookups, false, "BLASTP")
             .expect_err(&format!("pshare_cd {ordinal}: {load:?}"));
         assert!(format!("{error:#}").contains(stops), "{error:#}");
     }
@@ -4963,4 +4965,141 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
         one_by_one_query_reads([0, 1, 2, 3], parsed, &loads, false, false),
         vec![0, 1, 2, 3]
     );
+}
+
+#[test]
+fn a_holders_load_writes_the_subjects_texts_in_its_volume_or_after_the_lookups_before() {
+    // Line DBID item pcnc: the texts of NCBI's load of a holder in the subject's place
+    // (`PrefetchLookups::same_texts`), each load a sequence by ordinal id with the taxids that its
+    // volume looks up. `offset_last_past_end` writes the offset error of taxid 99990 and no text
+    // of opening; `pdup_ab` has two volumes and no taxonomy cache collision.
+    let last = 99990;
+    let cwd = empty_cwd("holder_texts");
+    let db = db_search("ids/pdup_ab", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    assert_eq!(texts.offset_error_taxid, Some(last));
+    assert!(!texts.open && !texts.unknown);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_none());
+    let second = (0..db.num_oids())
+        .find(|&ordinal| db.volume_index(ordinal).is_ok_and(|volume| volume == 1))
+        .expect("pdup_ab: a sequence of its second volume");
+    let same = |lookups: PrefetchLookups<'_>, loads: [(u32, &[i32]); 2]| {
+        lookups.same_texts(&db, texts, loads)
+    };
+    // One volume: the first lookup of the offset error's taxid writes it, whichever load makes
+    // it; a load that looks up another taxid besides, or the same taxid again, writes no more.
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(same(lookups, [(0, &[last]), (0, &[last])]));
+        assert!(same(lookups, [(second, &[last]), (second, &[7, last])]));
+        assert!(same(lookups, [(0, &[]), (0, &[])]));
+        assert!(same(lookups, [(0, &[7]), (0, &[8])]));
+        assert!(!same(lookups, [(0, &[last]), (0, &[])]));
+        assert!(!same(lookups, [(0, &[last]), (0, &[7])]));
+    }
+    // Two volumes: the holder's volume looks the taxid up where the subject's does not, unless
+    // both slots hold it already, by the lookups that the run recorded (pcn: batch 2's load of C).
+    let one = [last];
+    let apart: [(u32, &[i32]); 2] = [(0, &one), (second, &one)];
+    assert!(!same(PrefetchLookups::unknown(&run), apart));
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    let hold = |volume: usize, holds: SlotHolds| {
+        let mut record = run.volume_lookups.lock().unwrap();
+        record.offset_slots.entry(volume).or_default().holds = holds;
+    };
+    hold(0, SlotHolds::Last);
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    hold(1, SlotHolds::Either);
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    hold(1, SlotHolds::Last);
+    assert!(same(PrefetchLookups::now(&run), apart));
+    assert!(!same(PrefetchLookups::unknown(&run), apart));
+    // Loads that look up no taxid write nothing either way.
+    assert!(same(PrefetchLookups::now(&run), [(0, &[]), (second, &[])]));
+    // After a batch's prefetch: the slots as its prefetch began, for the reports of one batch.
+    assert!(!same(PrefetchLookups::after_prefetch(&run, 1), apart));
+    run.note_prefetch(&db);
+    assert!(same(PrefetchLookups::after_prefetch(&run, 1), apart));
+    assert!(!same(PrefetchLookups::after_prefetch(&run, 2), apart));
+    hold(1, SlotHolds::Other);
+    assert!(same(PrefetchLookups::after_prefetch(&run, 1), apart));
+    assert!(!same(PrefetchLookups::now(&run), apart));
+    // A taxonomy database that writes texts of opening (`bad_magic`): one volume where both loads
+    // look a taxid up, as the run's first lookup comes at either; never by the lookups before.
+    let db = db_search("ids/pdup_ab", Some(&variant("bad_magic")), &cwd);
+    let texts = LookupTexts::of(&db);
+    assert!(texts.open);
+    let run = TaxdbRun::default();
+    let same = |loads: [(u32, &[i32]); 2]| PrefetchLookups::now(&run).same_texts(&db, texts, loads);
+    assert!(same([(0, &[5]), (0, &[6])]));
+    assert!(!same([(0, &[5]), (0, &[])]));
+    assert!(!same([(0, &[5]), (second, &[5])]));
+    assert!(same([(0, &[]), (second, &[])]));
+    // A taxonomy cache collision (`tm_cache150`: a volume holds 99990 and 150, of one slot) keeps
+    // the answer of the texts that the loads can write: the order of the loads decides them.
+    let db = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    run.volume_lookups
+        .lock()
+        .unwrap()
+        .offset_slots
+        .entry(0)
+        .or_default()
+        .holds = SlotHolds::Last;
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(!lookups.same_texts(&db, texts, [(0, &[last]), (1, &[last])]));
+        assert!(!lookups.same_texts(&db, texts, [(0, &[last]), (0, &[last])]));
+    }
+}
+
+#[test]
+fn the_shared_check_takes_a_holder_of_the_subjects_volume_with_its_taxids() {
+    // Line DBID item pcnc (RG-D bp-taxgate's rows `db.o4b2_10.bp.pshare.6qe` and `.6qe.b1`):
+    // `pshare_t5` is one volume, every sequence with taxid 99990, whose lookup in
+    // `offset_last_past_end` writes the offset error; `lcl|555` is the id of its first sequence
+    // and a line of its second. NCBI's prefetch loads one for the other's Seq-align id, whose
+    // lookups in that volume write what the subject's own load writes.
+    use crate::report::db_subject::{HitLoad, LoadsBefore, ScopeWalk};
+    let cwd = empty_cwd("holder_volume");
+    let db = db_search(
+        "ids/pshare_t5",
+        Some(&variant("offset_last_past_end")),
+        &cwd,
+    );
+    let headers = HeaderReader::new(&db, false);
+    let parsed: Vec<_> = [0, 1]
+        .map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => (ordinal, subject),
+                _ => panic!("pshare_t5 {ordinal}: a sequence with parsed Seq-ids"),
+            },
+        )
+        .into();
+    let loads = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
+        parsed
+            .iter()
+            .map(|(ordinal, subject)| (*ordinal as usize, &**subject)),
+    );
+    let shown: Vec<_> = parsed
+        .iter()
+        .filter(|(ordinal, _)| matches!(loads[&(*ordinal as usize)], HitLoad::Shown(_)))
+        .collect();
+    assert_eq!(shown.len(), 1, "{loads:?}");
+    let (ordinal, subject) = shown[0];
+    let load = loads[&(*ordinal as usize)];
+    let HitLoad::Shown(holder) = load else {
+        unreachable!()
+    };
+    let holder = holder.holder().expect("pshare_t5: the holder");
+    let held = defline_set_taxids(&db.defline_set(holder.ordinal()).unwrap());
+    // The texts that the two loads can write differ (each looks the taxid up)...
+    assert!(LookupTexts::of(&db).differ(&subject.volume_taxids(), &held));
+    // ...but not in one volume: the check takes it, after any lookups or none.
+    let run = TaxdbRun::default();
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        check_prefetched_parsed(&db, subject, load, (*ordinal, lookups), false, "BLASTP")
+            .unwrap_or_else(|error| panic!("pshare_t5 {ordinal}: {error:#}"));
+    }
 }

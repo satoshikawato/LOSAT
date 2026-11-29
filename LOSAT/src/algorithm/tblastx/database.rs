@@ -1253,10 +1253,13 @@ pub(crate) fn reported_subjects(
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    // The lookups that the batches' loads meet (`shared::PrefetchLookups`).
+    let lookups = shared::PrefetchLookups::after_prefetch(&database.taxdb, spans.len());
     let holders = shared::ShownHolders::new(
         &database.db,
         crate::blastinput::app::Program::Tblastx,
         database.program,
+        lookups,
     );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
@@ -1307,7 +1310,7 @@ pub(crate) fn reported_subjects(
                     written.load,
                     false,
                     taxdb,
-                    written.ordinal,
+                    (written.ordinal, lookups),
                     written.seen_by_scope(seen_all.contains(&ordinal)),
                     database.program,
                 )?;

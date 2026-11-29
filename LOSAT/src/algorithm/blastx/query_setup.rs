@@ -230,15 +230,28 @@ pub(crate) fn matrix_error_message(records: &[FastaRecord], options: &ResolvedOp
 /// blast_types.hpp:295-304), as TBLASTX's (`tblastx/blast_engine/run_impl.rs`) and TBLASTN's
 /// (`tblastn/stage_d_pipeline.rs`): the text of `common::unknown_matrix::unknown_matrix_message_of`.
 pub(crate) fn unknown_matrix_message(records: &[FastaRecord]) -> String {
-    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(records.iter().map(
-        |record| {
-            if record.sequence.is_empty() {
-                vec![crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string()]
-            } else {
-                Vec::new()
+    unknown_matrix_message_with(records, |_| None)
+}
+
+/// `unknown_matrix_message` of the batch `records` whose query `at` (counted in the batch) may
+/// repeat the ids of an earlier record (`repeat`): a query read past that record's end keeps the
+/// failure of its read (`query_batch::RepeatQuery::message`) in place of the message of its
+/// letters, which NCBI never reads.
+pub(crate) fn unknown_matrix_message_with(
+    records: &[FastaRecord],
+    repeat: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
+) -> String {
+    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
+        records.iter().enumerate().map(|(at, record)| {
+            match repeat(at).and_then(crate::blastinput::query_batch::RepeatQuery::message) {
+                Some(message) => vec![message],
+                None if record.sequence.is_empty() => {
+                    vec![crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string()]
+                }
+                None => Vec::new(),
             }
-        },
-    ))
+        }),
+    )
 }
 
 pub fn prepare_queries(

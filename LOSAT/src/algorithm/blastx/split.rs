@@ -415,6 +415,9 @@ fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32
         to: end,
     };
     let offset = whole.placement().offset;
+    if let Some(repeat) = whole.repeat_runs() {
+        return repeat_chunk_masks(repeat, &part, offset);
+    }
     let masks = match whole
         .source
         .as_deref()
@@ -449,6 +452,34 @@ fn x_chunk_masks(whole: &FastaRecord, start: usize, end: usize) -> Vec<(i32, i32
         }
     };
     masks
+        .into_iter()
+        .map(|mask| (mask.start as i32, mask.end as i32 - 1))
+        .collect()
+}
+
+/// `x_chunk_masks` of a query whose ids repeat an earlier record's (`input::RepeatRuns`), whose
+/// source holds that record's letters: the runs of its own whole record as those of a record that
+/// keeps its whole letters (the chunk's letters in the record and the one before them), none for a
+/// query read past that record's end.
+fn repeat_chunk_masks(
+    repeat: &crate::algorithm::blastx::input::RepeatRuns,
+    part: &ChunkQuery,
+    offset: usize,
+) -> Vec<(i32, i32)> {
+    if !repeat.searched {
+        return Vec::new();
+    }
+    let from = (part.from + offset).saturating_sub(1);
+    let to = part.to + offset;
+    let runs: Vec<MaskedInterval> = repeat
+        .runs
+        .iter()
+        .filter_map(|&(left, right)| {
+            let (left, end) = ((left as usize).max(from), (right as usize + 1).min(to));
+            (left < end).then(|| MaskedInterval::new(left, end))
+        })
+        .collect();
+    restrict_record_masks(&runs, part, offset)
         .into_iter()
         .map(|mask| (mask.start as i32, mask.end as i32 - 1))
         .collect()

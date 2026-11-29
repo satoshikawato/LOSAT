@@ -675,11 +675,12 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "",
         losat_err: "BL2SEQ_LEGACY set",
     },
-    // `PRE_FETCH_SEQS_LIMIT=2147483647` at outfmt 0: NCBI loads every subject sequence ahead,
-    // from NCBI's servers where the database lacks one (here it has them all).
+    // `PRE_FETCH_SEQS_LIMIT=2147483647` at outfmt 8: NCBI loads every subject sequence ahead,
+    // which it does not do without the variable, from NCBI's servers where the database lacks
+    // one (here it has them all).
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_pw_prefetch_max",
+        name: "refused_of8_prefetch_max",
         kind: "Prefetch",
         ncbi_status: 0,
         ncbi_err: "",

@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use super::refusals::{Refusal, PAIRWISE_FORMATS};
+use super::refusals::PAIRWISE_FORMATS;
 use super::tabular::{
     formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
     BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
@@ -199,12 +199,9 @@ pub(super) fn print_object(
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:430, 455
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-734
     // The prefetch reads `PRE_FETCH_SEQS_LIMIT` after `PrintProlog`: `INT_MAX` loads every
-    // subject through NCBI's data loaders (refused before any byte, as for the other formats),
-    // a value that is no integer ends the run after the prolog.
+    // subject as no value does in these formats (`s_PreFetchSeqs`), a value that is no integer
+    // ends the run after the prolog.
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
-    if matches!(prefetch_limit, Ok(Some(i32::MAX))) {
-        return Err(Refusal::Prefetch.into());
-    }
 
     let queries: Vec<QueryEntry<'_>> = request
         .queries

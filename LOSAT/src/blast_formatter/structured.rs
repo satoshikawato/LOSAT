@@ -22,7 +22,7 @@ use super::archive::{
 };
 use super::formatter_options::FormatterOptions;
 use super::pairwise::{pairwise_covered, subject_range};
-use super::refusals::{Refusal, STRUCTURED_FORMATS};
+use super::refusals::STRUCTURED_FORMATS;
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     prefetch_maps, prefetch_reads, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
@@ -420,11 +420,6 @@ impl Document {
         if set_titles(args.queries) {
             return Err(refused("a title on the Bioseq-set of the queries"));
         }
-        // Check `PRE_FETCH_SEQS_LIMIT=INT_MAX` before writing any prolog byte; non-numeric values
-        // are checked after `PrintProlog` (D14).
-        if matches!(prefetch_seqs_limit(), Ok(Some(i32::MAX))) {
-            return Err(Refusal::Prefetch.into());
-        }
         let ptype = program_type(program);
         let nucleotide = ptype.blastn;
         let protein_subjects = !ptype.subject_nucleotide;
@@ -583,11 +578,9 @@ impl Document {
             self.head.update_matrix(&matrix)?;
         }
 
-        // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`).
+        // Prefetch: runs per object after prolog (`blast_formatter.cpp:455`); a value that is no
+        // integer ends the run there (D14). `INT_MAX` loads as no value does (`s_PreFetchSeqs`).
         let prefetch_limit = prefetch_seqs_limit()?;
-        if prefetch_limit == Some(i32::MAX) {
-            return Err(Refusal::Prefetch.into());
-        }
 
         // XML2/JSON objects 2..N add each object's query scope via `CScope::AddScope` at priority
         // 9 before `PrintOneResultSet` (`blast_formatter.cpp:486`, `scope_impl.cpp:206-216`).

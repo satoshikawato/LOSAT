@@ -57,10 +57,12 @@ pub(crate) enum Refusal {
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
     FatalMessage,
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 4, 8, 9, 12):
-    /// NCBI's blast_formatter then loads each subject of the results through its data loaders
-    /// (its BLAST database loader, or NCBI's servers where the database or the subjects lack
-    /// one), which may post their own texts (decision C3-1 of line RG).
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with output format 8, 9 or 12: NCBI's blast_formatter
+    /// then loads each subject of the results through its data loaders (its BLAST database
+    /// loader, or NCBI's servers where the database or the subjects lack one), which may post
+    /// their own texts (decision C3-1 of line RG), where it loads none without the variable
+    /// (`s_IsPrefetchFormat`). In the other formats `INT_MAX` loads as no value does
+    /// (`s_PreFetchSeqs`, blast_app_util.cpp:728-734; probe 5A2-1 F1).
     Prefetch,
     /// An archive of the mapper (its task, `mapr2g`), whose name NCBI's formatter maps back to
     /// the mapper; NCBI's programs write no such archive (PHI-BLAST's archives end with NCBI's
@@ -133,7 +135,7 @@ impl Refusal {
             ),
             Refusal::Prefetch => format!(
                 "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ loads the subject \
-                 sequences of output formats 0 to 4, 8, 9 and 12 ahead (from NCBI's servers where the \
+                 sequences of output formats 8, 9 and 12 ahead (from NCBI's servers where the \
                  database lacks one), is not supported by LOSAT's {}",
                 super::PROGRAM
             ),

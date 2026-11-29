@@ -582,7 +582,7 @@ prefetch_0_0	PRE_FETCH_SEQS_LIMIT=0 -archive in/db.asn
 prefetch_1_0	PRE_FETCH_SEQS_LIMIT=1 -archive in/batch.asn
 out_full_bn_0	-archive in/bn.asn -out /dev/full
 out_full_db_0	-archive in/db.asn -out /dev/full
-refused_pw_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn
+pw_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn
 refused_pw_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn
 refused_pw_rpstblastn	-archive in/rtn.asn
 qa1_subject	-archive in/bn.asn -outfmt 1
@@ -1313,3 +1313,17 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from of5_prefetch_max on (line RG-F3 PR 5a2, agent 5A2-1 of ad-RG-F3-18, 2026-11-30): PRE_FETCH_SEQS_LIMIT=2147483647, which NCBI's prefetch takes as no value in every format but 8, 9, 11 and 12, at the structured, pairwise and query-anchored formats (refused at 8). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/5a2/tools/freeze_ncbi.py, every NCBI run twice with identical bytes under unshare -rn.
+of5_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 5
+of13_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 13 -out @OUT@/db.json
+of14_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 14 -out @OUT@/db.xml
+of15_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 15
+of16_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 16
+of5_prefetch_max_plus	PRE_FETCH_SEQS_LIMIT=+2147483647 -archive in/db.asn -outfmt 5
+of5_prefetch_max_subject	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -outfmt 5
+of14_prefetch_max_subject	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -outfmt 14 -out @OUT@/s.xml
+of16_prefetch_max_subject	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -outfmt 16
+of16_prefetch_1	PRE_FETCH_SEQS_LIMIT=1 -archive in/batch.asn -outfmt 16
+pw_prefetch_max_html	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -html
+qa1_prefetch_max_subject	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -outfmt 1
+refused_of8_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 8

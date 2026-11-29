@@ -43,10 +43,11 @@ fn test_cutoff_score_max_from_evalue() {
     assert!(cutoff_score_max > 0);
 
     // With E at kSmallFloat, K * searchsp / E overflows for a search space of 1e12:
-    // NCBI's (Int4) of infinity is INT_MIN on x86-64, and the cutoff stays 1.
+    // under PD-LOSAT-NCBI-DEFECTS exception 8 (Owner 2026-11-28, Q-ETOS8=B), BLASTN uses the
+    // finite mathematical value ceil((ln K + ln searchsp - ln E) / Lambda).
     assert_eq!(
         cutoff_score_max_from_evalue(1e-300, 1_000_000_000_000, &gapped_params),
-        1
+        1137
     );
 }
 

@@ -789,7 +789,7 @@ impl HitPosts {
         subject: u32,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
-        if hit.lookup_throws.is_some() {
+        if hit.lookup_throws.is_some() || hit.unloaded {
             return Ok(());
         }
         self.mark(at, subject, post)
@@ -1201,32 +1201,6 @@ impl<'a> QueryWarnings<'a> {
         write_html_post(report, self.html_posts_sink(), text)
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3410-3412
-    /// Writes `line`, what NCBI's formatter writes to the process's standard error itself in a
-    /// `-html` report (`InitConfig`'s `REGISTRY:` line, not a post), after the report written so
-    /// far (`report`, LOSAT's flush: it reaches its stream): with C's `fprintf` to `stderr`, which
-    /// does not flush `cout`, so in a pipe of both streams the line comes before the bytes that
-    /// NCBI's buffer holds since its last flush (`ostream::c_stderr_write`: the prolog's last
-    /// `NcbiEndl`, line RG T4a2 fix round 2, review c C4, probes `T/t4/fix2/out/c4.*`; the footer's
-    /// `NcbiEndl` of a first query without hits, review e S1, probes
-    /// `T/t4/review_t4a2_e/out/nh1.*`, `nhx.*`). On the command line it is the process's C
-    /// `stderr` (`c_stderr_write`; the terminal where the run's messages follow `-logfile`, tblastx:
-    /// NCBI's posts go to the file, its own line to the terminal), apart from the run's
-    /// diagnostics; a library call has no C `stderr` of its own: the sink of the report's posts
-    /// (`html_posts_sink`).
-    pub fn html_stderr_line(&mut self, line: &[u8], report: &mut dyn Write) -> io::Result<()> {
-        if line.is_empty() {
-            return Ok(());
-        }
-        report.flush()?;
-        if crate::cli::is_command_line_run() {
-            return crate::report::ostream::c_stderr_write(line);
-        }
-        let sink = self.html_posts_sink();
-        sink.write_all(line)?;
-        sink.flush()
-    }
-
     /// The report of query `query` reads subject `subject` here (`ReadCursor::subject_read`),
     /// after the report written so far (`report`).
     pub fn subject_read(
@@ -1287,16 +1261,15 @@ impl<'a> QueryWarnings<'a> {
     /// These warnings for the report of the search's `report`th format (from 0), whose `-html`
     /// id links call `InitConfig` as a run of that format alone calls it
     /// (`formatter_registry::InitConfig::call_posts`): the first call of each report writes the
-    /// call's posts and its `GETURL_DEBUG` line (NCBI's `m_Reg` is a static of the process, which
-    /// a run of one format has; line RG T4a2 fix round 2, review c C3 = review d D5, a library
-    /// call of formats 0 and 0).
+    /// call's posts (NCBI's `m_Reg` is a static of the process, which a run of one format has;
+    /// line RG T4a2 fix round 2, review c C3 = review d D5, a library call of formats 0 and 0).
     pub fn for_report(mut self, report: usize) -> Self {
         self.report = report;
         self
     }
 
     /// These warnings with `posts` (`Some`) as the sink of the posts of a `-html` report's reads
-    /// of NCBI's formatter registries (`html_post`, `html_stderr_line`; the prologs' references
+    /// of NCBI's formatter registries (`html_post`; the prologs' references
     /// post through `html_posts_sink`), where `sink` takes texts that the call writes elsewhere:
     /// the repeats of a later search of a library call (`ReportOutputs::html_posts`) and the
     /// standard error of a later format of BLASTX (`algorithm::blastx::local`), so that each
@@ -1418,7 +1391,15 @@ impl Write for TiedDiagnostics<'_> {
         self.sink.write_all(buf)
     }
 
+    /// A flush of `cerr` flushes its tie first too: the search strategy of
+    /// `-export_search_strategy -` (`ostream::CoutStrategy`), which NCBI inserts into the report's
+    /// `cout`, flushes here before its first insertion, so that what LOSAT's writer `report` holds
+    /// of the report before it reaches the report's stream first.
     fn flush(&mut self) -> io::Result<()> {
+        if !self.flushed {
+            self.report.flush()?;
+            self.flushed = true;
+        }
         self.sink.flush()
     }
 }
@@ -1746,11 +1727,55 @@ pub fn missing_length_error() -> String {
     setup_error("Cannot get sequence length")
 }
 
-/// The text of the set-up's error of one query whose one message is `message`: its severity
-/// (`Warning`) and a space after it (`TSearchMessages::ToString`, cited at
-/// `invalid_residues_error`).
-fn setup_error(message: &str) -> String {
-    format!("Warning: {message} ")
+/// The text of the set-up's error of one query whose one message is the warning `message`
+/// (`push_search_message`).
+pub(crate) fn setup_error(message: &str) -> String {
+    let mut text = Vec::with_capacity(message.len() + 10);
+    push_search_message(
+        &mut text,
+        crate::ncbi_exception::Severity::Warning,
+        message.as_bytes(),
+    );
+    String::from_utf8(text).expect("a text between two ASCII parts is UTF-8")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1012-1025
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_types.hpp:180-186
+/// Appends to `text` one message of NCBI's `TSearchMessages::ToString`, the text of the set-up
+/// error of a query batch: the message's severity (`CSearchMessage::GetMessage` puts it first), its
+/// text `message`, and a space after it. The one producer of that item (`setup_error`,
+/// `each_query_error`, the set-up errors of BLASTN's Karlin-Altschul blocks and of a matrix the
+/// score block cannot load).
+pub(crate) fn push_search_message(
+    text: &mut Vec<u8>,
+    severity: crate::ncbi_exception::Severity,
+    message: &[u8],
+) {
+    text.extend_from_slice(match severity {
+        crate::ncbi_exception::Severity::Warning => b"Warning: ",
+        crate::ncbi_exception::Severity::Error => b"Error: ",
+    });
+    text.extend_from_slice(message);
+    text.push(b' ');
+}
+
+/// NCBI's engine error (exit 3) of a query batch whose set-up stops with the warning `message`
+/// posted for each of its `queries` searched queries (`push_search_message`; `BLAST engine error:`,
+/// `blastinput::app::engine_error`): the masks of the batch that its every query's set-up makes
+/// again and fails the same way (the repeat search's error, `blastn::repeat_filter::batch_error`;
+/// WindowMasker's, `blastn::window_masker::batch_error`; a read past a repeated record's earlier
+/// record by DUST or WindowMasker, `blastinput::query_batch::QueryMasks`), or a batch whose queries
+/// all have no letters (`Sequence contains no data`).
+pub(crate) fn each_query_error(message: &[u8], queries: usize) -> crate::cli::NativeError {
+    let mut messages = Vec::with_capacity(queries * (message.len() + 10));
+    for _ in 0..queries {
+        push_search_message(
+            &mut messages,
+            crate::ncbi_exception::Severity::Warning,
+            message,
+        );
+    }
+    crate::blastinput::app::engine_native_error(&messages)
 }
 
 /// The list of residue positions of NCBI's `GetSequenceProtein` messages: the first, then up to

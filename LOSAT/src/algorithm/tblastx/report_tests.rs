@@ -61,7 +61,7 @@ fn rows_keep_the_seqalign_identities_of_their_hsps() {
         &placements,
         None,
     );
-    let counts: Vec<(usize, usize)> = rows
+    let counts: Vec<(usize, i64)> = rows
         .iter()
         .map(|row| (row.hit.num_ident, row.seqalign_num_ident))
         .collect();
@@ -541,10 +541,7 @@ fn the_structured_formats_read_no_displayed_counts_and_write_no_query_warnings()
     // taxpf-1).
     let seq_annots = |number| {
         crate::algorithm::common::database::seq_annots_prefetch(Some(
-            crate::algorithm::common::database::PrefetchFormat::of(
-                number,
-                crate::report::archive::options::RequestKind::Tblastx,
-            ),
+            crate::algorithm::common::database::PrefetchFormat::of(number, false),
         ))
     };
     for (outfmt, prefetches) in [

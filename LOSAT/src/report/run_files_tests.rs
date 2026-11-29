@@ -703,35 +703,52 @@ fn a_strategy_name_sees_registered_and_read_files_outside_the_view() {
 /// on the command line (NCBI 2.17.0 blastp with both `/var/run/../tmp/X`: the log `/var/tmp/X`, as
 /// NCBI reads `-logfile` lexically, and the strategy file `/tmp/X`, which the system opens as
 /// typed, `/var/run` being `/run`): neither is the other's, each under its own name in the run and
-/// in the *start*. Without the link, one name is one file (the strategy file is the log's).
+/// in the *start*. Without the link, one name is one file (line WQA D37, NCBI 2.17.0 blastp
+/// `-logfile L -export_search_strategy L`): the log, opened first, appends; the strategy file
+/// empties it and writes from its start, and the file is the strategy file.
 #[test]
 fn a_log_and_a_strategy_of_one_name_after_a_link_are_two_files() {
-    for (name, log_name, strategy) in [
-        ("/var/run/../tmp/X", "/var/tmp/X", strategy_file(b"/tmp/X")),
-        ("/tmp/X", "/tmp/X", StrategyTarget::OtherFile("logfile")),
+    for (name, log_name, made) in [
+        (
+            "/var/run/../tmp/X",
+            "/var/tmp/X",
+            vec![
+                (
+                    "export_search_strategy",
+                    "/tmp/X".to_string(),
+                    "requests".to_string(),
+                ),
+                ("logfile", "/var/tmp/X".to_string(), "log\n".to_string()),
+            ],
+        ),
+        (
+            "/tmp/X",
+            "/tmp/X",
+            vec![(
+                "export_search_strategy",
+                "/tmp/X".to_string(),
+                "requests".to_string(),
+            )],
+        ),
     ] {
-        let kept = Arc::new(Kept::default());
-        let files = RunFiles::receiver(kept.clone());
-        let log = [RunFileName {
-            option: "logfile",
-            name: OsStr::new(name),
-        }];
-        assert_eq!(
-            named(files.strategy_target(OsStr::new(name), &log)),
-            strategy,
-            "{name:?}"
-        );
+        let labeled = Arc::new(Labeled::default());
+        let files = RunFiles::receiver(labeled.clone());
         let Ok(log @ DiagTarget::Stream(_)) = files.log_target(Some(OsStr::new(name))) else {
             panic!("{name:?}: a -logfile file");
         };
-        log.write_text(b"log", &mut io::sink());
+        log.write_text(b"log\n", &mut io::sink());
+        let StrategyTarget::File(file) = files.strategy_target(OsStr::new(name), &[]) else {
+            panic!("{name:?}: a strategy file");
+        };
+        assert_eq!(file.name(), b"/tmp/X", "{name:?}");
+        let mut strategy = files
+            .open_file(&file, Opening::Create, RunFileOption::ExportSearchStrategy)
+            .unwrap();
+        strategy.write_all(b"requests").unwrap();
+        drop(strategy);
         drop(log);
         files.end().unwrap();
-        assert_eq!(
-            *kept.files.lock().unwrap(),
-            [(log_name.as_bytes().to_vec(), b"log".to_vec())],
-            "{name:?}"
-        );
+        assert_eq!(labeled.files(), made, "{name:?}");
         assert_eq!(
             RunFiles::log_host_name(OsStr::new(name)).as_deref(),
             Some(log_name.as_bytes()),
@@ -836,10 +853,10 @@ fn a_strategy_name_a_log_name_and_an_output_name_are_one_reading() {
     }
 }
 
-/// A strategy name that is the file of another option of the run, as the system resolves both
-/// (`-query`, `-subject` and `-window_masker_db` as typed, `-logfile` as NCBI reads it), with
-/// either name climbing more: LOSAT Web's refusal names the option. The standard input (`-`) and
-/// NCBI's special log names are no file of the run.
+/// A strategy name that is the file of an option whose file the search reads, as the system
+/// resolves both (`-query`, `-subject` and `-window_masker_db` as typed), with either name
+/// climbing more: LOSAT Web's refusal names the option. The standard input (`-`) is no file of the
+/// run.
 #[test]
 fn a_strategy_name_of_another_file_of_the_run_names_its_option() {
     use StrategyTarget as T;
@@ -887,30 +904,59 @@ fn a_strategy_name_of_another_file_of_the_run_names_its_option() {
         ),
         ("./-", vec![("query", "-")], file("-")),
         (
-            "run.log",
-            vec![("logfile", "run.log")],
-            T::OtherFile("logfile"),
-        ),
-        (
-            "run.log",
-            vec![("logfile", " run.log")],
-            T::OtherFile("logfile"),
-        ),
-        ("logs", vec![("logfile", "logs/")], T::OtherFile("logfile")),
-        (
-            "../run.log",
-            vec![("logfile", "../run.log")],
-            T::OtherFile("logfile"),
-        ),
-        ("run.log", vec![("logfile", "../run.log")], file("run.log")),
-        ("./-", vec![("logfile", "-")], file("-")),
-        (
             "wm.obinary",
             vec![("window_masker_db", "wm.obinary")],
             T::OtherFile("window_masker_db"),
         ),
     ] {
         assert_eq!(target(name, &others), read, "{name:?} {others:?}");
+    }
+}
+
+/// A strategy name that is the file of `-logfile`, as NCBI reads the log's name (a leading space
+/// and a final `/` dropped, `..` read as written), is one file with it (line WQA D37; NCBI 2.17.0
+/// blastp `-logfile L -export_search_strategy L`): the log, opened first, appends; the strategy file
+/// empties the file and writes from its start, so the file is the strategy file. Another file is
+/// two files, and NCBI's special log names (`-`) make no file of the log.
+#[test]
+fn a_strategy_name_of_the_log_s_file_is_one_file_with_it() {
+    let strategy = |name: &str| {
+        (
+            "export_search_strategy",
+            name.to_string(),
+            "requests".to_string(),
+        )
+    };
+    for (log_name, name, made) in [
+        ("run.log", "run.log", vec![strategy("run.log")]),
+        (" run.log", "run.log", vec![strategy("run.log")]),
+        ("logs/", "logs", vec![strategy("logs")]),
+        ("../run.log", "../run.log", vec![strategy("../run.log")]),
+        (
+            "../run.log",
+            "run.log",
+            vec![
+                strategy("run.log"),
+                ("logfile", "../run.log".to_string(), "log\n".to_string()),
+            ],
+        ),
+        ("-", "./-", vec![strategy("-")]),
+    ] {
+        let labeled = Arc::new(Labeled::default());
+        let files = RunFiles::receiver(labeled.clone());
+        let log = files.log_target(Some(OsStr::new(log_name))).unwrap();
+        log.write_text(b"log\n", &mut io::sink());
+        let StrategyTarget::File(file) = files.strategy_target(OsStr::new(name), &[]) else {
+            panic!("{name:?}: a strategy file");
+        };
+        let mut opening = files
+            .open_file(&file, Opening::Create, RunFileOption::ExportSearchStrategy)
+            .unwrap();
+        opening.write_all(b"requests").unwrap();
+        drop(opening);
+        drop(log);
+        files.end().unwrap();
+        assert_eq!(labeled.files(), made, "{log_name:?} {name:?}");
     }
 }
 

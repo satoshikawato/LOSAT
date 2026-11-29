@@ -693,7 +693,7 @@ fn a_receiver_refuses_the_standard_streams_and_what_it_has_no_file_for() {
         ("-", "-export_search_strategy - (the search strategy on the standard output, between the parts of the report) is not supported by LOSAT's BLASTX; give a file name"),
         ("/dev/stdout", "an -export_search_strategy file that is also the output (-out or the standard output) is not supported by LOSAT's BLASTX: NCBI writes both through separate streams and the file's bytes follow the order of their flushes"),
         ("/dev/stderr", "-export_search_strategy /dev/stderr (a device or a file of the system, where the run has no file) is not supported in the browser; give a file name of the run's own"),
-        ("./q.fa", "-export_search_strategy ./q.fa (the file of -query too, whose bytes the command line's strategy file replaces or mixes with its own) is not supported in the browser; give a file name of the run's own"),
+        ("./q.fa", "-export_search_strategy ./q.fa (the file of -query too, which the command line's strategy file empties before the search reads it) is not supported in the browser; give a file name of the run's own"),
     ] {
         let file = open(name).unwrap();
         assert_eq!(file.refusal.as_deref(), Some(refusal), "{name}");
@@ -781,7 +781,8 @@ fn the_panic_hook_does_not_wait_for_a_lock_its_own_thread_holds() {
 /// (line WQA D19 round R1, line RG item F1w-r2): when `out` does not exist, `-logfile out/x.asn`
 /// stays on stderr (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, as the
 /// command line opens neither; when `out` exists in the run's files, `-logfile out/x.asn` opens that
-/// file and the strategy is refused as the file of `-logfile`.
+/// file and the strategy file is that file too, one file of the run as on the command line (line
+/// WQA D37: the run's table, `RunFiles::open_file`), not LOSAT Web's refusal.
 #[test]
 fn strategy_target_reads_logfile_against_runs_files() {
     struct WithRegistered(Vec<Vec<u8>>);
@@ -793,13 +794,14 @@ fn strategy_target_reads_logfile_against_runs_files() {
             &self.0
         }
     }
-    let others = [RunFileName {
-        option: "logfile",
-        name: std::ffi::OsStr::new("out/x.asn"),
-    }];
+    let log = |files: &RunFiles| files.log_target(Some(std::ffi::OsStr::new("out/x.asn")));
     let without_out = RunFiles::receiver(Arc::new(WithRegistered(Vec::new())));
-    let error = create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &others)
-        .unwrap_err();
+    assert!(matches!(
+        log(&without_out),
+        Ok(crate::blastinput::ncbi_environment::DiagTarget::Stderr)
+    ));
+    let error =
+        create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &[]).unwrap_err();
     let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native.exit, 1);
     assert_eq!(
@@ -808,20 +810,20 @@ fn strategy_target_reads_logfile_against_runs_files() {
     );
 
     let with_out = RunFiles::receiver(Arc::new(WithRegistered(vec![b"out/keep".to_vec()])));
-    let refused =
-        create_strategy_file_in(&with_out, Path::new("out/x.asn"), "TBLASTX", &others).unwrap();
-    assert_eq!(
-        refused.refusal.as_deref(),
-        Some(
-            "-export_search_strategy out/x.asn (the file of -logfile too, whose bytes the \
-             command line's strategy file replaces or mixes with its own) is not supported in \
-             the browser; give a file name of the run's own"
-        )
-    );
+    let log_file = log(&with_out).unwrap();
+    assert!(matches!(
+        log_file,
+        crate::blastinput::ncbi_environment::DiagTarget::Stream(_)
+    ));
+    let shared =
+        create_strategy_file_in(&with_out, Path::new("out/x.asn"), "TBLASTX", &[]).unwrap();
+    assert_eq!(shared.refusal, None);
+    assert!(matches!(shared.target, StrategyTarget::Received(_)));
+    drop((shared, log_file));
     // Any other file of the run's files is LOSAT Web's refusal, at NCBI's first request; a folder
     // of them is NCBI's error.
     let existing =
-        create_strategy_file_in(&with_out, Path::new("out/keep"), "TBLASTX", &others).unwrap();
+        create_strategy_file_in(&with_out, Path::new("out/keep"), "TBLASTX", &[]).unwrap();
     assert_eq!(
         existing.refusal.as_deref(),
         Some(
@@ -831,7 +833,7 @@ fn strategy_target_reads_logfile_against_runs_files() {
         )
     );
     assert!(matches!(existing.target, StrategyTarget::None));
-    let folder = create_strategy_file_in(&with_out, Path::new("out"), "TBLASTX", &others);
+    let folder = create_strategy_file_in(&with_out, Path::new("out"), "TBLASTX", &[]);
     assert!(folder
         .unwrap_err()
         .downcast_ref::<crate::cli::NativeError>()

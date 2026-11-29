@@ -704,3 +704,67 @@ test('a file that -logfile and -out_pssm both name is the PSSM file, saved as th
     expect(saved.bytes.equals(readFileSync(join(directory, 'L'))), "psiblast -logfile L -out_pssm L: the CLI's file L").toBe(true);
   }
 });
+
+// A search strategy file of the name of another file that the run writes is that one file of the run too, as on the
+// command line (line WQA D37): blastp `-logfile L -export_search_strategy L` gives the CLI's strategy file `L` (NCBI
+// 2.17.0 opens the log first; the strategy file empties it and writes its requests), and psiblast
+// `-export_search_strategy S -out_pssm S` the CLI's PSSM file `S` (the PSSM file removes the strategy's file and makes
+// another). Each is shown and saved once, under the option whose bytes it holds. Before, the run was refused as the file
+// of the other option.
+test('a file that -export_search_strategy and -logfile or -out_pssm both name is the CLI\'s file of the run', async ({ page, browserName }, testInfo) => {
+  if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The bytes of the files: ${NO_NATIVE_REASON}` });
+  const query = readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta/psiblast/q1b_gi.faa'), 'utf8');
+  const subject = readFileSync(join(REPOSITORY, 'LOSAT/tests/fasta/psiblast/q1_subj_ids.faa'), 'utf8');
+  await program(page, 'blastp');
+  await paste(page, 'query', query);
+  await paste(page, 'subject', subject);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-logfile L -export_search_strategy L');
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  const tab = page.getByTestId('format-run-files');
+  await expect(tab).toHaveText('-export_search_strategy L');
+  await tab.click();
+  await expect(page.getByTestId('run-file-download-1')).toHaveCount(0);
+  const file = page.getByTestId('run-file-0');
+  await expect(file.getByTestId('run-file-name')).toHaveText('L');
+  await expect(file.getByTestId('run-file-text')).toContainText('Blast4-request ::= {');
+  await shoot(page.getByTestId('results-outputs'), '10-outputs-log-strategy', browserName);
+  const strategy = await downloaded(page, () => page.getByTestId('run-file-download-0').click());
+  expect(strategy.name).toMatch(/^losat-run1-blastp-.*Z\.export_search_strategy\.L$/);
+
+  // On a page of its own: its run is run 1.
+  await openSearch(page);
+  await program(page, 'psiblast');
+  await paste(page, 'query', query);
+  await paste(page, 'subject', subject);
+  await openParameters(page);
+  await page.getByTestId('param-num_iterations').fill('2');
+  await page.getByTestId('param-out_pssm').fill('S');
+  await page.getByTestId('param-save_pssm_after_last_round').check();
+  await page.getByTestId('param-extra').fill('-export_search_strategy S');
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  await expect(tab).toHaveText('-out_pssm S');
+  await tab.click();
+  await expect(page.getByTestId('run-file-download-1')).toHaveCount(0);
+  await expect(page.getByTestId('run-file-0').getByTestId('run-file-name')).toHaveText('S');
+  const pssm = await downloaded(page, () => page.getByTestId('run-file-download-0').click());
+  expect(pssm.name).toMatch(/^losat-run1-.*Z\.out_pssm\.S$/);
+  if (NATIVE !== undefined) {
+    const directory = nativeDirectory(query, subject);
+    const blastp = spawnSync(NATIVE, ['blastp', '-query', 'query.fa', '-subject', 'subject.fa', '-logfile', 'L', '-export_search_strategy', 'L', '-num_threads', '1'], { cwd: directory });
+    expect(blastp.status, blastp.stderr.toString('utf8')).toBe(0);
+    expect(strategy.bytes.equals(readFileSync(join(directory, 'L'))), "blastp -logfile L -export_search_strategy L: the CLI's file L").toBe(true);
+    const words = ['psiblast', '-query', 'query.fa', '-subject', 'subject.fa', '-num_iterations', '2', '-out_pssm', 'S'];
+    const psiblast = spawnSync(NATIVE, [...words, '-save_pssm_after_last_round', '-export_search_strategy', 'S', '-num_threads', '1'], { cwd: directory });
+    expect(psiblast.status, psiblast.stderr.toString('utf8')).toBe(0);
+    expect(pssm.bytes.equals(readFileSync(join(directory, 'S'))), "psiblast -export_search_strategy S -out_pssm S: the CLI's file S").toBe(true);
+  }
+});

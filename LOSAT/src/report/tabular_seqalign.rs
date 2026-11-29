@@ -296,7 +296,7 @@ impl RowPlan {
 
 /// The first and the last position (`TSeqPos`, plus strand) of `row`'s letters in `ds`: from the
 /// first to the last letter of its segments with a start, `None` where it has none.
-fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
+pub(crate) fn row_extent(ds: &PairDenseg, row: usize) -> Option<(u32, u32)> {
     let mut range: Option<(u32, u32)> = None;
     for (seg, &len) in ds.lens.iter().enumerate() {
         let Ok(start) = u32::try_from(ds.starts[seg * 2 + row]) else {
@@ -376,7 +376,7 @@ impl Sequences for LengthsOnly<'_> {
 /// `GetFrame` of the 0-based `start` of a row of strand `strand` in a sequence of `length`:
 /// `start % 3 + 1` on the plus strand, `-((length - start - 1) % 3 + 1)` on the minus strand,
 /// 0 on any other (a protein's).
-fn frame(start: i64, strand: Strand, length: i64) -> i32 {
+pub(crate) fn frame(start: i64, strand: Strand, length: i64) -> i32 {
     // `GetBioseqLength` cast to an `int`: the `TSeqPos` length cut to 32 signed bits.
     let length = i64::from(length as u32 as i32);
     match strand {

@@ -197,7 +197,7 @@ fn covered(program: EProgram) -> bool {
 /// each, else the factory's: `BLAST_GENETIC_CODE` (1) for the query; for the database 1 where the
 /// program's subjects are translated (TBLASTN, TBLASTX, PSI-TBLASTN), else 0 (`SetProgram`
 /// clears it).
-fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
+pub(super) fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
     let last = |query: bool| {
         options
             .setters

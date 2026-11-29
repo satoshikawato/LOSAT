@@ -1127,3 +1127,11 @@ of6_loc_db_rowtax_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -arc
 of6_loc_db_rowtax_tx_g	BLASTDB=in/taxdb_good -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
 of6_loc_db_rowtax_tx_b_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
 of7_loc_db_rowtax	-archive in/loc_db_rowtax.asn -outfmt 7
+# Rows from of6_loc_db_v2u_s on (line RG item F3 PR 6c, agent 6D10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d10/tools/probe6d10.py. New inputs in/loc_db_v2u*.asn and in/loc_db_uv2*.asn (in/loc_db_dup_gb.asn on in/db/s3gv, _t on in/db/s3gt): the locations gb AB000011.2 and gb AB000011 (v2u) or gb AB000011 and gb AB000011.2 (uv2), the Seq-align query ids gb AB000011 three times, of _b gb AB000011.2, AB000011.1, AB000011, of _c gb AB000011.1, AB000011, AB000011.2. An id without a version finds the latest version loaded before (the first location's AB000011.2), else the database's AB000011.1. The Seq-aligns go to the queries in runs whose ids match the run's first (of _c: AB000011.1 and AB000011, then AB000011.2), each run to the next query whose location id it matches; a run that none matches is not written.
+of6_loc_db_v2u_s	-archive in/loc_db_v2u.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_v2u_b_qseq	-archive in/loc_db_v2u_b.asn -outfmt "6 qaccver qseq qcovs"
+of7_loc_db_v2u_c	-archive in/loc_db_v2u_c.asn -outfmt 7
+of6_loc_db_uv2_s	-archive in/loc_db_uv2.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_uv2_b	-archive in/loc_db_uv2_b.asn -outfmt 7
+of6_loc_db_v2u_t_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_v2u_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_uv2_t_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_uv2_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"

@@ -23,3 +23,6 @@
   query's header (outfmt 7) the sequence that NCBI BLAST+ gives
   for its location's id when it writes that query (with an id without a version, the latest
   version that the archive's subjects loaded before). Before, such an archive was refused.
+- `losat blast_formatter` writes the taxonomy database's messages (a damaged `taxdb.bti` or
+  `taxdb.btd`) as NCBI BLAST+ 2.17.0's blast_formatter writes them, without a `[blast_formatter]`
+  prefix.

@@ -1185,8 +1185,9 @@ pub(super) struct BioseqRecords {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
 /// The subjects that the tabular rows show of a Bioseq with a local id among several ids, each
 /// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form
-/// (`SetSubjectId`, the flag `!m_ParseSubjectDefline`) and, where its flag `m_ParseLocalIds`
-/// makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a Blast-def-line set).
+/// (`SetSubjectId`, whose flag is set where `m_ParseSubjectDefline` is not) and, where its flag
+/// `m_ParseLocalIds` makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a
+/// Blast-def-line set).
 struct ReplacedLocals {
     subject: Arc<ParsedSubject>,
     all: Option<Arc<ParsedSubject>>,

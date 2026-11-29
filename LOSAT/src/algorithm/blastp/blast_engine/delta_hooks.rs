@@ -254,9 +254,15 @@ impl DeltaRun {
     /// The lines of the alias files' id lists go to `diagnostics` (`RunDiagnostics::cerr`): those
     /// of the open where it builds the OID list, then those of the formatter's opening of each name
     /// (before its error too); the open's others wait for the scope's first read
-    /// (`DomainFormatter::scope_posts`). Probe O4-6 of line RG-F3 (`dlts`, `dlts2r`).
+    /// (`DomainFormatter::scope_posts`). Probe O4-6 of line RG-F3 (`dlts`, `dlts2r`). NCBI's
+    /// scope names a database's loader by the name and the type of the database: where `-rpsdb`
+    /// is `-db`'s name (`search_db`, the same string), the scope takes `-db`'s loader, whose
+    /// database is the search's (its lines are the search's), and reads the domain sections'
+    /// subjects through it, so the open's other lines never come (probe O4-11 of line RG-F3:
+    /// `-db dt_sqffn -rpsdb dt_sqffn` 3 lines, `-rpsdb ./dt_sqffn` 4).
     pub(super) fn open_shown_database(
         &self,
+        search_db: Option<&[u8]>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     ) -> Result<()> {
         let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
@@ -279,10 +285,15 @@ impl DeltaRun {
         read.map_err(|error| {
             crate::algorithm::common::database::database_error(error, "DELTABLAST")
         })?;
+        let scope_cerr = db.take_search_cerr();
         *self
             .shown_scope_cerr
             .lock()
-            .expect("deltablast's scope lines") = db.take_search_cerr();
+            .expect("deltablast's scope lines") = if search_db == Some(name) {
+            Vec::new()
+        } else {
+            scope_cerr
+        };
         *self
             .shown_database
             .lock()

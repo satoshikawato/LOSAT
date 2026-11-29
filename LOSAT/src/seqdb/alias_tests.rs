@@ -821,13 +821,13 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
     for (alias, without) in [("g4_sqff", "g4_sq"), ("g_sqff", "g_sq")] {
         let mut db = open(alias).unwrap();
         assert_eq!(lines(&db), lines(&open(without).unwrap()), "{alias}");
-        assert_eq!(db.take_cerr(), [line.clone()], "{alias}");
+        assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
         assert!(db.take_cerr().is_empty(), "{alias}: once per build");
         assert!(db.take_search_cerr().is_empty(), "{alias}: once per build");
         let name = idlist.join(alias);
         db.read_name_records(name.to_str().unwrap().as_bytes(), false)
             .unwrap();
-        assert_eq!(db.take_name_cerr(), [line.clone()], "{alias}");
+        assert_eq!(db.take_name_cerr(), std::slice::from_ref(&line), "{alias}");
     }
     // `NSEQ` and `LENGTH`: the first use builds it (a reader, or a search's first OIDs); the
     // reopening builds nothing.
@@ -839,10 +839,14 @@ fn alias_seqidlist_dropped_token_is_a_cerr_line_per_build() {
             .unwrap();
         assert!(db.take_name_cerr().is_empty(), "{alias}");
         db.build_oid_list().unwrap();
-        assert_eq!(db.take_cerr(), [line.clone()], "{alias}");
+        assert_eq!(db.take_cerr(), std::slice::from_ref(&line), "{alias}");
         assert!(db.take_cerr().is_empty(), "{alias}: once per build");
         let search = open(alias).unwrap();
-        assert_eq!(search.take_search_cerr(), [line.clone()], "{alias}");
+        assert_eq!(
+            search.take_search_cerr(),
+            std::slice::from_ref(&line),
+            "{alias}"
+        );
         assert!(search.take_cerr().is_empty(), "{alias}: once per build");
     }
 }

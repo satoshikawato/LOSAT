@@ -1687,7 +1687,15 @@ pub(crate) fn run_in(
         out: &out,
         err: &err,
     };
-    let result = match log_opening(files, name, &steps, (&out, &err)) {
+    let result = match log_opening(
+        files,
+        name,
+        &steps,
+        SharedStreams {
+            out: &out,
+            err: &err,
+        },
+    ) {
         Ok(file) => {
             let mut log = LogLines {
                 file,
@@ -1730,10 +1738,10 @@ pub(crate) fn run_in(
 
 /// The run's two standard streams that makeblastdb's diagnostics, its log and its writer share
 /// (`run_in`).
-type SharedStreams<'a, 'w> = (
-    &'a RefCell<&'w mut dyn Write>,
-    &'a RefCell<&'w mut dyn Write>,
-);
+struct SharedStreams<'a, 'w> {
+    out: &'a RefCell<&'w mut dyn Write>,
+    err: &'a RefCell<&'w mut dyn Write>,
+}
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201
 /// The log's opening of `-logfile` `name` (`AsOutputFile` with `fAppend`): the build opens it
@@ -1745,7 +1753,7 @@ fn log_opening<'a>(
     files: &'a OpenFiles,
     name: &std::ffi::OsStr,
     steps: &Steps<'_>,
-    (out, err): SharedStreams<'a, '_>,
+    streams: SharedStreams<'a, '_>,
 ) -> Result<Box<dyn Write + 'a>, MakedbError> {
     let opened = match steps {
         Steps::Build { .. } => files.log_output(name),
@@ -1755,8 +1763,8 @@ fn log_opening<'a>(
     };
     match opened {
         Ok(LogOutput::File(file)) => Ok(Box::new(file)),
-        Ok(LogOutput::Stdout) => Ok(Box::new(Shared(out))),
-        Ok(LogOutput::Stderr) => Ok(Box::new(Shared(err))),
+        Ok(LogOutput::Stdout) => Ok(Box::new(Shared(streams.out))),
+        Ok(LogOutput::Stderr) => Ok(Box::new(Shared(streams.err))),
         Ok(LogOutput::Refused(reason)) => Err(MakedbError::Unsupported(reason)),
         Err(Unopened) => Err(log_unopened(name)),
     }

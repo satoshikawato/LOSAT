@@ -1007,14 +1007,62 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
              Maximum file size: 3000000000B\n"
         )
     };
-    let db_files = |dir: &Path| -> Vec<String> {
+    let dir_entries = |dir: &Path| -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|name| name.starts_with("db."))
             .collect();
         names.sort();
         names
+    };
+    let db_files = |dir: &Path| -> Vec<String> {
+        dir_entries(dir)
+            .into_iter()
+            .filter(|name| name.starts_with("db."))
+            .collect()
+    };
+    let run_with_db = |dir: &TempDir,
+                       input_type: &str,
+                       input: &str,
+                       version: &str,
+                       extra: &[&str]|
+     -> (String, i32, String, String) {
+        let out_db = format!("{}/db", dir_string(dir));
+        let mut words: Vec<String> = vec![
+            "-input_type".into(),
+            input_type.into(),
+            "-in".into(),
+            input.into(),
+            "-dbtype".into(),
+            "nucl".into(),
+            "-title".into(),
+            "t".into(),
+            "-out".into(),
+            out_db.clone(),
+            "-blastdb_version".into(),
+            version.into(),
+            "-max_file_sz".into(),
+            "3GB".into(),
+        ];
+        words.extend(extra.iter().map(|s| (*s).to_string()));
+        let (rc, stdout, stderr) = run_case(&words, env, &[]);
+        (
+            out_db,
+            rc,
+            String::from_utf8(stdout).unwrap(),
+            String::from_utf8(stderr).unwrap(),
+        )
+    };
+    let assert_aborted_empty = |label: &str,
+                                dir: &TempDir,
+                                out_db: &str,
+                                rc: i32,
+                                stdout: &str,
+                                stderr: &str,
+                                err: &str| {
+        assert_eq!((rc, stderr), (0, err), "{label}");
+        assert_eq!(stdout, head(out_db, "t"), "{label}");
+        assert!(db_files(dir).is_empty(), "{label}");
     };
 
     for (input_type, file) in [("asn1_txt", "big4.asn"), ("asn1_bin", "big4.asnb")] {
@@ -1022,35 +1070,18 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         // Trailing `/` with `-out db`: exit 0, no "No volumes were created.", no stderr, no files.
         for version in ["4", "5"] {
             let dir = TempDir::unique(&format!("asn1-n3-slash-{input_type}-v{version}"));
-            let out_db = format!("{}/db", dir_string(&dir));
             let slash_in = format!("{}/", src.display());
-            let (rc, stdout, stderr) = run_case(
-                &[
-                    "-input_type".into(),
-                    input_type.into(),
-                    "-in".into(),
-                    slash_in,
-                    "-dbtype".into(),
-                    "nucl".into(),
-                    "-title".into(),
-                    "t".into(),
-                    "-out".into(),
-                    out_db.clone(),
-                    "-blastdb_version".into(),
-                    version.into(),
-                    "-max_file_sz".into(),
-                    "3GB".into(),
-                ],
-                env,
-                &[],
+            let (out_db, rc, stdout, stderr) =
+                run_with_db(&dir, input_type, &slash_in, version, &[]);
+            assert_aborted_empty(
+                &format!("{input_type} v{version}"),
+                &dir,
+                &out_db,
+                rc,
+                &stdout,
+                &stderr,
+                "",
             );
-            assert_eq!(
-                (rc, stderr.as_slice()),
-                (0, b"".as_slice()),
-                "{input_type} v{version}"
-            );
-            assert_eq!(String::from_utf8(stdout).unwrap(), head(&out_db, "t"));
-            assert!(db_files(&dir).is_empty(), "{input_type} v{version}");
         }
 
         // Trailing `/` without `-out`: `New DB name` strips `/`, default title keeps `/`.
@@ -1084,39 +1115,16 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
                 String::from_utf8(stdout).unwrap(),
                 head(&copy.to_string_lossy(), &slash_in)
             );
-            let mut entries: Vec<String> = std::fs::read_dir(&dir)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            entries.sort();
-            assert_eq!(entries, vec![file.to_string()]);
+            assert_eq!(dir_entries(&dir), vec![file.to_string()]);
         }
 
         // Missing file with trailing `/`: exit 1 "File ... does not exist".
         {
             let dir = TempDir::unique(&format!("asn1-n3-missing-{input_type}"));
-            let out_db = format!("{}/db", dir_string(&dir));
             let missing = format!("{}/none.asn/", dir_string(&dir));
-            let (rc, _, stderr) = run_case(
-                &[
-                    "-input_type".into(),
-                    input_type.into(),
-                    "-in".into(),
-                    missing.clone(),
-                    "-dbtype".into(),
-                    "nucl".into(),
-                    "-title".into(),
-                    "t".into(),
-                    "-out".into(),
-                    out_db,
-                    "-blastdb_version".into(),
-                    "4".into(),
-                ],
-                env,
-                &[],
-            );
+            let (_, rc, _, stderr) = run_with_db(&dir, input_type, &missing, "4", &[]);
             assert_eq!(
-                (rc, String::from_utf8(stderr).unwrap()),
+                (rc, stderr),
                 (
                     1,
                     format!("LOSAT options error: File {missing} does not exist\n")
@@ -1141,42 +1149,21 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             ),
         ] {
             let dir = TempDir::unique(&format!("asn1-n3-two-{input_type}-v{version}"));
-            let out_db = format!("{}/db", dir_string(&dir));
             let two = format!("{} {}/", src.display(), src.display());
-            let (rc, stdout, stderr) = run_case(
-                &[
-                    "-input_type".into(),
-                    input_type.into(),
-                    "-in".into(),
-                    two,
-                    "-dbtype".into(),
-                    "nucl".into(),
-                    "-title".into(),
-                    "t".into(),
-                    "-out".into(),
-                    out_db.clone(),
-                    "-blastdb_version".into(),
-                    version.into(),
-                    "-max_file_sz".into(),
-                    "3GB".into(),
-                ],
-                env,
-                &[],
-            );
+            let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &two, version, &[]);
             assert_eq!(
-                (rc, stderr.as_slice()),
-                (0, b"".as_slice()),
+                (rc, stderr.as_str()),
+                (0, ""),
                 "{input_type} two v{version}"
             );
-            let out_text = String::from_utf8(stdout).unwrap();
             assert!(
-                out_text.starts_with(&format!(
+                stdout.starts_with(&format!(
                     "{}Adding sequences from FASTA; added 1 sequences in ",
                     head(&out_db, "t")
                 )),
-                "{out_text:?}"
+                "{stdout:?}"
             );
-            assert!(out_text.ends_with(" seconds.\n"), "{out_text:?}");
+            assert!(stdout.ends_with(" seconds.\n"), "{stdout:?}");
             assert_eq!(
                 db_files(&dir),
                 expected_files,
@@ -1189,31 +1176,9 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
     {
         let dir = TempDir::unique("asn1-n3-first-bad");
         let src = fix_m.join("big4.asn");
-        let out_db = format!("{}/db", dir_string(&dir));
         let first_bad = format!("{}/ {}", src.display(), src.display());
-        let (rc, stdout, stderr) = run_case(
-            &[
-                "-input_type".into(),
-                "asn1_txt".into(),
-                "-in".into(),
-                first_bad,
-                "-dbtype".into(),
-                "nucl".into(),
-                "-title".into(),
-                "t".into(),
-                "-out".into(),
-                out_db.clone(),
-                "-blastdb_version".into(),
-                "4".into(),
-                "-max_file_sz".into(),
-                "3GB".into(),
-            ],
-            env,
-            &[],
-        );
-        assert_eq!((rc, stderr.as_slice()), (0, b"".as_slice()));
-        assert_eq!(String::from_utf8(stdout).unwrap(), head(&out_db, "t"));
-        assert!(db_files(&dir).is_empty());
+        let (out_db, rc, stdout, stderr) = run_with_db(&dir, "asn1_txt", &first_bad, "4", &[]);
+        assert_aborted_empty("first_bad", &dir, &out_db, rc, &stdout, &stderr, "");
     }
 
     // `-taxid_map` with unopenable ASN.1: `~CBuildDatabase` still posts its taxid diagnostic.
@@ -1222,39 +1187,24 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         let src = fix_m.join("big4.asn");
         let tmap = dir.join("tmap");
         std::fs::write(&tmap, b"nonexistent_id 9606\n").unwrap();
-        let out_db = format!("{}/db", dir_string(&dir));
-        let (rc, stdout, stderr) = run_case(
-            &[
-                "-input_type".into(),
-                "asn1_txt".into(),
-                "-in".into(),
-                format!("{}/", src.display()),
-                "-dbtype".into(),
-                "nucl".into(),
-                "-title".into(),
-                "t".into(),
-                "-out".into(),
-                out_db.clone(),
-                "-blastdb_version".into(),
-                "4".into(),
-                "-max_file_sz".into(),
-                "3GB".into(),
-                "-taxid_map".into(),
-                tmap.to_string_lossy().into_owned(),
-                "-parse_seqids".into(),
-            ],
-            env,
-            &[],
+        let tmap_str = tmap.to_string_lossy().into_owned();
+        let slash_in = format!("{}/", src.display());
+        let (out_db, rc, stdout, stderr) = run_with_db(
+            &dir,
+            "asn1_txt",
+            &slash_in,
+            "4",
+            &["-taxid_map", &tmap_str, "-parse_seqids"],
         );
-        assert_eq!(
-            (rc, String::from_utf8(stderr).unwrap()),
-            (
-                0,
-                "Error: [makeblastdb] No sequences matched any of the taxids provided.\n".into()
-            )
+        assert_aborted_empty(
+            "taxid_map",
+            &dir,
+            &out_db,
+            rc,
+            &stdout,
+            &stderr,
+            "Error: [makeblastdb] No sequences matched any of the taxids provided.\n",
         );
-        assert_eq!(String::from_utf8(stdout).unwrap(), head(&out_db, "t"));
-        assert!(db_files(&dir).is_empty());
     }
 
     // Mode 000 (plain and `.gz`, text and binary): same `CIOException::eRead` path.
@@ -1276,30 +1226,9 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             ("asn1_txt", &locked_gz),
             ("asn1_bin", &locked_bin),
         ] {
-            let out_db = format!("{}/db", dir_string(&dir));
-            let (rc, stdout, stderr) = run_case(
-                &[
-                    "-input_type".into(),
-                    input_type.into(),
-                    "-in".into(),
-                    path.to_string_lossy().into_owned(),
-                    "-dbtype".into(),
-                    "nucl".into(),
-                    "-title".into(),
-                    "t".into(),
-                    "-out".into(),
-                    out_db.clone(),
-                    "-blastdb_version".into(),
-                    "4".into(),
-                    "-max_file_sz".into(),
-                    "3GB".into(),
-                ],
-                env,
-                &[],
-            );
-            assert_eq!((rc, stderr.as_slice()), (0, b"".as_slice()), "{path:?}");
-            assert_eq!(String::from_utf8(stdout).unwrap(), head(&out_db, "t"));
-            assert!(db_files(&dir).is_empty());
+            let input = path.to_string_lossy().into_owned();
+            let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &input, "4", &[]);
+            assert_aborted_empty(&input, &dir, &out_db, rc, &stdout, &stderr, "");
         }
         for path in [&locked_txt, &locked_gz, &locked_bin] {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));

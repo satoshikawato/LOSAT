@@ -29,6 +29,7 @@ use crate::report::defline::titles::cds_except_is_low_quality;
 use crate::report::defline::{classify_seq_ids_full, generate_defline_core};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::Value;
+use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
@@ -533,6 +534,9 @@ pub(crate) struct TseFeatureIndex {
     /// Per Bioseq with a sequence map built from its ext: the pieces of the map in order
     /// (`record_bioseq`, `BioseqFeatureView::walk`).
     map_pieces: HashMap<usize, Box<[MapPiece]>>,
+    /// Per Bioseq whose `CSeqMap` NCBI cannot build: the throw of every use of its map
+    /// (`record_bioseq`, `BioseqFeatureView::seq_map`).
+    map_throws: HashMap<usize, MapThrow>,
     /// Per `ref` Bioseq whose reference has one Seq-id (`CSeq_loc::GetId`): that Seq-id, which
     /// `CSeqdesc_CI` resolves at the start of each of its titles.
     ref_ids: HashMap<usize, IdRef>,
@@ -543,23 +547,32 @@ pub(crate) struct TseFeatureIndex {
     dynamic: Vec<DynamicName>,
     /// What the titles made so far did that later titles depend on (`begin_title`, `end_title`).
     progress: RefCell<Progress>,
-    /// The TSE's segmented-set master when it has `whole` segments (`note_segset_master`).
+    /// The TSE's segmented-set master (`note_segset_master`).
     segset_master: Option<usize>,
 }
 
 /// A segment of a Bioseq's sequence map as NCBI's `CSeqMap` builds it (`record_bioseq`): a
 /// reference to the Seq-id `id` from `start`, on the minus strand or not, whose length `len` is
-/// known except for a `whole` reference (the walks resolve it, `Progress::kept`); or a segment the
-/// walks never step into (`empty`: an `empty` location, a reference of length zero, a literal,
-/// whose `id` is `NO_ID`).
+/// known except for a `whole` reference (the walks resolve it, `Progress::kept`); or a segment
+/// with no range (`empty`): an `empty` location, a literal (whose `id` is `NO_ID`), or a
+/// reference of length zero (`zero_ref`, an interval that ends before it starts), which is still
+/// a reference for `HasSegmentOfType` and the walks (`is_ref`).
 #[derive(Clone, Copy)]
 struct MapPiece {
     id: IdRef,
     whole: bool,
     empty: bool,
+    zero_ref: bool,
     minus: bool,
     start: u64,
     len: Option<u64>,
+}
+
+impl MapPiece {
+    /// Whether `CSeqMap` made this piece a reference (with a range or of length zero).
+    fn is_ref(&self) -> bool {
+        !self.empty || self.zero_ref
+    }
 }
 
 /// The ext of a repr `seg` Bioseq for `x_GetSegSeqInfoViaCDS`: a `seg` ext with the Seq-ids
@@ -571,15 +584,17 @@ enum SegExt {
 }
 
 /// A Seq-id of a location (`for_each_loc_seq_id`): whether it is `whole`; whether its range is
-/// empty (`empty` location, an interval that ends before it starts, points without any point),
-/// which is also a sequence map segment the walks never step into; whether it is points without
-/// any point (no entry in `CHandleRangeMap`); its strand and its start and length (`None` for
-/// `whole`); for points with at least one point, the `points` of the `Packed-seqpnt` (its start
-/// and length are then those of the first point), of which `CSeqMap` makes one reference each.
+/// empty (`empty` location, an interval that ends before it starts, points without any point);
+/// whether it is an interval that ends before it starts (`zero_ref`: a sequence map reference of
+/// length zero); whether it is points without any point (no entry in `CHandleRangeMap`); its
+/// strand and its start and length (`None` for `whole`); for points with at least one point, the
+/// `points` of the `Packed-seqpnt` (its start and length are then those of the first point), of
+/// which `CSeqMap` makes one reference each.
 #[derive(Clone, Copy)]
 struct LocSeg<'a> {
     whole: bool,
     empty: bool,
+    zero_ref: bool,
     no_points: bool,
     minus: bool,
     start: u64,
@@ -684,6 +699,15 @@ struct Progress {
     /// entry's start or of the titles so far resolved: `CSeqMap` keeps it, so later walks of
     /// the map do not look it up again.
     kept: HashMap<(u32, u32), Made>,
+    /// For a segment of `kept` whose Seq-id is a `DynamicName`, the length it was kept with
+    /// (`None`: titles or passes kept different ones): what the scope finds for that Seq-id
+    /// changes with the titles, the kept length does not. Any other Seq-id finds the same
+    /// Bioseq every time, so its length is looked up again.
+    kept_lens: HashMap<(u32, u32), Option<u64>>,
+    /// Per Bioseq of unset `inst` length: whether the entry's start or the titles so far built
+    /// its `CSeqMap`, which its own turn then asks for the length (`unset_length_turn`), and
+    /// whether they resolved the map's length (`None`: no walk did).
+    maps: HashMap<u32, (Made, Option<Made>)>,
 }
 
 /// Whether the scope has resolved a `DynamicName` and keeps what it found.
@@ -731,10 +755,12 @@ struct TieState {
     /// of the title each was made.
     made: Vec<IdRef>,
     made_passes: HashMap<IdRef, u32>,
-    /// The `whole` segments whose length the pass being made resolved (`Progress::kept`), and in
-    /// how many passes of the title each was.
-    kept: Vec<(u32, u32)>,
+    /// The `whole` segments whose length the pass being made resolved (`Progress::kept`), with
+    /// the length for a `DynamicName`'s Seq-id, and in how many passes of the title each was,
+    /// with the length those passes kept (`Progress::kept_lens`).
+    kept: Vec<((u32, u32), Option<u64>)>,
     kept_passes: HashMap<(u32, u32), u32>,
+    kept_lens: HashMap<(u32, u32), Option<u64>>,
 }
 
 impl TieState {
@@ -760,12 +786,39 @@ impl TieState {
         for r in made {
             *self.made_passes.entry(r).or_insert(0) += 1;
         }
-        let mut kept = std::mem::take(&mut self.kept);
-        kept.sort_unstable();
-        kept.dedup();
-        for k in kept {
+        for (k, len) in std::mem::take(&mut self.kept) {
             *self.kept_passes.entry(k).or_insert(0) += 1;
+            merge_kept_len(&mut self.kept_lens, k, len);
         }
+    }
+}
+
+/// The two posts of a segmented-set master's `CMasterSeqSegments` that threw with `message`
+/// (`TseFeatureIndex::start_entry`). In LOSAT's words: the exception's class and code that NCBI
+/// writes before the message in both lines are left out (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+/// exception 12). `<< exc` posts the exception as a message of its own, past the diagnostic
+/// stream: its text stays where an earlier post left the stream failed; the catch's line that the
+/// stream makes then has its header alone.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:803-821
+/// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7859-7942
+fn push_segment_set_posts(posts: &mut Vec<Vec<u8>>, message: &[u8]) {
+    posts.push(crate::ncbi_exception::post_text_in(
+        b"Error: [makeblastdb] ",
+        message,
+        false,
+    ));
+    posts.push(crate::ncbi_exception::post_text(
+        b"Error: [makeblastdb] ",
+        &[b"Segment set cannot be initialized: ".as_slice(), message].concat(),
+    ));
+}
+
+/// Adds a length piece `k` was kept with to `lens` (`Progress::kept_lens`): `None` once two differ.
+fn merge_kept_len(lens: &mut HashMap<(u32, u32), Option<u64>>, k: (u32, u32), len: Option<u64>) {
+    let held = lens.entry(k).or_insert(len);
+    if *held != len {
+        *held = None;
     }
 }
 
@@ -879,11 +932,11 @@ fn fold_hash(bytes: &[u8]) -> u64 {
 impl TseFeatureIndex {
     /// Registers a Bioseq's length, its sequence map and the locations of its `seg` ext during
     /// `collect_tree`. NCBI's `CSeqMap` is built from `seq-data` when it is set and from the ext
-    /// otherwise, whatever the repr; `CSeqdesc_CI` follows the reference of a repr `ref` Bioseq
-    /// only; `x_GetSegSeqInfoViaCDS` reads the ext of a repr `seg` Bioseq as `seg`
-    /// (`SegExt`).
+    /// otherwise, whatever the repr, or throws (`map_throw`: no pieces then); `CSeqdesc_CI`
+    /// follows the reference of a repr `ref` Bioseq only; `x_GetSegSeqInfoViaCDS` reads the ext
+    /// of a repr `seg` Bioseq as `seg` (`SegExt`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:200-242,1286-1420
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:200-290,1286-1435
     /// NCBI reference (598d8ae6): c++/src/objmgr/seqdesc_ci.cpp:84-96
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:735-737,2588-2593
     pub(crate) fn record_bioseq(&mut self, bio_idx: usize, length: Option<u64>, inst: &Value) {
@@ -898,6 +951,10 @@ impl TseFeatureIndex {
         let ext = inst
             .member(member::seq_inst::EXT.index())
             .and_then(as_choice);
+        let from_data = inst.member(member::seq_inst::SEQ_DATA.index()).is_some();
+        if let Some(t) = map_throw(from_data, ext, repr, length) {
+            self.map_throws.insert(bio_idx, t);
+        }
         if repr == seq_repr::SEG {
             let other = match ext {
                 Some((c, _)) if c == member::seq_ext::SEG.index() => None,
@@ -946,7 +1003,6 @@ impl TseFeatureIndex {
         } else {
             return;
         };
-        let from_data = inst.member(member::seq_inst::SEQ_DATA.index()).is_some();
         let mut map = Vec::new();
         let mut ids = Vec::new();
         let mut texts = Vec::new();
@@ -957,6 +1013,7 @@ impl TseFeatureIndex {
                     id: NO_ID,
                     whole: false,
                     empty: true,
+                    zero_ref: false,
                     minus: false,
                     start: 0,
                     len: Some(*literal_len),
@@ -969,6 +1026,7 @@ impl TseFeatureIndex {
                     id: r,
                     whole: seg.whole,
                     empty: seg.empty,
+                    zero_ref: seg.zero_ref,
                     minus: seg.minus,
                     start: seg.start,
                     len: seg.len,
@@ -1042,20 +1100,18 @@ impl TseFeatureIndex {
                     .insert(bio_idx, SegExt::Seg(ids.into_boxed_slice()));
             }
         }
-        if !from_data && !map.is_empty() {
+        if !from_data && !map.is_empty() && !self.map_throws.contains_key(&bio_idx) {
             self.map_pieces.insert(bio_idx, map.into_boxed_slice());
         }
     }
 
     /// Notes the TSE's segmented-set master (the first Bioseq of the `segset` that NCBI's
-    /// `GetSegSetMaster` reaches from the top through the first entries) when it has a sequence
-    /// map (`start_entry`).
+    /// `GetSegSetMaster` reaches from the top through the first entries), whose sequence map
+    /// the entry's start builds (`start_entry`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:783-800
     pub(crate) fn note_segset_master(&mut self, master: usize) {
-        if self.map_pieces.contains_key(&master) {
-            self.segset_master = Some(master);
-        }
+        self.segset_master = Some(master);
     }
 
     /// What NCBI's scope does when it takes the entry (`AddTopLevelSeqEntry`), before any title:
@@ -1064,7 +1120,10 @@ impl TseFeatureIndex {
     /// range for the TSE's life. Building it resolves each `whole` segment's length in the TSE
     /// by its matching Seq-ids; at the first the TSE cannot find, it falls back to a lookup
     /// without a scope, which throws: the exception's post and the post of the code that catches
-    /// it give two lines, and the half-built object goes with its handles. Gives those posts.
+    /// it give two lines, and the half-built object goes with its handles. A master's map that
+    /// cannot be built (`MapThrow`) gives the two lines with that throw. The map, once built,
+    /// stays with the master: of unset `inst` length, it has resolved the map's length unless a
+    /// segment threw (`Progress::maps`). Gives those posts.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:219-246,953-960
     /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:803-821,822-843
@@ -1075,10 +1134,20 @@ impl TseFeatureIndex {
         let Some(master) = self.segset_master else {
             return Ok(posts);
         };
+        // NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:803-821
+        if let Some(&t) = self.map_throws.get(&master) {
+            let message = match Thrown::SeqMap(t).into_error() {
+                WriteDbError::Exception(e) => e.text(),
+                _ => unreachable!("a map throw is an exception"),
+            };
+            push_segment_set_posts(&mut posts, &message);
+            return Ok(posts);
+        }
         let scope = self.scope();
         let mut unknown = None;
         let mut kept = Vec::new();
-        for (i, p) in self.map_pieces[&master].iter().enumerate() {
+        let pieces = self.map_pieces.get(&master).map_or(&[][..], |m| &**m);
+        for (i, p) in pieces.iter().enumerate() {
             if !p.whole {
                 continue;
             }
@@ -1100,24 +1169,10 @@ impl TseFeatureIndex {
             }
         }
         if let Some(r) = unknown {
-            // In LOSAT's words: the exception's class and code that NCBI writes before the
-            // message in both lines are left out (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
-            // `<< exc` posts the exception as a message of its own, past the diagnostic stream:
-            // its text stays where an earlier post left the stream failed; the catch's line that
-            // the stream makes then has its header alone.
-            // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7859-7942
             let mut message = b"Cannot resolve ".to_vec();
             label::fasta(self.interner.id(r), &mut message);
             message.extend_from_slice(b": null scope pointer");
-            posts.push(crate::ncbi_exception::post_text_in(
-                b"Error: [makeblastdb] ",
-                &message,
-                false,
-            ));
-            posts.push(crate::ncbi_exception::post_text(
-                b"Error: [makeblastdb] ",
-                &[b"Segment set cannot be initialized: ".as_slice(), &message].concat(),
-            ));
+            push_segment_set_posts(&mut posts, &message);
         }
         // The map keeps the lengths it resolved before a throw too.
         // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:343-372
@@ -1126,9 +1181,15 @@ impl TseFeatureIndex {
             progress.kept.insert(k, Made::Yes);
         }
         if unknown.is_none() {
-            for p in self.map_pieces[&master].iter().filter(|p| !p.empty) {
+            for p in pieces.iter().filter(|p| !p.empty) {
                 progress.handles.insert(p.id, Made::Yes);
             }
+        }
+        // The iterator asks the map of a master of unset length for its length first.
+        // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-246
+        if self.bioseq_lengths.get(master).copied().flatten().is_none() {
+            let resolved = unknown.is_none().then_some(Made::Yes);
+            progress.maps.insert(master as u32, (Made::Yes, resolved));
         }
         Ok(posts)
     }
@@ -1685,6 +1746,7 @@ impl TseFeatureIndex {
             made_passes: HashMap::new(),
             kept: Vec::new(),
             kept_passes: HashMap::new(),
+            kept_lens: HashMap::new(),
         });
     }
 
@@ -1733,6 +1795,7 @@ impl TseFeatureIndex {
                     && !featured[b]
                     && !self.bioseq_seg_locs.contains_key(&b)
                     && !self.map_pieces.contains_key(&b)
+                    && !self.map_throws.contains_key(&b)
                     && self.bioseq_lengths.get(b).copied().flatten() == length
             })
         };
@@ -1926,6 +1989,7 @@ impl TseFeatureIndex {
         state.made_passes.clear();
         state.kept.clear();
         state.kept_passes.clear();
+        state.kept_lens.clear();
         for (d, name) in self.dynamic.iter().enumerate() {
             if progress.fixed[d] == Fixed::Yes {
                 continue;
@@ -1995,6 +2059,9 @@ impl TseFeatureIndex {
                 *held = Made::Yes;
             }
         }
+        for (&k, &len) in &state.kept_lens {
+            merge_kept_len(&mut progress.kept_lens, k, len);
+        }
         for (d, &read) in state.dynamic_passes.iter().enumerate() {
             if read == 0 || progress.fixed[d] == Fixed::Yes {
                 continue;
@@ -2007,6 +2074,100 @@ impl TseFeatureIndex {
         }
     }
 
+    /// Notes the maps of Bioseqs of unset `inst` length that the passes of the title just made
+    /// built, and whether they resolved the map's length (`Progress::maps`): in every pass
+    /// (`Made::Yes`) or in some. `CBioseq_Info` keeps a map once built, and the map keeps its
+    /// length once resolved, whatever the title.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:1245-1253
+    fn note_maps(&self, passes: &[Vec<(u32, bool)>]) {
+        let n = passes.len();
+        let mut counts: HashMap<u32, (usize, usize)> = HashMap::new();
+        for pass in passes {
+            let mut seen: Vec<(u32, bool)> = Vec::new();
+            for &(b, resolved) in pass {
+                match seen.iter_mut().find(|(x, _)| *x == b) {
+                    Some((_, r)) => *r |= resolved,
+                    None => seen.push((b, resolved)),
+                }
+            }
+            for (b, resolved) in seen {
+                let c = counts.entry(b).or_insert((0, 0));
+                c.0 += 1;
+                c.1 += usize::from(resolved);
+            }
+        }
+        let of = |k: usize| if k == n { Made::Yes } else { Made::Maybe };
+        let mut progress = self.progress.borrow_mut();
+        for (b, (built, resolved)) in counts {
+            let now = (of(built), (resolved > 0).then(|| of(resolved)));
+            let held = progress.maps.entry(b).or_insert(now);
+            if now.0 == Made::Yes {
+                held.0 = Made::Yes;
+            }
+            if held.1 != Some(Made::Yes) && now.1.is_some() {
+                held.1 = now.1;
+            }
+        }
+    }
+
+    /// What NCBI does at the turn of Bioseq `bio_idx`, whose `inst` length is unset, where
+    /// `x_SetFlags` asks for the length (`GetInst_Length`): without a map of it built before
+    /// (`Progress::maps`), the `CUnassignedMember` of the `inst` (`Ok(None)`); with one, the
+    /// map's length, which it resolves without a scope where no walk did: each `whole` piece
+    /// by its length in the TSE, or `Cannot resolve <id>: null scope pointer` for one the TSE
+    /// does not find (`Thrown::NullScope`). With the length (`Ok(Some)`), NCBI makes the title,
+    /// and `AddSequences` then throws the `CUnassignedMember` of the `inst` for a Bioseq of the
+    /// database's molecule type (`AsnBioseq::unset_length`). A map that some passes built, a
+    /// length that some resolved, a piece whose Seq-id two Bioseqs match alike and a length the
+    /// TSE does not hold are refused.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-372
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:859-866
+    pub(crate) fn unset_length_turn(&self, bio_idx: usize) -> Result<Option<u64>, WriteDbError> {
+        let refusal = || {
+            WriteDbError::Unsupported(
+                "a Bioseq of unset length whose sequence map the titles before may or may not \
+                 have built or resolved, or whose map's length NCBI resolves through a whole \
+                 segment that two Bioseqs match alike or that has unset length, is not supported \
+                 by LOSAT's makeblastdb"
+                    .to_string(),
+            )
+        };
+        let bio = bio_idx as u32;
+        let Some(&(built, resolved)) = self.progress.borrow().maps.get(&bio) else {
+            return Ok(None);
+        };
+        if built == Made::Maybe || resolved == Some(Made::Maybe) {
+            return Err(refusal());
+        }
+        let scope = self.scope();
+        let mut sum = 0u64;
+        let pieces = self.map_pieces.get(&bio_idx).map_or(&[][..], |m| &**m);
+        for (i, p) in pieces.iter().enumerate() {
+            if let Some(len) = p.len {
+                sum = sum.saturating_add(len);
+                continue;
+            }
+            if scope.tie(p.id).is_some()
+                || self.progress.borrow().kept.get(&(bio, i as u32)) == Some(&Made::Maybe)
+            {
+                return Err(refusal());
+            }
+            if let Some(b) = self.bio_of[p.id as usize] {
+                let len = self.bioseq_lengths.get(b as usize).copied().flatten();
+                sum = sum.saturating_add(len.ok_or_else(refusal)?);
+                continue;
+            }
+            let mut msg = b"Cannot resolve ".to_vec();
+            label::fasta(self.interner.id(p.id), &mut msg);
+            msg.extend_from_slice(b": null scope pointer");
+            return Err(Thrown::NullScope(msg).into_error());
+        }
+        Ok(Some(sum))
+    }
+
     /// Notes that the pass being made made the handle of the interned Seq-id `r` (`Progress`).
     fn note_made(&self, r: IdRef) {
         if self.dynamic.is_empty() {
@@ -2015,13 +2176,13 @@ impl TseFeatureIndex {
         self.tie_state.borrow_mut().made.push(r);
     }
 
-    /// Notes that the pass being made resolved the length of `whole` piece `k` (Bioseq, index)
-    /// (`Progress::kept`).
-    fn note_kept(&self, k: (u32, u32)) {
+    /// Notes that the pass being made resolved the length of `whole` piece `k` (Bioseq, index),
+    /// `len` for a `DynamicName`'s Seq-id (`Progress::kept`, `Progress::kept_lens`).
+    fn note_kept(&self, k: (u32, u32), len: Option<u64>) {
         if self.dynamic.is_empty() {
             return;
         }
-        self.tie_state.borrow_mut().kept.push(k);
+        self.tie_state.borrow_mut().kept.push((k, len));
     }
 
     /// Whether the length of `whole` piece `i` of Bioseq `bio` is kept: by every pass of the
@@ -2029,20 +2190,22 @@ impl TseFeatureIndex {
     fn length_kept(&self, bio: u32, i: usize) -> bool {
         let k = (bio, i as u32);
         self.progress.borrow().kept.get(&k) == Some(&Made::Yes)
-            || self.tie_state.borrow().kept.contains(&k)
+            || self.tie_state.borrow().kept.iter().any(|&(x, _)| x == k)
     }
 
-    /// Whether Bioseq `b`'s sequence map has a reference with a range (NCBI's
-    /// `HasSegmentOfType` asked for references; a map with only references of length zero walks
-    /// alike).
-    fn has_ref_map(&self, b: u32) -> bool {
-        self.map_pieces
-            .get(&(b as usize))
-            .is_some_and(|m| m.iter().any(|p| !p.empty))
+    /// The length piece `k` with a `DynamicName`'s Seq-id was kept with: by the pass being
+    /// made, else by the titles before (`Progress::kept_lens`); `None` when they kept
+    /// different ones or none.
+    fn kept_len(&self, k: (u32, u32)) -> Option<u64> {
+        if let Some(&(_, len)) = self.tie_state.borrow().kept.iter().find(|&&(x, _)| x == k) {
+            return len;
+        }
+        self.progress.borrow().kept_lens.get(&k).copied().flatten()
     }
 
-    /// The Seq-ids whose handles the title of Bioseq `k` may make: the pieces with a range of its
-    /// sequence map and its reference, and what a walk into the Bioseqs they may find reaches.
+    /// The Seq-ids whose handles the title of Bioseq `k` may make: the references of its sequence
+    /// map (`MapPiece::is_ref`) and its reference, and what a walk into the Bioseqs they may find
+    /// reaches.
     fn title_reach(&self, k: usize) -> Vec<IdRef> {
         let mut out = Vec::new();
         let mut seen = vec![k as u32];
@@ -2050,7 +2213,7 @@ impl TseFeatureIndex {
             self.reach_from(r, &mut out, &mut seen);
         }
         for p in self.map_pieces.get(&k).into_iter().flatten() {
-            if !p.empty {
+            if p.is_ref() {
                 out.push(p.id);
                 self.reach_from(p.id, &mut out, &mut seen);
             }
@@ -2058,7 +2221,7 @@ impl TseFeatureIndex {
         out
     }
 
-    /// Adds to `out` the references and the pieces with a range of the sequence maps of every
+    /// Adds to `out` the references and the sequence map references (`MapPiece::is_ref`) of every
     /// Bioseq the interned Seq-id `r` may find (`all_bios`), and so on from those, skipping the
     /// Bioseqs in `seen`.
     fn reach_from(&self, r: IdRef, out: &mut Vec<IdRef>, seen: &mut Vec<u32>) {
@@ -2075,7 +2238,7 @@ impl TseFeatureIndex {
                     stack.push(rr);
                 }
                 for p in self.map_pieces.get(&b).into_iter().flatten() {
-                    if !p.empty {
+                    if p.is_ref() {
                         out.push(p.id);
                         stack.push(p.id);
                     }
@@ -2633,20 +2796,27 @@ impl TseFeatureIndex {
     }
 
     /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` with reverse-strand fallback
-    /// (`GetBestOverlappingFeat`, `x_GetSourceFeatViaCDS`).
+    /// (`GetBestOverlappingFeat`, `x_GetSourceFeatViaCDS`); none when the walk of the lookups
+    /// threw (`walked` false), which `GetBestOverlappingFeat` catches.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,964-974,1092,1158-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2700-2735
-    fn best_biosrc_for_cds(&self, cds: &CdsFeature) -> Result<Option<&BiosrcFeature>, Thrown> {
-        if let Some(found) = self.biosrc_overlapping(cds, false) {
-            return Ok(Some(found));
+    fn best_biosrc_for_cds(
+        &self,
+        cds: &CdsFeature,
+        walked: bool,
+    ) -> Result<Option<&BiosrcFeature>, Thrown> {
+        if walked {
+            if let Some(found) = self.biosrc_overlapping(cds, false) {
+                return Ok(Some(found));
+            }
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2073-2077
         if cds.loc.revcomp_unsupported {
             return Err(Thrown::RevComp);
         }
-        Ok(self.biosrc_overlapping(cds, true))
+        Ok(walked.then(|| self.biosrc_overlapping(cds, true)).flatten())
     }
 
     /// The `Biosrc` that `GetBestOverlappingFeat` finds for the CDS's location, or (`rev`) its
@@ -3219,6 +3389,12 @@ impl Scope<'_> {
         }
     }
 
+    /// Whether `r` is a `DynamicName`'s Seq-id, for which what the scope finds changes with the
+    /// titles.
+    fn is_dynamic(&self, r: IdRef) -> bool {
+        self.tie(r).is_some_and(|t| self.ties[t].dynamic.is_some())
+    }
+
     /// A lookup with the scope whose Bioseq the title does not use: the scope keeps what it finds
     /// for a `DynamicName` (`Fixed`).
     fn keep(&self, r: IdRef) {
@@ -3593,11 +3769,99 @@ fn loc_throws(loc: &Value) -> (bool, bool) {
     (length, revcomp)
 }
 
+/// Why NCBI's `CSeqMap` of a Bioseq cannot be built (`map_throw`): the map is built at its first
+/// use and kept only when built, so every use throws (`Thrown::SeqMap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MapThrow {
+    /// A `bond` location of the ext (`CSeqMap::x_Add`).
+    Bond,
+    /// A `feat` location of the ext (`CSeqMap::x_Add`).
+    Feat,
+    /// A `Delta-seq` of no choice (`CSeqMap::x_Add`).
+    EmptyDelta,
+    /// A `map` ext without `inst` length.
+    ExtMapUnsetLength,
+    /// No data and no ext: repr `map` without `inst` length.
+    MapUnsetLength,
+    /// No data and no ext: a repr other than not-set, `virtual` and `map`, with `inst` length
+    /// unset or zero.
+    NotNotSet,
+    /// No data and no ext: repr not-set with an `inst` length other than zero.
+    LengthNotZero,
+    /// Data without `inst` length (`CSeq_inst::GetLength` throws `CUnassignedMember`).
+    UnsetLength,
+}
+
+/// What building the `CSeqMap` of a Bioseq throws: from its data when set (which needs the
+/// `inst` length), else from its ext, else from its repr and length.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:200-290,1380-1435
+fn map_throw(
+    from_data: bool,
+    ext: Option<(usize, &Value)>,
+    repr: i32,
+    length: Option<u64>,
+) -> Option<MapThrow> {
+    if from_data {
+        return length.is_none().then_some(MapThrow::UnsetLength);
+    }
+    if let Some((c, v)) = ext {
+        let list = || as_list(v).unwrap_or_default().iter();
+        return if c == member::seq_ext::SEG.index() {
+            list().find_map(loc_map_throw)
+        } else if c == member::seq_ext::REF.index() {
+            loc_map_throw(v)
+        } else if c == member::seq_ext::DELTA.index() {
+            list().find_map(|d| match as_choice(d) {
+                Some((dc, loc)) if dc == member::delta_seq::LOC.index() => loc_map_throw(loc),
+                Some(_) => None,
+                None => Some(MapThrow::EmptyDelta),
+            })
+        } else if c == member::seq_ext::MAP.index() {
+            length.is_none().then_some(MapThrow::ExtMapUnsetLength)
+        } else {
+            None
+        };
+    }
+    match (repr, length) {
+        (seq_repr::VIRTUAL, _) => None,
+        (seq_repr::MAP, None) => Some(MapThrow::MapUnsetLength),
+        (seq_repr::MAP, Some(_)) => None,
+        (0, Some(n)) if n != 0 => Some(MapThrow::LengthNotZero),
+        (0, _) => None,
+        (_, Some(n)) if n != 0 => None,
+        _ => Some(MapThrow::NotNotSet),
+    }
+}
+
+/// The throw of `CSeqMap::x_Add` for a location of an ext: its first `bond` or `feat` in order
+/// (a `mix` or `equiv` adds its parts in order; a location of no choice is a gap).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1338-1355,1380-1418
+fn loc_map_throw(loc: &Value) -> Option<MapThrow> {
+    let mut stack = vec![loc];
+    while let Some(loc) = stack.pop() {
+        let Some((c, inner)) = as_choice(loc) else {
+            continue;
+        };
+        if c == member::seq_loc::BOND.index() {
+            return Some(MapThrow::Bond);
+        }
+        if c == member::seq_loc::FEAT.index() {
+            return Some(MapThrow::Feat);
+        }
+        if c == member::seq_loc::MIX.index() || c == member::seq_loc::EQUIV.index() {
+            stack.extend(as_list(inner).unwrap_or_default().iter().rev());
+        }
+    }
+    None
+}
+
 /// Calls `f` with every Seq-id of the `Seq-loc` `loc`, in order (`LocSeg`). The annotation
 /// index and `CHandleRangeMap::AddLocation` give an empty range to an `empty` location and an
 /// interval that ends before it starts, and no entry to points without any point; `CSeqMap`
 /// makes the first a zero gap and the second a reference of length zero, which its iterator
-/// steps over.
+/// does not step over (`walk_map` refuses a walk that comes to one).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-170
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1286-1306,1383-1387
@@ -3620,6 +3884,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: !empty,
                         empty,
+                        zero_ref: false,
                         no_points: false,
                         minus: false,
                         start: 0,
@@ -3639,6 +3904,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: false,
                         empty: to < from,
+                        zero_ref: to < from,
                         no_points: false,
                         minus: minus_of(iv, member::seq_interval::STRAND.index()),
                         start: from.max(0) as u64,
@@ -3670,6 +3936,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                         LocSeg {
                             whole: false,
                             empty: false,
+                            zero_ref: false,
                             no_points: false,
                             minus: minus_of(pt, member::seq_point::STRAND.index()),
                             start: int_of(pt, member::seq_point::POINT.index())
@@ -3695,6 +3962,7 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                     LocSeg {
                         whole: false,
                         empty: count == 0,
+                        zero_ref: false,
                         no_points: count == 0,
                         minus: minus_of(inner, member::packed_seqpnt::STRAND.index()),
                         start: first.unwrap_or(0),
@@ -4099,6 +4367,9 @@ struct BioseqFeatureView<'a> {
     /// The walks of this pass (`walk`): a second walk of the same starts finds the handles made
     /// and the lengths kept, and throws where the first did.
     walks: RefCell<Vec<(Vec<WalkStart>, Result<Vec<u32>, Thrown>)>>,
+    /// The Bioseqs of unset `inst` length whose map this pass built (`seq_map`), each with
+    /// whether a walk resolved the map's length (`Progress::maps`).
+    map_uses: RefCell<Vec<(u32, bool)>>,
 }
 
 /// Where a walk of the sequence maps starts (`BioseqFeatureView::walk`): a Bioseq, over its
@@ -4201,13 +4472,48 @@ impl BioseqFeatureView<'_> {
         }
     }
 
-    fn walk_levels(&self, starts: &[WalkStart]) -> Result<Vec<u32>, Thrown> {
+    /// NCBI's `GetSeqMap` of Bioseq `b`: the pieces of its map (`None` for a map from data or
+    /// one with no piece), or the throw of building it (`MapThrow`), which every use repeats as
+    /// the map is kept only once built. Notes the map of a Bioseq of unset `inst` length as
+    /// built (`map_uses`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:1245-1253
+    fn seq_map(&self, b: u32) -> Result<Option<&[MapPiece]>, Thrown> {
         let index = self.index;
-        let starts: Vec<WalkStart> = starts
-            .iter()
+        if let Some(&t) = index.map_throws.get(&(b as usize)) {
+            return Err(Thrown::SeqMap(t));
+        }
+        if index
+            .bioseq_lengths
+            .get(b as usize)
             .copied()
-            .filter(|s| index.has_ref_map(s.bio))
-            .collect();
+            .flatten()
+            .is_none()
+        {
+            self.map_uses.borrow_mut().push((b, false));
+        }
+        Ok(index.map_pieces.get(&(b as usize)).map(|m| &**m))
+    }
+
+    /// Whether Bioseq `b`'s sequence map has a reference (NCBI's `HasSegmentOfType` asked for a
+    /// reference segment), one of length zero included (`MapPiece::is_ref`); the map's throw
+    /// when it cannot be built (`seq_map`).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:882-892
+    fn has_ref_map(&self, b: u32) -> Result<bool, Thrown> {
+        Ok(self
+            .seq_map(b)?
+            .is_some_and(|m| m.iter().any(MapPiece::is_ref)))
+    }
+
+    fn walk_levels(&self, starts: &[WalkStart]) -> Result<Vec<u32>, Thrown> {
+        let mut with_refs = Vec::new();
+        for &s in starts {
+            if self.has_ref_map(s.bio)? {
+                with_refs.push(s);
+            }
+        }
+        let starts = with_refs;
         let mut reached = Vec::new();
         let mut steps = 0u32;
         let mut max_depth = 0usize;
@@ -4229,11 +4535,15 @@ impl BioseqFeatureView<'_> {
     /// TSE resolves, its lookup with the scope (a kept handle) and, above `max_depth`, a walk
     /// into its Bioseq's map over the part the piece covers; at every 64th map on the stack the
     /// map is looked for lower down (`eSelfReference`). A reference at `max_depth` that the TSE
-    /// resolves sets `found`. A walk backward through a map with more than one reference or a
-    /// `whole` one, an unresolved length just past a range, a start of unset length and a walk
-    /// of more than `WALK_STEPS` pieces are not modeled.
+    /// resolves sets `found`. A map's walk ends at the end of its range (a whole walk's at the
+    /// start's length: its `inst` length, else the sum of its pieces' lengths), where the length
+    /// of the piece after the last one in range is resolved. A walk backward through a map with
+    /// more than one reference or a `whole` one, a reference of length zero strictly inside a
+    /// map's range that the TSE resolves (NCBI walks into it) and a walk of more than
+    /// `WALK_STEPS` pieces are not modeled. A map that cannot be built throws at its push
+    /// (`seq_map`).
     ///
-    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-262,370-386,412-470
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,370-386,412-470
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1749-1760,2263-2285
     fn walk_map(
         &self,
@@ -4245,21 +4555,45 @@ impl BioseqFeatureView<'_> {
     ) -> Result<(), Thrown> {
         let index = self.index;
         let scope = index.scope();
-        if start.range.is_none()
-            && index
-                .bioseq_lengths
-                .get(start.bio as usize)
-                .copied()
-                .flatten()
-                .is_none()
-            && index.map_pieces[&(start.bio as usize)]
-                .iter()
-                .enumerate()
-                .any(|(i, p)| p.len.is_none() && !index.length_kept(start.bio, i))
-        {
-            return Err(Thrown::Unmodeled(WALK_UNSET_LENGTH));
+        let start_len = index
+            .bioseq_lengths
+            .get(start.bio as usize)
+            .copied()
+            .flatten();
+        let start_pieces = &index.map_pieces[&(start.bio as usize)];
+        // The iterator asks the start's map for its length, range or not: without `inst` length,
+        // the map resolves every piece's length in order and keeps the sum.
+        // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:237-246
+        let len = match start_len {
+            Some(len) => len,
+            None => {
+                let mut sum = 0u64;
+                for (i, &p) in start_pieces.iter().enumerate() {
+                    sum = sum.saturating_add(self.segment_length(start.bio, i, p)?);
+                }
+                self.map_uses.borrow_mut().push((start.bio, true));
+                sum
+            }
+        };
+        let (lo, hi) = start.range.unwrap_or((0, len));
+        if start.range.is_none() && hi == 0 {
+            // A top level of length zero: the iterator stops on the first piece of nonzero length
+            // (resolving the lengths up to it), which is never in range, and unless it is a
+            // reference found at this level it moves on to the next piece, resolving its length.
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120,237-262,482-533,626-660
+            for (i, &p) in start_pieces.iter().enumerate() {
+                if self.segment_length(start.bio, i, p)? > 0 {
+                    if let Some(&q) = start_pieces
+                        .get(i + 1)
+                        .filter(|_| !p.is_ref() || max_depth > 0)
+                    {
+                        self.step_onto(start.bio, i + 1, q)?;
+                    }
+                    break;
+                }
+            }
+            return Ok(());
         }
-        let (lo, hi) = start.range.unwrap_or((0, u64::MAX));
         let mut stack = vec![WalkFrame {
             bio: start.bio,
             lo,
@@ -4281,13 +4615,16 @@ impl BioseqFeatureView<'_> {
                 return Err(Thrown::Unmodeled(WALK_LONG));
             }
             if at >= hi {
-                if p.len.is_none() && !index.length_kept(bio, i) {
-                    return Err(Thrown::Unmodeled(WALK_PAST_RANGE));
-                }
+                // The iterator leaves the map through this piece.
+                self.step_onto(bio, i, p)?;
                 stack.pop();
                 continue;
             }
             let len = self.segment_length(bio, i, p)?;
+            // NCBI reference (598d8ae6): c++/include/objmgr/seq_map_ci.hpp:574-579
+            if len == 0 && p.is_ref() && lo < at && scope.tse_found(p.id) {
+                return Err(Thrown::Unmodeled(WALK_ZERO_REF));
+            }
             let end = at.saturating_add(len);
             if let Some(top) = stack.last_mut() {
                 top.pos = end;
@@ -4306,7 +4643,8 @@ impl BioseqFeatureView<'_> {
                 *found = true;
                 continue;
             }
-            let Some(sub_map) = index.map_pieces.get(&(sub as usize)) else {
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:456-458
+            let Some(sub_map) = self.seq_map(sub)? else {
                 continue;
             };
             let sub_rev = rev ^ p.minus;
@@ -4340,10 +4678,23 @@ impl BioseqFeatureView<'_> {
         Ok(())
     }
 
+    /// The iterator's step onto piece `i` (`p`) of Bioseq `bio`'s map past a range, which only
+    /// resolves its length (`segment_length`) when not known or kept.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:106-120
+    fn step_onto(&self, bio: u32, i: usize, p: MapPiece) -> Result<(), Thrown> {
+        if p.len.is_none() && !self.index.length_kept(bio, i) {
+            self.segment_length(bio, i, p)?;
+        }
+        Ok(())
+    }
+
     /// The length of piece `i` (`p`) of Bioseq `bio`'s map as `CSeqMap` resolves it: a `whole`
-    /// piece's length once kept (`Progress::kept`) is not looked up again; else it is looked up
-    /// in the TSE (kept, no handle) and then with the scope, which keeps the handle and throws
-    /// `eFail`. A length that an earlier title may or may not have kept is not modeled.
+    /// piece's length once kept (`Progress::kept`) is not looked up again (for a `DynamicName`'s
+    /// Seq-id, the kept length, `Progress::kept_lens`); else it is looked up in the TSE (kept,
+    /// no handle) and then with the scope, which keeps the handle and throws `eFail`. A length
+    /// that an earlier title may or may not have kept is not modeled, unless a `DynamicName`'s
+    /// kept length is the one the TSE finds now.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-372
     fn segment_length(&self, bio: u32, i: usize, p: MapPiece) -> Result<u64, Thrown> {
@@ -4352,17 +4703,27 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
+        let k = (bio, i as u32);
         let kept = index.length_kept(bio, i);
+        let dynamic = scope.is_dynamic(p.id);
+        if kept && dynamic {
+            return index.kept_len(k).ok_or(Thrown::Unmodeled(WALK_MAYBE_KEPT));
+        }
+        let maybe_kept = index.progress.borrow().kept.get(&k) == Some(&Made::Maybe);
         if kept || scope.tse_found(p.id) {
-            if !kept {
-                index.note_kept((bio, i as u32));
-            }
-            return scope
+            let len = scope
                 .tse_bio(p.id)
                 .and_then(|b| index.bioseq_lengths.get(b as usize).copied().flatten())
-                .ok_or(Thrown::Unmodeled(WALK_UNSET_LENGTH));
+                .ok_or(Thrown::Unmodeled(WALK_UNSET_LENGTH))?;
+            if !kept {
+                if dynamic && maybe_kept && index.kept_len(k) != Some(len) {
+                    return Err(Thrown::Unmodeled(WALK_MAYBE_KEPT));
+                }
+                index.note_kept(k, dynamic.then_some(len));
+            }
+            return Ok(len);
         }
-        if index.progress.borrow().kept.get(&(bio, i as u32)) == Some(&Made::Maybe) {
+        if maybe_kept {
             return Err(Thrown::Unmodeled(WALK_MAYBE_KEPT));
         }
         index.note_made(p.id);
@@ -4376,12 +4737,15 @@ impl BioseqFeatureView<'_> {
     /// The walk of a feature iterator on a location (`CFeat_CI` with the scope, or on the one
     /// Bioseq of the location over its range): each Seq-id is looked up with the scope (when
     /// `note`), then the walk (`walk`) starts from the Bioseq of each Seq-id whose map has a
-    /// reference, over the range of its pieces. More than one such Bioseq is walked in the
-    /// order of the Seq-id handles in memory, which LOSAT does not model.
+    /// reference or cannot be built (`seq_map`), over the range of its pieces. More than one
+    /// such Bioseq is walked in the order of the Seq-id handles in memory, which LOSAT does not
+    /// model. Gives `None` once a throw the title does not catch ended it, else whether the walk
+    /// ended without a throw: `GetBestOverlappingFeat` catches its iterator's throw (`caught`)
+    /// and finds nothing then.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2400
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098
-    fn loc_walk(&self, pieces: &[LocPiece], note: bool) -> Option<()> {
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+    fn loc_walk(&self, pieces: &[LocPiece], note: bool, caught: bool) -> Option<bool> {
         if self.thrown.borrow().is_some() {
             return None;
         }
@@ -4407,6 +4771,8 @@ impl BioseqFeatureView<'_> {
                 None => groups.push((r, range)),
             }
         }
+        // Each Bioseq's map is asked for a reference, and one that cannot be built throws there
+        // (`walk_levels` asks again), in the order of the handles.
         let starts: Vec<WalkStart> = groups
             .into_iter()
             .filter_map(|(r, range)| {
@@ -4415,18 +4781,30 @@ impl BioseqFeatureView<'_> {
                     range,
                 })
             })
-            .filter(|s| index.has_ref_map(s.bio))
+            .filter(|s| self.has_ref_map(s.bio) != Ok(false))
             .collect();
         if starts.len() > 1 {
             self.throw(Thrown::Unmodeled(WALK_HANDLE_ORDER));
             return None;
         }
-        self.walk(&starts, false).map(|_| ())
+        match self.walk(&starts, caught) {
+            Some(_) => Some(true),
+            None => self.thrown.borrow().is_none().then_some(false),
+        }
     }
 
     /// Whether a walk that reached `reached` found features (`has`) on a Bioseq the title's
     /// reads do not cover (`target_bioseqs`), which NCBI maps onto the Bioseq and LOSAT does
     /// not: such a title is not modeled.
+    ///
+    /// The walk of a feature iterator on the title's Bioseq reaches another Bioseq only when
+    /// the title's Bioseq has a map with a reference, so no Seq-data: makeblastdb makes its
+    /// title, then never stores the Bioseq. Where the features found there
+    /// change only the title's text (the clone check, an NR title's gene), they are not read;
+    /// where they lead to more lookups (an NM title's CDS label, the longest protein's length),
+    /// this refusal stays.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:290-295,469-486,871-875
     fn reached_unmapped(&self, reached: &[u32], has: impl Fn(usize) -> bool) -> bool {
         let targets = self.index.target_bioseqs(self.bio_idx);
         let unmapped = reached
@@ -4447,8 +4825,13 @@ impl BioseqFeatureView<'_> {
         if self.thrown.borrow().is_some() {
             return;
         }
-        let Some(pieces) = self.index.map_pieces.get(&self.bio_idx) else {
-            return;
+        let pieces = match self.seq_map(self.bio_idx as u32) {
+            Ok(Some(pieces)) => pieces,
+            Ok(None) => return,
+            Err(t) => {
+                self.throw(t);
+                return;
+            }
         };
         for (i, &p) in pieces.iter().enumerate() {
             if p.len.is_none() {
@@ -4502,25 +4885,18 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
 
     fn has_biosrc_clone_feature(&self) -> bool {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1407-1433
-        let Some(reached) = self.walk(&self.whole_self(), true) else {
+        if self.walk(&self.whole_self(), true).is_none() {
             return false;
-        };
+        }
         let index = self.index;
-        let has_clone = |b: usize| {
+        // The features NCBI maps from the Bioseqs the walk reached change only the title's
+        // text (`reached_unmapped`).
+        index.target_bioseqs(self.bio_idx).into_iter().any(|b| {
             index
                 .biosrcs_by_bioseq
                 .get(&b)
                 .is_some_and(|ids| ids.iter_ids().any(|si| index.biosrcs[si].has_clone))
-        };
-        // Only a source feature with a clone sub-source changes the answer, so the source
-        // features NCBI maps from the Bioseqs the walk reached matter only when one has one.
-        if self.reached_unmapped(&reached, has_clone) {
-            return false;
-        }
-        index
-            .target_bioseqs(self.bio_idx)
-            .into_iter()
-            .any(has_clone)
+        })
     }
 
     fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -4571,11 +4947,9 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
     }
 
     fn nr_first_gene_label(&self) -> Option<Vec<u8>> {
-        let reached = self.walk(&self.whole_self(), false)?;
-        let index = self.index;
-        if self.reached_unmapped(&reached, |b| index.genes_by_bioseq.contains_key(&b)) {
-            return None;
-        }
+        // The genes NCBI maps from the Bioseqs the walk reached change only the title's text
+        // (`reached_unmapped`).
+        self.walk(&self.whole_self(), false)?;
         let targets = self.index.target_bioseqs(self.bio_idx);
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
@@ -4688,8 +5062,8 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         }
         let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
         let cds = &self.index.cds[ci];
-        self.loc_walk(&cds.loc.pieces, true)?;
-        match self.index.best_biosrc_for_cds(cds) {
+        let walked = self.loc_walk(&cds.loc.pieces, true, true)?;
+        match self.index.best_biosrc_for_cds(cds, walked) {
             Ok(src) => src?.taxname.clone(),
             Err(t) => {
                 self.throw(t);
@@ -4725,7 +5099,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             }
         }
         let seg_loc = self.index.bioseq_seg_locs.get(&self.bio_idx)?;
-        self.loc_walk(&seg_loc.pieces, false)?;
+        self.loc_walk(&seg_loc.pieces, false, false)?;
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
         for p in &seg_loc.pieces {
@@ -4757,8 +5131,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         } else {
             Vec::new()
         };
-        if locus.is_empty() {
-            self.loc_walk(&cds.loc.pieces, true)?;
+        if locus.is_empty() && self.loc_walk(&cds.loc.pieces, true, true)? {
             if let Some(gene) = self.index.best_contained_gene(cds) {
                 locus = gene.content_label();
             }
@@ -4795,16 +5168,21 @@ enum Thrown {
     RevComp,
     /// `CInvalidChoiceSelection` of `CSeq_ext::GetSeg` for the ext choice named.
     NotSeg(&'static str),
+    /// The throw of building a Bioseq's `CSeqMap` (`MapThrow`).
+    SeqMap(MapThrow),
+    /// `CSeqMapException` `eNullPointer` of a length lookup without a scope for a Seq-id the TSE
+    /// does not find, with its message (`TseFeatureIndex::unset_length_turn`).
+    NullScope(Vec<u8>),
     Unmodeled(&'static str),
 }
 
 const WALK_LONG: &str = "steps through more than 2^20 pieces of sequence maps";
-const WALK_PAST_RANGE: &str =
-    "comes to a whole segment of unresolved length just past the range it walks";
 const WALK_MAYBE_KEPT: &str =
     "resolves the length of a whole segment that an earlier title may have resolved";
 const WALK_BACKWARD: &str = "goes backward through a sequence map with more than one reference";
-const WALK_UNSET_LENGTH: &str = "starts on or resolves a segmented Bioseq of unset length";
+const WALK_ZERO_REF: &str = "reaches a reference of length zero";
+const WALK_UNSET_LENGTH: &str =
+    "resolves the length of a whole segment whose Bioseq has unset length";
 const WALK_HANDLE_ORDER: &str = "starts on more than one segmented Bioseq (NCBI walks them in the \
      order of Seq-id handles in memory)";
 const WALK_UNMAPPED: &str = "reaches features below the first level of the sequence map, which \
@@ -4871,6 +5249,54 @@ impl Thrown {
                     "CSeq_ext::GetSeg(): Invalid choice selection: NCBI-Sequence::Seq-ext.{name}"
                 )
                 .into_bytes(),
+            ),
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:244-290,1405-1435
+            Thrown::SeqMap(t) => {
+                const ADD: &str = "ncbi::objects::CSeqMap::x_Add";
+                const NEW: &str = "ncbi::objects::CSeqMap::CSeqMap";
+                let at = |line, function| ThrowSite {
+                    file: "src/objmgr/seq_map.cpp",
+                    line,
+                    kind: "CSeqMapException::eSeqDataError",
+                    function: Some(function),
+                };
+                let (site, message) = match t {
+                    MapThrow::Bond => (at(1410, ADD), "e_Bond is not allowed as a reference type"),
+                    MapThrow::Feat => (at(1413, ADD), "e_Feat is not allowed as a reference type"),
+                    MapThrow::EmptyDelta => (at(1433, ADD), "Can not add empty Delta-seq"),
+                    MapThrow::ExtMapUnsetLength => (
+                        at(246, NEW),
+                        "CSeq_inst.ext.map with unset CSeq_inst.length",
+                    ),
+                    MapThrow::MapUnsetLength => (
+                        at(269, NEW),
+                        "CSeq_inst.repr map with unset CSeq_inst.length",
+                    ),
+                    MapThrow::NotNotSet => (
+                        at(281, NEW),
+                        "CSeq_inst.repr of sequence without data should be not_set",
+                    ),
+                    MapThrow::LengthNotZero => (
+                        at(286, NEW),
+                        "CSeq_inst.length of sequence without data should be 0",
+                    ),
+                    MapThrow::UnsetLength => (
+                        UNASSIGNED_MEMBER,
+                        "CSeq_inst::GetLength(): Attempt to get unassigned member \
+                         NCBI-Sequence::Seq-inst.length",
+                    ),
+                };
+                (site, message.as_bytes().to_vec())
+            }
+            // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:320-333
+            Thrown::NullScope(msg) => (
+                ThrowSite {
+                    file: "src/objmgr/seq_map.cpp",
+                    line: 331,
+                    kind: "CSeqMapException::eNullPointer",
+                    function: None,
+                },
+                msg,
             ),
             Thrown::Unmodeled(what) => {
                 return WriteDbError::Unsupported(format!(
@@ -5012,6 +5438,8 @@ pub(crate) fn generate_asn_bioseq_title(
 
     let ((defline, title_posts, thrown, _), others) = if let Some(index) = index {
         index.begin_title(bio_idx);
+        // The maps of Bioseqs of unset length that each pass built (`Progress::maps`).
+        let pass_maps: RefCell<Vec<Vec<(u32, bool)>>> = RefCell::new(Vec::new());
         let make = || {
             let view = BioseqFeatureView {
                 index,
@@ -5020,11 +5448,13 @@ pub(crate) fn generate_asn_bioseq_title(
                 thrown: RefCell::new(None),
                 unmodeled: Cell::new(false),
                 walks: RefCell::new(Vec::new()),
+                map_uses: RefCell::new(Vec::new()),
             };
             view.resolve_references();
             let defline = generate_defline_core(&inp, Some(&view))
                 .map(|d| (d.text, d.reads_past_end))
                 .map_err(|_| ());
+            pass_maps.borrow_mut().push(view.map_uses.into_inner());
             (
                 defline,
                 view.posts.into_inner(),
@@ -5051,6 +5481,7 @@ pub(crate) fn generate_asn_bioseq_title(
             Picks::TextDiffers(title, others) => (title, others),
             Picks::Differ => return Err(title_pick_refusal()),
         };
+        index.note_maps(&pass_maps.into_inner());
         if res.0 .3 && res.0 .2.is_none() {
             return Err(WriteDbError::Unsupported(
                 "a title from the protein features of a CDS product whose sequence map reaches \

@@ -303,7 +303,7 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
 });
 
 test.describe('WW4l GI masks of a database in a folder', () => {
-  test('puts the folder of the GI masks on BLASTDB in the command, and refuses a GI mask that a search in the browser cannot open', async ({
+  test('puts the folder of the GI masks on BLASTDB in the command, also for a GI mask named with ".." from it, and runs both', async ({
     page,
     browserName,
   }) => {
@@ -336,8 +336,8 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await page.getByTestId('results-view-details').click();
       await expect(page.getByTestId('run-database-blastdb')).toContainText('BLASTDB=gidb');
 
-      // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and the
-      // run directory cannot hold it at `../gm2.gni` from its root, where the search looks for it. Run refuses it.
+      // `../gm2` from the folder on BLASTDB (`proj/dbs`, where gm1 is) is `proj/gm2.gni`: the command finds it, and so
+      // does the run, whose engine has the same BLASTDB (line NP WW4l R2, B1 of the review of R1: R1 refused every run).
       write('proj/dbs/mydb.nal', 'DBLIST mydb\nMASKLIST gm1 ../gm2\n');
       write('proj/dbs/mydb.nin', 'nin');
       write('proj/dbs/gm1.gni', 'gm1');
@@ -345,10 +345,14 @@ test.describe('WW4l GI masks of a database in a folder', () => {
       await page.getByTestId('tab-search').click();
       await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, 'proj'));
       await expect(page.getByTestId('subject-db-selected')).toContainText('proj/dbs/mydb');
-      await page.getByTestId('run-losat').click();
-      await expect(page.getByTestId('search-message')).toHaveText(
-        'The database\'s GI mask "../gm2" is named with "..": a search in the browser cannot open the file it names ("proj/gm2.gni").',
-      );
+      await submitReadyRun(page, 2);
+      const escaping = await result(page, 2, 6);
+      expect(escaping.command.startsWith('BLASTDB=proj/dbs losat blastn '), escaping.command).toBe(true);
+      expect(escaping.command).toContain('-db proj/dbs/mydb -db_soft_mask 0');
+      await chooseRun(page, 2);
+      await page.getByTestId('results-view-details').click();
+      // The details name the folder to run the command in: the one that holds the chosen folder (N6).
+      await expect(page.getByTestId('run-database-blastdb')).toHaveText('CLI reproduction: run in the folder that holds proj/, with BLASTDB=proj/dbs');
     });
   });
 });

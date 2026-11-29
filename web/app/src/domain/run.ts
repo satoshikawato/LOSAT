@@ -113,8 +113,9 @@ export interface DatabaseSnapshot {
   readonly taxdb: boolean;
   readonly sqlite: boolean;
   /**
-   * The relative folders of the database whose taxonomy or GI mask files were mounted at the run directory's root, `:`
-   * between them (`BLASTDB=<folders>` on the command line; `AssembledSearchDirectory.blastdbEnv`).
+   * The relative folders of the database where its search finds its taxonomy or GI mask files along NCBI's search path,
+   * `:` between them: the `BLASTDB` of the command line (`BLASTDB=<folders>`) and of the run's engine
+   * (EngineRunRequest.blastdb; `AssembledSearchDirectory.blastdbEnv`).
    */
   readonly blastdbEnv?: string;
   readonly filterFiles?: readonly DatabaseFilterFileSnapshot[];

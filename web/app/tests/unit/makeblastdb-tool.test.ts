@@ -790,9 +790,8 @@ describe('the results of a makeblastdb run', () => {
         subjectDb: { discovery: await discoverBlastDatabases(made.files, made.names), selectedName: `run1/${db}`, kind: made.kind },
       });
       expect(directory.blastdbEnv, `-out ${out}`).toBe('run1');
-      const aliases = directory.files.filter((file) => !file.name.startsWith('run1/'));
-      expect(aliases.map((file) => file.name).sort(), `-out ${out}`).toEqual(['gm1.gnd', 'gm1.gni', 'gm1.gno']);
-      expect(await aliases.find((file) => file.name === 'gm1.gni')!.file.text()).toBe('gni');
+      // The files stay at their paths: the run's engine finds the masks along the same BLASTDB (line NP WW4l R2).
+      expect(directory.files.every((file) => file.name.startsWith('run1/')), `-out ${out}`).toBe(true);
     }
   });
 

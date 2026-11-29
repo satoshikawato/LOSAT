@@ -222,9 +222,10 @@ export interface BlastDbDiscovery {
 export interface AssembledSearchDirectory {
   readonly files: DirectoryEntries;
   /**
-   * The folders of the selected `-db` whose files that NCBI looks for along its search path were mounted at the run
-   * directory's root (`/work`, `searchPathFiles`), nearest the database first, `:` between them: the command line's
-   * `BLASTDB`. CLI reproduction commands prepend `BLASTDB=<blastdbEnv>`.
+   * The folders of the selected `-db` where its search finds the files that NCBI looks for by name along its search path
+   * (`searchPathFiles`), nearest the database first, `:` between them: the command line's `BLASTDB`. CLI reproduction
+   * commands prepend `BLASTDB=<blastdbEnv>`, and the run's engine has it in its environment (EngineRunRequest.blastdb),
+   * so that the run looks for every file along the path of its command.
    */
   readonly blastdbEnv?: string;
 }
@@ -232,15 +233,6 @@ export interface AssembledSearchDirectory {
 /** Standard user-facing error when two different files claim the same run-directory path. */
 export function duplicateRunFileMessage(name: string): string {
   return `A file named "${name}" is already in the run directory.`;
-}
-
-/**
- * Why a search of a database whose alias file names the GI mask `mask` from above its folders (`../gm1`) is refused:
- * the command's `BLASTDB` finds its file `file`, and the run directory cannot hold it where the search looks for it from
- * its root (above the root).
- */
-export function giMaskOutsideMessage(mask: string, file: string): string {
-  return `The database's GI mask "${mask}" is named with "..": a search in the browser cannot open the file it names ("${file}").`;
 }
 
 /**
@@ -602,100 +594,86 @@ function searchPlaces(selectedName: string): readonly string[] {
 }
 
 /**
- * The path that a file name relative to a folder (`<mask>.gni` of a `MASKLIST` name) reads as from that folder, its `.`
- * and empty parts left out as the file system reads them; `undefined` for an absolute name and for a name with a `..`
- * part, which the run directory cannot hold where the search looks for it from its root.
+ * The path of a pick that the file name `name` (`taxdb.bti`, `<mask>.gni` of a `MASKLIST` name) reads as from its folder
+ * `place`, as the file system looks a path up (run-directory.ts `lookup`): each name before the last is one of the pick's
+ * folders (`folders`), `.` and empty parts stay in the folder, and `..` goes to the folder above. `undefined` for an
+ * absolute name, a name that leaves the root (which the run directory cannot hold) and a name through a folder that the
+ * pick does not have.
  */
-function pathBelow(name: string): string | undefined {
+function pathFrom(folders: ReadonlySet<string>, place: string, name: string): string | undefined {
   if (name.startsWith('/')) return undefined;
-  const parts = name.split('/').filter((part) => part !== '' && part !== '.');
-  return parts.length === 0 || parts.includes('..') ? undefined : parts.join('/');
-}
-
-/** The path `folder/name` reads as, its `..` parts taken back lexically; `undefined` where it leaves the root. */
-function lexicalPath(folder: string, name: string): string | undefined {
-  const parts: string[] = [];
-  for (const part of `${folder}/${name}`.split('/')) {
+  const parts = place === '' ? [] : place.split('/');
+  const names = name.split('/');
+  const last = names.pop()!;
+  for (const part of names) {
     if (part === '' || part === '.') continue;
     if (part !== '..') parts.push(part);
     else if (parts.pop() === undefined) return undefined;
+    if (parts.length > 0 && !folders.has(parts.join('/'))) return undefined;
   }
-  return parts.join('/');
-}
-
-/** A file of a pick that a search finds by its name along NCBI's search path (`searchPathFiles`). */
-interface SearchPathFile {
-  /** The name NCBI looks for, the file's path from the place that holds it: the alias's path at the run directory's root. */
-  readonly name: string;
-  /** The place that holds it (`searchPlaces`): `''` for the root, which needs no alias. */
-  readonly place: string;
-  readonly file: Blob;
+  return last === '' || last === '.' || last === '..' ? undefined : [...parts, last].join('/');
 }
 
 /**
  * The files of a pick that a search of its database `selectedName` finds by their names along NCBI's search path
- * (`searchPlaces`), each from the first place that holds it, and never from a sibling folder: the taxonomy files
- * (`taxdb.bti`, with the `taxdb.btd` beside it, LOSAT `seqdb/taxdb.rs`; `taxonomy4blast.sqlite3`) and the index, offset
- * and data files of each GI-indexed mask of `giMasks` (the database alias file's `MASKLIST`, which makeblastdb names from
- * its current directory, LOSAT `seqdb/gi_mask.rs`: `<mask>.gni`, `.gno`, `.gnd` or `<mask>.NN.gnd`). `blastdb`: the
- * folders that hold the files found outside the root, nearest the database first, `:` between them (the command line's
- * `BLASTDB`). `refusal`: a GI mask named with `..` (`../gm1`) whose index file one of those folders holds (the command
- * finds it there; the run directory cannot hold it at `../gm1.gni` from its root).
+ * (`searchPlaces`), each name at the first place that holds it (`pathFrom`), never in a sibling folder: the taxonomy
+ * files (`taxdb.bti`, with the `taxdb.btd` beside it, LOSAT `seqdb/taxdb.rs`; `taxonomy4blast.sqlite3`) and the index,
+ * offset and data files of each GI-indexed mask of `giMasks` (the database alias file's `MASKLIST`, which makeblastdb
+ * names from its current directory, LOSAT `seqdb/gi_mask.rs`: `<mask>.gni`, `.gno`, `.gnd` or `<mask>.NN.gnd`; a name
+ * with `..` from a folder below the one it names). `names`: the names found. `blastdb`: the folders where a name was
+ * found outside the root, nearest the database first, `:` between them: the command line's `BLASTDB`. The run's engine
+ * has the same `BLASTDB` (EngineRunRequest.blastdb) and looks every file up itself, as the command does: these, and the
+ * others that NCBI looks for along its search path (a `DBLIST` member that the alias's folder does not hold, an index's
+ * volumes).
  */
 function searchPathFiles(
   discovery: BlastDbDiscovery,
   selectedName: string,
   giMasks: readonly string[],
-): { readonly files: readonly SearchPathFile[]; readonly blastdb?: string; readonly refusal?: string } {
-  const byName = new Map(discovery.files.map((entry) => [entry.name, entry.file]));
+): { readonly names: ReadonlySet<string>; readonly blastdb?: string } {
+  const picked = new Set(discovery.files.map((entry) => entry.name));
+  const folders = new Set<string>();
+  for (const name of picked) for (let at = name.indexOf('/'); at !== -1; at = name.indexOf('/', at + 1)) folders.add(name.slice(0, at));
   const places = searchPlaces(selectedName);
-  const files: SearchPathFile[] = [];
-  const found = new Set<string>();
-  const take = (name: string, place: string): void => {
-    found.add(name);
-    files.push({ name, place, file: byName.get(joinPath(place, name))! });
-  };
+  // Each name found, and the place that holds it.
+  const found = new Map<string, string>();
   const lookUp = (name: string): void => {
-    const place = found.has(name) ? undefined : places.find((candidate) => byName.has(joinPath(candidate, name)));
-    if (place !== undefined) take(name, place);
+    if (found.has(name)) return;
+    const place = places.find((candidate) => {
+      const path = pathFrom(folders, candidate, name);
+      return path !== undefined && picked.has(path);
+    });
+    if (place !== undefined) found.set(name, place);
   };
 
   lookUp(TAXDB_INDEX_FILE);
-  const index = files.find((file) => file.name === TAXDB_INDEX_FILE);
-  if (index !== undefined && byName.has(joinPath(index.place, TAXDB_DATA_FILE))) take(TAXDB_DATA_FILE, index.place);
+  const index = found.get(TAXDB_INDEX_FILE);
+  if (index !== undefined && picked.has(joinPath(index, TAXDB_DATA_FILE))) found.set(TAXDB_DATA_FILE, index);
   lookUp(TAXONOMY_SQLITE_FILE);
   for (const mask of giMasks) {
-    for (const extension of GI_MASK_EXTENSIONS) {
-      const name = pathBelow(`${mask}.${extension}`);
-      if (name !== undefined) lookUp(name);
-    }
+    for (const extension of GI_MASK_EXTENSIONS) lookUp(`${mask}.${extension}`);
     // The data volumes `<mask>.NN.gnd` of a mask written in several volumes, each looked up by its own name.
-    const data = pathBelow(`${mask}.gnd`);
-    if (data === undefined) continue;
-    const stem = data.slice(0, -'gnd'.length);
     for (const place of places) {
-      for (const entry of discovery.files) {
-        const name = place === '' ? entry.name : entry.name.startsWith(`${place}/`) ? entry.name.slice(place.length + 1) : undefined;
-        if (name === undefined || found.has(name) || !name.startsWith(stem) || !name.endsWith('.gnd')) continue;
-        if (/^\d{2,}$/.test(name.slice(stem.length, -'.gnd'.length))) take(name, place);
+      const data = pathFrom(folders, place, `${mask}.gnd`);
+      if (data === undefined) continue;
+      const stem = data.slice(0, -'gnd'.length);
+      for (const name of picked) {
+        if (!name.startsWith(stem) || !name.endsWith('.gnd')) continue;
+        const volume = name.slice(stem.length, -'.gnd'.length);
+        if (/^\d{2,}$/.test(volume)) lookUp(`${mask}.${volume}.gnd`);
       }
     }
   }
 
-  const folders = places.filter((place) => place !== '' && files.some((file) => file.place === place));
-  for (const mask of giMasks) {
-    if (mask.startsWith('/') || pathBelow(`${mask}.gni`) !== undefined) continue;
-    for (const folder of folders) {
-      const file = lexicalPath(folder, `${mask}.gni`);
-      if (file !== undefined && byName.has(file)) return { files, refusal: giMaskOutsideMessage(mask, file) };
-    }
-  }
-  return folders.length === 0 ? { files } : { files, blastdb: folders.join(':') };
+  const used = new Set(found.values());
+  const blastdb = places.filter((place) => place !== '' && used.has(place));
+  const names = new Set(found.keys());
+  return blastdb.length === 0 ? { names } : { names, blastdb: blastdb.join(':') };
 }
 
 /** The taxonomy files that a search of the database `selectedName` finds along NCBI's search path (`searchPathFiles`). */
 export function databaseTaxonomy(discovery: BlastDbDiscovery, selectedName: string): BlastDbTaxonomy {
-  const names = new Set(searchPathFiles(discovery, selectedName, []).files.map((file) => file.name));
+  const { names } = searchPathFiles(discovery, selectedName, []);
   return Object.freeze({
     taxdb: names.has(TAXDB_INDEX_FILE) && names.has(TAXDB_DATA_FILE),
     sqlite: names.has(TAXONOMY_SQLITE_FILE),
@@ -734,11 +712,10 @@ export function noMatchingDatabaseMessage(discovery: BlastDbDiscovery, kind: Seq
 
 /**
  * Builds the `DirectoryFile[]` mounted into `RunDirectory` for a search run:
- * - all picked files of the subject DB, and the files of its folders that NCBI looks for by name along its search path
- *   (`searchPathFiles`: the taxonomy files and the GI masks of the database's `MASKLIST`) also mounted at the root, where
- *   the search looks for them (`/work`, the command line's current directory), recording the folders as `blastdbEnv`
- *   so that CLI reproduction commands prepend `BLASTDB=<folders>`; a GI mask that the root cannot hold where the search
- *   looks for it, while the command finds it, is refused (`giMaskOutsideMessage`)
+ * - all picked files of the subject DB, at their paths, recording as `blastdbEnv` the folders where its search finds the
+ *   files that NCBI looks for by name along its search path (`searchPathFiles`: the taxonomy files and the GI masks of
+ *   the database's `MASKLIST`): CLI reproduction commands prepend `BLASTDB=<folders>`, and the run's engine has the
+ *   same `BLASTDB` (EngineRunRequest.blastdb)
  * - all picked files of BLASTN's `-filtering_db` repeats DB
  * - all picked DB filter list files (`-seqidlist`, `-taxidlist`, etc.), mounted at root by `file.name`
  *
@@ -760,13 +737,9 @@ export function assembleSearchDirectory(parts: {
   if (parts.subjectDb !== undefined) {
     const { discovery, selectedName, kind } = parts.subjectDb;
     for (const entry of discovery.files) dir.add(entry.name, entry.file);
-    // The files that `SeqDB_ResolveDbPath` looks for along the search path, at the root (`/work`), as `BLASTDB=<folders>`
-    // gives them to the command line.
+    // The folders on the search path of the command (`BLASTDB=<folders>`), which the run's engine is given too.
     const giMasks = discovery.databases.find((db) => db.name === selectedName && db.kind === kind)?.giMasks ?? [];
-    const found = searchPathFiles(discovery, selectedName, giMasks);
-    if (found.refusal !== undefined) throw new Error(found.refusal);
-    for (const file of found.files) if (file.place !== '') dir.add(file.name, file.file);
-    blastdbEnv = found.blastdb;
+    blastdbEnv = searchPathFiles(discovery, selectedName, giMasks).blastdb;
   }
 
   if (parts.filteringDb !== undefined) {

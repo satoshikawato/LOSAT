@@ -1018,7 +1018,15 @@ fn validate_object_hits<'r>(
             if core.aln.width(0) == 3 || core.aln.width(1) == 3 {
                 let plus = pair_plus(ds.strands, ds.first_minus);
                 let row_letters = letters
-                    .letters(range, Some(plus), codes, scope, inputs, source, q)
+                    .letters(
+                        range,
+                        Some(plus),
+                        codes,
+                        scope,
+                        inputs,
+                        source,
+                        (q, &scope.queries[q]),
+                    )
                     .map_err(unread_letters)?;
                 for row in [0usize, 1] {
                     read_aln_row(&core.aln, row, &row_letters).map_err(read_stop)?;
@@ -1127,7 +1135,15 @@ fn build_query_hits<'r>(
             let range = subject_range(&ds);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
-                .letters(range, Some(plus), codes, scope, inputs, source, q)
+                .letters(
+                    range,
+                    Some(plus),
+                    codes,
+                    scope,
+                    inputs,
+                    source,
+                    (q, &scope.queries[q]),
+                )
                 .map_err(unread_letters)?;
             pairwise_hit(
                 align,

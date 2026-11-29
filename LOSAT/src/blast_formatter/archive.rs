@@ -1605,11 +1605,10 @@ fn open_database(
     settings: &ApplicationSettings,
     warnings: &mut Vec<u8>,
 ) -> anyhow::Result<(Vec<u8>, SeqDb)> {
-    let text = std::str::from_utf8(name)
-        .map_err(|_| Refusal::Database {
-            name: String::from_utf8_lossy(name).into_owned(),
-            missing: None,
-        })?;
+    let text = std::str::from_utf8(name).map_err(|_| Refusal::Database {
+        name: String::from_utf8_lossy(name).into_owned(),
+        missing: None,
+    })?;
     let seqtype = if protein {
         SeqType::Protein
     } else {
@@ -1716,7 +1715,9 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
         Stop::NullPointer(what) | Stop::Abort(what) | Stop::Undefined(what) => {
             Refusal::Undecided(what.into()).into()
         }
-        Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list".into()).into(),
+        Stop::NullElement => {
+            Refusal::Undecided("an element stated as NULL in a list".into()).into()
+        }
     }
 }
 

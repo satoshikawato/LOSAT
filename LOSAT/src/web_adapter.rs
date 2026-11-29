@@ -92,29 +92,21 @@ pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>
     crate::blast_formatter::read_files(words)
 }
 
-/// The databases of a search (`search_database_read_files`): those of `-db` (`dbs`), searched by
-/// `searched_by` (the argv's program, or an imported strategy's, whose database it is:
-/// `search_databases`), and BLASTN's `-filtering_db` (`filtering_dbs`).
-pub struct SearchDatabaseNames<'a> {
-    /// The program whose search opens the databases of `-db`.
-    pub searched_by: crate::api::Program,
-    /// The values of `-db`.
-    pub dbs: &'a [&'a str],
-    /// The values of BLASTN's `-filtering_db`.
-    pub filtering_dbs: &'a [&'a str],
-}
+pub use crate::report::log_inputs::SearchDatabases;
 
-/// File names that `seqdb` checks or opens for the databases `databases` of a search of
-/// `program` with `arguments` (`-db` with the molecule of the program that searches it, BLASTN's
-/// `-filtering_db` with the program's use alone), plus the taxonomy lookup files
-/// (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults `taxdb`
-/// (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
-/// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b).
+/// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
+/// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
+/// BLASTN's `-filtering_db` and a strategy's repeat filter database with the program's use alone),
+/// plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults
+/// `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
+/// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b, D26).
+/// The databases of an imported strategy are opened as the type of its program's subjects (line
+/// RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
     registry: &dyn RegistryFiles,
-    databases: &SearchDatabaseNames<'_>,
+    databases: SearchDatabases<'_>,
     outfmt: &str,
     expands_taxids: bool,
 ) -> Vec<Vec<u8>> {
@@ -122,12 +114,7 @@ pub fn search_database_read_files(
         outfmt_prefetches_taxdb, outfmt_taxdb_use, OutfmtTaxdbUse,
     };
     use crate::report::archive::options::RequestKind;
-    let SearchDatabaseNames {
-        searched_by,
-        dbs,
-        filtering_dbs,
-    } = *databases;
-    let request_kind = match searched_by {
+    let request_kind = match program {
         crate::api::Program::Blastp => RequestKind::Blastp,
         crate::api::Program::Blastn => RequestKind::Blastn,
         crate::api::Program::Blastx => RequestKind::Blastx,
@@ -135,9 +122,20 @@ pub fn search_database_read_files(
         crate::api::Program::Tblastx => RequestKind::Tblastx,
         crate::api::Program::Psiblast => RequestKind::Psiblast,
     };
-    let has_db = !dbs.is_empty();
+    let SearchDatabases {
+        dbs,
+        filtering_dbs,
+        strategy,
+    } = databases;
+    let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
+    let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
+    let has_db = !dbs.is_empty() || strategy_db.is_some();
     let taxdb_use = outfmt_taxdb_use(outfmt, request_kind, has_db);
-    if !has_db && filtering_dbs.is_empty() && taxdb_use == OutfmtTaxdbUse::None {
+    if !has_db
+        && filtering_dbs.is_empty()
+        && strategy_filtering_db.is_none()
+        && taxdb_use == OutfmtTaxdbUse::None
+    {
         return Vec::new();
     }
     let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
@@ -149,15 +147,25 @@ pub fn search_database_read_files(
     .settings()
     .ok()
     .and_then(|settings| settings.blastdb);
-    let seqtype = match searched_by {
-        crate::api::Program::Blastp
-        | crate::api::Program::Blastx
-        | crate::api::Program::Psiblast => crate::seqdb::SeqType::Protein,
-        crate::api::Program::Blastn
-        | crate::api::Program::Tblastn
-        | crate::api::Program::Tblastx => crate::seqdb::SeqType::Nucleotide,
+    let seqtype = match (strategy, program) {
+        (Some(reads), _) => reads.database_type,
+        (
+            None,
+            crate::api::Program::Blastp
+            | crate::api::Program::Blastx
+            | crate::api::Program::Psiblast,
+        ) => crate::seqdb::SeqType::Protein,
+        (
+            None,
+            crate::api::Program::Blastn
+            | crate::api::Program::Tblastn
+            | crate::api::Program::Tblastx,
+        ) => crate::seqdb::SeqType::Nucleotide,
     };
-    let db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
+    if strategy.is_some() {
+        db_use.note_option("import_search_strategy");
+    }
     let mut out = Vec::new();
     let push_db = |out: &mut Vec<Vec<u8>>,
                    db: &str,
@@ -171,7 +179,7 @@ pub fn search_database_read_files(
             db_use,
         ));
     };
-    for db in dbs {
+    for db in dbs.iter().copied().chain(strategy_db) {
         push_db(&mut out, db, seqtype, db_use);
     }
     let prefetches = has_db && outfmt_prefetches_taxdb(outfmt);
@@ -187,10 +195,11 @@ pub fn search_database_read_files(
             out.push(tax_file.to_vec());
         }
     }
-    // The repeat search opens `-filtering_db` with the program's use alone: the options that
-    // filter or mask a database are `-db`'s (`log_inputs::NamedDatabase`).
+    // The repeat search opens `-filtering_db` (and a strategy's repeat filter database) with the
+    // program's use alone: the options that filter or mask a database are `-db`'s
+    // (`log_inputs::NamedDatabase`).
     let filtering_use = crate::seqdb::DbUse::of_program(program.name());
-    for fdb in filtering_dbs {
+    for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
         push_db(
             &mut out,
             fdb,
@@ -200,6 +209,48 @@ pub fn search_database_read_files(
     }
     out
 }
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
+/// What the strategy file `bytes` of the `-import_search_strategy` of a search of `program`
+/// (NCBI's name) makes the run read (`report::archive::read::import::strategy_reads`, the command
+/// line's reading before it opens `-logfile`), where the argv gives `-db` or `-subject`
+/// (`override_subject`) or not: its database, the repeat filter's database, the window masker's
+/// taxid and its MegaBLAST index. `None` for a program whose command line does not import
+/// strategies (`import::imports_strategies`), where the `-logfile` of `arguments` (the words after
+/// the program's name) names no file (`special_log_target`: none, `-`, empty, `/dev/null`), so
+/// that a run without one reads nothing more, as on the command line
+/// (`report::log_inputs::check_disk_logfile`), and for bytes that do not read as a strategy (the
+/// run's import reports them).
+pub fn strategy_reads(
+    program: &str,
+    arguments: &[&str],
+    bytes: &[u8],
+    override_subject: bool,
+) -> Option<StrategyReads> {
+    if crate::blastinput::ncbi_environment::special_log_target(log_file(arguments)).is_some() {
+        return None;
+    }
+    crate::report::archive::read::import::strategy_reads(
+        program,
+        std::io::Cursor::new(bytes),
+        override_subject,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
+/// Whether a search of `program` (NCBI's name) whose argv gives `-import_search_strategy` reads
+/// the input that its option `name` names, where the argv gives `-db` or `-subject`
+/// (`database_given`) or not: `report::archive::read::import::kept_input`, the arguments that the
+/// import keeps of the command line, for a program whose command line imports strategies
+/// (`import::imports_strategies`); every input where it does not (its parser refuses the
+/// option).
+pub fn strategy_run_reads(program: &str, name: &str, database_given: bool) -> bool {
+    use crate::report::archive::read::import::{imports_strategies, kept_input};
+    !imports_strategies(program) || kept_input(name, database_given)
+}
+
+pub use crate::report::archive::read::import::StrategyReads;
 
 // The NCBI application start of a run (`api::start`, line RG item E1w-3a): the words that it reads
 // before the arguments (`preparse`, NCBI's scan of `-logfile`), the registry files that the host
@@ -784,7 +835,13 @@ pub fn give_pssm_run_files(args: &mut crate::algorithm::blastp::BlastpArgs, run_
 /// Checks `outfmt` against the output formats that LOSAT's `psiblast` supports
 /// (`PsiblastArgs::check_outfmt`).
 pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()> {
-    crate::algorithm::psiblast::PsiblastArgs::check_outfmt(outfmt, None, strategy, false)
+    crate::algorithm::psiblast::PsiblastArgs::check_outfmt(
+        outfmt,
+        None,
+        strategy,
+        crate::algorithm::blastp::args::BlastpApp::Psiblast,
+        false,
+    )
 }
 
 /// Refuses `-phi_pattern` in LOSAT Web's `psiblast` (PHI-BLAST pattern files are not supported in
@@ -891,8 +948,8 @@ pub fn records_refused_options(program: crate::api::Program) -> &'static [&'stat
 // (`api::strategy`; the same path as the command line's and the library's
 // `Search::read_strategy`).
 pub use crate::api::strategy::{
-    apply as import_strategy, import_name as strategy_file_name, program_of, search_databases,
-    take_warnings as take_strategy_warnings, SearchDatabases,
+    apply as import_strategy, import_name as strategy_file_name, program_of,
+    take_warnings as take_strategy_warnings,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

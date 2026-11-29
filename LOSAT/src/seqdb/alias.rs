@@ -683,6 +683,10 @@ struct Resolver<'a, 'r> {
     /// Optional recorder of every path checked or opened during resolution
     /// (`database_lookup_files`); `None` on the default engine path.
     record: Option<&'r mut Vec<Vec<u8>>>,
+    /// When resolving a host-placed database (`resolve_one_name_as`), maps the host folder prefix
+    /// (with trailing separator) to NCBI's database folder prefix for every diagnostic emitted
+    /// while walking the alias tree.
+    display_dir: Option<(Vec<u8>, Vec<u8>)>,
 }
 
 /// Where the volumes that an alias file names are looked for.
@@ -699,6 +703,33 @@ pub(super) enum LocalCopy<'a> {
 }
 
 impl Resolver<'_, '_> {
+    fn display_bytes<'a>(&self, path: &'a [u8]) -> std::borrow::Cow<'a, [u8]> {
+        if let Some((host, shown)) = &self.display_dir {
+            if let Some(rest) = path.strip_prefix(host.as_slice()) {
+                return std::borrow::Cow::Owned([shown.as_slice(), rest].concat());
+            }
+        }
+        std::borrow::Cow::Borrowed(path)
+    }
+
+    fn display_path(&self, path: PathBuf) -> PathBuf {
+        let Some((host, shown)) = &self.display_dir else {
+            return path;
+        };
+        let bytes = path_bytes(&path);
+        match bytes.strip_prefix(host.as_slice()) {
+            Some(rest) => path_from_bytes([shown.as_slice(), rest].concat()),
+            None => path,
+        }
+    }
+
+    fn display_error(&self, error: SeqDbError) -> SeqDbError {
+        match &self.display_dir {
+            Some((host, shown)) => error.replace_path_prefix(host, shown),
+            None => error,
+        }
+    }
+
     fn alias_path(&self, base: &[u8]) -> PathBuf {
         with_extension(&path_of_bytes(base), self.seqtype, "al")
     }
@@ -760,7 +791,7 @@ impl Resolver<'_, '_> {
         };
         match found {
             Some(group) => Err(SeqDbError::Unsupported {
-                path: path_from_bytes(group),
+                path: self.display_path(path_from_bytes(group)),
                 message: "the directory has a group alias file; LOSAT does not read group \
                           alias files"
                     .to_string(),
@@ -777,7 +808,9 @@ impl Resolver<'_, '_> {
         // NCBI maps the alias file (`CSeqDBFileMemMap` made from `m_Atlas` and `path.GetPathS()`,
         // seqdbalias.cpp:662-667); a file that cannot be opened gives the
         // errors of `DbFile::open`.
-        let bytes = DbFile::open(&path)?.read_all()?;
+        let bytes = DbFile::open(&path)
+            .and_then(|file| file.read_all())
+            .map_err(|error| self.display_error(error))?;
         let values = read_values(&bytes);
         let dblist = values
             .iter()
@@ -824,10 +857,11 @@ impl Resolver<'_, '_> {
         skip_local: bool,
     ) -> Result<(), SeqDbError> {
         if db_list.is_empty() {
+            let shown = self.display_bytes(this_name);
             return Err(SeqDbError::NotFound(
                 [
                     b"No database names were found in alias file [".as_slice(),
-                    this_name,
+                    shown.as_ref(),
                     b"].",
                 ]
                 .concat(),
@@ -852,7 +886,7 @@ impl Resolver<'_, '_> {
                 .any(|name| **name == *path_bytes(&new_db_path))
             {
                 return Err(SeqDbError::Format {
-                    path: new_db_path,
+                    path: self.display_path(new_db_path),
                     message: "Illegal configuration: DB alias files are mutually recursive."
                         .to_string(),
                 });
@@ -902,7 +936,7 @@ impl Resolver<'_, '_> {
                         .any(|name| **name == *path_bytes(&new_alias))
                     {
                         return Err(SeqDbError::Unsupported {
-                            path: new_alias,
+                            path: self.display_path(new_alias),
                             message: "the alias files name each other through the database \
                                       search path (NCBI BLAST+ does not end on them)"
                                 .to_string(),
@@ -919,12 +953,14 @@ impl Resolver<'_, '_> {
                 continue;
             }
 
+            let shown_entry = self.display_bytes(entry);
+            let shown_alias = self.display_bytes(this_name);
             return Err(SeqDbError::NotFound(
                 [
                     b"Could not find volume or alias file (".as_slice(),
-                    entry,
+                    shown_entry.as_ref(),
                     b") referenced in alias file (",
-                    this_name,
+                    shown_alias.as_ref(),
                     b").",
                 ]
                 .concat(),
@@ -1126,6 +1162,7 @@ pub(super) fn resolve_in_recording(
         local_dir: Some(search.cwd.clone()),
         search: Some(search),
         record,
+        display_dir: None,
     };
 
     // Every name is resolved before any is expanded; the first one not found
@@ -1224,6 +1261,40 @@ pub(super) fn resolve_one_name(
     local_copy: LocalCopy<'_>,
     search: &SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
+    resolve_one_name_as(db_base, db_base, seqtype, local_copy, search)
+}
+
+/// When a database's files are placed in a host folder (`host_base`) different from NCBI's
+/// `m_OutputDbName` (`report_base`), returns the host directory prefix and NCBI's directory prefix
+/// (both including their trailing path separator, so root `/` is preserved) for rewriting paths in
+/// diagnostics.
+pub(super) fn host_display_dir(host_base: &[u8], report_base: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let host = fix_delimiters(host_base);
+    let shown = fix_delimiters(report_base);
+    if host == shown {
+        return None;
+    }
+    let dir_prefix = |path: &[u8]| {
+        path.iter()
+            .rposition(|&byte| byte == SEPARATOR)
+            .map(|at| path[..=at].to_vec())
+    };
+    Some((dir_prefix(&host)?, dir_prefix(&shown)?))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
+/// Same as [`resolve_one_name`], but reports `report_name` (and rewrites the host folder prefix to
+/// `report_name`'s folder in every diagnostic emitted while walking the alias tree) when files are
+/// located at a host-placed path (`db_base`) different from NCBI's database name.
+pub(super) fn resolve_one_name_as(
+    db_base: &[u8],
+    report_name: &[u8],
+    seqtype: SeqType,
+    local_copy: LocalCopy<'_>,
+    search: &SearchPath,
+) -> Result<AliasTree, SeqDbError> {
+    let db_base = fix_delimiters(db_base);
+    let shown = fix_delimiters(report_name);
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
@@ -1236,10 +1307,10 @@ pub(super) fn resolve_one_name(
         },
         search: None,
         record: None,
+        display_dir: host_display_dir(&db_base, &shown),
     };
-    let db_base = fix_delimiters(db_base);
     if !exists(&resolver.alias_path(&db_base)) && !exists(&resolver.index_path(&db_base)) {
-        return Err(not_found(seqtype, &db_base, search));
+        return Err(not_found(seqtype, &shown, search));
     }
     let mut root = AliasNode::default();
     // The top node is named "-" (seqdbalias.cpp:106, 127).

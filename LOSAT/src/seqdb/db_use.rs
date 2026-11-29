@@ -87,6 +87,18 @@ impl DbUse {
         tool: false,
     };
 
+    /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
+    /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
+    /// filter or mask options.
+    pub(crate) const CDD_DELTA_SEARCH: Self = Self {
+        string_index: true,
+        gi_index: true,
+        trace_index: true,
+        rps: true,
+        cdd_delta: true,
+        ..Self::SEQUENCES
+    };
+
     /// The use of `program` before its options are read: a search opens its sequence, header and
     /// index files and the id indexes, and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
@@ -100,7 +112,9 @@ impl DbUse {
             ..Self::SEQUENCES
         };
         match program {
-            "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx" | "psiblast" => search,
+            "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx" | "psiblast" | "deltablast" => {
+                search
+            }
             "rpsblast" | "rpstblastn" => Self {
                 rps: true,
                 ..search

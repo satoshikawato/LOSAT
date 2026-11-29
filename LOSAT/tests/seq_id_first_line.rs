@@ -308,7 +308,7 @@ fn only_a_first_line_that_ncbi_takes_as_a_seq_id_is_refused() {
 fn the_settings_are_read_before_the_options_and_the_files() {
     let dir = temp_dir("settings");
     let missing = dir.join("missing.fa");
-    let env = [("DIAG_POST_LEVEL", "Trace")];
+    let env = [("NCBI_CONFIG__BLAST__LONG_SEQID", "1")];
     let mut texts = Vec::new();
     for (program, query_protein, _) in PROGRAMS {
         let query = dir.join(format!("{program}_q.fa"));
@@ -318,7 +318,8 @@ fn the_settings_are_read_before_the_options_and_the_files() {
             assert_eq!(status, 1, "{program} {extra:?}: {stderr}");
             assert!(stdout.is_empty(), "{program} {extra:?}");
             assert!(
-                stderr.starts_with("Error: the environment variable DIAG_POST_LEVEL")
+                stderr
+                    .starts_with("Error: the environment variable NCBI_CONFIG__BLAST__LONG_SEQID")
                     && stderr.contains("is not supported by LOSAT"),
                 "{program} {extra:?}: {stderr}"
             );

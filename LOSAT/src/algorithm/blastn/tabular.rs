@@ -2,8 +2,8 @@
 //! default `std` fields with a tab) and outfmt 10 and 20: the adapter of the shared writer
 //! (`report::tabular`, NCBI's `CBlastTabularInfo`). For each query in order it writes the query's
 //! warnings, outfmt 7's comment lines and one row per HSP of the query's final hit list, in the
-//! list's order; outfmt 20's header line comes before the first query of the run and outfmt 7's
-//! count of queries after the last.
+//! list's order; outfmt 7's count of queries comes after the last (outfmt 20's header line is the
+//! run's, before the search, `report::tabular::write_field_names`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
 //! What `SetFields` reads of an HSP is its Seq-align (`algorithm::blastn::blast_xml` has the
@@ -32,8 +32,6 @@ use crate::report::tabular::{
 };
 use crate::utils::lower_bound::lower_bound_by;
 
-const PROGRAM: &str = "BLASTN";
-
 /// What the report needs besides the final hit lists.
 pub(crate) struct BlastnTabular<'a> {
     pub spec: &'a TabularSpec,
@@ -58,40 +56,22 @@ pub(crate) struct BlastnTabular<'a> {
     pub letters: SubjectLetters<'a>,
     /// By query: whether NCBI did not search its batch (outfmt 7's lines without a count).
     pub unsearched: &'a [bool],
-    /// Whether outfmt 20's header line comes before the first query (the run's first report).
-    pub prolog: bool,
     /// The number of queries formatted (outfmt 7's last line), `None` without the epilog.
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
     pub taxdb_found: bool,
-    /// The running application (`BlastnArgs::app`), the prefix of the taxonomy warning.
+    /// The running application (`BlastnArgs::app`): the prefix of the taxonomy warning and the
+    /// name in LOSAT's refusals.
     pub app: crate::blastinput::app::Program,
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
 }
 
-/// Writes outfmt 20's line of the field names (`PrintProlog`; nothing for the other kinds).
-/// The taxonomy database's warning of the formatter that NCBI makes for it is written before the
-/// search (`write_tabular_prolog_warning`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
-pub(crate) fn write_tabular_prolog(spec: &TabularSpec, writer: &mut dyn Write) -> Result<()> {
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
-    TabularWriter::new(
-        spec,
-        crate::blastinput::app::Program::Blastn,
-        &version,
-        None,
-    )
-    .prolog(writer)?;
-    Ok(())
-}
-
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastn_app.cpp:258): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
-/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). A run that finds it writes nothing here, so
-/// the line itself can come with the first report, after LOSAT's refusals.
+/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself follows it
+/// (`report::tabular::write_field_names`, in `blast_engine::write_pairwise_prologs`).
 pub(crate) fn write_tabular_prolog_warning(
     spec: &TabularSpec,
     taxdb_found: bool,
@@ -109,9 +89,9 @@ pub(crate) fn write_tabular_prolog_warning(
 }
 
 /// Writes the report of every query of `hit_lists` (indexed by query) to `writer`, each query's
-/// warnings (and the taxonomy database's warning of its formatter) before its lines, outfmt 20's
-/// header line first when `tab.prolog` and outfmt 7's last line after the last query when
-/// `tab.epilog`. `probe` marks each row (the format observer).
+/// warnings (and the taxonomy database's warning of its formatter) before its lines, and outfmt
+/// 7's last line after the last query when `tab.epilog` (outfmt 20's header line came before the
+/// search, `report::tabular::write_field_names`). `probe` marks each row (the format observer).
 pub(crate) fn write_blastn_tabular(
     tab: &BlastnTabular<'_>,
     hit_lists: &[Option<BlastnHitList>],
@@ -130,7 +110,7 @@ pub(crate) fn write_blastn_tabular(
         for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
                 tab.subjects
-                    .values_for(q_idx, first.s_idx as usize, spec, PROGRAM)?;
+                    .values_for(q_idx, first.s_idx as usize, spec, tab.app.name())?;
             }
         }
     }
@@ -153,9 +133,6 @@ pub(crate) fn write_blastn_tabular(
         }
         Ok(())
     };
-    if tab.prolog {
-        table.prolog(writer)?;
-    }
     let mut buf: Vec<u8> = Vec::new();
     let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
@@ -232,7 +209,9 @@ pub(crate) fn write_blastn_tabular(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values_for(q_idx, s_idx, spec, PROGRAM)?;
+            let values = tab
+                .subjects
+                .values_for(q_idx, s_idx, spec, tab.app.name())?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
             // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
             // subject once).
@@ -265,7 +244,7 @@ pub(crate) fn write_blastn_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values_for(q_idx, kept, spec, PROGRAM)?)
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app.name())?)
                 }
                 _ => None,
             };
@@ -374,7 +353,7 @@ pub(crate) fn write_blastn_tabular(
                         &buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        PROGRAM,
+                        tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();
@@ -429,7 +408,7 @@ fn tabular_hsp<'r>(
         q_end: hsp.q_end as i64,
         s_start: hsp.s_start as i64,
         s_end: hsp.s_end as i64,
-        evalue: hsp.e_value,
+        evalue: crate::report::serial::seqalign::seqalign_evalue_read(hsp.e_value),
         bit_score: hsp.bit_score,
         score: hsp.raw_score,
         length: hsp.length,
@@ -450,8 +429,9 @@ fn tabular_hsp<'r>(
 }
 
 /// `qcovus` of one subject's HSPs (in the Seq-align order) for a query of `query_length`:
-/// `GetUniqSeqCoverage` in percent as `InsertSubjectScores` keeps it, -1 (`N/A`) when nothing is
-/// covered.
+/// `GetUniqSeqCoverage` in percent as `InsertSubjectScores` keeps it (`coverage_percent`, the rule
+/// of `qcovs`), -1 (`N/A`) when nothing is covered. The covered length is at most the query's: a
+/// query gap's wrapped `TSeqPos` range is empty (range.hpp:158-166), so its `int` is the length.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:646-657
 fn uniq_subject_coverage(
@@ -466,35 +446,28 @@ fn uniq_subject_coverage(
     // `uniq_coverage`, an `int`, of the `TSeqPos` length. Any gapped class N throw was already
     // raised by `gapped_insert_subject_scores_throw` before the subject loop.
     let covered = uniq_seq_coverage(hsps, q_offset, ungapped)
-        .expect("gapped qcovus throw handled before subject loop") as i32;
-    if covered == 0 {
-        return -1;
-    }
-    let mut pct = 100.0 * f64::from(covered) / query_length as f64;
-    if pct < 99.0 {
-        pct += 0.5;
-    }
-    pct as i32
+        .expect("gapped qcovus throw handled before subject loop") as usize;
+    coverage_percent(covered, query_length)
 }
 
 /// NCBI's `CRange<TSeqPos>`: `from` and `to_open` as `TSeqPos` (unsigned 32-bit, wrapping).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SeqRange {
-    from: u32,
-    to_open: u32,
+pub(crate) struct SeqRange {
+    pub(crate) from: u32,
+    pub(crate) to_open: u32,
 }
 
 impl SeqRange {
     /// `CRange` from `from` to `to` (`Set` calls `SetFrom` with `from` and `SetTo` with `to`,
     /// which is `SetToOpen` with `to` plus 1).
-    fn new(from: u32, to: u32) -> Self {
+    pub(crate) fn new(from: u32, to: u32) -> Self {
         SeqRange {
             from,
             to_open: to.wrapping_add(1),
         }
     }
 
-    fn to(self) -> u32 {
+    pub(crate) fn to(self) -> u32 {
         self.to_open.wrapping_sub(1)
     }
 
@@ -507,7 +480,7 @@ impl SeqRange {
     }
 
     /// `CombineWith`.
-    fn combine_with(&mut self, r: SeqRange) {
+    pub(crate) fn combine_with(&mut self, r: SeqRange) {
         if !r.is_empty() {
             if !self.is_empty() {
                 self.from = self.from.min(r.from);
@@ -521,7 +494,7 @@ impl SeqRange {
     /// `s_FixMinusStrandRange`.
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4829-4836
-    fn fix_minus_strand(self) -> Self {
+    pub(crate) fn fix_minus_strand(self) -> Self {
         if self.from > self.to() {
             SeqRange::new(self.to(), self.from)
         } else {
@@ -534,7 +507,7 @@ impl SeqRange {
 /// `x_CombineWith`, `x_Subtract` and `GetCoveredLength` that `GetUniqSeqCoverage` calls, with
 /// their `TSeqPos` arithmetic).
 #[derive(Clone, Debug, Default)]
-struct RangeCollection(Vec<SeqRange>);
+pub(crate) struct RangeCollection(pub(crate) Vec<SeqRange>);
 
 impl RangeCollection {
     /// `lower_bound(begin, end, pos, p)` of `x_CombineWith` and `x_Subtract` (cited below) from
@@ -553,7 +526,7 @@ impl RangeCollection {
     /// `x_CombineWith` of a `TRange`.
     ///
     /// NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:321-346
-    fn combine_with(&mut self, r: SeqRange) {
+    pub(crate) fn combine_with(&mut self, r: SeqRange) {
         let mut pos_from = r.from;
         let pos_to_open = r.to_open;
         if pos_from == 0 {
@@ -576,7 +549,7 @@ impl RangeCollection {
     /// `x_Subtract` of a `TRange`.
     ///
     /// NCBI reference (598d8ae6): c++/include/util/range_coll.hpp:348-376
-    fn subtract(&mut self, r: SeqRange) {
+    pub(crate) fn subtract(&mut self, r: SeqRange) {
         let pos_from = r.from;
         let pos_to_open = r.to_open;
         let mut begin = self.lower_bound(0, pos_from);
@@ -602,7 +575,7 @@ impl RangeCollection {
     }
 
     /// `GetCoveredLength`: the sum of the lengths, in `TSeqPos`.
-    fn covered_length(&self) -> u32 {
+    pub(crate) fn covered_length(&self) -> u32 {
         self.0
             .iter()
             .fold(0u32, |total, range| total.wrapping_add(range.length()))

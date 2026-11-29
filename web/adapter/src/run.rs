@@ -43,6 +43,7 @@ impl Program {
             "blastx" => Ok(Self::Blastx),
             "rpsblast" => Err("rpsblast is not available in the browser (ABI v2)".into()),
             "rpstblastn" => Err("rpstblastn is not available in the browser (ABI v2)".into()),
+            "deltablast" => Err("deltablast is not available in the browser (ABI v2)".into()),
             other => Err(format!("unknown program '{other}'")),
         }
     }
@@ -167,6 +168,7 @@ fn outfmt_of(command: &mut Commands) -> &mut std::ffi::OsString {
         Commands::Blastx(a) => &mut a.outfmt,
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
             unreachable!("rejected by Program::parse")
@@ -321,6 +323,7 @@ fn names_subjects(command: &Commands) -> bool {
         Commands::Blastx(a) => a.subject.is_some() || a.db.is_some(),
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
             unreachable!("rejected by Program::parse")
@@ -557,6 +560,7 @@ fn database_of(command: &Commands) -> Option<&std::ffi::OsStr> {
         Commands::Blastx(args) => args.db.as_deref(),
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => None,
     }
@@ -634,7 +638,7 @@ const START_VARIABLES: &[(&str, &str)] = &[(
 /// before it reads the arguments (`losat::web_adapter::start_run`): in the environment
 /// `START_VARIABLES`, with the registry files registered now (kind 2, `files::registry_files`) and
 /// the file of `-logfile` going to `run_files`; the messages that the command line writes to its
-/// standard error go to `diagnostics`. `Err` when the start ends the run (a usage report or a
+/// standard error go to `diagnostics`. `Err` when the start ends the run (a
 /// load that LOSAT refuses, the error of NCBI's load:
 /// `-conffile` of a file that is not registered, a registry file that NCBI cannot read), with the
 /// message that the command line writes to its standard error without `-logfile`, and the start
@@ -687,10 +691,19 @@ struct SearchRunFiles {
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
 ///   databases that the import's arguments name) and taxonomy lookup files, kept apart from
 ///   `registered` so a missing file does not make its parent folders present.
+///
+/// With `-import_search_strategy NAME` (line RG-F item F2f), `read` holds only the inputs that the
+/// import keeps of the argv (`losat::web_adapter::strategy_run_reads`: not BLASTN's
+/// `-filtering_db`, `-in_pssm` or `-in_msa`, nor the list files and taxids without `-db`), and
+/// with a `-logfile` that names a file the registered strategy file (kind 3) adds what it makes
+/// the run read (`losat::web_adapter::strategy_reads`): its database's and its repeat filter
+/// database's lookup files to `read`, the counts of its window masker (its database, or its
+/// taxid's) to `registered` where the host registered them. `registered` keeps the argv's files
+/// that the host holds, which the run's directory holds whether or not the run reads them.
 fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry) -> SearchRunFiles {
     use losat::web_adapter::{
-        preparse, scan_program_argv, search_database_read_files, Preparsed, RegistryFiles as _,
-        SearchDatabaseNames,
+        preparse, scan_program_argv, search_database_read_files, strategy_reads,
+        strategy_run_reads, Preparsed, RegistryFiles as _, SearchDatabases, StrategyReads,
     };
     use std::path::Path;
 
@@ -733,8 +746,20 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
     let mut outfmt: Option<String> = None;
     let mut has_taxids = false;
     let mut no_taxid_expansion = false;
-    let mut imports_strategy = false;
+    let mut strategy: Option<String> = None;
+    let mut override_subject = false;
     let is_blastn = program == Program::Blastn;
+    scan_program_argv(program_name, arguments, |name, value| match (name, value) {
+        ("import_search_strategy", Some(value)) => strategy = Some(value.to_string()),
+        ("db" | "subject", Some(_)) => override_subject = true,
+        _ => {}
+    });
+    // A run that imports a strategy reads of the argv only what the import keeps
+    // (`strategy_run_reads`). A registered file that it does not read (BLASTN's window masker
+    // counts) is still a file of the run's directory (`registered`).
+    let reads_input = |name: &str| {
+        strategy.is_none() || strategy_run_reads(program.name(), name, override_subject)
+    };
     scan_program_argv(program_name, arguments, |name, value| {
         if name == "no_taxid_expansion" && value.is_none() {
             no_taxid_expansion = true;
@@ -743,24 +768,26 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         let Some(value) = value else {
             return;
         };
+        let read = reads_input(name);
         match name {
             "query" | "subject" => push_input(&mut registered, value),
-            "in_pssm" | "in_msa" => push_input(&mut read_always, value),
+            "in_pssm" | "in_msa" if read => push_input(&mut read_always, value),
             "window_masker_db" if is_blastn => push_counts(&mut registered, value),
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
             "db" => dbs.push(value.to_string()),
-            "filtering_db" if is_blastn => filtering_dbs.push(value.to_string()),
-            "import_search_strategy" => imports_strategy = true,
+            "filtering_db" if is_blastn && read => filtering_dbs.push(value.to_string()),
             "outfmt" => outfmt = Some(value.to_string()),
-            "taxids" | "negative_taxids" => has_taxids = true,
-            "taxidlist" | "negative_taxidlist" => {
+            "taxids" | "negative_taxids" if read => has_taxids = true,
+            "taxidlist" | "negative_taxidlist" if read => {
                 has_taxids = true;
                 if !value.is_empty() {
                     list_files.push(value.as_bytes().to_vec());
                 }
             }
             "gilist" | "negative_gilist" | "ipglist" | "negative_ipglist" | "seqidlist"
-            | "negative_seqidlist" => {
+            | "negative_seqidlist"
+                if read =>
+            {
                 if !value.is_empty() {
                     list_files.push(value.as_bytes().to_vec());
                 }
@@ -786,32 +813,22 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
             }
         }
     }
+    let reads: Option<StrategyReads> = strategy
+        .and_then(|name| crate::files::strategy(Path::new(&name)))
+        .and_then(|bytes| strategy_reads(program.name(), arguments, &bytes, override_subject));
+    // The strategy's window masker counts: its database (a `FilterString`'s `W -d`), else its
+    // taxid's, as the command line counts them (`report::log_inputs`).
+    if let Some(reads) = &reads {
+        if let Some(taxid) = reads.window_masker_taxid {
+            push_taxid(&mut registered, &taxid.to_string());
+        }
+        if let Some(database) = &reads.window_masker_db {
+            push_counts(&mut registered, database);
+        }
+    }
     let mut read = read_always;
     if !dbs.is_empty() {
         read.extend(list_files);
-    }
-    // With `-import_search_strategy` the run searches the database that its import's arguments
-    // name (the strategy's, or the argv's where it gives one), with the strategy's program, and
-    // BLASTN's `-filtering_db` of those arguments (`search_databases`, the command line's
-    // `log_inputs::collect_strategy_databases`); where the import fails, the run opens none.
-    let mut searched_by = program.api();
-    if imports_strategy {
-        dbs.clear();
-        filtering_dbs.clear();
-        if let Ok((_, command, _)) = parse_imported(words) {
-            let found = losat::web_adapter::search_databases(&command);
-            if let Some((db, by)) = found.db {
-                dbs.extend(db.to_str().map(str::to_string));
-                searched_by = by;
-            }
-            filtering_dbs.extend(
-                found
-                    .filtering_db
-                    .as_deref()
-                    .and_then(std::ffi::OsStr::to_str)
-                    .map(str::to_string),
-            );
-        }
     }
     let db_refs: Vec<&str> = dbs.iter().map(String::as_str).collect();
     let filtering_db_refs: Vec<&str> = filtering_dbs.iter().map(String::as_str).collect();
@@ -819,10 +836,10 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
         program.api(),
         arguments,
         registry,
-        &SearchDatabaseNames {
-            searched_by,
+        SearchDatabases {
             dbs: &db_refs,
             filtering_dbs: &filtering_db_refs,
+            strategy: reads.as_ref(),
         },
         outfmt.as_deref().unwrap_or("0"),
         has_taxids && !no_taxid_expansion,
@@ -1506,6 +1523,7 @@ fn count_options(command: &Commands) -> [Option<usize>; 3] {
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => [None; 3],
     }
@@ -1524,6 +1542,7 @@ fn num_threads(command: &Commands) -> usize {
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => 1,
     }
@@ -1610,6 +1629,7 @@ fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => Vec::new(),
     }
@@ -1880,6 +1900,7 @@ fn search(
             Commands::Psiblast(_)
             | Commands::Rpsblast(_)
             | Commands::Rpstblastn(_)
+            | Commands::Deltablast(_)
             | Commands::Makedb(_)
             | Commands::Rpsbproc(_) => {
                 unreachable!("converted before search or rejected by Program::parse")

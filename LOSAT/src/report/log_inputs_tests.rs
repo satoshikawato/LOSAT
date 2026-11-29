@@ -959,10 +959,10 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
         crate::api::Program::Blastn,
         &arguments,
         &crate::blastinput::ncbi_environment::FileSystem,
-        &crate::web_adapter::SearchDatabaseNames {
-            searched_by: crate::api::Program::Blastn,
+        crate::web_adapter::SearchDatabases {
             dbs: &[dir.join("v").to_str().unwrap()],
             filtering_dbs: &[dir.join("f").to_str().unwrap()],
+            strategy: None,
         },
         "0",
         false,
@@ -1080,5 +1080,114 @@ fn missing_parent_directory_is_not_refused() {
     assert!(
         check_disk_logfile("blastn", &words, &start, Some(missing_dir_file.as_os_str())).is_ok()
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deltablast_rpsdb_components_including_wcounts_and_obsr_are_refused() {
+    let dir = fresh_dir("deltablast-rpsdb");
+    let pin = dir.join("cdd_sub.pin");
+    let rps = dir.join("cdd_sub.rps");
+    let wcounts = dir.join("cdd_sub.wcounts");
+    let obsr = dir.join("cdd_sub.obsr");
+    let other = dir.join("cdd_sub.log");
+    for f in [&pin, &rps, &wcounts, &obsr, &other] {
+        std::fs::write(f, b"x").unwrap();
+    }
+    let words: Vec<OsString> = vec![
+        "-rpsdb".into(),
+        dir.join("cdd_sub").as_os_str().to_os_string(),
+    ];
+    let start = ApplicationStart::of_process("deltablast", &words);
+    for refused in [&pin, &rps, &wcounts, &obsr] {
+        assert!(
+            check_disk_logfile("deltablast", &words, &start, Some(refused.as_os_str())).is_err(),
+            "expected deltablast refusal for {}",
+            refused.display()
+        );
+    }
+    assert!(check_disk_logfile("deltablast", &words, &start, Some(other.as_os_str())).is_ok());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
+    let dir = fresh_dir("deltablast-db-rpsdb");
+    for base in ["prot_db", "cdd_sub"] {
+        for ext in ["pin", "phr", "psq", "rps", "wcounts", "obsr", "paa"] {
+            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
+        }
+    }
+    let words: Vec<OsString> = vec![
+        "-db".into(),
+        dir.join("prot_db").into_os_string(),
+        "-rpsdb".into(),
+        dir.join("cdd_sub").into_os_string(),
+        "-db_soft_mask".into(),
+        "11".into(),
+    ];
+    for name in [
+        "prot_db.pin",
+        "prot_db.pni",
+        "prot_db.paa",
+        "cdd_sub.pin",
+        "cdd_sub.rps",
+        "cdd_sub.wcounts",
+        "cdd_sub.obsr",
+    ] {
+        assert!(refused("deltablast", &words, &dir.join(name)), "{name}");
+    }
+    for name in [
+        "prot_db.rps",
+        "prot_db.wcounts",
+        "prot_db.obsr",
+        "cdd_sub.paa",
+    ] {
+        assert!(!refused("deltablast", &words, &dir.join(name)), "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Line WQA D26 + RG-F F2f (S4/L8/S10): a strategy with ForceMbIndex names its own index database,
+// which stays open even when `-db` overrides the searched database or when tblastx runs the
+// strategy; the overridden `-db`'s own index is not opened.
+#[test]
+fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db_index() {
+    let dir = fresh_dir("d26-strategy-s4");
+    for base in ["x", "o"] {
+        for ext in ["nin", "nhr", "nsq"] {
+            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let strategy = std::fs::read_to_string(
+        manifest.join("tests/fixtures/strategy/import/ss/blastn.useidx_force.ss"),
+    )
+    .unwrap()
+    .replace(
+        "\"tests/db_search/arch_snucl\"",
+        &format!("\"{}\"", dir.join("x").display()),
+    );
+    let strategy_path = dir.join("idx.ss");
+    std::fs::write(&strategy_path, strategy).unwrap();
+    let overridden: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        strategy_path.clone().into_os_string(),
+        "-db".into(),
+        dir.join("o").into_os_string(),
+    ];
+    for name in ["o.nin", "o.nsq", "x.nin", "x.shd", "x.00.idx"] {
+        assert!(refused("blastn", &overridden, &dir.join(name)), "{name}");
+    }
+    for name in ["o.shd", "o.00.idx"] {
+        assert!(!refused("blastn", &overridden, &dir.join(name)), "{name}");
+    }
+    let cross: Vec<OsString> = vec![
+        "-import_search_strategy".into(),
+        strategy_path.into_os_string(),
+    ];
+    for name in ["x.nin", "x.shd", "x.00.idx"] {
+        assert!(refused("tblastx", &cross, &dir.join(name)), "{name}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

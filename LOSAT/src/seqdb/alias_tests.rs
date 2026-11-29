@@ -45,7 +45,7 @@ fn bit_zero_of_the_type_erases_the_lines_of_predicted_ids() {
         assert_eq!(lines(&db), MASKED_ERASED, "{name}");
         assert!(db.drops_lineless_hits(), "{name}");
         let kept: Vec<bool> = (0..db.num_seqs())
-            .map(|at| db.keeps_line(at).unwrap())
+            .map(|at| db.line_read(at).map(|(kept, _)| kept).unwrap())
             .collect();
         assert_eq!(kept, [true, false, true, true, true, true], "{name}");
     }
@@ -176,7 +176,7 @@ fn a_removed_line_with_bytes_ncbi_reads_as_hash_is_refused() {
         error.contains("removes, with bytes NCBI reads as '#'"),
         "{error}"
     );
-    assert!(db.keeps_line(0).is_err());
+    assert!(db.line_read(0).is_err());
     assert_eq!(db.defline_set(1).unwrap().deflines.len(), 1);
 }
 
@@ -1044,9 +1044,9 @@ fn v5_alias_seqidlist_and_taxidlist_filter_oids_and_lines() {
     // erases every line of OIDs 1 and 2, and marks them as dropped hits.
     let db_lx = open_id("lx_tx", SeqType::Protein);
     assert_eq!(lines(&db_lx), [(1, 0), (2, 0), (3, 1)]);
-    assert!(!db_lx.keeps_line(0).unwrap());
-    assert!(!db_lx.keeps_line(1).unwrap());
-    assert!(db_lx.keeps_line(2).unwrap());
+    assert!(!db_lx.line_read(0).map(|(kept, _)| kept).unwrap());
+    assert!(!db_lx.line_read(1).map(|(kept, _)| kept).unwrap());
+    assert!(db_lx.line_read(2).map(|(kept, _)| kept).unwrap());
 
     // Nucleotide v5 SEQIDLIST (LMDB acc2oid is case-sensitive, so lowercase ab000207.1 misses)
     // and TAXIDLIST.
@@ -1054,4 +1054,33 @@ fn v5_alias_seqidlist_and_taxidlist_filter_oids_and_lines() {
     assert_eq!(lines(&db_nsq), [(1, 1)]);
     let db_ntx = open_id("n_tx", SeqType::Nucleotide);
     assert_eq!(lines(&db_ntx), [(0, 1), (2, 1), (3, 1)]);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:394-466
+/// `gu_gil` (a GI list over `gu`, which has no GI ISAM, under NSEQ and LENGTH): NCBI's OID list
+/// fails without a list, so a search's reads meet the failure; an emptied `-seqidlist` (a GI
+/// alone, dropped on a version 5 database) translates no alias list and the build succeeds, so
+/// the reads, also those of the multithreaded scan of a list that includes no OID, meet none
+/// (NCBI 2.17.0: blastp row `db.il.bp.gul.sgi.6` at 1, 2 and 4 threads, the warnings and exit 0).
+#[test]
+fn emptied_seqidlist_clears_the_search_reads_failure_of_the_alias_gi_list() {
+    let idlist = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist");
+    let mut db = SeqDb::open(idlist.join("gu_gil").to_str().unwrap(), SeqType::Protein).unwrap();
+    db.fail_search_reads_with_oid_list();
+    assert!(db.build_oid_list().is_err());
+    assert!(db.volumes()[0].open_sequence_file().is_err());
+    let bytes = std::fs::read(idlist.join("u_gi.txt")).unwrap();
+    let mut warns = Vec::new();
+    let file = super::super::seqidlist::read_si_list(&bytes, &mut warns).unwrap();
+    let list = super::super::filter::SeqidList {
+        negative: false,
+        file,
+    };
+    let mut warnings = Vec::new();
+    db.restrict_seqids(&list, &mut warnings).unwrap();
+    assert_eq!(db.num_seqs(), 0);
+    assert!(db.build_oid_list().is_ok());
+    assert!(db.volumes()[0].open_sequence_file().is_ok());
+    db.set_mt_stop_at_negative(true);
+    db.mt_check_scan_without_blocks().unwrap();
 }

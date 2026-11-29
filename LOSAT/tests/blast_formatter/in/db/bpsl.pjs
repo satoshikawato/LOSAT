@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "bpsl",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "in/bplens.faa",
+  "number-of-letters": 66662,
+  "number-of-sequences": 5,
+  "last-updated": "2026-11-29T22:51:00",
+  "number-of-volumes": 1,
+  "bytes-total": 116483,
+  "bytes-to-cache": 66804,
+  "files": [
+    "bpsl.pdb",
+    "bpsl.phr",
+    "bpsl.pin",
+    "bpsl.pog",
+    "bpsl.pos",
+    "bpsl.pot",
+    "bpsl.psq",
+    "bpsl.ptf",
+    "bpsl.pto"
+  ]
+}

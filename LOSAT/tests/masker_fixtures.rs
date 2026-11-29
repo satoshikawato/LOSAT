@@ -827,17 +827,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "GetBioseqCore",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
     },
-    // A local id that the database holds: NCBI writes its database loader's Bioseq (the
-    // definition lines as an OCTET STRING, NCBI4na letters); no BLAST program writes such an
-    // archive.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_located_11_db_lcl",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a query location of a local or general id that the database holds",
-    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.

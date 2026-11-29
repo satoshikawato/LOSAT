@@ -974,7 +974,7 @@ of6_bx_qlen274	-archive in/bx_qlen274.asn -outfmt '6 qseqid sseqid qstart qend s
 of6_bx_qlen275	-archive in/bx_qlen275.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_bx_qlen270	-archive in/bx_qlen270.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_tn_slen396	-archive in/tn_slen396.asn -outfmt '6 qseqid sseqid qstart qend sstart send sframe frames qseq sseq btop'
-# Rows from of11_loc_bn on (line RG item F3 PR 6b, agent 6B of ad-RG-F3-16, 2026-11-29): -outfmt 11 of archives whose queries are a seq-loc-list. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs (NCBI's search programs, -parse_deflines -outfmt 11): in/loc_subj.asn (blastn -query in/qgb.fa -subject in/s3gb.fa: the query's id is the first subject's), in/loc_subjl.asn (-subject in/s3.fa: no subject holds it), in/loc_qloc.asn and in/loc_qloc_subj.asn (-query_loc 11-200 on in/db/s3gb and on -subject in/s3gb.fa), in/loc_ps1.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb, one round), in/loc_bn.asnb and in/loc_bn.xml (in/loc_bn.asn's search with ARCHIVE_FORMAT=bin and xml); in/db/s3l (makeblastdb -parse_seqids -blastdb_version 5 of in/s3.fa: local ids). Edited by fix6b.py: in/loc_subjl_lcl.asn (in/loc_subjl.asn with the location's id local s1, the first subject's), in/loc_ord.asn, in/loc_lcl.asn and in/loc_db_lcl.asn (in/loc_bn.asn with the location's id gnl|BL_ORD_ID|0, local s1, and local s1 on in/db/s3l). refused_located_11_*: a location that neither the database nor the subjects hold (NCBI asks its servers; for a local id it follows a null Bioseq handle), and a local id that the database holds (NCBI writes its database loader's Bioseq, which no BLAST program puts in an archive). Rows of6_loc_subj on: the tabular formats of such archives, whose located queries are now also read from the -subject sequences (of6_loc_subj, of7_loc_subj), with -query_loc (of6_loc_qloc, of7_loc_qloc) and of a PSI-BLAST round (of6_loc_ps1). refused_tabular_locations_ord (agent 6B2, 2026-11-29; NCBI's bytes of fix6b.py's row of6_loc_ord): a location gnl|BL_ORD_ID|0 that the database does not hold under that id (NCBI asks its servers). refused_tabular_locations_lcl and _lcl7 (agent 6B2, by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b2.py, run as fix6b.py runs NCBI): in/loc_lcl_c.asn (in/loc_lcl.asn with the Seq-aligns' query ids local s1 too), a local id that neither the database nor the subjects hold: NCBI writes its rows in outfmt 6 without the query's sequence (zero in the fields of the alignment's extent) and follows the null Bioseq handle in outfmt 7's header.
+# Rows from of11_loc_bn on (line RG item F3 PR 6b, agent 6B of ad-RG-F3-16, 2026-11-29): -outfmt 11 of archives whose queries are a seq-loc-list. NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b.py, every NCBI run under unshare -rnu with the host name rgff3-probe. New inputs (NCBI's search programs, -parse_deflines -outfmt 11): in/loc_subj.asn (blastn -query in/qgb.fa -subject in/s3gb.fa: the query's id is the first subject's), in/loc_subjl.asn (-subject in/s3.fa: no subject holds it), in/loc_qloc.asn and in/loc_qloc_subj.asn (-query_loc 11-200 on in/db/s3gb and on -subject in/s3gb.fa), in/loc_ps1.asn (psiblast -query in/qbpgb.faa -db in/db/bpgb, one round), in/loc_bn.asnb and in/loc_bn.xml (in/loc_bn.asn's search with ARCHIVE_FORMAT=bin and xml); in/db/s3l (makeblastdb -parse_seqids -blastdb_version 5 of in/s3.fa: local ids). Edited by fix6b.py: in/loc_subjl_lcl.asn (in/loc_subjl.asn with the location's id local s1, the first subject's), in/loc_ord.asn, in/loc_lcl.asn and in/loc_db_lcl.asn (in/loc_bn.asn with the location's id gnl|BL_ORD_ID|0, local s1, and local s1 on in/db/s3l). refused_located_11_*: a location that neither the database nor the subjects hold (NCBI asks its servers; for a local id it follows a null Bioseq handle). A local id that the database holds was refused here until PR 6c (rows of11_loc_db_* below; NCBI's bytes of in/loc_db_lcl.asn unchanged, now row of11_loc_db_lcl). Rows of6_loc_subj on: the tabular formats of such archives, whose located queries are now also read from the -subject sequences (of6_loc_subj, of7_loc_subj), with -query_loc (of6_loc_qloc, of7_loc_qloc) and of a PSI-BLAST round (of6_loc_ps1). refused_tabular_locations_ord (agent 6B2, 2026-11-29; NCBI's bytes of fix6b.py's row of6_loc_ord): a location gnl|BL_ORD_ID|0 that the database does not hold under that id (NCBI asks its servers). refused_tabular_locations_lcl and _lcl7 (agent 6B2, by remaining-gaps-20261112/F/f3/tmp/6b/tools/fix6b2.py, run as fix6b.py runs NCBI): in/loc_lcl_c.asn (in/loc_lcl.asn with the Seq-aligns' query ids local s1 too), a local id that neither the database nor the subjects hold: NCBI writes its rows in outfmt 6 without the query's sequence (zero in the fields of the alignment's extent) and follows the null Bioseq handle in outfmt 7's header.
 of11_loc_bn	-archive in/loc_bn.asn -outfmt 11
 of11_loc_bn2	-archive in/loc_bn2.asn -outfmt 11
 of11_loc_tx	-archive in/loc_tx.asn -outfmt 11
@@ -1004,7 +1004,6 @@ refused_located_11_bx	-archive in/loc_bx.asn -outfmt 11
 refused_located_11_subj	-archive in/loc_subjl.asn -outfmt 11
 refused_located_11_lcl	-archive in/loc_lcl.asn -outfmt 11
 refused_located_11_af_other	ARCHIVE_FORMAT=none -archive in/loc_tn.asn -outfmt 11
-refused_located_11_db_lcl	-archive in/loc_db_lcl.asn -outfmt 11
 of6_loc_subj	-archive in/loc_subj.asn -outfmt 6
 of7_loc_subj	-archive in/loc_subj.asn -outfmt 7
 of6_loc_qloc	-archive in/loc_qloc.asn -outfmt 6
@@ -1013,3 +1012,30 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from of11_loc_db_lcl on (line RG item F3 PR 6c, agent 6C1 of ad-RG-F3-17, 2026-11-29): -outfmt 11 of archives whose seq-loc-list queries have a local or general id that the archive's database holds: NCBI writes each location's Bioseq as its database loader makes it (the ids and title of the definition line that holds the id, the stored definition lines, a source per taxid; the letters up to 1,024, none up to 65,536, slices above). NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6c1/tools/fix6c.py, run as fix6b.py runs NCBI (unshare -rnu). New inputs (makeblastdb -parse_seqids -blastdb_version 5 of each): in/lens.fa (len_1024 .. len_131073, with N and R) as in/db/lensl; in/s3g.fa (in/s3.fa with the ids gnl|X|s1 .. gnl|X|s3) as in/db/s3g; in/s3lmd.fa (two definition lines a sequence) as in/db/s3lmd; in/s3mix.fa (s1 of in/s3.fa and AB000012.1 of in/s3gb.fa) as in/db/s3mix; in/s3.fa with -taxid 9606 as in/db/s3ltx; in/bplens.faa (pl1025, pl65537 and in/bp_s.faa's records) as in/db/bpsl. in/loc_db_*.asn: in/loc_bn.asn (blastn) and in/loc_bp.asn (blastp) with their seq-loc-list and database replaced by fix6c.py.
+of11_loc_db_lcl	-archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_lcl_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_lcl_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_lcl.asn -outfmt 11
+of11_loc_db_gnl	-archive in/loc_db_gnl.asn -outfmt 11
+of11_loc_db_md	-archive in/loc_db_md.asn -outfmt 11
+of11_loc_db_md1	-archive in/loc_db_md1.asn -outfmt 11
+of11_loc_db_tx	-archive in/loc_db_tx.asn -outfmt 11
+of11_loc_db_two	-archive in/loc_db_two.asn -outfmt 11
+of11_loc_db_int	-archive in/loc_db_int.asn -outfmt 11
+of11_loc_db_whole	-archive in/loc_db_whole.asn -outfmt 11
+of11_loc_db_mix	-archive in/loc_db_mix.asn -outfmt 11
+of11_loc_db_l1024	-archive in/loc_db_l1024.asn -outfmt 11
+of11_loc_db_l1025	-archive in/loc_db_l1025.asn -outfmt 11
+of11_loc_db_l65536	-archive in/loc_db_l65536.asn -outfmt 11
+of11_loc_db_l65537	-archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l131073	-archive in/loc_db_l131073.asn -outfmt 11
+of11_loc_db_lens	-archive in/loc_db_lens.asn -outfmt 11
+of11_loc_db_p	-archive in/loc_db_p.asn -outfmt 11
+of11_loc_db_p3	-archive in/loc_db_p3.asn -outfmt 11
+of11_loc_db_pl1025	-archive in/loc_db_pl1025.asn -outfmt 11
+of11_loc_db_pl65537	-archive in/loc_db_pl65537.asn -outfmt 11
+of11_loc_db_l65537_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l65537_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_l65537.asn -outfmt 11
+of11_loc_db_l1025_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_l1025.asn -outfmt 11
+of11_loc_db_p_bin	ARCHIVE_FORMAT=bin -archive in/loc_db_p.asn -outfmt 11
+of11_loc_db_tx_xml	ARCHIVE_FORMAT=xml -archive in/loc_db_tx.asn -outfmt 11

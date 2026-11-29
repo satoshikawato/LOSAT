@@ -57,6 +57,18 @@ pub struct OrgSource<'a> {
     pub taxid: i32,
 }
 
+impl<'a> OrgSource<'a> {
+    /// The source of the taxid `taxid` with the names `names` of the taxonomy database (`None`
+    /// where its lookup found none): `x_GetTaxonomy` sets both names of a lookup that finds them.
+    pub fn of(taxid: i32, names: Option<&'a crate::seqdb::taxdb::TaxNames>) -> Self {
+        OrgSource {
+            taxname: names.map(|names| names.scientific_name.as_slice()),
+            common: names.map(|names| names.common_name.as_slice()),
+            taxid,
+        }
+    }
+}
+
 /// The `Seq-data` of a `Seq-inst`.
 #[derive(Clone, Copy, Debug)]
 pub enum SeqData<'a> {

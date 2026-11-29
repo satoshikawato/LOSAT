@@ -1,0 +1,103 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "s1"
+            },
+            descr {
+              title "subject one",
+              user {
+                type str "ASN1_BlastDefLine",
+                data {
+                  {
+                    label str "ASN1_BlastDefLine",
+                    num 1,
+                    data oss {
+                      '30803080A0801A0B7375626A656374206F6E650000A1803080A080A1
+801A0273310000000000000000A280020100000000000000'H
+                    }
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 400,
+              seq-data ncbi4na '8842281822428442414114844844124288184148888484
+181412212444821184141211148241412114122188484481111488242148844481884822414211
+822428182288114814121244828248422212218181284881841412188441888422142118488114
+242242218882814141888144884414484484482412412848448814824844242844212221188442
+488488212822281112424411121418282282121222248122111182184122248821248241248248
+222481224244428412142822211421184248114842'H
+            }
+          }
+        }
+      },
+      subject database "in/db/s3l",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 374032
+        }
+      },
+      program-options {
+        {
+          name "RequiredStart",
+          value integer 10
+        },
+        {
+          name "RequiredEnd",
+          value integer 199
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 374032",
+      "Effective search space used: 374032",
+      "Length adjustment: 12"
+    }
+  }
+}

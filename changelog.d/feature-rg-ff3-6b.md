@@ -8,6 +8,4 @@
   sequences, as NCBI BLAST+ does; before, they read them only from the database.
   Still refused by name: a location whose id neither holds (NCBI BLAST+ then asks NCBI's servers
   for its sequence; for a local id it writes tabular rows without the query's sequence and, in
-  outfmt 7 and 11, follows a null pointer), and in outfmt 11 a local or general id that names a
-  database sequence (NCBI BLAST+ writes its database's own record; no BLAST program writes such
-  an archive).
+  outfmt 7 and 11, follows a null pointer).

@@ -304,6 +304,15 @@ impl<'r> QueryEntry<'r> {
         }
     }
 
+    /// The database sequence of a query given as a location (its ordinal id) and the header that
+    /// the loader reads for the location's Seq-id; `None` for a query Bioseq.
+    pub(super) fn database_sequence(&self) -> Option<(u32, &ParsedSubject)> {
+        match (self.sequence, &self.loaded) {
+            (QuerySequence::Database(ordinal), Some(subject)) => Some((ordinal, subject)),
+            _ => None,
+        }
+    }
+
     fn query(&self) -> TabularQuery<'_> {
         TabularQuery {
             id: &self.ids.tabular[0],
@@ -1682,7 +1691,7 @@ pub(super) fn query_load_texts(
 
 /// The letters of the database sequence `ordinal` as a row reads them (IUPAC, or the protein's
 /// FASTA letters).
-fn database_letters(
+pub(super) fn database_letters(
     db: &SeqDb,
     ordinal: u32,
 ) -> std::result::Result<Vec<u8>, crate::seqdb::SeqDbError> {

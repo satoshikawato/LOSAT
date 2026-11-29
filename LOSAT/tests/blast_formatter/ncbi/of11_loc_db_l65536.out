@@ -1,0 +1,87 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "len_65536"
+            },
+            descr {
+              title "length 65536",
+              user {
+                type str "ASN1_BlastDefLine",
+                data {
+                  {
+                    label str "ASN1_BlastDefLine",
+                    num 1,
+                    data oss {
+                      '30803080A0801A0C6C656E6774682036353533360000A1803080A080
+A1801A096C656E5F36353533360000000000000000A280020100000000000000'H
+                    }
+                  }
+                }
+              }
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 65536
+            }
+          }
+        }
+      },
+      subject database "in/db/lensl",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 374032
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264206, 10, -15 },
+        h { 112409184650114, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 374032",
+      "Effective search space used: 374032",
+      "Length adjustment: 12"
+    }
+  }
+}

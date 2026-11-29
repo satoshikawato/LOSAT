@@ -200,14 +200,9 @@ fn write_db_bioseq(
     let descr = database_descr(
         &title,
         &bioseq.header,
-        sources.iter().map(|(taxid, names)| {
-            let names = names.names();
-            OrgSource {
-                taxname: names.map(|names| names.scientific_name.as_slice()),
-                common: names.map(|names| names.common_name.as_slice()),
-                taxid: *taxid,
-            }
-        }),
+        sources
+            .iter()
+            .map(|(taxid, names)| OrgSource::of(*taxid, names.names())),
     );
     let ids: Vec<SeqId<'_>> = shown.deflines[0].ids.iter().map(SeqId::Db).collect();
     let inst = SeqInst {

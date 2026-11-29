@@ -3024,8 +3024,29 @@ impl<'a> HeaderReader<'a> {
         let Some(taxid) = taxid else {
             return SourceTaxname::Unnamed;
         };
+        match self.source_names(taxid) {
+            Ok(Some(names)) => SourceTaxname::of_names(&names),
+            Ok(None) => SourceTaxname::Unnamed,
+            Err(refused) => refused,
+        }
+    }
+
+    /// The names that the taxonomy database gives the taxid `taxid` of a source of a Bioseq of
+    /// the database (`CSeqDBVol::x_GetTaxonomy`'s Org-ref: the title's first source,
+    /// [`HeaderReader::source_taxname`], and each source of the database loader's Bioseq of a
+    /// query location, `blast_formatter::loader_bioseq`); `None` where the reader has no taxonomy
+    /// database. Err: a lookup that NCBI faults on or whose result depends on its memory map, as
+    /// the title's refusal.
+    pub(crate) fn source_names(
+        &self,
+        taxid: i32,
+    ) -> std::result::Result<
+        Option<std::sync::Arc<crate::seqdb::taxdb::SourceNames>>,
+        crate::report::defline::SourceTaxname,
+    > {
+        use crate::report::defline::SourceTaxname;
         let Some(taxdb) = self.taxdb() else {
-            return SourceTaxname::Unnamed;
+            return Ok(None);
         };
         use crate::seqdb::taxdb::TaxLookup;
         let lookup = |messages: &mut Vec<String>| {
@@ -3047,10 +3068,9 @@ impl<'a> HeaderReader<'a> {
             )),
         }
         };
-        match self.source_names.names(taxid, &mut Vec::new(), lookup) {
-            Ok(names) => SourceTaxname::of_names(&names),
-            Err(refused) => refused,
-        }
+        self.source_names
+            .names(taxid, &mut Vec::new(), lookup)
+            .map(Some)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:497-498

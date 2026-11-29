@@ -17,8 +17,9 @@ use super::archive::{
     invalid_archive, post_line, stop_error, Output, SkipWriter, Spill, SPILL_LAG,
 };
 use super::refusals::{Refusal, ARCHIVE_FORMATS};
+use super::loader_bioseq::LoaderBioseq;
 use super::tabular::{self, load_located, located_queries, query_load_texts};
-use crate::algorithm::common::database::TaxdbRun;
+use crate::algorithm::common::database::{HeaderReader, TaxdbRun};
 use crate::algorithm::pssm_search::in_pssm::{validation_error, PssmChecks};
 use crate::blastinput::app::engine_error;
 use crate::ncbi_app::Diag;
@@ -78,11 +79,18 @@ fn pssm_checks(pssm_with_params: V<'_>) -> PssmChecks {
 /// The query part of the emitted `Blast4-queue-search-request`.
 enum EmitQueries<'a> {
     Pssm(V<'a>),
-    Bioseqs(Vec<Bioseq<'a>>),
+    Bioseqs(Vec<EmitBioseq<'a>>),
     /// A Seq-loc `whole` of each Bioseq's first Seq-id.
     SeqLocs(Vec<&'a ParsedSeqId>),
     /// The archive's own `seq-loc-list`, as read.
     Locations(Vec<V<'a>>),
+}
+
+/// A query Bioseq of the emitted request: one of the archive, as read, or the database loader's
+/// Bioseq of a query location (`LoaderBioseq`).
+enum EmitBioseq<'a> {
+    Read(Bioseq<'a>),
+    Loaded(Box<LoaderBioseq>),
 }
 
 /// The subject part of the emitted `Blast4-queue-search-request`.
@@ -128,10 +136,13 @@ impl RequestSource for RequestOut<'_> {
     fn write_query<E: Encoder>(&self, enc: &mut E, _: QueryList, index: usize) {
         match &self.queries {
             EmitQueries::Pssm(pssm) => write_value(enc, pssm.ty, pssm.value),
-            EmitQueries::Bioseqs(bioseqs) => {
-                let bioseq = bioseqs[index].value();
-                write_value(enc, bioseq.ty, bioseq.value);
-            }
+            EmitQueries::Bioseqs(bioseqs) => match &bioseqs[index] {
+                EmitBioseq::Read(bioseq) => {
+                    let bioseq = bioseq.value();
+                    write_value(enc, bioseq.ty, bioseq.value);
+                }
+                EmitBioseq::Loaded(bioseq) => bioseq.write(enc),
+            },
             EmitQueries::SeqLocs(ids) => {
                 enc.variant("Seq-loc", "whole", 2);
                 SeqId::Db(ids[index]).write(enc);
@@ -530,7 +541,7 @@ fn build_request_endpoints<'a>(
                 .iter()
                 .any(|bioseq| bioseq.ids().next().is_some_and(is_local_id));
             let queries = if any_local {
-                EmitQueries::Bioseqs(bioseqs)
+                EmitQueries::Bioseqs(bioseqs.into_iter().map(EmitBioseq::Read).collect())
             } else {
                 let ids = bioseqs
                     .into_iter()
@@ -572,9 +583,10 @@ fn build_request_endpoints<'a>(
 /// (`Refusal::SeqLocQuery`), or for a local id a null Bioseq handle (NCBI's exception with a
 /// stack trace of its own binary). The first location, an interval whose length is not its
 /// Bioseq's (the `int` of `TSeqPos`), gives `RequiredStart` and `RequiredEnd`. The locations are
-/// written as read, unless one has a local or general id (`IsLocalId`): then the Bioseqs, a
-/// `-subject` Bioseq as read; the database loader's Bioseq of one (its definition lines as an
-/// OCTET STRING, the letters in NCBI4na) is refused by name.
+/// written as read, unless one has a local or general id (`IsLocalId`): then every location's
+/// Bioseq, a `-subject` Bioseq as read and a database sequence as the database loader makes it
+/// (`loader_bioseq::LoaderBioseq`, with the reader of its sources' names that the run's other
+/// readers of stored titles use, `HeaderReader::source_names`).
 fn located_endpoint<'a>(
     search: &'a Search,
     located: &Located<'_>,
@@ -628,16 +640,23 @@ fn located_endpoint<'a>(
     if !local {
         return Ok((EmitQueries::Locations(locs), required, load_texts));
     }
+    let headers = located
+        .database
+        .map(|(_, db)| (db, HeaderReader::new(db, false)));
     let bioseqs = entries
         .iter()
-        .map(|entry| entry.bioseq())
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(|| Refusal::NotCovered {
-            format: ARCHIVE_FORMATS,
-            what: "a query location of a local or general id that the database holds, \
-                       whose Bioseq NCBI BLAST+ writes as its database loader makes it"
-                .to_string(),
-        })?;
+        .map(|entry| {
+            let loaded = match &headers {
+                Some((db, headers)) => LoaderBioseq::of(db, headers, entry)?,
+                None => None,
+            };
+            Ok(match (loaded, entry.bioseq()) {
+                (Some(loaded), _) => EmitBioseq::Loaded(Box::new(loaded)),
+                (None, Some(bioseq)) => EmitBioseq::Read(bioseq),
+                (None, None) => unreachable!("a located query is a database's or a Bioseq"),
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     Ok((EmitQueries::Bioseqs(bioseqs), required, load_texts))
 }
 

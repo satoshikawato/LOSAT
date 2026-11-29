@@ -16,6 +16,9 @@ in `pjoin_a.faa`, `pjoin_b.faa`, `pjoin_c.faa` and the nucleotide records of the
 `pjoin_x.faa` and `njoin_x.fna` hold the definition lines of r1 and r3 with other letters: r1 with four substitutions,
 r3 with ten more letters at its end (no copies, though the definition lines are the same). `njoin_t.fna` holds r10,
 gb|JHA00010.1| with a second definition line lcl|loc10, with the letters of N1, for two databases with taxid 9606.
+`pjoin_q2.faa` holds P1 twice (two TBLASTN query batches). `njoin_q3.fna` holds the last 300 letters of r3 in
+`njoin_x.fna` twice (letters 611-910: they pass the end of r3 in `njoin_a.fna`, 900 letters). `njoin_q4.fna` holds
+r3's middle piece (letters 271-630, in r3 alone) and then N1: two query batches, the first with fewer subjects.
 
 usage: make_join_fasta.py [--out LOSAT/tests/db_search/ids]
 """
@@ -91,6 +94,13 @@ def main() -> int:
     (out / "njoin_q.fna").write_text(f">njq query of the joined records\n{wrap(n1)}")
     (out / "njoin_q2.fna").write_text(
         f">njq1 query of the joined records\n{wrap(n1)}>njq2 the same, a second batch\n{wrap(n1)}")
+    (out / "pjoin_q2.faa").write_text(
+        f">pjq1 query of the joined records\n{wrap(p1)}>pjq2 the same, a second batch\n{wrap(p1)}")
+    tail = (nucl['r3'] + 'ACGTACGTAC')[610:910]
+    (out / "njoin_q3.fna").write_text(
+        f">njt1 query of the joined records' tail\n{wrap(tail)}>njt2 the same, a second batch\n{wrap(tail)}")
+    (out / "njoin_q4.fna").write_text(
+        f">njm query of record three's middle\n{wrap(nucl['r3'][270:630])}>njq2 query of the joined records, a second batch\n{wrap(n1)}")
     return 0
 
 

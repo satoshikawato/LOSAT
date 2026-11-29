@@ -5093,6 +5093,19 @@ impl ParsedSubject {
         self.display_defline()?.0.display_id()
     }
 
+    /// Whether the display id (`display_id`) is a local id, as a generated query id `Query_N` is:
+    /// a sequence with another display id never shows such a query
+    /// (`common::database::refuse_display_ids_of_queries`). The display id is one of the
+    /// definition lines' ids, so a sequence without a local id is answered without choosing it.
+    pub fn display_id_is_local(&self) -> bool {
+        self.set.deflines.iter().any(|defline| {
+            defline
+                .ids
+                .iter()
+                .any(|id| matches!(id, ParsedSeqId::Local(_)))
+        }) && matches!(self.display_id(), Some(ParsedSeqId::Local(_)))
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2380-2384,2451-2471
     // `out` holds the heading of this subject only; the title of a definition line is its own,
     // or the subject Bioseq's generated title when it is empty (`x_FillDispParams`).

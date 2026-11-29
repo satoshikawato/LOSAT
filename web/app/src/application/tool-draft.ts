@@ -269,8 +269,9 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
    * `checkArgvWithoutInput`), and counts not chosen yet by the empty name (`-ustat ''`, Convert's `-in ''`), which the
    * masking opens only after `-out` and Convert's check does not open (`-in -` is its refusal), and which names no file of
    * the run's directory. The run always names its counts, so words of Additional options that name `-ustat` or Convert's
-   * `-in` too are refused by the argument reader ("defined already"), in the check as in the run (review R2 of WW4f, N4). A database of the files of the run that `-in` cannot name
-   * (`databaseRefusal`) is the check's refusal, unless the words print help or the version.
+   * `-in` too are refused by the argument reader ("defined already"), in the check as in the run (review R2 of WW4f, N4).
+   * A database of the files of the run that `-in` cannot name (`databaseRefusal`) is the check's refusal, unless the words
+   * print help or the version.
    */
   protected validationArgv(state: ToolDraftState, extra: readonly string[]): readonly string[] {
     const unnamed = (choice: ToolCountsChoice) => (choice.kind === 'none' ? '' : choice.name);

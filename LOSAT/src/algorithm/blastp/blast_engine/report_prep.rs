@@ -833,7 +833,8 @@ pub(super) fn prefetch_reported_subjects(
                     None,
                 ),
                 &crate::algorithm::common::database::PrefetchQueries::new(span.start, &scope)
-                    .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws),
+                    .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
+                    .finding(titles.seen(), span.clone()),
             )?;
         }
         // What the batches' prefetches and reports load is modelled here where it can write a
@@ -920,12 +921,15 @@ pub(super) fn prefetch_reported_subjects(
                         let xml_before =
                             xml_cuts.reports_before(subject_reads.queries(), &prefetched);
                         let scope = || batch_scope(&batch.searched);
+                        // A subject that the batch's scope finds as a query
+                        // (`ListedTitles::seen`) is neither looked up nor loaded by its prefetch.
                         let queries = crate::algorithm::common::database::PrefetchQueries::new(
                             batch.searched.start,
                             &scope,
                         )
                         .after_xml_reports(xml_before.as_ref())
-                        .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws);
+                        .where_reports_unchanged_by_load_throws(reports_unchanged_by_load_throws)
+                        .finding(titles.seen(), batch.searched.clone());
                         let messages = match psiblast_prefetched.as_ref() {
                             Some(ranks) => {
                                 // NCBI's map counts the whole traceback hit lists, of which the
@@ -936,7 +940,7 @@ pub(super) fn prefetch_reported_subjects(
                                     database,
                                     &traceback,
                                     (prefetch_taxids, &hit_loads),
-                                    &scope,
+                                    &queries,
                                 )?;
                                 titles.batch_prefetch(
                                     database,

@@ -2554,7 +2554,8 @@ impl ListedTitles<'_> {
                     ranks((*span).clone())
                         .into_iter()
                         .map(|rank| self.prefetch_subject(rank)),
-                    &shared::PrefetchQueries::new(span.start, &scope),
+                    &shared::PrefetchQueries::new(span.start, &scope)
+                        .finding(self.seen(), (*span).clone()),
                 )
             })
             .cloned()
@@ -2635,9 +2636,9 @@ impl ListedTitles<'_> {
     /// those it finds as themselves, and one whose lookup throws on its id
     /// (`ParsedSubject::prefetch_fails`: the batch's prefetch fails there, and its reports load
     /// the subjects one by one after it, `shared::BatchPrefetch::loads_one_by_one`, line DBID
-    /// pfoff-7); one that it finds nowhere, or that a query of the batch's scope `scope` takes the
-    /// place of (`ParsedSubject::hidden_by_query`), is left out (the prefetch reads nothing for
-    /// it). One whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
+    /// pfoff-7); one that it finds nowhere, or that a query of the batch's scope (`queries`) takes
+    /// the place of (`shared::PrefetchQueries::hides`: one that the scope finds as a query, or
+    /// hides, `ParsedSubject::hidden_by_query`), is left out (the prefetch reads nothing for it). One whose load throws NCBI's exception (`ParsedSubject::prefetch_stops`: a lookup that
     /// fails on a file, a Bioseq's build) is kept: the batch's prefetch stops there
     /// (`shared::batch_prefetch`). A lookup that fails on a file with LOSAT's error and
     /// another sequence that NCBI can read for one and whose definition lines do not hold its
@@ -2655,7 +2656,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         ranks: &[usize],
         (taxids, hit_loads): (bool, &HitLoads),
-        scope: &dyn Fn() -> crate::seqid::relation::QueryIndex,
+        queries: &shared::PrefetchQueries<'_>,
     ) -> Result<Vec<usize>> {
         let mut kept = Vec::with_capacity(ranks.len());
         let held = std::cell::OnceCell::new();
@@ -2683,8 +2684,8 @@ impl ListedTitles<'_> {
                 }
             }
             // A query of the batch's scope takes its place: the prefetch reads nothing of it
-            // (`ParsedSubject::hidden_by_query`).
-            if subject.hidden_by_query(|| held.get_or_init(scope)) {
+            // (`shared::PrefetchQueries::hides`).
+            if queries.hides(self.listed.ordinals[rank], Some(subject), &held) {
                 continue;
             }
             if subject.prefetch_fails() || subject.prefetch_stops().is_some() {

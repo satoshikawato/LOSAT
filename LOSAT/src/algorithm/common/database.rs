@@ -9403,6 +9403,11 @@ pub(crate) struct PrefetchQueries<'a> {
     /// Whether the reports of the run write the same where every load of a subject with a
     /// positive taxid throws ([`PrefetchQueries::where_reports_unchanged_by_load_throws`]).
     reports_unchanged_by_load_throws: bool,
+    /// The query Bioseqs that the scopes of the run's queries find for reported subjects, and the
+    /// batch's searched queries in that view's numbering, from and to
+    /// ([`PrefetchQueries::finding`]; none: the default, and BLASTX's and TBLASTN's, whose found
+    /// subjects are refused, line RG item X7-4).
+    found: (crate::report::query_bioseq::FoundFrom<'a>, usize, usize),
 }
 
 impl<'a> PrefetchQueries<'a> {
@@ -9417,6 +9422,7 @@ impl<'a> PrefetchQueries<'a> {
             scope,
             xml_before: None,
             reports_unchanged_by_load_throws: false,
+            found: Default::default(),
         }
     }
 
@@ -9451,6 +9457,49 @@ impl<'a> PrefetchQueries<'a> {
     /// Builds NCBI's query scope at this batch's prefetch.
     pub(crate) fn query_scope(&self) -> crate::seqid::relation::QueryIndex {
         (self.scope)()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `prefetched_subjects`)
+    /// The same batch, whose searched queries are `batch` in the numbering of `found` (the query
+    /// Bioseqs that the scopes of the run's queries find for reported subjects,
+    /// `report::query_bioseq::FoundShown`): a subject that the batch's scope finds as a query is
+    /// neither looked up nor loaded by its prefetch ([`PrefetchQueries::finds`]; step 0 of line
+    /// RG item X7-2a-2).
+    pub(crate) fn finding(
+        self,
+        found: crate::report::query_bioseq::FoundFrom<'a>,
+        batch: std::ops::Range<usize>,
+    ) -> Self {
+        Self {
+            found: (found, batch.start, batch.end),
+            ..self
+        }
+    }
+
+    /// Whether the batch's scope finds the subject `ordinal` as a query
+    /// (`FoundFrom::finds_in` of the batch's searched queries): its prefetch neither looks it up
+    /// nor loads it. False on an ordinary run (no found subject: one test).
+    pub(crate) fn finds(&self, ordinal: u32) -> bool {
+        let (found, start, end) = self.found;
+        found.any() && found.finds_in(start..end, ordinal)
+    }
+
+    /// Whether a query of the batch's scope takes the place of the subject `ordinal` (parsed
+    /// Seq-ids `parsed`) at its prefetch: the scope finds it as a query ([`PrefetchQueries::finds`])
+    /// or hides it (`ParsedSubject::hidden_by_query`, of the scope that `held` keeps, made where
+    /// asked). The one answer of the subjects that the prefetch leaves out ([`prefetched_subjects`],
+    /// psiblast's `ListedTitles::prefetched_ranks`).
+    pub(crate) fn hides(
+        &self,
+        ordinal: u32,
+        parsed: Option<&crate::report::db_subject::ParsedSubject>,
+        held: &std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    ) -> bool {
+        self.finds(ordinal)
+            || parsed.is_some_and(|parsed| {
+                parsed.hidden_by_query(|| held.get_or_init(|| (self.scope)()))
+            })
     }
 }
 
@@ -9599,7 +9648,9 @@ impl XmlReportsBefore<'_> {
 /// The map of a batch's prefetch whose reported sequences are `subjects` ([`batch_map`] of every
 /// one of them, those that a query hides included: the one map of the batch's loads and stops),
 /// and the subjects that the prefetch's lookups and loads reach: those that no query of the
-/// batch's scope (`queries`, made where a subject asks) hides (`ParsedSubject::hidden_by_query`).
+/// batch's scope (`queries`, made where a subject asks) takes the place of
+/// ([`PrefetchQueries::hides`]: one that the scope finds as a query, or hides,
+/// `ParsedSubject::hidden_by_query`).
 fn prefetched_subjects<'s>(
     db: &SeqDb,
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
@@ -9610,11 +9661,7 @@ fn prefetched_subjects<'s>(
     let query_scope = std::cell::OnceCell::new();
     let reached = subjects
         .into_iter()
-        .filter(|subject| {
-            !subject.parsed.is_some_and(|parsed| {
-                parsed.hidden_by_query(|| query_scope.get_or_init(|| (queries.scope)()))
-            })
-        })
+        .filter(|subject| !queries.hides(subject.ordinal, subject.parsed, &query_scope))
         .collect();
     (map, reached)
 }
@@ -9934,10 +9981,12 @@ pub(crate) fn walk_prefetch<'s>(
     subjects: &[PrefetchSubject<'s>],
     queries: &PrefetchQueries<'_>,
 ) -> Vec<PrefetchSubject<'s>> {
-    // Each sequence once (TBLASTX gives one for each HSP).
+    // Each sequence once (TBLASTX gives one for each HSP); not one that the batch's scope finds
+    // as a query, which the prefetch does not load (`PrefetchQueries::finds`).
     let set: std::collections::BTreeMap<usize, &crate::report::db_subject::ParsedSubject> =
         subjects
             .iter()
+            .filter(|subject| !queries.finds(subject.ordinal))
             .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
             .collect();
     let answers = run.prefetched(taxdb.loads_before(Some(queries.error_query)), set);

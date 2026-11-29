@@ -29,7 +29,7 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -73,6 +73,10 @@ pub struct FoundShown {
     /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`): no Bioseq is kept
     /// for them (`check` compares the found query's record with the sequence's own).
     generated: HashSet<(usize, u32)>,
+    /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence first:
+    /// (ordinal id, searched query), which answers which queries find a sequence without a walk
+    /// of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
+    by_ordinal: BTreeSet<(u32, usize)>,
 }
 
 /// Why [`FoundShown::note`] does not note a sequence that the scope finds as a query: the
@@ -115,8 +119,20 @@ impl FoundShown {
     /// not load it, so the lines of its record may not hold ids for others
     /// (`common::database::ShownHolders::shown`).
     pub fn finds(&self, ordinal: u32) -> bool {
-        self.pairs.keys().any(|&(_, found)| found == ordinal)
-            || self.generated.iter().any(|&(_, found)| found == ordinal)
+        self.finds_in(0..usize::MAX, ordinal)
+    }
+
+    /// Whether the scope of some searched query of the run in `queries` finds a query for the
+    /// database sequence `ordinal` (a noted pair, by either kind of id): for a batch's searched
+    /// queries, whether the batch's scope finds one before NCBI's BLAST database data loader is
+    /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
+    pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
+        !queries.is_empty()
+            && self
+                .by_ordinal
+                .range((ordinal, queries.start)..(ordinal, queries.end))
+                .next()
+                .is_some()
     }
 
     /// How the scopes of the reporting queries in `queries` (a call's queries that report the
@@ -150,6 +166,7 @@ impl FoundShown {
     /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`).
     pub fn note_generated(&mut self, query: usize, ordinal: u32) {
         self.generated.insert((query, ordinal));
+        self.by_ordinal.insert((ordinal, query));
     }
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
@@ -198,6 +215,7 @@ impl FoundShown {
             .clone()
             .ok_or(NotNoted::Refused)?;
         self.pairs.insert((query, ordinal), made);
+        self.by_ordinal.insert((ordinal, query));
         Ok(())
     }
 }
@@ -246,6 +264,18 @@ impl<'a> FoundFrom<'a> {
     /// `ordinal` (`FoundShown::finds`).
     pub fn finds(&self, ordinal: u32) -> bool {
         self.seen.is_some_and(|seen| seen.finds(ordinal))
+    }
+
+    /// Whether the scope of some query (in the call's numbering) in `queries` finds a query for
+    /// `ordinal` (`FoundShown::finds_in`): for a batch's queries, its scope's one answer.
+    #[inline]
+    pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
+        self.seen.is_some_and(|seen| {
+            seen.finds_in(
+                self.first.saturating_add(queries.start)..self.first.saturating_add(queries.end),
+                ordinal,
+            )
+        })
     }
 
     /// Whether every reporting query (in the call's numbering) in `queries` finds a query for

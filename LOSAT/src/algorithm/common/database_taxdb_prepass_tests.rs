@@ -4154,6 +4154,66 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     }
 }
 
+/// Step 0 of line RG item X7-2a-2: NCBI's scope answers a Seq-align id that it finds as a query of
+/// the batch before its BLAST database data loader is asked (`scope_impl.cpp:3288-3297`), so the
+/// batch's prefetch neither looks such a subject up nor loads it, whatever its load would do
+/// (`PrefetchQueries::finds`, by the batch's queries in the numbering of the found view), and its
+/// id still counts in the batch's map ([`prefetched_subjects`]). The dual record of
+/// `pdbchain/pdbdual`, whose Bioseq's build throws (it stops a batch that reaches it), noted as
+/// found by query 1's scope (`FoundShown::note_generated`), in a scope that does not hide it.
+#[test]
+fn a_subject_that_the_batch_scope_finds_as_a_query_is_left_out_of_its_prefetch() {
+    let cwd = empty_cwd("pfwfound");
+    let search = SearchPath::new(&cwd, None, None);
+    let path = root().join("db_search/pdbchain/pdbdual");
+    let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let (ordinal, parsed) = (0..db.num_seqs())
+        .find_map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) if subject.bioseq_load_throws() => {
+                    Some((ordinal, subject))
+                }
+                _ => None,
+            },
+        )
+        .expect("the dual record");
+    let stopping = PrefetchSubject::unflipped(ordinal, Some(&*parsed));
+    let mut seen = crate::report::query_bioseq::FoundShown::default();
+    seen.note_generated(1, ordinal);
+    let none = crate::seqid::relation::QueryIndex::default;
+    let plain = PrefetchQueries::new(1, &none);
+    assert!(!plain.finds(ordinal));
+    let empty = none();
+    assert!(!parsed.hidden_by_query(|| &empty));
+    // The batch of the run's queries 1 and 2 finds it; the batch of query 0 does not.
+    let finding = plain.finding(seen.numbered_from(0), 1..3);
+    assert!(finding.finds(ordinal));
+    assert!(!finding.finds(ordinal + 1));
+    assert!(finding.hides(ordinal, None, &std::cell::OnceCell::new()));
+    let other_batch = PrefetchQueries::new(0, &none).finding(seen.numbered_from(0), 0..1);
+    assert!(!other_batch.finds(ordinal));
+    // In the call's numbering of a call from the run's query 1: its query 0.
+    assert!(plain.finding(seen.numbered_from(1), 0..1).finds(ordinal));
+    let unparsed: Vec<PrefetchSubject<'_>> = (4..205)
+        .map(|ordinal| PrefetchSubject::unflipped(ordinal, None))
+        .collect();
+    let batch = |others: usize| {
+        let mut all = unparsed[..others].to_vec();
+        all.push(stopping);
+        all
+    };
+    for others in [199, 200] {
+        let (map, reached) = prefetched_subjects(&db, batch(others), &finding);
+        assert_eq!(reached.len(), others);
+        assert!(!reached.iter().any(|subject| subject.ordinal == ordinal));
+        // Its id counts in the map: 200 ids are one map, 201 are in pieces.
+        assert_eq!(map, (others == 200).then_some(MANY_IDS));
+        assert!(!batch_stops(&db, batch(others), &finding));
+        assert!(batch_stops(&db, batch(others), &other_batch));
+    }
+}
+
 /// Review of the merge of line DBID pfoff-9, M1 and L1 (`pdbchain/pdbtagdual`: `gnl|BL_ORD_ID|x051`, a packed
 /// text tag whose lookup throws on its id, and the dual record, whose Bioseq's build throws, Seq-align id
 /// `pdb|1AB1|A`, unpacked): NCBI's prefetch looks the packed handles up first, so the failure ends its loads before

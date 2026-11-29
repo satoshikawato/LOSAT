@@ -357,6 +357,14 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     // Any query of the run: the view's numbering does not matter.
     assert!(seen.numbered_from(1).finds(3));
     assert!(!FoundFrom::default().finds(3));
+    // A batch's queries: those of the range alone, in the view's numbering.
+    assert!(seen.finds_in(0..1, 3));
+    assert!(!seen.finds_in(1..4, 3));
+    assert!(!seen.finds_in(0..0, 3));
+    assert!(!seen.finds_in(0..1, 4));
+    assert!(seen.numbered_from(0).finds_in(0..2, 3));
+    assert!(!seen.numbered_from(1).finds_in(0..2, 3));
+    assert!(!FoundFrom::default().finds_in(0..usize::MAX, 3));
 }
 
 #[test]
@@ -724,6 +732,9 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     };
     assert_eq!(seen.scope_finds([1], 3), every);
     assert!(seen.finds(3));
+    // A generated id is found in its query's batch alone.
+    assert!(seen.finds_in(1..2, 3));
+    assert!(!seen.finds_in(0..1, 3));
     assert!(seen.numbered_from(0).any());
     assert!(seen.numbered_from(0).hides_ordinal([1], 3));
     assert!(seen.numbered_from(1).hides_ordinal([0], 3));

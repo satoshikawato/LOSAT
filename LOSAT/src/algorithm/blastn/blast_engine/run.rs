@@ -9329,12 +9329,15 @@ fn run_in_pool(
             // NCBI's scope at the batch's prefetch (`shared::PrefetchQueries`), made only where it
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, as `query_scopes` above).
+            // A subject that it finds as a query (`query_bioseqs`, by the run's searched query) is
+            // neither looked up nor loaded there.
             let scope = || batch_scope(input_end);
             let prefetch_queries =
                 crate::algorithm::common::database::PrefetchQueries::new(start, &scope)
                     .where_reports_unchanged_by_load_throws(
                         database::reports_unchanged_by_load_throws(&output_formats),
-                    );
+                    )
+                    .finding(query_bioseqs.numbered_from(0), start..end);
             let prefetch = if run_loads.ended() {
                 None
             } else if output_formats

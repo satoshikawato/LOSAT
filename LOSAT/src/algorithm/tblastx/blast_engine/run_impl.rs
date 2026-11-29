@@ -4532,6 +4532,10 @@ fn run_batch_loop(
                         );
                         let xml_before = xml_cuts.reports_before(&reads, &prefetched);
                         let scope = || batch_scope(input_start..input_end);
+                        // A subject that the batch's scope finds as a query
+                        // (`report::query_bioseq::FoundShown`, by the run's searched query) is
+                        // neither looked up nor loaded by its prefetch.
+                        let seen = reports.seen.borrow();
                         let prefetch = super::super::database::batch_prefetch(
                             (database, &run_loads),
                             super::super::database::LoadedBefore {
@@ -4547,9 +4551,10 @@ fn run_batch_loop(
                                 .after_xml_reports(xml_before.as_ref())
                                 .where_reports_unchanged_by_load_throws(
                                     reports_unchanged_by_load_throws,
-                                ),
+                                )
+                                .finding(seen.numbered_from(0), start..end),
                         );
-                        drop(reads);
+                        drop((reads, seen));
                         let messages = prefetch?;
                         // The rows of a batch whose reports load one by one open it with each
                         // query's reads (below).

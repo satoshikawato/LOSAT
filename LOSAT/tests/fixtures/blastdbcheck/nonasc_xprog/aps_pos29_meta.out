@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "g",
+  "dbtype": "Nucleotide",
+  "db-version": 4,
+  "description": "g",
+  "number-of-letters": 18446744071562068422,
+  "number-of-sequences": 5,
+  "last-updated": "2026-11-27T14:00:00",
+  "number-of-volumes": 1,
+  "bytes-total": 536871799,
+  "bytes-to-cache": 536871101,
+  "files": [
+    "g.nal",
+    "v0.nhr",
+    "v0.nin",
+    "v0.nnd",
+    "v0.nni",
+    "v0.nog",
+    "v0.nsd",
+    "v0.nsi",
+    "v0.nsq"
+  ]
+}

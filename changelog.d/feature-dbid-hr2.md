@@ -15,5 +15,6 @@
   order of the `-db` list, which sorts the volumes by name), a subject whose loads give it in one place and itself or a
   failing lookup in another, a positive id list, a header with a
   UTF8String, taxonomy database texts at a lookup of the subject's or the holder's tax ids, a subject or holder whose
-  Seq-id is a `-parse_deflines` query's, a holder whose lines do not hold the subject's id or hold it only as an id of
+  Seq-id is a `-parse_deflines` query's or a generated query id (`lcl|Query_N` of a query read without
+  `-parse_deflines`, which NCBI BLAST+ answers with that query's record in its batch), a holder whose lines do not hold the subject's id or hold it only as an id of
   another type of the same accession, and an id that differs from the holder's in letter case only.

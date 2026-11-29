@@ -3098,4 +3098,10 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   list of both ids, `pq_self.faa` and `pq_self_xp.faa` the query `multidb/pq_2.faa` whose `-parse_deflines` id is the
   subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
   (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
-  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`.
+  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`. Rows `db.hr2.{bp,ps,bn}.gmi.*`
+  (line DBID hr-2a, review 2 of phase B, H1; `makeblastdb -parse_seqids -blastdb_version 4`): `pQg4` holds `lcl|Query_2`
+  (S, 140 letters) and `lcl|sq0`, `zQg4` the holder `lcl|hq7 ^A lcl|Query_2` (150 other letters); `gq_hq.faa` is two
+  queries read without `-parse_deflines`, the holder's letters (`Query_1`, whose report loads `zQg4` by `lcl|hq7`) and
+  S's (`Query_2`, whose batch's scope finds `pQg4`'s `lcl|Query_2` as its generated id); `pQgn4`, `zQgn4` and
+  `gq_hqx.fna` are the same for nucleotides (S and the holder back-translated, 420 and 450 bases; `pQgn4`'s
+  `lcl|sx0` 420 random bases).

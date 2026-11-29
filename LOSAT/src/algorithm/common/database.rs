@@ -4663,7 +4663,9 @@ impl<'d> ShownHolders<'d> {
     /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
     /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's
     /// load writes them where the subject's would not), a subject that a query's scope finds
-    /// (`seen_by_scope`), a holder that the scope of a query of `queries` finds (NCBI's data
+    /// (`seen_by_scope`: the scope of every query that reports it finds it by a `-parse_deflines`
+    /// id or a generated id; or that of some query of `queries` by a generated id,
+    /// `SeenFrom::found_by_generated_id`), a holder that the scope of a query of `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
@@ -4690,7 +4692,11 @@ impl<'d> ShownHolders<'d> {
                 "under a positive list (the Seq-aligns' use_this_seqid)",
             ));
         }
-        if seen_by_scope {
+        // A query's scope that finds the subject by a generated id (`lcl|Query_N`) gives that
+        // query's Bioseq in the batch's reports, which LOSAT writes as the subject's own record
+        // (`report::query_bioseq::check`), never the holder's: refused where any reporting query
+        // finds it, also where only some do (line DBID hr-2a, review 2 of phase B, H1).
+        if seen_by_scope || queries.found_by_generated_id(ordinal) {
             return Err(refuse(
                 "where a query's scope finds the subject's Seq-align id",
             ));

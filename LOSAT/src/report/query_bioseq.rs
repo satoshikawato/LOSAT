@@ -17,11 +17,17 @@
 //! `-parse_deflines`, `ParsedSubject::of_record`). The programs fill it where they check the
 //! reported sequences against the batch's scope (`check`), and the
 //! reports that read the sequence's Bioseq ask it by the query and the ordinal id
-//! ([`SeenFrom::of`]); runs without such a sequence keep it empty and ask nothing else.
+//! ([`SeenFrom::of`]); runs without such a sequence keep it empty and ask nothing else. It also
+//! holds the pairs whose batch's scope finds the sequence by a generated id (`lcl|Query_N`, queries
+//! read without `-parse_deflines`, [`QueryBioseqs::note_generated`]): no Bioseq is kept for them
+//! (the reports write the sequence's own record, which `check` compares with the query's), but the
+//! scope answers the sequence's id with that query all the same, so NCBI's data loader gives no
+//! other sequence's Bioseq for it ([`QueryBioseqs::hides_ordinal`],
+//! `common::database::ShownHolders::shown`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::blastinput::fasta_reader::believed::BelievedIds;
@@ -129,6 +135,10 @@ pub struct QueryBioseqs {
     holders: HashMap<usize, HashMap<u64, usize>>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: HashMap<usize, Option<Arc<QueryBioseq>>>,
+    /// The pairs of a searched query and a database sequence that the query's scope finds by a
+    /// generated id (`query_batch::GeneratedQueries::finds`, noted by `check`): no Bioseq is kept
+    /// for them (`check` compares the found query's record with the sequence's own).
+    generated: HashSet<(usize, u32)>,
 }
 
 /// Why [`QueryBioseqs::note`] does not note a sequence that the scope finds as a query: the
@@ -143,9 +153,10 @@ pub enum NotNoted {
 }
 
 impl QueryBioseqs {
-    /// Whether no reported sequence is found as a query.
+    /// Whether no reported sequence is found as a query (by a `-parse_deflines` id or a
+    /// generated id).
     pub fn is_empty(&self) -> bool {
-        self.seen.is_empty()
+        self.seen.is_empty() && self.generated.is_empty()
     }
 
     /// The query Bioseq that the scope of the run's searched query `query` finds for the database
@@ -160,33 +171,48 @@ impl QueryBioseqs {
     /// The view of a call whose queries are the run's searched queries from `first`.
     pub fn numbered_from(&self, first: usize) -> SeenFrom<'_> {
         SeenFrom {
-            seen: (!self.seen.is_empty()).then_some(self),
+            seen: (!self.is_empty()).then_some(self),
             first,
         }
     }
 
     /// Whether the scope of some query of the run finds a query for the database sequence
-    /// `ordinal` (a noted pair of any query): NCBI's data loader may then not load it, so the
-    /// lines of its record may not hold ids for others (`common::database::ShownHolders::shown`).
+    /// `ordinal` (a noted pair of any query, by either kind of id): NCBI's data loader may then
+    /// not load it, so the lines of its record may not hold ids for others
+    /// (`common::database::ShownHolders::shown`).
     pub fn finds(&self, ordinal: u32) -> bool {
-        !self.seen.is_empty() && self.seen.keys().any(|&(_, seen)| seen == ordinal)
+        self.seen.keys().any(|&(_, seen)| seen == ordinal) || self.found_by_generated_id(ordinal)
     }
 
-    /// Whether every reporting query in `queries` resolves `ordinal` to a noted query Bioseq:
-    /// NCBI's scope then finds the query before calling the BLAST database data loader in every
-    /// batch that reports `ordinal`.
+    /// Whether the scope of some query of the run finds a query for the database sequence
+    /// `ordinal` by a generated id ([`QueryBioseqs::note_generated`]).
+    pub fn found_by_generated_id(&self, ordinal: u32) -> bool {
+        self.generated.iter().any(|&(_, found)| found == ordinal)
+    }
+
+    /// Whether every reporting query in `queries` finds a query for `ordinal` in its scope (a
+    /// noted query Bioseq, or a generated id, [`QueryBioseqs::note_generated`]): NCBI's scope then
+    /// finds the query before calling the BLAST database data loader in every batch that reports
+    /// `ordinal`. The one predicate of "the scope answers the sequence's id with a query" for both
+    /// kinds of ids (`common::database::ShownHolders::shown`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {
-        if self.seen.is_empty() {
+        if self.is_empty() {
             return false;
         }
         let mut any = false;
         for query in queries {
             any = true;
-            if self.of(query, ordinal).is_none() {
+            if self.of(query, ordinal).is_none() && !self.generated.contains(&(query, ordinal)) {
                 return false;
             }
         }
         any
+    }
+
+    /// Notes that the scope of the run's searched query `query` finds a query for the database
+    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::finds`, `check`).
+    pub fn note_generated(&mut self, query: usize, ordinal: u32) {
+        self.generated.insert((query, ordinal));
     }
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
@@ -297,8 +323,15 @@ impl<'a> SeenFrom<'a> {
         self.seen.is_some_and(|seen| seen.finds(ordinal))
     }
 
-    /// Whether every reporting query (in the call's numbering) in `queries` resolves `ordinal` to
-    /// a noted query Bioseq (`QueryBioseqs::hides_ordinal`).
+    /// Whether the scope of some query of the run finds a query for the database sequence
+    /// `ordinal` by a generated id (`QueryBioseqs::found_by_generated_id`).
+    pub fn found_by_generated_id(&self, ordinal: u32) -> bool {
+        self.seen
+            .is_some_and(|seen| seen.found_by_generated_id(ordinal))
+    }
+
+    /// Whether every reporting query (in the call's numbering) in `queries` finds a query for
+    /// `ordinal` in its scope (`QueryBioseqs::hides_ordinal`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {
         let Some(seen) = self.seen else {
             return false;
@@ -950,7 +983,8 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 ///   a query), where the id matches a query weakly, and where the holder is not one searched
 ///   query of the scope that the caller has, or LOSAT does not write its tabular ids
 ///   ([`NotNoted`]).
-/// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: LOSAT's
+/// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
+///   `seen` ([`QueryBioseqs::note_generated`]: no holder is written for it); LOSAT's
 ///   refusal where a report differs for it (`FoundWriters::generated_effect`, with whether the
 ///   found query spells the id so, `GeneratedQueries::spells`), where the sequence has a taxid
 ///   and the run's loads write the taxonomy database's texts (`SeenRun::load_texts`: NCBI loads
@@ -972,7 +1006,7 @@ pub(crate) fn check(
     let scopes = match queries {
         BatchQueries::Shown(scopes) => scopes,
         BatchQueries::Generated(generated) => {
-            if !generated.finds(subject) {
+            if !note_generated_find(seen, subject, (query, ordinal), generated) {
                 return Ok(());
             }
             let Some(writers) = run.writers else {
@@ -1042,6 +1076,26 @@ pub(crate) fn check(
         return Ok(());
     }
     crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+}
+
+/// Whether the scope of a batch's queries finds a query for the reported database sequence
+/// `subject` by a generated id (`generated`, `query_batch::GeneratedQueries::finds`), noted in
+/// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
+/// does ([`QueryBioseqs::note_generated`]: the scope answers the id with that query, never with
+/// another sequence's Bioseq, `common::database::ShownHolders::shown`): the first step of `check`,
+/// which BLASTP also takes before it decides the holders of its reported subjects
+/// (`blast_engine::report_prep::note_generated_ids`).
+pub(crate) fn note_generated_find(
+    seen: &mut QueryBioseqs,
+    subject: &ParsedSubject,
+    (query, ordinal): (usize, u32),
+    generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
+) -> bool {
+    let found = generated.finds(subject);
+    if found {
+        seen.note_generated(query, ordinal);
+    }
+    found
 }
 
 /// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT

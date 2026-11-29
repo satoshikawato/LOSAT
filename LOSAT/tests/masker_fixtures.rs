@@ -839,12 +839,14 @@ const REFUSED_ROWS: [RefusedRow; 29] = [
         losat_err: "a query location of a local or general id that the database holds",
     },
     // A Seq-align id that no subject sequence of a `-subject` archive holds, at outfmt 0 with
-    // `-show_gis`: NCBI's description line tests a GI that `new SDeflineInfo` leaves uninitialised
-    // (showdefline.cpp:1580, 394, 887; valgrind memcheck: a conditional jump on that heap value),
-    // so it prints whatever the heap held (none in the frozen run).
+    // `-show_gis`: NCBI's description line tests a GI that the allocation of its description info
+    // leaves uninitialised (`CShowBlastDefline::x_GetDeflineInfo`, showdefline.cpp:1580, 394,
+    // 887; valgrind memcheck: a conditional jump on that heap value), so it prints whatever the
+    // heap held (none in the frozen runs). The archive has one object: a refusal in a later
+    // object follows the earlier objects' output.
     RefusedRow {
         program: "blast_formatter",
-        name: "refused_pw0_bl2_un_gis",
+        name: "refused_pw0_bl2_un6_gis",
         kind: "Undecided",
         ncbi_status: 0,
         ncbi_err: "",

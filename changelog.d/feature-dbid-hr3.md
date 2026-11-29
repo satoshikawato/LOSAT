@@ -10,7 +10,12 @@
   refused: such a read where LOSAT does not know which sequence NCBI BLAST+ gives (an order of its
   loads that their Seq-ids do not decide, the 1,000-entry registry at its limit), and one whose
   load of the other sequence can write texts of a damaged taxonomy database or the warning of a
-  UTF8String header.
+  UTF8String header. deltablast's PSSMs (its rounds after the first and `-save_pssm_after_last_round`)
+  read their hits the same way and take the same letters, warnings and refusals.
+- deltablast `-outfmt 11` with more than one round: the messages saved after round 1's archive (such
+  as the PSSM's `Failed to retrieve sequence` warnings) are no longer written into the later
+  rounds' archives; they stay for the next query's round-1 archive or the error archive at the end
+  of the run, as NCBI BLAST+ 2.17.0 writes them.
 - blastn and tblastx `-db` with parsed Seq-ids: a minus-strand alignment's prefetch where the
   1,000-entry registry may or may not still hold another sequence for the subject's Seq-align id,
   and the lookup gives the subject, is no longer refused (either gives a sequence, as in NCBI

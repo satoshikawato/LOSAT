@@ -840,6 +840,9 @@ fn write_delta_batch_archive(
             BlastpCompositionMode::CompositionMatrixAdjust => 2,
             BlastpCompositionMode::ForceFullMatrixAdjust => 3,
         }),
+        // Round 1's archive takes the messages saved before it (deltablast_app.cpp:360-362,
+        // 492-496).
+        takes_messages: true,
     };
     let database = subject_source.database();
     let pairwise_database =

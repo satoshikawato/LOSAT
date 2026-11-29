@@ -807,7 +807,7 @@ impl BlastnDatabase {
         shared::batch_prefetch(
             &self.db,
             &self.taxdb,
-            Self::loaded_subjects(titles, before, gapped),
+            Self::loaded_subjects(titles, before, gapped, queries.found()),
             loads,
             self.program,
             queries,
@@ -839,13 +839,18 @@ impl BlastnDatabase {
     /// ord-hold): one note for a batch whose prefetch is on and one whose reports load one by
     /// one. Nothing where no batch is set (the loop's single call without the stream, the
     /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
-    /// cut (`shared::XmlCuts::NONE`).
+    /// cut (`shared::XmlCuts::NONE`). `seen`: the query Bioseqs that the scopes find for the
+    /// reported subjects, in the numbering of `hit_lists` (a found subject was not loaded).
     fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
         walk: Option<crate::report::db_subject::WalkIds>,
-        (gapped, format): (bool, shared::PrefetchFormat),
+        (gapped, format, seen): (
+            bool,
+            shared::PrefetchFormat,
+            crate::report::query_bioseq::FoundFrom<'_>,
+        ),
     ) {
         let note = self
             .written_batch
@@ -870,6 +875,7 @@ impl BlastnDatabase {
                         cuts: shared::XmlCuts::NONE,
                     },
                     gapped,
+                    seen,
                 )
                 .map(|(_, subject)| subject)
             },
@@ -883,18 +889,22 @@ impl BlastnDatabase {
     /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
     /// with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each batch's
     /// Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI writes
-    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
+    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2),
+    /// not one that the batch's scope finds as a query (`seen`, in the numbering of `before`'s
+    /// hits, `FoundFrom::finds_in`: step 0 of line RG item X7-2a-2).
     fn loaded_subjects<'s>(
         titles: &'s DatabaseTitles,
         before: LoadedBefore<'s>,
         gapped: bool,
+        seen: crate::report::query_bioseq::FoundFrom<'s>,
     ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
         before.subjects(
             |hit_lists, span| hit_lists.get(span),
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
             // BLASTN's prefetched set is its reported set.
-            move |_, hit_lists, loads| {
+            move |span, hit_lists, loads| {
                 Self::prefetch_subjects(titles, hit_lists, gapped, loads.reported_rows())
+                    .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
             },
         )
     }
@@ -2590,7 +2600,7 @@ pub(super) fn reported_subjects(
     );
     // The stream's batch is noted after this walk of its loads, which tells their order; the
     // walk's `m_Ids` goes with the note.
-    database.note_written(titles, hit_lists, walk, (gapped, format));
+    database.note_written(titles, hit_lists, walk, (gapped, format, seen));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
     // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =

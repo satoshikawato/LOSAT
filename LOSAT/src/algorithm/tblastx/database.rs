@@ -684,7 +684,7 @@ pub(crate) fn batch_prefetch(
     shared::batch_prefetch(
         &database.db,
         &database.taxdb,
-        loaded_subjects(before, titles),
+        loaded_subjects(before, (titles, queries.found())),
         loads,
         database.program,
         queries,
@@ -699,12 +699,13 @@ pub(crate) fn batch_prefetch(
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
 /// hits number them (`q_idx`, from 0 in the batch), `start` its first query in the call (the
-/// record's name of the batch).
+/// record's name of the batch); `seen`: the query Bioseqs that the scopes find for the reported
+/// subjects, in the numbering of the hits (a found subject was not loaded).
 pub(crate) fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
-    titles: &DatabaseTitles,
+    (titles, seen): (&DatabaseTitles, crate::report::query_bioseq::FoundFrom<'_>),
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
 ) {
     if database.parsed_seqids() {
@@ -718,7 +719,7 @@ pub(crate) fn note_loaded(
                     rows,
                     cuts: shared::XmlCuts::NONE,
                 },
-                titles,
+                (titles, seen),
             )
             .map(|(_, subject)| subject)
         });
@@ -738,7 +739,7 @@ pub(crate) fn batch_loads_before(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     (start, queries): (usize, usize),
-    titles: &DatabaseTitles,
+    (titles, seen): (&DatabaseTitles, crate::report::query_bioseq::FoundFrom<'_>),
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
     per_batch: bool,
 ) -> crate::report::db_subject::LoadsBefore {
@@ -754,7 +755,7 @@ pub(crate) fn batch_loads_before(
         database,
         ordered,
         (start, 0..queries),
-        titles,
+        (titles, seen),
         (format, rows),
     );
     before
@@ -791,15 +792,23 @@ fn batch_loaded<'s>(
 
 /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
 /// with its batch's number (`shared::LoadedBefore::subjects`, [`batch_loaded`] of each; none of
-/// an outfmt 5 report that NCBI's XML stream cut, review 6 of line DBID loadord, H2).
+/// an outfmt 5 report that NCBI's XML stream cut, review 6 of line DBID loadord, H2), not one
+/// that the batch's scope finds as a query (`seen`, in the numbering of `before`'s hits,
+/// `FoundFrom::finds_in`: step 0 of line RG item X7-2a-2).
 fn loaded_subjects<'s>(
     before: LoadedBefore<'s>,
-    titles: &'s DatabaseTitles,
+    (titles, seen): (
+        &'s DatabaseTitles,
+        crate::report::query_bioseq::FoundFrom<'s>,
+    ),
 ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
     before.subjects(
         |hits, span| Some(query_hits(hits, span)),
         |_, hits| seq_aligns_of(hits),
-        move |_, hits, loads| batch_loaded(hits, loads, titles),
+        move |span, hits, loads| {
+            batch_loaded(hits, loads, titles)
+                .filter(move |subject| !seen.finds_in(span.clone(), subject.ordinal))
+        },
     )
 }
 

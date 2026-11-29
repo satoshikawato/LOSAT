@@ -9477,6 +9477,13 @@ impl<'a> PrefetchQueries<'a> {
         }
     }
 
+    /// The query Bioseqs that the scopes of the run's queries find for reported subjects
+    /// ([`PrefetchQueries::finding`]), in the numbering of the batch's queries there: the run's
+    /// record of the batches before asks it ([`LoadedBefore::subjects`]'s callers).
+    pub(crate) fn found(&self) -> crate::report::query_bioseq::FoundFrom<'a> {
+        self.found.0
+    }
+
     /// Whether the batch's scope finds the subject `ordinal` as a query
     /// (`FoundFrom::finds_in` of the batch's searched queries): its prefetch neither looks it up
     /// nor loads it. False on an ordinary run (no found subject: one test).

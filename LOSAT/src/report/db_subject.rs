@@ -8361,6 +8361,13 @@ impl HitLoads {
         !self.found.is_empty() && self.found.contains(&(report, key))
     }
 
+    /// Whether the scope of the batch of some report of `reports` finds the subject `key` as a
+    /// query ([`HitLoads::found`]): for a batch's reports, NCBI's data loader loaded nothing of
+    /// it for the batch (the run's record of the batch's loads leaves it out).
+    pub fn found_in(&self, mut reports: std::ops::Range<usize>, key: usize) -> bool {
+        !self.found.is_empty() && reports.any(|report| self.found.contains(&(report, key)))
+    }
+
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
     pub fn thrown(&self, key: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         if self.shown.contains_key(&key) {

@@ -5011,7 +5011,7 @@ impl BatchReports<'_> {
                     database,
                     &hits,
                     (first, done.searched.len()),
-                    &self.titles.borrow(),
+                    (&self.titles.borrow(), seen.numbered_from(first)),
                     (prefetch_format, first_format_rows(outputs)),
                     self.writes.get() != report_stream::Writes::Whole,
                 );

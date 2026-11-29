@@ -5582,6 +5582,12 @@ fn a_subject_that_the_batch_scope_finds_as_a_query_loads_nothing_in_the_walk() {
             );
             let case = format!("one by one {one_by_one}, found {found}");
             assert_eq!(loads.load(2), HitLoad::Loaded, "{case}");
+            // The found key, by its report (the record of the batch's loads leaves it out).
+            assert_eq!(loads.found(0, 2), found, "{case}");
+            assert_eq!(loads.found_in(0..2, 2), found, "{case}");
+            assert!(!loads.found_in(1..2, 2), "{case}");
+            assert!(!loads.found_in(0..0, 2), "{case}");
+            assert!(!loads.found_in(0..2, 3), "{case}");
             let walk = walk.expect("an ordered walk");
             // The ids that S2's blob registers (by their registrant's ordinal id).
             let s2_registers = walk.ids.seq_counts.contains_key(&2);

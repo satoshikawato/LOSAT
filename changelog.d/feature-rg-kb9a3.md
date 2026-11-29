@@ -9,6 +9,6 @@
   error now appear on standard output, and with standard output closed, `-h` and `-version` appear on standard
   error, as with NCBI's script. A directory as standard input, standard output or standard error now stops the run
   with status `1` before anything is removed, as Python's interpreter stops before NCBI's script runs; LOSAT writes
-  `Error: standard input is a directory` (or output, error) where Python reports a fatal error. Where standard error
-  has room for LOSAT's `Error:` line but not for Python's longer traceback, the status stays `1` where NCBI's is
-  `120` (manual, Refusals).
+  `Error: standard input is a directory` (or output) where Python reports a fatal error; where standard error is the
+  directory, neither writes anything. Where standard error has room for LOSAT's `Error:` line but not for Python's
+  longer traceback, the status stays `1` where NCBI's is `120` (manual, Refusals).

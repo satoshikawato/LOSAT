@@ -1413,6 +1413,7 @@ fn header_read_error(
             error: database_error(error, program),
             utf8: utf8.cloned(),
             title_reads: read.into_iter().collect(),
+            prefetch_posts: Default::default(),
         })
     } else {
         database_error(error, program)
@@ -7145,8 +7146,8 @@ impl TaxdbRun {
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
-    /// loads do not follow, so such a run keeps LOSAT's refusal of it
-    /// (`report::query_bioseq::check`).
+    /// prefetch follows ([`batch_prefetch_reading`]) and its reports' loads do not, so such a run
+    /// keeps LOSAT's refusal of it (`report::query_bioseq::check`), after the batch's prefetch.
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
     }
@@ -9662,8 +9663,26 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
 ) -> Result<crate::report::diag_log::Posts> {
     let (map, mut subjects) = prefetched_subjects(db, subjects, queries);
     let stops = stops_before_failure(db, &subjects, map);
-    // The loads that it reads; not a stopping one after the failure.
-    subjects.retain(|subject| reads(subject.ordinal) && (stops || !subject.stops()));
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `prefetched_subjects`)
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject for
+    // which a query of the batch's scope takes the id, whose load would write a text that NCBI,
+    // loading nothing of it, does not (`ParsedSubject::load_writes_text`; such a sequence found
+    // by a generated id is refused at its batch's reports, after this prefetch's texts: line RG
+    // item X7-1r). The scope is made only where such a subject asks.
+    let load_texts = std::cell::OnceCell::new();
+    let query_scope = std::cell::OnceCell::new();
+    let taken_by_query = |subject: &PrefetchSubject<'_>| {
+        subject.parsed.is_some_and(|parsed| {
+            parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
+                && query_scope
+                    .get_or_init(|| (queries.scope)())
+                    .has_key(&parsed.query_scope_keys().own)
+        })
+    };
+    subjects.retain(|subject| {
+        reads(subject.ordinal) && (stops || !subject.stops()) && !taken_by_query(subject)
+    });
     if stops {
         let loads = run.loads_at_stop(before);
         return Err(prefetch_stop(
@@ -11176,6 +11195,7 @@ fn prefetch_stop(
         .into(),
         utf8: None,
         title_reads: Vec::new(),
+        prefetch_posts: Default::default(),
     })
 }
 

@@ -638,7 +638,8 @@ fn round_call_error(
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262, 572-576
     // NCBI's warning of its first read of a UTF8String header, where the round's Seq-aligns made
     // it before the failure (once per run: a round before posted its own), then the posts of the
-    // titles that its Seq-aligns read before the failure. Checked before the round writes its
+    // titles that its Seq-aligns read before the failure, then those of its prefetch where it
+    // fails after it (`ErrorAfterBatchReports::prefetch_posts`). Checked before the round writes its
     // prolog or warnings so a refusal of the failed round's title posts (e.g. both 803.10 and
     // 803.7 in one round) stops cleanly when nothing has been written yet.
     let database = subject_source.database();
@@ -660,7 +661,7 @@ fn round_call_error(
         outputs.diagnostics.write_all(reader_warnings)?;
         super::write_request_posts(args, &mut *outputs.diagnostics)?;
     }
-    for posts in utf8.iter().chain([&titled]) {
+    for posts in utf8.iter().chain([&titled, &failure.prefetch_posts]) {
         posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
     }
     Ok(failure.error)

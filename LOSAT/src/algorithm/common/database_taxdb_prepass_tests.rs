@@ -4964,3 +4964,46 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
         vec![0, 1, 2, 3]
     );
 }
+
+/// A subject for which a query of the batch's scope takes the id and whose load would write a
+/// text (a taxid where the taxonomy database writes texts at its lookups) is left out of the
+/// prefetch's loads, as NCBI loads nothing of it (line RG item X7-1r; probe `bp.tax.badmagic` of
+/// line RG item X7-1): the X7 fixture `x7r/ptax`, whose `lcl|Query_1` has taxid 9606, under a
+/// taxonomy database with a wrong magic number. Without that query, its load writes the text.
+#[test]
+fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
+    let cwd = empty_cwd("pfwfound");
+    let db = db_search("x7r/ptax", Some(&variant("bad_magic")), &cwd);
+    let parsed = parsed_subjects(&db);
+    let found = parsed
+        .iter()
+        .position(|subject| {
+            subject.alignment_fasta() == b"lcl|Query_1"
+                && subject.load_writes_text(true)
+                && !subject.load_writes_text(false)
+        })
+        .expect("lcl|Query_1 with a taxid") as u32;
+    let text = |scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope| {
+        let run = TaxdbRun::default();
+        let batch = [PrefetchSubject::unflipped(
+            found,
+            Some(&parsed[found as usize]),
+        )];
+        let posts = batch_prefetch(
+            &db,
+            &run,
+            std::iter::empty(),
+            batch,
+            "BLASTP",
+            &PrefetchQueries::new(0, scope),
+        )
+        .unwrap();
+        String::from_utf8(posts.text()).unwrap()
+    };
+    let generated = || crate::blastinput::query_batch::QueryScope::of_generated_ids(["Query_1"]);
+    assert_eq!(text(&generated), "");
+    assert_eq!(
+        text(&crate::blastinput::query_batch::QueryScope::default),
+        "Error: [blastp] Error: Tax database file has wrong magic number.\n"
+    );
+}

@@ -165,6 +165,11 @@ pub(crate) struct ErrorAfterBatchReports {
     /// `after_seq_aligns`), whose titles NCBI posted before the error (`title_posts`); empty for
     /// a failure elsewhere (a fetch, the prefetch).
     pub(crate) title_reads: Vec<u32>,
+    /// The posts of the failing batch's prefetch, where the failure comes after it (BLASTP's,
+    /// psiblast's and deltablast's refusal of a sequence found by a generated id at the batch's
+    /// reports, `run_call`; line RG item X7-1r), written after the posts of `title_reads`;
+    /// empty elsewhere.
+    pub(crate) prefetch_posts: crate::report::diag_log::Posts,
 }
 
 impl ErrorAfterBatchReports {
@@ -176,6 +181,7 @@ impl ErrorAfterBatchReports {
             query: None,
             utf8: None,
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
     }
 
@@ -187,6 +193,7 @@ impl ErrorAfterBatchReports {
             query: Some(query),
             utf8: None,
             title_reads: Vec::new(),
+            prefetch_posts: Default::default(),
         }
     }
 
@@ -244,6 +251,27 @@ impl ErrorAfterBatchReports {
             Ok(mut failure) => {
                 if failure.query.is_some() && failure.utf8.is_none() {
                     failure.utf8 = read.cloned();
+                }
+                anyhow::Error::new(failure)
+            }
+            Err(error) => error,
+        }
+    }
+
+    /// `error` of a batch that fails after its prefetch, where it is the failure of a named batch
+    /// (`query`): with that batch's prefetch posts, taken out of `posts` (each batch's, by its
+    /// first query), which NCBI wrote before it.
+    pub(crate) fn after_prefetch(
+        error: anyhow::Error,
+        posts: &mut Vec<(usize, crate::report::diag_log::Posts)>,
+    ) -> anyhow::Error {
+        match error.downcast::<ErrorAfterBatchReports>() {
+            Ok(mut failure) => {
+                if let Some(at) = failure
+                    .query
+                    .and_then(|query| posts.iter().position(|(first, _)| *first == query))
+                {
+                    failure.prefetch_posts = posts.remove(at).1;
                 }
                 anyhow::Error::new(failure)
             }

@@ -454,13 +454,24 @@ fn except_text_modes_are_substrings() {
 /// A nucleotide `N` with the feature table `ftable`, between `B` and the CDS product `P`, then a
 /// protein `D` (the probes of the tie order, impl/fix7/tie/gen of PR #1675's records).
 fn tie_probe(ftable: &str) -> String {
+    tie_probe_in(false, ftable)
+}
+
+/// `tie_probe` with `N` declared before `B` when `n_first` (`nb` in impl/fix7/tie4/gen).
+fn tie_probe_in(n_first: bool, ftable: &str) -> String {
     let raw = "inst { repr raw, mol dna, length 30, seq-data iupacna \
                \"ACGTACGTACGTACGTACGTACGTACGTAC\" }";
+    let b = format!(
+        "seq {{ id {{ local str \"B\" }}, descr {{ title \"b\", molinfo {{ biomol genomic }} }}, \
+         {raw} }},\n"
+    );
+    let n = format!(
+        "seq {{ id {{ local str \"N\" }}, descr {{ title \"n\", molinfo {{ biomol genomic }} }}, \
+         {raw}, annot {{ {{ data ftable {ftable} }} }} }},\n"
+    );
+    let (first, second) = if n_first { (n, b) } else { (b, n) };
     format!(
-        "Bioseq-set ::= {{ class genbank, seq-set {{\n\
-         seq {{ id {{ local str \"B\" }}, descr {{ title \"b\", molinfo {{ biomol genomic }} }}, {raw} }},\n\
-         seq {{ id {{ local str \"N\" }}, descr {{ title \"n\", molinfo {{ biomol genomic }} }}, {raw}, \
-         annot {{ {{ data ftable {ftable} }} }} }},\n\
+        "Bioseq-set ::= {{ class genbank, seq-set {{\n{first}{second}\
          seq {{ id {{ local str \"P\" }}, descr {{ molinfo {{ biomol peptide }} }}, inst {{ repr raw, \
          mol aa, length 5, seq-data ncbieaa \"MKLVA\" }} }},\n\
          seq {{ id {{ local str \"D\" }}, descr {{ title \"after prot\" }}, inst {{ repr raw, mol aa, \
@@ -646,4 +657,204 @@ fn equal_score_features_of_unmodeled_ranges_are_refused() {
     );
     let titles = titles_of(&two_ids(&misses_cds)).unwrap();
     assert_eq!(titles[2], "unnamed protein product [Nsrc]");
+}
+
+/// A piece `from`..`to` on the plus strand of Bioseq `id`, as an ASN.1 `int`.
+fn plus_int(from: u32, to: u32, id: &str) -> String {
+    format!("int {{ from {from}, to {to}, strand plus, id local str \"{id}\" }}")
+}
+
+/// A CDS on `N` and `B` (`cnb`: N 10-19 then B 0-4; `cbn`: the other way round) held alike by
+/// features on both Bioseqs (`a`: N then B; `b`: B then N), with `B` or `N` declared first.
+/// NCBI searches first the Bioseq whose Seq-id handle comes first in memory. A gene has to pass
+/// `CFeatTree`'s fast check on that Bioseq: the four gene probes name the same gene either way
+/// (NCBI BLAST+ 2.17.0), while one gene that passes on one of the Bioseqs only is the gene in one
+/// declaration order and no gene in the other (`cnb`: `Gb` with B first, none with N first;
+/// `cbn`: none with B first, `Ga` with N first). Two sources are ordered by their ranges on that
+/// Bioseq (NCBI: `Xb` with B first, `Xa` with N first). LOSAT refuses the picks that change with
+/// the first Bioseq, and takes one that every first Bioseq gives (impl/fix7/tie4/gen `m_*` and
+/// `t5b_*` of PR #1675's records).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:2924-2925,3352-3366,3432-3442
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1810-1821,2488-2491,2613-2632
+#[test]
+fn a_cds_on_two_bioseqs_takes_the_pick_of_either_first_bioseq() {
+    let two =
+        |a: &str, b: &str| format!("mix {{ {}, {} }}", plus_int(0, 29, a), plus_int(0, 29, b));
+    let cds = |loc: String| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {loc} }}"
+        )
+    };
+    let cnb = cds(format!(
+        "mix {{ {}, {} }}",
+        plus_int(10, 19, "N"),
+        plus_int(0, 4, "B")
+    ));
+    let cbn = cds(format!(
+        "mix {{ {}, {} }}",
+        plus_int(0, 4, "B"),
+        plus_int(10, 19, "N")
+    ));
+    let gene = |locus: &str, loc: String| {
+        format!("{{ data gene {{ locus \"{locus}\" }}, location {loc} }}")
+    };
+    let src = |name: &str, loc: String| {
+        format!("{{ data biosrc {{ org {{ taxname \"{name}\" }} }}, location {loc} }}")
+    };
+    let (ga, gb) = (gene("Ga", two("N", "B")), gene("Gb", two("B", "N")));
+    let (xa, xb) = (src("Xa", two("N", "B")), src("Xb", two("B", "N")));
+    let xa_short = src(
+        "Xa",
+        format!(
+            "mix {{ {}, {} }}",
+            plus_int(0, 29, "N"),
+            plus_int(0, 20, "B")
+        ),
+    );
+    let probes: [(&str, bool, Vec<&String>, &String, Option<&str>); 15] = [
+        (
+            "m_gene_bn_cnb",
+            false,
+            vec![&gb, &ga],
+            &cnb,
+            Some("Ga gene product"),
+        ),
+        (
+            "m_gene_bn_cbn",
+            false,
+            vec![&gb, &ga],
+            &cbn,
+            Some("Gb gene product"),
+        ),
+        (
+            "m_gene_nb_cnb",
+            true,
+            vec![&gb, &ga],
+            &cnb,
+            Some("Ga gene product"),
+        ),
+        (
+            "m_gene_nb_cbn",
+            true,
+            vec![&gb, &ga],
+            &cbn,
+            Some("Gb gene product"),
+        ),
+        ("m_gene_bn_cnb_one", false, vec![&gb], &cnb, None),
+        ("t5b_gene_nb_cnb_one", true, vec![&gb], &cnb, None),
+        ("t5b_gene_bn_cbn_one", false, vec![&ga], &cbn, None),
+        ("t5b_gene_nb_cbn_one", true, vec![&ga], &cbn, None),
+        ("m_src_bn_cnb", false, vec![&xb, &xa], &cnb, None),
+        ("m_src_bn_cbn", false, vec![&xb, &xa], &cbn, None),
+        ("m_src_nb_cnb", true, vec![&xb, &xa], &cnb, None),
+        ("m_src_nb_cbn", true, vec![&xb, &xa], &cbn, None),
+        (
+            "m_src_bn_cnb_one",
+            false,
+            vec![&xa],
+            &cnb,
+            Some("unnamed protein product [Xa]"),
+        ),
+        (
+            "m_src_bn_cnb_nodiff",
+            false,
+            vec![&xb, &xa_short],
+            &cnb,
+            Some("unnamed protein product [Xa]"),
+        ),
+        (
+            "t5b_src_nb_cnb_one",
+            true,
+            vec![&xa],
+            &cnb,
+            Some("unnamed protein product [Xa]"),
+        ),
+    ];
+    for (name, n_first, feats, cds, want) in probes {
+        let mut table: Vec<&str> = feats.iter().map(|f| f.as_str()).collect();
+        table.push(cds);
+        let input = tie_probe_in(n_first, &format!("{{ {} }}", table.join(", ")));
+        match (titles_of(&input), want) {
+            (Ok(titles), Some(want)) => assert_eq!(titles[2], want, "{name}"),
+            (Err(WriteDbError::Unsupported(msg)), None) => {
+                assert!(msg.contains(FEAT_HANDLE_ORDER), "{name}: {msg}")
+            }
+            (other, _) => panic!("{name}: {other:?}"),
+        }
+    }
+}
+
+/// `CFeatTree`'s fast check holds for a CDS under one Seq-id too: a `whole` CDS (0..2^32-1) is
+/// no subrange of a gene over the whole sequence, so NCBI names no gene, while a `whole` gene
+/// holds a CDS. The strand retry of a trans-splicing CDS of mixed strands skips a gene under more
+/// than one Seq-id, even one with the smaller diff (NCBI BLAST+ 2.17.0; impl/fix7/tie4/gen
+/// `t5b_*` of PR #1675's records).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/feature.cpp:1706-1727,2488-2491,2627-2632,2659-2662
+#[test]
+fn the_fast_check_and_the_strand_retry_follow_cfeattree() {
+    let cds = |loc: &str| {
+        format!(
+            "{{ data cdregion {{ frame one }}, product whole local str \"P\", location {loc} }}"
+        )
+    };
+    let ts = format!(
+        "{{ data cdregion {{ frame one }}, except TRUE, product whole local str \"P\", location \
+         mix {{ {}, int {{ from 15, to 19, strand minus, id local str \"N\" }} }}, except-text \
+         \"trans-splicing\" }}",
+        plus_int(10, 14, "N")
+    );
+    let g_multi = format!(
+        "{{ data gene {{ locus \"Ga\" }}, location mix {{ {}, {} }} }}",
+        plus_int(0, 29, "N"),
+        plus_int(0, 29, "B")
+    );
+    let g_multi_short = format!(
+        "{{ data gene {{ locus \"Ga\" }}, location mix {{ {}, {} }} }}",
+        plus_int(8, 21, "N"),
+        plus_int(0, 0, "B")
+    );
+    let g_single = format!(
+        "{{ data gene {{ locus \"Gs\" }}, location {} }}",
+        plus_int(0, 29, "N")
+    );
+    let probes: [(&str, String, &str); 5] = [
+        (
+            "t5b_w_cds_whole",
+            format!(
+                "{{ {{ data gene {{ locus \"G\" }}, location {} }}, {} }}",
+                plus_int(0, 29, "N"),
+                cds("whole local str \"N\"")
+            ),
+            "unnamed protein product",
+        ),
+        (
+            "t5b_w_gene_whole",
+            format!(
+                "{{ {{ data gene {{ locus \"GW\" }}, location whole local str \"N\" }}, {} }}",
+                cds(&plus_int(10, 19, "N"))
+            ),
+            "GW gene product",
+        ),
+        (
+            "t5b_ts_gene_multi",
+            format!("{{ {g_multi}, {ts} }}"),
+            "unnamed protein product",
+        ),
+        (
+            "t5b_ts_gene_single",
+            format!("{{ {g_single}, {ts} }}"),
+            "Gs gene product",
+        ),
+        (
+            "t5b_ts_gene_both",
+            format!("{{ {g_single}, {g_multi_short}, {ts} }}"),
+            "Gs gene product",
+        ),
+    ];
+    for (name, ftable, want) in probes {
+        let titles = titles_of(&tie_probe(&ftable)).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert_eq!(titles[2], want, "{name}");
+    }
 }

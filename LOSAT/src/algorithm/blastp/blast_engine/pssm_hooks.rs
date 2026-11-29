@@ -21,6 +21,7 @@ use crate::algorithm::blastp::hsp::BlastpHitList;
 use crate::algorithm::blastp::x_prelim_compact::XPrelimHsp;
 use crate::algorithm::blastp::x_redo_subjects::XRedoSubjects;
 use crate::algorithm::pssm_search::evalue::EvalueStats;
+use crate::algorithm::pssm_search::gapalign::FirstWindowPast;
 use crate::algorithm::pssm_search::lookup::build_pssm_lookup_in;
 use crate::algorithm::pssm_search::prelim::{PssmPrelim, PssmSubjectScratch};
 use crate::algorithm::pssm_search::redo1;
@@ -400,6 +401,9 @@ pub(super) fn pssm_prelim(
     };
     let diag_mask = run.diag_mask;
     let subject_space_overflow = crate::stats::setup::SubjectSpaceOverflow::default();
+    // A gapped start whose window passes the PSSM's last row, where NCBI's search crashes: the
+    // search refuses that of the first subject (`pssm_search::gapalign::pssm_gapped_start`).
+    let window_past = FirstWindowPast::default();
     let process_subject = |scratch: &mut BlastpSubjectScratch,
                            s_idx: usize,
                            subject: BlastpSubjectRef<'_>,
@@ -483,8 +487,10 @@ pub(super) fn pssm_prelim(
         } else {
             scratch.diag_offset += subject.aa_len as i32 + window;
         }
-        if let Some(list) = list {
-            subject_result.x_compact_hsp_lists.push((0, list));
+        match list {
+            Ok(Some(list)) => subject_result.x_compact_hsp_lists.push((0, list)),
+            Ok(None) => {}
+            Err(past) => window_past.note(s_idx, past),
         }
     };
     let new_scratch = || {
@@ -544,7 +550,7 @@ pub(super) fn pssm_prelim(
     };
     searched?;
     subject_space_overflow.check()?;
-    Ok(())
+    window_past.check(args.app.name())
 }
 
 /// The traceback of a PSSM search: mode 0's (`pssm_search::traceback0`), or the position-based

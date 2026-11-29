@@ -14,7 +14,7 @@
 
 use super::evalue::EvalueStats;
 use super::gapalign::{
-    pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
+    pssm_gapped_start, pssm_score_only_gapped_alignment, PssmGapScratch, WindowPastPssm,
 };
 use super::rows::PssmRows;
 use super::ungapped::{pssm_extend_one_hit, pssm_extend_two_hit};
@@ -221,7 +221,8 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
     /// `aa_len` of them), or `None` when it has none. `diag_array`, `diag_mask` and
     /// `diag_offset` are the diagonal table of the subjects searched before it, which the caller
     /// moves on after the subject (`BlastExtendWordExit`); `offset_pairs` is the scan's buffer
-    /// (`GetOffsetArraySize` pairs) of the one-hit search.
+    /// (`GetOffsetArraySize` pairs) of the one-hit search. `Err` where the subject's gapped
+    /// stage meets a start that NCBI's search does not finish (`gapped_score`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn search_subject(
         &self,
@@ -233,7 +234,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         s_idx: u32,
         aa_seq: &[u8],
         aa_len: usize,
-    ) -> Option<BlastpHspList<XPrelimHsp>> {
+    ) -> Result<Option<BlastpHspList<XPrelimHsp>>, WindowPastPssm> {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:112-127
         let subject_sequence = &aa_seq[1..];
         let subject_raw = &aa_seq[1..aa_seq.len() - 1];
@@ -256,12 +257,12 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         );
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:497,500
         if init_hsps.is_empty() {
-            return None;
+            return Ok(None);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:234
         sort_init_hsps_by_score(init_hsps);
         hsps.clear();
-        self.gapped_score(init_hsps, tree, hsps, gap, s_idx, subject_sequence, aa_len);
+        self.gapped_score(init_hsps, tree, hsps, gap, s_idx, subject_sequence, aa_len)?;
         purge_hsps_with_common_endpoints(hsps, |hsp| hsp);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1373-1381
         if hsps
@@ -285,7 +286,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             });
         }
         if hsps.is_empty() {
-            return None;
+            return Ok(None);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1522-1539
         // `sbp->kbp_gap` is `kbp_gap_psi` (`Blast_QueryIsPssm`); Spouge's finite-size correction
@@ -322,7 +323,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             None => update_best_evalue(&mut list),
         }
         reap_hsplist_by_evalue(&mut list, self.prelim_evalue);
-        (!list.hsps.is_empty()).then_some(list)
+        Ok((!list.hsps.is_empty()).then_some(list))
     }
 
     /// `s_BlastAaWordFinder_TwoHit` (with a window) or `s_BlastAaWordFinder_OneHit` with
@@ -431,7 +432,9 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
 
     /// `BLAST_GetGappedScore` for the one context of a PSSM query, without chaining and without
     /// restricted alignment (`hit_params->restricted_align` is blastp's,
-    /// `blast_parameters.c:851-855`), so there is no recomputation of a query's alignments.
+    /// `blast_parameters.c:851-855`), so there is no recomputation of a query's alignments. `Err`
+    /// at a one-hit HSP whose gapped start's window passes the PSSM's last row
+    /// (`pssm_gapped_start`), where NCBI's search crashes.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3850-4092
     #[allow(clippy::too_many_arguments)]
@@ -444,7 +447,7 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
         s_idx: u32,
         subject_sequence: &[u8],
         aa_len: usize,
-    ) {
+    ) -> Result<(), WindowPastPssm> {
         let query_length = self.rows.len();
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3826-3832
         tree.reset_with_bounds(0, query_length as i32 + 1, 0, aa_len as i32 + 1);
@@ -465,13 +468,13 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             if tree.contains_hsp(&candidate, 0, 0) {
                 continue;
             }
-            let max_offset = pssm_get_start_for_gapped_alignment(
+            let max_offset = pssm_gapped_start(
                 self.rows,
                 subject_sequence,
                 ungapped.q_start,
                 ungapped.length,
                 ungapped.s_start,
-            );
+            )?;
             init.s_off += max_offset - init.q_off;
             init.q_off = max_offset;
             let aligned = pssm_score_only_gapped_alignment(
@@ -506,5 +509,6 @@ impl<R: PssmRows> PssmPrelim<'_, R> {
             tree.add_hsp(tree_hsp(&hsp), 0, IndexMethod::QueryAndSubject);
             hsps.push(hsp);
         }
+        Ok(())
     }
 }

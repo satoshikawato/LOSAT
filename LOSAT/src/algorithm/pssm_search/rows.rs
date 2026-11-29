@@ -14,6 +14,12 @@ pub(crate) trait PssmRows: Sync {
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE];
     /// The number of rows (the query length).
     fn len(&self) -> usize;
+    /// Whether NCBI's matrix ends at these rows' last one, so that a read past `len()` rows is
+    /// undefined (a query's PSSM, `QueryPssm`: `data` has one row per query position and no
+    /// sentinel row), which the gapped start's window of a one-hit HSP of negative length can
+    /// reach (`gapalign::pssm_gapped_start`). `false` (the default) where NCBI's rows go on past
+    /// them: RPS-BLAST's profiles, in its matrix of every profile (`rps_search::ProfileSlice`).
+    const ENDS_AT_LAST_ROW: bool = false;
     /// Called by the extension to the right (`pssm_extend_right`) when it scored every position
     /// up to its bound without stopping: `end` is the query position after the last one scored,
     /// `letter` the subject's letter after it (`None` at the subject's end). Where NCBI's bound
@@ -49,7 +55,11 @@ pub(crate) struct QueryPssm {
     pub(crate) rows: Vec<[i32; BLASTAA_SIZE]>,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:805-814
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:65-85
 impl PssmRows for QueryPssm {
+    const ENDS_AT_LAST_ROW: bool = true;
+
     #[inline(always)]
     fn row(&self, pos: usize) -> &[i32; BLASTAA_SIZE] {
         &self.rows[pos]

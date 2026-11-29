@@ -26,7 +26,7 @@ use crate::algorithm::blastp::gapalign::{
     GAPPED_START_WINDOW,
 };
 use crate::algorithm::pssm_search::gapalign::{
-    pssm_gapped_alignment_with_traceback, pssm_get_offsets_for_gapped_alignment,
+    pssm_gapped_alignment_with_traceback, pssm_gapped_start, pssm_get_offsets_for_gapped_alignment,
     pssm_get_start_for_gapped_alignment, pssm_score_only_gapped_alignment, PssmGapScratch,
 };
 use crate::algorithm::pssm_search::rows::{PssmRows, QueryPssm};
@@ -522,11 +522,9 @@ impl<'a> TbnScore for PssmScore<'a> {
     // HSP_MAX_WINDOW positions is scored (`pssm_get_start_for_gapped_alignment` takes the Int4
     // length) on the bytes NCBI reads (`subject_window`: past the frame its NULLB, whose score is
     // the PSSM's '-' column, then the next frame's letters, and past NCBI's buffer NULLBs, exception
-    // 3). A window past the PSSM's last row reads past NCBI's matrix (`data` has one row per query
-    // position, no sentinel row; exception 3 reads letters past a sequence, not rows past a matrix):
-    // no result to port, so the search stops (PD-LOSAT-NCBI-DEFECTS, rule 3), after NCBI's prolog
-    // (`blastinput::app::ErrorAfterBatchReports`, as every refusal of a step where NCBI's search
-    // crashes).
+    // 3). A window past the PSSM's last row reads past NCBI's matrix (exception 3 reads letters
+    // past a sequence, not rows past a matrix): no result to port, so the search stops, as
+    // psiblast's and deltablast's (`pssm_search::gapalign::pssm_gapped_start`, its one refusal).
     fn gapped_start_int4(
         self,
         _query_window: &[u8; GAPPED_START_WINDOW],
@@ -535,16 +533,10 @@ impl<'a> TbnScore for PssmScore<'a> {
         length: i32,
         _matrix: ScoringMatrix,
     ) -> Result<usize> {
-        if q_start + GAPPED_START_WINDOW > self.0.rows.len() {
-            return Err(x_window_past_pssm(q_start));
+        match pssm_gapped_start(self.0, subject_window, i32::try_from(q_start)?, length, 0) {
+            Ok(start) => Ok(start as usize),
+            Err(past) => Err(past.refusal("TBLASTN -in_pssm")),
         }
-        Ok(pssm_get_start_for_gapped_alignment(
-            self.0,
-            subject_window,
-            i32::try_from(q_start)?,
-            length,
-            0,
-        ) as usize)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4245-4347 (cited at
@@ -729,18 +721,6 @@ impl<'a> TbnScore for PssmScore<'a> {
             edit_script: traced.edit_script,
         })
     }
-}
-
-/// The refusal of `PssmScore::gapped_start_int4`'s window past the PSSM's last row, at the query
-/// position `q_start` (from 0): after NCBI's prolog, as every refusal of a step where NCBI's search
-/// crashes (`blastinput::app::ErrorAfterBatchReports`).
-#[cold]
-#[inline(never)]
-fn x_window_past_pssm(q_start: usize) -> anyhow::Error {
-    anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::new(anyhow::anyhow!(
-        "TBLASTN -in_pssm with -window_size 0: a one-hit alignment of negative length at query position {} would read past the PSSM (NCBI BLAST+ reads past its matrix there), which LOSAT does not support",
-        q_start + 1
-    )))
 }
 
 /// No NCBI counterpart: a type of its own for the PSSM's rows in TBLASTN's one-hit word finder

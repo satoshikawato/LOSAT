@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 252,
-        "expected >= 252 frozen cases, got {checked}"
+        checked >= 353,
+        "expected >= 353 frozen cases, got {checked}"
     );
 }
 
@@ -1057,6 +1057,33 @@ fn d3c5_scope_order_cases_are_refused_cleanly() {
             "d3c5_refuse_nm_product_seg_part_prot.asn",
             "nucl",
             "CDS product whose sequence map",
+        ),
+        // Two `ref` Bioseqs that reference each other: the descriptor iterator of the titled one
+        // follows the chain forever, and NCBI's makeblastdb 2.17.0 does not end.
+        (
+            "ref_cycle",
+            "d3c5_refuse_ref_cycle.asn",
+            "prot",
+            "follows a chain of references that comes back",
+        ),
+        // A segmented set whose master has one `whole` segment that a `prf` accession alone names:
+        // NCBI 2.17.0 writes the titles (rc 0), as the handles made by the entry start leave one
+        // answer for the name match; `start_entry` does not decide it there (an over-refusal).
+        (
+            "segset_one_prf_whole_segment",
+            "d3c5_r4e_lc_v3_segset.asn",
+            "nucl",
+            "accession alone names",
+        ),
+        // A `seg` Bioseq with an interval on the `prf` accession that names the CDS's Bioseq and
+        // then one on another `prf` Seq-id: the handles made inside the protein's own title decide
+        // that name match, and NCBI 2.17.0 writes `probe protein 119 [Escherichia coli]` (rc 0);
+        // LOSAT does not order the lookups inside one title (`title_reach`), an over-refusal.
+        (
+            "seg_x_then_int_blocker",
+            "d3c5_r4d_d3a9i_seg_x_then_int_blocker.asn",
+            "prot",
+            "changes with the Bioseq NCBI's object manager",
         ),
     ] {
         let bytes = std::fs::read(fix_m.join(file)).unwrap();

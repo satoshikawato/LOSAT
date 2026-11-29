@@ -1,0 +1,18 @@
+Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control protein" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" }
+    },
+    seq {
+      id { local str "A" },
+      inst { repr seg, mol aa, length 5, ext seg { int { from 0, to 4, id local str "B" } } }
+    },
+    seq {
+      id { local str "B" },
+      descr { title "B protein" },
+      inst { repr seg, mol aa, length 7, ext seg { whole local str "X" } }
+    }
+  }
+}

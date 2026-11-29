@@ -1092,8 +1092,8 @@ impl TseFeatureIndex {
                 None => {
                     return Err(WriteDbError::Unsupported(
                         "a segmented set whose master has a whole segment that a pir or prf \
-                         accession alone names (NCBI finds it by a name match that the master's \
-                         other segments decide) is not supported by LOSAT's makeblastdb"
+                         accession alone names (NCBI finds it by a name match, which LOSAT does \
+                         not decide when the entry starts) is not supported by LOSAT's makeblastdb"
                             .to_string(),
                     ));
                 }
@@ -2032,8 +2032,9 @@ impl TseFeatureIndex {
             || self.tie_state.borrow().kept.contains(&k)
     }
 
-    /// Whether Bioseq `b`'s sequence map has a reference with a range
-    /// (`HasSegmentOfType(eSeqRef)`; a map with only references of length zero walks alike).
+    /// Whether Bioseq `b`'s sequence map has a reference with a range (NCBI's
+    /// `HasSegmentOfType` asked for references; a map with only references of length zero walks
+    /// alike).
     fn has_ref_map(&self, b: u32) -> bool {
         self.map_pieces
             .get(&(b as usize))
@@ -3230,8 +3231,11 @@ impl Scope<'_> {
         }
     }
 
-    /// `tse_found` when NCBI takes the entry, before any title: `None` for a `DynamicName`, whose
-    /// name matches the handles made then decide.
+    /// `tse_found` when NCBI takes the entry, before any title: `None` for a `DynamicName`, which
+    /// LOSAT does not decide there. NCBI decides it by the handles made by then (the entry's
+    /// Seq-ids, its annotation index and the master's segments before this one), so `start_entry`
+    /// also refuses where those leave one answer, as for a master of one segment (an
+    /// over-refusal).
     fn found_at_start(&self, r: IdRef) -> Option<bool> {
         match self.tie(r) {
             None => Some(self.bio_of[r as usize].is_some()),
@@ -3668,8 +3672,9 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                             empty: false,
                             no_points: false,
                             minus: minus_of(pt, member::seq_point::STRAND.index()),
-                            start: int_of(pt, member::seq_point::POINT.index()).unwrap_or(0).max(0)
-                                as u64,
+                            start: int_of(pt, member::seq_point::POINT.index())
+                                .unwrap_or(0)
+                                .max(0) as u64,
                             len: Some(1),
                             points: None,
                         },
@@ -4241,7 +4246,12 @@ impl BioseqFeatureView<'_> {
         let index = self.index;
         let scope = index.scope();
         if start.range.is_none()
-            && index.bioseq_lengths.get(start.bio as usize).copied().flatten().is_none()
+            && index
+                .bioseq_lengths
+                .get(start.bio as usize)
+                .copied()
+                .flatten()
+                .is_none()
             && index.map_pieces[&(start.bio as usize)]
                 .iter()
                 .enumerate()
@@ -4321,7 +4331,9 @@ impl BioseqFeatureView<'_> {
                 pos: 0,
             });
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:462-470
-            if stack.len().is_multiple_of(64) && stack[..stack.len() - 1].iter().any(|f| f.bio == sub) {
+            if stack.len().is_multiple_of(64)
+                && stack[..stack.len() - 1].iter().any(|f| f.bio == sub)
+            {
                 return Err(Thrown::SelfReference);
             }
         }
@@ -4397,7 +4409,12 @@ impl BioseqFeatureView<'_> {
         }
         let starts: Vec<WalkStart> = groups
             .into_iter()
-            .filter_map(|(r, range)| Some(WalkStart { bio: scope.bio(r)?, range }))
+            .filter_map(|(r, range)| {
+                Some(WalkStart {
+                    bio: scope.bio(r)?,
+                    range,
+                })
+            })
             .filter(|s| index.has_ref_map(s.bio))
             .collect();
         if starts.len() > 1 {
@@ -4500,7 +4517,10 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         if self.reached_unmapped(&reached, has_clone) {
             return false;
         }
-        index.target_bioseqs(self.bio_idx).into_iter().any(has_clone)
+        index
+            .target_bioseqs(self.bio_idx)
+            .into_iter()
+            .any(has_clone)
     }
 
     fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {

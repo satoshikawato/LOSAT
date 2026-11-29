@@ -431,7 +431,13 @@ impl SeqEntrySource {
 /// descriptor on the Bioseq or any ancestor set, so `generate_defline_core` never calls any
 /// `DeflineFeatures` method and `start_entry` has no segmented-set master. The rule is a cheap
 /// superset of what the titles read: a title of only `.,;~ ` is kept as it is (NCBI strips
-/// those only when another byte is left, as `trim_end_of` does), yet builds the index.
+/// those only when another byte is left, as `trim_end_of` does), yet builds the index; and a
+/// `segset` builds it even when no Bioseq needs it, which changes no output: `start_entry` reads
+/// only a master with a sequence map, and that map comes from the master's `Seq-inst.ext`, which
+/// `bioseq_needs_feature_index` counts already. An HTGS-0/1/2 `MolInfo` on a set or on the
+/// Bioseq and a protein's `BioSource` on an ancestor set each change a title when skipped (frozen
+/// rows `t_d3c5_s1_set_htgs_pooled`, `t_d3c5_s1_bioseq_htgs_titled_pooled`,
+/// `t_d3c5_s1_prot_anc_source_cds`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3961
 ///

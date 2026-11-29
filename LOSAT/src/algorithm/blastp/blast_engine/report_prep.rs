@@ -632,6 +632,7 @@ pub(super) fn prefetch_reported_subjects(
                         _ => None,
                     }),
                 ),
+                &BlastpReport::found_writers(args, format_plans, reports.psi_round),
             ),
         )?;
         // The holders' titles are read as the subjects' own (`check_reported_titles`).

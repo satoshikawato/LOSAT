@@ -20,5 +20,6 @@
   is a query's in every query batch that reports it (a `-parse_deflines` id, or the generated id `lcl|Query_N` of a
   query read without `-parse_deflines`), BLASTP, BLASTN, TBLASTN and TBLASTX (BLASTX for a `-parse_deflines` id) write that query's record
   for it, as NCBI BLAST+ does, without refusing it for what the subject's own lookup finds (psiblast's next PSSM reads that query's letters for it); where only some query
-  batches' generated ids find it, LOSAT refuses it (NCBI BLAST+ writes the query's record in those batches and the
-  holder's in the others).
+  batches' generated ids find it (NCBI BLAST+ writes the query's record in those batches and the holder's in the
+  others), LOSAT writes the holder's record where every report writes the two alike (such as BLASTN's default tables)
+  and refuses it where a report writes a value that differs between them.

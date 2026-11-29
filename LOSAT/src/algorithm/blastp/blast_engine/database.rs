@@ -3489,7 +3489,8 @@ impl ListedTitles<'_> {
     /// report loads, one for which NCBI's places give another sequence). Returns, by rank, the
     /// records of the holders that the reports write for subjects (`shown_record`), whose own
     /// checks are made here; `holder_tables`: what the tables read of a holder besides its record
-    /// (`shared::HolderTables`).
+    /// (`shared::HolderTables`); `writers`: the call's reports as line RG item X7 sorts them
+    /// (`shared::ShownHolders`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_parsed_reports(
         &self,
@@ -3499,7 +3500,11 @@ impl ListedTitles<'_> {
         joined: bool,
         taxonomy: bool,
         loads: &HitLoads,
-        (words, holder_tables): (crate::report::tabular::PrintedIds, shared::HolderTables),
+        (words, holder_tables, writers): (
+            crate::report::tabular::PrintedIds,
+            shared::HolderTables,
+            &crate::report::query_bioseq::FoundWriters<'_>,
+        ),
     ) -> Result<Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>> {
         let mut shown_records = Vec::new();
         if self.parsed.is_empty() {
@@ -3510,35 +3515,35 @@ impl ListedTitles<'_> {
             let holders = database.map(|database| {
                 shared::ShownHolders::new(
                     database.seqdb(),
-                    crate::blastinput::app::Program::Blastp,
+                    (crate::blastinput::app::Program::Blastp, Some(writers)),
                     self.program,
                 )
             });
             for rank in Self::reported(hit_lists) {
                 if let Some(subject) = self.parsed.get(rank).and_then(Option::as_ref) {
                     let ordinal = self.listed.ordinals[rank];
-                    let seen_by_scope = seen.any()
-                        && seen.hides_ordinal(
-                            hit_lists
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(query, hit_list)| {
-                                    let hit_list = hit_list.as_ref()?;
-                                    let count =
-                                        hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-                                    hit_list.hsplist_array[..count]
-                                        .iter()
-                                        .any(|hsp_list| hsp_list.oid as usize == rank)
-                                        .then_some(query)
-                                }),
-                            ordinal,
-                        );
+                    let finds = seen.scope_finds(
+                        hit_lists
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(query, hit_list)| {
+                                let hit_list = hit_list.as_ref()?;
+                                let count =
+                                    hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+                                hit_list.hsplist_array[..count]
+                                    .iter()
+                                    .any(|hsp_list| hsp_list.oid as usize == rank)
+                                    .then_some(query)
+                            }),
+                        ordinal,
+                    );
+                    let seen_by_scope = finds.every;
                     let shown = match &holders {
                         Some(holders) => self.shown_record(
                             holders,
                             loads,
                             (rank, subject),
-                            (holder_tables, seen_by_scope),
+                            (holder_tables, finds),
                         )?,
                         None => None,
                     };
@@ -3596,7 +3601,7 @@ impl ListedTitles<'_> {
 
     /// The record of the holder that the reports write for the subject of rank `rank` (with the
     /// record `subject`) where its loads give one (`shared::ShownHolders::shown`; `flags`: a
-    /// table's light `slen`, a query's scope that finds the subject): the holder's record of
+    /// table's light `slen`, the queries' scopes that find the subject): the holder's record of
     /// this call, by its rank. The reports read its letters and length too
     /// (`report_prep::HeldLetters`).
     fn shown_record(
@@ -3604,7 +3609,10 @@ impl ListedTitles<'_> {
         holders: &shared::ShownHolders<'_>,
         loads: &HitLoads,
         (rank, subject): (usize, &ParsedSubject),
-        flags: (shared::HolderTables, bool),
+        flags: (
+            shared::HolderTables,
+            crate::report::query_bioseq::ScopeFinds,
+        ),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
         holders.shown(loads, rank, (ordinal, subject), flags, self.seen())

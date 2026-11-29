@@ -1253,7 +1253,12 @@ volume's cache); a holder whose Seq-align id the scope of a `-parse_deflines` qu
 never loads it), and a subject whose id it finds in some of the batches that report it only (a
 subject whose id every reporting batch's query has is written as NCBI's BLASTP, BLASTN, TBLASTN
 and TBLASTX write it, the query's record, as for any subject: probe L-a, 2026-11-29, rows
-`db.hr2.*.qs.*`; NCBI's BLASTX writes the holder there, and LOSAT does); a holder whose
+`db.hr2.*.qs.*`; NCBI's BLASTX writes the holder there, and LOSAT does); a subject whose generated
+id (`lcl|Query_N`) the scope of some of the batches that report it finds and that of another does not,
+where a report writes a value that differs between the holder's record and the subject's own (NCBI
+writes the query's record in the first and the holder's in the other; LOSAT writes the holder's
+record where every report writes the two alike: review 3 of phase B, M1, 2026-11-29, rows
+`db.hr2.*.gmi3.*`); a holder whose
 lines do not hold the Seq-align id or hold it only as an id of another type of the same accession;
 and a holder whose own Seq-align id is the subject's in other letter case only. The holder's record
 is read by its ordinal id, also where an earlier query batch reported it (BLASTX's batches). The

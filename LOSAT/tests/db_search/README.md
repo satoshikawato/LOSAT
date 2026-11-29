@@ -3122,7 +3122,11 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   queries read without `-parse_deflines`, the holder's letters (`Query_1`, whose report loads `zQg4` by `lcl|hq7`) and
   S's (`Query_2`, whose batch's scope finds `pQg4`'s `lcl|Query_2` as its generated id); `pQgn4`, `zQgn4` and
   `gq_hqx.fna` are the same for nucleotides (S and the holder back-translated, 420 and 450 bases; `pQgn4`'s
-  `lcl|sx0` 420 random bases). Rows `db.hr2.*.glk.*` (M1) list `zQg4` (`zQgn4`) first, so that the lookup of `lcl|Query_2`
-  gives the holder first. Rows `db.hr2.{bp,mb,tx,tn}.lk.*` (M1): `la_pq_SX.faa` is a query with the id `ref|NP_100001.1|`
+  `lcl|sx0` 420 random bases). Rows `db.hr2.{bn,mb,bp}.gmi3.*` (review 3 of phase B, M1): `gq3_hq.faa` and `gq3_hqx.fna`
+  add a third query of S's letters (`Query_3`, whose batch's scope does not find `lcl|Query_2`, so NCBI writes the
+  holder's line that holds it there). Row `db.hr2.ps.d5.lk.S.i2.pssm` (review 3 of phase B, L1): `d5_qS.faa` is a query
+  read without `-parse_deflines` that reports `multidb/pP`'s `ref|NP_100001.1|`, whose own lookup gives `aH2` first; the
+  round's ASCII PSSM is made from `aH2`'s letters, as NCBI's. Rows `db.hr2.*.glk.*` (M1) list `zQg4` (`zQgn4`) first, so
+  that the lookup of `lcl|Query_2` gives the holder first. Rows `db.hr2.{bp,mb,tx,tn}.lk.*` (M1): `la_pq_SX.faa` is a query with the id `ref|NP_100001.1|`
   and a query `qx`, `la_nq_S.fna` a nucleotide query and `la_tq_S.faa` a protein query with the id `ref|NM_100001.1|`,
   searched with `aH2` or `llnH2` first, whose lookup gives the holder first (review hr2br's `qSX.faa`, `nS.fna`, `tS.faa`).

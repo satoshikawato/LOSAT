@@ -4625,22 +4625,29 @@ pub(crate) struct ShownHolders<'d> {
     /// and BLASTX.
     rows: crate::blastinput::app::Program,
     program: &'d str,
+    /// The run's reports as line RG item X7 sorts them (`None`: not given, BLASTX's), which
+    /// compare the holder's record with the subject's own (`FoundWriters::held_effect`).
+    writers: Option<&'d crate::report::query_bioseq::FoundWriters<'d>>,
     /// The texts of the taxonomy database's lookups (`LookupTexts`), read at the first holder.
     texts: std::sync::OnceLock<LookupTexts>,
 }
 
 impl<'d> ShownHolders<'d> {
-    /// The holders of the reported subjects of `db` for the reports of `rows`, with the refusals
-    /// of `program` (its name: `psiblast` for BLASTP's).
+    /// The holders of the reported subjects of `db` for the reports of `rows` (`writers`, as line
+    /// RG item X7 sorts them), with the refusals of `program` (its name: `psiblast` for BLASTP's).
     pub(crate) fn new(
         db: &'d SeqDb,
-        rows: crate::blastinput::app::Program,
+        (rows, writers): (
+            crate::blastinput::app::Program,
+            Option<&'d crate::report::query_bioseq::FoundWriters<'d>>,
+        ),
         program: &'d str,
     ) -> Self {
         Self {
             db,
             rows,
             program,
+            writers,
             texts: std::sync::OnceLock::new(),
         }
     }
@@ -4659,11 +4666,12 @@ impl<'d> ShownHolders<'d> {
     /// a holder besides its record ([`HolderTables`]; NCBI looks the light `slen` up apart, by the
     /// Seq-align id: the holder's length where the batch's prefetch gave it,
     /// `HitLoads::read_alone`). `None` where the loads give the subject itself, and where the
-    /// scope of every query that reports the subject finds a query for its Seq-align id
-    /// (`seen_by_scope`): NCBI's scope then gives that query's Bioseq before its data loader is
-    /// asked, so the writers write the query's record or LOSAT refuses it as for any subject
+    /// scope of every query of the call that reports the subject finds a query for its Seq-align
+    /// id (`finds.every`, `ScopeFinds`): NCBI's scope then gives that query's Bioseq before its
+    /// data loader is asked, so the writers write the query's record or LOSAT refuses it as for
+    /// any subject
     /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
-    /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes `false`: it notes its
+    /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes none: it notes its
     /// scopes' queries after its holders (`blastx::database::ReportedSubjects::refuse_ids_of_queries`),
     /// its writers then write the query's record for each query whose scope finds the subject
     /// (`ReportedSubjects::seen_of`), as NCBI's BLASTX does too (review 2 of phase B, L1: `slen`
@@ -4674,9 +4682,12 @@ impl<'d> ShownHolders<'d> {
     /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
     /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's
     /// load writes them where the subject's would not), a subject that the scope of some query
-    /// of `queries` finds by a generated id where `seen_by_scope` is not given (another reporting
-    /// query's scope does not: NCBI writes the query's record in the batches whose scopes find it
-    /// and the holder's in the others; `SeenFrom::found_by_generated_id`), a holder that the scope
+    /// of the call that reports it finds by a generated id and that of another does not
+    /// (`finds.generated`: NCBI writes the found query's record, which `check` lets through only
+    /// as the subject's own, in the first's batch and the holder's in the other's) where a report
+    /// writes a value that differs between the two records (`held_apart`; every such subject
+    /// where the writers are not given; line DBID hr-2a, review 3 of phase B, M1: rows
+    /// `db.hr2.*.gmi3.*`), a holder that the scope
     /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
@@ -4688,19 +4699,26 @@ impl<'d> ShownHolders<'d> {
         loads: &crate::report::db_subject::HitLoads,
         key: usize,
         (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
-        (tables, seen_by_scope): (HolderTables, bool),
+        (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
         queries: crate::report::query_bioseq::SeenFrom<'_>,
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let Some((holder, line)) = loads.written_holder(key) else {
             return Ok(None);
         };
-        if seen_by_scope {
+        if finds.every {
             return Ok(None);
         }
         let refuse = |why: &str| {
             shown_holder_refusal(self.db.oid(ordinal), subject, holder, why, self.program)
         };
         let record = self.holder_record(holder)?;
+        let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
+            &record,
+            holder,
+            line,
+            subject.alignment_id(),
+        )
+        .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
         if self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",
@@ -4708,11 +4726,11 @@ impl<'d> ShownHolders<'d> {
         }
         // Some reporting queries' scopes find the subject by a generated id (`lcl|Query_N`) and
         // others do not: NCBI writes the query's record in the batches of the first and the
-        // holder's in the others, LOSAT one record per subject (line DBID hr-2a, review 2 of phase
-        // B, H1; the scope of every reporting query: `seen_by_scope` above).
-        if queries.found_by_generated_id(ordinal) {
+        // holder's in the others, LOSAT one record per subject and call (line DBID hr-2a, review
+        // 2 of phase B, H1; review 3, M1: the holder's where the two write alike).
+        if finds.generated && self.held_apart(subject, &bioseq, ordinal)? {
             return Err(refuse(
-                "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not (NCBI writes that query's record in the first query's batch)",
+                "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not, and a report writes a value of that record that differs from the subject's own (NCBI writes that query's record in the first query's batch)",
             ));
         }
         if queries.finds(holder.ordinal()) {
@@ -4752,13 +4770,6 @@ impl<'d> ShownHolders<'d> {
                 }
             }
         }
-        let bioseq = crate::report::shown_bioseq::ShownBioseq::new(
-            &record,
-            holder,
-            line,
-            subject.alignment_id(),
-        )
-        .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?;
         if differs_in_case_only(
             &subject.alignment_fasta(),
             std::slice::from_ref(record.alignment_id()),
@@ -4773,6 +4784,35 @@ impl<'d> ShownHolders<'d> {
             ));
         }
         Ok(Some(bioseq))
+    }
+
+    /// Whether a report of the run writes a value that differs between the holder's record
+    /// `bioseq` and the subject's own `subject` (`ordinal`): `FoundWriters::held_effect`, with how
+    /// the holder's letters compare with the subject's (its length; its letters, read where they
+    /// have it, `same_letters`). `true` where the writers are not given.
+    fn held_apart(
+        &self,
+        subject: &crate::report::db_subject::ParsedSubject,
+        bioseq: &crate::report::shown_bioseq::ShownBioseq,
+        ordinal: u32,
+    ) -> Result<bool> {
+        use crate::report::query_bioseq::{found_length, FoundMatch};
+        let Some(writers) = self.writers else {
+            return Ok(true);
+        };
+        let held = bioseq.ordinal();
+        let length = found_length(self.db, held).is_some_and(|held_length| {
+            found_length(self.db, ordinal).is_some_and(|length| length == held_length)
+        });
+        let found = FoundMatch {
+            length,
+            aligned: length && self.same_letters(ordinal, held)?,
+            unstraddled: length,
+        };
+        let taxdb = self.db.taxdb_found();
+        Ok(writers
+            .held_effect((subject, &bioseq.record), (self.protein(), taxdb), found)
+            .is_some())
     }
 
     /// The record of the holder `holder` as the reports read a reported sequence

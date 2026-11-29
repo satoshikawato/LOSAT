@@ -608,7 +608,7 @@ fn shown_records(
     }
     let holders = shared::ShownHolders::new(
         &database.db,
-        crate::blastinput::app::Program::Blastx,
+        (crate::blastinput::app::Program::Blastx, None),
         database.program,
     );
     for (&oid, subject) in parsed {
@@ -617,7 +617,7 @@ fn shown_records(
             loads,
             oid,
             (ordinal, subject),
-            (holder_tables, false),
+            (holder_tables, Default::default()),
             // The scope's queries are noted after the batch's subjects (`refuse_ids_of_queries`,
             // which refuses a holder that they find); the writers write the query's record for each
             // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX

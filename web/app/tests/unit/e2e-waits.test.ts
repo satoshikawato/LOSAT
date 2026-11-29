@@ -11,8 +11,8 @@ import { describe, expect, it } from 'vitest';
 const E2E = resolve(import.meta.dirname, '../e2e');
 const HELPER = join(E2E, 'support/search.ts');
 
-/** A tool tab's check, by a literal prefix or by one that a template gives. */
-const TOOL_CHECK = /(?:\b(?:wm|ms|mk|bf)|\$\{[^}]*\})-argv-validation/;
+/** A tool tab's check, by a literal prefix or by one that a template gives (not its refusal, `<prefix>-argv-validation-message`). */
+const TOOL_CHECK = /(?:\b(?:wm|ms|mk|bf)|\$\{[^}]*\})-argv-validation(?![-\w])/;
 /** A statement that reads a `data-state`. */
 const READS_STATE = /\bdata-state\b/;
 /** A statement that keeps a value in a name, which a later statement could read the state of. */
@@ -62,6 +62,8 @@ describe('the waits of the end-to-end tests for a tool tab’s check', () => {
       "await checked(page, 'wm-panel', 'ok');",
       // A name kept for something else, then the text of an answer.
       "const refused = 'Error: x';\nawait expect(page.getByTestId('wm-argv-validation')).toHaveText(refused);",
+      // The refusal's own element (the id that a refused option's `aria-describedby` names).
+      "const refusal = page.locator('#wm-argv-validation-message');",
       "for (const run of [2, 3]) {\n  await checked(page, 'wm-panel');\n  await expect(page.getByTestId('wm-argv-validation')).toHaveText('');\n}",
     ];
     for (const text of kept) expect(ownWaits(text), text).toEqual([]);

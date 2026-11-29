@@ -161,6 +161,7 @@ test('a database named with a double quote is refused where it is chosen, with t
   await expect(page.getByTestId('wm-in-refused')).toHaveCount(0);
   await page.getByTestId('wm-stage-mk_counts').check();
   await expect(page.getByTestId('wm-in-refused')).toHaveText(wmRefused);
+  await checked(page, 'wm-panel', 'invalid');
   await expect(page.getByTestId('wm-argv-validation')).toHaveText(wmRefused);
   await page.getByTestId('wm-run-losat').click();
   await expect(page.getByTestId('wm-message')).toHaveText(wmRefused);

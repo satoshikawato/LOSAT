@@ -582,16 +582,7 @@ pub(super) fn compare_preliminary_lists_for_kappa(
         (false, true) => return Ordering::Less,
         (false, false) => {}
     }
-    let evalue = if a.best_evalue < 1.0e-180 && b.best_evalue < 1.0e-180 {
-        Ordering::Equal
-    } else if a.best_evalue < b.best_evalue {
-        Ordering::Less
-    } else if a.best_evalue > b.best_evalue {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    };
-    evalue
+    crate::common::evalue_comp(a.best_evalue, b.best_evalue)
         .then_with(|| b.hsps[0].hsp.score.cmp(&a.hsps[0].hsp.score))
         .then_with(|| oid_b.cmp(&oid_a))
 }

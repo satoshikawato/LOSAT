@@ -4,7 +4,7 @@
 //! search process.
 
 use crate::api::local_blast::{FormatOutput, FormatProbe, OutputSink, ReportOutputs};
-use crate::common::GapEditOp;
+use crate::common::{evalue_comp, GapEditOp};
 use crate::utils::glibc_fma_libm::GlibcLibm;
 use crate::wording::{ENGINE_ERROR, QUERY_OPTIONS_ERROR};
 use anyhow::Result;
@@ -58,9 +58,9 @@ use super::super::filtering::{
     purge_hsps_with_common_endpoints_ex, reevaluate_hsp_with_ambiguities_gapped, subject_best_hit,
 };
 use super::super::hsp::{
-    adjust_blastn_offsets, evalue_comp, get_prelim_hitlist_size, sort_hsplist_by_evalue,
-    sort_hsps_by_score, trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp,
-    BlastnHspList, BlastnOutputFormat, HitList, HitListEntry,
+    adjust_blastn_offsets, get_prelim_hitlist_size, sort_hsplist_by_evalue, sort_hsps_by_score,
+    trim_by_max_hsps, update_best_evalue, BlastnHitList, BlastnHsp, BlastnHspList,
+    BlastnOutputFormat, HitList, HitListEntry,
 };
 use super::super::interval_tree::{BlastIntervalTree, IndexMethod, TreeHsp};
 use super::super::lookup::{

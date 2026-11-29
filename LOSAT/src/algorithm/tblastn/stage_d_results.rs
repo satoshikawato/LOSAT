@@ -400,16 +400,7 @@ fn refresh_best_evalue(list: &mut LinkedHspList) {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1385-1455:
 /// The order of a list's HSPs in the reports (`sort_hsps_by_evalue`, `evalue_order`).
 fn compare_report_hsps(a: &LinkedHsp, b: &LinkedHsp) -> Ordering {
-    let evalue = if a.evalue < 1.0e-180 && b.evalue < 1.0e-180 {
-        Ordering::Equal
-    } else if a.evalue < b.evalue {
-        Ordering::Less
-    } else if a.evalue > b.evalue {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    };
-    evalue.then_with(|| score_compare(&a.hsp, &b.hsp))
+    crate::common::evalue_comp(a.evalue, b.evalue).then_with(|| score_compare(&a.hsp, &b.hsp))
 }
 
 /// The indices of `list`'s HSPs (and payloads) in the order `sort_hsps_by_evalue` puts them

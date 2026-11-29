@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
 #[derive(Debug, Clone)]
@@ -440,20 +440,6 @@ const COMPO_HEAP_INITIAL_CAPACITY: usize = 100;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/redo_alignment.c:63-64
 pub(crate) const COMPO_HEAP_EVALUE_STRETCH: f64 = 5.0;
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1403
-pub(crate) fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
-}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:81-97
 fn compo_heap_record_compare(place1: &BlastCompoHeapRecord, place2: &BlastCompoHeapRecord) -> bool {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::blastinput::app::ReportFormat;
-use crate::common::{GapEditOp, Hit};
+use crate::common::{evalue_comp, GapEditOp, Hit};
 use crate::report::outfmt6::write_hit_fields_bytes;
 use crate::report::OutputConfig;
 
@@ -641,20 +641,6 @@ pub fn get_prelim_hitlist_size(
         hitlist_size
     };
     usize::try_from(prelim_hitlist_size).unwrap_or(usize::MAX)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1389-1403
-pub fn evalue_comp(evalue1: f64, evalue2: f64) -> Ordering {
-    const EPSILON: f64 = 1.0e-180;
-    if evalue1 < EPSILON && evalue2 < EPSILON {
-        Ordering::Equal
-    } else if evalue1 < evalue2 {
-        Ordering::Less
-    } else if evalue1 > evalue2 {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1330-1353

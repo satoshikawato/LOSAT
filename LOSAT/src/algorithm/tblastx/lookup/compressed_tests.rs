@@ -35,15 +35,14 @@ fn concatenated_queries(
     (query, locations)
 }
 
-// A table of `locations` with no limit on its overflow cells (not finalized).
-fn unlimited_table(
+// A table of `locations` (not finalized).
+fn unfinalized_table(
     threshold: i32,
     query: &[u8],
     locations: &[(i32, i32)],
 ) -> BlastCompressedAaLookupTable {
     let mut table = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
     table.threshold = threshold;
-    table.overflow_cell_capacity = usize::MAX;
     let matrix = build_blosum62_compressed_score_matrix(15).expect("compressed matrix");
     table.add_neighboring_words(&matrix, query, locations);
     table
@@ -76,54 +75,30 @@ const FEW_LETTERS: [u8; 4] = [ncbistdaa::A, ncbistdaa::L, ncbistdaa::S, ncbistda
 const LOW_THRESHOLD: i32 = 1100;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:206-213
-// (a) The table of all batches takes more cells than the capacity, no batch's own table
-// does: the table is built, and it is the table without a limit.
+// (a) The table of all batches is the words of all query offsets in order, with no limit on
+// its overflow cells: both builders give the table built word by word (a table of more
+// cells than a bank is `a_threshold_past_int4_takes_every_word`).
 #[test]
-fn compressed_batches_within_capacity_give_the_unlimited_table() {
+fn compressed_all_batches_table_is_the_words_in_order() {
     let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
     let (query, locations) =
         concatenated_queries(&mut rng, &[300, 250, 400, 150, 350, 300], &FEW_LETTERS);
-    let tables = [0..2, 2..3, 3..6];
-    let batch_cells: Vec<usize> = tables
-        .iter()
-        .map(|table| {
-            unlimited_table(LOW_THRESHOLD, &query, &locations[table.clone()])
-                .overflow_cells
-                .len()
-        })
-        .collect();
-    let capacity = *batch_cells.iter().max().unwrap();
-    let mut unlimited = unlimited_table(LOW_THRESHOLD, &query, &locations);
-    assert!(capacity > 0);
-    assert!(unlimited.overflow_cells.len() > capacity);
-    unlimited.finalize();
+    let mut expected = unfinalized_table(LOW_THRESHOLD, &query, &locations);
+    assert!(!expected.overflow_cells.is_empty());
+    expected.finalize();
 
-    let table = try_build_compressed_lookup_with_capacity(
-        Blosum62Compressed,
+    let table = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .expect("word size 5");
+    assert_same_table(&table, &expected);
+    let table = try_build_compressed_lookup(
+        ScoringMatrix::Blosum62,
         5,
         LOW_THRESHOLD,
         &query,
         &locations,
-        &tables,
-        capacity,
     )
-    .expect("word size 5")
-    .expect("no batch fills the capacity");
-    assert_same_table(&table, &unlimited);
-
-    // Locations outside NCBI's tables (a split batch) are in the table, untested.
-    let table = try_build_compressed_lookup_with_capacity(
-        Blosum62Compressed,
-        5,
-        LOW_THRESHOLD,
-        &query,
-        &locations,
-        &[0..2, 3..6],
-        capacity,
-    )
-    .expect("word size 5")
-    .expect("no batch fills the capacity");
-    assert_same_table(&table, &unlimited);
+    .expect("word size 5");
+    assert_same_table(&table, &expected);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:4888-4898
@@ -151,32 +126,21 @@ fn compressed_score_matrix_of_each_search_matrix() {
     }
     let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
     let (query, locations) = concatenated_queries(&mut rng, &[300, 250], &FEW_LETTERS);
-    let tables = [0..2];
-    let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations, &tables)
-        .expect("word size 5")
-        .expect("no batch fills the banks");
+    let want = try_build_blosum62_compressed_lookup(5, LOW_THRESHOLD, &query, &locations)
+        .expect("word size 5");
     let got = try_build_compressed_lookup(
         ScoringMatrix::Blosum62,
         5,
         LOW_THRESHOLD,
         &query,
         &locations,
-        &tables,
     )
-    .expect("word size 5")
-    .expect("no batch fills the banks");
+    .expect("word size 5");
     assert_same_table(&got, &want);
     // Another matrix's words fill other cells.
-    let pam30 = try_build_compressed_lookup(
-        ScoringMatrix::Pam30,
-        5,
-        LOW_THRESHOLD,
-        &query,
-        &locations,
-        &tables,
-    )
-    .expect("word size 5")
-    .expect("no batch fills the banks");
+    let pam30 =
+        try_build_compressed_lookup(ScoringMatrix::Pam30, 5, LOW_THRESHOLD, &query, &locations)
+            .expect("word size 5");
     assert!(
         pam30.backbone != want.backbone,
         "PAM30's cells are BLOSUM62's"
@@ -186,74 +150,17 @@ fn compressed_score_matrix_of_each_search_matrix() {
         5,
         LOW_THRESHOLD,
         &query,
-        &locations,
-        &tables
+        &locations
     )
     .is_none());
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768
-// (b) One batch's own table needs more cells than the capacity: refused, whether the
-// batch is the first (its table so far is the whole table) or a later one.
-#[test]
-fn compressed_batch_past_capacity_is_refused() {
-    let mut rng = XorShift(0x2545_f491_4f6c_dd1d);
-    let (query, locations) = concatenated_queries(&mut rng, &[100, 400, 60, 80], &FEW_LETTERS);
-    let small = [0..1, 2..3, 3..4]
-        .iter()
-        .map(|table| {
-            unlimited_table(LOW_THRESHOLD, &query, &locations[table.clone()])
-                .overflow_cells
-                .len()
-        })
-        .max()
-        .unwrap();
-    let large = unlimited_table(LOW_THRESHOLD, &query, &locations[1..2])
-        .overflow_cells
-        .len();
-    assert!(small > 0 && large > small + 1);
-    let build = |tables: &[std::ops::Range<usize>], capacity: usize| {
-        try_build_compressed_lookup_with_capacity(
-            Blosum62Compressed,
-            5,
-            LOW_THRESHOLD,
-            &query,
-            &locations,
-            tables,
-            capacity,
-        )
-        .expect("word size 5")
-    };
-    // A later batch: its own table is built for the test, and the refusal names it.
-    assert_eq!(
-        build(&[0..1, 1..2, 2..3, 3..4], large - 1).err(),
-        Some(BanksFilled(1))
-    );
-    assert!(build(&[0..1, 1..2, 2..3, 3..4], large).is_ok());
-    assert_eq!(build(&[1..2, 2..4], large - 1).err(), Some(BanksFilled(0)));
-    // The first batch: the table so far is its own.
-    let first = unlimited_table(LOW_THRESHOLD, &query, &locations[0..2])
-        .overflow_cells
-        .len();
-    let rest = unlimited_table(LOW_THRESHOLD, &query, &locations[2..4])
-        .overflow_cells
-        .len();
-    assert!(first >= large && rest < first - 1);
-    assert_eq!(build(&[0..2, 2..4], first - 1).err(), Some(BanksFilled(0)));
-    assert!(build(&[0..2, 2..4], first).is_ok());
-    // The large query in a split batch (no table of its own) is not tested.
-    assert!(build(&[0..1, 2..3, 3..4], small).is_ok());
-}
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:825-841
-// (c) On random queries: a batch's own table takes cells(n) = 0 (n <= 5) or floor(n / 4)
-// cells per backbone cell, the batch takes at least as many cells of the table of all
-// batches (the shortcut is sound), and the build refuses exactly when some batch's own
-// table needs more cells than the capacity.
+// (c) On random queries: a table takes cells(n) = 0 (n <= 5) or floor(n / 4) overflow cells
+// per backbone cell of n offsets, and the table of all queries is the words in order.
 #[test]
-fn compressed_batch_shortcut_agrees_with_exact_test() {
+fn compressed_overflow_cells_follow_the_offsets_of_each_backbone_cell() {
     let mut rng = XorShift(0x1234_5678_9abc_def1);
-    let mut shortcut_undecided = 0usize;
     for round in 0..12 {
         let letters: &[u8] = if round % 3 == 2 {
             &[
@@ -271,84 +178,21 @@ fn compressed_batch_shortcut_agrees_with_exact_test() {
         let threshold = [1100, 1600, 2000, 2400][rng.below(4)];
         let lengths: Vec<usize> = (0..2 + rng.below(6)).map(|_| 5 + rng.below(400)).collect();
         let (query, locations) = concatenated_queries(&mut rng, &lengths, letters);
-        // Batches of consecutive queries; some are left out (split batches).
-        let mut tables = Vec::new();
-        let mut start = 0;
-        while start < locations.len() {
-            let end = (start + 1 + rng.below(3)).min(locations.len());
-            if rng.below(4) != 0 {
-                tables.push(start..end);
-            }
-            start = end;
-        }
-        let mut whole = BlastCompressedAaLookupTable::new(5, 0.0).expect("compressed lookup");
-        whole.threshold = threshold;
-        whole.overflow_cell_capacity = usize::MAX;
-        let matrix = build_blosum62_compressed_score_matrix(15).expect("compressed matrix");
-        let mut next = 0;
-        let mut exact = Vec::new();
-        for table in &tables {
-            whole.add_neighboring_words(&matrix, &query, &locations[next..table.start]);
-            let before = whole.overflow_cells.len();
-            whole.add_neighboring_words(&matrix, &query, &locations[table.clone()]);
-            let shortcut = whole.overflow_cells.len() - before;
-            let own = unlimited_table(threshold, &query, &locations[table.clone()]);
-            let cells: usize = own
-                .backbone
-                .iter()
-                .map(|cell| match cell.num_used {
-                    n if n <= 5 => 0,
-                    n => n as usize / 4,
-                })
-                .sum();
-            assert_eq!(own.overflow_cells.len(), cells);
-            assert!(shortcut >= cells, "round {round}: {shortcut} < {cells}");
-            exact.push((cells, shortcut));
-            next = table.end;
-        }
-        whole.add_neighboring_words(&matrix, &query, &locations[next..]);
+        let mut whole = unfinalized_table(threshold, &query, &locations);
+        let cells: usize = whole
+            .backbone
+            .iter()
+            .map(|cell| match cell.num_used {
+                n if n <= 5 => 0,
+                n => n as usize / 4,
+            })
+            .sum();
+        assert_eq!(whole.overflow_cells.len(), cells, "round {round}");
         whole.finalize();
-
-        let mut capacities = vec![1usize, whole.overflow_cells.len() + 1];
-        for &(cells, shortcut) in &exact {
-            capacities.extend([cells, cells + 1, shortcut, shortcut + 1]);
-            if cells > 1 {
-                capacities.push(cells - 1);
-            }
-        }
-        capacities.retain(|&capacity| capacity > 0);
-        for capacity in capacities {
-            // The first table whose own words fill the banks.
-            let refused = exact.iter().position(|&(cells, _)| cells > capacity);
-            shortcut_undecided += exact
-                .iter()
-                .filter(|&&(cells, shortcut)| cells <= capacity && shortcut > capacity)
-                .count();
-            let built = try_build_compressed_lookup_with_capacity(
-                Blosum62Compressed,
-                5,
-                threshold,
-                &query,
-                &locations,
-                &tables,
-                capacity,
-            )
+        let table = try_build_blosum62_compressed_lookup(5, threshold, &query, &locations)
             .expect("word size 5");
-            match built {
-                Err(filled) => assert_eq!(
-                    Some(filled),
-                    refused.map(BanksFilled),
-                    "round {round}, capacity {capacity}"
-                ),
-                Ok(table) => {
-                    assert_eq!(refused, None, "round {round}, capacity {capacity}");
-                    assert_same_table(&table, &whole);
-                }
-            }
-        }
+        assert_same_table(&table, &whole);
     }
-    // Batches that the shortcut leaves to the exact test, and that pass it, were seen.
-    assert!(shortcut_undecided > 0);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1071-1110
@@ -391,7 +235,6 @@ fn compressed_word_count_is_the_words_of_each_offset_of(search_matrix: ScoringMa
             let mut table =
                 BlastCompressedAaLookupTable::new(word_size, 0.0).expect("compressed lookup");
             table.threshold = threshold;
-            table.overflow_cell_capacity = usize::MAX;
             let query: Vec<u8> = (0..query_length)
                 .map(|_| letters[rng.below(letters.len())])
                 .collect();
@@ -465,10 +308,10 @@ fn compressed_word_count_ranks_each_set_of_letters_once() {
     }
 }
 
-// (e) The count clears a table exactly when a quarter of its words fits the capacity, and a
-// table it clears is not refused (`try_build_compressed_lookup_with_capacity`).
+// (e) `batch_words` is the number of words of all queries' offsets, which is the number of
+// offsets that the table of all queries takes, however many they are.
 #[test]
-fn compressed_word_count_clears_only_tables_within_the_capacity() {
+fn compressed_batch_words_count_every_word() {
     let mut rng = XorShift(0x5851_f42d_4c95_7f2d);
     let (query, locations) = concatenated_queries(&mut rng, &[120, 300, 80, 200], &FEW_LETTERS);
     let queries: Vec<&[u8]> = locations
@@ -481,36 +324,15 @@ fn compressed_word_count_clears_only_tables_within_the_capacity() {
         .flat_map(|query| query.windows(5))
         .map(|word| counter.words(word))
         .sum();
-    let table = unlimited_table(LOW_THRESHOLD, &query, &locations);
+    let table = unfinalized_table(LOW_THRESHOLD, &query, &locations);
     let table_words: u64 = table.backbone.iter().map(|cell| cell.num_used as u64).sum();
     assert_eq!(words, table_words);
-    let cells = table.overflow_cells.len();
-    let cleared = words.div_ceil(4) as usize;
-    assert!(cells > 0 && cells <= cleared);
-    assert_eq!(
-        counter.words_within(&mut queries.iter().copied(), cleared),
-        Some(words)
-    );
-    assert_eq!(
-        counter.words_within(&mut queries.iter().copied(), cleared - 1),
-        None
-    );
-    let table = try_build_compressed_lookup_with_capacity(
-        Blosum62Compressed,
-        5,
-        LOW_THRESHOLD,
-        &query,
-        &locations,
-        &[0..locations.len()],
-        cleared,
-    )
-    .expect("word size 5");
-    assert!(table.is_ok());
-    // The public count uses NCBI's capacity.
-    assert_eq!(
-        counter.batch_words(&mut queries.iter().copied()),
-        Some(words)
-    );
+    assert_eq!(counter.batch_words(&mut queries.iter().copied()), words);
+    let per_query: u64 = queries
+        .iter()
+        .map(|query| counter.batch_words(&mut std::iter::once(*query)))
+        .sum();
+    assert_eq!(per_query, words);
     // NCBI's backbone of word size 5 (15 letters) and 7 (10 letters).
     assert_eq!(counter.backbone_cells(), 15u64.pow(5));
     assert_eq!(
@@ -531,10 +353,10 @@ fn compressed_word_count_clears_only_tables_within_the_capacity() {
 fn compressed_block_table_scans_the_whole_tables_hits_per_subject_offset() {
     let mut rng = XorShift(0x6a09_e667_f3bc_c908);
     let (query, locations) = concatenated_queries(&mut rng, &[150, 90, 200, 60, 120], &FEW_LETTERS);
-    let mut whole = unlimited_table(LOW_THRESHOLD, &query, &locations);
+    let mut whole = unfinalized_table(LOW_THRESHOLD, &query, &locations);
     whole.finalize();
     let block = 1..3;
-    let mut part = unlimited_table(LOW_THRESHOLD, &query, &locations[block.clone()]);
+    let mut part = unfinalized_table(LOW_THRESHOLD, &query, &locations[block.clone()]);
     part.finalize();
     let block_offsets = locations[block.start].0..=locations[block.end - 1].1;
     let mut subject: Vec<u8> = (0..400)
@@ -594,10 +416,9 @@ fn compressed_block_table_scans_the_whole_tables_hits_per_subject_offset() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:782-849
 // The cast to `Int4` of `opt->threshold` times `kMatrixScale`, when past `Int4`, is `INT_MIN`
-// (every word is a neighbor); words past the overflow banks make the table `Err` (NCBI writes past
-// its banks).
+// (every word is a neighbor); the words past NCBI's overflow banks are in the table.
 #[test]
-fn a_threshold_past_int4_takes_every_word_up_to_the_banks() {
+fn a_threshold_past_int4_takes_every_word() {
     assert_eq!(
         BlastCompressedAaLookupTable::new(5, 19.3)
             .unwrap()
@@ -610,18 +431,16 @@ fn a_threshold_past_int4_takes_every_word_up_to_the_banks() {
     }
     let query = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 0];
     let words = 15usize.pow(5);
-    let lookup = build_blosum62_compressed_lookup(5, 1e10, &query, &[(1, 6)])
-        .unwrap()
-        .expect("two offsets take no overflow cell");
+    let lookup = build_blosum62_compressed_lookup(5, 1e10, &query, &[(1, 6)]).unwrap();
     let offsets: i32 = lookup.backbone.iter().map(|cell| cell.num_used).sum();
     assert_eq!(offsets as usize, 2 * words);
     assert!(lookup.overflow_cells.is_empty());
-    // Seven offsets take one overflow cell in each backbone cell.
-    assert!(
-        build_blosum62_compressed_lookup_with_capacity(5, 1e10, &query, &[(1, 11)], 1000)
-            .unwrap()
-            .is_err()
-    );
+    // Seven offsets take one overflow cell in each backbone cell: more cells than a bank.
+    let lookup = build_blosum62_compressed_lookup(5, 1e10, &query, &[(1, 11)]).unwrap();
+    let offsets: i32 = lookup.backbone.iter().map(|cell| cell.num_used).sum();
+    assert_eq!(offsets as usize, 7 * words);
+    assert_eq!(lookup.overflow_cells.len(), words);
+    assert!(lookup.overflow_cells.len() > COMPRESSED_OVERFLOW_CELLS_IN_BANK);
 }
 
 #[test]

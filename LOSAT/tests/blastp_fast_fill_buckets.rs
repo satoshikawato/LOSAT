@@ -8,10 +8,9 @@
 //! FASTA (`-subject`) and from a database (`-db`). That reports equal NCBI's is the business of the
 //! BLASTP fixtures. `LOSAT_X_REACH` shows the side each run took: at one thread (and at any thread
 //! count in a build without the `parallel` feature) the serial builder runs and takes the bucket
-//! fill (its other side needs a query of 2^22 letters or more given to one table, or a table past
-//! NCBI's overflow capacity); at two threads the pool builds the table and no side is recorded, nor
-//! with the reference compressed table (`LOSAT_X_BPCLUT=0`) or with exact blastp, which builds no
-//! compressed table.
+//! fill (its other side needs a query of 2^22 letters or more given to one table); at two threads
+//! the pool builds the table and no side is recorded, nor with the reference compressed table
+//! (`LOSAT_X_BPCLUT=0`) or with exact blastp, which builds no compressed table.
 //!
 //! The dense query is the first 30 proteins of AP027131 (9,948 residues; its table uses 30.9 % of
 //! the cells, cells of more than 5 offsets among them), the sparse one its first protein (455

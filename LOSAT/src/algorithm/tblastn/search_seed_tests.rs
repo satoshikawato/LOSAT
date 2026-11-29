@@ -1637,10 +1637,8 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
             .collect();
         let (query, locations) =
             crate::algorithm::tblastx::lookup::x_lookup_query_for_profile(&frames, word);
-        let tables = [0..locations.len()];
         let XFlatBuild::Table(flat) =
-            x_try_build_flat_compressed_lookup(word, threshold, &query, &locations, &tables)
-                .unwrap()
+            x_try_build_flat_compressed_lookup(word, threshold, &query, &locations).unwrap()
         else {
             panic!("word {word} threshold {threshold}: no flat table")
         };
@@ -1688,15 +1686,8 @@ fn x_compressed_unit_scan_finds_ncbis_hits_in_order() {
         assert!(std::sync::Arc::ptr_eq(planned, &flat));
         let mut tables = vec![flat];
         if word == 5 {
-            let reference = try_build_blosum62_compressed_lookup(
-                word,
-                threshold,
-                &query,
-                &locations,
-                &[0..locations.len()],
-            )
-            .unwrap()
-            .unwrap();
+            let reference =
+                try_build_blosum62_compressed_lookup(word, threshold, &query, &locations).unwrap();
             let XCompressedLookup::Flat(flat) = &*tables[0] else {
                 unreachable!()
             };

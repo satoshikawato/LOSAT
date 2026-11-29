@@ -78,7 +78,6 @@ fn lookup_query_with_karlin_blocks_on_a_pool_is_the_references() {
                     1100,
                     &flat_query,
                     &flat_locations,
-                    &[0..flat_locations.len()],
                     pool,
                     flat.build_args(0),
                 );

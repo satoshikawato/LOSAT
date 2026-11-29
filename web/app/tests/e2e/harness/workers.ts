@@ -1,7 +1,7 @@
 // The workers that the harness page starts, and the last messages between the page and each (line WQA's D38). A search
 // that stalls stops in one of the page's workers or between them: the Data worker (`start`/`validate` on its serial
 // reactor, the inputs' import, the SHA-256 of a run input, `openRun`), the Engine worker (a new one when the runtime is
-// renewed, its `run`, its phases) and the messages between them. The run's own steps (engine.ts, SearchProgress) cannot
+// renewed, its `run`, its phases) and the messages between them. The run's own steps (watch.ts, RunProgress) cannot
 // tell those apart; this record can: a Data worker call with no answer, an Engine worker that was sent `run` or `init`
 // and has said nothing since. It only observes: each message passes as it was sent.
 

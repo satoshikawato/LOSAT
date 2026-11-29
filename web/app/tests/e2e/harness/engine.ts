@@ -23,7 +23,9 @@ import { ENGINE_INPUT_CASES } from '../../contract/engine-input.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
 import { answerLink } from '../../../../packages/losat/src/infra/engine-worker/link';
 import type { HighMemoryEvent, HighMemoryRequest, HighMemoryResult, HighMemorySearch, StrategySearch, StrategySearchEvent, StrategySearchResult } from './protocol';
-import { describeWorkers } from './workers';
+import { beginSearch, beginWait, EngineSteps, waitFor, type RunProgress } from './watch';
+
+export { progress } from './watch';
 
 export interface SearchInput {
   /** Where the harness fetches the bytes (the test serves them). */
@@ -92,46 +94,19 @@ async function fetchFile(input: SearchInput): Promise<File> {
   return new File([await response.arrayBuffer()], input.name);
 }
 
-/**
- * Where the search that a session runs now has got to (`progress`): how long it has taken, and the steps of its run that
- * the application recorded, in milliseconds from the run's start (the coordinator's clock, Date.now). It tells a search
- * that waits for its turn or its stored inputs (queued, preparing with no `engine`), one whose Engine worker took it but
- * has not started the engine's search (`engine`, no `search`), one inside the engine's search (`search`), one whose
- * outputs the data layer commits (`commit`), and one whose stored outputs the harness reads (`read`). Before the run is
- * queued, `fetchedMs` tells a search whose input files the harness was still fetching from one that the application was
- * checking and storing (the Data worker: start, validate, import, SHA-256); `workers` (workers.ts) tells which worker
- * had a message with no answer.
- */
-export interface SearchProgress {
-  readonly id: string;
-  /** How many searches of the list have ended before this one (of the session in SearchSession.progress, of the `searches` call in `progress`). */
-  readonly index: number;
-  readonly elapsedMs: number;
-  /** The run's status in the application; undefined until the run is queued. */
-  readonly status?: RunStatus | 'read';
-  readonly steps: { readonly engine?: number; readonly search?: number; readonly commit?: number; readonly ended?: number };
-  /** Milliseconds since the run's start, by the same clock. */
-  readonly sinceStartMs?: number;
-  /** When the harness had fetched the input files, in milliseconds from the search's start; undefined until then. */
-  readonly fetchedMs?: number;
-  /** The page's workers, and the last messages between the page and each (workers.ts). */
-  readonly workers: readonly string[];
+/** A search of a SearchSession as the watch sees it (watch.ts): its files fetched, its run, the harness reading it. */
+interface Marked {
+  readonly started: number;
+  fetched?: number;
+  runId?: string;
+  read?: boolean;
+  end: () => void;
 }
 
 /** One application instance whose exports the harness captures. */
 export class SearchSession {
   readonly app: App;
   private readonly exported = new Map<string, Uint8Array>();
-  /** The search that `search` runs now (`progress`). */
-  private running: { readonly id: string; readonly started: number; fetched?: number; runId?: string; read?: boolean } | undefined;
-  /** How many searches of this session have ended. */
-  private ended = 0;
-
-  /** How many searches of this session have ended. */
-  get endedSearches(): number {
-    return this.ended;
-  }
-
   constructor(options: SessionOptions = {}) {
     if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
     this.app = createApp({
@@ -141,10 +116,13 @@ export class SearchSession {
     });
   }
 
-  /** Queues a search and returns its run ID (or throws the validation message); `fetched` is told when its files are fetched. */
-  async enqueue(search: SearchCase, fetched?: () => void): Promise<string> {
+  /**
+   * Queues a search and returns its run ID (or throws the validation message). For the watch (watch.ts), the search is
+   * the one that the harness runs now, from here until the harness marks another or ends it (`marked`, as `search` does).
+   */
+  async enqueue(search: SearchCase, marked: Marked = this.mark(search.id)): Promise<string> {
     const [query, subject] = await Promise.all([fetchFile(search.query), fetchFile(search.subject)]);
-    fetched?.();
+    marked.fetched = performance.now();
     const result = await this.app.coordinator.enqueue({
       program: search.program,
       query: { file: query },
@@ -153,6 +131,7 @@ export class SearchSession {
       requestedThreads: search.threads,
     });
     if (!result.ok) throw new Error(result.message);
+    marked.runId = result.runId!;
     return result.runId!;
   }
 
@@ -179,40 +158,35 @@ export class SearchSession {
 
   /** Runs one search to its end and describes what the application stored. */
   async search(search: SearchCase): Promise<SearchResult> {
-    const started = performance.now();
-    const running: NonNullable<SearchSession['running']> = { id: search.id, started };
-    this.running = running;
+    const marked = this.mark(search.id);
     try {
       let runId: string;
       try {
-        runId = await this.enqueue(search, () => (running.fetched = performance.now()));
+        runId = await this.enqueue(search, marked);
       } catch (error) {
         return { id: search.id, status: 'failed', record: { error: String(error) }, sha256: {}, lengths: {}, elapsedMs: 0 };
       }
-      running.runId = runId;
       const view = await this.until(runId, []);
-      const elapsedMs = performance.now() - started;
-      running.read = true;
+      const elapsedMs = performance.now() - marked.started;
+      marked.read = true;
       return await this.describe(search.id, view, elapsedMs);
     } finally {
-      if (this.running === running) this.running = undefined;
-      this.ended++;
+      marked.end();
     }
   }
 
-  /** Where the search that runs now has got to, or undefined between searches. */
-  progress(): SearchProgress | undefined {
-    const running = this.running;
-    if (running === undefined) return undefined;
-    const base = {
-      id: running.id,
-      index: this.ended,
-      elapsedMs: performance.now() - running.started,
-      ...(running.fetched === undefined ? {} : { fetchedMs: running.fetched - running.started }),
-      workers: describeWorkers(running.started),
-    };
-    if (running.runId === undefined) return { ...base, steps: {} };
-    const view = this.view(running.runId);
+  /** Marks the search `id` as the one that the harness runs now (watch.ts), with where its run in this application has got to. */
+  private mark(id: string): Marked {
+    const marked: Marked = { started: performance.now(), end: () => undefined };
+    marked.end = beginSearch(id, () => this.runProgress(marked));
+    return marked;
+  }
+
+  /** Where the run of `marked` has got to (watch.ts, RunProgress `application`). */
+  private runProgress(marked: Marked): RunProgress {
+    const fetched = marked.fetched === undefined ? {} : { fetchedMs: marked.fetched - marked.started };
+    const view = this.app.coordinator.state.get().runs.find((run) => run.snapshot.runId === marked.runId);
+    if (marked.runId === undefined || view === undefined || isToolRun(view)) return { via: 'application', steps: {}, ...fetched };
     const { startedAt, phaseTimes, endedAt } = view.record;
     const steps: { engine?: number; search?: number; commit?: number; ended?: number } = {};
     const times = { engine: phaseTimes?.preparing, search: phaseTimes?.running, commit: phaseTimes?.finalizing, ended: endedAt };
@@ -220,10 +194,11 @@ export class SearchSession {
       if (at !== undefined && startedAt !== undefined) steps[step] = at - startedAt;
     }
     return {
-      ...base,
-      status: running.read === true ? 'read' : view.status,
+      via: 'application',
+      status: marked.read === true ? 'read' : view.status,
       steps,
       ...(startedAt === undefined ? {} : { sinceStartMs: Date.now() - startedAt }),
+      ...fetched,
     };
   }
 
@@ -267,13 +242,10 @@ export class SearchSession {
 }
 
 let shared: SearchSession | undefined;
-/** The session of the `searches` call in progress, and how many of its searches had ended before the call (`progress`). */
-let searching: { readonly session: SearchSession; readonly before: number } | undefined;
 
 /** Searches in order in one application (the subject is retained between them, R1). */
 export async function searches(list: readonly SearchCase[], options: SessionOptions = {}): Promise<SearchResult[]> {
   const session = options.renewal === undefined ? (shared ??= new SearchSession()) : new SearchSession(options);
-  searching = { session, before: session.endedSearches };
   const results: SearchResult[] = [];
   for (const search of list) {
     const result = await session.search(search);
@@ -281,13 +253,6 @@ export async function searches(list: readonly SearchCase[], options: SessionOpti
     results.push(result);
   }
   return results;
-}
-
-/** Where the search of the `searches` call in progress has got to (support/harness-searches.ts reads it while it waits). */
-export function progress(): SearchProgress | undefined {
-  if (searching === undefined) return undefined;
-  const progress = searching.session.progress();
-  return progress === undefined ? undefined : { ...progress, index: progress.index - searching.before };
 }
 
 /**
@@ -299,7 +264,7 @@ export async function preparedSearch(search: SearchCase, afterMs: number): Promi
   const session = new SearchSession();
   // The gateway that the draft holds; the application exposes no engine of its own.
   const { engine } = (session.app.draft as unknown as { readonly deps: { readonly engine: EngineGateway } }).deps;
-  const [query, subject] = await Promise.all([fetchFile(search.query), fetchFile(search.subject)]);
+  const [query, subject] = await waitFor('the input files (fetched to tell the engine their size)', Promise.all([fetchFile(search.query), fetchFile(search.subject)]));
   engine.prepare?.({ requestedThreads: search.threads, inputBytes: query.size + subject.size });
   await new Promise((resolve) => setTimeout(resolve, afterMs));
   return session.search(search);
@@ -336,9 +301,8 @@ export async function cancelThenSearch(long: SearchCase, next: SearchCase, after
   const cancelMs = performance.now() - cancelAt;
   const cancelled = await session.describe(long.id, cancelledView, 0);
   const result = await session.search(next);
-  // The cancelled runtime ends once its keeper grew the memory, which may come after the next
-  // search; the test's timeout bounds the wait.
-  await firstEnd;
+  // The cancelled runtime ends once its keeper grew the memory, which may come after the next search.
+  await waitFor("the end of the cancelled search's runtime (onRuntimeEnd)", firstEnd);
   const phase = result.record.phaseTimes;
   const nextPrepareMs = (phase?.running ?? 0) - (result.record.startedAt ?? 0);
   return { cancelled, next: result, cancelMs, nextPrepareMs, runtimeEnds: [...runtimeEnds] };
@@ -376,13 +340,12 @@ export async function stopDuringSearch(search: SearchCase): Promise<StopResult> 
       };
     });
     arming.postMessage({ type: 'arm' });
-    await armed;
+    await waitFor('the Engine worker to arm the stop at the next first output (STOP_AT_OUTPUT_CHANNEL)', armed);
   } finally {
     arming.close();
   }
   const stopped = await session.search(search);
-  // The test's timeout bounds the wait.
-  await firstEnd;
+  await waitFor("the end of the stopped search's runtime (onRuntimeEnd)", firstEnd);
   return { stopped, runtimeEnds: [...runtimeEnds] };
 }
 
@@ -413,7 +376,7 @@ export async function cancelDuringWarmUp(search: SearchCase): Promise<WarmUpCanc
   });
   // The gateway that the draft holds; the application exposes no engine of its own.
   const { engine } = (session.app.draft as unknown as { readonly deps: { readonly engine: EngineGateway } }).deps;
-  const [query, subject] = await Promise.all([fetchFile(search.query), fetchFile(search.subject)]);
+  const [query, subject] = await waitFor('the input files (fetched to tell the engine their size)', Promise.all([fetchFile(search.query), fetchFile(search.subject)]));
   const hint = { requestedThreads: search.threads, inputBytes: query.size + subject.size };
   const channel = new BroadcastChannel(HOLD_USE_CHANNEL);
   const heard = (type: string) =>
@@ -433,14 +396,19 @@ export async function cancelDuringWarmUp(search: SearchCase): Promise<WarmUpCanc
     // support/harness-server.ts): the next hint loads them again, as the form's next one would.
     let answered = false;
     void armed.then(() => (answered = true));
-    while (!answered) {
-      engine.prepare?.(hint);
-      channel.postMessage({ type: 'arm' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+    await waitFor(
+      'the Engine worker to start and arm the hold of its warm-up (HOLD_USE_CHANNEL)',
+      (async () => {
+        while (!answered) {
+          engine.prepare?.(hint);
+          channel.postMessage({ type: 'arm' });
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      })(),
+    );
     const argv = buildArgv({ program: search.program, queryName: search.query.name, subjectName: search.subject.name, parameters: parameters(search.options) });
     engine.prepare?.({ ...hint, argv });
-    await holding;
+    await waitFor('the warm-up to hold the threaded instance (HOLD_USE_CHANNEL)', holding);
     const run = gateway.run.bind(engine);
     let posted: () => void = () => undefined;
     const runPosted = new Promise<void>((resolve) => (posted = resolve));
@@ -455,8 +423,7 @@ export async function cancelDuringWarmUp(search: SearchCase): Promise<WarmUpCanc
     await new Promise((resolve) => setTimeout(resolve, 0));
     session.app.coordinator.cancel(runId);
     const cancelled = (await session.until(runId, ['cancelled'])).status;
-    // The test's timeout bounds the wait.
-    await firstEnd;
+    await waitFor("the end of the cancelled search's runtime (onRuntimeEnd)", firstEnd);
     delete (gateway as { run?: unknown }).run;
     const next = await session.search(search);
     return { cancelled, next, runtimeEnds: [...runtimeEnds] };
@@ -517,22 +484,30 @@ export async function retention(
       subjectName: search.subject.name,
       parameters: parameters(search.options),
     });
-    const output = await data.openRun(runId);
+    const steps = new EngineSteps('outputs');
+    const end = beginSearch(search.id, () => steps.progress());
     try {
-      const runtime = await engine.run(
-        { runId, argv, query: await input(search, 'query'), subject: await input(search, 'subject'), requestedThreads: search.threads },
-        output,
-        () => undefined,
-      );
-      await data.commitRun(runId);
-      const sha256: Partial<Record<OutputFormat, string>> = {};
-      for (const format of FORMATS) sha256[format] = await sha256Hex(await data.readOutput(runId, format));
-      const diagnosticsSha256 = await sha256Hex(encoder.encode(await data.readDiagnostics(runId)));
-      console.log(`${search.id}: subject ${runtime.subjectRetained ? 'retained' : 'registered'}`);
-      results.push({ id: search.id, argv, runtime, sha256, diagnosticsSha256 });
-    } catch (error) {
-      await data.discardRun(runId);
-      results.push({ id: search.id, argv, error: String(error), sha256: {} });
+      const output = await data.openRun(runId);
+      try {
+        steps.to('inputs');
+        const query = await input(search, 'query');
+        const subject = await input(search, 'subject');
+        steps.to('engine');
+        const runtime = await engine.run({ runId, argv, query, subject, requestedThreads: search.threads }, output, steps.phase);
+        steps.to('commit');
+        await data.commitRun(runId);
+        steps.to('read');
+        const sha256: Partial<Record<OutputFormat, string>> = {};
+        for (const format of FORMATS) sha256[format] = await sha256Hex(await data.readOutput(runId, format));
+        const diagnosticsSha256 = await sha256Hex(encoder.encode(await data.readDiagnostics(runId)));
+        console.log(`${search.id}: subject ${runtime.subjectRetained ? 'retained' : 'registered'}`);
+        results.push({ id: search.id, argv, runtime, sha256, diagnosticsSha256 });
+      } catch (error) {
+        await data.discardRun(runId);
+        results.push({ id: search.id, argv, error: String(error), sha256: {} });
+      }
+    } finally {
+      end();
     }
   }
   return results;
@@ -704,6 +679,8 @@ export async function databaseSearches(list: readonly DatabaseSearch[], picked?:
     const runId = `database-${i}`;
     const started = performance.now();
     let running: number | undefined;
+    const steps = new EngineSteps('inputs');
+    const end = beginSearch(search.id, () => steps.progress());
     try {
       const source = await data.addSource(await file(search.query));
       // The rows have no registry file: the query is read with the data loaders on, as the CLI reads it (ABI v2 §9).
@@ -711,18 +688,25 @@ export async function databaseSearches(list: readonly DatabaseSearch[], picked?:
       const run = await data.buildRunInput([revision.revisionId]);
       const query: EngineInput = { bytes: run.bytes, sha256: run.sha256, revisionIds: [revision.revisionId], records: run.records };
       const directory = await Promise.all(search.files.map(async (name) => ({ name, file: await file(name) })));
+      steps.to('outputs');
       const output = await data.openRun(runId);
+      steps.to('engine');
       const runtime = await engine.run({ runId, argv: search.argv, query, files: directory, requestedThreads: search.threads }, output, (phase) => {
+        steps.phase(phase);
         if (phase === 'running') running = performance.now();
       });
       const ran = performance.now();
+      steps.to('commit');
       await data.commitRun(runId);
+      steps.to('read');
       const sha256 = await sha256Hex(await data.readOutput(runId, 6));
       await data.deleteRun(runId);
       results.push({ id: search.id, threads: search.threads, runtime, sha256, runMs: ran - (running ?? started), totalMs: performance.now() - started });
     } catch (error) {
       await data.discardRun(runId).catch(() => undefined);
       results.push({ id: search.id, threads: search.threads, error: String(error), totalMs: performance.now() - started });
+    } finally {
+      end();
     }
     const last = results[results.length - 1]!;
     console.log(`${last.error === undefined ? 'done' : `failed (${last.error})`} ${search.id} n=${search.threads}: run ${Math.round(last.runMs ?? 0)} ms`);
@@ -791,6 +775,8 @@ export async function makeblastdbRuns(list: readonly MakeblastdbCase[]): Promise
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const results: MakeblastdbResult[] = [];
   for (const [i, run] of list.entries()) {
+    const steps = new EngineSteps('tool');
+    const end = beginSearch(run.id, () => steps.progress());
     try {
       const picked = run.picked === undefined ? [] : [...(document.querySelector<HTMLInputElement>(run.picked)?.files ?? [])];
       const directory = await Promise.all(
@@ -813,14 +799,19 @@ export async function makeblastdbRuns(list: readonly MakeblastdbCase[]): Promise
       if (run.search !== undefined) {
         const runId = `makeblastdb-${i}`;
         try {
+          steps.to('inputs');
           const query = await fetchFile({ url: `/__files/LOSAT/${run.search.query}`, name: run.search.query });
           const source = await data.addSource(query);
           const revision = await data.indexSource(source.sourceId, { program: run.search.program, role: 'query', dataLoaders: true, parseDeflines: false });
           const input = await data.buildRunInput([revision.revisionId]);
           const engineInput: EngineInput = { bytes: input.bytes, sha256: input.sha256, revisionIds: [revision.revisionId], records: input.records };
+          steps.to('outputs');
           const output = await data.openRun(runId);
-          const runtime = await engine.run({ runId, argv: run.search.argv, query: engineInput, files: done.files, requestedThreads: 1 }, output, () => undefined);
+          steps.to('engine');
+          const runtime = await engine.run({ runId, argv: run.search.argv, query: engineInput, files: done.files, requestedThreads: 1 }, output, steps.phase);
+          steps.to('commit');
           await data.commitRun(runId);
+          steps.to('read');
           search = { out0: base64Of(await data.readOutput(runId, 0)), out6: base64Of(await data.readOutput(runId, 6)), runtime };
           await data.deleteRun(runId);
         } catch (error) {
@@ -840,6 +831,8 @@ export async function makeblastdbRuns(list: readonly MakeblastdbCase[]): Promise
       });
     } catch (error) {
       results.push({ id: run.id, zone, error: String(error) });
+    } finally {
+      end();
     }
     const last = results[results.length - 1]!;
     console.log(`${last.error === undefined ? 'done' : `failed (${last.error})`} makeblastdb ${run.id}: ${Math.round(last.toolMs ?? 0)} ms, ${last.files?.length ?? 0} files`);
@@ -949,17 +942,22 @@ export function recordScanner(): Promise<CaseResult[]> {
 }
 
 /** A search strategy file (kind 3) run by the serial reactor in a worker of its own (strategy-worker.ts). */
-export function strategySearch(search: StrategySearch): Promise<StrategySearchResult> {
+export async function strategySearch(search: StrategySearch): Promise<StrategySearchResult> {
+  const end = beginSearch(`${search.program} ${search.name}`, () => ({ via: 'worker', worker: 'strategy-worker.ts' }));
   const worker = new Worker(new URL('./strategy-worker.ts', import.meta.url), { type: 'module' });
-  return new Promise((resolve, reject) => {
-    worker.onerror = (event) => reject(new Error(`the strategy worker failed: ${event.message}`));
-    worker.onmessage = (event: MessageEvent<StrategySearchEvent>) => {
-      worker.terminate();
-      if (event.data.type === 'result') resolve(event.data.result);
-      else reject(new Error(event.data.message));
-    };
-    worker.postMessage(search);
-  });
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.onerror = (event) => reject(new Error(`the strategy worker failed: ${event.message}`));
+      worker.onmessage = (event: MessageEvent<StrategySearchEvent>) => {
+        worker.terminate();
+        if (event.data.type === 'result') resolve(event.data.result);
+        else reject(new Error(event.data.message));
+      };
+      worker.postMessage(search);
+    });
+  } finally {
+    end();
+  }
 }
 
 /**
@@ -972,11 +970,16 @@ export async function highMemory(
 ): Promise<HighMemoryResult> {
   const bytesOf = async (input: SearchInput) => new Uint8Array(await (await fetchFile(input)).arrayBuffer());
   const searches: HighMemorySearch[] = [];
-  for (const c of cases) searches.push({ program: c.program, argv: c.argv, query: await bytesOf(c.query), subject: await bytesOf(c.subject) });
+  const fetched = async () => {
+    for (const c of cases) searches.push({ program: c.program, argv: c.argv, query: await bytesOf(c.query), subject: await bytesOf(c.subject) });
+  };
+  await waitFor('the input files', fetched());
   const request: HighMemoryRequest = { threads, cases: searches };
   const worker = new Worker(new URL('./high-memory-worker.ts', import.meta.url), { type: 'module' });
   // A thread that stops leaves the worker inside the engine: the page hears of it on the thread worker's link.
   const links: MessagePort[] = [];
+  // The worker's step that runs now (watch.ts).
+  let end: () => void = () => undefined;
   try {
     return await new Promise<HighMemoryResult>((resolve, reject) => {
       worker.onerror = (event) => reject(new Error(`the high-memory worker failed: ${event.message}`));
@@ -987,12 +990,16 @@ export async function highMemory(
           answerLink(message.port, (linked) => {
             if (linked?.type === 'fault') reject(new Error(linked.message));
           });
+        } else if (message.type === 'step') {
+          end();
+          end = message.search ? beginSearch(message.id, () => ({ via: 'worker', worker: 'high-memory-worker.ts' })) : beginWait(message.id);
         } else if (message.type === 'result') resolve(message.result);
         else reject(new Error(message.message));
       };
       worker.postMessage(request);
     });
   } finally {
+    end();
     for (const port of links) port.close();
     worker.terminate();
   }

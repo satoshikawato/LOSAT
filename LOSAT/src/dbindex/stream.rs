@@ -187,6 +187,11 @@ pub(crate) trait SequenceStream {
     fn take_warnings(&mut self) -> Vec<Vec<u8>> {
         Vec::new()
     }
+    /// The lines the database reader wrote to `cerr` since the last call
+    /// (`MaskBdbReader::take_cerr`), to be written now.
+    fn take_cerr(&mut self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
 }
 
 /// `CSequenceIStream::CSequenceIStream_Exception::eParam` (`database parameter error`).
@@ -269,6 +274,12 @@ impl BlastDbStream {
     }
 
     /// `FindVolumePaths` (with `paths` and true) of the database opened as `dbname`.
+    /// The lines the database reader wrote to `cerr` by now (`MaskBdbReader::take_cerr`): those
+    /// of the open, where the alias files make NCBI's constructor build the OID list.
+    pub(crate) fn opening_cerr(&self) -> Vec<Vec<u8>> {
+        self.reader.take_cerr()
+    }
+
     pub(crate) fn volume_paths(&self, dbname: &[u8]) -> Result<Vec<Vec<u8>>, StreamError> {
         self.reader.volume_paths(dbname).map_err(bdb_error)
     }
@@ -444,6 +455,10 @@ impl SequenceStream for BlastDbStream {
 
     fn take_warnings(&mut self) -> Vec<Vec<u8>> {
         std::mem::take(&mut self.warnings)
+    }
+
+    fn take_cerr(&mut self) -> Vec<Vec<u8>> {
+        self.reader.take_cerr()
     }
 }
 

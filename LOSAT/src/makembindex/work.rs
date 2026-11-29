@@ -254,6 +254,7 @@ fn run_index<'a>(
         // NCBI reference (598d8ae6): c++/src/algo/blast/dbindex/makeindex/mkindex_app.cpp:236-240
         if args.flag("show_filters") {
             let db = BlastDbStream::open(&input, Filter::None, database, false)?;
+            diag.cerr_lines(db.opening_cerr());
             let descriptions = db.descriptions()?;
             let mut out = Ostream::new(out);
             let _ = out.write_all(format!("{descriptions}\n").as_bytes());
@@ -271,12 +272,9 @@ fn run_index<'a>(
             Some(name) => Filter::Name(name),
             None => Filter::None,
         };
-        Box::new(BlastDbStream::open(
-            &input,
-            filter,
-            database,
-            options.idmap,
-        )?)
+        let db = BlastDbStream::open(&input, filter, database, options.idmap)?;
+        diag.cerr_lines(db.opening_cerr());
+        Box::new(db)
     };
     let base = if args.flag("show_filters") {
         Vec::new()
@@ -301,7 +299,9 @@ fn new_style(
     if args.os_value("output").is_some() {
         warning(diag, "option 'output' is ignored for new style indices");
     }
-    let db_vols = BlastDbStream::open(input, Filter::None, database, false)?.volume_paths(input)?;
+    let db = BlastDbStream::open(input, Filter::None, database, false)?;
+    diag.cerr_lines(db.opening_cerr());
+    let db_vols = db.volume_paths(input)?;
     let mask = args.bytes("db_mask");
     for dbv_name in &db_vols {
         let filter = match &mask {

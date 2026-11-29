@@ -2,6 +2,7 @@
 //! the pairing of its OID range and lists, and the database that it makes.
 
 use crate::blastinput::fasta_reader::stream::{FastaStream, LineReader};
+use crate::ncbi_app::Diag;
 use crate::ncbi_str::{is_blank, string_to_int, string_to_int8};
 use crate::seqdb::{SearchPath, SeqDb, SeqType};
 use crate::utils::os_bytes::path_from_bytes;
@@ -28,6 +29,7 @@ pub(super) fn alias_file_test(
     log: &mut Log<'_>,
     name: &[u8],
     path: &SearchPath,
+    diag: &mut Diag,
 ) -> Result<u32, Stop> {
     let file = FileParts::of(name);
     let prefix: Vec<u8> = [b"  ", name, b" / AliasFileTest: "].concat();
@@ -65,7 +67,7 @@ pub(super) fn alias_file_test(
         }
     }
     faults += check_values(log, &prefix, &values)?;
-    faults += open(log, &prefix, &file, path)?;
+    faults += open(log, &prefix, &file, path, diag)?;
     Ok(faults)
 }
 
@@ -274,12 +276,16 @@ fn check_values(log: &mut Log<'_>, prefix: &[u8], values: &Values) -> Result<u32
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:807-817
 /// The opening of the database of the alias file (`CSeqDB` of its path without the extension, as
-/// a protein database for an extension `.p..`): 1 fault where NCBI's reader throws.
+/// a protein database for an extension `.p..`): 1 fault where NCBI's reader throws. The lines
+/// that its constructor's build of the OID list writes (where the alias files make it scan the
+/// totals: `SeqDb::take_cerr`) go to `cerr` (probe O4-3 of line RG-F3: 1 line for `-db` of an
+/// alias whose `SEQIDLIST` has a token that is not a Seq-id, none where `NSEQ` and `LENGTH` cover it).
 fn open(
     log: &mut Log<'_>,
     prefix: &[u8],
     file: &FileParts<'_>,
     path: &SearchPath,
+    diag: &mut Diag,
 ) -> Result<u32, Stop> {
     let db = make_path(&file.dir, file.base);
     let seqtype = if file.ext.get(1) == Some(&b'p') {
@@ -288,7 +294,10 @@ fn open(
         SeqType::Nucleotide
     };
     match SeqDb::open_in(&db, seqtype, path) {
-        Ok(_) => Ok(0),
+        Ok(db) => {
+            diag.cerr_lines(db.take_cerr());
+            Ok(0)
+        }
         Err(error) => {
             let exception = caught(&error)?;
             log.line(

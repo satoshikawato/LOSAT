@@ -145,6 +145,7 @@ fn run_masks(
     let parse_seqids = args.flag("parse_seqids");
     let masker = seg_masker(window, locut, hicut);
     let mut source = source(args, settings, stdin)?;
+    diag.cerr_lines(source.take_cerr());
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
     let mut out = args.output_file("out", out).map_err(file_failure)?;
@@ -155,7 +156,12 @@ fn run_masks(
     }
     let mut writer = writer(outfmt, window, locut, hicut);
     let result = (|| {
-        while let Some(record) = source.next_record()? {
+        loop {
+            let next = source.next_record();
+            diag.cerr_lines(source.take_cerr());
+            let Some(record) = next? else {
+                break;
+            };
             post_read_texts::<Failure>(&record.texts, diag)?;
             let masks = seg_masks(&masker, &record.stdaa);
             let mask: Vec<(u32, u32)> = masks
@@ -327,6 +333,15 @@ fn read_failure(error: std::io::Error) -> Failure {
 // before its start (undefined); makeblastdb writes 0 to 27, and 28 to 127 are bogus letters to
 // SEG in both. Review of line RG item K2, M1.
 impl Source<'_> {
+    /// The lines that the database reader wrote to `cerr` and that were not written yet
+    /// (`MaskBdbReader::take_cerr`); none for FASTA.
+    fn take_cerr(&self) -> Vec<Vec<u8>> {
+        match self {
+            Source::Fasta(_) => Vec::new(),
+            Source::Database(reader) => reader.take_cerr(),
+        }
+    }
+
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         match self {
             Source::Fasta(reader) => {

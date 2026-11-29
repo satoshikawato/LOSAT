@@ -279,6 +279,14 @@ impl Diag<'_> {
         let _ = stderr.flush();
     }
 
+    /// Writes each of `lines` to the standard error stream itself ([`Diag::cerr`]): the lines that
+    /// NCBI's build of a database's OID list inserts into `cerr` (`SeqDb::take_cerr`).
+    pub(crate) fn cerr_lines(&mut self, lines: Vec<Vec<u8>>) {
+        for line in lines {
+            self.cerr(&line);
+        }
+    }
+
     /// The C++ runtime's text before `std::terminate` aborts NCBI's program
     /// (`report::ostream::TERMINATE_TEXT`): written to the standard error stream itself (C's
     /// `stderr`), not to the target of `-logfile`, without `cerr`'s tie, also after a failed write

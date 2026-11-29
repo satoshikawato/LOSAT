@@ -316,8 +316,12 @@ fn database_failure(error: BdbError) -> Failure {
 }
 
 impl SequenceSource for DatabaseSource {
-    fn next_record(&mut self, _diag: &mut Diag) -> Result<Option<Record>, Failure> {
-        let record = self.reader.next_record().map_err(database_failure)?;
+    fn next_record(&mut self, diag: &mut Diag) -> Result<Option<Record>, Failure> {
+        // The lines of the open (`MaskBdbReader::take_cerr`: the constructor's build) are written
+        // at the source's first read, which follows its open.
+        let record = self.reader.next_record();
+        diag.cerr_lines(self.reader.take_cerr());
+        let record = record.map_err(database_failure)?;
         Ok(record.map(|record| Record {
             ids: record.ids,
             title: Some(record.title),

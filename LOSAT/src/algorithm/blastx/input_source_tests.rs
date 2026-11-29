@@ -95,8 +95,50 @@ fn read_all(
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
     )?;
     Ok(batches)
+}
+
+/// The run's wait before each read of the query input (`read_source_batches`): before the first
+/// read, then after each batch delivered while the input has not ended; none after the batch the
+/// input's end was seen with, where NCBI BLAST+ 2.17.0's loop reads no more (with `-query -` and
+/// the report on standard output, a wait there would make `cin`'s tie write the report's held
+/// bytes, which NCBI writes with its epilog).
+#[test]
+fn the_run_waits_before_each_read_of_the_input() {
+    let data = b">a\nACG\n>b\nACGT\n>c\nAC\n";
+    let mut source =
+        FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+    // The events in order: a wait, or a batch's titles.
+    let events = std::cell::RefCell::new(Vec::new());
+    read_source_batches(
+        &mut source,
+        false,
+        CutSettings {
+            range: None,
+            keep_whole: false,
+            around: 0,
+            keep_skipped: false,
+            batch_size: 1,
+            count: None,
+            blank_batch: true,
+        },
+        &mut |records| {
+            let titles = records.iter().map(|record| record.title.clone());
+            events.borrow_mut().extend(titles);
+            Ok(())
+        },
+        &mut |_| Ok(()),
+        &mut || {
+            events.borrow_mut().push(b"wait".to_vec());
+            Ok(())
+        },
+        ReadError::into_app_error,
+    )
+    .unwrap();
+    let expected: Vec<&[u8]> = vec![b"wait", b"a", b"wait", b"b", b"wait", b"c"];
+    assert_eq!(events.into_inner(), expected);
 }
 
 /// A delivered batch: the ids, letters and placements of its records.
@@ -143,6 +185,7 @@ fn batches_of(
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
         ReadError::into_app_error,
     )
     .unwrap();
@@ -291,6 +334,7 @@ fn a_read_frees_each_batch_once_delivered() {
             Ok(())
         },
         &mut |_| Ok(()),
+        &mut no_wait,
         ReadError::into_app_error,
     )
     .unwrap();

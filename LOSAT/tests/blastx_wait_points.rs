@@ -221,6 +221,67 @@ fn run_case(case: &Case) {
     check_state(case, "final", &files, &stderr);
 }
 
+/// No read after the last batch (fix round 1 of line RG item F1c-4, B1): with `-query -` and the
+/// report on standard output, NCBI's loop reads `cin` (whose tie writes `cout` whole first) before
+/// each next batch, but not after the batch the input ended with: its test of the end answers from
+/// the stream's state. So the bytes of the last report that `cout` still holds are written with
+/// the epilog, and where standard output (a file at a size limit, `SIGXFSZ` ignored;
+/// `BATCH_SIZE=1`, outfmt 0) cannot take them the epilog's write fails: `BLAST failed to write
+/// output`, exit status 6 (NCBI BLAST+ 2.17.0 at 8,150 and 8,370 B), not `std::terminate` at a
+/// tie's flush; past the epilog's write the failure is the exit's own flush, which nothing
+/// checks (exit status 0 at 8,376 B). Standard output, standard error and the exit status equal
+/// NCBI's (`tests/fixtures/wait_points/tie_end.f0.fs<NCBI's limit>.{so,err}`; LOSAT runs at the
+/// limit that cuts its words of NCBI's bytes at the same place).
+#[test]
+fn blastx_reads_no_query_input_after_its_last_batch() {
+    // (NCBI's size limit, NCBI's exit status)
+    for (ncbi_limit, ncbi_status) in [(8150, 6), (8370, 6), (8376, 0)] {
+        let id = format!("tie_end.f0.fs{ncbi_limit}");
+        let frozen = |name: &str| {
+            let fixture = Path::new(FIXTURES).join(format!("{id}.{name}"));
+            let bytes =
+                std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+            temp_support::expected_losat_bytes(bytes)
+        };
+        let (expected_so, expected_err) = (frozen("so"), frozen("err"));
+        let limit = expected_so.len();
+        let dir = temp_support::unique_dir(&id);
+        let so = dir.path().join("so");
+        let stderr = dir.path().join("err");
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
+            .arg("sh")
+            .arg(limit.to_string())
+            .arg(BIN)
+            .args(["blastx", "-query", "-", "-db", DB, "-outfmt", "0"])
+            .args(["-num_threads", "1"]);
+        let _run_files = temp_support::home_and_worker_log(&mut command, &id);
+        // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
+        // the null device, which the limit does not reach (it limits regular files).
+        command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
+        let status = command
+            .env("BATCH_SIZE", "1")
+            .stdin(std::fs::File::open(QUERY).expect("query"))
+            .stdout(std::fs::File::create(&so).expect("standard output"))
+            .stderr(std::fs::File::create(&stderr).expect("standard error"))
+            .status()
+            .expect("run losat");
+        assert_eq!(status.code(), Some(ncbi_status), "{id}: {status}");
+        for (name, path, expected) in [("so", &so, &expected_so), ("err", &stderr, &expected_err)] {
+            let actual = std::fs::read(path).expect("written");
+            assert!(
+                actual == *expected,
+                "{id}: {name}: {} B {:?}, NCBI {} B",
+                actual.len(),
+                String::from_utf8_lossy(&actual[actual.len().saturating_sub(120)..]),
+                expected.len()
+            );
+        }
+    }
+}
+
 #[test]
 fn blastx_pipe_wait_points_equal_ncbi() {
     for case in &CASES {

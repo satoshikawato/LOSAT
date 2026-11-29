@@ -595,6 +595,11 @@ impl<R: Read> LineReader<R> {
         !self.unget_line && self.stream.at_eof()
     }
 
+    /// Whether the stream has seen its end (or went bad), without a read.
+    pub(crate) fn stream_ended(&self) -> bool {
+        self.stream.failed
+    }
+
     /// The input under the reader, given back (`FastaStream::into_input`).
     pub(crate) fn into_input(self) -> R {
         self.stream.into_input()

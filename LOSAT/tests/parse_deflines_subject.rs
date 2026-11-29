@@ -902,7 +902,11 @@ fn blastn_query_anchored_abort_is_refused_after_the_prolog() {
 // `lcl|Query_1`) or display id (`bnqgi`: `gi|777|lcl|Query_1`) is the id NCBI BLAST+ gives the first
 // query read without `-parse_deflines`: NCBI's formats 1 to 4 show that query's title in its
 // description line (and its letters in the rows of the Seq-align id; probes `bn.t3b.d.qid.f1`,
-// `bn.t3b.d.qgi.f1`). BLASTN refuses them after its prolog; outfmt 0 is line RG item X7's.
+// `bn.t3b.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): so does its outfmt 0 (NCBI
+// BLAST+ 2.17.0, exit 0: `Query_1 bnq query` in the description line and the alignment's title,
+// identities of 299 of 299 where the sequence's own letters give 274 of 299; probe `bn.qid.f0` of
+// `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bn.qid.f0.reject`, `db.x7.bn.qgi.f0.reject` hold
+// NCBI's bytes before the first query's report). BLASTN refuses them all after its prolog.
 #[test]
 fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
     for (db, refusal) in [
@@ -920,10 +924,6 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
             let (status, stdout, stderr) = of1_run(&[
                 "blastn", "-task", "blastn", "-query", "bnq.fa", "-db", db, "-outfmt", outfmt,
             ]);
-            if outfmt == "0" {
-                assert_eq!(status, 0, "{db} outfmt 0: {stderr}");
-                continue;
-            }
             assert_eq!(status, 1, "{db} outfmt {outfmt}: {stderr}");
             assert!(stderr.contains(refusal), "{db} outfmt {outfmt}: {stderr}");
             assert!(
@@ -938,8 +938,12 @@ fn blastn_query_anchored_refuses_a_database_sequence_named_as_a_query() {
 // Line RG T3c (PD-LOSAT-NCBI-DEFECTS 1.39): the same database sequences for BLASTX (`bxqid`, `bxqgi`:
 // proteins) and TBLASTX (`txqid`, `txqgi`). NCBI's merge of the Seq-align id throws (exit 255, probes
 // `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`), and for the display id its description line shows the query's
-// title (`tx.t3c.d.qgi.f1`). Both programs write their prolog before the search, as NCBI does, so the
-// refusal follows it.
+// title (`tx.t3c.d.qgi.f1`). Line RG item X7-1 (PD-LOSAT-NCBI-DEFECTS 1.128): their outfmt 0 shows
+// the query in the sequence's place (NCBI BLAST+ 2.17.0, exit 0: BLASTX `Query_1 bxq coding query
+// in six frames`, `Length=1229` for the protein of 125 letters; TBLASTX the query's title; probes
+// `bx.qid.f0`, `tx.qid.f0` of `x71/probe2` and `x71/fix2/of0`; rows `db.x7.bx.qid.f0.reject`,
+// `db.x7.tx.qid.f0.reject` and their `qgi` rows hold NCBI's bytes before the first query's report).
+// Both programs write their prolog before the search, as NCBI does, so the refusal follows it.
 #[test]
 fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query() {
     for (program, prefix, version) in [
@@ -970,10 +974,6 @@ fn blastx_and_tblastx_query_anchored_refuse_a_database_sequence_named_as_a_query
             for outfmt in ["0", "1", "3"] {
                 let (status, stdout, stderr) =
                     of1_run(&[program, "-query", &query, "-db", &db, "-outfmt", outfmt]);
-                if outfmt == "0" {
-                    assert_eq!(status, 0, "{program} {db} outfmt 0: {stderr}");
-                    continue;
-                }
                 assert_eq!(status, 1, "{program} {db} outfmt {outfmt}: {stderr}");
                 assert!(
                     stderr.contains(refusal),
@@ -1159,4 +1159,48 @@ fn tblastx_query_anchored_ends_with_ncbi_s_exception_where_its_merge_throws() {
             );
         }
     }
+}
+
+/// DELTABLAST `-save_pssm_after_last_round` (one round) against a database sequence `lcl|Query_1`
+/// whose letters differ from the query's inside the HSP: NCBI writes the round-1 CDD PSSM and the
+/// batch's report before calling `ComputePssmForNextPsiBlastIteration`, which then reads the found
+/// query's letters from the scope (`deltablast_app.cpp:353-398`). LOSAT writes the round-1 report
+/// (matching NCBI) and refuses the last PSSM after the batch's reports.
+#[test]
+fn deltablast_save_last_pssm_refuses_generated_id_after_round_report() {
+    let dir = temp_dir("deltablast_save_last_pssm_x7");
+    let tests_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let pssm_path = dir.path().join("out.pssm");
+    let output = losat()
+        .current_dir(&tests_dir)
+        .args([
+            "deltablast",
+            "-db",
+            "db_search/x7r/psub",
+            "-query",
+            "db_search/x7r/pq.fa",
+            "-rpsdb",
+            "db_search/delta/deltatest",
+            "-save_pssm_after_last_round",
+            "-out_ascii_pssm",
+            pssm_path.to_str().unwrap(),
+            "-outfmt",
+            "6 qseqid sseqid evalue",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "stderr: {stderr}");
+    assert_eq!(stdout, "anything\tQuery_1\t8.31e-63\n");
+    assert!(
+        stderr.contains(
+            "has the Seq-id lcl|Query_1, the id of a query (generated, or the PSSM's) in the query batch that reports it: NCBI BLAST+ makes the next round's PSSM, or the PSSM it saves, from that query's letters in its place (deltablast)"
+        ),
+        "unexpected stderr: {stderr}"
+    );
+    assert!(
+        pssm_path.exists() && std::fs::metadata(&pssm_path).unwrap().len() > 0,
+        "round-1 CDD PSSM should have been written before the batch's reports"
+    );
 }

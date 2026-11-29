@@ -71,6 +71,10 @@ pub struct HtmlReport {
     /// The Seq-ids of the records shown as records by subject index (`with_record_ids`), where
     /// their number is not the subject's: none for the search programs' `-subject` records.
     record_ids: Vec<Option<ParsedSeqId>>,
+    /// Local IDs (`Subject_N`) of a `-subject` slice when the call searches one subject at a time
+    /// (deltablast's round 1 of `-subject`), so `unparsed_id` preserves each record's run ordinal;
+    /// empty otherwise (using the 1-based subject index).
+    subject_ids: Vec<Vec<u8>>,
 }
 
 impl HtmlReport {
@@ -81,6 +85,7 @@ impl HtmlReport {
             links: Arc::clone(links),
             oids: oids.into_iter().collect(),
             record_ids: Vec::new(),
+            subject_ids: Vec::new(),
         }
     }
 
@@ -90,6 +95,14 @@ impl HtmlReport {
     /// index in the report.
     pub(crate) fn with_record_ids(mut self, ids: Vec<Option<ParsedSeqId>>) -> Self {
         self.record_ids = ids;
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
+    /// Attaches the local IDs (`Subject_N`) of a `-subject` call's records so a per-subject round
+    /// keeps each subject's original local ID in HTML links and anchors.
+    pub(crate) fn with_subject_ids(mut self, ids: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        self.subject_ids = ids.into_iter().collect();
         self
     }
 
@@ -156,8 +169,8 @@ impl HtmlReport {
     }
 
     /// The id of the subject of index `s_idx` without parsed Seq-ids: `gnl|BL_ORD_ID|<oid>` of a
-    /// database sequence, `lcl|Subject_<s_idx + 1>` of a `-subject` record (or the record's own,
-    /// `with_record_ids`).
+    /// database sequence, or the `-subject` record's local id (`lcl|Subject_N`, or the record's
+    /// own via `with_record_ids`).
     fn unparsed_id(&self, s_idx: u32) -> ParsedSeqId {
         if let Some(Some(id)) = self.record_ids.get(s_idx as usize) {
             return id.clone();
@@ -168,7 +181,10 @@ impl HtmlReport {
                 tag: ObjectId::Id(i32::try_from(oid.get()).expect("an OID is NCBI's int")),
             }),
             None => ParsedSeqId::Local(ObjectId::Str(
-                format!("Subject_{}", u64::from(s_idx) + 1).into_bytes(),
+                self.subject_ids
+                    .get(s_idx as usize)
+                    .cloned()
+                    .unwrap_or_else(|| format!("Subject_{}", u64::from(s_idx) + 1).into_bytes()),
             )),
         }
     }

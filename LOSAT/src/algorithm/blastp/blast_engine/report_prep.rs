@@ -34,7 +34,7 @@ use super::{
     blastp_pairwise_view_of, blastp_seq_aligns, database, psi_round, pssm_hooks, BlastpRanges,
     BlastpReport, BlastpReports,
 };
-use crate::algorithm::blastp::args::{BlastpApp, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database::BatchPrefetch;
@@ -1418,9 +1418,11 @@ pub(super) fn refuse_prefetch_environment(
     // and the read of its definition lines (in `run_call`): a value that NCBI cannot convert stops the
     // first batch here, after the outfmt 0 prolog and the messages of its records, before any of
     // its reports (`app::check_prefetch_environment`; the first call of a run that writes reports
-    // meets it: not a chunk's search, which returned earlier in `run_call`). psiblast's iterations fetch ahead
-    // before they choose the archive, rpsblast's and blastp's write the archive without it.
-    let archive_alone = outputs.only_archive() && !args.app.is_psi();
+    // meets it: not a chunk's search, which returned earlier in `run_call`). psiblast's and
+    // multi-round deltablast's iterations fetch ahead before they choose the archive; blastp's,
+    // rpsblast's, and one-round deltablast's write the archive without it
+    // (`ResolvedBlastpArgs::archive_after_prefetch`).
+    let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     if let Err(error) = crate::blastinput::app::check_prefetch_environment(archive_alone) {
         // The prologs of the first report, then the first batch's search strategy request, which
         // NCBI wrote before its search (`CallRequests`).
@@ -1525,20 +1527,20 @@ pub(super) struct ReportValues {
     pub(super) engine_counts: EngineCounts,
 }
 
-/// The first format of a call of `app` (of `requested_formats`, its reports) as NCBI's prefetch of
+/// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
 /// each query batch asks it (`shared::PrefetchFormat`, the one owner of whether a batch prefetches):
 /// the one producer of it for the call's batches (`report_values`) and its reads of the headers
 /// (`database::CallTitles::new`). A call writes at least one format; outfmt 0 stands for none.
 pub(super) fn prefetch_format(
-    app: BlastpApp,
+    archive_after_prefetch: bool,
     requested_formats: &[BlastpReport],
 ) -> crate::algorithm::common::database::PrefetchFormat {
     requested_formats.first().map_or(
         crate::algorithm::common::database::PrefetchFormat::of(
             crate::blastinput::app::output_format::PAIRWISE,
-            app.request_kind(),
+            archive_after_prefetch,
         ),
-        |outfmt| outfmt.prefetch_format(app),
+        |outfmt| outfmt.prefetch_format(archive_after_prefetch),
     )
 }
 
@@ -1598,13 +1600,14 @@ pub(super) fn report_values(
         }
         _ => None,
     };
-    let prefetch_format = prefetch_format(args.app, requested_formats);
+    let archive_after_prefetch = args.archive_after_prefetch();
+    let prefetch_format = prefetch_format(archive_after_prefetch, requested_formats);
     // Whether the batches prefetch the subjects of a database, and whether that looks their
     // taxids up (`prefetch_reported_subjects`'s `prefetch_messages`).
     let batches_prefetch = listed_titles.is_some()
         && requested_formats
             .first()
-            .is_some_and(|outfmt| outfmt.prefetches_subjects(args.app));
+            .is_some_and(|outfmt| outfmt.prefetches_subjects(archive_after_prefetch));
     let prefetch_taxids =
         batches_prefetch && database.is_some_and(|database| database.taxdb_found());
     // Whether that prefetch reads the subjects though the first format reads nothing of them

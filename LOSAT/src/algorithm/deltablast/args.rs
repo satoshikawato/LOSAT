@@ -35,6 +35,8 @@ pub struct DeltablastArgs {
     pub dbsize: Option<i64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2663
     pub show_gis: bool,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2661-2662
+    pub html: bool,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1961-1962
     // (`CQueryOptionsArgs`, psiblast_args.cpp:86)
     pub parse_deflines: bool,
@@ -180,6 +182,7 @@ impl DeltablastArgs {
             db_filter: crate::blastinput::db_filter::DbFilterArgs::from_args(args)?,
             dbsize: args.given_option("dbsize")?,
             show_gis: args.flag("show_gis"),
+            html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
@@ -188,9 +191,7 @@ impl DeltablastArgs {
             word_size: args.given_option("word_size")?,
             num_threads: args.option_or_default("num_threads")?,
             out: args.given_option("out")?,
-            // LOSAT refuses `-export_search_strategy` by name (`cli::reader::named_refusal`,
-            // item PS15b-3).
-            export_search_strategy: None,
+            export_search_strategy: args.given_option("export_search_strategy")?,
             max_target_seqs: args.given_option("max_target_seqs")?,
             num_descriptions: args.given_option("num_descriptions")?,
             num_alignments: args.given_option("num_alignments")?,
@@ -237,8 +238,8 @@ impl DeltablastArgs {
     }
 
     /// blastp's arguments for deltablast's search, after LOSAT's refusal of the output formats
-    /// that it does not write yet (all but 0, 6 and 7, item PS15b-3; psiblast's reading of
-    /// `-outfmt`, `PsiblastArgs::check_outfmt`, names deltablast in it).
+    /// that it does not write yet (outfmt 13 to 16; psiblast's reading of `-outfmt`,
+    /// `PsiblastArgs::check_outfmt`, names deltablast in it).
     pub fn into_blastp_args(self) -> Result<BlastpArgs> {
         PsiblastArgs::check_outfmt(
             os_str_bytes(&self.outfmt),
@@ -247,12 +248,13 @@ impl DeltablastArgs {
             BlastpApp::Deltablast,
             false,
         )?;
+        let domain_inclusion_ethresh = self.domain_inclusion_ethresh;
         let delta = DeltaOptions {
-            domain_inclusion_ethresh: self.domain_inclusion_ethresh,
+            domain_inclusion_ethresh,
             show_domain_hits: self.show_domain_hits,
             domain: Box::new(Self::domain_search_args(
                 &self.rpsdb,
-                self.domain_inclusion_ethresh,
+                domain_inclusion_ethresh,
                 self.lcase_masking,
             )?),
         };
@@ -299,7 +301,7 @@ impl DeltablastArgs {
             query_loc: self.query_loc,
             subject_loc: self.subject_loc,
             outfmt: self.outfmt,
-            html: false,
+            html: self.html,
             num_iterations: self.num_iterations,
             pseudocount: self.pseudocount,
             inclusion_ethresh: self.inclusion_ethresh,
@@ -320,9 +322,18 @@ impl DeltablastArgs {
         let mut args = psi.into_blastp_args()?;
         args.app = BlastpApp::Deltablast;
         args.delta = Some(delta);
-        // The options of the search strategy and the archive are psiblast's: LOSAT refuses both
-        // for deltablast (`-export_search_strategy`, outfmt 11).
-        args.request_inputs = None;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297
+        // Reuse psiblast's `request_inputs` and adjust only deltablast's four differing fields
+        // (`kind`, `task`, `domain_inclusion_ethresh`, and no `Web_StepNumber` in
+        // `SaveSearchStrategy`; round archives set `Web_StepNumber` from `ArchiveRound` when
+        // `-num_iterations != 1`).
+        if let Some(inputs) = args.request_inputs.as_deref_mut() {
+            inputs.kind = crate::report::archive::options::RequestKind::Deltablast;
+            inputs.task = "deltablast".to_string();
+            inputs.domain_inclusion_ethresh = domain_inclusion_ethresh;
+            inputs.num_iterations = None;
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:466-580
         // Every run goes through the round driver: round 1 is the search of the PSSM of the
         // conserved domains, also with `-num_iterations 1`.
@@ -400,3 +411,7 @@ impl DeltablastArgs {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "args_tests.rs"]
+mod tests;

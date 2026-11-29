@@ -57,15 +57,17 @@ The PSSM files are written as in `psiblast`; the PSSM of round 1 is the PSSM of 
 | `-lcase_masking`, `-soft_masking` | off | Use lower-case letters of the query and subjects as masks; apply filters as soft masks |
 | `-num_threads N` | 1 | Number of threads; the output is the same at every value |
 | `-outfmt FORMAT` | 0 | Output format |
+| `-html` | off | Produce HTML output (formats `0` to `4` and `18`) |
+| `-export_search_strategy FILE` | | Write the search strategy as ASN.1 text (`Blast4-request`) |
 | `-out FILE` | standard output | Output file |
 
 The other options of NCBI's `deltablast` that `psiblast` also has work as they do in LOSAT's `psiblast` (`-word_size`, `-threshold`, `-gap_trigger`, the X-drop values, `-qcov_hsp_perc`, `-max_hsps` and so on). For every option: `losat deltablast -help`.
 
 ## Output
 
-`losat deltablast` writes `-outfmt 0`, `6` and `7`. Formats 6 and 7 take a custom field list, for example `-outfmt "6 qseqid sseqid evalue"`. With `-outfmt 0`, the report shows each round. With `-outfmt 7`, the comment lines count rounds. See [Output formats](../output-formats.md).
+`losat deltablast` writes `-outfmt` `0` to `12`, `18` and `20`, and `-html` (with `-outfmt` `0` to `4` and `18`). Formats `6`, `7`, `10` and `20` take a custom field list, for example `-outfmt "6 qseqid sseqid evalue"`. With `-outfmt 0` to `4`, the report shows each round. With `-outfmt 5`, the BLAST XML holds one `Iteration` per round. With `-outfmt 7`, the comment lines count rounds. With `-outfmt 8`, `9`, `11`, `12` and `18`, each round writes its Seq-annot, BLAST archive (ASN.1 text, ASN.1 binary or XML via `ARCHIVE_FORMAT`), JSON Seq-align set or organism report; `-outfmt 11` archives round-trip through [`blast_formatter`](blast_formatter.md). `-export_search_strategy` writes one `Blast4-request` per query batch. See [Output formats](../output-formats.md).
 
-The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (standard output, error messages, exit status and PSSM files), at every thread count, apart from the tied-domain-hit order noted below. The program line says `DELTABLAST (LOSAT 0.2.0)`, and error messages start with `LOSAT ...`, as in the other programs.
+The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (standard output, error messages, exit status, search strategy and PSSM files), at every thread count, apart from the tied-domain-hit order noted below. The program line says `DELTABLAST (LOSAT 0.2.0)`, `ident` in `-outfmt 11` and `-export_search_strategy` reads `LOSAT 0.2.0`, and error messages start with `LOSAT ...`, as in the other programs.
 
 ## Differences from NCBI BLAST+
 
@@ -77,8 +79,7 @@ The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (stan
 Not yet supported:
 
 - `-show_domain_hits` and `-query_loc`.
-- `-outfmt` other than 0, 6 and 7. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
-- `-html` and `-export_search_strategy`.
+- `-outfmt` `13` to `16`. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
 
 Also refused:
 

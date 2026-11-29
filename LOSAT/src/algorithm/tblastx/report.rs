@@ -1504,7 +1504,7 @@ impl TblastxOutputFormat {
                 // Refused before the search: no report, no prefetch.
                 Self::Unsupported => END_VALUE,
             },
-            crate::report::archive::options::RequestKind::Tblastx,
+            false,
         )
     }
 }

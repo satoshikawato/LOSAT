@@ -60,6 +60,9 @@ pub(crate) struct BlastpXml<'a> {
     /// psiblast's PSSM query of the molecule `other` (`PsiSearch::query_other_coding`): the
     /// first `Hsp`'s rows throw (`report::tabular::query_sequence_exception`).
     pub query_other_coding: Option<i32>,
+    /// Override for the query title in `Iteration_message` (`PsiSearch::warning_title`: e.g. empty
+    /// for deltablast's CDD PSSM whose query Bioseq has no title).
+    pub warning_title: Option<&'a [u8]>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -99,11 +102,12 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
                 .any(|hsp_list| !hsp_list.hsps.is_empty())
         })
     };
-    let texts = names::query_texts(
+    let texts = names::query_texts_with_warning_title(
         program,
         &xml.queries.records[..reports],
         true,
         &xml.messages,
+        xml.warning_title,
         has_hits,
         |q_idx| {
             crate::blastinput::query_batch::names_unshown_in(

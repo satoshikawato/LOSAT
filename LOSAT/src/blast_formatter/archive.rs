@@ -679,7 +679,12 @@ impl<'r, 'o> Run<'r, 'o> {
         // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
-        if !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
+        // The SAM report and the organism report read it after their prolog too (their
+        // `print_object`).
+        let sam = formatting.choice.number == output_format::SAM;
+        let organism = formatting.choice.number == output_format::TAX_FORMAT;
+        let reported = tabular || pairwise || sam || organism;
+        if !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
         let alignments = search.results.alignments();
@@ -692,7 +697,7 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         };
-        if tabular || pairwise {
+        if reported {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
@@ -709,6 +714,11 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
+            // The `@PG` line's command line: the process's arguments on the command line, none
+            // in a library or LOSAT Web run (the search programs' rule).
+            let command_line =
+                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
@@ -727,6 +737,24 @@ impl<'r, 'o> Run<'r, 'o> {
                     &alignments,
                     &mut sink,
                 );
+            }
+            if sam {
+                return super::sam_archive::print_object(
+                    &inputs,
+                    request,
+                    &sets,
+                    &alignments,
+                    command_line,
+                    &mut sink,
+                );
+            }
+            if organism {
+                // The organism report's writer (`organism::print_object`) lands beside this
+                // one in PR 5b.
+                return Err(super::tabular::refused_in(
+                    super::refusals::ORGANISM_FORMAT,
+                    "any search (its writer is not part of this build)",
+                ));
             }
             return super::tabular::print_object(&inputs, request, &sets, &alignments, &mut sink);
         }

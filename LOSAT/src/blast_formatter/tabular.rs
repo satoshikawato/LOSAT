@@ -470,7 +470,7 @@ pub(super) struct Subjects<'db> {
     db_readers: Option<(SeqidLookup<'db>, HeaderReader<'db>, ScopeWalk)>,
     /// Whether each subject is a nucleotide sequence and its length (`GetSequenceType`,
     /// `GetBioseqLength`), by subject index.
-    facts: Vec<(bool, i64)>,
+    pub(super) facts: Vec<(bool, i64)>,
 }
 
 impl<'db> Subjects<'db> {

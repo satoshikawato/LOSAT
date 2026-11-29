@@ -11,6 +11,7 @@ mod formatter_options;
 mod formatting;
 mod pairwise;
 pub(crate) mod refusals;
+mod sam_archive;
 mod search_program;
 mod tabular;
 

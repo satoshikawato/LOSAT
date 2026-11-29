@@ -490,10 +490,7 @@ pub(super) fn print_object(
     };
     let counts = &formatting.counts;
 
-    let cell = SinkCell {
-        sink: RefCell::new(sink),
-        failed: RefCell::new(None),
-    };
+    let cell = SinkCell::new(sink);
     let mut out = StreamOut(&cell);
     let mut posts = PostOut(&cell);
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
@@ -2030,7 +2027,7 @@ fn stored_gap_columns(ds: &PairDenseg, letters: &[u8], row: usize) -> Vec<u32> {
 
 /// The report's sink shared by the writer's stream (`StreamOut`) and its posts (`PostOut`), with
 /// the error of the stream where a write failed.
-struct SinkCell<'s> {
+pub(super) struct SinkCell<'s> {
     sink: RefCell<&'s mut dyn ReportSink>,
     failed: RefCell<Option<anyhow::Error>>,
 }
@@ -2038,7 +2035,15 @@ struct SinkCell<'s> {
 /// The error of a write that the sink's stream refused.
 const STREAM_FAILED: &str = "blast_formatter's output stream failed";
 
-impl SinkCell<'_> {
+impl<'s> SinkCell<'s> {
+    /// The cell of the object's sink `sink`, no write failed yet.
+    pub(super) fn new(sink: &'s mut dyn ReportSink) -> Self {
+        SinkCell {
+            sink: RefCell::new(sink),
+            failed: RefCell::new(None),
+        }
+    }
+
     fn keep(&self, result: Result<()>) -> io::Result<()> {
         result.map_err(|error| {
             let mut failed = self.failed.borrow_mut();
@@ -2050,7 +2055,7 @@ impl SinkCell<'_> {
     }
 
     /// The run's error of a writer's `error`: the stream's where it failed.
-    fn error_of(&self, error: io::Error) -> anyhow::Error {
+    pub(super) fn error_of(&self, error: io::Error) -> anyhow::Error {
         match self.failed.borrow_mut().take() {
             Some(failed) => failed,
             None => crate::cli::NativeError::of_writer(error),
@@ -2060,7 +2065,8 @@ impl SinkCell<'_> {
 
 /// The `-out` stream as the writers' `ReportWrite`: the bytes inserted, NCBI's regions (`Site`),
 /// NCBI's flushes and the stream's `badbit`, each failure the stream's error (`Output::end_object`).
-struct StreamOut<'c, 's>(&'c SinkCell<'s>);
+#[derive(Clone, Copy)]
+pub(super) struct StreamOut<'c, 's>(pub(super) &'c SinkCell<'s>);
 
 impl Write for StreamOut<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
@@ -2093,7 +2099,8 @@ impl ReportWrite for StreamOut<'_, '_> {
 
 /// The report's posts (`QueryWarnings`' sink): each text posted after the stream's bytes before
 /// it.
-struct PostOut<'c, 's>(&'c SinkCell<'s>);
+#[derive(Clone, Copy)]
+pub(super) struct PostOut<'c, 's>(pub(super) &'c SinkCell<'s>);
 
 impl Write for PostOut<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {

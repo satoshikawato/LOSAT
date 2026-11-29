@@ -1369,11 +1369,10 @@ fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() 
         pooled_long.protein_with_sentinels(0),
         new_long.protein_with_sentinels(0)
     );
+    // At least the capacity of a new mapped buffer: an idle buffer another test gave back may be
+    // larger.
     let long_bytes = long as usize + 2;
-    assert_eq!(
-        pooled_long.data.capacity(),
-        x_mapped_capacity(long_bytes, 1)
-    );
+    assert!(pooled_long.data.capacity() >= x_mapped_capacity(long_bytes, 1));
     if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= long_bytes {
         let addr = pooled_long.data.as_ptr() as usize;
         drop(pooled_long);

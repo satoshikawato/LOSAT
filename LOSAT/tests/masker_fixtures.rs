@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 26] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -656,16 +656,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_err: "x_PrintTabularReport",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
     },
-    // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
-    // writes it.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_pw_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
-    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
     RefusedRow {
@@ -685,16 +675,6 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "PRE_FETCH_SEQS_LIMIT=2147483647",
-    },
-    // The query-anchored reports (outfmt 1 to 4) of a translated search's archive (PR 4c of line
-    // RG-F3): NCBI writes them.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_qa1_rpstblastn",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "a translated search",
     },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 3: NCBI writes the legacy bl2seq
     // report (decision O8 of PR 4).

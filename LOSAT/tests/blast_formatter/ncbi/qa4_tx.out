@@ -1,0 +1,158 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/s3.fa
+           3 sequences; 1,000 total letters
+
+
+
+Query= q1 query one
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s1 subject one                                                        96.8    1e-25  1
+s2 subject two                                                        93.2    1e-24  1
+s3 subject three                                                      18.0    0.057  1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_1  1    RSWVLSEQSAILK*TRSRAHNILL*DIGFASNVKRRHF*R  120
+0        101  RSWVLSEQSAILK*TRSRAHHILL*DIGFASNVKRRHF*R  220
+1        104   SWVLSEQSAILKSTRSRAHHILL*DIGFASNVKRRHF*R  220
+2        3                                      RRHF*R  20
+
+For reading frame +2 of query sequence:
+
+Query_1  2    AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR  118
+0        102  AVGYCPSNPLSLSRHGLVPTIYCYETLDLPAMLSAAISR  218
+1        102  AVGYCPSNPLSLSRHGLVPTIYCYET*DLPAMLSAAISR  218
+2        1                                     SAAISR  18
+
+For reading frame +3 of query sequence:
+
+Query_1  3    QLGIVRAIRYP*VDTVSCPQYTVMRHWICQQC*APPFLE  119
+0        103  QLGIVRAIRYP*VDTVSCPPYTVMRHWICQQC*APPFLE  219
+1        103  QLGIVRAIRYP*VDTVSCPPYTVMRHRICQQC*APPFLE  219
+2        2                                     APPFLE  19
+
+For reading frame -1 of query sequence:
+
+Query_1  120  SLEMAALNIAGKSNVS*QYIVGTRPCLLKDSGLLGQYPTA  1
+0        220  SLEMAALNIAGKSNVS*QYMVGTRPCLLKDSGLLGQYPTA  101
+1        220  SLEMAALNIAGKSYVS*QYMVGTRPCRLKDSGLLGQYPTA  101
+2        20   SLEMAA                                    3
+
+For reading frame -2 of query sequence:
+
+Query_1  119  L*KWRRLTLLANPMSHNSILWARDRVYLRIADCSDNTQL  3
+0        219  L*KWRRLTLLANPMSHNSIWWARDRVYLRIADCSDNTQL  103
+1        219  L*KWRRLTLLANPMSHNSIWWARDRVDLRIADCSDNTQL  103
+2        19   L*KWRR                                   2
+
+For reading frame -3 of query sequence:
+
+Query_1  118  SRNGGA*HCWQIQCLITVYCGHETVST*G*RIARTIPNC  2
+0        218  SRNGGA*HCWQIQCLITVYGGHETVST*G*RIARTIPNC  102
+0        388               CLGAVSPRYGTTST*             344
+1        218  SRNGGA*HCWQILCLITVYGGHETVST*G*RIARTIPNC  102
+1        388               CLVAVSPRYGTTST*             344
+2        188               CLGAVSPRYGTTST*             144
+2        18   SRNGGA                                   1
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+Query= q2 query two
+
+Length=100
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+s3 subject three                                                      90.0    1e-23  1
+s1 subject one                                                        90.0    1e-23  1
+s2 subject two                                                        86.3    1e-22  1
+
+
+
+For reading frame +1 of query sequence:
+
+Query_2  1    RWWSTTVVSRGAGTQLALFTP*TRKQISSHPVP  99
+2        31   RWWSTTVVSRGAGTQLALFTP*TRKQISSHPVP  129
+0        231  RWWSTTVVSRGAGTQLALFTP*TRKQISSHPVP  329
+1        231  RWWSTTVVSRSAGTQLALFTP*TQKQISSHPVP  329
+
+For reading frame +2 of query sequence:
+
+Query_2  2    GGGRRLWLVVALAPNWRCSLPKRGNRSPHTPYQ  100
+2        32   GGGRRLWLVVALAPNWRCSLPKRGNRSPHTPYQ  130
+0        232  GGGRRLWLVVALAPNWRCSLPKRGNRSPHTPYQ  330
+1        232  GGGRRLWLVVALAPNWRCSLPKRRNRSPHTPYQ  330
+
+For reading frame +3 of query sequence:
+
+Query_2  3    VVVDDCG*SWRWHPIGVVHSLNAETDLLTPRT  98
+2        33   VVVDDCG*SWRWHPIGVVHSLNAETDLLTPRT  128
+0        233  VVVDDCG*SWRWHPIGVVHSLNAETDLLTPRT  328
+1        233  VVVDDCG*S*RWHPIGVVHSLNAETDLLTPRT  328
+
+For reading frame -1 of query sequence:
+
+Query_2  100  LVRGVRRSVSAFRE*TTPIGCQRHD*PQSSTTT  2
+2        130  LVRGVRRSVSAFRE*TTPIGCQRHD*PQSSTTT  32
+0        330  LVRGVRRSVSAFRE*TTPIGCQRHD*PQSSTTT  232
+1        330  LVRGVRRSVSAFRE*TTPIGCQRYD*PQSSTTT  232
+
+For reading frame -2 of query sequence:
+
+Query_2  99   WYGV*GDLFPRLGSEQRQLGASATTNHSRRPPP  1
+2        129  WYGV*GDLFPRLGSEQRQLGASATTNHSRRPPP  31
+0        329  WYGV*GDLFPRLGSEQRQLGASATTNHSRRPPP  231
+1        329  WYGV*GDLFLRLGSEQRQLGASATTNHSRRPPP  231
+
+For reading frame -3 of query sequence:
+
+Query_2  98   GTGCEEICFRV*GVNNANWVPAPRLTTVVDHH  3
+2        128  GTGCEEICFRV*GVNNANWVPAPRLTTVVDHH  33
+0        328  GTGCEEICFRV*GVNNANWVPAPRLTTVVDHH  233
+1        328  GTGCEEICFCV*GVNNANWVPALRLTTVVDHH  233
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   -1.00    -1.00    -1.00 
+
+Effective search space used: 7566
+
+
+  Database: in/s3.fa
+    Posted date:  Nov 23, 2026  7:19 AM
+  Number of letters in database: 1,000
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

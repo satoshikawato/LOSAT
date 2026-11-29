@@ -584,7 +584,7 @@ out_full_bn_0	-archive in/bn.asn -out /dev/full
 out_full_db_0	-archive in/db.asn -out /dev/full
 refused_pw_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn
 refused_pw_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn
-refused_pw_rpstblastn	-archive in/rtn.asn
+pw0_rtn	-archive in/rtn.asn
 qa1_subject	-archive in/bn.asn -outfmt 1
 qa1_db	-archive in/db.asn -outfmt 1
 qa1_batch	-archive in/batch.asn -outfmt 1
@@ -675,7 +675,7 @@ qa2_blastp_db_sorthits1	-archive in/bp_db.asn -outfmt 2 -sorthits 1
 qa1_mask_n_html	-archive in/mask_n.asn -outfmt 1 -html
 qa4_db_out	-archive in/db.asn -outfmt 4 -out @OUT@/o.txt
 out_full_db_1	-archive in/db.asn -outfmt 1 -out /dev/full
-refused_qa1_rpstblastn	-archive in/rtn.asn -outfmt 1
+qa1_rtn	-archive in/rtn.asn -outfmt 1
 refused_qa3_bl2seq_legacy	BL2SEQ_LEGACY=1 -archive in/bn.asn -outfmt 3
 of11_db	-archive in/db.asn -outfmt 11
 of11_subject	-archive in/bn.asn -outfmt 11
@@ -1013,3 +1013,34 @@ of6_loc_ps1	-archive in/loc_ps1.asn -outfmt 6
 refused_tabular_locations_ord	-archive in/loc_ord.asn -outfmt 6
 refused_tabular_locations_lcl	-archive in/loc_lcl_c.asn -outfmt 6
 refused_tabular_locations_lcl7	-archive in/loc_lcl_c.asn -outfmt 7
+# Rows from pw0_bx on (line RG item F3 PR 4c, agent 4C5 of ad-RG-F3-18, 2026-11-30): the pairwise report (outfmt 0), -html and the query-anchored reports (outfmt 1 to 4) of the translated programs' archives of the rows from of6_bx and of6_ptn on (blastx, tblastn, tblastx, rpstblastn, PSI-TBLASTN; -db and -subject; -query_gencode 2, -db_gencode 4, -query_gencode 5 -db_gencode 11; tblastx BATCH_SIZE=1). NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/4c5/fix4c.py, every NCBI run under unshare -rn. pw0_rtn and qa1_rtn are the rows refused_pw_rpstblastn and refused_qa1_rpstblastn of PR 4 (2026-11-27), which LOSAT refused until this PR.
+pw0_bx	-archive in/bx.asn
+pw0_bx_html	-archive in/bx.asn -html
+pw0_bx_pd	-archive in/bx.asn -parse_deflines
+pw0_bx_subj	-archive in/bx_subj.asn
+pw0_bx_subj_html	-archive in/bx_subj.asn -html
+pw0_bx_gc2	-archive in/bx_gc2.asn
+qa1_bx	-archive in/bx.asn -outfmt 1
+qa3_bx_subj_html	-archive in/bx_subj.asn -outfmt 3 -html
+pw0_tn	-archive in/tn.asn
+pw0_tn_html	-archive in/tn.asn -html
+pw0_tn_na1	-archive in/tn.asn -num_alignments 1
+pw0_tn_subj	-archive in/tn_subj.asn
+pw0_tn_gc4	-archive in/tn_gc4.asn
+qa2_tn	-archive in/tn.asn -outfmt 2
+qa4_tn_subj_html	-archive in/tn_subj.asn -outfmt 4 -html
+pw0_tx	-archive in/tx.asn
+pw0_tx_html	-archive in/tx.asn -html
+pw0_tx_ll40	-archive in/tx.asn -line_length 40
+pw0_tx_subj	-archive in/tx_subj.asn
+pw0_tx_batch	-archive in/tx_batch.asn
+pw0_tx_gc	-archive in/tx_gc.asn
+qa4_tx	-archive in/tx.asn -outfmt 4
+qa1_tx_batch	-archive in/tx_batch.asn -outfmt 1
+qa3_tx_subj_html	-archive in/tx_subj.asn -outfmt 3 -html
+pw0_rtn_html	-archive in/rtn.asn -html
+qa3_rtn	-archive in/rtn.asn -outfmt 3
+pw0_ptn	-archive in/ptn.asn
+pw0_ptn_html	-archive in/ptn.asn -html
+pw0_ptn_subj	-archive in/ptn_subj.asn
+qa1_ptn_subj	-archive in/ptn_subj.asn -outfmt 1

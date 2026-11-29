@@ -705,7 +705,7 @@ pub(crate) fn batch_prefetch(
     queries: &shared::PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
     let subjects: Vec<shared::PrefetchSubject<'_>> = prefetch_subjects(ordered, titles).collect();
-    let loads = shared::walk_prefetch(&database.taxdb, run, &subjects);
+    let loads = shared::walk_prefetch(&database.taxdb, run, &subjects, queries);
     shared::batch_prefetch(
         &database.db,
         &database.taxdb,

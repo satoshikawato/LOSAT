@@ -62,13 +62,24 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `FIRST_OID 1`, `LAST_OID 3`: OIDs 0..2, iteration range end 3) and `n4_ambpast_blastn_range2_t4`
   (`-db n4r2`, `LAST_OID 2`: NCBI reads OID 2 at the range's end, not OID 3) match NCBI BLAST+
   2.17.0 byte-for-byte. `n4_ambpast_blastn_t1`, `n4_ambpast_blastn_t4`,
-  `n4_ambpast_blastn_neggi_t4`, `n4_ambpast_blastn_negall_t4` and `n4_ambpast_blastn_range3_t4`
+  `n4_ambpast_blastn_neggi_t4` and `n4_ambpast_blastn_negall_t4`
   crash in NCBI and are refused by LOSAT with the same message (`byte range
   268435455..268435456 passes the end of the file`): in multithreaded DB-split mode NCBI's
   `x_FillSeqBuffer` (`seqdbimpl.cpp:684-710`) reads the excluded OIDs after the last included
-  one, up to the iteration range's end, every OID of a list that includes none, and the OID at
-  the range's end when it is inside a volume (it reads the next OID before it compares it with
-  the end) (frozen 2026-11-27 for review R5 F1 of PR #1660).
+  one, up to the iteration range's end, and every OID of a list that includes none (frozen
+  2026-11-27 for review R5 F1 of PR #1660). `n4_ambpast_blastn_range3_t4` crashes in NCBI
+  (`rc=-11`, kept for provenance) because NCBI reads the OID at the range's end before comparing
+  it with the end; under PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A), LOSAT
+  never reads at or past an alias range's end and matches `n4_ambpast_blastn_range3_t1`
+  byte-for-byte at 2 and 4 threads.
+- `mv3_pastend_{ate,paste}_t{1,2,4}` (PD-LOSAT-NCBI-DEFECTS approved exception 38,
+  Q-D2-PASTEND=A; frozen 2026-11-29; test `nonasc_alias_range_past_end_exception_parity`): `mv3db`
+  under `r_head.nal` (`FIRST_OID 1`, `LAST_OID 7`, ending at DB OID 7 inside `v1`, padded with
+  100 comment lines so NCBI's atlas chunk budget reaches `v1` OID 4), with `v1` OID 2 (`ate`, DB
+  OID 7 at `E`) or `v1` OID 4 (`paste`, DB OID 9 past `E`) poked to ambiguity offset `2^28`.
+  NCBI BLAST+ 2.17.0 writes 35 rows at 1 thread (`rc=0`) and crashes with `SIGSEGV` (`rc=-11`) at
+  2 and 4 threads (`seqdbimpl.cpp:684-710` compares `vol_oid` with `m_RestrictEnd`); LOSAT
+  matches the 1-thread bytes at 1, 2 and 4 threads.
 - `n6db` (PR #1660 review R6; test `nonasc_gap_stop_before_crash_parity`): six sequences made
   with NCBI `makeblastdb` (v4, GIs 601..606), `n6.nin` poked so that OID 1 has `amb == start`
   (signed length `-4`) and OID 5 has `amb = 2^28` (last byte far past the file).

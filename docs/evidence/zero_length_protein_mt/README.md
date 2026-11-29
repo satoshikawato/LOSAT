@@ -16,11 +16,12 @@ of the standard error.
 | protein: `s_first`, `s_mid`, `s_last` (one volume of 2 or 3), `m_first`, `m_mid` (one volume of 300), `a_0s`, `a_s0`, `a_s0s` (alias of 2 or 3 volumes, the sequence of length 0 in the first, last or middle one) | `blastp`, `blastp -ungapped -comp_based_stats 0`, `blastx`, `psiblast -num_iterations 2` | exit 0 | SIGABRT in all 288 runs: `BLAST engine error: Database memory map file error` (`psiblast`: `BLAST Database error: Sequence not returned.`), no output | exit 0, NCBI's 1-thread bytes |
 | nucleotide: `na_0s` (alias of 2 volumes), `ns_mid` (one volume of 3) | `blastn`, `blastn -task blastn`, `tblastn`, `tblastx` | exit 0 | SIGABRT in all 72 runs: `BLAST engine error: Database memory map file error`, no output | exit 0, NCBI's 1-thread bytes |
 
-Exception 36 (Owner 2026-11-27 09:25 JST) covers the protein rows. The nucleotide rows are the same
-defect of NCBI's per-thread buffer; they wait for the Owner's answer and are not part of exception 36.
+Exception 36 covers both protein databases (Owner 2026-11-27 09:25 JST, Q-DBA0-MT=KEEP, PD 1.125)
+and nucleotide databases (Owner 2026-11-28 14:04 JST, Q-DBA0-NT=A, PD 1.136).
 
 `a_0s` is the test database `dba0` of `LOSAT/tests/protein_db_32bit_lengths.rs` (the same sequences and
-queries); `LOSAT/tests/fixtures/zero_length_mt/` holds NCBI's 1-thread output of its five searches.
+queries), and `na_0s` and `ns_mid` are built identically there; `LOSAT/tests/fixtures/zero_length_mt/`
+holds NCBI's 1-thread outputs for all five protein searches and all eight nucleotide searches.
 
 ```sh
 python3 -I docs/evidence/zero_length_protein_mt/probe.py <NCBI BLAST+ 2.17.0 bin> <work dir> [losat]

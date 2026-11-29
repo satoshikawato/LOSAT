@@ -1036,6 +1036,105 @@ fn mt_scan_reads_the_excluded_oids_after_the_last_included_one() {
     let block = stop.read_nucleotide_search_block(range).unwrap();
     assert!(block.stopped_at_negative());
     assert_eq!(block.len(), 1);
+
+    // 5. PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A): an alias `FIRST_OID`/
+    // `LAST_OID` range never reads the OID at or past the range's exclusive end `E`, in either
+    // volume 0 or a later volume, for nucleotide or protein databases.
+    // 5a. Single volume (`ntail`, 2 OIDs; OID 1 has last byte 10_001 past `.nsq`): alias range
+    // `FIRST_OID 1 / LAST_OID 1` (`0..1`, ending inside volume 0) does not read OID 1.
+    std::fs::write(
+        root.join("ntail_r1.nal"),
+        "TITLE r1\nDBLIST ntail\nFIRST_OID 1\nLAST_OID 1\n",
+    )
+    .unwrap();
+    let mut r1 = SeqDb::open_search_in(b"ntail_r1", SeqType::Nucleotide, &path).unwrap();
+    r1.set_mt_stop_at_negative(true);
+    let range = r1.next_block(0, 1 << 20).unwrap();
+    assert_eq!(range.end_ordinal(), 1);
+    let block = r1.read_nucleotide_search_block(range).unwrap();
+    assert!(!block.stopped_at_negative());
+    assert_eq!(block.len(), 1);
+
+    // 5b. Multi-volume (`nv0` 2 healthy OIDs + `nv1` 3 OIDs where OID 1 [DB OID 3, at E] and
+    // OID 2 [DB OID 4, past E] have last byte past `.nsq`): alias `FIRST_OID 1 / LAST_OID 3`
+    // (`0..3`, ending inside `nv1`) reads neither DB OID 3 nor DB OID 4.
+    write_v4_index(
+        &root.join("nv0.nin"),
+        SeqType::Nucleotide,
+        8,
+        4,
+        &[0, 2, 4],
+        Some(&[2, 4, 4]),
+    );
+    std::fs::write(root.join("nv0.nsq"), [0u8; 4]).unwrap();
+    std::fs::write(root.join("nv0.nhr"), b"").unwrap();
+    write_v4_index(
+        &root.join("nv1.nin"),
+        SeqType::Nucleotide,
+        12,
+        4,
+        &[0, 2, 4, 6],
+        Some(&[2, 10_004, 10_006, 6]),
+    );
+    std::fs::write(root.join("nv1.nsq"), [0u8; 6]).unwrap();
+    std::fs::write(root.join("nv1.nhr"), b"").unwrap();
+    std::fs::write(
+        root.join("nmv_r3.nal"),
+        "TITLE mv\nDBLIST nv0 nv1\nFIRST_OID 1\nLAST_OID 3\n",
+    )
+    .unwrap();
+    let mut mv = SeqDb::open_search_in(b"nmv_r3", SeqType::Nucleotide, &path).unwrap();
+    mv.set_mt_stop_at_negative(true);
+    let mut ord = 0;
+    let mut seen = 0;
+    while let Some(range) = mv.next_block(ord, 1 << 20) {
+        let block = mv.read_nucleotide_search_block(range).unwrap();
+        assert!(!block.stopped_at_negative());
+        seen += block.len();
+        ord = range.end_ordinal();
+    }
+    assert_eq!(seen, 3);
+
+    // 5c. Multi-volume protein (`pv0` 2 OIDs + `pv1` 2 OIDs with missing `pv1.psq`): alias
+    // `FIRST_OID 1 / LAST_OID 1` (`0..1`, ending inside `pv0`) and `FIRST_OID 1 / LAST_OID 2`
+    // (`0..2`, ending at `pv0`'s end) neither read past `end` nor open `pv1.psq`.
+    write_v4_index(
+        &root.join("pv0.pin"),
+        SeqType::Protein,
+        8,
+        4,
+        &[1, 6, 11],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("pv0.psq"),
+        11,
+        &[(1, &[1, 2, 3, 4]), (6, &[5, 6, 7, 8])],
+    );
+    std::fs::write(root.join("pv0.phr"), b"").unwrap();
+    write_v4_index(
+        &root.join("pv1.pin"),
+        SeqType::Protein,
+        8,
+        4,
+        &[1, 6, 11],
+        None,
+    );
+    std::fs::write(root.join("pv1.phr"), b"").unwrap();
+    for (alias, last_oid) in [("pmv_r1", 1u32), ("pmv_r2", 2)] {
+        std::fs::write(
+            root.join(format!("{alias}.pal")),
+            format!("TITLE {alias}\nDBLIST pv0 pv1\nFIRST_OID 1\nLAST_OID {last_oid}\n"),
+        )
+        .unwrap();
+        let mut pdb = SeqDb::open_search_in(alias.as_bytes(), SeqType::Protein, &path).unwrap();
+        pdb.set_mt_stop_at_negative(true);
+        let range = pdb.next_block(0, 1 << 20).unwrap();
+        assert_eq!(range.end_ordinal(), last_oid);
+        let block = pdb.read_protein_search_block(range).unwrap();
+        assert!(!block.stopped_at_negative());
+        assert_eq!(block.len(), last_oid as usize);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1841

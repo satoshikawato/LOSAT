@@ -2610,11 +2610,11 @@ impl ListedTitles<'_> {
     /// (`taxdb.bti` on the search path), one for which the prefetch reads another sequence that
     /// the lookup gives first is kept (`batch_prefetch` looks that sequence's taxids up), and one
     /// for which it can read either of two (`Prefetched::Another`) is refused where the taxonomy
-    /// database's texts can differ between them (`shared::check_prefetched_parsed`, `LookupTexts::differ`), and else kept as
-    /// itself or left out. The subjects that the reports show were refused before for all of
-    /// these (`check_parsed_reports`). What NCBI's places give at the prefetch is the call's one
-    /// walk's (`hit_loads`, `HitLoads::prefetched`, whose batches prefetch the traceback hit
-    /// lists, `ListedTitles::hit_loads`).
+    /// database's texts can differ between them (`shared::check_prefetched_parsed`,
+    /// `LookupTexts::differ`), and else kept as itself or left out. The subjects that the reports
+    /// show were refused before for all of these (`check_parsed_reports`). What NCBI's places
+    /// give at the prefetch is the call's one walk's (`hit_loads`, `HitLoads::prefetched`, whose
+    /// batches prefetch the traceback hit lists, `ListedTitles::hit_loads`).
     pub(super) fn prefetched_ranks(
         &self,
         database: &BlastpDatabase,

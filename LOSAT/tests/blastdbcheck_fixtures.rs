@@ -2252,7 +2252,8 @@ fn nonasc_protein_scan_stop_parity() {
 /// `Error: File (...) not found.`; more threads read every OID of the iteration range up to the
 /// first negative length, and the thread's catch reports `Database memory map file error -
 /// Database memory map file error`; exit status 2 for both. A row at more threads than the host's
-/// CPUs is skipped (`usable_cpus`).
+/// CPUs is skipped (`usable_cpus`). The table leaves out the `tblastn -in_pssm` rows at more
+/// threads that need tblastn's search to be NCBI's multithreaded one (the fixture's README).
 #[test]
 fn nonasc_psi_search_first_read_parity() {
     let root = scratch("psi-first-read");

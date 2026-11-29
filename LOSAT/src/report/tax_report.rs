@@ -360,6 +360,13 @@ pub trait TaxSubjects {
     fn loads(&self, _subject: usize) -> bool {
         true
     }
+
+    /// Whether the walk of the definition lines of `subject` meets a line without a Seq-id
+    /// (`ParsedSubject::tax_walk_meets_lineless_line`): NCBI reads the subject again at its next
+    /// HSP (`organism_report`).
+    fn meets_lineless_line(&self, _subject: usize) -> bool {
+        false
+    }
 }
 
 /// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
@@ -393,6 +400,10 @@ impl TaxSubjects for SeenSubjects<'_> {
 
     fn loads(&self, subject: usize) -> bool {
         (self.seen)(subject).is_none() && self.inner.loads(subject)
+    }
+
+    fn meets_lineless_line(&self, subject: usize) -> bool {
+        (self.seen)(subject).is_none() && self.inner.meets_lineless_line(subject)
     }
 }
 
@@ -597,6 +608,11 @@ impl TaxSubjects for SubjectTable<'_> {
             || self
                 .parsed(subject)
                 .is_some_and(crate::report::db_subject::ParsedSubject::scope_finds_none)
+    }
+
+    fn meets_lineless_line(&self, subject: usize) -> bool {
+        self.parsed(subject)
+            .is_some_and(crate::report::db_subject::ParsedSubject::tax_walk_meets_lineless_line)
     }
 }
 
@@ -1198,7 +1214,9 @@ pub type SeenBioseqs<'s, 'q> =
 /// left out at the load, and is not the previous id either. LOSAT's refusals: a title that it does
 /// not write as NCBI where NCBI makes it (or, `shown_only`, shows it), and an organism line that
 /// holds `<@bl_taxid@>` (NCBI writes an uninitialised `int` there). `html`: the HTML report
-/// (`org_report_html`), else the text one (`org_report_text`).
+/// (`org_report_html`), else the text one (`org_report_text`). A subject whose walk meets a
+/// definition line without a Seq-id is read again at each of its next HSPs (`read_again`), and
+/// its rows are those of its first HSP (PD-LOSAT-NCBI-DEFECTS approved exception 39).
 fn organism_report(
     hsps: &[TaxHsp],
     subjects: &dyn TaxSubjects,
@@ -1210,6 +1228,9 @@ fn organism_report(
     let mut group_of: std::collections::HashMap<i32, usize> = Default::default();
     let mut steps = Vec::new();
     let mut previous: Option<usize> = None;
+    // The subject whose walk met a line without a Seq-id (`TaxSubjects::meets_lineless_line`) at
+    // the HSP before: NCBI's `catch` leaves `previous` as it was and reads the subject again.
+    let mut shown: Option<usize> = None;
     for hsp in hsps {
         if previous.is_some_and(|previous| subjects.same(previous, hsp.subject)) {
             continue;
@@ -1219,6 +1240,11 @@ fn organism_report(
         if subjects.throws(hsp.subject) {
             continue;
         }
+        if shown.is_some_and(|shown| subjects.same(shown, hsp.subject)) {
+            read_again(subjects, hsp.subject, &mut steps);
+            continue;
+        }
+        shown = None;
         if subjects.loads(hsp.subject) {
             steps.push(Step::Read(hsp.subject));
         }
@@ -1280,7 +1306,11 @@ fn organism_report(
             });
         }
         if !threw {
-            previous = Some(hsp.subject);
+            if subjects.meets_lineless_line(hsp.subject) {
+                shown = Some(hsp.subject);
+            } else {
+                previous = Some(hsp.subject);
+            }
         }
     }
     let text = if html {
@@ -1289,6 +1319,24 @@ fn organism_report(
         org_report_text(&groups, widths, &lookups.browser_url)
     };
     Ok((steps, text))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1012
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+/// NCBI's read again of `subject` at an HSP after one where the walk of its definition lines met
+/// a line without a Seq-id (`organism_report`): the `catch` did not mark it shown, so NCBI loads
+/// it again (a read that loads nothing new) and reads its definition lines, then reads them again
+/// at the first line that the report shows; its taxids were looked up at its first HSP. LOSAT
+/// does not add its rows again (PD-LOSAT-NCBI-DEFECTS approved exception 39); its reads post as
+/// NCBI's (probe `K/kb/i9b2/lbprobe`: one post per read of a title with the byte 0x7f).
+fn read_again(subjects: &dyn TaxSubjects, subject: usize, steps: &mut Vec<Step>) {
+    if !subjects.loads(subject) {
+        return;
+    }
+    steps.push(Step::Read(subject));
+    if !subjects.deflines(subject).is_empty() {
+        steps.push(Step::Title(subject));
+    }
 }
 
 /// The organism header of `groups[i]` (its `Group::line`) with the replacements after the names

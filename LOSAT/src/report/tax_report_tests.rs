@@ -301,10 +301,10 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
 /// A database sequence with a definition line without a Seq-id (x1 OID6 of line RG D1c-1c-b:
 /// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
 /// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
-/// shown, so its row comes once, with its first HSP's scores, and its later HSPs read nothing
-/// (approved exception 39 of PD-LOSAT-NCBI-DEFECTS). A sequence whose first line has no Seq-id
-/// (x1 OID3) writes no row and is also read once across multiple HSPs. Both text and HTML forms
-/// follow the same rule.
+/// shown, so its row comes once, with its first HSP's scores (approved exception 39 of
+/// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
+/// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
+/// forms follow the same rule.
 #[test]
 fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     use crate::report::db_subject::ParsedSubject;
@@ -375,14 +375,23 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
         b" NP_000101 alpha                                                                       15.0  3.0     ",
     ];
     assert_eq!(rows, want, "{}", String::from_utf8_lossy(&out));
-    // The taxid of a line without a Seq-id is never looked up, and each subject is read once.
+    // The taxid of a line without a Seq-id is never looked up. NCBI reads a subject whose walk
+    // meets such a line again at each of its next HSPs, its definition lines too where the
+    // report shows a line of it (probe `K/kb/i9b2/lbprobe`); the rows are written once.
     assert_eq!(
         steps,
         [
             Step::Read(0),
+            Step::Title(0),
             Step::LookUp(9606),
+            Step::Read(0),
+            Step::Title(0),
+            Step::Read(0),
+            Step::Title(0),
             Step::Read(1),
-            Step::Read(2)
+            Step::Read(1),
+            Step::Read(2),
+            Step::Title(2)
         ]
     );
     // HTML form shows the same two rows once each and lists both accessions once in accList.

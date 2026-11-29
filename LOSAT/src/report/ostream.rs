@@ -478,6 +478,17 @@ fn failed_piece(
     None
 }
 
+/// Whether NCBI's insertions `pieces` of an object, from the start of a stream with NCBI's buffer
+/// `stdio` whose device took its first `landed` bytes, make a write of the device that fails
+/// inside the object (`failed_piece`): an object stream's `write fault` before its `Close`, which
+/// a masking program's `~CObjectOStream` turns into NCBI's abort; else only the `Close`'s flush
+/// fails (`close_failure_posts`). NCBI BLAST+ 2.17.0 on `/dev/full` (line WW item WW4f): an
+/// `-out` file's buffer writes from an object of 8,191 bytes; standard output's (4,096 bytes)
+/// from 4,096 bytes of ASN.1 binary or XML and 4,097 of ASN.1 text.
+pub(crate) fn object_write_fails(stdio: NcbiStdio, pieces: &[usize], landed: u64) -> bool {
+    failed_piece(NcbiBuffer::new(stdio), 0, pieces, landed).is_some()
+}
+
 impl Core {
     /// Whether NCBI's writes of the region being written may be made later (`Site::defers`).
     fn defers(&self) -> bool {
@@ -1520,6 +1531,17 @@ impl ReportStream {
         let mut core = lock(&self.0);
         core.sync()?;
         Ok(core.bad)
+    }
+
+    /// Whether NCBI's insertions `pieces` of an object (its object stream's buffer writes), the
+    /// first bytes of this stream, make a write of the device that fails inside the object: the
+    /// object stream's `write fault`, before its `Close` (`object_write_fails`).
+    pub(crate) fn object_write_fails(&self, pieces: &[usize]) -> bool {
+        let core = lock(&self.0);
+        let stdio = core
+            .buffer
+            .map_or(NcbiStdio::File, |buffer| buffer.stream());
+        object_write_fails(stdio, pieces, core.landed)
     }
 
     /// Whether a write met a closed pipe (`tool_file`).

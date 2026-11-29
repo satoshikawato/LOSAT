@@ -524,6 +524,19 @@ impl OutputFile<'_> {
         }
     }
 
+    /// Whether NCBI's insertions `pieces` of an object, the output's first bytes, make a write of
+    /// its device that fails inside the object (`ReportStream::object_write_fails`): NCBI's
+    /// buffer of standard output or of the `-out` file; a caller's writer, which has no buffer of
+    /// NCBI's, as a file's, as is LOSAT Web's refused name (whose refusal comes first).
+    pub(crate) fn object_write_fails(&self, pieces: &[usize]) -> bool {
+        match self {
+            OutputFile::Stream(stream) => stream.object_write_fails(pieces),
+            OutputFile::Caller(_) | OutputFile::Refused(_) => {
+                crate::report::ostream::object_write_fails(crate::cli::NcbiStdio::File, pieces, 0)
+            }
+        }
+    }
+
     /// Whether a write found the pipe closed where that ends NCBI's process (SIGPIPE).
     pub(crate) fn closed(&self) -> bool {
         match self {

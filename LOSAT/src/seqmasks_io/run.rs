@@ -9,7 +9,7 @@ use crate::ncbi_app::Diag;
 use crate::report::ostream::close_failure_posts;
 
 use super::fasta_reader::ios_failure_what;
-use super::writer::{writes_serial_objects, MaskWriter, WriteError};
+use super::writer::{writes_serial_objects, MaskWriter, WriteError, WrittenObject};
 
 /// The failures of a masking program's run that the shared parts make.
 pub(crate) trait RunFailure: Sized {
@@ -108,26 +108,22 @@ fn serial_refusal(outfmt: &str, program: &str) -> String {
     )
 }
 
-/// The size from which NCBI's output writes a `maskinfo_*` object to its file before the serial
-/// stream's `Close` (the file stream's buffer of 8 KiB less a byte, behind the serial stream's
-/// first buffer of 4 KiB): an object of fewer bytes reaches the file in the flush of the `Close`
-/// only (NCBI BLAST+ 2.17.0, `-out /dev/full`: the `Close`'s 4 posts up to 8,190 bytes, an abort
-/// from 8,191).
-const SERIAL_HELD_BYTES: usize = 8191;
-
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-354
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:46, :783-790
-/// The end of the serial stream to which the writer wrote its object of `length` bytes
+/// The end of the serial stream to which the writer wrote its object `object`
 /// (`MaskWriter::finish`), at the run's end or as the run's failure left NCBI's `Run` (the
 /// writer's destructor runs as the exception leaves the block, before the failure is
 /// reported). Where a write of `out` failed (`-out /dev/full`), `~CObjectOStream`'s `Close`
-/// posts the failed flush of an object that the output still held
+/// posts the failed flush of an object that the output's buffer still held
 /// (`report::ostream::close_failure_posts`; the masking programs' posts have no prefix), and
-/// the run goes on to its end (exit status 0 or the failure's); a larger object fails a write
-/// before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal.
+/// the run goes on to its end (exit status 0 or the failure's); an object of which NCBI's
+/// buffer writes a part (`OutputFile::object_write_fails`: an `-out` file's from 8,191 bytes,
+/// standard output's from about 4,096) fails that write before the `Close`, which aborts NCBI
+/// (exit status 134): LOSAT's refusal (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, a
+/// failed write of NCBI's serial stream, also where the input then fails).
 fn closed_object<F: RunFailure>(
     out: &OutputFile<'_>,
-    length: usize,
+    object: &WrittenObject,
     diag: &mut Diag,
     outfmt: &str,
     program: &str,
@@ -140,10 +136,10 @@ fn closed_object<F: RunFailure>(
     if !bad {
         return Ok(());
     }
-    if length >= SERIAL_HELD_BYTES {
+    if out.object_write_fails(&object.pieces()) {
         return Err(F::refused(serial_refusal(outfmt, program)));
     }
-    for line in close_failure_posts("", length) {
+    for line in close_failure_posts("", object.length) {
         diag.write_text(&line);
     }
     Ok(())
@@ -167,15 +163,15 @@ pub(crate) fn finish<F: RunFailure>(
     let mut object = None;
     if !matches!(&result, Err(failure) if failure.stops_writing()) {
         match writer.finish(out, diag) {
-            Ok(length) => object = length,
+            Ok(written) => object = written,
             Err(error) => result = Err(write_failure(error, program)),
         }
     }
     if out.closed() {
         return Err(F::closed_pipe());
     }
-    if let Some(length) = object {
-        closed_object(out, length, diag, outfmt, program)?;
+    if let Some(object) = &object {
+        closed_object(out, object, diag, outfmt, program)?;
         return result;
     }
     result?;

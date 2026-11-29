@@ -152,7 +152,7 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   checks at once (ci_fast_regressions.py: each program at 1 and 4 threads and through the library, `--jobs` at a
   time) runs them in a phase of their own after the others, one check at a time. N says what such a row takes; the
   runners do not read it further.
-- kind `losat-rejection`:LOSAT must exit with `rc`, write nothing to stdout, and its stderr must
+- kind `losat-rejection`: LOSAT must exit with `rc`, write nothing to stdout, and its stderr must
   contain the text that follows `expect: ` in the `covers` cell (up to the end of the cell or a
   ` | ` separator). The hash columns stay empty. A rejection row with a PSSM files kind must also
   write no PSSM file. A rejection that LOSAT makes after reports that NCBI writes too (psiblast's

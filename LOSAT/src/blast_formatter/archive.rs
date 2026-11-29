@@ -831,12 +831,15 @@ impl<'r, 'o> Run<'r, 'o> {
                 .matrix_name = Some(matrix);
         }
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
-            let database = self.database.as_ref().map(|(name, _)| name.as_slice());
+            let name = self.database.as_ref().map(|(name, _)| name.as_slice());
             return archive_out::write_archive(
                 &search,
                 search_options,
                 algo,
-                database,
+                name,
+                database.map(|database| (database.name.as_slice(), &database.db)),
+                &self.taxdb,
+                self.options.parse_deflines,
                 self.psi_step,
                 &mut self.output,
                 &mut self.buf,

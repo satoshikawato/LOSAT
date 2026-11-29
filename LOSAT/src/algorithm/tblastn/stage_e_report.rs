@@ -629,6 +629,7 @@ pub(super) fn render(
                             ))
                         },
                         parsed,
+                        false,
                         program,
                     ),
                 )?;
@@ -677,6 +678,7 @@ pub(super) fn render(
                 parsed,
                 |rank| reported.loads.load(rank as usize),
                 oid_of,
+                false,
                 program,
             )?;
             let batches = batches.get_or_insert_with(|| {
@@ -1892,7 +1894,12 @@ fn write_pairwise(
     // A subject whose load throws may end the run there (`x_pairwise_par::alignment_end`); a
     // sort or the description table may stop at a query row that starts with a gap
     // (`EmptyRowsStop`, `TblastnSections::head`).
-    .map_err(crate::report::pairwise::empty_rows_stop)?;
+    .map_err(|error| {
+        crate::report::pairwise::empty_rows_stop(
+            error,
+            crate::blastinput::app::Program::Tblastn.name(),
+        )
+    })?;
     Ok(())
 }
 

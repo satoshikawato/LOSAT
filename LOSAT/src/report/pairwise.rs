@@ -552,7 +552,7 @@ pub(crate) enum EmptyRowsStop {
     StdSegLengths,
     /// Not an exception: the merge of a query-anchored section (outfmt 1 to 4) frees a segment
     /// that it still reads (`blastx_anchored_stop`), which LOSAT refuses before the call's first
-    /// byte (`UNPORTED_ANCHORED_FREE`).
+    /// byte (`unported_anchored_free`).
     MergeFreesSegment,
 }
 
@@ -564,8 +564,9 @@ pub(crate) enum EmptyRowsStop {
 /// refusal of a query-anchored section whose merge NCBI frees a segment in (before the call's
 /// first byte); the exception of a subject's load that ends the run (`cli::NativeError::of_writer`,
 /// `x_pairwise_par::alignment_end`); a write error stays. The one map of the writers' stops: BLASTX's
-/// and TBLASTN's outfmt 0 to 4 map their writer's errors with it.
-pub(crate) fn empty_rows_stop(error: std::io::Error) -> anyhow::Error {
+/// and TBLASTN's outfmt 0 to 4 map their writer's errors with it, `app` the running application's
+/// name in LOSAT's refusal (`Program::name`: TBLASTX where it runs a BLASTX strategy).
+pub(crate) fn empty_rows_stop(error: std::io::Error, app: &str) -> anyhow::Error {
     match error
         .get_ref()
         .and_then(|e| e.downcast_ref::<EmptyRowsStop>())
@@ -579,7 +580,7 @@ pub(crate) fn empty_rows_stop(error: std::io::Error) -> anyhow::Error {
         )
         .into(),
         Some(EmptyRowsStop::MergeFreesSegment) => {
-            EmptyRowsRefusal(UNPORTED_ANCHORED_FREE.to_string()).into()
+            EmptyRowsRefusal(unported_anchored_free(app)).into()
         }
         None => crate::cli::NativeError::of_writer(error),
     }
@@ -612,8 +613,11 @@ impl std::error::Error for EmptyRowsRefusal {}
 /// `FillUnalignedRegions` starts to fill the row, which replaces the row's reference to its
 /// segment: the last one unless the segment is the last that the merge made (`x_Merge`'s local
 /// `CRef`), so the segment is freed while `m_Segments` still lists it and `x_CreateDenseg`
-/// reads it (`Mix::fill_unaligned_regions`). PD-LOSAT-NCBI-DEFECTS rule 3.
-pub(crate) const UNPORTED_ANCHORED_FREE: &str = "BLASTX -ungapped -window_size 0 with -outfmt 1 to 4: a one-hit ungapped alignment of length 0 among the alignments shown where NCBI BLAST+'s merge of the query-anchored alignments frees memory that it still reads (it crashed in our runs): one whose query row starts at the first nucleotide of a codon of an alignment in the query's reading frame +1, whose segment the merge splits at a length of 0, or one followed on its query row by unaligned letters, whose segment of length 0 the merge's FillUnalignedRegions replaces, unless it is the last segment the merge made, which LOSAT does not support";
+/// reads it (`Mix::fill_unaligned_regions`). PD-LOSAT-NCBI-DEFECTS rule 3. `app` is the running
+/// application (`Program::name`: BLASTX, or TBLASTX where it runs a BLASTX strategy).
+pub(crate) fn unported_anchored_free(app: &str) -> String {
+    format!("{app} -ungapped -window_size 0 with -outfmt 1 to 4: a one-hit ungapped alignment of length 0 among the alignments shown where NCBI BLAST+'s merge of the query-anchored alignments frees memory that it still reads (it crashed in our runs): one whose query row starts at the first nucleotide of a codon of an alignment in the query's reading frame +1, whose segment the merge splits at a length of 0, or one followed on its query row by unaligned letters, whose segment of length 0 the merge's FillUnalignedRegions replaces, unless it is the last segment the merge made, which LOSAT does not support")
+}
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1530
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3074-3094
@@ -4010,7 +4014,7 @@ fn blastx_mapped_empty_rows(remaps: bool, hits: &[&PairwiseHit]) -> bool {
 /// `FillUnalignedRegions` after a segment of length 0). `None` for a report without such an
 /// HSP among its aligned subjects. What NCBI writes before the crash is what its stream had flushed
 /// (no prefix of it is NCBI's, as for `query_anchored::ncbi_aborts`): the program refuses the
-/// report before the call's first byte (`UNPORTED_ANCHORED_FREE`), unless a query
+/// report before the call's first byte (`unported_anchored_free`), unless a query
 /// before it ends the run with an exception.
 fn blastx_anchored_stop(
     config: &PairwiseConfig,

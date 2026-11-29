@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "aHg",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "aHg.fa",
+  "number-of-letters": 170,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-29T12:48:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49751,
+  "bytes-to-cache": 268,
+  "files": [
+    "aHg.pdb",
+    "aHg.phr",
+    "aHg.pin",
+    "aHg.pnd",
+    "aHg.pni",
+    "aHg.pog",
+    "aHg.pos",
+    "aHg.pot",
+    "aHg.psq",
+    "aHg.ptf",
+    "aHg.pto"
+  ]
+}

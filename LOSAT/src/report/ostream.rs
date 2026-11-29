@@ -2674,7 +2674,7 @@ fn side_file_failure(
     // exceptions' classes and codes, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12) by the
     // run's standard error (`CliStderr`, tied to the report).
     let mut stderr = CliStderr::process();
-    let chain: Vec<u8> = close_failure_posts(&post_tag(program), end)
+    let chain: Vec<u8> = close_failure_posts(program, end)
         .into_iter()
         .flatten()
         .collect();
@@ -2685,35 +2685,30 @@ fn side_file_failure(
 
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:367-402
-fn object_stream_error(tag: &str, position: usize, detail: &str) -> String {
+fn object_stream_error(program: &str, position: usize, detail: &str) -> String {
+    let tag = post_tag(program);
     format!(
         "Error: (802.5) {tag}CObjectOStream: error at byte {position}: stack is empty: \
          {detail}\n"
     )
 }
 
-/// `[<program>] `, the prefix of a search program's posts (`SetDiagPostPrefix`); the masking
-/// programs' posts have none (`close_failure_posts` with `""`).
-fn post_tag(program: &str) -> String {
-    format!("[{program}] ")
-}
-
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:894-897
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-402
 /// The single post of a failed piece write of an object stream on a file (`CIOException::eWrite`).
 fn write_fault_post(program: &str, position: usize) -> Vec<u8> {
-    object_stream_error(&post_tag(program), position, "write fault").into_bytes()
+    object_stream_error(program, position, "write fault").into_bytes()
 }
 
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-354, :385-395
 /// The four posts of `~CObjectOStream::Close` whose flush of a file failed (`CIOException::eFlush`),
-/// each after `tag` (`post_tag`, or `""` for a program whose posts have no prefix), in LOSAT's
-/// words (`crate::wording::losat_bytes`: without the exceptions' classes and codes,
+/// each after `post_tag(program)` (none for the masking programs, which pass `""`), in LOSAT's words (`crate::wording::losat_bytes`: without the exceptions' classes and codes,
 /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
-pub(crate) fn close_failure_posts(tag: &str, position: usize) -> [Vec<u8>; 4] {
+pub(crate) fn close_failure_posts(program: &str, position: usize) -> [Vec<u8>; 4] {
+    let tag = post_tag(program);
     let lines = [
-        object_stream_error(tag, position, "cannot close output stream"),
+        object_stream_error(program, position, "cannot close output stream"),
         format!("Error: ({FLUSH_FAILED}) {tag}COStreamBuffer::Flush: failed\n"),
         format!("Error: ({SERIAL_IO_ERROR}) {tag}byte {position}: cannot close output stream\n"),
         format!(
@@ -2975,7 +2970,7 @@ impl StrategyStream {
                 .and_then(|()| self.device.flush());
             if flushed.is_err() {
                 self.bad = true;
-                for line in close_failure_posts(&post_tag(self.program), pos) {
+                for line in close_failure_posts(self.program, pos) {
                     post_strategy_error(diagnostics, archive, &line)?;
                 }
             }

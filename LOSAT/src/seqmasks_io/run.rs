@@ -72,12 +72,11 @@ pub(crate) fn post_read_texts<F: RunFailure>(texts: &[String], diag: &mut Diag) 
 }
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:338-353
-/// LOSAT's refusal when the output `out` of a `seqloc_*` or `maskinfo_*` writer failed. Those
-/// write through NCBI's serial stream (`CObjectOStream`), which checks its writes: NCBI posts
-/// `cannot close output stream` for each object, then stops on `write fault` at the next one,
-/// or aborts (134) for a `maskinfo` object larger than its 8 KiB buffer (dustmasker exits with
-/// 3, 0 or 134 by the case, segmasker with 1 or 134). The `interval`, `acclist` and `fasta`
-/// writers write to the `ostream` itself and go on silently, as here.
+/// LOSAT's refusal when the output `out` of a `seqloc_*` writer failed. It writes through
+/// NCBI's serial stream (`CObjectOStream`), which checks its writes: NCBI posts `cannot close
+/// output stream` for each object, then stops on `write fault` at the next one. (A `maskinfo_*`
+/// writer's single object: `closed_object`.) The `interval`, `acclist` and `fasta` writers write
+/// to the `ostream` itself and go on silently, as here.
 pub(crate) fn serial_write_failure<F: RunFailure>(
     out: &OutputFile<'_>,
     outfmt: &str,
@@ -109,19 +108,23 @@ fn serial_refusal(outfmt: &str, program: &str) -> String {
     )
 }
 
-/// The size of the first buffer of NCBI's serial stream (`KInitialBufferSize`): an object of fewer
-/// bytes reaches the file in the flush of the stream's `Close` only.
-const SERIAL_FIRST_BUFFER: usize = 4096;
+/// The size from which NCBI's output writes a `maskinfo_*` object to its file before the serial
+/// stream's `Close` (the file stream's buffer of 8 KiB less a byte, behind the serial stream's
+/// first buffer of 4 KiB): an object of fewer bytes reaches the file in the flush of the `Close`
+/// only (NCBI BLAST+ 2.17.0, `-out /dev/full`: the `Close`'s 4 posts up to 8,190 bytes, an abort
+/// from 8,191).
+const SERIAL_HELD_BYTES: usize = 8191;
 
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-354
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:46, :783-790
 /// The end of the serial stream to which the writer wrote its object of `length` bytes
-/// (`MaskWriter::finish`) as the run's failure left NCBI's `Run`: the writer's destructor runs
-/// as the exception leaves the block, before the failure is reported. Where a write of `out`
-/// failed (`-out /dev/full`), `~CObjectOStream`'s `Close` posts the failed flush of an object
-/// that its first buffer holds (`report::ostream::close_failure_posts`; the masking programs'
-/// posts have no prefix); a larger object fails a write inside NCBI's destructor, which aborts:
-/// LOSAT's refusal.
+/// (`MaskWriter::finish`), at the run's end or as the run's failure left NCBI's `Run` (the
+/// writer's destructor runs as the exception leaves the block, before the failure is
+/// reported). Where a write of `out` failed (`-out /dev/full`), `~CObjectOStream`'s `Close`
+/// posts the failed flush of an object that the output still held
+/// (`report::ostream::close_failure_posts`; the masking programs' posts have no prefix), and
+/// the run goes on to its end (exit status 0 or the failure's); a larger object fails a write
+/// before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal.
 fn closed_object<F: RunFailure>(
     out: &OutputFile<'_>,
     length: usize,
@@ -137,7 +140,7 @@ fn closed_object<F: RunFailure>(
     if !bad {
         return Ok(());
     }
-    if length >= SERIAL_FIRST_BUFFER {
+    if length >= SERIAL_HELD_BYTES {
         return Err(F::refused(serial_refusal(outfmt, program)));
     }
     for line in close_failure_posts("", length) {
@@ -148,9 +151,9 @@ fn closed_object<F: RunFailure>(
 
 /// The end of the run whose masking ended with `result`: the writer writes its object (a
 /// `maskinfo_*` writer's destructor writes it also when an exception leaves NCBI's `Run`)
-/// unless the run stopped writing; then, for a failure, the serial stream's posts of a failed
-/// write of that object (`closed_object`) and the failure, else the serial stream's report of a
-/// failed write. The diagnostics of a failure come after NCBI's writes of the output (`Diag`'s tie; a
+/// unless the run stopped writing; then the serial stream's posts of a failed write of that
+/// object (`closed_object`) and the run's result, else the result and the serial stream's report
+/// of a failed write (`serial_write_failure`). The diagnostics of a failure come after NCBI's writes of the output (`Diag`'s tie; a
 /// closed pipe ends the run there, without them), and the stream ends after the run
 /// (`OpenFiles::finish_streams`).
 pub(crate) fn finish<F: RunFailure>(
@@ -171,8 +174,9 @@ pub(crate) fn finish<F: RunFailure>(
     if out.closed() {
         return Err(F::closed_pipe());
     }
-    if let (Err(_), Some(length)) = (&result, object) {
+    if let Some(length) = object {
         closed_object(out, length, diag, outfmt, program)?;
+        return result;
     }
     result?;
     serial_write_failure(out, outfmt, program)

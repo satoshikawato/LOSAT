@@ -413,7 +413,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | A title whose text encoding NCBI cannot tell | Refused. NCBI stops with a string error. |
 | A database definition line with bytes NCBI reads as `#` | Refused. |
 | A database sequence with a tax id, in any `-outfmt`, when `taxdb.btd` is empty | Refused. NCBI maps the file as a null pointer and crashes. |
-| A failed write of a `seqloc_*` or `maskinfo_*` output | Refused. NCBI's serial stream reports it; the other formats go on silently, as NCBI's. Where the input then fails (an `-in` that does not open), a `maskinfo_*` output of fewer than 4,096 bytes gets NCBI's report of the failed write, then the input's error, as NCBI's. |
+| A failed write of a `seqloc_*` output, or of a `maskinfo_*` output of 8,191 bytes or more | Refused. NCBI's serial stream reports it (a `maskinfo_*` object of 8,191 bytes or more makes NCBI abort); the other formats go on silently, as NCBI's. A `maskinfo_*` output of fewer bytes gets NCBI's report of its failed close, then the run's end (exit status 0) or the input's error (an `-in` that does not open, a record that fails), as NCBI's. |
 | A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more: 4,294,967,293 to 4,294,967,295 bases of `A`, `C`, `G` and `T` in a row, or 4,294,967,295 bases in a row with other letters among them (the runs of `N` that NCBI makes of `>?` gap lines count) | Refused. NCBI crashes: it counts the bytes of the piece in 32 bits and gets 0. Other records of 4,294,967,296 letters or more are read as NCBI reads them, with their length modulo 2^32. |
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#dustmasker).
@@ -430,6 +430,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | A counts file whose `##pct:` line holds a number that C++ libraries read differently (`inf`, `nan`, a hexadecimal number such as `0x10`, a number with letters after it such as `5x`, or a number beyond the range of a double), with a `-t_*_pct` option or `-convert` | Refused. Other lines are read as NCBI reads them: a value that is missing, or a word that does not start with a number, is 0. |
 | An `ascii` counts file with units of 17 letters or more | Refused. NCBI's result is undefined. |
 | A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more: 4,294,967,293 to 4,294,967,295 bases of `A`, `C`, `G` and `T` in a row, or 4,294,967,295 bases in a row with other letters among them (the runs of `N` that NCBI makes of `>?` gap lines count) | Refused. NCBI crashes: it counts the bytes of the piece in 32 bits and gets 0. Other records of 4,294,967,296 letters or more are read as NCBI reads them, with their length modulo 2^32. |
+| A failed write of a `maskinfo_*` output of 8,191 bytes or more | Refused, as for `dustmasker`: NCBI aborts. A smaller `maskinfo_*` output gets NCBI's report of its failed close, then the run's end or the error that follows (a counts file or an input that does not open, a record that fails), as NCBI's. |
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#windowmasker).
 
@@ -439,7 +440,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 | Input | What happens |
 | :--- | :--- |
-| Everything that `dustmasker` refuses: titles, database sequences and definition lines, the serial writer, and a failed write of a `seqloc_*` or `maskinfo_*` output | Refused, as for `dustmasker`. A FASTA record of 4,294,967,295 letters ends with NCBI's error. |
+| Everything that `dustmasker` refuses: titles, database sequences and definition lines, the serial writer, and a failed write of a `seqloc_*` output or of a `maskinfo_*` output of 8,191 bytes or more | Refused, as for `dustmasker`; a smaller `maskinfo_*` output gets NCBI's report of its failed close, as for `dustmasker`. A FASTA record of 4,294,967,295 letters ends with NCBI's error. |
 | A protein database whose residue bytes are above 127 | Refused. `makeblastdb` writes 0 to 27; NCBI's SEG reads larger bytes as negative characters. |
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#segmasker).
@@ -451,7 +452,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | Input | What happens |
 | :--- | :--- |
 | A `Blast-db-mask-info` that LOSAT's serial writer cannot write as NCBI does | Refused. |
-| A failed write of a `maskinfo_*` output | Refused. NCBI's serial stream reports it. `interval` goes on silently, as NCBI's, as for `dustmasker` and `segmasker`. |
+| A failed write of a `maskinfo_*` output of 8,191 bytes or more | Refused. NCBI's serial stream reports it and NCBI aborts. A smaller `maskinfo_*` output gets NCBI's report of its failed close, then the run's end or the input's error, as NCBI's. `interval` goes on silently, as NCBI's, as for `dustmasker` and `segmasker`. |
 | A nucleotide FASTA record that NCBI packs into a piece of 4,294,967,293 bases or more: 4,294,967,293 to 4,294,967,295 bases of `A`, `C`, `G` and `T` in a row, or 4,294,967,295 bases in a row with other letters among them (the runs of `N` that NCBI makes of `>?` gap lines count) | Refused. NCBI crashes: it counts the bytes of the piece in 32 bits and gets 0. |
 
 For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, or reads uninitialised memory), see [Rare and pathological inputs](refusals-edge-cases.md#convert2blastmask).

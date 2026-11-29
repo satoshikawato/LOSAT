@@ -1052,7 +1052,11 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         )))
         .unwrap();
         let ncbi = String::from_utf8(losat::wording::losat_bytes(&ncbi).into_owned()).unwrap();
-        assert_eq!((status.as_str(), diag.as_str()), ("{\"status\":1}", ncbi.as_str()), "{outfmt}");
+        assert_eq!(
+            (status.as_str(), diag.as_str()),
+            ("{\"status\":1}", ncbi.as_str()),
+            "{outfmt}"
+        );
         let posts: String = ncbi.split_inclusive('\n').take(4).collect();
         assert!(
             posts.contains("cannot close output stream") && !posts.contains("in/does_not_exist.fa"),

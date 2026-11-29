@@ -1172,7 +1172,11 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         std::fs::copy(fix_m.join("big4.asn"), &locked_txt).unwrap();
         std::fs::copy(fix_m.join("e1.asn.gz"), &locked_gz).unwrap();
         std::fs::copy(fix_m.join("big4.asnb"), &locked_bin).unwrap();
-        let paths = [locked_txt.as_path(), locked_gz.as_path(), locked_bin.as_path()];
+        let paths = [
+            locked_txt.as_path(),
+            locked_gz.as_path(),
+            locked_bin.as_path(),
+        ];
         let _locked = Locked(&paths);
         for path in paths {
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();

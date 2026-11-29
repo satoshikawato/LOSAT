@@ -12,6 +12,9 @@
   files, the build ends before `EndBuild` with exit status 0 and no metadata file (closing volumes
   written from earlier `-in` files), where LOSAT previously refused trailing `/` as missing or
   emitted `No sequences written`.
-- `losat dustmasker` with a `maskinfo_*` output that cannot be written (`-out /dev/full`) and an `-in`
-  that does not open now reports the failed write before the input's error, as NCBI BLAST+ 2.17.0
-  does; before, it reported the input's error only.
+- `losat dustmasker`, `segmasker`, `windowmasker` and `convert2blastmask` with a `maskinfo_*` output
+  that cannot be written (`-out /dev/full`) now report the failed write as NCBI BLAST+ 2.17.0 does
+  for an output of fewer than 8,191 bytes: after a valid input the run ends with exit status 0, as
+  NCBI's, where LOSAT refused; where the input then fails (an `-in` that does not open, a record
+  that fails) the report comes before the input's error, where LOSAT reported the error only. A
+  larger output, which makes NCBI abort, is refused, also where the input then fails.

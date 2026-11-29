@@ -118,8 +118,9 @@ fn a_closed_pipe_ends_the_run_silently() {
 }
 
 // NCBI 2.17.0 with `-out /dev/full` (review 2 of K1, F1): `interval`, `acclist` and `fasta`
-// write nothing more, silently, exit status 0; the serial writers' `CObjectOStream` reports
-// the failure (exit status 3, 0 or 134 by the case), which LOSAT refuses.
+// write nothing more, silently, exit status 0; the `seqloc_*` writers' `CObjectOStream`
+// reports the failure, which LOSAT refuses; a `maskinfo_*` object under 8 KiB is posted by the
+// stream's failed `Close`, exit status 0 (WW4f R2: the table's rows `ww4f_ok_*_full`).
 #[test]
 fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones() {
     let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -133,8 +134,8 @@ fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones
         ("fasta", 0),
         ("seqloc_asn1_text", 1),
         ("seqloc_xml", 1),
-        ("maskinfo_asn1_bin", 1),
-        ("maskinfo_xml", 1),
+        ("maskinfo_asn1_bin", 0),
+        ("maskinfo_xml", 0),
     ] {
         let words = [
             OsString::from("-in"),
@@ -149,14 +150,95 @@ fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones
             "{outfmt}"
         );
         let err = String::from_utf8(err).unwrap();
-        let expected = match status {
-            0 => String::new(),
-            _ => format!(
+        let expected = if outfmt.starts_with("maskinfo") {
+            let mut object = Vec::new();
+            assert_eq!(
+                run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
+                0
+            );
+            crate::report::ostream::close_failure_posts("", object.len())
+                .into_iter()
+                .map(|line| String::from_utf8(line).unwrap())
+                .collect()
+        } else if status == 0 {
+            String::new()
+        } else {
+            format!(
                 "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
                      reports it) is not supported by LOSAT's DUSTMASKER\n"
-            ),
+            )
         };
         assert_eq!(err, expected, "{outfmt}");
+    }
+}
+
+// NCBI 2.17.0 with `-out /dev/full` (WW4f R2, probe 4 of part N, WW/ww4f/logs/r2n/probe4): a
+// `maskinfo_*` object of up to 8,190 bytes gets the posts of the serial stream's failed `Close`,
+// then the run's end (exit status 0) or its input's failure; one of 8,191 bytes or more fails a
+// write before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal.
+#[test]
+fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
+    let words = [
+        OsString::from("-outfmt"),
+        OsString::from("maskinfo_asn1_text"),
+        OsString::from("-parse_seqids"),
+    ];
+    let input = |n: usize, pad: usize, fail: bool| {
+        let mut text = String::new();
+        for i in 0..n {
+            let pad = if i + 1 == n { pad } else { 0 };
+            text.push_str(&format!(
+                ">s{i:04}{}\nACGTTGCAGGCTAACGTAGCTAGGATCCAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGCTAGC\n",
+                "x".repeat(pad)
+            ));
+        }
+        if fail {
+            text.push_str(">bad\n>after\nACGT\n");
+        }
+        text.into_bytes()
+    };
+    // The run on a writer that takes its writes: exit status, the object, the standard error.
+    let run = |text: &[u8]| {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let status = run_with(&words, &mut &text[..], &mut out, &mut err);
+        (status, out.len(), String::from_utf8(err).unwrap())
+    };
+    let mut n = 1;
+    while run(&input(n + 1, 0, false)).1 <= 8190 {
+        n += 1;
+    }
+    let pad = 8190 - run(&input(n, 0, false)).1;
+    for fail in [false, true] {
+        for (more, length) in [(0, 8190), (1, 8191)] {
+            let text = input(n, pad + more, fail);
+            let (status, object, failure) = run(&text);
+            assert_eq!(
+                (object, status),
+                (length, if fail { 3 } else { 0 }),
+                "{fail}"
+            );
+            let mut err = Vec::new();
+            let full = run_with(&words, &mut &text[..], &mut FullDisk, &mut err);
+            let expected = if length < 8191 {
+                let posts: String = crate::report::ostream::close_failure_posts("", length)
+                    .into_iter()
+                    .map(|line| String::from_utf8(line).unwrap())
+                    .collect();
+                (status, posts + &failure)
+            } else {
+                (
+                    1,
+                    "Error: a failed write of the -outfmt maskinfo_asn1_text output (NCBI's serial \
+                     stream reports it) is not supported by LOSAT's DUSTMASKER\n"
+                        .to_string(),
+                )
+            };
+            assert_eq!(
+                (full, String::from_utf8(err).unwrap()),
+                expected,
+                "{fail} {length}"
+            );
+        }
     }
 }
 

@@ -982,12 +982,17 @@ impl TseFeatureIndex {
         if let Some(r) = unknown {
             // In LOSAT's words: the exception's class and code that NCBI writes before the
             // message in both lines are left out (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 12).
+            // `<< exc` posts the exception as a message of its own, past the diagnostic stream:
+            // its text stays where an earlier post left the stream failed; the catch's line that
+            // the stream makes then has its header alone.
+            // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7859-7942
             let mut message = b"Cannot resolve ".to_vec();
             label::fasta(self.interner.id(r), &mut message);
             message.extend_from_slice(b": null scope pointer");
-            posts.push(crate::ncbi_exception::post_text(
+            posts.push(crate::ncbi_exception::post_text_in(
                 b"Error: [makeblastdb] ",
                 &message,
+                false,
             ));
             posts.push(crate::ncbi_exception::post_text(
                 b"Error: [makeblastdb] ",
@@ -4305,15 +4310,15 @@ pub(crate) fn generate_asn_bioseq_title(
         third_party: sid.third_party,
         wgs_master: sid.wgs_master,
         tsa_master: sid.tsa_master,
-        general_str: &sid.general_str,
+        general_str: sid.general_str,
         general_id: sid.general_id,
         is_pdb: sid.is_pdb,
-        pdb_chain_id: &sid.pdb_chain_id,
+        pdb_chain_id: sid.pdb_chain_id,
         pdb_chain: sid.pdb_chain,
         is_patent: sid.is_patent,
         patent_sequence: sid.patent_sequence,
-        patent_country: &sid.patent_country,
-        patent_number: &sid.patent_number,
+        patent_country: sid.patent_country,
+        patent_number: sid.patent_number,
         ..DeflineInput::default()
     };
 

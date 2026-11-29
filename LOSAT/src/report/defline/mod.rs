@@ -15,6 +15,8 @@ mod html;
 mod prefix_suffix;
 pub(crate) mod titles;
 
+use std::borrow::Cow;
+
 use crate::seqid::accguide::{
     identify_accession, parse_flags, SeqIdWarning, CHROMOSOME, CON, DIVISION_MASK, F_MASTER, F_NUC,
     F_PREDICTED, F_PROT, MRNA, NCRNA, SEQID_REFSEQ, TSA, UNIQUE, WGS,
@@ -22,7 +24,9 @@ use crate::seqid::accguide::{
 use crate::seqid::model::{ObjectId, ParsedSeqId, PatentNumber};
 
 use flags::{mol_info, DeflineFeatures, DeflineInput};
-use html::{clean_and_compress, contains_bytes, html_decode, trim_end_of, trim_leading_spaces};
+use html::{
+    clean_and_compress, contains_bytes, html_decode, trim_end_of, trim_leading_spaces, Narrow,
+};
 #[cfg(test)]
 use prefix_suffix::adjust_protein_title_suffix;
 use prefix_suffix::{adjust_protein_title_suffix_full, set_prefix, set_suffix, TPA_PREFIXES};
@@ -207,7 +211,7 @@ impl SourceTaxname {
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:745-838
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct FullSeqIdFlags {
+pub(crate) struct FullSeqIdFlags<'a> {
     pub(crate) is_nc: bool,
     pub(crate) is_nm: bool,
     pub(crate) is_nr: bool,
@@ -216,25 +220,25 @@ pub(crate) struct FullSeqIdFlags {
     pub(crate) third_party: bool,
     pub(crate) wgs_master: bool,
     pub(crate) tsa_master: bool,
-    pub(crate) general_str: Vec<u8>,
+    pub(crate) general_str: &'a [u8],
     pub(crate) general_id: i32,
     pub(crate) is_pdb: bool,
-    pub(crate) pdb_chain_id: Vec<u8>,
+    pub(crate) pdb_chain_id: &'a [u8],
     pub(crate) pdb_chain: i32,
     pub(crate) is_patent: bool,
     pub(crate) patent_sequence: i32,
-    pub(crate) patent_country: Vec<u8>,
-    pub(crate) patent_number: Vec<u8>,
+    pub(crate) patent_country: &'a [u8],
+    pub(crate) patent_number: &'a [u8],
 }
 
 /// Classifies all Seq-ids of a Bioseq in NCBI's exact order, posting `IdentifyAccession` warnings.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:745-838
-pub(crate) fn classify_seq_ids_full(
-    ids: &[ParsedSeqId],
+pub(crate) fn classify_seq_ids_full<'a>(
+    ids: &'a [ParsedSeqId],
     is_virtual: bool,
     on_warning: &mut dyn FnMut(SeqIdWarning),
-) -> FullSeqIdFlags {
+) -> FullSeqIdFlags<'a> {
     let mut out = FullSeqIdFlags::default();
     for id in ids {
         match id {
@@ -280,7 +284,7 @@ pub(crate) fn classify_seq_ids_full(
             ParsedSeqId::General(dbtag) => {
                 if !flags::is_skippable_db(&dbtag.db) {
                     match &dbtag.tag {
-                        ObjectId::Str(s) => out.general_str = s.clone(),
+                        ObjectId::Str(s) => out.general_str = s,
                         ObjectId::Id(n) => out.general_id = *n,
                     }
                 }
@@ -288,7 +292,7 @@ pub(crate) fn classify_seq_ids_full(
             ParsedSeqId::Pdb(pdb) => {
                 out.is_pdb = true;
                 if let Some(chain_id) = &pdb.chain_id {
-                    out.pdb_chain_id = chain_id.clone();
+                    out.pdb_chain_id = chain_id;
                 } else if let Some(chain) = pdb.chain {
                     out.pdb_chain = chain;
                 }
@@ -296,9 +300,9 @@ pub(crate) fn classify_seq_ids_full(
             ParsedSeqId::Patent(patent) => {
                 out.is_patent = true;
                 out.patent_sequence = patent.seqid;
-                out.patent_country = patent.cit.country.clone();
+                out.patent_country = &patent.cit.country;
                 out.patent_number = match &patent.cit.id {
-                    PatentNumber::Number(n) | PatentNumber::AppNumber(n) => n.clone(),
+                    PatentNumber::Number(n) | PatentNumber::AppNumber(n) => n,
                 };
             }
             _ => {}
@@ -371,12 +375,16 @@ pub(crate) fn bioseq_facts_with_warn(
         refseq_mrna: full.is_nm,
         refseq_contig: full.is_nz,
         refseq_unique_prot: full.is_wp,
-        pdb: full.is_pdb.then_some((full.pdb_chain_id, full.pdb_chain)),
-        patent: full.is_patent.then_some((
-            full.patent_sequence,
-            full.patent_country,
-            full.patent_number,
-        )),
+        pdb: full
+            .is_pdb
+            .then(|| (full.pdb_chain_id.to_vec(), full.pdb_chain)),
+        patent: full.is_patent.then(|| {
+            (
+                full.patent_sequence,
+                full.patent_country.to_vec(),
+                full.patent_number.to_vec(),
+            )
+        }),
         taxname: None,
         has_source: false,
         local_annots_only: false,
@@ -432,16 +440,17 @@ fn build_empty_source_title(
 
 /// Builds the main title prior to `NStr::HtmlDecode`, returning
 /// `(main_title, organelle, multispecies, capitalize, append_complete)`.
-fn build_main_title_before_decoding(
-    inp: &DeflineInput<'_>,
+/// The title stays borrowed from `inp.main_title` unless a step adds bytes to it.
+fn build_main_title_before_decoding<'a>(
+    inp: &DeflineInput<'a>,
     feats: Option<&dyn DeflineFeatures>,
-) -> (Vec<u8>, &'static [u8], bool, bool, bool) {
+) -> (Cow<'a, [u8]>, &'static [u8], bool, bool, bool) {
     let mut capitalize = true;
     let mut append_complete = false;
     let mut main_title = if inp.reconstruct {
-        Vec::new()
+        Cow::Borrowed(&[][..])
     } else {
-        let mut t = inp.main_title.to_vec();
+        let mut t = Cow::Borrowed(inp.main_title);
         trim_end_of(&mut t, b".,;~ ");
         if !t.is_empty() {
             capitalize = false;
@@ -458,23 +467,33 @@ fn build_main_title_before_decoding(
 
     if main_title.is_empty() {
         if inp.is_pdb {
-            main_title = set_title_from_pdb(inp);
+            main_title = Cow::Owned(set_title_from_pdb(inp));
         } else if inp.is_patent {
-            main_title = set_title_from_patent(inp);
+            main_title = Cow::Owned(set_title_from_patent(inp));
         }
 
         if main_title.is_empty() {
-            (main_title, organelle, multispecies, append_complete) =
+            let title;
+            (title, organelle, multispecies, append_complete) =
                 build_empty_source_title(inp, feats);
+            main_title = Cow::Owned(title);
         }
     }
 
-    if !inp.leave_prefix_suffix {
+    // Every prefix starts with `M`, `T` or `U` (ASCII case aside): a title that does not removes
+    // none, and the loop would not change it.
+    if !inp.leave_prefix_suffix
+        && matches!(
+            main_title.first().map(u8::to_ascii_uppercase),
+            Some(b'M' | b'T' | b'U')
+        )
+    {
         for prefix in TPA_PREFIXES {
             if main_title.len() >= prefix.len()
                 && main_title[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
             {
-                main_title.drain(..prefix.len());
+                let len = main_title.len();
+                main_title.keep(prefix.len(), len);
                 trim_leading_spaces(&mut main_title);
             }
         }
@@ -536,7 +555,7 @@ pub(crate) fn generate_defline_core(
             out.extend_from_slice(prefix);
             out.extend_from_slice(&decoded);
             out.extend_from_slice(&suffix);
-            out
+            Cow::Owned(out)
         }
     } else {
         decoded

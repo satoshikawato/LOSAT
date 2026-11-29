@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 249,
-        "expected >= 249 frozen cases, got {checked}"
+        checked >= 252,
+        "expected >= 252 frozen cases, got {checked}"
     );
 }
 

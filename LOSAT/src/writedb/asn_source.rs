@@ -16,6 +16,7 @@ use super::WriteDbError;
 use crate::ncbi_exception::{main_diag_failbit, set_main_diag_failbit, NcbiException, ThrowSite};
 use crate::objmgr::annot_index::{self, End, Refusal, Subject};
 use crate::report::defline::flags::{mol_info, seq_repr};
+use crate::report::diag_log::Posts;
 use crate::report::serial::asn_ber_reader::BerReader;
 use crate::report::serial::asn_input::{Names, TextInput, Utf8TagOnce};
 use crate::report::serial::asn_text_reader::StreamSource;
@@ -247,7 +248,7 @@ impl SeqEntrySource {
         } else {
             named::SEQ_ENTRY
         };
-        join_scope(V::new(ty, &root), is_set, warn)?;
+        let phase_i = join_scope(V::new(ty, &root), is_set, warn)?;
         let need_features = entry_needs_feature_index(&root, is_set);
         let mut sets = Vec::new();
         let mut bioseqs = Vec::new();
@@ -268,12 +269,15 @@ impl SeqEntrySource {
                 bioseqs.iter().map(|b| b.ids.as_slice()).collect();
             features.build_indices(&bioseq_ids);
             // NCBI's scope indexes the entry when it takes it, before any title, even for an entry
-            // whose Bioseqs makeblastdb then skips (`found`).
+            // whose Bioseqs makeblastdb then skips (`found`): the master's segments between the
+            // attach and phase I.
             // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:559-575
+            // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_base_info.cpp:175-182
             for post in features.start_entry()? {
                 warn(&post);
             }
         }
+        phase_i.finish(warn)?;
         Ok(Self {
             sets,
             bioseqs: bioseqs.into_iter().map(Some).collect(),
@@ -350,30 +354,18 @@ impl SeqEntrySource {
         )?;
 
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:520-532
-        // `s_HasTitle`: if Bioseq has any title descriptor, overwrite every title descriptor on
-        // the Bioseq with `generated_title`; otherwise append a new title descriptor.
-        let mut had_title = false;
-        for desc in &mut slot.descr {
-            if let Some((idx, inner)) = as_choice_mut(desc) {
-                if idx == member::seqdesc::TITLE.index() {
-                    *inner = Value::Str(generated_title.clone());
-                    had_title = true;
-                }
-            }
-        }
-        if !had_title {
-            slot.descr.push(Value::Choice(
-                member::seqdesc::TITLE.at,
-                Box::new(Value::Str(generated_title)),
-            ));
-        }
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:605-613
+        // `s_HasTitle`: NCBI overwrites every title descriptor of the Bioseq with the generated
+        // title, or appends one where it has none, and `x_BuildDeflinesFromBioseq` takes the last
+        // title descriptor: the generated title. No reader below reads a title descriptor.
+        let title = generated_title;
 
         // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:534-541
         // When the Bioseq's own taxid is zero, walk `s_GetTaxId` and append an `org` descriptor
         // when non-zero.
         let mut extra_taxid = None;
         if bioseq_own_taxid(&slot.descr) == 0 {
-            let inherited = s_get_taxid(&slot.descr, self.ancestor_descrs(slot.parent_set));
+            let inherited = s_get_taxid(&slot.descr, &ancestors);
             if inherited != 0 {
                 extra_taxid = Some(inherited);
             }
@@ -385,19 +377,6 @@ impl SeqEntrySource {
         if let Some(taxid) = extra_taxid {
             descr_taxids.push(taxid);
         }
-        // `x_BuildDeflinesFromBioseq` takes the last title descriptor on the Bioseq.
-        let title = slot
-            .descr
-            .iter()
-            .rev()
-            .find_map(|desc| match as_choice(desc) {
-                Some((idx, Value::Str(text))) if idx == member::seqdesc::TITLE.index() => {
-                    Some(text.clone())
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-
         let hist_old_id = slot
             .inst
             .member(member::seq_inst::HIST.index())
@@ -452,12 +431,32 @@ impl SeqEntrySource {
 /// or any ancestor set, so `generate_defline_core` never calls any `DeflineFeatures` method and
 /// `start_entry` has no segmented-set master.
 ///
+/// The walk keeps one cursor over the children of each open `Bioseq-set` (as deep as the sets
+/// nest, not as wide as they are): an entry of one Bioseq allocates nothing.
+///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-930,3263-3414,3928-4107
 /// NCBI reference (598d8ae6): c++/src/objmgr/tse_info.cpp:782-821
 fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
     const SEGSET: i32 = 2;
-    let mut stack: Vec<(&Value, bool, bool)> = vec![(root, is_set, false)];
-    while let Some((node, node_is_set, anc_has_source)) = stack.pop() {
+    // `(children left, whether the set or an ancestor has a source)` of each open set.
+    let mut open: Vec<(std::slice::Iter<'_, Value>, bool)> = Vec::new();
+    let mut next = Some((root, is_set, false));
+    loop {
+        let (node, node_is_set, anc_has_source) = match next.take() {
+            Some(node) => node,
+            None => {
+                let Some((children, has_source)) = open.last_mut() else {
+                    return false;
+                };
+                match children.next() {
+                    Some(child) => (child, false, *has_source),
+                    None => {
+                        open.pop();
+                        continue;
+                    }
+                }
+            }
+        };
         if node_is_set {
             if matches!(
                 node.member(member::bioseq_set::CLASS.index()),
@@ -494,16 +493,14 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
                 .member(member::bioseq_set::SEQ_SET.index())
                 .and_then(as_list)
             {
-                for child in children {
-                    stack.push((child, false, set_has_source));
-                }
+                open.push((children.iter(), set_has_source));
             }
         } else {
             let Some((choice, inner)) = as_choice(node) else {
                 continue;
             };
             if choice == member::seq_entry::SET.index() {
-                stack.push((inner, true, anc_has_source));
+                next = Some((inner, true, anc_has_source));
                 continue;
             }
             if choice != member::seq_entry::SEQ.index() {
@@ -514,7 +511,6 @@ fn entry_needs_feature_index(root: &Value, is_set: bool) -> bool {
             }
         }
     }
-    false
 }
 
 /// Whether one `Bioseq` value can query [`TseFeatureIndex`] (`entry_needs_feature_index`).
@@ -773,21 +769,60 @@ pub(crate) fn null_pointer(muted: bool) -> WriteDbError {
 /// NCBI's does, the volumes written so far kept (`WriteDbError::Exception`, `WriteDbError::Std`,
 /// `WriteDbError::Native`, the failed write's silent end among them); what LOSAT refuses is
 /// `WriteDbError::Unsupported`, which leaves no volume (`makeblastdb::is_losat_error`).
-fn join_scope(object: V<'_>, is_set: bool, warn: Warn<'_>) -> Result<(), WriteDbError> {
+///
+/// The posts up to phase I are written here; those of phase I and its end wait in the `PhaseI`
+/// returned, which `SeqEntrySource::from_root` finishes after the segmented-set master's posts
+/// (`TseFeatureIndex::start_entry`), as NCBI builds `CMasterSeqSegments` between the attach and
+/// phase I (`Indexed::phase_i`). A run that ends before phase I ends here.
+fn join_scope(object: V<'_>, is_set: bool, warn: Warn<'_>) -> Result<PhaseI, WriteDbError> {
     let muted = main_diag_failbit();
     let indexed = annot_index::index_object(object, is_set, muted).map_err(refused)?;
-    let posts = indexed.posts.text();
-    if !posts.is_empty() {
-        warn(posts.strip_suffix(b"\n").unwrap_or(&posts));
+    let mut posts = indexed.posts;
+    let (at, muted_at_phase_i) = indexed.phase_i.unwrap_or((posts.len(), indexed.muted));
+    let phase_i_posts = posts.split_off(at);
+    let mut end = indexed.end;
+    PhaseI {
+        posts,
+        muted: muted_at_phase_i,
+        end: if indexed.phase_i.is_none() {
+            end.take()
+        } else {
+            None
+        },
     }
-    if indexed.muted {
-        set_main_diag_failbit();
-    }
-    match indexed.end {
-        None => Ok(()),
-        Some(End::Exception(e)) => Err(WriteDbError::Exception(e)),
-        Some(End::Std(what)) => Err(WriteDbError::Std(what.to_string())),
-        Some(end) => Err(WriteDbError::Native(end.native())),
+    .finish(warn)?;
+    Ok(PhaseI {
+        posts: phase_i_posts,
+        muted: indexed.muted,
+        end,
+    })
+}
+
+/// Posts of the object manager's step with the stream's state after them and the end of the run
+/// they lead to, written by `finish` (`join_scope`).
+struct PhaseI {
+    posts: Posts,
+    muted: bool,
+    end: Option<End>,
+}
+
+impl PhaseI {
+    /// Writes the posts, leaves the stream failed where they did, and ends the run where the step
+    /// does: its exception as NCBI's (`join_scope`).
+    fn finish(self, warn: Warn<'_>) -> Result<(), WriteDbError> {
+        let posts = self.posts.text();
+        if !posts.is_empty() {
+            warn(posts.strip_suffix(b"\n").unwrap_or(&posts));
+        }
+        if self.muted {
+            set_main_diag_failbit();
+        }
+        match self.end {
+            None => Ok(()),
+            Some(End::Exception(e)) => Err(WriteDbError::Exception(e)),
+            Some(End::Std(what)) => Err(WriteDbError::Std(what.to_string())),
+            Some(end) => Err(WriteDbError::Native(end.native())),
+        }
     }
 }
 
@@ -919,8 +954,8 @@ fn bioseq_own_taxid(descr: &[Value]) -> i32 {
 /// `source` or `org` descriptor found (even if 0).
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:367-389
-fn s_get_taxid(bio_descr: &[Value], ancestors: Vec<&[Value]>) -> i32 {
-    for level in std::iter::once(bio_descr).chain(ancestors) {
+fn s_get_taxid(bio_descr: &[Value], ancestors: &[&[Value]]) -> i32 {
+    for level in std::iter::once(bio_descr).chain(ancestors.iter().copied()) {
         for (tag, inner) in level.iter().filter_map(as_choice) {
             if tag == member::seqdesc::SOURCE.index() {
                 return inner

@@ -2,8 +2,10 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2123-2147,2798-3446
 
+use std::borrow::Cow;
+
 use super::flags::{genome, mol_info, DeflineFeatures, DeflineInput};
-use super::html::{contains_bytes, find_nocase_rev, trim_end_of};
+use super::html::{contains_bytes, find_nocase_rev, trim_end_of, Narrow};
 
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3431-3446
 pub(super) const TPA_PREFIXES: [&str; 14] = [
@@ -276,7 +278,10 @@ pub(super) fn set_suffix(
         kind.extend_from_slice(format!(", {pieces} unordered pieces").as_bytes());
     }
 
-    let mut suffix = Vec::with_capacity(study.len() + kind.len() + comp.len() + 2);
+    if study.is_empty() && comp.is_empty() {
+        return kind;
+    }
+    let mut suffix = Vec::with_capacity(study.len() + 2 + kind.len() + comp.len());
     if !study.is_empty() {
         suffix.push(b' ');
         suffix.extend_from_slice(study);
@@ -361,11 +366,11 @@ pub(super) fn append_protein_org_suffix(
 }
 
 /// Full `CDeflineGenerator::x_AdjustProteinTitleSuffix` (used by both database/FASTA callers and
-/// full ASN.1 Bioseqs).
+/// full ASN.1 Bioseqs). A borrowed `title` is copied only where the suffix is rewritten.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3414
 pub(super) fn adjust_protein_title_suffix_full(
-    title: &mut Vec<u8>,
+    title: &mut Cow<'_, [u8]>,
     inp: &DeflineInput<'_>,
     feats: Option<&dyn DeflineFeatures>,
 ) {
@@ -386,7 +391,7 @@ pub(super) fn adjust_protein_title_suffix_full(
         tpos = title_ends_in_organism(title, &binomial);
         if tpos.is_none() && inp.is_cross_kingdom {
             if let Some(pos) = find_nocase_rev(title, b"][") {
-                title.truncate(pos + 1);
+                title.keep(0, pos + 1);
                 trim_end_of(title, b".,;~ ");
                 tpos = title_ends_in_organism(title, inp.taxname);
             }
@@ -396,6 +401,7 @@ pub(super) fn adjust_protein_title_suffix_full(
         return;
     };
 
+    let title = title.to_mut();
     title.truncate(tpos);
     trim_end_of(title, b".,;~ ");
 
@@ -441,5 +447,7 @@ pub(super) fn adjust_protein_title_suffix(title: &mut Vec<u8>, taxname: &[u8]) {
         taxname,
         ..DeflineInput::default()
     };
-    adjust_protein_title_suffix_full(title, &inp, None);
+    let mut adjusted = Cow::Borrowed(&title[..]);
+    adjust_protein_title_suffix_full(&mut adjusted, &inp, None);
+    *title = adjusted.into_owned();
 }

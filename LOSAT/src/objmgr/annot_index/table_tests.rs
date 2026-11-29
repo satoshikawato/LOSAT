@@ -25,6 +25,7 @@ fn indexer() -> Indexer<'static> {
         muted: false,
         caches: Caches::default(),
         handles: Default::default(),
+        phase_i: None,
     }
 }
 

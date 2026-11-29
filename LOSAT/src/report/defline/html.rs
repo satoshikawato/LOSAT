@@ -4,6 +4,8 @@
 //! NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4221-4618,6711-7172
 //! NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:219-312
 
+use std::borrow::Cow;
+
 use crate::ncbi_str::replace_in_place;
 
 use super::UnknownEncoding;
@@ -70,14 +72,18 @@ const NCBI_HTML_ENTITIES: [(u32, &str); 280] = [
 ];
 
 /// `NStr::HtmlDecode` of `text` with its default `eEncoding_Unknown`: the decoded bytes and
-/// whether a character reference was decoded.
+/// whether a character reference was decoded. An ASCII or UTF-8 text without `&` (where every
+/// character reference starts) decodes to itself and is returned borrowed.
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:4523-4618
 /// NCBI reference (598d8ae6): c++/include/corelib/ncbistr.hpp:5729-5759
-pub(super) fn html_decode(text: &[u8]) -> Result<(Vec<u8>, bool), UnknownEncoding> {
+pub(super) fn html_decode(text: &[u8]) -> Result<(Cow<'_, [u8]>, bool), UnknownEncoding> {
     let encoding = guess_encoding(text);
     if encoding == Encoding::Unknown {
         return Err(UnknownEncoding);
+    }
+    if matches!(encoding, Encoding::Ascii | Encoding::Utf8) && !text.contains(&b'&') {
+        return Ok((Cow::Borrowed(text), false));
     }
     let mut decoded = Vec::with_capacity(text.len());
     let mut char_refs = false;
@@ -162,7 +168,7 @@ pub(super) fn html_decode(text: &[u8]) -> Result<(Vec<u8>, bool), UnknownEncodin
             _ => append_as_utf8(&mut decoded, ch, encoding),
         }
     }
-    Ok((decoded, char_refs))
+    Ok((Cow::Owned(decoded), char_refs))
 }
 
 /// NCBI's `EEncoding` values that `CUtf8::GuessEncoding` returns.
@@ -180,6 +186,10 @@ pub(super) enum Encoding {
 ///
 /// NCBI reference (598d8ae6): c++/src/corelib/ncbistr.cpp:6711-6769
 pub(super) fn guess_encoding(src: &[u8]) -> Encoding {
+    // A byte below 0x80 changes no flag (each test reads a byte above 0x7F or a pending `more`).
+    if src.is_ascii() {
+        return Encoding::Ascii;
+    }
     let mut more = 0;
     let (mut cp1252, mut iso1, mut ascii, mut utf8, mut cesu8) = (true, true, true, true, false);
     for (index, &ch) in src.iter().enumerate() {
@@ -305,20 +315,54 @@ fn append_char(out: &mut Vec<u8>, ch: u32) {
     }
 }
 
+/// A title that the trims below narrow in place: an owned `Vec`, or a `Cow` that stays borrowed
+/// (no copy of a title that a trim only shortens).
+pub(super) trait Narrow {
+    fn bytes(&self) -> &[u8];
+    /// Keeps `text[start..end]`.
+    fn keep(&mut self, start: usize, end: usize);
+}
+
+impl Narrow for Vec<u8> {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn keep(&mut self, start: usize, end: usize) {
+        self.truncate(end);
+        self.drain(..start);
+    }
+}
+
+impl Narrow for Cow<'_, [u8]> {
+    fn bytes(&self) -> &[u8] {
+        self
+    }
+    fn keep(&mut self, start: usize, end: usize) {
+        match self {
+            Cow::Borrowed(text) => *text = &text[start..end],
+            Cow::Owned(text) => text.keep(start, end),
+        }
+    }
+}
+
 /// Removes trailing bytes in `chars`, preserving a slice composed solely of `chars`.
-pub(super) fn trim_end_of(text: &mut Vec<u8>, chars: &[u8]) {
-    if let Some(pos) = text.iter().rposition(|byte| !chars.contains(byte)) {
-        text.truncate(pos + 1);
+pub(super) fn trim_end_of(text: &mut impl Narrow, chars: &[u8]) {
+    if let Some(pos) = text.bytes().iter().rposition(|byte| !chars.contains(byte)) {
+        text.keep(0, pos + 1);
     }
 }
 
 /// Removes leading ASCII space bytes; a slice of spaces only becomes empty.
-pub(super) fn trim_leading_spaces(text: &mut Vec<u8>) {
+pub(super) fn trim_leading_spaces(text: &mut impl Narrow) {
+    let len = text.bytes().len();
     let first = text
+        .bytes()
         .iter()
         .position(|&byte| byte != b' ')
-        .unwrap_or(text.len());
-    text.drain(..first);
+        .unwrap_or(len);
+    if first != 0 {
+        text.keep(first, len);
+    }
 }
 
 /// C-locale `isspace`: space and HT..CR.

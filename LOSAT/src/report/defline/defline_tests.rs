@@ -10,7 +10,7 @@ fn title_before_decoding_of(
     ids: &BioseqFacts,
 ) -> Vec<u8> {
     let inp = ids.to_defline_input(title, protein, leave_prefix_suffix);
-    build_main_title_before_decoding(&inp, None).0
+    build_main_title_before_decoding(&inp, None).0.into_owned()
 }
 
 fn source_title(protein: bool, ids: &BioseqFacts) -> Vec<u8> {
@@ -1093,4 +1093,19 @@ fn prefix_and_suffix_inspect_pre_decoded_main_title() {
     };
     let out_unver = super::generate_defline_core(&inp_unver, None).unwrap();
     assert_eq!(out_unver.text, b"UNVERIFIED: UNVERIFIED test sequence");
+}
+
+#[test]
+fn every_tpa_prefix_starts_with_m_t_or_u() {
+    // `build_main_title_before_decoding` looks for the prefixes only in a title whose first byte
+    // is one of these (ASCII case aside).
+    for prefix in super::prefix_suffix::TPA_PREFIXES {
+        assert!(
+            matches!(
+                prefix.as_bytes()[0].to_ascii_uppercase(),
+                b'M' | b'T' | b'U'
+            ),
+            "{prefix}"
+        );
+    }
 }

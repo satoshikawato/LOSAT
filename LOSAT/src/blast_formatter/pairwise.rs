@@ -26,9 +26,9 @@ use anyhow::Result;
 
 use super::refusals::PAIRWISE_FORMATS;
 use super::tabular::{
-    formatter_matrix, prefetch_reads, query_sets_taxon, read_bioseq, read_bioseq_map, set_titles,
-    BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink, ScopeBioseqs,
-    SubjectSource, Subjects,
+    formatter_matrix, prefetch_subjects, query_sets_taxon, read_bioseq, read_bioseq_map,
+    set_titles, BioseqRecords, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
+    ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -42,7 +42,7 @@ use crate::config::ScoringMatrix;
 use crate::report::archive::read::options::EProgram;
 use crate::report::archive::read::request::{Queries, Request};
 use crate::report::archive::read::results::{MaskRange, Results};
-use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::archive::read::Stop;
 use crate::report::db_subject::{HitLoad, HitLoads, ParsedSubject};
 use crate::report::defline::SourceTaxname;
 use crate::report::ostream::{ReportWrite, Site};
@@ -216,24 +216,20 @@ pub(super) fn print_object(
     let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
     let mut subjects = Subjects::default();
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
-    // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match &prefetch_limit {
-        Ok(None) | Ok(Some(i32::MAX)) => true,
-        Ok(Some(0)) => false,
-        Ok(Some(limit)) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(*limit),
-        Err(_) => false,
+    // A limit that is no integer: no prefetch, the report ends where it is converted.
+    let prefetch = match &prefetch_limit {
+        Ok(limit) => prefetch_subjects(
+            *limit,
+            sets,
+            alignments,
+            &mut subjects,
+            inputs,
+            &scope,
+            PAIRWISE_FORMATS,
+        )?,
+        Err(_) => None,
     };
-    let prefetched = prefetches && prefetch_reads(sets, alignments, PAIRWISE_FORMATS)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
-            }
-        }
-    }
+    let prefetched = prefetch == Some(true);
     let prefetched_subjects = subjects.sources.len();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:617-656
@@ -603,7 +599,7 @@ pub(super) fn print_object(
     prefetch_limit?;
     {
         let mut sink = cell.sink.borrow_mut();
-        if prefetches && !prefetched {
+        if prefetch == Some(false) {
             sink.post(&prefetch_warning_of(None));
         }
         sink.post(&load_texts);

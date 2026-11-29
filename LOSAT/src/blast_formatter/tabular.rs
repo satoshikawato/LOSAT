@@ -1147,28 +1147,16 @@ pub(super) fn print_object(
     let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
     let mut subjects = Subjects::default();
 
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
-    // `BlastFormatter_PreFetchSequenceData`: unless `PRE_FETCH_SEQS_LIMIT` is 0 or below the
-    // count of the object's Seq-aligns (`INT_MAX` always loads), the ids and ranges of every
-    // Seq-align as the archive holds it (`prefetch_reads`), then the loads of their subjects.
-    // One of NCBI's exceptions there ends the reads: NCBI posts its warning and loads nothing
-    // (the rows load their subjects).
-    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
-    let prefetches = match prefetch_limit {
-        None | Some(i32::MAX) => true,
-        Some(0) => false,
-        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-    };
-    let prefetched =
-        prefetches && prefetch_reads(sets, alignments, super::refusals::TABULAR_FORMATS)?;
-    if prefetched {
-        for set in sets {
-            for &align in &alignments[set.clone()] {
-                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
-                subjects.index_of(inputs, &scope, id)?;
-            }
-        }
-    }
+    let prefetch = prefetch_subjects(
+        prefetch_limit,
+        sets,
+        alignments,
+        &mut subjects,
+        inputs,
+        &scope,
+        super::refusals::TABULAR_FORMATS,
+    )?;
+    let prefetched = prefetch == Some(true);
     let prefetched_subjects = subjects.sources.len();
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
@@ -1352,7 +1340,7 @@ pub(super) fn print_object(
         };
 
     print_prolog(sink)?;
-    if prefetches && !prefetched {
+    if prefetch == Some(false) {
         sink.post(&prefetch_warning_of(None));
     }
     sink.post(&load_texts);
@@ -1790,6 +1778,50 @@ fn post_row_texts(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
+/// `BlastFormatter_PreFetchSequenceData` of one object, for every writer that prefetches
+/// (structured, tabular, pairwise): unless `PRE_FETCH_SEQS_LIMIT` (`limit`; `INT_MAX` loads as
+/// no value does, `s_PreFetchSeqs`) is 0 or below the count of the object's Seq-aligns, the ids
+/// and ranges of every Seq-align as the archive holds it (`prefetch_reads`), then the loads of
+/// their subjects in the Seq-aligns' order (`Subjects::index_of`). A subject id that no Bioseq of
+/// an object without a database holds (`ScopeBioseqs::holds_none`) loads nothing and throws
+/// nothing there: only a row or an alignment that reads it meets it (where the hit list cuts it,
+/// NCBI writes the rest; probe 5A2-3 M2). `None` where the prefetch is off, `Some(false)` where
+/// one of NCBI's exceptions ends the reads (NCBI posts its warning and loads nothing; the rows
+/// load their subjects), `Some(true)` where it loaded them.
+pub(super) fn prefetch_subjects<'db>(
+    limit: Option<i32>,
+    sets: &[std::ops::Range<usize>],
+    alignments: &[V<'_>],
+    subjects: &mut Subjects<'db>,
+    inputs: &ObjectInputs<'db>,
+    scope: &ScopeBioseqs<'_, '_>,
+    formats: &'static str,
+) -> Result<Option<bool>> {
+    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
+    let on = match limit {
+        None | Some(i32::MAX) => true,
+        Some(0) => false,
+        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
+    };
+    if !on {
+        return Ok(None);
+    }
+    if !prefetch_reads(sets, alignments, formats)? {
+        return Ok(Some(false));
+    }
+    for set in sets {
+        for &align in &alignments[set.clone()] {
+            let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
+            if inputs.database.is_none() && scope.holds_none(id) {
+                continue;
+            }
+            subjects.index_of(inputs, scope, id)?;
+        }
+    }
+    Ok(Some(true))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690

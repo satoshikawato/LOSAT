@@ -25,7 +25,7 @@ use super::pairwise::{pairwise_covered, subject_range};
 use super::refusals::STRUCTURED_FORMATS;
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    prefetch_maps, prefetch_reads, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
+    prefetch_maps, prefetch_subjects, set_titles, BioseqKey, LetterCache, LetterEnd, MadeMaps,
     ObjectInputs, QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -43,7 +43,6 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram};
 use crate::report::archive::read::queries::RenderError;
 use crate::report::archive::read::request::{Bioseq, Queries, Request, Subject};
 use crate::report::archive::read::results::{MaskRange, Results};
-use crate::report::archive::read::seq_align_id;
 use crate::report::blast_xml::matrix::{unsupported_score_matrix, FormattingMatrix};
 use crate::report::blast_xml::records::{
     HitTaxonomy, QueryMask, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
@@ -636,24 +635,16 @@ impl Document {
         };
 
         let mut subjects = Subjects::default();
-        let seq_aligns: usize = sets.iter().map(Range::len).sum();
-        let prefetches = match prefetch_limit {
-            None | Some(i32::MAX) => true,
-            Some(0) => false,
-            Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
-        };
-        let prefetched = prefetches && prefetch_reads(sets, alignments, STRUCTURED_FORMATS)?;
-        if prefetched {
-            for set in sets {
-                for &align in &alignments[set.clone()] {
-                    let id = seq_align_id(align, 1).map_err(stop_error)?;
-                    if inputs.database.is_none() && scope.holds_none(id) {
-                        continue;
-                    }
-                    subjects.index_of(&inputs, &scope, id)?;
-                }
-            }
-        }
+        let prefetch = prefetch_subjects(
+            prefetch_limit,
+            sets,
+            alignments,
+            &mut subjects,
+            &inputs,
+            &scope,
+            STRUCTURED_FORMATS,
+        )?;
+        let prefetched = prefetch == Some(true);
         let prefetched_subjects = subjects.sources.len();
         // The sequence maps that NCBI's scope has made where a `Hit` reads its subject's length
         // (`hit_subject`): the prefetch's, then those of each HSP's rows
@@ -744,7 +735,7 @@ impl Document {
         } else {
             Vec::new()
         };
-        if prefetches && !prefetched {
+        if prefetch == Some(false) {
             post_line(output, diag, &prefetch_warning_of(None));
         }
         post_line(output, diag, &load_texts);

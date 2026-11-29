@@ -208,6 +208,9 @@ fn index_header(num_vols: u32, num_index: u32, num_gis: u32, desc: &[u8], date: 
 pub(crate) struct GiMask {
     /// `m_MaskName`: empty after a close without GIs.
     name: Vec<u8>,
+    /// The path under which its files are made: `name`, or where the run's files place them
+    /// (`GiMasks::add`).
+    path: Vec<u8>,
     max_file_size: u64,
     /// `m_DFile`, `m_DFile_LE`.
     data: [GiMaskData; 2],
@@ -221,6 +224,8 @@ pub(crate) struct GiMask {
     dates: [Vec<u8>; 2],
     /// `m_GiOffset`.
     gi_offset: Vec<GiOffset>,
+    /// The data volumes closed for the next one, by name: those that a record created.
+    closed_volumes: Vec<Vec<u8>>,
 }
 
 impl GiMask {
@@ -229,25 +234,39 @@ impl GiMask {
     /// The files of the algorithm `name` with the description `desc`; `dates` are the dates of
     /// the `.gmi` and the `.gni` file (the current time as `CTime` text, which each of NCBI's
     /// constructors reads; the caller reads them in that order).
+    #[cfg(test)]
     pub(crate) fn new(name: &[u8], desc: &[u8], max_file_size: u64, dates: [Vec<u8>; 2]) -> Self {
+        Self::new_at(name, name, desc, max_file_size, dates)
+    }
+
+    /// `new` whose files are made under `path` (`GiMasks::add`).
+    fn new_at(
+        name: &[u8],
+        path: &[u8],
+        desc: &[u8],
+        max_file_size: u64,
+        dates: [Vec<u8>; 2],
+    ) -> Self {
         Self {
             name: name.to_vec(),
+            path: path.to_vec(),
             max_file_size,
             data: [
-                GiMaskData::new(name, "gmd", 0, max_file_size, false),
-                GiMaskData::new(name, "gnd", 0, max_file_size, true),
+                GiMaskData::new(path, "gmd", 0, max_file_size, false),
+                GiMaskData::new(path, "gnd", 0, max_file_size, true),
             ],
             offset_files: [
-                WriteDbFile::lazy_unindexed(name, "gmo", max_file_size),
-                WriteDbFile::lazy_unindexed(name, "gno", max_file_size),
+                WriteDbFile::lazy_unindexed(path, "gmo", max_file_size),
+                WriteDbFile::lazy_unindexed(path, "gno", max_file_size),
             ],
             index_files: [
-                WriteDbFile::lazy_unindexed(name, "gmi", max_file_size),
-                WriteDbFile::lazy_unindexed(name, "gni", max_file_size),
+                WriteDbFile::lazy_unindexed(path, "gmi", max_file_size),
+                WriteDbFile::lazy_unindexed(path, "gni", max_file_size),
             ],
             desc: desc.to_vec(),
             dates,
             gi_offset: Vec::new(),
+            closed_volumes: Vec::new(),
         }
     }
 
@@ -282,7 +301,10 @@ impl GiMask {
             for (data, (extension, le)) in self.data.iter_mut().zip([("gmd", false), ("gnd", true)])
             {
                 data.file.close();
-                *data = GiMaskData::new(&self.name, extension, index, self.max_file_size, le);
+                if data.file.created() {
+                    self.closed_volumes.push(data.file.filename().to_vec());
+                }
+                *data = GiMaskData::new(&self.path, extension, index, self.max_file_size, le);
             }
         }
         let (volume, offset) = self.data[0].offset();
@@ -327,6 +349,18 @@ impl GiMask {
             file.close();
         }
     }
+
+    /// The files of the algorithm that a record or the close created, appended to `files`
+    /// (`GiMasks::files`).
+    fn files(&self, files: &mut Vec<Vec<u8>>) {
+        files.extend(self.closed_volumes.iter().cloned());
+        let open = self.data.iter().map(|data| &data.file);
+        for file in open.chain(&self.offset_files).chain(&self.index_files) {
+            if file.created() {
+                files.push(file.filename().to_vec());
+            }
+        }
+    }
 }
 
 /// `m_GiMasks` and `m_MaskAlgoMap` of `CWriteDB_Impl`: the GI masks of a build with `-gi_mask`,
@@ -343,19 +377,21 @@ pub(crate) struct GiMasks {
 impl GiMasks {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1453-1456
     /// The registration of the algorithm `algorithm_id` (`RegisterMaskAlgorithm` with
-    /// `m_UseGiMask`): its files under `name`.
+    /// `m_UseGiMask`): its files under `name`, made under `path` (`name`, or where the run's files
+    /// place them, `report::run_files::OpenFiles::place`).
     pub(crate) fn add(
         &mut self,
         algorithm_id: i32,
         name: &[u8],
+        path: &[u8],
         desc: &[u8],
         max_file_size: u64,
         dates: [Vec<u8>; 2],
     ) {
         self.algo_map.insert(algorithm_id, self.masks.len());
-        self.places.push(files_place(name));
+        self.places.push(files_place(path));
         self.masks
-            .push(GiMask::new(name, desc, max_file_size, dates));
+            .push(GiMask::new_at(name, path, desc, max_file_size, dates));
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1391-1397
@@ -402,6 +438,14 @@ impl GiMasks {
     /// `GetName` of every GI mask, in the order of registration.
     pub(crate) fn names(&self) -> impl Iterator<Item = &[u8]> {
         self.masks.iter().map(GiMask::name)
+    }
+
+    /// The files that the GI masks created, appended to `files`
+    /// (`mask_data::MaskWriter::gi_mask_files`).
+    pub(crate) fn files(&self, files: &mut Vec<Vec<u8>>) {
+        for mask in &self.masks {
+            mask.files(files);
+        }
     }
 }
 

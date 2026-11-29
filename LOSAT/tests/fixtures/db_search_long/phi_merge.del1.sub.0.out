@@ -1,0 +1,167 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 5,000,056 total letters
+
+Results from round 1
+
+
+Query= pz_del1_q
+
+Length=175
+3 occurrence(s) of pattern: 
+C-W-H-X(1,2)-X at position(s) 1, 1, 171 of query sequence
+pattern probability=5.62999e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                             326     3e-98
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                             324     1e-97
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                              1.0    2.9  
+
+
+
+Significant alignments for pattern occurrence 1 at position 1
+
+> pz_del1_s
+Length=5000056
+
+ Score = -1.0 bits (-1),  Expect = 0.0
+ Identities = 176/177 (99%), Positives = 176/177 (99%), Gaps = 1/177 (1%)
+
+pattern           *****                                                       
+Query    1        CWHWW-MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  59
+                  CWHWW MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  4999940
+
+Query    60       KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  119
+                  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP
+Sbjct    4999941  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  5000000
+
+Query    120      LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK   175
+                  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK 
+Sbjct    5000001  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK   5000056
+
+
+ Score = 326 bits (856),  Expect = 3e-98
+ Identities = 175/176 (99%), Positives = 175/176 (99%), Gaps = 1/176 (1%)
+
+pattern           *****                                                       
+Query    1        CWHWW-MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  59
+                  CWHWW MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  4999940
+
+Query    60       KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  119
+                  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP
+Sbjct    4999941  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  5000000
+
+Query    120      LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000001  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 1
+
+> pz_del1_s
+Length=5000056
+
+ Score = 324 bits (851),  Expect = 1e-97
+ Identities = 174/176 (99%), Positives = 174/176 (99%), Gaps = 1/176 (1%)
+
+pattern           ******                                                      
+Query    1        CWHWWM-GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  59
+                  CWHWW  GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDG  4999940
+
+Query    60       KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  119
+                  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP
+Sbjct    4999941  KAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMP  5000000
+
+Query    120      LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000001  LAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+ Score = 324 bits (850),  Expect = 1e-97
+ Identities = 174/177 (98%), Positives = 174/177 (98%), Gaps = 3/177 (2%)
+
+pattern           ******                                                      
+Query    1        CWHWWM--GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYD  58
+                  CWHWW   GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYD
+Sbjct    4999881  CWHWW-WMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYD  4999939
+
+Query    59       GKAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGM  118
+                  GKAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGM
+Sbjct    4999940  GKAFTRPSILTEHQLSVHQGLRAFQKAFTRPSILTEHQLSVHQGLRAFQMGGEVLNNEGM  4999999
+
+Query    119      PLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  PLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000000  PLAELKQETIPISRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+
+
+Significant alignments for pattern occurrence 3 at position 171
+
+> pz_del1_s
+Length=5000056
+
+ Score =  1.0 bits (1),  Expect = 2.9
+ Identities = 6/17 (35%), Positives = 7/17 (41%), Gaps = 6/17 (35%)
+
+pattern                      ******
+Query    160      DGKAFTRPSILCWH-KK  175
+                  DG+ F      CWH   
+Sbjct    4999875  DGEEFD-----CWHWWW  4999886
+
+
+ Score =  1.0 bits (1),  Expect = 2.9
+ Identities = 6/16 (38%), Positives = 7/16 (44%), Gaps = 5/16 (31%)
+
+pattern                      *****
+Query    160      DGKAFTRPSILCWHKK  175
+                  DG+ F      CWH  
+Sbjct    4999875  DGEEFD-----CWHWW  4999885
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 5000051
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 5,000,056
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

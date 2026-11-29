@@ -163,11 +163,9 @@ pub fn decode_full_in(record: &[u8], path: &Path, set: &mut DeflineSet) -> Resul
 /// Seq-id or title is decoded). An empty record counts as holding one (no read of NCBI's was seen
 /// on it; LOSAT reads it as before), and so does a line whose members are not those NCBI's read
 /// takes in order: one without the `seqid` member, which is mandatory, or with a member out of
-/// order. NCBI's read of such a set fails there (`objistr.cpp` ExpectedMember, the read check of
-/// `SERIAL_VERIFY_DATA_READ`), which the full read of the record reports where NCBI does: NCBI's
-/// error, or LOSAT's refusal under a setting that turns the check off
-/// (`SeqDb::refuse_unchecked_reads`). The reader's error of a record that is no valid encoding up
-/// to there.
+/// order. NCBI's read of such a set fails there (`objistr.cpp` ExpectedMember), which the full
+/// read of the record reports where NCBI does. The reader's error of a record that is no valid
+/// encoding up to there.
 pub fn holds_a_seqid(record: &[u8], path: &Path) -> Result<bool, SeqDbError> {
     if record.is_empty() {
         return Ok(true);

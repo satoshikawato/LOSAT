@@ -74,8 +74,7 @@ fn identifier(name: &str) -> String {
 /// The `CUnassignedMember` exception of `C<type>::Get<member>()` on a SEQUENCE of
 /// `module::type` whose `member` is not set.
 // NCBI reference (598d8ae6): c++/src/serial/serialobject.cpp:266-306
-// (`x_GetVerifyData` is `eSerialVerifyData_Yes` unless `SERIAL_VERIFY_DATA_GET` says otherwise,
-// which LOSAT's rpsbproc rejects: `reader_variable`.)
+// (`x_GetVerifyData` defaults to `eSerialVerifyData_Yes`.)
 pub(crate) fn unassigned_member(module: &str, type_name: &str, member: &str) -> ProcessError {
     ProcessError::Exception(NcbiException::new(
         UNASSIGNED_MEMBER,

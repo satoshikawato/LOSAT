@@ -765,7 +765,7 @@ impl BlastnDatabase {
     ) -> Result<crate::report::diag_log::Posts> {
         let subjects: Vec<shared::PrefetchSubject<'_>> =
             Self::prefetch_subjects(titles, hit_lists, gapped, SubjectFetch::Every).collect();
-        let loads = shared::walk_prefetch(&self.taxdb, run, &subjects);
+        let loads = shared::walk_prefetch(&self.taxdb, run, &subjects, queries);
         shared::batch_prefetch(
             &self.db,
             &self.taxdb,

@@ -9824,14 +9824,21 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     Ok(posts)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-318
 /// The subjects `subjects` of a query batch's prefetch (BLASTN's and TBLASTX's, whose
 /// Seq-aligns can flip, [`PrefetchSubject::flipped`]) with what the prefetch gives for each
 /// Seq-align id in the run's one walk (`run`, `RunLoads::prefetched` after the run's record on
-/// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`].
+/// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`]. The walk is of the batch's own
+/// scope (`queries`' batch: its first query in the call, as the record names it,
+/// [`TaxdbRun::note_loaded`]): NCBI's batch loop resets the scope after each batch, so the
+/// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
+/// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
+/// ord-hold, `report::db_subject::WalkOrder`).
 pub(crate) fn walk_prefetch<'s>(
     taxdb: &TaxdbRun,
     run: &crate::report::db_subject::RunLoads,
     subjects: &[PrefetchSubject<'s>],
+    queries: &PrefetchQueries<'_>,
 ) -> Vec<PrefetchSubject<'s>> {
     // Each sequence once (TBLASTX gives one for each HSP).
     let set: std::collections::BTreeMap<usize, &crate::report::db_subject::ParsedSubject> =
@@ -9839,7 +9846,7 @@ pub(crate) fn walk_prefetch<'s>(
             .iter()
             .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
             .collect();
-    let answers = run.prefetched(taxdb.loads_before(None), set);
+    let answers = run.prefetched(taxdb.loads_before(Some(queries.error_query)), set);
     subjects
         .iter()
         .map(|&subject| PrefetchSubject {

@@ -1242,7 +1242,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        loaded_before_batch: Default::default(),
+        written_batch: Default::default(),
         parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,

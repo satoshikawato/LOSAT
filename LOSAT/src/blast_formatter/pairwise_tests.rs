@@ -132,3 +132,74 @@ fn stream_out_forwards_regions_flushes_and_badbit_to_the_sink() {
         vec!["site:alignments", "write", "flush", "site:report", "badbit"]
     );
 }
+
+fn translated_query_hit(row: &str, ends: (usize, usize), frame: i8) -> PairwiseHit {
+    PairwiseHit {
+        hit: crate::common::Hit {
+            identity: 100.0,
+            length: row.len(),
+            mismatch: 0,
+            gapopen: 0,
+            q_start: ends.0,
+            q_end: ends.1,
+            s_start: 1,
+            s_end: row.len(),
+            e_value: 1e-5,
+            bit_score: 30.0,
+            num_ident: row.len(),
+            query_frame: i32::from(frame),
+            query_length: 30,
+            q_idx: 0,
+            s_idx: 0,
+            raw_score: 60,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: row.len(),
+        },
+        query_seq: Some(row.to_string()),
+        subject_seq: Some(row.to_string()),
+        query_frame: Some(frame),
+        subject_frame: None,
+        positives: Some(row.len()),
+        gaps: Some(0),
+        subject_length: Some(row.len()),
+        subject_title: None,
+        comp_adjust_method: None,
+        sum_n: None,
+        subject_stored_gaps: Vec::new(),
+        query_stored_gaps: Vec::new(),
+        query_case: Default::default(),
+        seqalign_num_ident: 0,
+        edge: crate::report::pairwise::PairwiseEdge::Normal,
+    }
+}
+
+// A translated query's row shows the masks of its own frame (record nucleotides, three a
+// residue), as the searches' rows do; a mask of another frame never shows. Under `-html` every
+// row's masks are kept, in the rows' order.
+#[test]
+fn translated_rows_show_the_masks_of_their_frame() {
+    // Nucleotides 3..=8 (0-based) of frame 1 are residues 1 and 2 of the row of 1..=30.
+    let masks = [(3, 8, 1), (0, 29, 2)];
+    let mut hits = vec![
+        translated_query_hit("ACDEFGHIKL", (1, 30), 1),
+        translated_query_hit("ACDEFGHIK", (2, 28), 2),
+    ];
+    let mut html = Vec::new();
+    blastx_row_masks(&mut hits, &masks, Some(&mut html));
+    assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
+    assert_eq!(hits[1].query_seq.as_deref(), Some("acdefghik"));
+    assert_eq!(html.len(), 2);
+
+    let mut hits = vec![
+        translated_query_hit("ACDEFGHIKL", (1, 30), 1),
+        translated_query_hit("ACDEFGHIKL", (1, 30), 3),
+    ];
+    tblastx_row_masks(&mut hits, &masks, None);
+    assert_eq!(hits[0].query_seq.as_deref(), Some("AcdEFGHIKL"));
+    assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
+}

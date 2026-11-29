@@ -437,6 +437,11 @@ pub(super) fn print_object(
     // conditions before writing the object's first byte, without holding all queries' row strings
     // or `PairwiseHit`s simultaneously (NCBI formats one query at a time in `PrintOneResultSet`).
     let query_masks = query_masks(&queries, sets, pairwise.masks, &planned)?;
+    // The masks without their frames, as the rows of an untranslated query read them.
+    let plain_masks: Vec<Vec<(i32, i32)>> = query_masks
+        .iter()
+        .map(|masks| masks.iter().map(|&(from, to, _)| (from, to)).collect())
+        .collect();
     let mut letters = LetterCache::default();
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
@@ -821,12 +826,22 @@ pub(super) fn print_object(
             if let Some(masks) = q_html_masks.as_mut() {
                 masks.clear();
             }
-            crate::algorithm::blastp::blast_engine::set_row_masks(
-                &mut q_hits,
-                Some(query_masks.as_slice()),
-                [&empty_subject_masks[0], &empty_subject_masks[1]],
-                q_html_masks.as_mut(),
-            );
+            match translated {
+                Some(Translated::Blastx) => {
+                    blastx_row_masks(&mut q_hits, &query_masks[q], q_html_masks.as_mut())
+                }
+                Some(Translated::Tblastx) => {
+                    tblastx_row_masks(&mut q_hits, &query_masks[q], q_html_masks.as_mut())
+                }
+                Some(Translated::Tblastn) | None => {
+                    crate::algorithm::blastp::blast_engine::set_row_masks(
+                        &mut q_hits,
+                        Some(plain_masks.as_slice()),
+                        [&empty_subject_masks[0], &empty_subject_masks[1]],
+                        q_html_masks.as_mut(),
+                    )
+                }
+            }
         }
         // The writers without a query range (TBLASTN's, BLASTX's) write the query as their first.
         if matches!(translated, Some(Translated::Tblastn | Translated::Blastx)) {
@@ -845,7 +860,7 @@ pub(super) fn print_object(
                 &pq.runs,
                 &shown,
                 db,
-                &query_masks,
+                &plain_masks,
                 formatting.show_gis,
             )?)
         } else {
@@ -1705,14 +1720,15 @@ fn refuse_anchored_aborts(
 
 /// The masks of each query that its rows show (`TMaskedQueryRegions` of its result,
 /// `Results::masks`): those whose id is the query's Seq-align id (`x_FillLocList` compares each
-/// mask's id with each row's), as 0-based inclusive ranges. A mask that names a subject of the
-/// query's Seq-aligns would lower that subject's rows: refused.
+/// mask's id with each row's), as 0-based inclusive ranges with their frames (`MaskRange::frame`,
+/// which the rows of a translated query match, `blastx_row_masks`, `tblastx_row_masks`). A mask
+/// that names a subject of the query's Seq-aligns would lower that subject's rows: refused.
 fn query_masks(
     queries: &[QueryEntry<'_>],
     sets: &[Range<usize>],
     masks: &[Vec<MaskRange<'_>>],
     planned: &[PlannedQuery<'_>],
-) -> Result<Vec<Vec<(i32, i32)>>> {
+) -> Result<Vec<Vec<(i32, i32, i8)>>> {
     let mut out = vec![Vec::new(); queries.len()];
     for (q, pq) in planned.iter().enumerate() {
         let aligns = &pq.aligns;
@@ -1742,10 +1758,86 @@ fn query_masks(
             let (Ok(from), Ok(to)) = (i32::try_from(mask.from), i32::try_from(mask.to)) else {
                 return Err(refused("a query mask past the int range"));
             };
-            out[q].push((from, to));
+            // A frame is one of -3..=3 (`MaskRange::frame`).
+            out[q].push((from, to, mask.frame as i8));
         }
     }
     Ok(out)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2518-2521
+/// The query rows of BLASTX's and RPSTBLASTN's hits `hits` (of one query) with the masks `masks`
+/// of their frames in lower case, as the search's rows have them
+/// (`blastx::report::pairwise_hits`, `query_row_masks` on `masks_by_frame`): one `HspMasks` for
+/// the rows, cleared at each row under `-html`, where each row's masks go to `html_masks` in the
+/// order of `hits`.
+fn blastx_row_masks(
+    hits: &mut [PairwiseHit],
+    masks: &[(i32, i32, i8)],
+    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+) {
+    use crate::algorithm::blastx::report::{masks_by_frame, query_row_masks};
+    let records: Vec<crate::report::query_anchored::Mask> = masks
+        .iter()
+        .map(|&(from, to, frame)| (from.max(0) as u32, to.max(0) as u32, frame))
+        .collect();
+    let by_frame = masks_by_frame(&records);
+    let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    for hit in hits {
+        if html_masks.is_some() {
+            row_masks.clear();
+        }
+        if let (Some(row), Some(frame)) = (hit.query_seq.take(), hit.query_frame) {
+            let ends = (hit.hit.q_start as i32, hit.hit.q_end as i32);
+            hit.query_seq = Some(query_row_masks(row, ends, frame, &by_frame, &mut row_masks));
+        }
+        if let Some(table) = html_masks.as_deref_mut() {
+            table.push(row_masks.copy_rows());
+        }
+    }
+}
+
+/// The query rows of TBLASTX's hits `hits` (of one query) with the masks `masks` of their frames
+/// in lower case, as the search's rows have them (`tblastx::report::PairwiseRows::hit`,
+/// `query_row_masks` on the `FrameMasks` of each frame, the row's nucleotides `[low, high]` on
+/// the plus strand): one `HspMasks` for the rows, whose masks after each row go to `html_masks`
+/// under `-html` in the order of `hits`.
+fn tblastx_row_masks(
+    hits: &mut [PairwiseHit],
+    masks: &[(i32, i32, i8)],
+    mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
+) {
+    use crate::algorithm::tblastx::report::{query_row_masks, FrameMasks};
+    let mut frames: Vec<i8> = Vec::new();
+    for &(_, _, frame) in masks {
+        if !frames.contains(&frame) {
+            frames.push(frame);
+        }
+    }
+    let by_frame: Vec<FrameMasks> = frames
+        .into_iter()
+        .map(|frame| {
+            let ranges = masks
+                .iter()
+                .filter(|mask| mask.2 == frame)
+                .map(|&(from, to, _)| (from, to))
+                .collect();
+            FrameMasks::new(frame, ranges)
+        })
+        .collect();
+    let mut row_masks = crate::report::query_anchored::HspMasks::default();
+    for hit in hits {
+        if let (Some(row), Some(frame)) = (hit.query_seq.as_mut(), hit.query_frame) {
+            let (start, end) = (hit.hit.q_start as i32, hit.hit.q_end as i32);
+            let (low, high) = (start.min(end) - 1, start.max(end) - 1);
+            let mut letters = std::mem::take(row).into_bytes();
+            query_row_masks(&mut letters, frame, low, high, &by_frame, &mut row_masks);
+            *row = String::from_utf8(letters).expect("ASCII alignment row");
+        }
+        if let Some(table) = html_masks.as_deref_mut() {
+            table.push(row_masks.copy_rows());
+        }
+    }
 }
 
 /// The values of the subject `source` (at `at` of the object's sources) as the writers show it:

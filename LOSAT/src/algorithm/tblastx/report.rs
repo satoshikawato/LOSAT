@@ -802,7 +802,7 @@ pub(crate) fn xml_query_masks(
 /// `mask_seek_lowercases_the_letters_of_the_full_scan`). The ranges it keeps go back into the
 /// order of the shown masks (each range's place in the list, which `MaskSeek` holds,
 /// `HspMasks::add_meeting`).
-fn query_row_masks(
+pub(crate) fn query_row_masks(
     row: &mut [u8],
     frame: i8,
     low: i32,
@@ -946,13 +946,13 @@ pub(crate) fn set_row_positives(hits: &mut [PairwiseHit], matrix: ScoringMatrix)
 
 /// The shown SEG masks of one frame of a query (`shown_query_masks`), arranged for the scans of
 /// the rows (`query_anchored::MaskSeek`, which holds each mask's place in the frame's shown list).
-struct FrameMasks {
+pub(crate) struct FrameMasks {
     frame: i8,
     seek: crate::report::query_anchored::MaskSeek<i32>,
 }
 
 impl FrameMasks {
-    fn new(frame: i8, ranges: Vec<(i32, i32)>) -> Self {
+    pub(crate) fn new(frame: i8, ranges: Vec<(i32, i32)>) -> Self {
         Self {
             frame,
             seek: crate::report::query_anchored::MaskSeek::new(ranges),

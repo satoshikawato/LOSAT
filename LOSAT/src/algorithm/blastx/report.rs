@@ -1210,7 +1210,7 @@ pub(super) fn pairwise_hits(
 /// row does not hold it. The row comes back so, as the hit records that the library API and
 /// LOSAT Web hand out show it. An HSP without query letters (an ungapped HSP of length 0,
 /// `-window_size 0`) has no mask.
-fn query_row_masks(
+pub(crate) fn query_row_masks(
     row: String,
     ends: (i32, i32),
     frame: i8,
@@ -1250,7 +1250,9 @@ fn query_row_masks(
 /// The masks `masks` of a query (every frame's, `anchored::query_record_masks`) by frame, each
 /// frame's in their order, arranged for the scans of the rows (`MaskSeek`): a row reads only its
 /// frame's masks (`query_row_masks`).
-fn masks_by_frame(masks: &[crate::report::query_anchored::Mask]) -> Vec<(i8, MaskSeek<u32>)> {
+pub(crate) fn masks_by_frame(
+    masks: &[crate::report::query_anchored::Mask],
+) -> Vec<(i8, MaskSeek<u32>)> {
     let mut frames: Vec<i8> = Vec::new();
     for &(_, _, frame) in masks {
         if !frames.contains(&frame) {

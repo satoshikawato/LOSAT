@@ -1,0 +1,169 @@
+DELTABLAST 2.17.0+
+
+
+Reference for DELTA-BLAST: Grzegorz M. Boratyn, Alejandro A.
+Schaffer, Richa Agarwala, Stephen F. Altschul, David J. Lipman and
+Thomas L. Madden (2012) "Domain enhanced lookup time accelerated
+BLAST", Biology Direct 7:12.
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: User specified sequence set.
+           3 sequences; 1,458 total letters
+
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s1 serpin variant a                                                   393     2e-140
+
+
+
+Query_1    2    NNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEG  61
+Subject_1  3    ..I.AFI..KW.S.KS..QNIFL.P.A.STG..MR...GR..CAE.RLSVR.F.K...KE  62
+
+Query_1    62   VHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPH  121
+Subject_1  63   I.KGFQA..SA.NKVD..FT..P.N.R..DQ..KR.P.LLQ.R.K.FG.ED...I.SDVA  122
+
+Query_1    122  AAAATINNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFD  181
+Subject_1  123  E.YKQ.TS.VKK..T...QD..VE.SR..DC...R...PY..M.W.C..DV...QEE.LH  182
+
+Query_1    182  VSEGHSVQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKP  241
+Subject_1  183  .DT.TTDK.PS.S.K.T.YY..I.E.MCKVR...F..NR-...PI..I.GGM.EER.KSR  241
+
+Query_1    242  SAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPP  301
+Subject_1  242  T..RLEEE.SSR.PRQ.KL..V..KP...F...KV.KQ.G.C.AFASK.IF.GPS.SK.L  303
+                                 \                                          
+                                 |                                          
+                                RE
+
+Query_1    302  YVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFP  361
+Subject_1  304  .D..VD...L...TE..C.A.G..GDV..V.A.VP.PK.V.I..FR...Y.NSCGS.R.M  363
+
+Query_1    362  GRV  364
+Subject_1  364  .Y.  366
+
+
+Lambda      K        H        a         alpha
+   0.318    0.201    0.696    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0615    0.140     1.90     42.6     43.6 
+
+Effective search space used: 435825
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pk unrelated kinase                                                   17.9    1.7  
+
+
+
+Query_1    82   LKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAEEKTRGKIKG  141
+Subject_2  679  .SIVSKMYDQEKYEIAPP.K.NIAKLFQS                                 719
+                            \    \                                          
+                            |    |                                          
+                       TNRPRA VIGACF
+Subject_2  668    S.NSIYTNI------P.LSIVSKM..                                  687
+
+Query_1    142  LLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRD  201
+Subject_2  411                                              ETGK.KF.TDKEMYCE  427
+                                                                 \          
+                                                                 |          
+                                                                 I
+
+Query_1    202  AEDEHLDAQALE  213
+Subject_2  428  FVF.TVFSH...  439
+
+
+Lambda      K        H        a         alpha
+   0.318    0.201    0.696    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0615    0.140     1.90     42.6     43.6 
+
+Effective search space used: 435825
+
+
+Query= qserp mutated serpin consensus
+
+Length=364
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+s2 serpin variant b                                                   237     2e-79
+
+
+
+Query_1    8    DLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGLPWLDDEGVHQAIK  67
+Subject_3  2    ..HKET..MS.LKNRF.DPVD.SD..IMLD..I..D.AE.ITEVT.FTMTSMADR..PFQ  63
+                                                               \            
+                                                               |            
+                                                              WL
+
+Query_1    68   SLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATI  127
+Subject_3  64   Q..QL.WRPLSQTE.ST.WA.N.DSS.SL.LS.TEDR.KT.GIE.A..L.SKAME.SKQR  124
+                                                                   \        
+                                                                   |        
+                                                                   L
+
+Query_1    128  NNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHS  187
+Subject_3  125  .DGV.S..A..R.DT..--L..DD.C..T..I.YN..SW.E..L..T.RMEDNH.L.TET  182
+
+Query_1    188  VQVSMMYQYGKFRDAEDEHLDAQALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPD  247
+Subject_3  183  .S.PV.SAT.T.WYGQ..M.NK.VT..YY.-PNAD..RI.-YDEP..MK.MKATTPMTLS  241
+                          \                                                 
+                          |                                                 
+                          C
+
+Query_1    248  DLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISPSAGLSSIWSDEPPYVSKAI  307
+Subject_3  242  KWVKSTTKCS.ML.T..NK.MGTH..SDVTEKTG.E..N.N..DT.GRSELKDTK.D.VT  301
+
+Query_1    308  HKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV  364
+Subject_3  302  ..IVLM..M..E.AI..EG.RA.--YR.T.PM.KIN.YF.N..C.NS.GD..NM.S.  356
+
+
+Lambda      K        H        a         alpha
+   0.318    0.201    0.696    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0615    0.140     1.90     42.6     43.6 
+
+Effective search space used: 435825
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 1,458
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

@@ -5,6 +5,7 @@
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
 import { splitOptions } from './argv';
+import { primaryBlastDb } from './blast-db';
 import { writtenValue, type FieldValue, type FormValues } from './parameters';
 import {
   allMaskingParameters,
@@ -764,12 +765,109 @@ export function maskDataName(
 /**
  * The name in another run's directory of a run's file that is handed over to it (the name that the engine gave the file,
  * `runFileNamed`): as makeblastdb's `-mask_data` (`maskDataName`), WindowMasker's `-ustat` or `-convert` input ("Mask with
- * these counts") or BLASTN's `-window_masker_db` ("Use in BLASTN"). The file's path where it is a file of its run's
- * directory (`m.asnb`, `sub/m.asnb`), else its name alone (`../m.asnb` and `/tmp/m.asnb` are `m.asnb`), as no run
- * directory holds a path above it or from the root.
+ * these counts"), BLASTN's `-window_masker_db` ("Use in BLASTN"), or a file of makeblastdb's database ("Use as Database",
+ * "Download all"). The file's path where it is a file of its run's directory (`m.asnb`, `sub/m.asnb`), else its name
+ * alone (`../m.asnb` and `/tmp/m.asnb` are `m.asnb`), as no run directory holds a path above it or from the root.
  */
 export function handedOverName(name: string): string {
   return name.startsWith('/') || name.split('/').includes('..') ? name.slice(name.lastIndexOf('/') + 1) : name;
+}
+
+function isOutsideRunPath(name: string): boolean {
+  return name.startsWith('/') || name.split('/').includes('..');
+}
+
+function pathParentPrefixes(path: string): string[] {
+  const parts = path.split('/');
+  const prefixes: string[] = [];
+  let current = '';
+  for (let i = 0; i < parts.length - 1; i++) {
+    current = current === '' ? parts[i]! : `${current}/${parts[i]!}`;
+    prefixes.push(current);
+  }
+  return prefixes;
+}
+
+/**
+ * Hand-over paths for every file a single tool run wrote ("Download all" tar archive and "Use as Database" `runN/`
+ * directory): files inside the run's directory keep their relative paths; outside files (`../db`, `/tmp/x/m`) are
+ * grouped by their outside folder and kept flat (`handedOverName`) when free of collisions, with the primary BLAST
+ * database's folder kept flat first so multi-volume aliases stay beside their volumes. Any outside folder whose
+ * flattened names collide with an already-claimed file or folder (e.g. `-gi_mask_name m,../m` or `../m,/tmp/x/m`)
+ * is placed intact under a fresh `outside-N/` folder so no file is dropped or overwritten.
+ */
+export function handedOverRunFiles(names: readonly string[]): readonly string[] {
+  const result = new Array<string>(names.length);
+  const usedFiles = new Set<string>();
+  const usedDirs = new Set<string>();
+  const usedTop = new Set<string>();
+
+  const conflicts = (candidate: string): boolean => {
+    if (usedFiles.has(candidate) || usedDirs.has(candidate)) return true;
+    for (const prefix of pathParentPrefixes(candidate)) {
+      if (usedFiles.has(prefix)) return true;
+    }
+    return false;
+  };
+  const claim = (path: string): void => {
+    usedFiles.add(path);
+    const slash = path.indexOf('/');
+    usedTop.add(slash < 0 ? path : path.slice(0, slash));
+    for (const prefix of pathParentPrefixes(path)) usedDirs.add(prefix);
+  };
+
+  const outsideGroups = new Map<string, Array<{ readonly index: number; readonly base: string }>>();
+  for (const [index, name] of names.entries()) {
+    if (!isOutsideRunPath(name)) {
+      result[index] = name;
+      claim(name);
+      continue;
+    }
+    const slash = name.lastIndexOf('/');
+    const folder = name.slice(0, slash);
+    const base = name.slice(slash + 1);
+    const group = outsideGroups.get(folder);
+    if (group === undefined) outsideGroups.set(folder, [{ index, base }]);
+    else group.push({ index, base });
+  }
+
+  const primary = primaryBlastDb(names);
+  const primaryFolder =
+    primary !== undefined && isOutsideRunPath(primary.name)
+      ? primary.name.slice(0, primary.name.lastIndexOf('/'))
+      : undefined;
+  const orderedFolders = [...outsideGroups.keys()];
+  if (primaryFolder !== undefined && outsideGroups.has(primaryFolder)) {
+    orderedFolders.splice(orderedFolders.indexOf(primaryFolder), 1);
+    orderedFolders.unshift(primaryFolder);
+  }
+
+  let nextOutside = 1;
+  for (const folder of orderedFolders) {
+    const items = outsideGroups.get(folder)!;
+    const seenInGroup = new Set<string>();
+    const fitsFlat = items.every(({ base }) => {
+      if (seenInGroup.has(base) || conflicts(base)) return false;
+      seenInGroup.add(base);
+      return true;
+    });
+    if (fitsFlat) {
+      for (const { index, base } of items) {
+        result[index] = base;
+        claim(base);
+      }
+      continue;
+    }
+    while (usedTop.has(`outside-${nextOutside}`)) nextOutside++;
+    const prefix = `outside-${nextOutside++}`;
+    for (const { index, base } of items) {
+      const placed = `${prefix}/${base}`;
+      result[index] = placed;
+      claim(placed);
+    }
+  }
+
+  return result;
 }
 
 /**

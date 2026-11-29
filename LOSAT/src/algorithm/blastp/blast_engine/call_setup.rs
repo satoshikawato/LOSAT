@@ -44,8 +44,8 @@ use super::{
     database, prepare_blastp_subjects_preserving_order, psi_round, pssm_hooks, rps_hooks,
     split_option_space, x_blocks_contexts, x_ih_pool, x_lookup_ahead, x_prelim_block_plan,
     x_soft_subject, BlastpContextLookupBounds, BlastpPrelimCutoffs, BlastpRanges, BlastpReport,
-    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, PrelimFilter,
-    PrelimOnly,
+    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, CallTableWords,
+    PrelimFilter, PrelimOnly,
 };
 use crate::algorithm::blastp::args::{
     BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
@@ -539,18 +539,33 @@ pub(super) fn call_lookup(
         // (`blast_engine/x_lookup_ahead.rs`). EXPERIMENT (LOSAT_X_BPLKREUSE): or, where nothing is
         // built ahead, built here on the vectors of the block before
         // (`x_query_blocks::x_bp_aa_block_spare`).
+        // The table holds the words of the queries of the batches that NCBI does not split
+        // (`CallTableWords`).
         BlastpLookupTableType::AaLookupTable => match x_prebuilt.take() {
             Some(prebuilt) => x_lookup_ahead::x_use_prebuilt(prebuilt),
-            None => match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
-                Some(spare) => blastp_aa_lookup_on_block_spare(
-                    args,
-                    query_frames,
-                    spare,
-                    query_chunk,
-                    blastp_parallel_pool,
-                ),
-                None => blastp_aa_lookup(args, query_frames, query_chunk, blastp_parallel_pool),
-            },
+            None => {
+                // An unreadable CHUNK_SIZE or OVERLAP_CHUNK_SIZE: the table of every query, and
+                // the error where the search meets it (`split_steps::first_batch_setup`).
+                let words = CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
+                    .unwrap_or_default();
+                match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
+                    Some(spare) => blastp_aa_lookup_on_block_spare(
+                        args,
+                        query_frames,
+                        words.words(),
+                        spare,
+                        query_chunk,
+                        blastp_parallel_pool,
+                    ),
+                    None => blastp_aa_lookup(
+                        args,
+                        query_frames,
+                        words.words(),
+                        query_chunk,
+                        blastp_parallel_pool,
+                    ),
+                }
+            }
         },
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1349-1354
         // `blastp_compressed_lookup`. EXPERIMENT (LOSAT_X_BPLKPAHEAD): or the table and contexts built
@@ -577,8 +592,15 @@ pub(super) fn call_lookup(
         },
     };
     // EXPERIMENT (LOSAT_X_BPLKPAHEAD): this block's table is ready; the build of the next block's
-    // starts now, on the pool, beside this block's search (`blast_engine/x_lookup_ahead.rs`).
-    x_ahead.lookup_ready(&lookup);
+    // starts now, on the pool, beside this block's search (`blast_engine/x_lookup_ahead.rs`). Where a
+    // searched batch is split, blastp-fast's starts at the block's last table, its last chunk's
+    // (`XAheadBlock::x_last_table`).
+    if x_ahead.x_starts_at_own_table(
+        CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
+            .is_ok_and(|words| words.splits()),
+    ) {
+        x_ahead.lookup_ready(&lookup);
+    }
     let context_lookup_bounds = blastp_context_lookup_bounds(&contexts);
     // EXPERIMENT (LOSAT_X_BPQBLOCK): with the preliminary stage in blocks (`x_blocks`) this call
     // scans no subject (each block's call makes its own query and table), so it makes neither

@@ -263,8 +263,7 @@ fn a_stored_protein_title_from_any_source_ends_in_its_own_text() {
 fn each_batch_prefetches_by_its_own_seq_aligns() {
     // Seq-aligns of the queries 0 to 4 of a call.
     let counts = [2, 1, 0, 3, 1];
-    use crate::report::archive::options::RequestKind;
-    let table = PrefetchFormat::of(6, RequestKind::Blastp);
+    let table = PrefetchFormat::of(6, false);
     let of_format = |limit, format, first, batches: &[std::ops::Range<usize>]| {
         let seq_aligns = |span: std::ops::Range<usize>| counts[span].iter().sum();
         let prefetch = BatchPrefetch::at(
@@ -308,43 +307,37 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         of(Some(1), 10, &[3..10, 10..11, 11..13, 13..15]),
         [false, true, true, false, false, true]
     );
-    // Review 5 of line DBID pfoff-4, M2 and H2: the Seq-annots and psiblast's archive prefetch
-    // only at `INT_MAX`, whatever the count; the other applications' archive never.
+    // Review 5 of line DBID pfoff-4, M2 and H2: the Seq-annots and archives written after
+    // prefetch (psiblast, multi-round deltablast) prefetch only at `INT_MAX`, whatever the count;
+    // archives written without prefetch never.
     for outfmt in [8, 9, 12] {
-        for app in [RequestKind::Blastp, RequestKind::Psiblast] {
-            let format = PrefetchFormat::of(outfmt, app);
+        for archive_after_prefetch in [false, true] {
+            let format = PrefetchFormat::of(outfmt, archive_after_prefetch);
             for limit in [None, Some(4), Some(7), Some(0)] {
                 assert_eq!(
                     of_format(limit, format, 0, &[0..2, 2..5]),
                     [false; 6],
-                    "{outfmt} {app:?} {limit:?}"
+                    "{outfmt} {archive_after_prefetch} {limit:?}"
                 );
             }
             assert_eq!(of_format(Some(i32::MAX), format, 0, &[0..2, 2..5]), every);
         }
     }
-    let archive = |app| PrefetchFormat::of(11, app);
     assert_eq!(
-        of_format(None, archive(RequestKind::Psiblast), 0, &[0..2, 2..5]),
+        of_format(None, PrefetchFormat::of(11, true), 0, &[0..2, 2..5]),
         [false; 6]
     );
     assert_eq!(
-        of_format(Some(i32::MAX), archive(RequestKind::Psiblast), 0, &[0..2]),
+        of_format(Some(i32::MAX), PrefetchFormat::of(11, true), 0, &[0..2]),
         every
     );
-    for app in [
-        RequestKind::Blastp,
-        RequestKind::Rpsblast,
-        RequestKind::Tblastn,
-    ] {
-        assert_eq!(
-            of_format(Some(i32::MAX), archive(app), 0, &[0..2]),
-            [false; 6]
-        );
-    }
+    assert_eq!(
+        of_format(Some(i32::MAX), PrefetchFormat::of(11, false), 0, &[0..2]),
+        [false; 6]
+    );
     // The XML2 and JSON formats prefetch as outfmt 0 does.
     for outfmt in [0, 5, 7, 13, 16, 17, 18] {
-        let format = PrefetchFormat::of(outfmt, RequestKind::Psiblast);
+        let format = PrefetchFormat::of(outfmt, true);
         assert_eq!(
             of_format(Some(3), format, 0, &[0..2, 2..5]),
             of(Some(3), 0, &[0..2, 2..5])
@@ -370,7 +363,7 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     let none = BatchPrefetch::at(Some(0), table, 5, 0, &[0..2, 2..5], (sum, never)).reads([(0, 7)]);
     assert!(!none.prefetched(7));
     // Review 5 of line DBID pfoff-4, H3: psiblast's outfmt 8 reads its subjects one by one.
-    let seq_annot = PrefetchFormat::of(8, RequestKind::Psiblast);
+    let seq_annot = PrefetchFormat::of(8, true);
     let annot =
         BatchPrefetch::at(None, seq_annot, 5, 0, &[0..2, 2..5], (sum, never)).reads([(3, 9)]);
     assert!(!annot.prefetched(9));
@@ -436,10 +429,9 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 // read (`6 qseqid evalue`: nothing).
 #[test]
 fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
-    use crate::report::archive::options::RequestKind;
     use crate::report::tabular::SubjectFetch::{Every, Never, WithIdentities};
     use BatchLoads::{Prefetched, Read};
-    let table = PrefetchFormat::of(6, RequestKind::Blastp);
+    let table = PrefetchFormat::of(6, false);
     for rows in [Every, Never, WithIdentities] {
         // No limit, `INT_MAX`, a batch of no more Seq-aligns than the limit: the prefetch.
         assert_eq!(batch_loads_at(None, table, 4, rows), Prefetched);
@@ -454,7 +446,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
         // Review 5 of line DBID pfoff-4, H2: psiblast's outfmt 8 and 11 load only what their
         // reports read (nothing) and the PSSM, but at `INT_MAX`.
         for outfmt in [8, 11] {
-            let format = PrefetchFormat::of(outfmt, RequestKind::Psiblast);
+            let format = PrefetchFormat::of(outfmt, true);
             assert_eq!(batch_loads_at(None, format, 4, rows), Read(rows));
             assert_eq!(batch_loads_at(Some(4), format, 4, rows), Read(rows));
             assert_eq!(batch_loads_at(Some(i32::MAX), format, 4, rows), Prefetched);
@@ -905,6 +897,152 @@ fn a_taxonomy_file_that_throws_is_a_refusal_that_the_prefetch_alone_catches() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:259-277
+/// A lookup that reads a record of an empty taxdb.btd (NCBI maps it as a null pointer and
+/// crashes there) fails the query batch whose loads make it, after the reports of the batches
+/// before (`batch_loads_error`, line DBID rf-1), in the words of LOSAT's refusal of the database;
+/// a record past the mapping of a file that is not empty (NCBI's bytes depend on its memory map),
+/// a file that throws, and any other error are returned as they are.
+#[test]
+fn a_lookup_of_a_null_mapped_record_fails_its_batch_after_the_reports_before() {
+    let path = std::path::PathBuf::from("/d/taxdb.btd");
+    let message = "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end of \
+                   the file (0 bytes); NCBI BLAST+ reads unmapped memory (it maps the empty file \
+                   as a null pointer)";
+    let crash = taxdb_error(
+        SeqDbError::TaxdbNullMap {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    let words = format!("{crash:#}");
+    let unsupported = taxdb_error(
+        SeqDbError::Unsupported {
+            path: path.clone(),
+            message: message.to_owned(),
+        },
+        "TBLASTN",
+    );
+    // The words of the refusal are the database refusal's.
+    assert_eq!(words, format!("{unsupported:#}"));
+    let failed = batch_loads_error(3, crash);
+    let failure = failed
+        .downcast_ref::<ErrorAfterBatchReports>()
+        .expect("the failure of the batch");
+    assert_eq!(failure.query, Some(3));
+    assert!(failure.error.is::<TaxonomyRefusal>());
+    assert_eq!(format!("{failed:#}"), words);
+    // NCBI's mapping of a file that is not empty: a refusal, not a failure of the batch.
+    let past = batch_loads_error(3, unsupported);
+    assert!(past.is::<TaxonomyRefusal>(), "{past:#}");
+    let throws = batch_loads_error(
+        3,
+        taxdb_error(
+            SeqDbError::TaxdbThrows {
+                path: path.clone(),
+                reason: "Permission denied".to_owned(),
+                exception: Box::new(crate::ncbi_exception::NcbiException::new(
+                    crate::ncbi_exception::ThrowSite {
+                        file: "src/corelib/ncbifile.cpp",
+                        line: 5945,
+                        kind: "CFileException::eMemoryMap",
+                        function: Some("ncbi::CMemoryFileMap::x_Open"),
+                    },
+                    "CMemoryFile: Cannot memory map file '/d/taxdb.btd':Permission denied",
+                )),
+            },
+            "TBLASTN",
+        ),
+    );
+    assert!(TaxonomyRefusal::of_load_that_throws(&throws));
+    let other = batch_loads_error(3, anyhow::anyhow!("another error"));
+    assert!(!other.is::<ErrorAfterBatchReports>());
+    assert_eq!(other.to_string(), "another error");
+    // A title made from the source that such a lookup names (`SourceTaxname::NullMapped`): NCBI
+    // crashes at the sequence's load, before any title is made, so the refusal is the load's, in
+    // its words, and fails the batch that shows the title (TBLASTN's `title_stop`, through
+    // `batch_loads_failure`; line DBID rf-1 review 1 M1).
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    let oid = crate::seqdb::Oid::of_unrestricted(3);
+    let lookup = NullMappedLookup {
+        path: path.as_path().into(),
+        message: message.into(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(lookup);
+    let title = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{title:#}"), words);
+    let (span, failure) = batch_loads_failure(2..4, title).expect("the failure of the batch");
+    assert_eq!(span, 2..4);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    // A title made from a record past NCBI's mapping of a file that is not empty: a refusal, not a
+    // failure of the batch.
+    let past = source_name(&SourceTaxname::Refused("a record"), || oid, "TBLASTN").unwrap_err();
+    let past = batch_loads_failure(2..4, past).expect_err("not a failure of the batch");
+    assert!(!past.is::<TaxonomyRefusal>(), "{past:#}");
+}
+
+/// Line DBID rf-2: the same title of a sequence with parsed Seq-ids (an empty title with taxid
+/// 9606, as `tests/db_search/multidb/rf2n`), which outfmt 0 to 4 make from its source: the pairwise
+/// check refuses it with the refusal of the sequence's load, in the words of a sequence without
+/// parsed Seq-ids, as a failure of the batch that shows it (`null_mapped_refusal`); a source that
+/// LOSAT refuses for another reason stays a `ParsedRefusal`, which comes before the run's first
+/// byte, and a load that throws shows no title (NCBI loads nothing, so it does not crash).
+#[test]
+fn a_parsed_title_made_from_a_null_mapped_source_fails_its_batch() {
+    use crate::report::db_subject::{HitLoad, ParsedSubject};
+    use crate::report::defline::{NullMappedLookup, SourceTaxname};
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    let subject = |source: SourceTaxname| {
+        let id = crate::seqid::model::ParsedSeqId::Other(crate::seqid::model::TextseqId {
+            accession: Some(b"XM_820003".to_vec()),
+            version: Some(1),
+            ..Default::default()
+        });
+        let defline = BlastDefline {
+            title: Some(Vec::new()),
+            ids: vec![id],
+            taxid: Some(9606),
+            ..BlastDefline::default()
+        };
+        ParsedSubject::new(DeflineSet {
+            deflines: vec![defline],
+            utf8: false,
+        })
+        .unwrap()
+        .with_source(false, |taxid| {
+            assert_eq!(taxid, 9606);
+            source
+        })
+    };
+    let oid = crate::seqdb::Oid::of_unrestricted(0);
+    let check = |source, load| {
+        check_pairwise_parsed(&subject(source), load, false, false, || oid, "TBLASTN")
+    };
+    let error = SeqDbError::TaxdbNullMap {
+        path: "/d/taxdb.btd".into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .to_owned(),
+    };
+    let null_mapped = SourceTaxname::NullMapped(NullMappedLookup {
+        path: std::path::Path::new("/d/taxdb.btd").into(),
+        message: "the taxonomy record of taxid 9606 (bytes 0..9) reaches past the mapped end"
+            .into(),
+    });
+    let crash = check(null_mapped.clone(), HitLoad::Loaded).unwrap_err();
+    assert!(TaxonomyRefusal::fails_its_batch(&crash));
+    let stored = source_name(&null_mapped, || oid, "TBLASTN").unwrap_err();
+    assert_eq!(format!("{crash:#}"), format!("{stored:#}"));
+    let load = taxdb_error(error, "TBLASTN");
+    assert_eq!(format!("{crash:#}"), format!("{load:#}"));
+    let (span, failure) = batch_loads_failure(1..2, crash).expect("the failure of the batch");
+    assert_eq!(span, 1..2);
+    assert!(TaxonomyRefusal::fails_its_batch(&failure));
+    let refused = check(SourceTaxname::Refused("a record"), HitLoad::Loaded).unwrap_err();
+    assert!(refused.is::<ParsedRefusal>(), "{refused:#}");
+    assert!(check(null_mapped, HitLoad::Throws).is_ok());
+}
+
 // RG-KB 9(b): only NCBI's Seq-aligns read a reported subject's definition line where every
 // format writes them as they are (outfmt 8, 9, 11, 12) and the first does not prefetch the
 // subjects (8, 9 and 12 prefetch with a PRE_FETCH_SEQS_LIMIT of INT_MAX, which the test process
@@ -940,7 +1078,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
         for outfmt in [8, 9, 12] {
-            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, app))) {
+            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, false))) {
                 TitleReads::Reports
             } else {
                 TitleReads::SeqAligns
@@ -948,9 +1086,10 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
             assert_eq!(of(&[outfmt, 11]), expected, "{app:?} {outfmt}");
         }
     }
-    // psiblast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
+    // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
     for app in [
         RequestKind::Psiblast,
+        RequestKind::Deltablast,
         RequestKind::Rpsblast,
         RequestKind::Rpstblastn,
     ] {

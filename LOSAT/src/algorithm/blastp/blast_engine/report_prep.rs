@@ -1544,7 +1544,10 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
     /// differs: NCBI writes the query's report, then makes that PSSM (`psiblast_pssms`, which
     /// stops there as at a PSSM that fails). A refusal of a report is the batch's, which
     /// `refuse_unreportable` (or, after a stop at a later query, the search again of the queries
-    /// up to it) gives before the batch's reports: `None` here.
+    /// up to it) gives before the batch's reports: `None` here, so a caller that makes the PSSMs
+    /// asks `refuse_unreportable` of the same call after them (`run_call`: the PSSMs at
+    /// `prefetch_reported_subjects`, then `refuse_unreportable`), or that refusal is lost
+    /// (review 1 of line RG item X7-1r).
     fn pssm_refusal(&self, query: usize) -> Option<anyhow::Error> {
         let batch = self
             .prep

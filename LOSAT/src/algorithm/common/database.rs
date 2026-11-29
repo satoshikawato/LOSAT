@@ -7205,7 +7205,9 @@ impl TaxdbRun {
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
     /// prefetch follows ([`batch_prefetch_reading`]) and its reports' loads do not, so such a run
-    /// keeps LOSAT's refusal of it (`report::query_bioseq::check`), after the batch's prefetch.
+    /// keeps LOSAT's refusal of it (`report::query_bioseq::check`: of a generated id, its
+    /// `LOAD_EFFECT`; of a `-parse_deflines` id, [`refuse_id_of_a_query`], as such a run shows no
+    /// query for a database sequence, `SeenRun::shows`), after the batch's prefetch.
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
     }
@@ -9727,12 +9729,17 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     // which a query of the batch's scope takes the id, whose load would write a text that NCBI,
     // loading nothing of it, does not (`ParsedSubject::load_writes_text`; such a sequence found
     // by a generated id is refused at its batch's reports, after this prefetch's texts: line RG
-    // item X7-1r). The scope is made only where such a subject asks.
+    // item X7-1r). A subject whose lookup stops the batch or throws on its id stays: `stops` is
+    // the answer of those of the list, and a stopping one that a query may take is refused
+    // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
+    // such a subject asks.
     let load_texts = std::cell::OnceCell::new();
     let query_scope = std::cell::OnceCell::new();
     let taken_by_query = |subject: &PrefetchSubject<'_>| {
         subject.parsed.is_some_and(|parsed| {
-            parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
+            !subject.stops()
+                && !parsed.prefetch_fails()
+                && parsed.load_writes_text(*load_texts.get_or_init(|| run.loads_write_texts(db)))
                 && query_scope
                     .get_or_init(|| (queries.scope)())
                     .has_key(&parsed.query_scope_keys().own)

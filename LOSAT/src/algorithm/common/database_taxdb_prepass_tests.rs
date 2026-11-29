@@ -5019,3 +5019,93 @@ fn the_prefetch_loads_nothing_of_a_subject_that_a_query_takes() {
         "Error: [blastp] Error: Tax database file has wrong magic number.\n"
     );
 }
+
+// Review 1 of line RG item X7-1r, D1: the prefetch keeps a stopping subject whose load would
+// write a text and whose own id a query of the batch's scope holds (form B leaves out only the
+// loads of the others), so `prefetch_stop` has its stopping subject and refuses it as a stop that
+// NCBI's scope may take (`stop_lookup_unsure`), where the branch before this fix panicked
+// (`load_before_stop`: "a stopping batch has a stopping subject").
+#[test]
+fn a_stopping_subject_that_a_query_takes_stays_in_the_prefetch() {
+    // `multidb` (make_multidb.py --loadord-only): `ldq`'s `lcl|Query_1` (taxid 9606), whose
+    // lookup beside `lda` (no accession table) fails with NCBI's `DB contains no accession
+    // info.`; with `bad_magic`, its load would write the taxonomy database's text.
+    let cwd = TempDir::unique("x71r-d1");
+    let search = SearchPath::new(&cwd, Some(variant("bad_magic").as_os_str()), None);
+    let list: Vec<String> = ["lda", "ldq"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/multidb")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let parsed: Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> = (0..db
+        .num_seqs())
+        .map(
+            |ordinal| match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => Some(subject),
+                _ => None,
+            },
+        )
+        .collect();
+    let stop = parsed
+        .iter()
+        .position(|header| {
+            header.as_ref().is_some_and(|subject| {
+                subject.prefetch_stops().is_some()
+                    && subject.alignment_fasta() == b"lcl|Query_1"
+                    && subject.load_writes_text(true)
+            })
+        })
+        .expect("ldq's stopping lcl|Query_1 with a taxid") as u32;
+    assert!(TaxdbRun::default().loads_write_texts(&db));
+    use crate::blastinput::query_batch::QueryScope;
+    let prefetch = |scope: &dyn Fn() -> QueryScope| {
+        batch_prefetch(
+            &db,
+            &TaxdbRun::default(),
+            std::iter::empty(),
+            [PrefetchSubject::unflipped(
+                stop,
+                parsed[stop as usize].as_deref(),
+            )],
+            "BLASTP",
+            &PrefetchQueries::new(0, scope),
+        )
+    };
+    let local = |id: &str| {
+        crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
+    };
+    // A query of the scope holds the id (its generated id, or the id of a query read with
+    // `-parse_deflines`): LOSAT's refusal, as where the load writes no text.
+    let generated = || QueryScope::of_generated_ids(["Query_1"]);
+    let shown = || QueryScope::of_bioseq_ids(&[local("Query_1")]);
+    for scope in [&generated as &dyn Fn() -> QueryScope, &shown] {
+        let refusal = prefetch(scope).unwrap_err();
+        assert!(!refusal.is::<ErrorAfterBatchReports>(), "{refusal}");
+        let why = refusal.to_string();
+        assert!(
+            why.contains("may not look up: NCBI's scope holds a query"),
+            "{why}"
+        );
+    }
+    // The control: no query holds it, so NCBI's prefetch stops at its lookup with NCBI's error
+    // alone (nothing loads before it).
+    let failure = prefetch(&QueryScope::default)
+        .unwrap_err()
+        .downcast::<ErrorAfterBatchReports>()
+        .unwrap();
+    assert_eq!(failure.query, Some(0));
+    let native = failure.error.downcast::<NativeError>().unwrap();
+    assert_eq!(native.exit, 2);
+    assert_eq!(
+        String::from_utf8(native.message).unwrap(),
+        "LOSAT database error: DB contains no accession info.\n"
+    );
+}

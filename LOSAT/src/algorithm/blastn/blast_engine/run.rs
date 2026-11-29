@@ -9223,9 +9223,7 @@ fn run_in_pool(
                 )
             };
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown()
-                    && !query_input.placements.ranged()
-                    && !database.loads_write_texts(),
+                shows: writers.shows_shown() && !query_input.placements.ranged(),
                 // The batch's searched queries: the scope's span (`QueryScopes::span_of`).
                 known: start..match query_scopes.as_ref() {
                     Some(scopes) if scopes.span_of(start).end != usize::MAX => {
@@ -9237,6 +9235,8 @@ fn run_in_pool(
                 protein: false,
                 writers: Some(&writers),
                 taxdb: database.taxdb_found(),
+                // The walk leaves a found sequence out (`CallReads::found`).
+                loads_found: false,
                 load_texts: database.loads_write_texts(),
                 found: &found,
             };

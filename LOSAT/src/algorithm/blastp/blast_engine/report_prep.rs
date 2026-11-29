@@ -520,7 +520,9 @@ pub(super) fn prefetch_reported_subjects(
     // The call's one walk also loads what NCBI loads besides the reports: psiblast's prefetch of
     // its traceback hit lists beyond `-max_target_seqs` (review 1 of line DBID holdrec, H1), its
     // PSSM's reads after each query's report (H2, H3) and the prefetch of a batch that stops.
-    // A subject that a batch's scope finds as a query is loaded by none of these (step 0).
+    // A subject that a batch's scope finds as a query is loaded by no report and no prefetch
+    // (step 0); the PSSM's reads still read it (X7-2d), where `query_bioseq::check` keeps its
+    // refusal (`SeenRun::loads_found`).
     let mut call_reads = crate::report::db_subject::CallReads {
         prefetched: psiblast_prefetched
             .as_ref()
@@ -1350,19 +1352,14 @@ pub(super) fn refuse_unreportable(
     if let (None, Some(titles)) = (reports.query_scopes, listed_titles.as_ref()) {
         let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
         let taxdb = database.is_some_and(database::BlastpDatabase::taxdb_found);
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
-        // Only a run that actually loads database sequences (through a report that reads subjects,
-        // through a next or saved PSSM whose reads load blobs, or through a prefetch that is not
-        // turned off) can write taxonomy database texts on a subject load; Seq-annots and archives
-        // without prefetch or PSSM reads load nothing.
-        let runs_loads = format_plans.iter().any(|format| format.reads_subjects())
-            || writers.search_reads.effect().is_some()
-            || (prep.batches_prefetch
-                && !crate::algorithm::common::database::prefetch_always_off(prep.prefetch_format));
-        let load_texts =
-            runs_loads && database.is_some_and(database::BlastpDatabase::loads_write_texts);
+        // The reports' reads and the batches' prefetches load nothing of a found sequence (step 0
+        // of line RG item X7-2a-2, `CallReads::found`, `PrefetchQueries::finding`); only the next
+        // or saved PSSM of psiblast and deltablast reads it after the round's report (X7-2d), and
+        // its loads can then write taxonomy database texts.
+        let loads_found = writers.search_reads.reads();
+        let load_texts = database.is_some_and(database::BlastpDatabase::loads_write_texts);
         // The found query's record is compared with the sequence where it is a FASTA query's (not
         // the PSSM's of `-in_pssm`): the scope's records are the input records, whole under
         // `-query_loc` too, as NCBI's reader adds the whole record to its scope and searches its
@@ -1416,6 +1413,7 @@ pub(super) fn refuse_unreportable(
                 protein: true,
                 writers: Some(&writers),
                 taxdb,
+                loads_found,
                 load_texts,
                 found: &found,
             };

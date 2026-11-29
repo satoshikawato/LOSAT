@@ -1729,6 +1729,8 @@ impl FoundCheck<'_, '_> {
             protein: true,
             writers: Some(&writers),
             taxdb: database.taxdb_found(),
+            // Its walk loads a found sequence (X7-4).
+            loads_found: true,
             load_texts: database.loads_write_texts(),
             // A protein query is never compared with the nucleotide sequence.
             found: crate::report::query_bioseq::NOT_COMPARED,

@@ -479,8 +479,9 @@ pub(crate) const DELTA_SEARCH_EFFECT: &str = "makes the next round's PSSM, or th
 pub(crate) const SAM_EFFECT: &str = "takes that query's length (and with SQ its letters) for it \
      in SAM (outfmt 17)";
 
-/// What NCBI does with it where the run's loads of a sequence with a taxid write texts of the
-/// taxonomy database (`common::database::TaxdbRun::loads_write_texts`).
+/// What NCBI does with it where the run loads it (`SeenRun::loads_found`) and its loads of a
+/// sequence with a taxid write texts of the taxonomy database
+/// (`common::database::TaxdbRun::loads_write_texts`).
 pub(crate) const LOAD_EFFECT: &str =
     "loads nothing of it, where LOSAT's load writes the taxonomy database's messages";
 
@@ -961,12 +962,14 @@ pub(crate) fn found_index(
 
 /// What `check` reads of a run besides the sequence: whether its reports show NCBI's bytes for a
 /// sequence that the scope finds as a query by its `-parse_deflines` id (`shows`,
-/// `FoundWriters::shows_shown` of the run's reports, and no text that the taxonomy database
-/// writes at a load, `common::database::TaxdbRun::loads_write_texts`), the queries the caller has
-/// (`known`, ends `usize::MAX` where they reach the run's last searched query) and `record(h)` of
-/// each, whether the queries are proteins (`protein`), the run's reports (`writers`), whether
-/// its taxonomy database is found (`taxdb`), whether a load of a sequence with a taxid writes
-/// the taxonomy database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
+/// `FoundWriters::shows_shown` of the run's reports, and in a run that loads such a sequence no
+/// text that the taxonomy database writes at a load,
+/// `common::database::TaxdbRun::loads_write_texts`), the queries the caller has (`known`, ends
+/// `usize::MAX` where they reach the run's last searched query) and `record(h)` of each, whether
+/// the queries are proteins (`protein`), the run's reports (`writers`), whether its taxonomy
+/// database is found (`taxdb`), whether the run loads a reported sequence that its scope finds as
+/// a query (`loads_found`), whether a load of a sequence with a taxid writes the taxonomy
+/// database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
 /// ordinal, ranges)`, how the query record that the scope finds by the generated id of the
 /// sequence `subject` (ordinal id `ordinal`) compares with it over the HSPs' subject ranges
 /// `ranges` ([`compare_found`]; [`NOT_COMPARED`] where the found query's molecule is not the
@@ -978,6 +981,13 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
     pub taxdb: bool,
+    /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
+    /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
+    /// of line RG item X7-2a-2, `db_subject::CallReads::found`), but not psiblast's and
+    /// deltablast's PSSM reads after a round's report (`FoundWriters::search_reads`; X7-2d) nor
+    /// the walks of BLASTX, TBLASTN and RPSTBLASTN (X7-4). Its load's texts of the taxonomy
+    /// database (`load_texts`) and its warning of a UTF8String header then keep LOSAT's refusal.
+    pub loads_found: bool,
     pub load_texts: bool,
     pub found: &'s FoundCompare<'s>,
 }
@@ -1023,6 +1033,7 @@ impl SeenRun<'static, 'static> {
         protein: false,
         writers: None,
         taxdb: false,
+        loads_found: true,
         load_texts: true,
         found: NOT_COMPARED,
     };
@@ -1040,19 +1051,20 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
 ///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
 ///   `seen` ([`FoundShown::note`]) and the reports take its Bioseq for the sequence. LOSAT
-///   keeps its refusal where the sequence's load posts the warning of a UTF8String header
-///   (`ParsedSubject::scope_utf8_read`: NCBI loads nothing of a sequence that its scope finds as
-///   a query), where the id matches a query weakly, and where the holder is not one searched
-///   query of the scope that the caller has, or LOSAT does not write its tabular ids
-///   ([`NotNoted`]).
+///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
+///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
+///   nothing of a sequence that its scope finds as a query), where the id matches a query
+///   weakly, and where the holder is not one searched query of the scope that the caller has,
+///   or LOSAT does not write its tabular ids ([`NotNoted`]).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
 ///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's
 ///   refusal where a report differs for it (`FoundWriters::generated_effect`, with whether the
-///   found query spells the id so, `GeneratedQueries::spells`), where the sequence has a taxid
-///   and the run's loads write the taxonomy database's texts (`SeenRun::load_texts`: NCBI loads
-///   nothing of it; probe `bp.tax.badmagic` of `x71/fix2/ev2`), or where its load posts the
-///   warning of a UTF8String header; then [`AfterRoundReport`] where only psiblast's next PSSM
-///   differs; else nothing (every report is NCBI's bytes).
+///   found query spells the id so, `GeneratedQueries::spells`), and where the run loads the
+///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
+///   run's loads write the taxonomy database's texts (`SeenRun::load_texts`; probe
+///   `bp.tax.badmagic` of `x71/fix2/ev2`) or where its load posts the warning of a UTF8String
+///   header; then [`AfterRoundReport`] where only psiblast's next PSSM differs; else nothing
+///   (every report is NCBI's bytes).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check(
     seen: &mut FoundShown,
@@ -1099,11 +1111,11 @@ pub(crate) fn check(
             let report_effect = effect
                 .filter(|&effect| Some(effect) != search_effect)
                 .or_else(|| {
-                    (run.load_texts && subject.first_source_taxid().is_some())
+                    (run.loads_found && run.load_texts && subject.first_source_taxid().is_some())
                         .then_some(LOAD_EFFECT)
                 })
                 .or_else(|| {
-                    subject.scope_utf8_read().is_some().then_some(
+                    (run.loads_found && subject.scope_utf8_read().is_some()).then_some(
                         "loads nothing of it where LOSAT posts the warning of its header",
                     )
                 });
@@ -1122,7 +1134,7 @@ pub(crate) fn check(
     let keys = subject.reported_keys();
     if run.shows
         && scope.found(keys).is_some_and(|found| !found.weak())
-        && subject.scope_utf8_read().is_none()
+        && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
             .note(
                 query,

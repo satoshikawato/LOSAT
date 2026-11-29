@@ -7202,9 +7202,9 @@ impl TaxdbRun {
 
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
-    /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
-    /// loads do not follow, so such a run keeps LOSAT's refusal of it
-    /// (`report::query_bioseq::check`).
+    /// scope finds a query for a reported sequence it loads nothing of that sequence; a run whose
+    /// loads still load it (`report::query_bioseq::SeenRun::loads_found`: psiblast's PSSM reads,
+    /// BLASTX, TBLASTN, RPSTBLASTN) keeps LOSAT's refusal of it (`report::query_bioseq::check`).
     pub(crate) fn loads_write_texts(&self, db: &SeqDb) -> bool {
         self.prefetch_texts(db) != PrefetchTexts::default() || self.load_throws(db)
     }

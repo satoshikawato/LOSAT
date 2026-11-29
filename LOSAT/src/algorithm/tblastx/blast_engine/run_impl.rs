@@ -3656,7 +3656,7 @@ fn check_found_queries(
         )
     };
     let run = crate::report::query_bioseq::SeenRun {
-        shows: writers.shows_shown() && !ranged && !database.loads_write_texts(),
+        shows: writers.shows_shown() && !ranged,
         known: start..match scopes {
             Some(scopes) if scopes.span_of(start).end != usize::MAX => end,
             _ => usize::MAX,
@@ -3665,6 +3665,8 @@ fn check_found_queries(
         protein: false,
         writers: Some(&writers),
         taxdb: database.taxdb_found(),
+        // The walk leaves a found sequence out (`CallReads::found`).
+        loads_found: false,
         load_texts: database.loads_write_texts(),
         found: &found,
     };

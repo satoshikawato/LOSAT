@@ -2401,7 +2401,14 @@ impl BlastpReport {
                     }
                 })
                 .collect(),
-            search_reads: Self::psi_reads(args, round),
+            search_reads: if Self::psi_reads(args, round) {
+                match args.app {
+                    BlastpApp::Deltablast => crate::report::query_bioseq::SearchReads::Deltablast,
+                    _ => crate::report::query_bioseq::SearchReads::Psiblast,
+                }
+            } else {
+                crate::report::query_bioseq::SearchReads::None
+            },
         }
     }
 
@@ -11591,14 +11598,6 @@ fn prefetch_call<'a>(
         database.is_none(),
     );
     let unreportable = report_prep::refuse_unreportable(&prep, &rows_of);
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
-    // deltablast's prefetch of the batch comes before its reports: its posts are written here
-    // (`posts_as_made`), the others' with their batch's first report.
-    if posts_as_made(&args) {
-        for (_, posts) in std::mem::take(&mut prefetched.posts) {
-            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        }
-    }
     // It was the first of `refuse_unreportable`'s refusals and its error still comes first; it is
     // made after them because they read `prep`, which holds the outputs (line WQA's sweep, D7,
     // 2026-11-19).
@@ -11611,6 +11610,15 @@ fn prefetch_call<'a>(
         &ranges.query_input.placements,
     )?;
     unreportable?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-365,490-491
+    // deltablast's prefetch of the batch comes before its reports: its posts are written here
+    // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
+    // own prefetch diagnostics before stopping; the others' go with their batch's first report.
+    if posts_as_made(&args) {
+        for (_, posts) in std::mem::take(&mut prefetched.posts) {
+            posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+        }
+    }
     // The batch whose search throws `subject_start_exception`. A batch after the call's first
     // follows the reports of the batches before it (`reports_then_batch_error`); the call's first
     // follows the formats' prologs (`ReportView::prolog_only`), then its reader messages and its

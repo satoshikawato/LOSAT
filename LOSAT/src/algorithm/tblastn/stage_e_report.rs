@@ -216,7 +216,7 @@ pub(super) fn found_writers(
                 _ => FoundWriter::Structured,
             })
             .collect(),
-        search_reads: false,
+        search_reads: crate::report::query_bioseq::SearchReads::None,
     }
 }
 

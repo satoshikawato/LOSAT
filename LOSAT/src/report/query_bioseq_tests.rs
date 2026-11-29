@@ -327,7 +327,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         FoundWriters {
             program,
             writers,
-            search_reads: false,
+            search_reads: SearchReads::None,
         }
     }
     let found = subject("lcl|Query_1");
@@ -518,12 +518,26 @@ fn a_generated_id_is_refused_where_a_report_differs() {
     let rounds = FoundWriters {
         program: Program::Blastp,
         writers: vec![FoundWriter::Annots],
-        search_reads: true,
+        search_reads: SearchReads::Psiblast,
     };
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &differs),
         Some(SEARCH_EFFECT)
     );
+    let delta_rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Annots],
+        search_reads: SearchReads::Deltablast,
+    };
+    assert_eq!(
+        delta_rounds.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(DELTA_SEARCH_EFFECT)
+    );
+    assert_eq!(
+        delta_rounds.generated_effect(&found, 1, (false, true, false), &aligned),
+        None
+    );
+    assert!(!delta_rounds.shows_shown());
     // The PSSM reads the found query's letters over the HSPs only (`ps1.ptail.save`).
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &aligned),
@@ -534,7 +548,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
     let reported = FoundWriters {
         program: Program::Blastp,
         writers: vec![FoundWriter::Structured],
-        search_reads: true,
+        search_reads: SearchReads::Psiblast,
     };
     assert_eq!(
         reported.generated_effect(&found, 1, (false, true, false), &differs),
@@ -738,7 +752,7 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
     let writers = |program, writers| FoundWriters {
         program,
         writers,
-        search_reads: false,
+        search_reads: SearchReads::None,
     };
     let slen = spec("6 qseqid sseqid slen");
     let sframe = spec("6 qseqid sseqid sframe");
@@ -767,10 +781,18 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
     assert!(writers(Program::Blastp, vec![FoundWriter::Table(None)]).needs_found_letters(1));
     assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
     assert!(!writers(Program::Blastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(writers(Program::Tblastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
     let rounds = FoundWriters {
         program: Program::Blastp,
         writers: vec![FoundWriter::Table(Some(&slen))],
-        search_reads: true,
+        search_reads: SearchReads::Psiblast,
     };
     assert!(rounds.needs_found_letters(1));
+    let delta_rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Table(Some(&slen))],
+        search_reads: SearchReads::Deltablast,
+    };
+    assert!(delta_rounds.needs_found_letters(1));
 }

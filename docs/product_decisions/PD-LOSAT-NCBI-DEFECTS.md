@@ -1098,8 +1098,9 @@
   query, widened from outfmt 1 to 4 of five programs to every format that shows that query in its
   place in all nine search programs (`deltablast` included), and its display id to outfmt 0: 153 outputs that differed from
   NCBI's without a refusal and 12 where NCBI throws in the design's 582-cell survey (180 and 16 in
-  the 654-cell probe, plus 35 outputs that differed from NCBI's without a refusal in the 64-cell
-  `deltablast` probe added at the `#1664` merge), line RG item X7-1, decisions XT-X7-1a to
+  the 654-cell probe, plus 67 outputs that differed from NCBI's without a refusal in the 159-cell
+  `deltablast` probe covering `#1664` and `#1745`'s output formats 0 to 12, 18 and 20, expanded
+  from 64 cells / 35 diffs in R2), line RG item X7-1, decisions XT-X7-1a to
   XT-X7-1f, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; in its fix
   round 2 of 2026-11-28 (review 1) the letters and the length are compared over the HSPs, SAM,
   psiblast's saved PSSM and a damaged taxonomy database's texts refuse, the organism report only
@@ -1108,9 +1109,12 @@
   refuse, a protein `X` counts as a letter, and BLASTN, TBLASTN, TBLASTX and psiblast's next PSSM
   refuse after the reports before them, decisions XT-X7-1ae to XT-X7-1aj; in R2 of 2026-11-29
   extended to `deltablast` (including its next/saved PSSMs and multi-query batches) at the merge
-  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); numbered after 1.132 at
-  the merge of dev 1ecbc3958c of 2026-11-29 that brought line DBID items rf-1 and rf-2's 1.131 and
-  1.132 and PR #1745's remaining `deltablast` output formats; first 1.123, then 1.124 at the merge
+  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); in R3 of 2026-11-29
+  numbered after 1.132 at the merge of dev 1ecbc3958c that brought line DBID items rf-1 and rf-2's
+  1.131 and 1.132 and PR #1745's remaining `deltablast` output formats, gating `load_texts` on
+  formats that actually load subjects, holding `posts_as_made` until after X7 refusal, keeping
+  TBLASTN's `found_refusal` ahead of `title_stop` and clearing `prefetch_stop`, and adding 26
+  frozen `db.x7.dl.*` rows (50 total); first 1.123, then 1.124 at the merge
   of dev of 2026-11-27 that brought line RG-KB item 18b's 1.123, then 1.126 at the merge of dev of
   2026-11-28 that brought line RG-D2's 1.124 and 1.125, then 1.127 at the merge of dev of
   2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128 at the merge of dev cd27a6ebc7 of

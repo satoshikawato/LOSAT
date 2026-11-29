@@ -3599,7 +3599,7 @@ fn check_found_queries(
     let writers = crate::report::query_bioseq::FoundWriters {
         program: crate::blastinput::app::Program::Tblastx,
         writers: formats.iter().map(|format| format.found_writer()).collect(),
-        search_reads: false,
+        search_reads: crate::report::query_bioseq::SearchReads::None,
     };
     // The batch's searched queries (`start..end`), the scope's span.
     let record = |query: usize| {

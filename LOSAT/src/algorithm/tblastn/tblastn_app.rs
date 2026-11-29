@@ -2614,7 +2614,7 @@ fn search(
                 .as_ref()
                 .is_none_or(|(failed, _)| range.start < failed.start)
             {
-                failed = Some((range, refusal));
+                (failed, prefetch_stop) = (Some((range, refusal)), None);
             }
         }
         // An earlier batch whose report shows a title made from a source whose lookup NCBI

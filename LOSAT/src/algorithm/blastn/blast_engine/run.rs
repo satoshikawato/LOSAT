@@ -12208,6 +12208,6 @@ fn found_writers(
             .iter()
             .map(|format| format.found_writer())
             .collect(),
-        search_reads: false,
+        search_reads: crate::report::query_bioseq::SearchReads::None,
     }
 }

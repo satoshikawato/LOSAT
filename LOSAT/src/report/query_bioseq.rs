@@ -348,6 +348,49 @@ pub(crate) enum FoundWriter<'s> {
     Annots,
 }
 
+/// Whether the search itself reads the found query Bioseq's letters to build a PSSM
+/// (`FoundWriters::search_reads`), and which program's PSSM wording applies when those letters
+/// differ from the database sequence's over an HSP.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
+/// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchReads {
+    /// The search does not build a PSSM from the round's alignments.
+    None,
+    /// `psiblast` builds the next round's or saved PSSM from the round's alignments.
+    Psiblast,
+    /// `deltablast` builds the next round's or saved PSSM from the round's alignments.
+    Deltablast,
+}
+
+impl SearchReads {
+    /// Whether the search reads the found query's letters for a PSSM.
+    pub(crate) fn reads(self) -> bool {
+        !matches!(self, SearchReads::None)
+    }
+
+    /// The refusal effect text when the found query's letters differ over an HSP.
+    pub(crate) fn effect(self) -> Option<&'static str> {
+        match self {
+            SearchReads::None => None,
+            SearchReads::Psiblast => Some(SEARCH_EFFECT),
+            SearchReads::Deltablast => Some(DELTA_SEARCH_EFFECT),
+        }
+    }
+}
+
+/// Whether `program`'s default tabular fields (`FoundWriter::Table(None)`) read the found query
+/// Bioseq's letters (`FoundMatch::aligned`): the single owner for both
+/// [`FoundWriters::needs_found_letters`] and [`tabular_differs_for_generated_id`].
+/// BLASTN's default fields do not fetch sequence letters; BLASTX throws before comparing letters.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-986
+fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    !matches!(program, Program::Blastn | Program::Blastx)
+}
+
 /// A run's reports as one owner of what they show for a reported database sequence that NCBI's
 /// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
 /// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
@@ -356,9 +399,10 @@ pub(crate) enum FoundWriter<'s> {
 pub(crate) struct FoundWriters<'s> {
     pub program: crate::blastinput::app::Program,
     pub writers: Vec<FoundWriter<'s>>,
-    /// Whether the search itself reads the found query's letters: psiblast's calls that make a
-    /// PSSM of a round's alignments, whose next round then differs in every format.
-    pub search_reads: bool,
+    /// Whether the search itself reads the found query's letters: psiblast's and deltablast's
+    /// calls that make a PSSM of a round's alignments, whose next round then differs in every
+    /// format.
+    pub search_reads: SearchReads,
 }
 
 impl FoundWriters<'_> {
@@ -368,13 +412,10 @@ impl FoundWriters<'_> {
     /// straddling is needed, so callers can compare against `SeqDb`'s stored length without
     /// decoding the database sequence's letters.
     pub(crate) fn needs_found_letters(&self, num_ident: usize) -> bool {
-        use crate::blastinput::app::Program;
-        self.search_reads
+        self.search_reads.reads()
             || self.writers.iter().any(|writer| match *writer {
                 FoundWriter::Sam { target_letters } => target_letters,
-                FoundWriter::Table(None) => {
-                    !matches!(self.program, Program::Blastn | Program::Blastx)
-                }
+                FoundWriter::Table(None) => default_tabular_reads_letters(self.program),
                 FoundWriter::Table(Some(spec)) => {
                     spec.kind != crate::report::tabular::TabularKind::TaxReport
                         && found_fields(spec, self.program, num_ident).letters
@@ -430,7 +471,7 @@ impl FoundWriters<'_> {
     /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
     /// the archive. The callers add their programs' conditions.
     pub(crate) fn shows_shown(&self) -> bool {
-        !self.search_reads
+        !self.search_reads.reads()
             && self.writers.iter().all(|writer| match *writer {
                 FoundWriter::Annots | FoundWriter::TaxReport => true,
                 FoundWriter::Table(spec) => tabular_shows(spec, self.program),
@@ -483,7 +524,7 @@ impl FoundWriters<'_> {
                 }
                 FoundWriter::Annots => None,
             })
-            .or_else(|| (self.search_reads && !found().aligned).then_some(SEARCH_EFFECT))
+            .or_else(|| self.search_reads.effect().filter(|_| !found().aligned))
     }
 }
 
@@ -642,13 +683,11 @@ pub(crate) fn tabular_differs_for_generated_id(
 ) -> bool {
     use crate::blastinput::app::Program;
     let Some(spec) = spec else {
-        // `saccver` shows the found query's id; `pident` and `mismatch` read the letters, but not
-        // BLASTN's; BLASTX's block throws.
-        return match program {
-            Program::Blastx => true,
-            Program::Blastn => !spelled,
-            _ => !spelled || !found().aligned,
-        };
+        // `saccver` shows the found query's id; `pident` and `mismatch` read the letters where
+        // `default_tabular_reads_letters` holds (not BLASTN); BLASTX's block throws.
+        return program == Program::Blastx
+            || !spelled
+            || (default_tabular_reads_letters(program) && !found().aligned);
     };
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         return subject_taxid && taxdb;
@@ -947,8 +986,9 @@ pub(crate) fn check(
                     })
                 },
             );
+            let search_effect = writers.search_reads.effect();
             let report_effect = effect
-                .filter(|&effect| effect != SEARCH_EFFECT)
+                .filter(|&effect| Some(effect) != search_effect)
                 .or_else(|| {
                     (run.load_texts && subject.first_source_taxid().is_some())
                         .then_some(LOAD_EFFECT)
@@ -963,11 +1003,6 @@ pub(crate) fn check(
                 // psiblast's / deltablast's next PSSM, or the one it saves, made after the
                 // round's report.
                 (None, Some(effect)) => {
-                    let effect = if effect == SEARCH_EFFECT && program == "DELTABLAST" {
-                        DELTA_SEARCH_EFFECT
-                    } else {
-                        effect
-                    };
                     Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
                 }
                 (None, None) => Ok(()),

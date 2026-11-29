@@ -17,6 +17,10 @@ fn new_board() -> Arc<XRedoBoard> {
     Arc::new(XRedoBoard::new())
 }
 
+fn new_ahead(cap: usize) -> Arc<Ahead<usize>> {
+    Arc::new(Ahead::x_new_napping(cap))
+}
+
 fn wait_until(cond: impl Fn() -> bool, what: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !cond() {
@@ -81,7 +85,7 @@ fn run_one_prefers_set_with_most_remaining_matches() {
 fn starting_batches_suppresses_and_resumes_helpers() {
     let pool = test_pool(3);
     let board = new_board();
-    let ahead = Arc::new(Ahead::<usize>::x_new_napping(16));
+    let ahead = new_ahead(16);
     ahead.announce(0, 16, |_| true);
 
     let step = || {
@@ -244,7 +248,7 @@ fn spawn_helper_wakes_multiple_helpers_in_parallel() {
 fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
     let pool = test_pool(2);
     let board = new_board();
-    let ahead = Arc::new(Ahead::<usize>::x_new_napping(16));
+    let ahead = new_ahead(16);
     ahead.announce(0, 8, |_| true);
     let first_started = Arc::new(Barrier::new(2));
     let release_first = Arc::new(Barrier::new(2));
@@ -268,7 +272,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         first_started.wait();
         // Hold `starting_batches` before item 0 finishes so the helper loop exits right after
         // item 0 without claiming items 1..8.
-        let starting = board.begin_starting_batch();
+        let starting_guard = board.begin_starting_batch();
         release_first.wait();
         wait_until(
             || {
@@ -278,7 +282,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
             "helper to yield on starting_batches",
         );
         assert_eq!(ahead.counts().0, 1);
-        drop(starting);
+        drop(starting_guard);
         wait_until(
             || ahead.counts().0 == 8,
             "resumed helper loop to drain remaining items",

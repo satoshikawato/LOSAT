@@ -201,13 +201,11 @@ impl Drop for XBoardWorker<'_> {
             if !std::thread::panicking() {
                 worker.0.x_set_matrix(None);
                 if let Some(tid) = self.slot {
-                    if let Some(slots) = self.board.thread_workers.get() {
-                        if let Some(slot) = slots.get(tid) {
-                            let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
-                            if guard.is_none() {
-                                *guard = Some(worker);
-                                return;
-                            }
+                    if let Some(slot) = self.board.thread_workers.get().and_then(|s| s.get(tid)) {
+                        let mut guard = PaddedWorkerSlot::lock(slot);
+                        if guard.is_none() {
+                            *guard = Some(worker);
+                            return;
                         }
                     }
                 }
@@ -244,6 +242,13 @@ pub(crate) struct XRedoBoard {
     starting_batches: AtomicUsize,
 }
 
+impl PaddedWorkerSlot {
+    #[inline]
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<super::XKappaWorker>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 impl XRedoBoard {
     pub(crate) fn new() -> Self {
         Self::default()
@@ -258,18 +263,36 @@ impl XRedoBoard {
         })
     }
 
+    #[inline]
+    fn current_thread_slot(&self) -> Option<(usize, &PaddedWorkerSlot)> {
+        let tid = rayon::current_thread_index()?;
+        let slot = self.thread_slots().get(tid)?;
+        Some((tid, slot))
+    }
+
+    #[inline]
+    fn rebind_or_build(
+        existing: Option<super::XKappaWorker>,
+        template: &XKappaTemplate,
+    ) -> super::XKappaWorker {
+        match existing {
+            Some(mut worker) => {
+                worker.0.x_rebind(template);
+                worker
+            }
+            None => super::XKappaWorker(Box::new(template.build())),
+        }
+    }
+
     /// Moves the batch owner's already-initialized `KappaState` into the current pool thread's
     /// slot if that slot is still empty (otherwise drops `state` immediately so it does not sit
     /// unused alongside the thread's already-grown worker).
     pub(super) fn seed_thread_worker(&self, mut state: KappaState) {
-        if let Some(tid) = rayon::current_thread_index() {
-            let slots = self.thread_slots();
-            if let Some(slot) = slots.get(tid) {
-                let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.is_none() {
-                    state.x_set_matrix(None);
-                    *guard = Some(super::XKappaWorker(Box::new(state)));
-                }
+        if let Some((_, slot)) = self.current_thread_slot() {
+            let mut guard = slot.lock();
+            if guard.is_none() {
+                state.x_set_matrix(None);
+                *guard = Some(super::XKappaWorker(Box::new(state)));
             }
         }
     }
@@ -277,40 +300,23 @@ impl XRedoBoard {
     /// Borrows this thread's pooled `XKappaWorker` from the run-scoped board, rebinding it to
     /// `template` (or building one on first use), and returns it to the same thread's slot on drop.
     pub(super) fn take_worker(&self, template: &XKappaTemplate) -> XBoardWorker<'_> {
-        if let Some(tid) = rayon::current_thread_index() {
-            let slots = self.thread_slots();
-            if let Some(slot) = slots.get(tid) {
-                let existing = slot.0.lock().unwrap_or_else(|e| e.into_inner()).take();
-                let worker = match existing {
-                    Some(mut worker) => {
-                        worker.0.x_rebind(template);
-                        worker
-                    }
-                    None => super::XKappaWorker(Box::new(template.build())),
-                };
-                return XBoardWorker {
-                    board: self,
-                    slot: Some(tid),
-                    worker: Some(worker),
-                };
-            }
+        if let Some((tid, slot)) = self.current_thread_slot() {
+            let existing = slot.lock().take();
+            return XBoardWorker {
+                board: self,
+                slot: Some(tid),
+                worker: Some(Self::rebind_or_build(existing, template)),
+            };
         }
-        let worker = match self
+        let existing = self
             .fallback_workers
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .pop()
-        {
-            Some(mut worker) => {
-                worker.0.x_rebind(template);
-                worker
-            }
-            None => super::XKappaWorker(Box::new(template.build())),
-        };
+            .pop();
         XBoardWorker {
             board: self,
             slot: None,
-            worker: Some(worker),
+            worker: Some(Self::rebind_or_build(existing, template)),
         }
     }
 

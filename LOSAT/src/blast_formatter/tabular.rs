@@ -8,11 +8,13 @@
 //! database that the archive names (its BLAST database data loader: the first OID that the lookup
 //! of the Seq-align's subject id gives, `SeqidLookup::seqid_to_oid`, decision F3-14, whose Bioseq
 //! is the definition line that holds that id) or among the request's `-subject` Bioseqs; queries
-//! given as locations are the database's sequences of their ids, loaded at their blocks in the
-//! same scope. What LOSAT does not find as NCBI's scope would is refused by name before the
-//! object's first byte: a subject or a located query that the database does not hold (NCBI asks
-//! its servers), and the forms that this driver does not cover (`Refusal::NotCovered`), such as ids
-//! that NCBI's scope could find elsewhere. The translated programs' Std-seg Seq-aligns are read as the others
+//! given as locations are the database's or the subjects' sequences of their ids, loaded at their
+//! blocks in the same scope (`located_queries`). What LOSAT does not find as NCBI's scope would
+//! is refused by name before the object's first byte: a subject or a located query that neither
+//! the database nor the subjects hold (NCBI asks its servers; for a local id it writes rows
+//! without the query's sequence, or follows the null Bioseq handle), and the forms that this
+//! driver does not cover (`Refusal::NotCovered`), such as ids that NCBI's scope could find
+//! elsewhere. The translated programs' Std-seg Seq-aligns are read as the others
 //! (`report::tabular_seqalign`, PR 3b of line RG item F3), and `-subject` with `BL2SEQ_LEGACY` in
 //! outfmt 7 names each query's subject (`Bl2seqSubjects`).
 
@@ -1098,7 +1100,10 @@ pub(super) fn print_object(
     let queries: Vec<QueryEntry<'_>> = match &request.queries {
         Queries::SeqLocList(_) => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
-            // A location that no place holds: NCBI's load asks its servers (refused).
+            // A location that no place holds: NCBI's load asks its servers (refused). For a local
+            // id they give nothing: outfmt 7's header follows the null Bioseq handle, the other
+            // formats write the query's rows without its sequence (refused; probe 6B2
+            // probe_lcl6, tests/blast_formatter rows refused_tabular_locations_lcl*).
             match located_queries(
                 inputs.database,
                 &request.subject.bioseqs(),
@@ -1108,7 +1113,11 @@ pub(super) fn print_object(
                 super::refusals::TABULAR_FORMATS,
             )? {
                 Located::Found(queries) => queries,
-                Located::Elsewhere { .. } => return Err(refused(LOCATED_ELSEWHERE)),
+                Located::Elsewhere { local: false } => return Err(refused(LOCATED_ELSEWHERE)),
+                Located::Elsewhere { local: true } if commented => {
+                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
+                }
+                Located::Elsewhere { local: true } => return Err(refused(LOCAL_ELSEWHERE_ROWS)),
             }
         }
         _ => request
@@ -1504,8 +1513,21 @@ pub(super) fn print_object(
 
 /// The refusal of queries given as locations that NCBI BLAST+ asks its servers for.
 const LOCATED_ELSEWHERE: &str =
-    "queries given as locations that the database does not hold, whose sequences NCBI BLAST+ \
-     asks its servers for";
+    "queries given as locations that neither the database nor the subjects hold, whose \
+     sequences NCBI BLAST+ asks its servers for";
+
+/// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where a query location's
+/// local id is in neither the database nor the subjects and NCBI reads the query's Bioseq: the
+/// null Bioseq handle that its scope gives (outfmt 7's header, `-outfmt 11`'s archive).
+pub(super) const LOCAL_ELSEWHERE: &str =
+    "the Bioseq of a query location of a local id that neither the database nor the subjects \
+     hold";
+
+/// The refusal of the rows of such a query in outfmt 6, 10 and 20, which NCBI BLAST+ writes
+/// without the query's sequence.
+const LOCAL_ELSEWHERE_ROWS: &str =
+    "a query location of a local id that neither the database nor the subjects hold, whose \
+     rows NCBI BLAST+ writes without the query's sequence";
 
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).
 pub(super) enum Located<'r> {

@@ -77,9 +77,10 @@ pub(crate) enum Refusal {
     /// 11) refuses by name
     /// (decisions F3-13 and F3-19 of line RG, O9; the archive formats of `-outfmt 11`, PR 6b):
     /// translated programs in pairwise/query-anchored formats, queries given as locations (in
-    /// pairwise formats, in tabular formats when the database does not hold them, and in tabular
-    /// and archive formats when their definition line is repaired or taxonomy lookups throw, or in
-    /// the archive formats when a local or general id names a database sequence),
+    /// pairwise formats, in tabular formats when neither the database nor the subjects hold them
+    /// (a local id's rows, which NCBI writes without the query's sequence, among them), and in
+    /// tabular and archive formats when their definition line is repaired or taxonomy lookups
+    /// throw, or in the archive formats when a local or general id names a database sequence),
     /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
     /// ids NCBI's scope may find otherwise than LOSAT. What it is.
     NotCovered { format: &'static str, what: String },

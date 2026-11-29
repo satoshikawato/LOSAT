@@ -595,11 +595,7 @@ fn located_endpoint<'a>(
         tabular::Located::Found(entries) => entries,
         tabular::Located::Elsewhere { local: false } => return Err(Refusal::SeqLocQuery.into()),
         tabular::Located::Elsewhere { local: true } => {
-            return Err(Refusal::Undecided(
-                "the Bioseq of a query location of a local id that neither the database nor \
-                 the subjects hold",
-            )
-            .into())
+            return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
     };
     // The loads in order, each at the scope's places after the loads before it (the scope of one

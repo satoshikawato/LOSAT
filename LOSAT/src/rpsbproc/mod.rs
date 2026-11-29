@@ -1266,9 +1266,20 @@ fn print_dom_query(
     }
     report.line(&[b"ENDQUERY"]);
     if !report.quiet {
-        write_stderr_bytes(&[&b"End processing Query "[..], &query.title, b"\n"].concat());
+        end_processing_query(&query.title, write_stderr_bytes);
     }
     Ok(())
+}
+
+/// The line `End processing Query <title>` that NCBI's rpsbproc writes on `cerr` after a query's
+/// report: its three insertions (the text, the title, `endl`'s line feed), each handed to `write`
+/// (`write_stderr_bytes`) from where it is, so a long title (a 64 MiB one) is not copied for it.
+/// Each insertion makes `cerr`'s tie and bad-bit check; after the first the tie has nothing to
+/// write, so the bytes and their order with standard output are those of one write.
+fn end_processing_query(title: &[u8], mut write: impl FnMut(&[u8])) {
+    for piece in [&b"End processing Query "[..], title, b"\n"] {
+        write(piece);
+    }
 }
 
 /// The DOMAINS, SUPERFAMILIES, SITES and MOTIFS parts of a protein query.

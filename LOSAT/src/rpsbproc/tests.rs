@@ -49,3 +49,23 @@ fn format_g_keeps_the_sign_of_zero() {
     assert_eq!(format_g(179.393), "179.393");
     assert_eq!(OVERLAPLEADING, 1_410_065_408);
 }
+
+// The `End processing Query` line hands the title to the writer from where it is: a copy of a
+// long title (the line built in one buffer) doubled the peak of a 64 MiB title (line RG-KB item
+// 9a-2, merge of dev 5d360f851b: 135 MiB instead of 71 MiB).
+#[test]
+fn the_end_processing_line_writes_the_title_from_where_it_is() {
+    let title = vec![b'x'; 1 << 16];
+    let mut pieces = Vec::new();
+    let mut line = Vec::new();
+    end_processing_query(&title, |piece| {
+        pieces.push((piece.as_ptr(), piece.len()));
+        line.extend_from_slice(piece);
+    });
+    assert_eq!(
+        line,
+        [&b"End processing Query "[..], &title, b"\n"].concat()
+    );
+    assert_eq!(pieces.len(), 3);
+    assert_eq!(pieces[1], (title.as_ptr(), title.len()));
+}

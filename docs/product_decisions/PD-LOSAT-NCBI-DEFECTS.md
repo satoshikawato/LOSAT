@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.137
+- Version: 1.138
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1154,7 +1154,12 @@
   with a definition line without a Seq-id, line RG item `d18once`: the Owner's answer of 2026-11-28
   14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.136 at the
   merge of dev 002e12d8ea that brought line RG-D2 item PE's 1.136; first 1.136 as exception 38; then
-  1.137 as exception 39)
+  1.137 as exception 39);
+  1.138 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
+  gapped start whose window passes the PSSM's last row, also in PSIBLAST's and DELTABLAST's PSSM
+  searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes; one check,
+  `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
+  Owner-delegated, line PS DECISIONS 119)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1299,7 +1304,8 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    `LOSAT/tests/db_search_manifest/` (`-subject` and `-db`, the query and the
    subject side), and BLASTP's `db.j2a.bp.past.6` (the round-2 audit's case R2A2-2, on which NCBI
    crashed natively in the audit), frozen from NCBI under valgrind (except `db.x2f.bx.page.6`) where NCBI reads past its
-   buffers. Not covered, and still refused: with TBLASTN `-in_pssm`, a window past the PSSM's last
+   buffers. Not covered, and still refused: with TBLASTN `-in_pssm` (and in PSIBLAST's and
+   DELTABLAST's PSSM searches, version 1.138), a window past the PSSM's last
    position (`pssm->data` holds one row per position and no sentinel row: the read is past a
    matrix, not past a sequence), and a gapped start that a PSSM whose '-' column scores above
    `BLAST_SCORE_MIN` puts past the NULLB after frame -3, the last byte the translation buffer sets,
@@ -3404,6 +3410,18 @@ file would differ, and NCBI's programs still could not open the database).
     alignment reads the byte after that NULLB, which the buffer allocates and never sets, or past
     the buffer (version 1.48; exception 3 covers the window's letters, not that alignment's;
     fixture `db.x2.tblastn.pssmpast.rej`).
+
+  PSIBLAST (every search of a PSSM: rounds 2 and later of a FASTA query, `-in_pssm`, `-in_msa`,
+  with `-subject` and `-db`) and DELTABLAST (every round) refuse the first of these starts too, with
+  the same check and words (version 1.138, line PS item PSP1, Owner-delegated): their one-hit HSP
+  of negative length reaches the same `BlastGetStartForGappedAlignment` with the query's PSSM,
+  whose matrix holds one row per query position (`blast_stat.c:805-814`,
+  `blast_psi_priv.c:65-85`). In the item's corpus of 1,800 random searches NCBI crashed in 425 of
+  the 426 that reach it (160 of 160 under valgrind; its probes show an invalid read of size 8 there);
+  the one native finish read a stale slot. LOSAT refuses after the reports before it (the queries
+  and rounds before; fixtures `db.psp1.*`, `db.dl.psp1.6.reject`). RPS-BLAST's profiles
+  (`rpsblast`, `rpstblastn`, DELTABLAST's domain search) lie in one matrix of every profile, whose
+  rows go on past each profile's last row, and keep finishing.
 
   It also refuses a result of such a gapped start that NCBI does not finish: two gapped starts
   past the end of their chunk of the frame (the window of a chunk that is not the frame's last),

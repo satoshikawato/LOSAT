@@ -475,6 +475,16 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return { serial, threads: threaded };
   }
 
+  /**
+   * Once a generation's worker has started on the serial module, loads the threaded one in the background, so that a search
+   * or preparation of more than one thread finds it loaded (modulesFor). A page that cannot share memory starts no threaded
+   * instance (`use`), so it does not load that module ahead. A failed load is tried again by the next command that needs it.
+   */
+  private loadAhead(generation: Generation): void {
+    if (generation.use === undefined) return;
+    this.loaded('threads').catch(() => undefined);
+  }
+
   /** `module`, loaded once (modulesFor); a failed load is tried again by the next call. */
   private loaded(module: EngineModule): Promise<ModuleSource> {
     const held = this.loads.get(module);
@@ -581,6 +591,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
+      this.loadAhead(generation);
       return;
     }
     if (event.type === 'fault') {

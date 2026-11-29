@@ -569,6 +569,19 @@ test('a search whose Engine worker cannot be loaded fails with what could not st
   );
 });
 
+test('a search whose module loader cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  // The worker that fetches, checks and compiles the engine modules off the page's main thread (line NP WW4k).
+  await failRequests(page, /^\/assets\/module-loader-worker-[^/]*\.js$/, 'network error');
+  await openSearch(page);
+  await pasteBoth(page);
+  await submit(page);
+  await waitStatus(page, 1, 'failed', 30_000);
+  expect(await runMessage(page, 1)).toBe(
+    `Run 1 failed: LOSAT could not start the part that runs searches. ${RELOAD} It keeps no outputs.`,
+  );
+});
+
 test('the page says when the part that keeps the results ended, and nothing waits for it for good', async ({ page }) => {
   await keepWorkers(page);
   await openSearch(page);

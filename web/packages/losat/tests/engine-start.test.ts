@@ -1,9 +1,9 @@
-// How the Gateway starts the engine (line NP WW4k, 2026-11-29): it loads each module for the first command that needs it (the
-// serial one for every command, the threaded one, together with it, for a search or preparation of more than one thread),
-// starts each generation of the Engine worker on the serial module alone, and gives a generation the threaded module
-// (`threads`) only before its first search or preparation of more than one thread. A check, a tool run and a search of one
-// thread neither wait for the threaded module nor load it. With a fake Engine worker and a loader that the test
-// settles; the real worker runs in the browsers (web/app/tests/e2e).
+// How the Gateway starts the engine (line NP WW4k, 2026-11-29): it loads the serial module for the first command, and the
+// threaded one in the background once a worker has started on the serial one, or together with it for a first search or
+// preparation of more than one thread; it starts each generation of the Engine worker on the serial module alone, and gives
+// a generation the threaded module (`threads`) only before its first search or preparation of more than one thread. A
+// check, a tool run and a search of one thread never wait for the threaded module. With a fake Engine worker and a loader
+// that the test settles; the real worker runs in the browsers (web/app/tests/e2e).
 import { describe, expect, it, vi } from 'vitest';
 import { RunCancelledError, type EngineRunRequest } from '../src/ports/engine.ts';
 import { WasmEngine, type EngineModule, type WasmEngineOptions } from '../src/infra/engine-worker/gateway.ts';
@@ -141,8 +141,8 @@ describe('the start of the engine', () => {
     const { engine, asked, settle } = setup();
     void engine.validateTool(['windowmasker', '-mk_counts']);
     await tick();
-    // Loaded beside the serial module, the threaded one made it ready later (line NP WW4j), and in WebKit it kept the page
-    // busy until it ended, so it is not loaded ahead either (line NP WW4k).
+    // Loaded beside the serial module, the threaded one made it ready later (line NP WW4j): it loads once the worker has
+    // started on the serial one (the next test), or with it for a command that needs both.
     expect(asked()).toEqual(['serial']);
     settle('serial');
     await tick();
@@ -155,6 +155,67 @@ describe('the start of the engine', () => {
     void fresh.engine.run(request('r1', 4), output(), () => undefined);
     await tick();
     expect(fresh.asked()).toEqual(['serial', 'threads']);
+  });
+
+  it('loads the threaded module in the background once a worker started on the serial one, and a threaded search then finds it', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const check = engine.validateTool(['windowmasker']);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    const worker = workers[0]!;
+    // The worker's start and its first check come first.
+    expect(asked()).toEqual(['serial']);
+    worker.send({ type: 'started', generation: 1 });
+    expect(asked()).toEqual(['serial', 'threads']);
+    answerCheck(worker);
+    expect(await check).toEqual({ ok: true });
+    settle('threads');
+    await tick();
+    const search = engine.run(request('r1', 4), output(), () => undefined);
+    await vi.waitFor(() => expect(worker.types).toContain('run'));
+    expect(worker.types).toEqual(['init', 'tool-validate', 'threads', 'run']);
+    endSearch(worker, { ...RESULT, path: 'threaded', threads: 4 });
+    expect((await search).threads).toBe(4);
+    // Loaded once: a later start (here the same worker's message again) loads nothing more.
+    worker.send({ type: 'started', generation: 1 });
+    expect(asked()).toEqual(['serial', 'threads']);
+  });
+
+  it('loads the threaded module again for a threaded search when its load in the background failed', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const check = engine.validateTool(['windowmasker']);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+    const worker = workers[0]!;
+    worker.send({ type: 'started', generation: 1 });
+    settle('threads', new Error('The engine file /threads.wasm was not downloaded: network error'));
+    answerCheck(worker);
+    // The check does not see the failure.
+    expect(await check).toEqual({ ok: true });
+    await tick();
+    const search = engine.run(request('r1', 4), output(), () => undefined);
+    await vi.waitFor(() => expect(asked()).toEqual(['serial', 'threads', 'threads']));
+    settle('threads');
+    await vi.waitFor(() => expect(worker.types).toContain('run'));
+    expect(worker.types).toEqual(['init', 'tool-validate', 'threads', 'run']);
+    endSearch(worker);
+    await search;
+  });
+
+  it('does not load the threaded module ahead where the page cannot share memory with its workers', async () => {
+    vi.stubGlobal('crossOriginIsolated', false);
+    try {
+      const { engine, workers, asked, settle } = setup();
+      const check = engine.validateTool(['windowmasker']);
+      settle('serial');
+      await vi.waitFor(() => expect(workers[0]?.types).toContain('tool-validate'));
+      workers[0]!.send({ type: 'started', generation: 1 });
+      answerCheck(workers[0]!);
+      await check;
+      expect(asked()).toEqual(['serial']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('answers a check, a tool run and a search of one thread without the threaded module', async () => {

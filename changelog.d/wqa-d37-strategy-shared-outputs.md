@@ -4,3 +4,7 @@
   Web GUI refused the run as the file of the other option. A strategy name that is the file of `-query`, `-subject`,
   `-in_pssm`, `-in_msa` or `-window_masker_db` is still refused, now in words that say why: the command line's strategy
   file empties that file before the search reads it.
+- Where TBLASTX writes its messages to a `-logfile` that is also the file of `-export_search_strategy` (or of a PSSM
+  option), Run details now says that the file of `-logfile` is that option's file, shown under Outputs as that option
+  (`-export_search_strategy L`). Before, it said the messages were in a file of `-logfile` under Outputs, which showed
+  no such file.

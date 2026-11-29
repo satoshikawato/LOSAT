@@ -757,6 +757,39 @@ test('a file that -export_search_strategy and -logfile or -out_pssm both name is
   await expect(page.getByTestId('run-file-0').getByTestId('run-file-name')).toHaveText('S');
   const pssm = await downloaded(page, () => page.getByTestId('run-file-download-0').click());
   expect(pssm.name).toMatch(/^losat-run1-.*Z\.out_pssm\.S$/);
+
+  // TBLASTX writes the messages of its run to the file of -logfile, here the strategy's file `L`: Run details names
+  // that file as Outputs shows it and says nothing of which messages it still holds (DECISIONS 66: the strategy's
+  // first write is over the -max_target_seqs 1 warning, as on the command line). Before, it said that the messages
+  // were in a file of -logfile under Outputs, which showed none.
+  await openSearch(page);
+  await program(page, 'tblastx');
+  await paste(page, 'query', QUERY);
+  await paste(page, 'subject', SUBJECT);
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-max_target_seqs 1 -logfile L -export_search_strategy L');
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-outputs').click();
+  await expect(tab).toHaveText('-export_search_strategy L');
+  await tab.click();
+  const tblastx = await downloaded(page, () => page.getByTestId('run-file-download-0').click());
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-diagnostics-place')).toHaveText(
+    "The run's warnings are sent to the file of the run's -logfile, the same file as its -export_search_strategy, shown under Outputs as -export_search_strategy L.",
+  );
+  await expect(page.getByTestId('run-diagnostics')).toHaveCount(0);
+  await shoot(page.getByTestId('run-details'), '10-details-log-strategy', browserName);
+  if (NATIVE !== undefined) {
+    const nucleotides = nativeDirectory(QUERY, SUBJECT);
+    const words = ['tblastx', '-query', 'query.fa', '-subject', 'subject.fa', '-max_target_seqs', '1', '-logfile', 'L', '-export_search_strategy', 'L', '-num_threads', '1'];
+    const cli = spawnSync(NATIVE, words, { cwd: nucleotides });
+    expect(cli.status, cli.stderr.toString('utf8')).toBe(0);
+    expect(cli.stderr.toString('utf8'), 'tblastx -logfile L -export_search_strategy L: standard error').toBe('');
+    expect(tblastx.bytes.equals(readFileSync(join(nucleotides, 'L'))), "tblastx -logfile L -export_search_strategy L: the CLI's file L").toBe(true);
+  }
   if (NATIVE !== undefined) {
     const directory = nativeDirectory(query, subject);
     const blastp = spawnSync(NATIVE, ['blastp', '-query', 'query.fa', '-subject', 'subject.fa', '-logfile', 'L', '-export_search_strategy', 'L', '-num_threads', '1'], { cwd: directory });

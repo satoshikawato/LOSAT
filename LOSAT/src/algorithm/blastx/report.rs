@@ -322,14 +322,19 @@ impl<'a> ShownSubjects<'a> {
     where
         'a: 'r,
     {
-        match self {
-            ShownSubjects::Fasta { .. } => subjects[index].seq_id(),
-            ShownSubjects::Database { reported, .. } => {
-                crate::report::query_anchored::database_seq_id(
-                    reported.parsed_subject(index),
-                    reported.oid(index),
-                )
-            }
+        self.seqalign_subjects().seq_id(index, subjects)
+    }
+
+    /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`).
+    pub(crate) fn seqalign_subjects(&self) -> super::seqalign::SeqalignSubjects<'a> {
+        match *self {
+            ShownSubjects::Fasta { .. } => super::seqalign::SeqalignSubjects::Records,
+            ShownSubjects::Database {
+                pairwise, reported, ..
+            } => super::seqalign::SeqalignSubjects::Database {
+                reported,
+                title: &pairwise.definition,
+            },
         }
     }
 
@@ -698,15 +703,7 @@ pub(super) fn render_queries_with(
         crate::blastinput::app::ReportFormat::from_number(i32::from(options.outfmt))
             .and_then(crate::report::serial::SerialFormat::of)
     {
-        let names = match shown {
-            ShownSubjects::Fasta { .. } => super::seqalign::SeqalignSubjects::Records,
-            ShownSubjects::Database {
-                pairwise, reported, ..
-            } => super::seqalign::SeqalignSubjects::Database {
-                reported,
-                title: &pairwise.definition,
-            },
-        };
+        let names = shown.seqalign_subjects();
         return super::seqalign::write_blastx_seqalign(
             serial, writer, stderr, options, queries, subjects, &names, batches,
         );

@@ -49,6 +49,23 @@ pub(crate) enum SeqalignSubjects<'a> {
     },
 }
 
+impl<'a> SeqalignSubjects<'a> {
+    /// The Seq-align id of the subject `index` (`subjects`, the records of the report's subjects):
+    /// a `-subject` record's (`FastaRecord::seq_id`), a reported database sequence's
+    /// (`query_anchored::database_seq_id`).
+    pub(crate) fn seq_id(&self, index: usize, subjects: &'a [FastaRecord]) -> SeqId<'a> {
+        match self {
+            SeqalignSubjects::Records => subjects[index].seq_id(),
+            SeqalignSubjects::Database { reported, .. } => {
+                crate::report::query_anchored::database_seq_id(
+                    reported.parsed_subject(index),
+                    reported.oid(index),
+                )
+            }
+        }
+    }
+}
+
 /// Writes the documents of every query of `batches` to `writer`, each of the lists that the
 /// formatter's cut keeps (`PruneSeqalign` with `m_HitlistSize`, blast_format.cpp:690-704, quoted
 /// in `report::render_queries_with`: RPSTBLASTN's merged lists of several volumes,
@@ -133,13 +150,7 @@ pub(super) fn query_records<'a>(
             SeqalignSubjects::Database { reported, .. } => reported.parsed_subject(list.oid),
         };
         subject_records.push(SubjectRecord {
-            id: match names {
-                SeqalignSubjects::Records => subject.seq_id(),
-                SeqalignSubjects::Database { reported, .. } => match parsed {
-                    Some(subject) => SeqId::Db(subject.alignment_id()),
-                    None => SeqId::BlOrdId(reported.oid(list.oid)),
-                },
-            },
+            id: names.seq_id(list.oid, subjects),
             searched_length: i32::try_from(subject.sequence.len())?,
             // `-subject_loc` (a `-db` subject is never cut).
             offset: i32::try_from(subject.placement().offset)?,

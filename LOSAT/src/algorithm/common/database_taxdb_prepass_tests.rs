@@ -5274,6 +5274,65 @@ fn the_holder_writer_takes_a_prefetch_that_loads_nothing_as_no_lookup() {
 }
 
 #[test]
+fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_a_taxdb() {
+    // Line DBID item pcnc, review 2, S1: F1 through `ShownHolders::shown` (rows
+    // `db.hr2.bp.f1.*`, `tests/db_search/pcnc`). X (ordinal 2, `pc`) has the Seq-align id
+    // gi|9001, whose lookup gives Y (ordinal 0, `pa`): LOSAT's prefetch loads Y's blob. NCBI's
+    // places give H (ordinal 1, `pb`, whose line 1 holds gi|9001), in another volume. No
+    // taxonomy database is found, so no load writes a text, and NCBI BLAST+ 2.17.0 writes H's
+    // record. The writer before review 1 refused it (`written && !same_texts`, a load of another
+    // sequence than the subject in another volume than the holder's).
+    use crate::report::db_subject::HitLoads;
+    let cwd = empty_cwd("holder_writer_f1");
+    let search = SearchPath::new(&cwd, None, None);
+    let list: Vec<String> = ["pa", "pb", "pc"]
+        .iter()
+        .map(|name| {
+            root()
+                .join("db_search/pcnc")
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let db = SeqDb::open_in(list.join(" ").as_bytes(), SeqType::Protein, &search).unwrap();
+    assert!(!db.taxdb_found());
+    let headers = HeaderReader::new(&db, false);
+    let ReportedHeader::Parsed(subject) = read_header(&headers, 2, 0, "BLASTP").unwrap() else {
+        panic!("pcnc: X with parsed Seq-ids");
+    };
+    let (blob, _) = prefetch_load(&db, 2, &subject, "BLASTP")
+        .unwrap()
+        .expect("pcnc: LOSAT's prefetch loads a blob for X");
+    assert_ne!(blob, 2);
+    assert_ne!(db.volume_index(blob).ok(), db.volume_index(1).ok());
+    let loads = HitLoads::writing_holder(0, crate::seqdb::DbSequence::of_unrestricted(1), 1);
+    let run = TaxdbRun::default();
+    for lookups in [
+        PrefetchLookups::unknown(&run),
+        PrefetchLookups::after_prefetch(&run),
+    ] {
+        let holders = ShownHolders::new(
+            &db,
+            (crate::blastinput::app::Program::Blastp, None),
+            "BLASTP",
+            lookups,
+        );
+        let shown = holders
+            .shown(
+                &loads,
+                0,
+                (2, &*subject),
+                (HolderTables::default(), Default::default()),
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(shown.map(|bioseq| bioseq.ordinal()), Some(1));
+    }
+}
+
+#[test]
 fn a_load_of_another_taxid_of_the_offset_errors_slot_differs_under_a_cache_collision() {
     // Review 2 of RG-D bp-taxgate, R2-H1: NCBI's 256-slot cache clears the offset error's taxid
     // (99990) at a lookup of any other taxid of its slot (150): on `tm_cache150`, whose volume

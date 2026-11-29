@@ -8702,6 +8702,22 @@ impl HitLoads {
         loads
     }
 
+    /// Loads of a run whose formats write the holders' records ([`HitLoads::writes_shown`]) where
+    /// the one load of the subject `key` gives the sequence `holder` (`ShownBy::Holder`) by its
+    /// definition line `line` ([`HitLoads::written_holder`]; the holder writer's tests,
+    /// `common::database::ShownHolders::shown`).
+    #[cfg(test)]
+    pub(crate) fn writing_holder(key: usize, holder: DbSequence, line: u32) -> Self {
+        let mut loads = Self {
+            writes_shown: true,
+            ..Self::default()
+        };
+        let shown = ShownInstead::new(Some(holder), ShownBy::Holder, line);
+        loads.shown.insert(key, shown);
+        loads.note_shown(key, shown, &Default::default());
+        loads
+    }
+
     /// The subject whose row the subject `key` shares ([`HitLoads::join_copies`] keeps every
     /// answer a subject that keeps its own row), or `key` itself.
     fn row_of(&self, key: usize) -> usize {

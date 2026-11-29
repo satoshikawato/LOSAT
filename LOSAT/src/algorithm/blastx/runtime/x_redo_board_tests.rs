@@ -266,7 +266,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
         });
         true
     };
-    let guard = board.register(Arc::clone(&ahead) as _, &step);
+    let g_yield = board.register(Arc::clone(&ahead) as _, &step);
     pool.install(|| {
         board.spawn_helper();
         first_started.wait();
@@ -288,7 +288,7 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
             "resumed helper loop to drain remaining items",
         );
     });
-    assert!(guard.finish().is_none());
+    assert!(g_yield.finish().is_none());
     assert_eq!(ahead.counts().0, 8);
 }
 
@@ -319,50 +319,31 @@ fn per_thread_slots_keep_workers_pinned_without_migration() {
     let pool = test_pool(2);
     let board = new_board();
     let template = make_state().x_template();
+    let borrow_ptr = |on_hold: Option<&Barrier>| -> usize {
+        let mut worker = board.take_worker(&template);
+        if let Some(barrier) = on_hold {
+            barrier.wait();
+        }
+        worker.as_mut() as *mut KappaState as usize
+    };
 
     pool.install(|| {
         let tid0 = rayon::current_thread_index().unwrap();
         board.seed_thread_worker(make_state());
-        let ptr0_first = {
-            let mut w = board.take_worker(&template);
-            w.as_mut() as *mut KappaState as usize
-        };
+        let ptr0_first = borrow_ptr(None);
         // Seeding a second state on the same thread must keep the existing slot worker.
         board.seed_thread_worker(make_state());
-        let ptr0_second = {
-            let mut w = board.take_worker(&template);
-            w.as_mut() as *mut KappaState as usize
-        };
+        let ptr0_second = borrow_ptr(None);
         assert_eq!(ptr0_first, ptr0_second);
 
         // Concurrent checkouts on both pool threads must pin each thread to its own worker pointer.
         let gate = Barrier::new(2);
-        let (a_ptrs, b_ptrs) = rayon::join(
-            || {
-                let p1 = {
-                    let mut w = board.take_worker(&template);
-                    gate.wait();
-                    w.as_mut() as *mut KappaState as usize
-                };
-                let p2 = {
-                    let mut w = board.take_worker(&template);
-                    w.as_mut() as *mut KappaState as usize
-                };
-                (rayon::current_thread_index().unwrap(), p1, p2)
-            },
-            || {
-                let p1 = {
-                    let mut w = board.take_worker(&template);
-                    gate.wait();
-                    w.as_mut() as *mut KappaState as usize
-                };
-                let p2 = {
-                    let mut w = board.take_worker(&template);
-                    w.as_mut() as *mut KappaState as usize
-                };
-                (rayon::current_thread_index().unwrap(), p1, p2)
-            },
-        );
+        let run_pinned = || {
+            let p1 = borrow_ptr(Some(&gate));
+            let p2 = borrow_ptr(None);
+            (rayon::current_thread_index().unwrap(), p1, p2)
+        };
+        let (a_ptrs, b_ptrs) = rayon::join(run_pinned, run_pinned);
         assert_ne!(a_ptrs.0, b_ptrs.0);
         assert_eq!(a_ptrs.1, a_ptrs.2);
         assert_eq!(b_ptrs.1, b_ptrs.2);

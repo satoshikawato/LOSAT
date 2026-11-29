@@ -300,22 +300,19 @@ impl XRedoBoard {
     /// Borrows this thread's pooled `XKappaWorker` from the run-scoped board, rebinding it to
     /// `template` (or building one on first use), and returns it to the same thread's slot on drop.
     pub(super) fn take_worker(&self, template: &XKappaTemplate) -> XBoardWorker<'_> {
-        if let Some((tid, slot)) = self.current_thread_slot() {
-            let existing = slot.lock().take();
-            return XBoardWorker {
-                board: self,
-                slot: Some(tid),
-                worker: Some(Self::rebind_or_build(existing, template)),
-            };
-        }
-        let existing = self
-            .fallback_workers
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .pop();
+        let (slot, existing) = if let Some((tid, slot)) = self.current_thread_slot() {
+            (Some(tid), slot.lock().take())
+        } else {
+            let popped = self
+                .fallback_workers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .pop();
+            (None, popped)
+        };
         XBoardWorker {
             board: self,
-            slot: None,
+            slot,
             worker: Some(Self::rebind_or_build(existing, template)),
         }
     }

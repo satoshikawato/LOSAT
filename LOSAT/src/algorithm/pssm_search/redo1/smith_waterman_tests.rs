@@ -871,6 +871,7 @@ fn prelim_list(oid: u32, ranges: &[((i32, i32), (i32, i32))]) -> BlastpHspList {
                 num_positives: 0,
                 comp_adjustment_method: 0,
                 num: 1,
+                seqalign_ends_from_ops: false,
             })
             .collect(),
         best_evalue: 1e-10,

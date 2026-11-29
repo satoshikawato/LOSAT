@@ -1484,6 +1484,20 @@ pub(crate) fn repeat_views(
     Some(views)
 }
 
+/// Whether NCBI's search of `program` goes on past the repeats `repeats` of a batch whose set-up
+/// keeps a valid context (`QueryScopes::add_batch_records`), so that LOSAT searches the batch as
+/// NCBI does (`RepeatQuery`). PSIBLAST's batches hold one query each, so its repeats are of an
+/// earlier batch and only a scope that spans the run (`-subject`, outfmt 5) meets them: NCBI BLAST+
+/// 2.17.0 searches a query read within its earlier record's letters there, and crashes (SIGSEGV)
+/// where one reads past their end (probe 4 of line RG-KB item 7d), whose batch stays refused.
+fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {
+    match program {
+        "PSIBLAST" => repeats.iter().all(|(_, repeat)| repeat.past_end.is_none()),
+        "DELTABLAST" => false,
+        _ => true,
+    }
+}
+
 /// The searched queries of a batch read as `reads` (by record of the batch; the first searched is
 /// the run's `first_searched`, the scope's first record the input record `scope_input`) whose ids
 /// repeat an earlier record's (`RepeatQuery`: read past that record's end or within its letters);
@@ -2083,27 +2097,24 @@ impl QueryScopes {
         if let Some(batch_reads) = reads.as_mut().filter(|batch_reads| batch_reads.is_empty()) {
             batch_reads.extend(reading.of_new_records(batch_records));
         }
+        let fails = reads
+            .as_deref()
+            .and_then(|batch_reads| setup_queries_failure(batch_reads, self.query_masks));
+        let set_up = fails.is_none();
         // NCBI crashes (SIGSEGV) where PSIBLAST's set-up of such a batch fails (NCBI BLAST+
         // 2.17.0, probe 1 of line RG-KB item 7b), and DELTABLAST fails in its domain search rather
         // than with `SetupQueries_OMF`'s message (NCBI BLAST+ 2.17.0, `-num_iterations 1` and `2`
         // probes of PR #1664 dev merge): both stay refused.
-        let setup_failure = reads
-            .as_deref()
-            .filter(|_| !matches!(self.program, "PSIBLAST" | "DELTABLAST"))
-            .and_then(|batch_reads| setup_queries_failure(batch_reads, self.query_masks));
+        let setup_failure = fails.filter(|_| !matches!(self.program, "PSIBLAST" | "DELTABLAST"));
         // Where a context stays valid, NCBI's set-up reads each repeat in its earlier record's
         // letters, or invalidates it where the read passes that record's end, and goes on: a batch
         // whose refusals are all of such repeats is searched as NCBI searches it (`RepeatQuery`;
-        // line RG-KB item 7d). PSIBLAST and DELTABLAST stay refused (above).
+        // line RG-KB item 7d), where the program's search follows it (`follows_repeats`).
         if let Some(repeats) = reads
             .as_deref()
-            .filter(|_| {
-                setup_failure.is_none()
-                    && !unexplained
-                    && !self.export
-                    && !matches!(self.program, "PSIBLAST" | "DELTABLAST")
-            })
+            .filter(|_| set_up && !unexplained && !self.export)
             .and_then(|batch_reads| repeat_queries(batch_reads, first_searched, self.scope_input))
+            .filter(|repeats| follows_repeats(self.program, repeats))
         {
             self.repeats.extend(repeats);
             return Ok(());

@@ -361,25 +361,27 @@ fn run_scopes(
 
 /// LOSAT's refusal of the batch of the query records `batch` (the run's scope of the queries
 /// `scopes`, `run_scopes`, to which the batch was added: its searched queries are numbered from
-/// `batch.start`) where NCBI's set-up reads a query of it past its earlier record and that record
-/// is of an earlier batch (`query_batch::RepeatQuery`, line RG-KB item 7d): NCBI reports the
-/// query as an invalid query with that record's title (and outfmt 0's `Length=` of it), which the
-/// call, holding the batch's records alone, cannot show (its own scope meets the query as a new
-/// one). `None` where no query of the batch is such a one; a query whose earlier record is of the
-/// batch is the call's own (its scope finds it). No query is looked up in a run without such
-/// queries (`QueryScopes::past_first`).
-fn past_first_before_call(
+/// `batch.start`) where a query of it repeats the Seq-ids of an earlier record of an earlier batch
+/// (`query_batch::RepeatQuery`, line RG-KB item 7d): NCBI's set-up reads the query in that
+/// record's letters (or, past their end, invalidates it) and reports it with that record's title
+/// and outfmt 0's `Length=`, which the call, holding the batch's records alone, cannot show (its
+/// own scope meets the query as a new one). `None` where no query of the batch is such a one; a
+/// query whose earlier record is of the batch is the call's own (its scope finds it). No query is
+/// looked up in a run without repeats (`QueryScopes::repeat`).
+fn repeat_before_call(
     scopes: &crate::blastinput::query_batch::QueryScopes,
     batch: Range<usize>,
+    searched: usize,
 ) -> Option<anyhow::Error> {
     use crate::blastinput::query_batch::QueryScopes;
-    batch.clone().find_map(|query| {
-        let past_first = QueryScopes::repeat(Some(scopes), query)?;
-        (past_first.first_input < batch.start).then(|| {
+    // The batch's searched queries are numbered from its first record (`add_batch_records`).
+    let queries = batch.start..batch.start + searched;
+    QueryScopes::repeats_in(Some(scopes), queries).iter().find_map(|&(_, repeat)| {
+        (repeat.first_input < batch.start).then(|| {
             anyhow::anyhow!(
-                "a query of the query batch from query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines and is searched past that record's end, where NCBI BLAST+ reports it as a query without hits with that record's title; that is not supported by LOSAT's run_batches, each of whose calls holds the records of its batch alone",
+                "a query of the query batch from query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines and is searched in that record's letters (or past their end), where NCBI BLAST+ reports it with that record's title and length; that is not supported by LOSAT's run_batches, each of whose calls holds the records of its batch alone",
                 batch.start + 1,
-                past_first.first_input + 1
+                repeat.first_input + 1
             )
         })
     })
@@ -483,7 +485,10 @@ impl Batches<'_> {
         if let Some(refusal) = self
             .run_scopes
             .as_ref()
-            .and_then(|scopes| past_first_before_call(scopes, range.clone()))
+            .and_then(|scopes| {
+                let searched = self.skipped[range.clone()].iter().filter(|&&skipped| !skipped);
+                repeat_before_call(scopes, range.clone(), searched.count())
+            })
         {
             return Err(Error::search(&refusal));
         }

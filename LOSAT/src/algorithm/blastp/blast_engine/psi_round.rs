@@ -117,7 +117,6 @@ pub(super) fn search_rounds(
                 .as_deref()
                 .filter(|_| batches.stop_batch.is_some())
             {
-                refuse_before_search(args, subject_source)?;
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
@@ -239,24 +238,28 @@ fn app_mode(mode: BlastpCompositionMode) -> CompositionMode {
     }
 }
 
-/// deltablast's refusals that the inputs decide, made before any search: a subject set
-/// (`-subject`) of more records than `-max_target_seqs` (the round-1 search, `RoundResults`), and
-/// a domain database of several volumes (`DeltaRun::refuse_several_volumes`). With `-outfmt 0`
-/// they follow the start of the report, which `search` writes before the first query batch, where
-/// NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`), as the other refusals at the search.
-fn refuse_before_search(
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:114-159
+/// deltablast's own refusals of its search (LOSAT's limits), made where NCBI's round 1 starts: after
+/// the first batch's domain search and its first query's PSSM (`CDeltaBlast::Run` makes each
+/// query's PSSM, then searches it), so that NCBI's errors of the domain stage come first (#1664's
+/// review of R6, S1: NCBI 2.17.0 probes `subjlim_*`, `swt_*`, rows `db.dl.r1.*`). They are the
+/// options' limits of the search (`validate_requested_blastp_support` and
+/// `check_identity_compressed_lookup_of`, which `search` leaves to this for deltablast) and a
+/// subject set (`-subject`) of more records than `-max_target_seqs` (the round-1 search,
+/// `RoundResults`). With `-outfmt 0` they follow the start of the report, which `search` writes
+/// before the first query batch, where NCBI's `PrintProlog` writes it (`deltablast_app.cpp:288`).
+fn refuse_at_round_one(
     args: &ResolvedBlastpArgs,
     subject_source: BlastpSubjectSource<'_>,
 ) -> Result<()> {
+    super::validate_requested_blastp_support(args)?;
+    super::check_identity_compressed_lookup_of(args)?;
     let subjects = subject_source.fasta_records().len();
     if subject_source.database().is_none() && subjects > 1 && subjects > args.max_target_seqs {
         bail!(
             "-subject with more records than the hit-list limit (-max_target_seqs, -num_descriptions, or -num_alignments: {}) is not supported by LOSAT's DELTABLAST (NCBI BLAST+ keeps the best subjects of the set in its first search)",
             args.max_target_seqs
         );
-    }
-    if let Some(delta) = args.delta.as_deref() {
-        delta.refuse_several_volumes()?;
     }
     Ok(())
 }
@@ -313,12 +316,42 @@ fn round_query_input(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:59-68,114-119
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+/// deltablast's query input of the rounds of searched query `query` of the record `record`: they
+/// search the query of the PSSM's Bioseq (`CddPssm::query`), the searched letters as a query of
+/// their own, so the rows keep the coordinates of a `-query_loc` range (no offset), while the
+/// reports show the record's `Length=` (NCBI's formatter reads the query's Bioseq by its id: the
+/// record) and the tabular `qlen` the range as given. psiblast's rounds keep the range in its
+/// record (`round_query_input`).
+fn delta_round_query_input(
+    query_input: &seq_range::QueryInput,
+    query: usize,
+    record: &FastaRecord,
+) -> seq_range::QueryInput {
+    let placement = query_input
+        .placements
+        .get(query)
+        .map(|_| seq_range::RecordPlacement {
+            offset: 0,
+            length: record.seq().len(),
+        });
+    seq_range::QueryInput {
+        placements: seq_range::Placements(placement.into_iter().collect()),
+        ordinals: vec![0],
+        input_lengths: vec![record.seq().len()],
+        skipped: vec![false],
+        range_length: query_input.range_length,
+    }
+}
+
 /// The arguments of round `round` of a query whose record is `record`: the run's, and where the
 /// round searches a PSSM (`pssm`) the search of that PSSM (`PsiSearch`), with its set-up's
 /// warnings, the round's query (`round_query` holds the query of the round before, and takes this
 /// round's where the next round starts from it) and the mode of a PSSM round. `calls`: the rounds
 /// searched before in the run; `split`: whether NCBI splits the query (`RoundQuery::split`);
-/// `cdd_query`: deltablast's query of its PSSM's Bioseq (`CddPssm::query`).
+/// `cdd_query`: deltablast's query of its PSSM's Bioseq (`CddPssm::query`); `ranged_record`:
+/// the whole record of deltablast's query of a `-query_loc` range (`None` otherwise).
 #[allow(clippy::too_many_arguments)]
 fn pssm_round_args(
     args: &ResolvedBlastpArgs,
@@ -330,6 +363,7 @@ fn pssm_round_args(
     calls: usize,
     round_query: &mut Option<RoundQuery>,
     cdd_query: Option<&FastaRecord>,
+    ranged_record: Option<&FastaRecord>,
 ) -> Result<ResolvedBlastpArgs> {
     let delta = args.delta.as_deref();
     let mut round_args = args.clone();
@@ -382,6 +416,13 @@ fn pssm_round_args(
         .psi_search
         .as_deref()
         .and_then(|psi| psi.bioseq_letters.clone());
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1478-1486
+    // deltablast's query of a `-query_loc` range: the reports read the letters of the query's
+    // Bioseq in NCBI's scope, the record's (in upper case, as NCBI's reader keeps them), at the
+    // range's coordinates (`delta_round_query_input`).
+    if let (Some(_), Some(input)) = (cdd_query, ranged_record) {
+        search.bioseq_letters = Some(Arc::from(input.seq().to_ascii_uppercase()));
+    }
     // And its molecule: a query of the molecule `other` is unreadable for the
     // reports of every round (`PsiSearch::query_other_coding`).
     search.query_other_coding = args
@@ -443,7 +484,7 @@ fn pssm_round_args(
 /// statistics of the whole set. LOSAT searches each subject in a call of its own that reads those
 /// statistics (`ResolvedBlastpArgs::whole_subject_set`). The preliminary stage of NCBI's one
 /// search keeps the best `-max_target_seqs` subjects of the set only, which separate searches do
-/// not: a larger set is LOSAT's refusal, made before any search (`refuse_before_search`).
+/// not: a larger set is LOSAT's refusal, made where round 1 starts (`refuse_at_round_one`).
 struct RoundResults<'s> {
     count: usize,
     whole_subject_set: Option<(i64, i32)>,
@@ -567,6 +608,7 @@ fn round_reports<'r>(
         strategy_next: None,
         call_requests: None,
         x_plan_blocks: false,
+        domain_results: None,
     }
 }
 
@@ -604,7 +646,7 @@ fn round_call_error(
         failure
             .utf8
             .as_ref()?
-            .post(database.seqdb(), args.app.ncbi_name())
+            .post(database.seqdb(), args.formatter_app().ncbi_name())
     });
     let titled = match database {
         Some(database) => database.failed_title_posts(&failure, utf8.is_some())?,
@@ -894,6 +936,8 @@ fn write_delta_batch_archive(
 struct DeltaCall<'s> {
     query: usize,
     ordinal: usize,
+    /// The results that the run formatted before this one's (`search_delta_batch`).
+    formatted: usize,
     io: PsiRoundIo,
     call_source: BlastpSubjectSource<'s>,
     call_placements: seq_range::Placements,
@@ -910,6 +954,72 @@ impl DeltaCall<'_> {
             x_ordinal_base: self.ordinal,
             searched_base: self.query,
             split_search_spaces: None,
+        }
+    }
+}
+
+/// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
+/// call of rpsblast's (`delta_hooks::DomainReports`) of its query on the domain database, held
+/// from its search to its report as the round's calls are (`DeltaCall`). Its query input is the
+/// range's in its record (`round_query_input`), so its report shows rpsblast `-query_loc`'s
+/// record coordinates.
+struct DomainCall<'d> {
+    query: usize,
+    ordinal: usize,
+    /// The results that the run formatted before this one's.
+    formatted: usize,
+    query_input: seq_range::QueryInput,
+    subject_placements: seq_range::Placements,
+    /// The query's final hit list of the batch's domain search (`CddDomains::list`).
+    lists: &'d [Option<BlastpHitList>],
+    /// The query's RPS gapped K from the batch's domain search (`CddDomains::gapped_k`).
+    gapped_k: Option<&'d [f64]>,
+}
+
+impl DomainCall<'_> {
+    /// The call's ranges (`BlastpRanges`), of its query's record in the run's `query_records`.
+    fn ranges<'r>(&'r self, query_records: &'r [FastaRecord]) -> BlastpRanges<'r> {
+        BlastpRanges {
+            input_records: std::slice::from_ref(&query_records[self.ordinal]),
+            query_input: &self.query_input,
+            subject_placements: &self.subject_placements,
+            x_ordinal_base: self.ordinal,
+            searched_base: self.query,
+            split_search_spaces: None,
+        }
+    }
+
+    /// The call's reports (`BlastpReports`): a round's (`round_reports`) outside the rounds, with
+    /// the query's hit list of the domain search as the RPS step's results.
+    fn reports<'r>(
+        &'r self,
+        batches: &'r QueryBatches,
+        searched_queries: &'r [FastaRecord],
+        scope_records: super::ScopeRecords<'r>,
+    ) -> BlastpReports<'r> {
+        BlastpReports {
+            reader_warnings: &[],
+            identity_warned: 0,
+            epilog: false,
+            x_prolog: false,
+            x_queries_before: self.formatted,
+            x_xml2_carry: None,
+            last_call: false,
+            psi_round: None,
+            stopped_pssms: None,
+            query_scopes: batches
+                .query_scopes
+                .as_ref()
+                .map(|scopes| scopes.numbered_from(self.query)),
+            all_searched_queries: Some(searched_queries),
+            scope_records: Some(scope_records),
+            strategy_next: None,
+            call_requests: None,
+            x_plan_blocks: false,
+            domain_results: Some(super::DomainResults {
+                lists: self.lists,
+                gapped_k: self.gapped_k,
+            }),
         }
     }
 }
@@ -948,7 +1058,8 @@ fn search_delta_batch(
         pool,
         modes,
     } = *run;
-    // The query of each PSSM (`CddQuery`): its record and its Seq-align id.
+    // The query of each PSSM (`CddQuery`): its searched letters, its record, where they lie in it
+    // and its Seq-align id.
     let alone = batch_queries.len() == 1;
     let ids: Vec<_> = batch_queries
         .clone()
@@ -961,22 +1072,91 @@ fn search_delta_batch(
         })
         .collect();
     let cdd_queries: Vec<_> = (0..ids.len())
-        .map(|index| super::delta_hooks::CddQuery {
-            record: &query_records[query_input.ordinal(batch_queries.start + index)],
-            id: &ids[index],
-            alone,
+        .map(|index| {
+            let query = batch_queries.start + index;
+            super::delta_hooks::CddQuery {
+                record: &searched_queries[query],
+                input: &query_records[query_input.ordinal(query)],
+                placement: query_input.placements.get(query),
+                id: &ids[index],
+                alone,
+            }
         })
         .collect();
+    // The error of a domain section's call: as a round's (`round_call_error`, the posts of the
+    // reads of the domain database), with deltablast's prologs where nothing was reported.
+    let domain_call_error = |error: anyhow::Error,
+                             domain: &super::delta_hooks::DomainReports,
+                             formatted: usize,
+                             outputs: &mut ReportOutputs<'_>|
+     -> Result<anyhow::Error> {
+        if !error.is::<ErrorAfterBatchReports>() {
+            return Ok(error);
+        }
+        if formatted == 0 {
+            write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+        }
+        round_call_error(
+            error,
+            &domain.args,
+            formatted.max(1),
+            1,
+            &[],
+            domain.subject_source(),
+            subject_label,
+            outputs,
+        )
+    };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     // One domain search of every query of the batch (`x_FindDomainHits`) comes before the first
     // query's PSSM.
-    let domains = delta.cdd_domains(&cdd_queries, pool, &mut *outputs.diagnostics)?;
+    let domains = delta.cdd_domains(
+        &cdd_queries,
+        query_input.range_length,
+        pool,
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+        subject_source.database(),
+    )?;
+    // `-show_domain_hits`: the calls of the domain sections (`DomainReports`), with deltablast's
+    // `-db` and formatting options. With `-num_iterations 1` and only archive formats requested,
+    // NCBI writes only the archive and neither prefetches nor formats domain results
+    // (`deltablast_app.cpp:360-362`).
+    let one_round = plan.num_iterations == 1;
+    let all_archive = !outputs.formats.is_empty()
+        && outputs
+            .formats
+            .iter()
+            .all(|format| format.refusal.refused() || super::blastp_is_archive(format.outfmt));
+    let domain_reports = if one_round && all_archive {
+        None
+    } else {
+        delta.domain_reports(args, subject_source.database(), &domains, one_round)
+    };
     let results = RoundResults::of(args, 1, subject_source);
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:404-416
+    // The results that the batch formats, in NCBI's order: with one round each query's domain
+    // section, then its results; with rounds every query's domain section, then the results
+    // (the batch is one query, but with `-num_iterations 0`). `formatted` numbers them from the
+    // run's results formatted before (`calls`, `m_QueriesFormatted`), each domain section one.
+    let sections = usize::from(domain_reports.is_some());
+    let per_query = sections + results.count;
+    let domain_formatted =
+        |index: usize| -> usize { *calls + if one_round { index * per_query } else { index } };
+    let round_formatted = |index: usize, result_index: usize| -> usize {
+        *calls
+            + if one_round {
+                index * per_query + sections + result_index
+            } else {
+                sections * ids.len() + index * results.count + result_index
+            }
+    };
     let state = IterationState::new(plan.num_iterations);
     let mut held = Vec::with_capacity(ids.len() * results.count);
     let mut cdd_queries_out = Vec::with_capacity(ids.len());
     let mut first_pssm = None;
-    for (index, domains) in domains.into_iter().enumerate() {
+    for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
         let cdd = delta.cdd_pssm(args, &plan.request, &cdd_queries[index], domains)?;
         let mut current = cdd.pssm;
@@ -996,6 +1176,7 @@ fn search_delta_batch(
             ));
         }
         let record = &searched_queries[query];
+        let ordinal = query_input.ordinal(query);
         // Round 1's query is that of the PSSM's Bioseq; round 2 starts from it again
         // (`pssm_round_args`), so the round's query is not kept.
         let round_args = pssm_round_args(
@@ -1008,14 +1189,22 @@ fn search_delta_batch(
             *calls + held.len(),
             &mut None,
             Some(&cdd.query),
+            query_input
+                .placements
+                .get(query)
+                .map(|_| &query_records[ordinal]),
         )?;
+        // The run's first round-1 search starts here (`refuse_at_round_one`).
+        if index == 0 && *calls == 0 {
+            refuse_at_round_one(args, subject_source)?;
+        }
         for result_index in 0..results.count {
             let (call_args, call_source, call_placements) =
                 results.call(result_index, &round_args, subject_source, subjects);
-            let ordinal = query_input.ordinal(query);
             let call = DeltaCall {
                 query,
                 ordinal,
+                formatted: round_formatted(index, result_index),
                 io: round_io(
                     args,
                     plan,
@@ -1027,7 +1216,7 @@ fn search_delta_batch(
                 ),
                 call_source,
                 call_placements,
-                query_input: round_query_input(query_input, query, &query_records[ordinal]),
+                query_input: delta_round_query_input(query_input, query, &query_records[ordinal]),
             };
             // The library's records of the round (`FormatObserver::round_begin`).
             if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -1042,7 +1231,6 @@ fn search_delta_batch(
             }) {
                 return Err(failure.error(args.app.name()));
             }
-            let formatted = *calls + held.len();
             let searched = search_call(
                 call_args,
                 std::slice::from_ref(record),
@@ -1054,7 +1242,7 @@ fn search_delta_batch(
                 &call.ranges(query_records),
                 &round_reports(
                     &[],
-                    formatted,
+                    call.formatted,
                     false,
                     &call.io,
                     batches,
@@ -1091,51 +1279,126 @@ fn search_delta_batch(
         }
         cdd_queries_out.push(cdd.query);
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
+    // `-show_domain_hits`: each query's domain section is rpsblast's call of the query on the
+    // domain database, whose RPS step takes the query's hit list of the batch's domain search
+    // (`BlastpReports::domain_results`): NCBI formats the results of that search
+    // (`CDeltaBlast::GetDomainResults`), which `CDeltaBlast::Run` has made by now.
+    let mut domain_held = Vec::with_capacity(sections * ids.len());
+    if let Some(domain) = domain_reports.as_ref() {
+        for (index, domains) in domains.iter().enumerate() {
+            let query = batch_queries.start + index;
+            let ordinal = query_input.ordinal(query);
+            let call = DomainCall {
+                query,
+                ordinal,
+                formatted: domain_formatted(index),
+                query_input: round_query_input(query_input, query, &query_records[ordinal]),
+                subject_placements: seq_range::Placements::default(),
+                lists: std::slice::from_ref(domains.list()),
+                gapped_k: domains.gapped_k().map(std::slice::from_ref),
+            };
+            let searched = search_call(
+                domain.args.clone(),
+                std::slice::from_ref(&searched_queries[query]),
+                domain.subject_source(),
+                subject_label,
+                outputs,
+                pool,
+                None,
+                &call.ranges(query_records),
+                &call.reports(batches, searched_queries, scope_records),
+                super::x_lookup_ahead::XAheadBlock::none(),
+            );
+            match searched {
+                Ok(searched) => domain_held.push((
+                    call,
+                    searched.expect("a domain section's call is not of the preliminary stage only"),
+                )),
+                Err(error) => {
+                    return Err(domain_call_error(error, domain, *calls, outputs)?);
+                }
+            }
+        }
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:353,405
     // `SavePssmToFile` of the batch's first PSSM: after the searches of the batch
     // (`CDeltaBlast::Run` has returned), before its prefetch.
     if let Some(first) = first_pssm.as_ref() {
         write_round_pssm(args, files, first, outputs)?;
     }
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+    // The prefetches: with one round the round's results, then the domain sections'
+    // (`BlastFormatter_PreFetchSequenceData` of each); with rounds the domain sections are
+    // formatted before the rounds' prefetch.
+    let mut domain_prefetched = Vec::with_capacity(domain_held.len());
     let mut prefetched = Vec::with_capacity(held.len());
-    for (formatted, (call, searched)) in held.into_iter().enumerate() {
-        let formatted = *calls + formatted;
-        let record = std::slice::from_ref(&searched_queries[call.query]);
-        let done = prefetch_call(
-            searched,
-            record,
-            call.call_source,
-            subject_label,
-            outputs,
-            pool,
-            &call.ranges(query_records),
-            &round_reports(
-                &[],
-                formatted,
-                false,
-                &call.io,
-                batches,
-                call.query,
-                searched_queries,
-                scope_records,
-            ),
-        );
-        match done {
-            Ok((searched, done)) => prefetched.push((call, searched, done)),
-            Err(error) => {
-                if error.is::<ErrorAfterBatchReports>() {
-                    return Err(round_call_error(
-                        error,
-                        args,
-                        *calls,
-                        1,
-                        &[],
-                        subject_source,
-                        subject_label,
-                        outputs,
-                    )?);
+    let phases = if one_round {
+        [false, true]
+    } else {
+        [true, false]
+    };
+    for domain_phase in phases {
+        if domain_phase {
+            let Some(domain) = domain_reports.as_ref() else {
+                continue;
+            };
+            for (call, searched) in std::mem::take(&mut domain_held) {
+                let done = prefetch_call(
+                    searched,
+                    std::slice::from_ref(&searched_queries[call.query]),
+                    domain.subject_source(),
+                    subject_label,
+                    outputs,
+                    pool,
+                    &call.ranges(query_records),
+                    &call.reports(batches, searched_queries, scope_records),
+                );
+                match done {
+                    Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
+                    Err(error) => return Err(domain_call_error(error, domain, *calls, outputs)?),
                 }
-                return Err(error);
+            }
+            continue;
+        }
+        for (call, searched) in std::mem::take(&mut held) {
+            let record = std::slice::from_ref(&searched_queries[call.query]);
+            let done = prefetch_call(
+                searched,
+                record,
+                call.call_source,
+                subject_label,
+                outputs,
+                pool,
+                &call.ranges(query_records),
+                &round_reports(
+                    &[],
+                    call.formatted,
+                    false,
+                    &call.io,
+                    batches,
+                    call.query,
+                    searched_queries,
+                    scope_records,
+                ),
+            );
+            match done {
+                Ok((searched, done)) => prefetched.push((call, searched, done)),
+                Err(error) => {
+                    if error.is::<ErrorAfterBatchReports>() {
+                        return Err(round_call_error(
+                            error,
+                            args,
+                            *calls,
+                            1,
+                            &[],
+                            subject_source,
+                            subject_label,
+                            outputs,
+                        )?);
+                    }
+                    return Err(error);
+                }
             }
         }
     }
@@ -1146,6 +1409,34 @@ fn search_delta_batch(
         .iter()
         .rev()
         .find_map(|(_, searched, _)| delta_searched_context0(searched));
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418,492-496
+    // When `-num_iterations != 1`, NCBI formats `-show_domain_hits` before `DoPsiBlastIterations`
+    // writes round 1's archive (`-outfmt 11`); with one round, `WriteArchive` runs in place of
+    // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
+    let mut domain_sections = domain_prefetched.into_iter().peekable();
+    if !one_round {
+        for (call, searched, done) in domain_sections.by_ref() {
+            let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            let reported = report_call(
+                searched,
+                done,
+                std::slice::from_ref(&searched_queries[call.query]),
+                domain.subject_source(),
+                outputs,
+                pool,
+                &call.ranges(query_records),
+                &call.reports(batches, searched_queries, scope_records),
+            );
+            if let Err(error) = reported {
+                return Err(domain_call_error(
+                    error,
+                    domain,
+                    call.formatted.max(1),
+                    outputs,
+                )?);
+            }
+        }
+    }
     write_delta_batch_archive(
         args,
         plan,
@@ -1158,9 +1449,40 @@ fn search_delta_batch(
         last_searched,
         outputs,
     )?;
+    // The remaining reports in the order of `formatted`.
+    let mut rounds = prefetched.into_iter().peekable();
     let mut outcomes = Vec::with_capacity(cdd_queries_out.len());
-    for (formatted, (call, searched, done)) in prefetched.into_iter().enumerate() {
-        let formatted = *calls + formatted;
+    loop {
+        let domain_next = match (domain_sections.peek(), rounds.peek()) {
+            (Some((section, _, _)), Some((round, _, _))) => section.formatted < round.formatted,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if domain_next {
+            let (call, searched, done) = domain_sections.next().expect("a domain section");
+            let domain = domain_reports.as_ref().expect("the domain sections' calls");
+            let reported = report_call(
+                searched,
+                done,
+                std::slice::from_ref(&searched_queries[call.query]),
+                domain.subject_source(),
+                outputs,
+                pool,
+                &call.ranges(query_records),
+                &call.reports(batches, searched_queries, scope_records),
+            );
+            if let Err(error) = reported {
+                return Err(domain_call_error(
+                    error,
+                    domain,
+                    call.formatted.max(1),
+                    outputs,
+                )?);
+            }
+            continue;
+        }
+        let (call, searched, done) = rounds.next().expect("a round's call");
         let record = std::slice::from_ref(&searched_queries[call.query]);
         let reported = report_call(
             searched,
@@ -1172,7 +1494,7 @@ fn search_delta_batch(
             &call.ranges(query_records),
             &round_reports(
                 &[],
-                formatted,
+                call.formatted,
                 false,
                 &call.io,
                 batches,
@@ -1185,7 +1507,7 @@ fn search_delta_batch(
             return Err(round_call_error(
                 error,
                 args,
-                formatted.max(1),
+                call.formatted.max(1),
                 1,
                 &[],
                 subject_source,
@@ -1205,7 +1527,7 @@ fn search_delta_batch(
             outcomes.push(outcome);
         }
     }
-    *calls += ids.len() * results.count;
+    *calls += ids.len() * per_query;
     Ok(DeltaBatch {
         round_ones: outcomes
             .into_iter()
@@ -1261,9 +1583,6 @@ fn run_queries(
         pssm_round: pssm_round_mode,
         first_pssm_round: if delta.is_some() { 1 } else { 2 },
     };
-    if delta.is_some() {
-        refuse_before_search(args, subject_source)?;
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:127-146
     // deltablast's `m_AncillaryData`: the Karlin-Altschul blocks that the ASCII PSSM of the first
     // query of a batch prints, taken from that PSSM where it is empty, set by each PSSM made from
@@ -1362,7 +1681,10 @@ fn run_queries(
             let ordinal = query_input.ordinal(query);
             let record = &query_records[ordinal];
             let placement = query_input.placements.get(query);
-            let query_input = round_query_input(query_input, query, record);
+            let query_input = match delta {
+                Some(_) => delta_round_query_input(query_input, query, record),
+                None => round_query_input(query_input, query, record),
+            };
             let ranges = BlastpRanges {
                 input_records: std::slice::from_ref(record),
                 query_input: &query_input,
@@ -1478,6 +1800,7 @@ fn run_queries(
                             calls,
                             &mut round_query,
                             cdd_query.as_ref(),
+                            delta.and(placement).map(|_| record),
                         )?;
                         // deltablast writes its one batch strategy request before round 1 and
                         // notes the batch's searched space once after its rounds (`run_queries`).
@@ -1892,7 +2215,7 @@ fn write_round_epilogs(
     let (num_sequences, total_letters) = subject_source.shown_totals();
     let pairwise_database = subject_source
         .database()
-        .map(super::database::BlastpDatabase::pairwise_database);
+        .map(|database| super::with_domain_database(args, database.pairwise_database()));
     let taxdb_found = match subject_source.database() {
         Some(database) => database.taxdb_found(),
         None => args.subject_taxdb_found,

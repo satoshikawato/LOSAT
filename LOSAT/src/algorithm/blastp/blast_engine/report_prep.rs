@@ -200,10 +200,15 @@ pub(super) fn query_warning_lines(
                 let text = if let Some(psi) = args.psi_search.as_deref() {
                     // psiblast `-in_pssm`: the label is the PSSM's Seq-id, the record's local id;
                     // the messages add those of `PsiBlastSetupScoreBlock`.
-                    pssm_hooks::pssm_query_warning(args.app.ncbi_name(), psi, record, &messages)
+                    pssm_hooks::pssm_query_warning(
+                        args.formatter_app().ncbi_name(),
+                        psi,
+                        record,
+                        &messages,
+                    )
                 } else {
                     crate::report::query_warnings::query_warning(
-                        args.app.ncbi_name(),
+                        args.formatter_app().ncbi_name(),
                         args.first_query_ordinal
                             + ranges.x_ordinal_base
                             + ranges.query_input.ordinal(q_idx),
@@ -1109,7 +1114,7 @@ pub(super) fn refuse_unreportable(
             if aborts {
                 return Err(crate::report::query_anchored::aborted_section(
                     record,
-                    args.app.name(),
+                    args.formatter_app().name(),
                 ));
             }
         }
@@ -1547,7 +1552,7 @@ pub(super) fn refuse_prefetch_environment(
                 utf8_read,
                 batch.searched.clone(),
                 database.seqdb(),
-                args.app.ncbi_name(),
+                args.formatter_app().ncbi_name(),
             ) {
                 posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
             }
@@ -1920,7 +1925,11 @@ pub(super) fn report_values(
         || args
             .db_mask_resolved
             .as_ref()
-            .is_some_and(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard);
+            .is_some_and(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard)
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+        // A domain section of deltablast's `-show_domain_hits` counts its positives with the
+        // formatter's matrix (deltablast's `-matrix`), not the domain search's.
+        || args.shown_matrix() != args.scoring.matrix;
     // PHI-BLAST's rows show gap characters past the letters of a sequence where a long subject's
     // merged HSP runs past them (`phi_gap_past_the_end`).
     if setup.phi.is_some() {
@@ -1928,7 +1937,7 @@ pub(super) fn report_values(
             hit_lists,
             queries,
             shown_subjects,
-            args.scoring.matrix,
+            args.shown_matrix(),
             searched_other_letters,
             &mut engine_counts,
         );
@@ -1937,7 +1946,7 @@ pub(super) fn report_values(
             hit_lists,
             queries,
             shown_subjects,
-            args.scoring.matrix,
+            args.shown_matrix(),
             searched_other_letters,
             &mut engine_counts,
         );
@@ -2013,10 +2022,12 @@ pub(super) fn report_labels(
     let context = ReportContext {
         subject_name: Some(subject_name_label),
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:797-801
-        // The `# Database:` line of outfmt 7 shows the `-db` value as NCBI keeps it.
-        database_name: Some(match database {
-            Some(database) => database.name().to_vec(),
-            None => [
+        // The `# Database:` line of outfmt 7 shows the `-db` value as NCBI keeps it: deltablast's
+        // also in a domain section of `-show_domain_hits` (`DomainFormatter`).
+        database_name: Some(match (args.domain_formatter.as_deref(), database) {
+            (Some(formatter), _) => formatter.database_name.clone(),
+            (None, Some(database)) => database.name().to_vec(),
+            (None, None) => [
                 b"User specified sequence set (Input: ".as_slice(),
                 &subject_input_label,
                 b")",

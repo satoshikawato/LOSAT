@@ -141,7 +141,7 @@ impl ListedSubjects {
             }
             let stored = database
                 .db
-                .read_sequence(ordinal)
+                .x_read_sequence_pooled(ordinal)
                 .map_err(|error| database_error(error, database.program))?;
             let stored = stored.protein(0);
             encoded.push(encoded_stored(stored));

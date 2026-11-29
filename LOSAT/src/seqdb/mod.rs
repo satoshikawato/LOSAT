@@ -90,7 +90,7 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
-pub(crate) use volume::ncbi_protein_length;
+pub(crate) use volume::{ncbi_protein_length, XPooledBlock};
 pub use volume::{AmbiguityRun, NucleotideAmbiguity, SequenceBlock, Volume, VolumeHeader};
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -3300,24 +3300,15 @@ impl SeqDb {
         )
     }
 
-    /// No NCBI counterpart (only where the bytes are kept): [`SeqDb::read_sequence`] with the
-    /// bytes in `kept` (`Volume::x_read_block_into`): a sequence of
-    /// `utils::x_mapped::X_MAPPED_FROM` bytes or more that `kept` does not hold takes a buffer of
-    /// `utils::x_mapped::X_BYTES`, an idle one with its pages resident where there is one;
-    /// [`SequenceBlock::x_give_back`] returns it. The reads, checks and errors of `read_sequence`.
-    pub fn x_read_sequence_into(
-        &self,
-        ordinal: u32,
-        kept: &mut Vec<u8>,
-    ) -> Result<SequenceBlock, SeqDbError> {
-        let at = self.find_volume(ordinal)?;
-        self.volumes[at.volume].x_read_block_into(
-            at.vol_oid,
-            at.vol_oid + 1,
-            at.id,
-            self.location_oid(&at),
-            kept,
-        )
+    /// No NCBI counterpart (only where the bytes are kept): [`SeqDb::read_sequence`] for a
+    /// transient read of one sequence (`Volume::x_read_block_mapped`): a sequence whose file range
+    /// is `utils::x_mapped::X_MAPPED_FROM` bytes or more on 64-bit glibc takes a buffer of
+    /// `utils::x_mapped::X_BYTES` (an idle one with resident pages where there is one) and returns
+    /// it when the [`XPooledBlock`] is dropped; a smaller sequence (or any sequence elsewhere) is
+    /// read into a new buffer, as `read_sequence` does. The reads, checks and errors of
+    /// `read_sequence`.
+    pub(crate) fn x_read_sequence_pooled(&self, ordinal: u32) -> Result<XPooledBlock, SeqDbError> {
+        self.x_read_sequence_mapped(ordinal).map(XPooledBlock::new)
     }
 
     /// The number of residues of protein `ordinal`, read from the index
@@ -3445,8 +3436,10 @@ impl SeqDb {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_sequence` with the bytes in a buffer that glibc maps
-    /// from 1 MiB on.
+    /// No NCBI counterpart (only where the bytes are kept): `read_sequence` with the bytes in a
+    /// buffer that glibc maps and pools via `utils::x_mapped::X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on (`Volume::x_read_block_mapped`). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_sequence_mapped(&self, ordinal: u32) -> Result<SequenceBlock, SeqDbError> {
         let at = self.find_volume(ordinal)?;
         self.volumes[at.volume].x_read_block_mapped(

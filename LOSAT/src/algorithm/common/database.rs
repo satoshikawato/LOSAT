@@ -3598,17 +3598,21 @@ impl<'a> HeaderReader<'a> {
                 return RecordCopy::Differs;
             }
         }
-        let (Ok(block_a), Ok(block_b)) = (self.db.read_sequence(a), self.db.read_sequence(b))
-        else {
-            return RecordCopy::Differs;
-        };
-        let same_letters = if protein {
-            block_a.protein(0) == block_b.protein(0)
-        } else {
-            matches!(
-                (block_a.nucleotide_iupac(0), block_b.nucleotide_iupac(0)),
-                (Ok(letters_a), Ok(letters_b)) if letters_a == letters_b
-            )
+        let same_letters = {
+            let (Ok(block_a), Ok(block_b)) = (
+                self.db.x_read_sequence_pooled(a),
+                self.db.x_read_sequence_pooled(b),
+            ) else {
+                return RecordCopy::Differs;
+            };
+            if protein {
+                block_a.protein(0) == block_b.protein(0)
+            } else {
+                matches!(
+                    (block_a.nucleotide_iupac(0), block_b.nucleotide_iupac(0)),
+                    (Ok(letters_a), Ok(letters_b)) if letters_a == letters_b
+                )
+            }
         };
         if !same_letters {
             return RecordCopy::Differs;
@@ -4815,7 +4819,7 @@ impl<'d> ShownHolders<'d> {
         let letters = |ordinal| {
             if self.protein() {
                 self.db
-                    .read_sequence(ordinal)
+                    .x_read_sequence_pooled(ordinal)
                     .map(|block| block.protein(0).to_vec())
             } else {
                 self.db.nucleotide_iupac(ordinal)

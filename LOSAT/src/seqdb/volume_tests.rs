@@ -1311,15 +1311,17 @@ fn empty_sequence_file_block_of_sequences_that_read_nothing() {
     ));
 }
 
-// PS8a-3c: `SeqDb::x_read_sequence_into` with an empty `kept` reads what `read_sequence` reads,
-// with its errors; a protein whose block holds `X_MAPPED_FROM` bytes or more takes a buffer of
-// `X_BYTES` (glibc), which `x_give_back` hands back (the block is left without bytes), while a
-// shorter one keeps its own buffer.
+// PS8a-3c: `SeqDb::x_read_sequence_pooled` reads what `read_sequence` reads, with its errors; on
+// 64-bit glibc, a protein whose block holds `X_MAPPED_FROM` bytes or more takes a mapped buffer of
+// `X_BYTES` that returns to the pool's idle list when dropped, while a shorter one uses a normal
+// buffer that does not enter the pool.
 #[test]
-fn a_long_protein_read_into_the_pool_is_read_sequences_and_goes_back() {
+fn pooled_sequence_read_matches_read_sequence_and_returns_long_buffer_to_pool() {
     use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
     use crate::utils::test_dir::TempDir;
-    use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_FROM};
+    use crate::utils::x_mapped::{
+        x_mapped_capacity, x_pool_idle_bytes, X_BYTES, X_MAPPED_ALLOCATOR, X_MAPPED_FROM,
+    };
 
     let dir = TempDir::unique("x-read-into-pool");
     let root: &std::path::Path = &dir;
@@ -1344,27 +1346,61 @@ fn a_long_protein_read_into_the_pool_is_read_sequences_and_goes_back() {
     std::fs::write(root.join("lp.phr"), b"").unwrap();
     let path = SearchPath::new(root, None, None);
     let db = SeqDb::open_search_in(b"lp", SeqType::Protein, &path).unwrap();
-    for ordinal in [0u32, 1] {
-        let new = db.read_sequence(ordinal).unwrap();
-        let mut pooled = db.x_read_sequence_into(ordinal, &mut Vec::new()).unwrap();
-        assert_eq!(pooled.len(), 1);
-        assert_eq!(
-            pooled.protein_with_sentinels(0),
-            new.protein_with_sentinels(0),
-            "ordinal {ordinal}"
+
+    // Short protein: exact buffer, never enters `X_BYTES`.
+    let new_short = db.read_sequence(0).unwrap();
+    let pooled_short = db.x_read_sequence_pooled(0).unwrap();
+    assert_eq!(pooled_short.len(), 1);
+    assert_eq!(
+        pooled_short.protein_with_sentinels(0),
+        new_short.protein_with_sentinels(0)
+    );
+    assert_eq!(pooled_short.data.capacity(), new_short.data.capacity());
+    let short_addr = pooled_short.data.as_ptr() as usize;
+    drop(pooled_short);
+    assert!(!X_BYTES.contains_idle(short_addr));
+
+    // Long protein: matches `read_sequence`, takes mapped capacity on 64-bit glibc, and enters
+    // `X_BYTES`'s idle list when dropped (not merely freed).
+    let new_long = db.read_sequence(1).unwrap();
+    let pooled_long = db.x_read_sequence_pooled(1).unwrap();
+    assert_eq!(pooled_long.len(), 1);
+    assert_eq!(
+        pooled_long.protein_with_sentinels(0),
+        new_long.protein_with_sentinels(0)
+    );
+    let long_bytes = long as usize + 2;
+    assert_eq!(
+        pooled_long.data.capacity(),
+        x_mapped_capacity(long_bytes, 1)
+    );
+    if X_MAPPED_ALLOCATOR && x_pool_idle_bytes() >= long_bytes {
+        let addr = pooled_long.data.as_ptr() as usize;
+        drop(pooled_long);
+        // Retry briefly in case a parallel test drained `X_BYTES` in between.
+        let mut entered_pool = X_BYTES.contains_idle(addr);
+        for _ in 0..3 {
+            if entered_pool {
+                break;
+            }
+            let next = db.x_read_sequence_pooled(1).unwrap();
+            let next_addr = next.data.as_ptr() as usize;
+            drop(next);
+            entered_pool = X_BYTES.contains_idle(next_addr);
+        }
+        assert!(
+            entered_pool,
+            "long pooled block must reach X_BYTES idle list"
         );
-        let to_pool = X_MAPPED_ALLOCATOR && ordinal == 1;
-        assert_eq!(
-            pooled.data.capacity() >= X_MAPPED_FROM,
-            ordinal == 1,
-            "ordinal {ordinal}"
-        );
-        pooled.x_give_back();
-        assert_eq!(pooled.data.capacity() == 0, to_pool, "ordinal {ordinal}");
+        let reused = db.x_read_sequence_pooled(1).unwrap();
+        assert_eq!(reused.protein(0), &letters[..]);
+    } else {
+        drop(pooled_long);
     }
+
     assert_eq!(db.read_sequence(1).unwrap().protein(0), &letters[..]);
     assert!(matches!(
-        db.x_read_sequence_into(2, &mut Vec::new()),
+        db.x_read_sequence_pooled(2),
         Err(SeqDbError::Range(_))
     ));
 }

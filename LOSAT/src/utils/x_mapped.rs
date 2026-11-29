@@ -329,6 +329,13 @@ impl<T: Copy> XPool<T> {
         }
         drop(freed);
     }
+
+    /// Whether an idle buffer with backing pointer `addr` is currently held by the pool.
+    #[cfg(test)]
+    pub(crate) fn contains_idle(&self, addr: usize) -> bool {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.idle.iter().any(|(v, _)| v.as_ptr() as usize == addr)
+    }
 }
 
 /// No NCBI counterpart: the pool of byte buffers: BLASTN's database reads and BLASTNA letters

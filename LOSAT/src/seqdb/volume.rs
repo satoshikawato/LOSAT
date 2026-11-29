@@ -728,8 +728,10 @@ impl Volume {
         )
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_block` with the bytes in a buffer of
-    /// `File::x_read_range_mapped`.
+    /// No NCBI counterpart (only where the bytes are kept): `read_block` with the bytes in a
+    /// buffer of `DbFile::x_read_range_mapped` (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise). Used by `LOSAT_X_BNMAPPED` and
+    /// `SeqDb::x_read_sequence_pooled`.
     pub fn x_read_block_mapped(
         &self,
         first: u32,
@@ -2342,7 +2344,8 @@ pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: 
 enum BlockBuffer<'a> {
     /// A new buffer (`read_block`).
     New,
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `File::x_read_range_mapped`'s buffer.
+    /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
+    /// on 64-bit glibc; a new buffer otherwise).
     Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
@@ -2784,13 +2787,53 @@ impl SequenceBlock {
 
     /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to
     /// `utils::x_mapped::X_BYTES` when its capacity is `X_MAPPED_FROM` bytes or more
-    /// (`XPool::give`; the block is left without bytes), as [`SequenceBlock::x_into_kept`] does
-    /// for a reader without a buffer of its own; a smaller buffer stays. For a block dropped where
-    /// it is held (`XRedoSubject`) and [`SequenceBlock::x_recycle`].
-    pub fn x_give_back(&mut self) {
+    /// (`XPool::give`; the block is left without bytes). Must only be called on a block read with
+    /// `BlockBuffer::Mapped` or `BlockBuffer::Given` (whose long buffer was mapped with
+    /// `x_mapped_capacity`), never on a cloned or `read_sequence` block.
+    fn x_give_back(&mut self) {
         crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
+}
 
+/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
+/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
+/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
+/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
+/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
+/// unpadded copy cannot enter `X_BYTES`.
+#[derive(Debug)]
+pub(crate) struct XPooledBlock(SequenceBlock);
+
+impl XPooledBlock {
+    /// Wraps a block produced by `Volume::x_read_block_mapped`.
+    pub(super) fn new(block: SequenceBlock) -> Self {
+        Self(block)
+    }
+}
+
+impl std::ops::Deref for XPooledBlock {
+    type Target = SequenceBlock;
+
+    #[inline]
+    fn deref(&self) -> &SequenceBlock {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for XPooledBlock {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut SequenceBlock {
+        &mut self.0
+    }
+}
+
+impl Drop for XPooledBlock {
+    fn drop(&mut self) {
+        self.0.x_give_back();
+    }
+}
+
+impl SequenceBlock {
     /// The bytes of a block of one nucleotide cut to its 2-bit
     /// data (`nucleotide_packed(0)`, which starts the block), in the block's buffer with its
     /// capacity. No NCBI counterpart: only where the bytes are kept.

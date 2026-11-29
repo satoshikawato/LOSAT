@@ -539,21 +539,40 @@ test('the page says that LOSAT could not start the part that keeps the results w
   if (BUILD_HAS_ENGINE) await optionsNotRead(page);
 });
 
-test('a search whose threaded module cannot be downloaded fails with the file and the remedy', async ({ page }) => {
+test('a search whose threaded module cannot be downloaded fails with the file and the remedy, and a search of one thread runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
+  await page.getByTestId('threads').selectOption('2');
   await submit(page);
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toMatch(
     /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm \(network error\)\. Reload the page\. It keeps no outputs\.$/,
   );
+  // The serial module is all that a search of one thread needs (line NP WW4k): it runs.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('threads').selectOption('1');
+  await submit(page);
+  await waitStatus(page, 2, 'completed', 30_000);
 });
 
 test('a search whose Engine worker cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   await failRequests(page, /^\/assets\/engine-worker-[^/]*\.js$/, 'network error');
+  await openSearch(page);
+  await pasteBoth(page);
+  await submit(page);
+  await waitStatus(page, 1, 'failed', 30_000);
+  expect(await runMessage(page, 1)).toBe(
+    `Run 1 failed: LOSAT could not start the part that runs searches. ${RELOAD} It keeps no outputs.`,
+  );
+});
+
+test('a search whose module loader cannot be loaded fails with what could not start and the remedy', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  // The worker that fetches, checks and compiles the engine modules off the page's main thread (line NP WW4k).
+  await failRequests(page, /^\/assets\/module-loader-worker-[^/]*\.js$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
   await submit(page);

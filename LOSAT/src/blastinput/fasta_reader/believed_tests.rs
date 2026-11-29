@@ -351,6 +351,66 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
     }
 }
 
+// NCBI's scope finds a query for a subject's `pir` or `prf` accession alone that the query has as
+// a name with nothing else, in any case and of any text type (not `sp||X` or `tr||X`, which have a
+// release), and shows the query for the subject; a query's accession is not found for a subject's
+// name (line RG-XT item X7-2l probe). The order of the readers does not change it (`pssm_search`
+// reads the subjects first).
+#[test]
+fn a_subject_whose_id_finds_a_query_weakly_is_refused() {
+    for (query, subject, refused) in [
+        (
+            &b">pir||KCPIR7 t\nACGT\n"[..],
+            &b">pir|KCPIR7| t\nACGT\n"[..],
+            true,
+        ),
+        (b">prf||KCPRF7 t\nACGT\n", b">prf|KCPRF7| t\nACGT\n", true),
+        (b">pir||kcpir7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", true),
+        (b">gb||KCPIR7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", true),
+        (b">pir||KCPIR7 t\nACGT\n", b">prf|kcpir7| t\nACGT\n", true),
+        (b">sp||KCPIR7 t\nACGT\n", b">prf|KCPIR7| t\nACGT\n", false),
+        (b">tr||KCPIR7 t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", false),
+        (
+            b">pir||KCPIR7 t\nACGT\n",
+            b">pir|KCPIR7|NAMEX t\nACGT\n",
+            false,
+        ),
+        (b">pir|KCPIR7| t\nACGT\n", b">pir||KCPIR7 t\nACGT\n", false),
+        (b">pir||KCPIR7 t\nACGT\n", b">gb|KCPIR7| t\nACGT\n", false),
+        (
+            b">pir||KCPIR7 t\nACGT\n",
+            b">pir|KCPIR7.1| t\nACGT\n",
+            false,
+        ),
+        (b">pir||KCPIR7 t\nACGT\n", b">pir|KCPIR8| t\nACGT\n", false),
+        (b">pir||KCPIR7 t\nACGT\n", b">pir||KCPIR7 t\nACGT\n", false),
+        (b">pir|KCPIR7| t\nACGT\n", b">pir|KCPIR7| t\nACGT\n", false),
+    ] {
+        for subjects_first in [false, true] {
+            let scope = std::sync::Arc::new(IdScope::default());
+            let read = if subjects_first {
+                read_in(&scope, "subject", "BLASTP", true, subject).unwrap();
+                read_in(&scope, "query", "BLASTP", true, query)
+            } else {
+                read_in(&scope, "query", "BLASTP", true, query).unwrap();
+                read_in(&scope, "subject", "BLASTP", true, subject)
+            };
+            let text = format!(
+                "{} {} {subjects_first}",
+                String::from_utf8_lossy(query),
+                String::from_utf8_lossy(subject)
+            );
+            assert_eq!(read.is_err(), refused, "{text}");
+            if refused {
+                assert!(
+                    read.unwrap_err().contains("a query and a subject"),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
 // The order of the readers does not change it, and the second reader's record knows.
 #[test]
 fn one_record_is_marked_with_the_lower_case_of_either_copy() {

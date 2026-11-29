@@ -9,7 +9,7 @@
 //! draws its masks (`DECISIONS.md` 15, 19). A record of a nucleotide and of a protein reader never
 //! is one record: NCBI stops with an exception when it reports such a hit (`eBadAlignment`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Mutex;
 
@@ -73,10 +73,20 @@ pub struct SharedRecord {
 /// The ids of the records that the readers of one search have read (`IdScope::add_record`).
 #[derive(Debug, Default)]
 pub struct IdScope {
-    /// By `scope_keys` and `version_keys`' own key: the queries, the subjects. A record without a
-    /// mark is never one record with another: BLASTX's, whose reader takes none, and a record whose
-    /// id is generated or local `Subject_N`, which the reports show another way.
-    records: Mutex<[HashMap<u64, Option<RecordMark>>; 2]>,
+    records: Mutex<Records>,
+}
+
+/// What `IdScope` holds.
+#[derive(Clone, Debug, Default)]
+struct Records {
+    /// By `scope_keys` and `kind_keys` (the own keys of `version_keys` and `name_keys` among
+    /// them): the queries, the subjects. A record without a mark is never one record with another:
+    /// BLASTX's, whose reader takes none, and a record whose id is generated or local `Subject_N`,
+    /// which the reports show another way.
+    ids: [HashMap<u64, Option<RecordMark>>; 2],
+    /// The keys of the ids that the subjects' ids match weakly (`weak_keys`), for a query read
+    /// after them (`pssm_search` reads the subjects first).
+    subjects_find: HashSet<u64>,
 }
 
 impl IdScope {
@@ -94,8 +104,9 @@ impl IdScope {
     }
 
     /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when a record of the other
-    /// role has one of the ids and is not the same record; else that record, if there is one. Adds
-    /// the ids.
+    /// role has one of the ids and is not the same record, or one of the other kind (`version_keys`,
+    /// `name_keys`), or when the id of a subject matches a query's weakly (`weak_keys`, as for a
+    /// database sequence); else that record, if there is one. Adds the ids.
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
@@ -107,24 +118,47 @@ impl IdScope {
             .records
             .lock()
             .unwrap_or_else(|error| error.into_inner());
-        let [queries, subjects] = &mut *records;
-        let (own, other) = if role == "query" {
+        let Records {
+            ids: [queries, subjects],
+            subjects_find,
+        } = &mut *records;
+        let query = role == "query";
+        let (own, other) = if query {
             (queries, subjects)
         } else {
             (subjects, queries)
         };
         let mut shared = None;
-        let mut keys = Vec::new();
+        let (mut keys, mut kinds, mut weak) = (Vec::new(), Vec::new(), Vec::new());
         for id in ids {
             keys.clear();
             scope_keys(id, &mut keys);
             let versions = version_keys(id);
             let names = name_keys(id);
             let found = keys.iter().find_map(|key| other.get(key));
+            kinds.clear();
+            kind_keys(id, &mut kinds);
+            weak.clear();
+            if !query {
+                weak_keys(id, &mut weak);
+            }
+            // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+            // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1500-1507
+            // NCBI's lookup of a subject's id meets the query data source first and the query
+            // there that the id matches weakly, as a database sequence's does, and NCBI shows that
+            // query for the subject (NCBI 2.17.0: of a `pir` or `prf` accession alone, a query's
+            // name alone; line RG-XT item X7-2l probe). Not the other way: a subject that a query's
+            // id matches weakly is written (the query's lookup finds the query itself first).
+            let found_weakly = if query {
+                kinds.iter().any(|key| subjects_find.contains(key))
+            } else {
+                weak.iter().any(|key| other.contains_key(key))
+            };
             // The same accession with and without a version, or name with and without an
-            // accession, is another id, whatever the record.
+            // accession, is another id, whatever the record, and so is an id found weakly.
             let other_kind = versions.is_some_and(|(_, kind)| other.contains_key(&kind))
-                || names.is_some_and(|(_, kind)| other.contains_key(&kind));
+                || names.is_some_and(|(_, kind)| other.contains_key(&kind))
+                || found_weakly;
             if found.is_some() || other_kind {
                 let copy = found
                     .copied()
@@ -145,9 +179,8 @@ impl IdScope {
                     lowercase: theirs.lowercase || mine.lowercase,
                 });
             }
-            own.extend(keys.iter().map(|&key| (key, mark)));
-            own.extend(versions.map(|(kind, _)| (kind, mark)));
-            own.extend(names.map(|(kind, _)| (kind, mark)));
+            own.extend(keys.iter().chain(&kinds).map(|&key| (key, mark)));
+            subjects_find.extend(weak.iter().copied());
         }
         Ok(shared)
     }
@@ -180,12 +213,16 @@ fn name_kind_key(name: &[u8], accession: bool) -> u64 {
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1494-1507
 // `x_FindMatchByAcc` takes every version of an accession without one (and the packed path at
 // 1469-1479 alike), `x_FindMatchByName` with an accession only the name-only ids (1367-1372),
-// and without one any id of that name.
+// and without one any id of that name; for a `pir` or `prf` accession alone (1480-1487 packed),
+// the ids of that name with no accession, version or release (`eOnlyName`, 1385-1390).
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2786-2792 (`sp|` and `tr|` set a release)
 /// Adds to `keys` the keys (`version_keys`, `name_keys`) of the text Seq-ids that NCBI's scope
 /// finds by `id` where no sequence it holds has `id` itself (`GetMatchingHandles` with
 /// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name
 /// with an accession, the name alone; for a name alone, the name with an accession; for a `pir` or
-/// `prf` accession alone, that text as a name alone; in any letter case and across the alternatives
+/// `prf` accession alone, that text as a name of an id with nothing else (`eOnlyName`: not `sp||X`,
+/// whose release NCBI's reader sets; line RG-XT item X7-2l probe); in any letter case and across
+/// the alternatives
 /// (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree), without the release that NCBI also
 /// compares for a name (a superset). A sequence that holds one of them has it among
 /// its `kind_keys`. NCBI 2.17.0 shows a query read with `-parse_deflines` that has one for a
@@ -204,10 +241,7 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     if let (ParsedSeqId::Pir(_) | ParsedSeqId::Prf(_), Some(accession), None, None, None) =
         (id, &text.accession, text.version, &text.name, &text.release)
     {
-        keys.push(name_kind_key(
-            &upper_part(accession, &mut [0; KEY_PART]),
-            false,
-        ));
+        keys.push(only_name_key(&upper_part(accession, &mut [0; KEY_PART])));
     }
 }
 
@@ -215,6 +249,21 @@ pub(crate) fn weak_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
 pub(crate) fn kind_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
     keys.extend(version_keys(id).map(|(own, _)| own));
     keys.extend(name_keys(id).map(|(own, _)| own));
+    if let Some(text) = id.textseq() {
+        if let (Some(name), None, None, None) =
+            (&text.name, &text.accession, text.version, &text.release)
+        {
+            keys.push(only_name_key(&upper_part(name, &mut [0; KEY_PART])));
+        }
+    }
+}
+
+/// The key of the name `name` (in upper case) of a text Seq-id that has nothing else, which a `pir`
+/// or `prf` accession alone finds (`weak_keys`).
+fn only_name_key(name: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    (b"only name", name).hash(&mut hasher);
+    hasher.finish()
 }
 
 /// For a text Seq-id with an accession, the key of its accession with its kind of version (with or

@@ -214,6 +214,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **Why.** NCBI's multithreaded buffer fill reads the OID at the range end before comparing it with the end and, in volumes after the first, compares the volume-relative OID with the database-wide range end, reading past the range end as far as the chunk budget goes. LOSAT never reads at or past the range end.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 38.
 
+### Nucleotide sequences of 2^31 bases or more in a database index
+
+- **What you see.** LOSAT counts the length of such a sequence correctly. `blastdbcmd -info` (with and without `-exact_length`) shows the real total and longest length, `-outfmt %l` the real length, and a search of the database computes its E-values with the real database length. At `-num_threads` 2 or more, a search with a list that leaves such a sequence out goes on past it and writes the `-num_threads 1` result. NCBI BLAST+ 2.17.0 shows a wrong length there (it can be negative, or near 2^64 in the total), computes the E-values with the wrong database length, and at 2 or more threads stops before the sequence and drops the sequences after it.
+- **When.** A nucleotide database whose index gives a sequence of 2^31 (about 2.1 billion) bases or more, used with `blastdbcmd -info`, `-outfmt %l`, or a GI, taxid or Seq-id list (or an alias with such a list). An index whose offsets are 2^31 bytes or more apart, or out of order, gives a negative length in both tools. A search or a `blastdbcmd` output that needs the letters of such a sequence is refused (see [What LOSAT refuses](refusals.md)).
+- **Why.** NCBI multiplies the number of bytes by 4 in a 32-bit integer, which overflows from 2^31 bases (undefined in C++). LOSAT does the multiplication in 64 bits.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 40.
+
 ## Platforms
 
 ### Last digit of a full-precision value on macOS

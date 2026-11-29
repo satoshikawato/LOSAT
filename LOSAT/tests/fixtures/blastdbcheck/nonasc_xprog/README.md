@@ -162,7 +162,39 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   start plus 2^29 + 6 (`pos29`), 2^30 + 6 (`pos30`), 2^31 + 2^30 (`neg30`), 2^31 + 6 (`neg31`) or
   0 (`eq`): the totals are those of NCBI's 32-bit `int` approximate lengths (454, 430, or near
   2^64 for `pos29`, printed with NCBI's lost digit); `-exact_length` crashes (`SIGSEGV`) except
-  for `eq`. The run directory is `<RUN>`.
+  for `eq`. The run directory is `<RUN>`. Since approved exception 40 (Owner 2026-11-28 21:46 JST,
+  「Q-D2T-APPROX:B」) LOSAT counts each length without the overflow of NCBI's 32-bit product
+  `4 x whole bytes + remainder` and prints NCBI's lines with the totals and the longest length of
+  those lengths (the test's table); `-exact_length` and `eq` stay NCBI's bytes.
+- `aps_<row>_{info,info_t,l,f}`, `xs_pos29_{neg,none}_t<T>`, `ev_info`, `ev_t<T>`, `ev_dbsize_t<T>`,
+  `hm_info`, `hm2_info` (line RG-D2 item i64, Q-D2T-APPROX=B, frozen 2026-11-29; test
+  `nonasc_long_nucleotide_lengths_in_64_bits`): NCBI BLAST+ 2.17.0 over `mv3db/v0` (GIs 601-605)
+  under the aliases `g` (as for `ap_*`) and `n` (`DBLIST v0`), with the GI list `x.gil` (602) and
+  the query `qn` (60 bases, in the test). The repeats at 2 and 4 threads gave the same bytes.
+  - `aps_<row>_*`: OID 2's ambiguity offset at its start plus the `delta` of `ap_<row>`, with
+    `v0.nsq` sparse up to it (so every byte NCBI reads lies in the file). `-db g -info` (`info`)
+    and `-info -exact_length` (`info_t`) print the totals of NCBI's 32-bit lengths (`pos29`: near
+    2^64 with NCBI's lost digit; `pos30` and `neg31`: 454 and 455; `neg30`: 430 and 431);
+    `-entry 603 -outfmt %l` (`l`) prints -2147483628, 20, -4 and 20; the FASTA of `-entry 603`
+    (`f`) is empty with exit status 0 (`pos29`), `could not get ambiguity data` with exit status 1
+    (`pos30`), or a crash (`SIGSEGV`; `neg30`, `neg31`).
+  - `xs_pos29_*`: OID 1 (GI 602) at its start plus 2^29 + 6 (2^31 + 20 bases or more), sparse;
+    `blastn -db n -outfmt 6` with `-negative_gilist x.gil` (`neg`) or without (`none`) at 1, 2 and
+    4 threads. At 1 thread NCBI skips OID 1 (its wrapped length is negative) and writes 20 lines;
+    at 2 and 4 threads its scan stops at OID 1 and writes OID 0's 5 lines, with the list or
+    without.
+  - `ev_*`: OID 1's ambiguity offset at its start (length -3) and OID 2's at its start plus
+    2^30 + 6 (not sparse). `-db g -info` prints 342 total bases (the true total is 2^32 + 342 =
+    4294967638); `blastn -db g` crashes at 1 thread (`SIGSEGV`: OID 2's last byte lies past the
+    file) and at 2 and 4 threads stops at OID 1 with E-values of the database length 342;
+    `ev_dbsize_t<T>` is the same search with `-dbsize 4294967638`.
+  - `hm_info`, `hm2_info`: `-db n -info` with the index's longest length set to 2^31 + 5 or
+    0xF0000000: `Longest sequence: 0 bases` (NCBI's `int` of the stored `Uint4`, negative, and the
+    volume set's maximum from 0).
+  LOSAT gives the 64-bit lengths' totals, longest lengths and `%l`, the E-values of
+  `ev_dbsize_t<T>` at 2 and 4 threads, the `xs_pos29_neg_t1` rows at every thread count, NCBI's
+  `hm*_info` bytes, and refuses where NCBI crashes; where the letters of a sequence of 2^31 bases or
+  more are read (`aps_pos29_f`, `aps_pos30_f`, `xs_pos29_none_t<T>`) see the test.
 - `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` (RG-D2 tail R6, test
   `nonasc_masker_entry_without_bioseq_parity`): NCBI BLAST+ 2.17.0 windowmasker `-mk_counts`
   (also with `-checkdup true`) and dustmasker `-outfmt interval` of `-infmt blastdb` over an OID

@@ -2853,9 +2853,12 @@ fn nonasc_blastdbcheck_empty_sequence_file_parity() {
 /// NCBI adds each approximate length as 32-bit `int` arithmetic computes it (`ap_<row>_info`):
 /// `pos29` (`delta` 2^29 + 6) prints 432 plus a length wrapped to -2^31 + 22 (a total near
 /// 2^64, with NCBI's lost digit), `pos30` (2^30 + 6) and `neg31` (2^31 + 6) 454, `neg30`
-/// (2^31 + 2^30) and `eq` (0) 430. With `-exact_length` (`ap_<row>_info_t`) NCBI reads the
-/// sequence's last byte, past the file or before it (`SIGSEGV`, refused by LOSAT), except for
-/// `eq`. LOSAT is byte-identical.
+/// (2^31 + 2^30) and `eq` (0) 430. LOSAT's lengths are NCBI's without the overflow of the 32-bit
+/// product (approved exception 40, Owner 2026-11-28 21:46 JST, 「Q-D2T-APPROX:B」): NCBI's bytes
+/// with the totals of those lengths (`info_row_in_64_bits`; the offsets 2^31 bytes or more apart
+/// of `neg30` and `neg31` keep NCBI's narrowing to a negative `int` of whole bytes). With
+/// `-exact_length` (`ap_<row>_info_t`) NCBI reads the sequence's last byte, past the file
+/// (`SIGSEGV`, refused by LOSAT), except for `eq`, where LOSAT is byte-identical.
 #[test]
 fn nonasc_approx_length_info_parity() {
     let root = scratch("approx-length-info");
@@ -2864,12 +2867,17 @@ fn nonasc_approx_length_info_parity() {
     let root = root.canonicalize().unwrap();
     let base = fixtures().join("nonasc_xprog");
     let mut results = BTreeMap::new();
-    for (name, delta) in [
-        ("pos29", (1u64 << 29) + 6),
-        ("pos30", (1 << 30) + 6),
-        ("neg30", (1 << 31) + (1 << 30)),
-        ("neg31", (1 << 31) + 6),
-        ("eq", 0),
+    for (name, delta, total, longest) in [
+        ("pos29", (1u64 << 29) + 6, "2,147,484,102", "2,147,483,670"),
+        ("pos30", (1 << 30) + 6, "4,294,967,750", "4,294,967,318"),
+        (
+            "neg30",
+            (1 << 31) + (1 << 30),
+            "1,846,744,069,414,584,750",
+            "131",
+        ),
+        ("neg31", (1 << 31) + 6, "1,846,744,065,119,617,478", "131"),
+        ("eq", 0, "430", "131"),
     ] {
         let dir = root.join(format!("run_ap_{name}"));
         fs::create_dir_all(&dir).unwrap();
@@ -2891,22 +2899,328 @@ fn nonasc_approx_length_info_parity() {
             ("info_t", &["-db", "g", "-info", "-exact_length"][..]),
         ] {
             let label = format!("ap_{name}_{suffix}");
-            let ncbi = frozen_tail_row(&label);
+            let ncbi = if suffix == "info" {
+                info_row_in_64_bits(&label, total, longest)
+            } else {
+                frozen_tail_row(&label)
+            };
             let got = run_losat_sub(&root, &dir, "blastdbcmd", args);
             assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
             results.insert(label, got);
         }
     }
-    // LOSAT's totals, as NCBI prints them.
+    // NCBI's record: the totals of its wrapped lengths.
+    let ncbi_total = |label: &str| {
+        let out = frozen_tail_row(label).1;
+        text(&out).lines().nth(1).unwrap().to_string()
+    };
+    assert_eq!(
+        ncbi_total("ap_pos29_info"),
+        "\t5 sequences; 1,846,744,071,562,068,422 total bases"
+    );
+    assert_eq!(
+        ncbi_total("ap_pos30_info"),
+        "\t5 sequences; 454 total bases"
+    );
+    assert_eq!(
+        ncbi_total("ap_neg30_info"),
+        "\t5 sequences; 430 total bases"
+    );
+    // LOSAT's totals, of the lengths in 64 bits.
     let total = |label: &str| text(&results[label].0).lines().nth(1).unwrap().to_string();
     assert_eq!(
         total("ap_pos29_info"),
-        "\t5 sequences; 1,846,744,071,562,068,422 total bases"
+        "\t5 sequences; 2,147,484,102 total bases"
     );
-    assert_eq!(total("ap_pos30_info"), "\t5 sequences; 454 total bases");
-    assert_eq!(total("ap_neg30_info"), "\t5 sequences; 430 total bases");
+    assert_eq!(
+        total("ap_pos30_info"),
+        "\t5 sequences; 4,294,967,750 total bases"
+    );
+    assert_eq!(total("ap_eq_info"), "\t5 sequences; 430 total bases");
     assert_eq!(total("ap_eq_info_t"), "\t5 sequences; 433 total bases");
     assert_eq!(results["ap_neg31_info_t"].2, 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// NCBI's frozen blastdbcmd `-info` row `label` (`Database:`, `\tN sequences; T total bases`, an
+/// empty line, `Date: ...\tLongest sequence: L bases`, ...) with `total` for `T` and `longest` for
+/// `L`: LOSAT's row where NCBI's 32-bit product of a nucleotide's length wraps and LOSAT counts
+/// the length in 64 bits (approved exception 40, Owner 2026-11-28 21:46 JST, 「Q-D2T-APPROX:B」).
+fn info_row_in_64_bits(label: &str, total: &str, longest: &str) -> (i32, Vec<u8>, Vec<u8>) {
+    let (rc, out, err) = frozen_tail_row(label);
+    let mut lines: Vec<String> = String::from_utf8(out)
+        .unwrap()
+        .split_inclusive('\n')
+        .map(str::to_string)
+        .collect();
+    let (count, _) = lines[1].split_once("; ").unwrap();
+    lines[1] = format!("{count}; {total} total bases\n");
+    let (date, _) = lines[3].split_once("\tLongest sequence: ").unwrap();
+    lines[3] = format!("{date}\tLongest sequence: {longest} bases\n");
+    (rc, lines.concat().into_bytes(), err)
+}
+
+/// LOSAT's refusal of a nucleotide whose length passes a signed 32-bit `int` where its letters are
+/// read: LOSAT's readers of the letters and its search engines hold a position in 32 bits, as
+/// NCBI's do (whose length wraps there).
+fn assert_longer_than_int_refusal(label: &str, got: &(Vec<u8>, Vec<u8>, i32)) {
+    assert_eq!(text(&got.0), "", "{label}: stdout");
+    assert_eq!(got.2, 1, "{label}: expected rc=1, err={:?}", text(&got.1));
+    assert!(
+        text(&got.1).contains("the sequence is longer than a signed 32-bit length"),
+        "{label}: expected the refusal of a length past int, got stderr={:?}",
+        text(&got.1)
+    );
+}
+
+/// A run directory `root/run_<name>` of `mv3db/v0` (five OIDs, GIs 601-605) whose OID `oid` has
+/// its ambiguity offset at its start plus `delta`, with the aliases `g` (`GILIST g.gil`, of
+/// `ap_g.gil`: GIs 601-605) and `n` (no list) and the GI list `x.gil` (602), its sequence file
+/// sparse up to that offset if `sparse` (no bytes are written: a hole of up to 3 GiB).
+fn mv3_v0_run(root: &Path, name: &str, pokes: &[(usize, u64)], sparse: bool) -> PathBuf {
+    let base = fixtures().join("nonasc_xprog");
+    let dir = root.join(format!("run_{name}"));
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(base.join("mv3db")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_name().to_string_lossy().starts_with("v0.") {
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+    }
+    fs::copy(base.join("ap_g.gil"), dir.join("g.gil")).unwrap();
+    fs::write(dir.join("g.nal"), "TITLE g\nDBLIST v0\nGILIST g.gil\n").unwrap();
+    fs::write(dir.join("n.nal"), "TITLE n\nDBLIST v0\n").unwrap();
+    fs::write(dir.join("x.gil"), "602\n").unwrap();
+    let nin = dir.join("v0.nin");
+    let mut bytes = fs::read(&nin).unwrap();
+    let (_, _, seq, amb) = nin_v4_layout(&bytes);
+    for &(oid, delta) in pokes {
+        let at = seq + 4 * oid;
+        let start = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        let poked = u64::from(start) + delta;
+        bytes[amb + 4 * oid..amb + 4 * oid + 4].copy_from_slice(&(poked as u32).to_be_bytes());
+        if sparse {
+            let nsq = fs::OpenOptions::new()
+                .write(true)
+                .open(dir.join("v0.nsq"))
+                .unwrap();
+            let len = nsq.metadata().unwrap().len();
+            nsq.set_len(len.max(poked)).unwrap();
+        }
+    }
+    fs::write(&nin, bytes).unwrap();
+    dir
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+/// Approved exception 40 (Owner 2026-11-28 21:46 JST, 「Q-D2T-APPROX:B」): a nucleotide's length
+/// is NCBI's without the overflow of its 32-bit product, `4 x whole bytes + remainder`, which
+/// wraps from 2^29 whole bytes (sequences of 2^31 bases or more). NCBI BLAST+ 2.17.0's rows of
+/// `mv3db/v0` (frozen in `nonasc_xprog`, its README) are the record; LOSAT writes them with the
+/// lengths in 64 bits:
+/// - `aps_<row>_{info,info_t,l,f}`: OID 2's ambiguity offset at its start plus the `delta` of
+///   the rows `ap_*`, its sequence file sparse up to it. `-info` (the approximate lengths of the
+///   list's scan) and `-info -exact_length` give the totals and the longest length of the 64-bit
+///   lengths, `-outfmt %l` the exact one; the FASTA (`f`) needs its letters, which LOSAT refuses
+///   for a length past `int` (NCBI: no output, or `could not get ambiguity data`) and NCBI's
+///   crash for offsets 2^31 bytes or more apart (`neg30`, `neg31`, whose whole bytes NCBI's
+///   defined narrowing to `int` makes negative, kept).
+/// - `xs_pos29_neg_t<T>`: `blastn -negative_gilist x.gil` with OID 1 (GI 602) at its start plus
+///   2^29 + 6, sparse. NCBI's scan at 2 and 4 threads stops at the excluded OID's wrapped negative
+///   length (OID 0's rows only); LOSAT's length is positive, so its rows at every thread count
+///   are NCBI's at one thread. `xs_pos29_none_t<T>` (no list) searches that sequence of
+///   2^31 + 20 bases, which LOSAT refuses (NCBI skips it at one thread and stops before it at more).
+/// - `ev_*`: the list `g` over OID 1 of length -3 (`amb == start`, NCBI's negative length, kept)
+///   and OID 2 at its start plus 2^30 + 6 (not sparse): `-info` totals 2^32 + 342 bases (NCBI's
+///   wrapped 342), and `blastn` at 2 and 4 threads (where both scans stop at OID 1) computes its
+///   E-values with that database length: NCBI's rows of `-dbsize 4294967638` (`ev_dbsize_t<T>`).
+///   At one thread NCBI crashes reading OID 2's last byte past the file, which LOSAT refuses.
+/// - `hm_info`, `hm2_info`: `-info` of `n` whose index stores the longest length 2^31 + 5 or
+///   0xF0000000: NCBI's `int` of it is negative and its maximum from 0 stays 0, as LOSAT's (the
+///   stored value is no product of NCBI's, so no 64-bit value).
+/// A row at more threads than the host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_long_nucleotide_lengths_in_64_bits() {
+    let root = scratch("long-nucleotide-64");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let cpus = usable_cpus();
+    let query = root.join("qn.fna");
+    fs::write(
+        &query,
+        b">qn\nAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG\n",
+    )
+    .unwrap();
+    let query = query.to_str().unwrap().to_string();
+    let mut results = BTreeMap::new();
+    // 1. The four shapes of `ap_*`, sparse.
+    for (name, delta, approx, exact, length) in [
+        (
+            "pos29",
+            (1u64 << 29) + 6,
+            ("2,147,484,102", "2,147,483,670"),
+            ("2,147,484,103", "2,147,483,668"),
+            "2147483668",
+        ),
+        (
+            "pos30",
+            (1 << 30) + 6,
+            ("4,294,967,750", "4,294,967,318"),
+            ("4,294,967,751", "4,294,967,316"),
+            "4294967316",
+        ),
+        (
+            "neg30",
+            (1 << 31) + (1 << 30),
+            ("1,846,744,069,414,584,750", "131"),
+            ("1,846,744,069,414,584,751", "130"),
+            "-4294967300",
+        ),
+        (
+            "neg31",
+            (1 << 31) + 6,
+            ("1,846,744,065,119,617,478", "131"),
+            ("1,846,744,065,119,617,479", "130"),
+            "-8589934572",
+        ),
+    ] {
+        let dir = mv3_v0_run(&root, &format!("aps_{name}"), &[(2, delta)], true);
+        for (suffix, args) in [
+            ("info", &["-db", "g", "-info"][..]),
+            ("info_t", &["-db", "g", "-info", "-exact_length"][..]),
+            ("l", &["-db", "g", "-entry", "603", "-outfmt", "%l"][..]),
+            ("f", &["-db", "g", "-entry", "603"][..]),
+        ] {
+            let label = format!("aps_{name}_{suffix}");
+            let got = run_losat_sub(&root, &dir, "blastdbcmd", args);
+            let ncbi = frozen_tail_row(&label);
+            match suffix {
+                "info" => {
+                    let want = info_row_in_64_bits(&label, approx.0, approx.1);
+                    assert_tail_row(&label, &got, (want.0, &want.1, &want.2));
+                }
+                "info_t" => {
+                    let want = info_row_in_64_bits(&label, exact.0, exact.1);
+                    assert_tail_row(&label, &got, (want.0, &want.1, &want.2));
+                }
+                "l" => {
+                    assert_eq!(ncbi.1.iter().filter(|&&b| b == b'\n').count(), 1, "{label}");
+                    let want = format!("{length}\n").into_bytes();
+                    assert_tail_row(&label, &got, (ncbi.0, &want, &ncbi.2));
+                }
+                _ if ncbi.0 == -11 => assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2)),
+                _ => assert_longer_than_int_refusal(&label, &got),
+            }
+            results.insert(label, losat_status(&got));
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    // 2. `xs`: an excluded OID of 2^31 + 20 bases.
+    let dir = mv3_v0_run(&root, "xs_pos29", &[(1, (1 << 29) + 6)], true);
+    let one_thread = frozen_tail_row("xs_pos29_neg_t1");
+    let mut threads = Vec::new();
+    for t in [1i64, 2, 4] {
+        for (list, named) in [(Some("x.gil"), "neg"), (None, "none")] {
+            let label = format!("xs_pos29_{named}_t{t}");
+            let ncbi = frozen_tail_row(&label);
+            threads.push(t);
+            if t > cpus {
+                continue;
+            }
+            let t_arg = t.to_string();
+            let mut args = vec!["-db", "n", "-query", &query, "-outfmt", "6"];
+            if let Some(list) = list {
+                args.extend(["-negative_gilist", list]);
+            }
+            args.extend(["-num_threads", &t_arg]);
+            let got = run_losat_sub(&root, &dir, "blastn", &args);
+            if list.is_some() {
+                // NCBI's scan stops at more threads than one; LOSAT's rows are its one thread's.
+                assert_eq!(ncbi.1 == one_thread.1, t == 1, "{label}: NCBI's record");
+                assert_tail_row(&label, &got, (one_thread.0, &one_thread.1, &one_thread.2));
+            } else {
+                assert_longer_than_int_refusal(&label, &got);
+            }
+            results.insert(label, losat_status(&got));
+        }
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    // 3. `ev`: the database length of the E-values.
+    let dir = mv3_v0_run(&root, "ev", &[(1, 0), (2, (1 << 30) + 6)], false);
+    let label = "ev_info";
+    let got = run_losat_sub(&root, &dir, "blastdbcmd", &["-db", "g", "-info"]);
+    let want = info_row_in_64_bits(label, "4,294,967,638", "4,294,967,318");
+    assert_tail_row(label, &got, (want.0, &want.1, &want.2));
+    assert_eq!(
+        text(&frozen_tail_row(label).1).lines().nth(1).unwrap(),
+        "\t5 sequences; 342 total bases"
+    );
+    for t in [1i64, 2, 4] {
+        let label = format!("ev_t{t}");
+        let ncbi = frozen_tail_row(&label);
+        threads.push(t);
+        if t > cpus {
+            continue;
+        }
+        let t_arg = t.to_string();
+        let args = [
+            "-db",
+            "g",
+            "-query",
+            &query,
+            "-outfmt",
+            "6",
+            "-num_threads",
+            &t_arg,
+        ];
+        let got = run_losat_sub(&root, &dir, "blastn", &args);
+        if t == 1 {
+            assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        } else {
+            let want = frozen_tail_row(&format!("ev_dbsize_t{t}"));
+            assert_ne!(
+                want.1, ncbi.1,
+                "{label}: NCBI's E-values of its wrapped length"
+            );
+            assert_tail_row(&label, &got, (want.0, &want.1, &want.2));
+        }
+        results.insert(label, losat_status(&got));
+    }
+    fs::remove_dir_all(&dir).unwrap();
+    // 4. `hm`: the index's longest length past `int`.
+    for (name, value) in [("hm", 0x8000_0005u32), ("hm2", 0xF000_0000)] {
+        let dir = mv3_v0_run(&root, name, &[], false);
+        let nin = dir.join("v0.nin");
+        let mut bytes = fs::read(&nin).unwrap();
+        let (_, header, _, _) = nin_v4_layout(&bytes);
+        // The longest length precedes the arrays: count (4), total length (8), longest (4).
+        let at = header - 4;
+        bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+        fs::write(&nin, bytes).unwrap();
+        let label = format!("{name}_info");
+        let ncbi = frozen_tail_row(&label);
+        let got = run_losat_sub(&root, &dir, "blastdbcmd", &["-db", "n", "-info"]);
+        assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        results.insert(label, losat_status(&got));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    let ran = results
+        .keys()
+        .filter(|label| label.starts_with("xs_") || label.starts_with("ev_t"))
+        .count();
+    assert_rows_ran("nonasc_long_nucleotide_lengths_in_64_bits", ran, &threads);
+    // LOSAT's results: the totals and lengths of the 64-bit lengths, every list row at one
+    // thread's 20 rows, and the E-value rows at 2 threads OID 0's 5.
+    assert_eq!(results["aps_pos29_l"], (0, 1));
+    assert_eq!(results["aps_pos30_f"], (1, 0));
+    assert_eq!(results["xs_pos29_neg_t1"], (0, 20));
+    if cpus >= 2 {
+        assert_eq!(results["xs_pos29_neg_t2"], (0, 20));
+        assert_eq!(results["ev_t2"], (0, 5));
+    }
     let _ = fs::remove_dir_all(&root);
 }
 

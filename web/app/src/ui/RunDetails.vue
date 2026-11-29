@@ -123,7 +123,10 @@ const inputs = computed(() => {
             <template v-if="snapshot.database.blastdbEnv">
               <br />
               <span class="muted small" data-testid="run-database-blastdb">
-                CLI reproduction: run from the folder's parent with <code>{{ shellWord(`BLASTDB=${snapshot.database.blastdbEnv}`) }}</code>
+                <!-- The command's current directory: the folder that holds the chosen folder, not a parent of a BLASTDB folder (line NP WW4l R2, N6). -->
+                CLI reproduction: run in the folder that holds
+                <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
+                ><template v-else>the database's folders</template>, with <code>{{ shellWord(`BLASTDB=${snapshot.database.blastdbEnv}`) }}</code>
               </span>
             </template>
             <template v-if="snapshot.database.filterFiles && snapshot.database.filterFiles.length > 0">

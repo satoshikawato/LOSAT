@@ -730,7 +730,9 @@ impl<'a> BatchQueries<'a> {
 /// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope.
 pub(crate) struct GeneratedQueries<'a> {
     make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
-    scope: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    /// Boxed where it is made (at most once per batch, beside the allocations of its maps), so
+    /// that `BatchQueries`, which holds this or a reference, stays small.
+    scope: std::cell::OnceCell<Box<crate::seqid::relation::QueryIndex>>,
     later: Option<std::ops::Range<usize>>,
 }
 
@@ -750,7 +752,7 @@ impl<'a> GeneratedQueries<'a> {
     /// first use.
     pub(crate) fn scope(&self) -> &crate::seqid::relation::QueryIndex {
         self.scope
-            .get_or_init(|| (self.make)().with_later(self.later.clone()))
+            .get_or_init(|| Box::new((self.make)().with_later(self.later.clone())))
     }
 
     /// Whether the scope finds a query for the reported database sequence `subject` by its

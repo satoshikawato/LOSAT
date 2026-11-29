@@ -127,14 +127,14 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     let second = index_of_shown_records(&records[batches[1].input.clone()]);
     assert!(second.found(&local_keys("Query_2")).is_some());
     assert!(second.found(&local_keys("Query_3")).is_some());
-    assert!(!second.found(&local_keys("Query_1")).is_some());
+    assert!(second.found(&local_keys("Query_1")).is_none());
     // outfmt 5: the batches before too.
     let run = index_of_shown_records(&records[..batches[1].input.end]);
     assert!(run.found(&local_keys("Query_1")).is_some());
     let believed = parsed_records(b">qa x\nAC\n>qb x\nAC\n");
     let scope = index_of_shown_records(&believed);
     assert!(scope.found(&local_keys("qa")).is_some() && scope.found(&local_keys("qb")).is_some());
-    assert!(!scope.found(&local_keys("Query_1")).is_some());
+    assert!(scope.found(&local_keys("Query_1")).is_none());
 }
 
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
@@ -182,12 +182,12 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     scopes.add_batch(&records[2..], &[false; 2], 2).unwrap();
     assert!(scopes.of_query(0).found(&local_keys("b")).is_some());
     assert!(scopes.of_query(1).found(&local_keys("b")).is_some());
-    assert!(!scopes.of_query(2).found(&local_keys("b")).is_some());
+    assert!(scopes.of_query(2).found(&local_keys("b")).is_none());
     assert!(scopes.of_query(3).found(&local_keys("c")).is_some());
-    assert!(!scopes.of_query(1).found(&local_keys("c")).is_some());
+    assert!(scopes.of_query(1).found(&local_keys("c")).is_none());
     let from = scopes.numbered_from(2);
     assert!(from.of_query(0).found(&local_keys("c")).is_some());
-    assert!(!from.of_query(1).found(&local_keys("b")).is_some());
+    assert!(from.of_query(1).found(&local_keys("b")).is_none());
     // `-subject` and outfmt 5: one scope, in which the second `a` is refused.
     let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     run.add_batch(&records[..2], &[false; 2], 0).unwrap();
@@ -217,7 +217,7 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     // A batch's scope has no ids of the whole run.
     let mut batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_whole_run_of(&records);
     batch.add_batch(&records[..2], &[false; 2], 0).unwrap();
-    assert!(!batch.of_query(0).found(&local_keys("c")).is_some());
+    assert!(batch.of_query(0).found(&local_keys("c")).is_none());
 }
 
 // The refusal of two queries of one scope stops the run at the batch of the second, after the

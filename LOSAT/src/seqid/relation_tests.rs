@@ -98,7 +98,8 @@ fn generated_ids_are_found_in_any_case_and_spelled_as_their_records() {
             weak: false
         })
     );
-    assert_eq!(found("lcl|Query_3"), None);
+    // The later numbers are `3..5`: the next batch's first query is `Query_3`.
+    assert_eq!(found("lcl|Query_3"), Some(Found::Later));
     assert_eq!(found("lcl|Query_4"), Some(Found::Later));
     assert_eq!(found("lcl|QUERY_4"), Some(Found::Later));
     assert_eq!(found("lcl|Query_04"), None);

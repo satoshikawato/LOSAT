@@ -1029,6 +1029,7 @@ pub(super) fn write_pairwise(
         // (`ReportCounts`).
         num_descriptions: args.num_descriptions,
         num_alignments: args.num_alignments,
+        ancillary: None,
     };
     // PHI-BLAST: the footers' Karlin blocks and search spaces are the pattern's.
     if let Some(phi) = phi.as_ref() {

@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 12] = [
+const REFUSED_ROWS: [RefusedRow; 18] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -590,8 +590,8 @@ const REFUSED_ROWS: [RefusedRow; 12] = [
         ncbi_err: "Note[F]",
         losat_err: "severity Fatal",
     },
-    // An output format outside what LOSAT's blast_formatter writes (6 to 12 and 20): NCBI writes
-    // it.
+    // An output format outside what LOSAT's blast_formatter writes (0 to 4, 6 to 12 and 20): NCBI
+    // writes it.
     RefusedRow {
         program: "blast_formatter",
         name: "refused_of5",
@@ -606,7 +606,7 @@ const REFUSED_ROWS: [RefusedRow; 12] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations",
-        kind: "Tabular",
+        kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that the database does not hold",
@@ -614,7 +614,7 @@ const REFUSED_ROWS: [RefusedRow; 12] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_bx",
-        kind: "Tabular",
+        kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that the database does not hold",
@@ -622,10 +622,71 @@ const REFUSED_ROWS: [RefusedRow; 12] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_tn",
-        kind: "Tabular",
+        kind: "NotCovered",
         ncbi_status: 255,
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "queries given as locations that the database does not hold",
+    },
+    // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
+    // writes it.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_rpstblastn",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated search",
+    },
+    // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
+    // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_bl2seq_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    // `PRE_FETCH_SEQS_LIMIT=2147483647` at outfmt 0: NCBI loads every subject sequence ahead,
+    // from NCBI's servers where the database lacks one (here it has them all).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_prefetch_max",
+        kind: "Prefetch",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "PRE_FETCH_SEQS_LIMIT=2147483647",
+    },
+    // The query-anchored reports (outfmt 1 to 4) of a translated search's archive (PR 4c of line
+    // RG-F3): NCBI writes them.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_qa1_rpstblastn",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated search",
+    },
+    // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 3: NCBI writes the legacy bl2seq
+    // report (decision O8 of PR 4).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_qa3_bl2seq_legacy",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "BL2SEQ_LEGACY set",
+    },
+    // A hand-made Dense-seg whose segments change strands (minus/minus, then plus/plus): NCBI
+    // shows each segment where it lies; LOSAT's writers draw the rows from an edit script of
+    // BLAST's (decision O1 of PR 4), as the search programs write them.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw_strands_mp",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a Seq-align whose strands BLAST does not write",
     },
     // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
     // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row

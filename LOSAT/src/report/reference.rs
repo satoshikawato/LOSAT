@@ -276,7 +276,8 @@ pub(crate) fn write_reference<W: Write + ?Sized>(
 /// reference of a megablast search with a MegaBLAST database index (`indexed_megablast`,
 /// `m_IndexedMegablast`); then psiblast's compositionally adjusted
 /// matrices, and the composition-based statistics of psiblast (`starting in round 2`) and blastp,
-/// each after a newline. `program` is NCBI's `m_Program` (`blastp`, `psiblast`, `rpsblast`,
+/// each after a newline; deltablast's (DELTA-BLAST) first, then its compositionally adjusted
+/// matrices. `program` is NCBI's `m_Program` (`blastp`, `psiblast`, `rpsblast`,
 /// `blastn`, ...; compared without case, so the callers may pass the version line's name).
 /// `html`: the `-html` form, each reference with the scheme of its own read of `./.ncbirc`
 /// (`formatter_registry::FormatterNcbirc::protocol`), whose posts go to the run's diagnostics
@@ -316,6 +317,8 @@ pub(crate) fn write_prolog_references<W: Write + ?Sized>(
             None => write_reference(out, false, DEFAULT_PROTOCOL, publication, is_psiblast),
         }
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:396-400
+    // deltablast's own reference and a line feed first.
     if deltablast {
         write(&mut *out, Publication::DeltaBlast, false)?;
         crate::cli::insert(out, b"\n")?;

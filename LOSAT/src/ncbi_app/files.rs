@@ -563,11 +563,34 @@ impl Write for OutputFile<'_> {
 }
 
 impl ReportWrite for OutputFile<'_> {
+    fn site(&mut self, site: crate::report::ostream::Site) -> std::io::Result<()> {
+        match self {
+            OutputFile::Stream(stream) => ReportWrite::site(stream, site),
+            OutputFile::Caller(_) => Ok(()),
+            OutputFile::Refused(reason) => Err(refused_write(reason)),
+        }
+    }
+
     fn ncbi_flush(&mut self) -> std::io::Result<()> {
         match self {
             OutputFile::Stream(stream) => ReportWrite::ncbi_flush(stream),
             OutputFile::Caller(caller) => caller.flush(),
             OutputFile::Refused(_) => Ok(()),
+        }
+    }
+
+    fn badbit(&mut self) -> std::io::Result<()> {
+        match self {
+            OutputFile::Stream(stream) => ReportWrite::badbit(stream),
+            OutputFile::Caller(caller) => {
+                caller.bad = true;
+                if caller.throws {
+                    Err(caller_failure())
+                } else {
+                    Ok(())
+                }
+            }
+            OutputFile::Refused(reason) => Err(refused_write(reason)),
         }
     }
 

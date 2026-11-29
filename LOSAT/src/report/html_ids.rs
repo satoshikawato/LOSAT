@@ -68,6 +68,9 @@ pub enum HtmlPost {
 pub struct HtmlReport {
     pub(crate) links: Arc<HtmlLinks>,
     oids: Vec<Oid>,
+    /// The Seq-ids of the records shown as records by subject index (`with_record_ids`), where
+    /// their number is not the subject's: none for the search programs' `-subject` records.
+    record_ids: Vec<Option<ParsedSeqId>>,
     /// Local IDs (`Subject_N`) of a `-subject` slice when the call searches one subject at a time
     /// (deltablast's round 1 of `-subject`), so `unparsed_id` preserves each record's run ordinal;
     /// empty otherwise (using the 1-based subject index).
@@ -81,8 +84,18 @@ impl HtmlReport {
         HtmlReport {
             links: Arc::clone(links),
             oids: oids.into_iter().collect(),
+            record_ids: Vec::new(),
             subject_ids: Vec::new(),
         }
+    }
+
+    /// The report whose subjects shown as records (`ParsedSubject::shown_as_record`: a local id
+    /// `Subject_N` of their own) have the Seq-ids `ids` by subject index, `None` for the others:
+    /// blast_formatter's `-subject` Bioseqs, whose `N` is the search's and not their subject
+    /// index in the report.
+    pub(crate) fn with_record_ids(mut self, ids: Vec<Option<ParsedSeqId>>) -> Self {
+        self.record_ids = ids;
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:152-172
@@ -156,8 +169,12 @@ impl HtmlReport {
     }
 
     /// The id of the subject of index `s_idx` without parsed Seq-ids: `gnl|BL_ORD_ID|<oid>` of a
-    /// database sequence, or the `-subject` record's local id (`lcl|Subject_N`).
+    /// database sequence, or the `-subject` record's local id (`lcl|Subject_N`, or the record's
+    /// own via `with_record_ids`).
     fn unparsed_id(&self, s_idx: u32) -> ParsedSeqId {
+        if let Some(Some(id)) = self.record_ids.get(s_idx as usize) {
+            return id.clone();
+        }
         match self.oids.get(s_idx as usize) {
             Some(oid) => ParsedSeqId::General(Dbtag {
                 db: b"BL_ORD_ID".to_vec(),

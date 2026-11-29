@@ -2291,7 +2291,11 @@ fn an_empty_stored_title_is_made_from_the_name_of_its_taxid() {
             "db_search/ids/nbare_t",
             SeqType::Nucleotide,
             Some("btd_empty"),
-            SourceTaxname::Refused(""),
+            // The lookup is read from the sequence (below).
+            SourceTaxname::NullMapped(crate::report::defline::NullMappedLookup {
+                path: Path::new("taxdb.btd").into(),
+                message: "".into(),
+            }),
         ),
         (
             "fixtures/outfmt16/db/other_tax9606",
@@ -2308,22 +2312,28 @@ fn an_empty_stored_title_is_made_from_the_name_of_its_taxid() {
         let ReportedHeader::Stored(stored) = read_header(&headers, 0, 0, "BLASTP").unwrap() else {
             panic!("{name}: a sequence without parsed Seq-ids");
         };
-        let refused = matches!(want, SourceTaxname::Refused(_));
-        if refused {
-            assert!(
-                matches!(stored.source, SourceTaxname::Refused(_)),
-                "{name} {taxdb:?}"
-            );
-        } else {
-            assert_eq!(stored.source, want, "{name} {taxdb:?}");
+        // An empty taxdb.btd: the refusal of the sequence's load, a step where NCBI crashes, in
+        // its words, which fails the query batch that shows the title (`batch_loads_error`, line
+        // DBID rf-1 and its review 1 M1).
+        let refused = want.null_mapped().is_some();
+        match stored.source.null_mapped() {
+            Some(lookup) if refused => assert!(
+                lookup.path.ends_with("taxdb.btd") && lookup.message.contains("taxid 9606"),
+                "{name} {lookup:?}"
+            ),
+            _ => assert_eq!(stored.source, want, "{name} {taxdb:?}"),
         }
-        assert_eq!(
-            stored
-                .check_shown_source(|| crate::seqdb::Oid::of_unrestricted(0), "BLASTP")
-                .is_err(),
-            refused,
-            "{name} {taxdb:?}"
-        );
+        let shown = stored.check_shown_source(|| crate::seqdb::Oid::of_unrestricted(0), "BLASTP");
+        assert_eq!(shown.is_err(), refused, "{name} {taxdb:?}");
+        if let Err(error) = shown {
+            assert!(TaxonomyRefusal::fails_its_batch(&error), "{name} {taxdb:?}");
+            let words = format!("{error:#}");
+            assert!(
+                words
+                    .contains("taxdb.btd: unsupported database: the taxonomy record of taxid 9606"),
+                "{words}"
+            );
+        }
     }
 }
 
@@ -2506,7 +2516,7 @@ fn a_sequential_run_follows_the_volume_cache_at_every_read() {
     // record, of 9606 (OID 2), faults.
     assert!(matches!(
         reads(Some(&variant("btd_empty")), 1),
-        Err(SeqDbError::Unsupported { .. })
+        Err(SeqDbError::TaxdbNullMap { .. })
     ));
     // A database without the offset error whose record of 99990 (OIDs 4, 6, 7, 9) reaches
     // past NCBI's mapping of taxdb.btd (to the next entry's offset, 5000): NCBI reads memory
@@ -2587,7 +2597,7 @@ fn the_search_and_the_readers_refuse_a_null_mapping_whose_last_lookup_faults() {
     for oid in 0..db.num_seqs() {
         let set = db.defline_set(oid).unwrap();
         if let Err(error) = readers.bioseq_texts(&db, oid, &set, None) {
-            assert!(matches!(error, SeqDbError::Unsupported { .. }), "{error}");
+            assert!(matches!(error, SeqDbError::TaxdbNullMap { .. }), "{error}");
             first_refused = Some(oid);
             break;
         }

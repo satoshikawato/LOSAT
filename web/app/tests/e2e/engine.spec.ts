@@ -12,10 +12,11 @@ import { expect, type BrowserContext } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
 import { test } from './support/test';
 import { RUN_OUTPUT_CASES } from '../contract/run-output.contract';
-import type { RetentionResult, SearchCase, SearchResult } from './harness/engine';
+import type { RetentionResult, SearchCase } from './harness/engine';
 import { buildHarness, type HarnessFiles } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, REPOSITORY, startHarnessServer, type HarnessServer } from './support/harness-server';
+import { harnessSearches } from './support/harness-searches';
 import { manifestCase, NATIVE, nativeExpectation, NO_NATIVE_REASON, searchOf, vbrCases, type VbrCase } from './support/native';
 
 test.skip(ENGINE === undefined, NO_ENGINE_REASON);
@@ -208,7 +209,7 @@ test('run output contract: the writer in the Engine worker, the real Data worker
 async function vbrSearches(context: BrowserContext, runs: readonly (readonly [VbrCase, number])[]): Promise<unknown[]> {
   const page = await openHarness(context, isolated);
   const list: SearchCase[] = runs.map(([vbr, threads]) => searchOf(vbr, threads));
-  const results: SearchResult[] = await page.evaluate((searches) => window.losatHarness!.engine.searches(searches), list);
+  const results = await harnessSearches(page, list);
   const rows = [];
   for (const [i, result] of results.entries()) {
     const [vbr, threads] = runs[i]!;
@@ -323,7 +324,7 @@ test('a run of several searches or query batches runs threaded from a new runtim
     for (const threads of [2, 4]) {
       const search: SearchCase = { ...searchOf(vbr, threads), query: file(vbr.query), subject: file(vbr.subject) };
       // A new application (a session with its own options), so that this is the first search of its runtime.
-      const [result] = await page.evaluate((s) => window.losatHarness!.engine.searches([s], { renewal: {} }), search);
+      const [result] = await harnessSearches(page, [search], { renewal: {} });
       expect(result!.status, result!.record.error).toBe('completed');
       expect(result!.record.runtimePath).toBe('threaded');
       expect(result!.record.threads).toBe(threads);
@@ -453,11 +454,29 @@ test('threaded runtimes started one after another in one page all run threaded: 
   for (const result of renewed) expect(result.sha256[0], result.id).toBe(vbr.frozen[0]!.sha256);
 });
 
+test('a search of a list that does not end fails the test at once, with the step of its run and the browser threads', async ({ context }) => {
+  // The watch of support/harness-searches.ts (line WQA's D38): the query's request is held, so the search never reaches
+  // the queue; the second search never starts.
+  const page = await openHarness(context, isolated);
+  const vbr = vbrCases().find((candidate) => candidate.id === 'width.blastp')!;
+  const search = searchOf(vbr, 1);
+  await page.route(`**${search.query.url}`, () => undefined);
+  const started = Date.now();
+  const error = await harnessSearches(page, [search, searchOf(vbr, 2)], { stallMs: 3_000 }).then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  );
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toMatch(/^Search 1 of 2, width\.blastp n=1, did not end in \d+\.\d s\nIts run: not queued yet: the harness was reading its input files\./);
+  if (process.platform === 'linux') expect((error as Error).message).toMatch(/\nThe browser's \d+ threads over 2 s used \d+\.\d\d CPUs\. Busy: /);
+  expect(Date.now() - started).toBeLessThan(30_000);
+});
+
 test('without cross-origin isolation, a threaded search runs on the serial module with the reason', async ({ context }) => {
   const page = await openHarness(context, notIsolated);
   expect(await page.evaluate(() => globalThis.crossOriginIsolated)).toBe(false);
   const vbr = vbrCases()[0]!;
-  const [result] = await page.evaluate((search) => window.losatHarness!.engine.searches([search]), searchOf(vbr, 4));
+  const [result] = await harnessSearches(page, [searchOf(vbr, 4)]);
   expect(result!.status, result!.record.error).toBe('completed');
   expect(result!.sha256[0]).toBe(vbr.frozen[0]!.sha256);
   expect(result!.record.runtimePath).toBe('serial');

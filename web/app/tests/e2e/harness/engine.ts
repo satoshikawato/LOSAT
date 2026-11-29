@@ -91,10 +91,33 @@ async function fetchFile(input: SearchInput): Promise<File> {
   return new File([await response.arrayBuffer()], input.name);
 }
 
+/**
+ * Where the search that a session runs now has got to (`progress`): how long it has taken, and the steps of its run that
+ * the application recorded, in milliseconds from the run's start (the coordinator's clock, Date.now). It tells a search
+ * that waits for its turn or its stored inputs (queued, preparing with no `engine`), one whose Engine worker took it but
+ * has not started the engine's search (`engine`, no `search`), one inside the engine's search (`search`), one whose
+ * outputs the data layer commits (`commit`), and one whose stored outputs the harness reads (`read`).
+ */
+export interface SearchProgress {
+  readonly id: string;
+  /** How many searches of the list have ended before this one. */
+  readonly index: number;
+  readonly elapsedMs: number;
+  /** The run's status in the application; undefined until the run is queued. */
+  readonly status?: RunStatus | 'read';
+  readonly steps: { readonly engine?: number; readonly search?: number; readonly commit?: number; readonly ended?: number };
+  /** Milliseconds since the run's start, by the same clock. */
+  readonly sinceStartMs?: number;
+}
+
 /** One application instance whose exports the harness captures. */
 export class SearchSession {
   readonly app: App;
   private readonly exported = new Map<string, Uint8Array>();
+  /** The search that `search` runs now (`progress`). */
+  private running: { readonly id: string; readonly started: number; runId?: string; read?: boolean } | undefined;
+  /** How many searches of this session have ended. */
+  private ended = 0;
 
   constructor(options: SessionOptions = {}) {
     if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
@@ -143,15 +166,45 @@ export class SearchSession {
   /** Runs one search to its end and describes what the application stored. */
   async search(search: SearchCase): Promise<SearchResult> {
     const started = performance.now();
-    let runId: string;
+    const running: NonNullable<SearchSession['running']> = { id: search.id, started };
+    this.running = running;
     try {
-      runId = await this.enqueue(search);
-    } catch (error) {
-      return { id: search.id, status: 'failed', record: { error: String(error) }, sha256: {}, lengths: {}, elapsedMs: 0 };
+      let runId: string;
+      try {
+        runId = await this.enqueue(search);
+      } catch (error) {
+        return { id: search.id, status: 'failed', record: { error: String(error) }, sha256: {}, lengths: {}, elapsedMs: 0 };
+      }
+      running.runId = runId;
+      const view = await this.until(runId, []);
+      const elapsedMs = performance.now() - started;
+      running.read = true;
+      return await this.describe(search.id, view, elapsedMs);
+    } finally {
+      if (this.running === running) this.running = undefined;
+      this.ended++;
     }
-    const view = await this.until(runId, []);
-    const elapsedMs = performance.now() - started;
-    return this.describe(search.id, view, elapsedMs);
+  }
+
+  /** Where the search that runs now has got to, or undefined between searches. */
+  progress(): SearchProgress | undefined {
+    const running = this.running;
+    if (running === undefined) return undefined;
+    const base = { id: running.id, index: this.ended, elapsedMs: performance.now() - running.started };
+    if (running.runId === undefined) return { ...base, steps: {} };
+    const view = this.view(running.runId);
+    const { startedAt, phaseTimes, endedAt } = view.record;
+    const steps: { engine?: number; search?: number; commit?: number; ended?: number } = {};
+    const times = { engine: phaseTimes?.preparing, search: phaseTimes?.running, commit: phaseTimes?.finalizing, ended: endedAt };
+    for (const [step, at] of Object.entries(times) as Array<[keyof typeof times, number | undefined]>) {
+      if (at !== undefined && startedAt !== undefined) steps[step] = at - startedAt;
+    }
+    return {
+      ...base,
+      status: running.read === true ? 'read' : view.status,
+      steps,
+      ...(startedAt === undefined ? {} : { sinceStartMs: Date.now() - startedAt }),
+    };
   }
 
   async describe(id: string, view: RunView, elapsedMs: number): Promise<SearchResult> {
@@ -194,10 +247,13 @@ export class SearchSession {
 }
 
 let shared: SearchSession | undefined;
+/** The session of the `searches` call in progress (`progress`). */
+let searching: SearchSession | undefined;
 
 /** Searches in order in one application (the subject is retained between them, R1). */
 export async function searches(list: readonly SearchCase[], options: SessionOptions = {}): Promise<SearchResult[]> {
   const session = options.renewal === undefined ? (shared ??= new SearchSession()) : new SearchSession(options);
+  searching = session;
   const results: SearchResult[] = [];
   for (const search of list) {
     const result = await session.search(search);
@@ -205,6 +261,11 @@ export async function searches(list: readonly SearchCase[], options: SessionOpti
     results.push(result);
   }
   return results;
+}
+
+/** Where the search of the `searches` call in progress has got to (support/harness-searches.ts reads it while it waits). */
+export function progress(): SearchProgress | undefined {
+  return searching?.progress();
 }
 
 /**

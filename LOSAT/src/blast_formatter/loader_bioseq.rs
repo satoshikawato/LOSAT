@@ -114,7 +114,7 @@ impl LoaderBioseq {
         let slices = if length > SLICE_LENGTH {
             let full = length / SLICE_LENGTH;
             let mut slices = vec![SLICE_LENGTH; full as usize];
-            if length % SLICE_LENGTH > 0 {
+            if !length.is_multiple_of(SLICE_LENGTH) {
                 slices.push(length % SLICE_LENGTH);
             }
             slices

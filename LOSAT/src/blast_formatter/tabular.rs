@@ -270,6 +270,9 @@ pub(super) struct QueryEntry<'r> {
     /// The header of a query location's database sequence as the data loader reads it for the
     /// location's Seq-id, whose load each query block makes (`Subjects::load_query`).
     loaded: Option<std::sync::Arc<ParsedSubject>>,
+    /// The Seq-id of a query given as a location, whose lookup at its block's load gives the
+    /// block's query (`QueryLookups::block_query`); `None` for a query Bioseq and a row's query.
+    location: Option<ParsedSeqId>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
@@ -315,7 +318,14 @@ impl<'r> QueryEntry<'r> {
             nucleotide: !bioseq_protein(bioseq),
             title: acknowledged_title(bioseq, believe),
             loaded: None,
+            location: None,
         }
+    }
+
+    /// The query of the location of the Seq-id `id` whose sequence is this one.
+    fn at_location(mut self, id: &ParsedSeqId) -> Self {
+        self.location = Some(id.clone());
+        self
     }
 
     /// The query's Bioseq in the request (`None` for a query given as a location).
@@ -356,6 +366,7 @@ impl<'r> QueryEntry<'r> {
             nucleotide,
             title: acknowledged_text(ids, [], believe),
             loaded: None,
+            location: Some(id.clone()),
         }
     }
 
@@ -601,6 +612,8 @@ pub(super) struct QueryLookups<'r> {
     rows: Vec<QueryEntry<'r>>,
     /// The index in `rows` of each of their sequences.
     row_of: HashMap<ScopeSequence, usize>,
+    /// The query of each block, as an index of `entry` (`block_query`).
+    blocks: Vec<usize>,
 }
 
 impl<'r> QueryLookups<'r> {
@@ -614,6 +627,7 @@ impl<'r> QueryLookups<'r> {
             subjects: 0,
             rows: Vec::new(),
             row_of: HashMap::new(),
+            blocks: Vec::new(),
         }
     }
 
@@ -663,16 +677,45 @@ impl<'r> QueryLookups<'r> {
         self.loaded.push(from);
     }
 
-    /// The load of the query block of query `q` (`x_PrintTabularReport`'s handle of its Seq-id)
-    /// where it is a database sequence.
-    fn load_query(&mut self, scope: &ScopeBioseqs<'_, '_>, q: usize) {
-        let sequence = scope.queries[q].scope_sequence();
-        if let Some(&first) = scope.query_of.get(&sequence) {
-            if matches!(scope.queries[first].sequence, QuerySequence::Database(_)) {
-                let ids = &scope.queries[first].located_ids;
-                self.load(ids, sequence, LoadedFrom::Query(first));
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:832-882
+    /// The load of the block of query `q` (`x_PrintTabularReport`'s handle of its Seq-id), after
+    /// the loads before it (the prefetch's, the blocks' and rows' before): a query Bioseq is its
+    /// own; a query location's Seq-id finds its sequence as a row's query id does
+    /// (`ScopeBioseqs::row_query`: the sequence found for the id before, one loaded before, the
+    /// latest version for an id without one, else the database's loader), which can be another
+    /// than the location's own (`located_queries`, the loader's answer for the Seq-id alone).
+    /// Where the database's loader gives it, its load takes the scope's places as a subject's
+    /// (`Subjects::load_query`). The index of `entry` of the block's query (its header, length
+    /// and load texts), kept in `blocks`.
+    fn block_query<'db>(
+        &mut self,
+        scope: &ScopeBioseqs<'_, 'r>,
+        q: usize,
+        inputs: &ObjectInputs<'db>,
+        subjects: &mut Subjects<'db>,
+    ) -> Result<usize> {
+        let at = match &scope.queries[q].location {
+            None => q,
+            Some(id) => {
+                let before = self.loaded.len();
+                let at = scope.row_query(id, self, inputs, subjects)?;
+                if self.loaded[before..]
+                    .iter()
+                    .any(|from| matches!(from, LoadedFrom::Query(_)))
+                {
+                    subjects.load_query(inputs, self.entry(scope.queries, at))?;
+                }
+                at
             }
-        }
+        };
+        self.blocks.push(at);
+        Ok(at)
+    }
+
+    /// The query of the block of query `q` (`block_query`), of the queries `queries`.
+    fn block<'s>(&'s self, queries: &'s [QueryEntry<'r>], q: usize) -> &'s QueryEntry<'r> {
+        self.entry(queries, self.blocks[q])
     }
 
     /// The loads of the database subjects found since the last call.
@@ -975,10 +1018,11 @@ impl<'db> Subjects<'db> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
     /// The load of the query `query` at the start of its block (`x_PrintTabularReport`'s
-    /// `GetBioseqHandle`): after the prefetch's loads of every subject, and where the prefetch is
-    /// off after the rows of the queries before. A query location's Seq-id takes the scope's
-    /// places as a subject's ([`ScopeWalk::load`]); one that they do not answer with the
-    /// sequence that its own definition line makes is refused.
+    /// `GetBioseqHandle`) where the database's loader gives it (`QueryLookups::block_query`):
+    /// after the prefetch's loads of every subject, and where the prefetch is off after the rows
+    /// of the queries before. A query location's Seq-id takes the scope's places as a subject's
+    /// ([`ScopeWalk::load`]); one that they do not answer with the sequence that its own
+    /// definition line makes is refused.
     fn load_query(&mut self, inputs: &ObjectInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
         let (Some(_), Some((_, db))) = (&query.loaded, inputs.database) else {
             return Ok(());
@@ -1594,8 +1638,11 @@ pub(super) fn print_object(
     let round = super::archive::psi_round(inputs.iteration, sets.len());
     if round.is_ok() {
         for (q, set) in sets.iter().enumerate() {
-            subjects.load_query(inputs, &queries[q])?;
-            checks.lookups.load_query(&scope, q);
+            let block = checks
+                .lookups
+                .block_query(&scope, q, inputs, &mut subjects)?;
+            let query = checks.lookups.entry(&queries, block);
+            let query_length = query.found().then_some(query.length);
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             let mut plan = QueryPlan {
                 count: all.len(),
@@ -1608,7 +1655,7 @@ pub(super) fn print_object(
                 .and_then(|pruned| {
                     let scores = subject_scores(
                         &pruned,
-                        queries[q].found().then_some(queries[q].length),
+                        query_length,
                         &spec,
                         &inputs.choice.spec,
                         blastn,
@@ -1722,7 +1769,11 @@ pub(super) fn print_object(
         ));
     }
 
-    let query_texts = query_load_texts(inputs.database, inputs.taxdb, &queries, plans.len())?;
+    let query_texts = query_load_texts(
+        inputs.database,
+        inputs.taxdb,
+        (0..plans.len()).map(|q| checks.lookups.block(&queries, q)),
+    )?;
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
     let subject_headers =
@@ -1768,7 +1819,7 @@ pub(super) fn print_object(
         writer.header_of(
             &mut out,
             iteration,
-            &queries[q].title,
+            &checks.lookups.block(&queries, q).title,
             target,
             Some(plan.count),
         )?;
@@ -2006,7 +2057,7 @@ pub(super) fn located_queries<'r>(
         for id in ids {
             let id = id?;
             match index.finds(id).as_slice() {
-                [at] => out.push(QueryEntry::new(subjects[*at], believe)),
+                [at] => out.push(QueryEntry::new(subjects[*at], believe).at_location(id)),
                 [] if matches!(id, ParsedSeqId::Local(_)) => {
                     out.push(QueryEntry::unresolved(id, believe, false))
                 }
@@ -2037,7 +2088,7 @@ pub(super) fn located_queries<'r>(
             continue;
         }
         let source = database_sequence(name, db, &lookup, &headers, id, format)?;
-        out.push(database_query(db, &source, taxdb, believe, format)?);
+        out.push(database_query(db, &source, taxdb, believe, format)?.at_location(id));
     }
     Ok(Located::Found(out))
 }
@@ -2101,24 +2152,23 @@ fn database_query<'r>(
         nucleotide: !protein,
         title: acknowledged_text(&defline.ids, [title], believe),
         loaded: Some(subject.clone()),
+        location: None,
     })
 }
 
-/// The texts of the taxonomy database at the load of each of the first `count` queries of
-/// `queries` (the queries whose block the object writes, or every query of an archive that
+/// The texts of the taxonomy database at the load of each query of `queries` (the queries of
+/// the blocks that the object writes, `QueryLookups::block`, or every query of an archive that
 /// `-outfmt 11` writes), after the prefetch's (`prefetch_messages` of its database sequence at
 /// that point of the run's lookups): the volume looks a positive taxid up once in the run, so a
 /// sequence loaded before (a subject of the same id) writes none again. Empty for a query
 /// Bioseq of the request or a `-subject` Bioseq.
-pub(super) fn query_load_texts(
+pub(super) fn query_load_texts<'q, 'r: 'q>(
     database: Option<(&[u8], &SeqDb)>,
     taxdb: &TaxdbRun,
-    queries: &[QueryEntry<'_>],
-    count: usize,
+    queries: impl IntoIterator<Item = &'q QueryEntry<'r>>,
 ) -> Result<Vec<Vec<u8>>> {
     queries
-        .iter()
-        .take(count)
+        .into_iter()
         .map(|query| match (&query.loaded, query.sequence, database) {
             (Some(subject), QuerySequence::Database(ordinal), Some((_, db))) => {
                 prefetch_messages(db, taxdb, [(ordinal, Some(&**subject))], PROGRAM)

@@ -700,3 +700,108 @@ fn in_place_conversion_reuses_sequence_buffer() {
         assert_eq!(got.seq.as_ptr(), ptr);
     }
 }
+
+/// Reference `CAmbigDataBuilder` keeping an intermediate `Vec<AmbiguousRegion>` to check direct
+/// encoding and in-place old-to-new upgrade across every format transition and boundary.
+fn reference_ambig(size: u32, calls: &[(u8, u32)]) -> Vec<u8> {
+    let mut regions: Vec<AmbiguousRegion> = Vec::new();
+    for &(data, offset) in calls {
+        if offset >= size {
+            continue;
+        }
+        if LOG2[usize::from(data & 0xF)] != -1 {
+            continue;
+        }
+        if let Some(last) = regions.last_mut() {
+            if last.append(data, offset) {
+                continue;
+            }
+        }
+        regions.push(AmbiguousRegion {
+            start: offset,
+            end: offset + 1,
+            value: data,
+        });
+    }
+    let new_format = size > 0xFF_FFFF || regions.iter().any(|r| r.length() > 0xF);
+    let num_amb = regions.len() as u32;
+    let amb_words = if new_format {
+        0x8000_0000 | num_amb.wrapping_mul(2)
+    } else {
+        num_amb
+    };
+    let mut amb = Vec::new();
+    amb.extend_from_slice(&amb_words.to_be_bytes());
+    for region in &regions {
+        if new_format {
+            pack_new_ambig(&mut amb, region);
+        } else {
+            pack_old_ambig(&mut amb, region);
+        }
+    }
+    amb
+}
+
+#[test]
+fn direct_ambig_builder_matches_region_vector_across_formats() {
+    let check = |name: &str, size: u32, calls: &[(u8, u32)]| {
+        let mut builder = AmbigDataBuilder::new(size);
+        for &(data, offset) in calls {
+            builder.check(data, offset);
+        }
+        let got = builder.get_ambig();
+        let expected = reference_ambig(size, calls);
+        assert_eq!(got, expected, "case {name}");
+    };
+
+    // Empty (old and new format by sequence size).
+    check("empty_old", 100, &[]);
+    check("empty_new_size", 0x0100_0000, &[]);
+
+    // Single region: lengths 1, 15 (old), 16 (new), and > 0xFF_FFFF size.
+    check("one_len1", 100, &[(0xF, 5)]);
+    check(
+        "one_len15",
+        100,
+        &(10..25).map(|o| (0x5, o)).collect::<Vec<_>>(),
+    );
+    check(
+        "one_len16",
+        100,
+        &(10..26).map(|o| (0x5, o)).collect::<Vec<_>>(),
+    );
+    check("one_big_size", 0x0100_0010, &[(0xA, 0x0100_0005)]);
+
+    // Multiple old-format regions (every ambiguity value, high 24-bit offsets).
+    let mut multi_old = Vec::new();
+    let codes = [0x3u8, 0x5, 0x6, 0x7, 0x9, 0xA, 0xB, 0xC, 0xD, 0xE, 0xF];
+    for (idx, &code) in codes.iter().enumerate() {
+        let base = 0x00FF_FE00 + (idx as u32) * 20;
+        let run = (idx as u32 % 15) + 1;
+        for d in 0..run {
+            multi_old.push((code, base + d));
+        }
+    }
+    check("multi_old", 0x00FF_FFFF, &multi_old);
+
+    // Old-format regions followed by a 16-base run triggering in-place upgrade in `push_region`,
+    // then more regions after the upgrade.
+    let mut upgrade_mid = multi_old.clone();
+    for d in 0..16 {
+        upgrade_mid.push((0xF, 0x00FF_FF00 + d));
+    }
+    upgrade_mid.push((0x7, 0x00FF_FF20));
+    upgrade_mid.push((0x7, 0x00FF_FF21));
+    check("upgrade_mid", 0x00FF_FFFF, &upgrade_mid);
+
+    // Old-format regions where the *last* region triggers in-place upgrade during `get_ambig`.
+    let mut upgrade_last = multi_old.clone();
+    for d in 0..16 {
+        upgrade_last.push((0xE, 0x00FF_FF10 + d));
+    }
+    check("upgrade_last", 0x00FF_FFFF, &upgrade_last);
+
+    // Run longer than MAX_REGION_LENGTH (0xFFF = 4095) splitting across two regions.
+    let long_run: Vec<(u8, u32)> = (0..5000).map(|o| (0xF, 100 + o)).collect();
+    check("split_max_region", 10_000, &long_run);
+}

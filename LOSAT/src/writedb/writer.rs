@@ -661,7 +661,7 @@ impl WriteDb {
     }
 
     fn publish_inner(&mut self, cout: Option<&mut Cout<'_>>) -> Result<(), WriteDbError> {
-        let Some(mut pending) = self.pending.take() else {
+        let Some(pending) = self.pending.take() else {
             return Ok(());
         };
         if self.version == DbVersion::V5 && self.lmdb.is_none() {
@@ -700,9 +700,9 @@ impl WriteDb {
             };
             self.cook_header(title)?
         };
-        let cooked = match &mut pending {
-            Pending::Bioseq(bioseq) => {
-                let cooked = cook_sequence(bioseq, &mut self.stdout)?;
+        let (title, binary) = match pending {
+            Pending::Bioseq(mut bioseq) => {
+                let cooked = cook_sequence(&mut bioseq, &mut self.stdout)?;
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:464-466
                 // `WriteDB_Ncbi4naToBinary` writes `ib=...,n4sz=...` to `cout` with `endl` before
                 // the volume is opened or written: on a closed pipe, SIGPIPE ends NCBI right here.
@@ -717,19 +717,14 @@ impl WriteDb {
                         }
                     }
                 }
-                Some(cooked)
+                (bioseq.title, cooked)
             }
-            Pending::Raw(_) => None,
-        };
-        let binary = match (&pending, &cooked) {
-            (_, Some(cooked)) => cooked,
-            (Pending::Raw(binary), None) => binary,
-            (Pending::Bioseq(_), None) => unreachable!("Bioseq was cooked"),
+            Pending::Raw(binary) => (Vec::new(), binary),
         };
 
         let mut done = false;
         if !self.volumes.is_empty() {
-            done = self.write_to_volume(binary, &binhdr)?;
+            done = self.write_to_volume(&binary, &binhdr)?;
         }
         if !done {
             let index = self.volumes.len() as u32;
@@ -774,13 +769,9 @@ impl WriteDb {
                 }
             }
             if !self.indices.full {
-                let title: &[u8] = match &pending {
-                    Pending::Bioseq(bioseq) => &bioseq.title,
-                    Pending::Raw(_) => &[],
-                };
-                binhdr = self.cook_header(title)?;
+                binhdr = self.cook_header(&title)?;
             }
-            done = self.write_to_volume(binary, &binhdr)?;
+            done = self.write_to_volume(&binary, &binhdr)?;
             if !done {
                 return Err(WriteDbError::Creation(
                     "Cannot write sequence to volume.".to_string(),

@@ -35,10 +35,16 @@ impl AmbiguousRegion {
     }
 }
 
-/// `CAmbigDataBuilder`: the ambiguity data of one nucleotide sequence.
+/// `CAmbigDataBuilder`: the ambiguity data of one nucleotide sequence, encoded directly into
+/// the output buffer (4 bytes per region in the old format, upgraded in place to 8 bytes per
+/// region if any run exceeds 15 bases, or starting in the new format when `size > 0xFF_FFFF`)
+/// without an intermediate `Vec<AmbiguousRegion>` or copy in `get_ambig`.
 struct AmbigDataBuilder {
     size: u32,
-    regions: Vec<AmbiguousRegion>,
+    new_format: bool,
+    count: u32,
+    last: Option<AmbiguousRegion>,
+    amb: Vec<u8>,
     random: NcbiRandom,
 }
 
@@ -47,11 +53,16 @@ const LOG2: [i8; 16] = [-1, 0, 1, -1, 2, -1, -1, -1, 3, -1, -1, -1, -1, -1, -1, 
 
 impl AmbigDataBuilder {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:158-160
-    // The generator is seeded with the length of the sequence.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:250-259
+    // The generator is seeded with the length of the sequence; lengths above `0xFF_FFFF` always
+    // use the 8-byte new format.
     fn new(size: u32) -> Self {
         Self {
             size,
-            regions: Vec::new(),
+            new_format: size > 0xFF_FFFF,
+            count: 0,
+            last: None,
+            amb: Vec::new(),
             random: NcbiRandom::new(size),
         }
     }
@@ -71,16 +82,66 @@ impl AmbigDataBuilder {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:349-359
     fn add_ambig(&mut self, value: u8, offset: u32) {
-        if let Some(last) = self.regions.last_mut() {
+        if let Some(last) = &mut self.last {
             if last.append(value, offset) {
                 return;
             }
+            let finished = *last;
+            self.push_region(finished);
         }
-        self.regions.push(AmbiguousRegion {
+        self.last = Some(AmbiguousRegion {
             start: offset,
             end: offset + 1,
             value,
         });
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:250-284
+    fn push_region(&mut self, region: AmbiguousRegion) {
+        if !self.new_format && region.length() > 0xF {
+            self.upgrade_to_new_format();
+        }
+        if self.amb.is_empty() {
+            self.amb.extend_from_slice(&[0u8; 4]);
+        }
+        if self.new_format {
+            pack_new_ambig(&mut self.amb, &region);
+        } else {
+            pack_old_ambig(&mut self.amb, &region);
+        }
+        self.count = self.count.wrapping_add(1);
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:250-259
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:289-337
+    // Expands already-encoded 4-byte old-format entries in `self.amb[4..]` in place to 8-byte
+    // new-format entries when a run longer than 15 bases appears in a sequence of length <= 2^24-1.
+    #[cold]
+    #[inline(never)]
+    fn upgrade_to_new_format(&mut self) {
+        self.new_format = true;
+        let n = self.count as usize;
+        if n == 0 {
+            return;
+        }
+        debug_assert_eq!(self.amb.len(), 4 + n * 4);
+        self.amb.resize(4 + n * 8, 0);
+        for i in (0..n).rev() {
+            let src = 4 + i * 4;
+            let b0 = self.amb[src];
+            let b1 = self.amb[src + 1];
+            let b2 = self.amb[src + 2];
+            let b3 = self.amb[src + 3];
+            let dst = 4 + i * 8;
+            self.amb[dst] = b0 & 0xF0;
+            self.amb[dst + 1] = b0 & 0x0F;
+            self.amb[dst + 2] = 0;
+            self.amb[dst + 3] = 0;
+            self.amb[dst + 4] = 0;
+            self.amb[dst + 5] = b1;
+            self.amb[dst + 6] = b2;
+            self.amb[dst + 7] = b3;
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:369-410
@@ -108,47 +169,62 @@ impl AmbigDataBuilder {
         0
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:243-283
-    fn get_ambig(&self) -> Vec<u8> {
-        let new_format =
-            self.size > 0xFF_FFFF || self.regions.iter().any(|region| region.length() > 0xF);
-        let num_amb = self.regions.len() as u32;
-        let amb_words = if new_format {
-            0x8000_0000 | num_amb.wrapping_mul(2)
-        } else {
-            num_amb
-        };
-        let mut amb = Vec::with_capacity((1 + self.regions.len()) * 8);
-        amb.extend_from_slice(&amb_words.to_be_bytes());
-        for region in &self.regions {
-            if new_format {
-                pack_new_ambig(&mut amb, region);
-            } else {
-                pack_old_ambig(&mut amb, region);
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:243-284
+    fn get_ambig(mut self) -> Vec<u8> {
+        if let Some(last) = self.last.take() {
+            if self.amb.is_empty() {
+                let new_format = self.new_format || last.length() > 0xF;
+                let amb_words: u32 = if new_format { 0x8000_0002 } else { 1 };
+                let mut amb = Vec::with_capacity(if new_format { 12 } else { 8 });
+                amb.extend_from_slice(&amb_words.to_be_bytes());
+                if new_format {
+                    pack_new_ambig(&mut amb, &last);
+                } else {
+                    pack_old_ambig(&mut amb, &last);
+                }
+                return amb;
             }
+            self.push_region(last);
         }
-        amb
+        let amb_words = if self.new_format {
+            0x8000_0000 | self.count.wrapping_mul(2)
+        } else {
+            self.count
+        };
+        if self.amb.is_empty() {
+            return amb_words.to_be_bytes().to_vec();
+        }
+        self.amb[..4].copy_from_slice(&amb_words.to_be_bytes());
+        self.amb
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:292-311
 fn pack_new_ambig(amb: &mut Vec<u8>, region: &AmbiguousRegion) {
     let length_m1 = region.length() - 1;
-    amb.push((region.value << 4) | (length_m1 >> 8) as u8);
-    amb.push((length_m1 & 0xFF) as u8);
-    amb.push(0);
-    amb.push(0);
-    amb.extend_from_slice(&region.start.to_be_bytes());
+    let off = region.start.to_be_bytes();
+    amb.extend_from_slice(&[
+        (region.value << 4) | (length_m1 >> 8) as u8,
+        (length_m1 & 0xFF) as u8,
+        0,
+        0,
+        off[0],
+        off[1],
+        off[2],
+        off[3],
+    ]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:292-336
 fn pack_old_ambig(amb: &mut Vec<u8>, region: &AmbiguousRegion) {
     let length_m1 = region.length() - 1;
     let off = region.start;
-    amb.push((region.value << 4) | length_m1 as u8);
-    amb.push(((off >> 16) & 0xFF) as u8);
-    amb.push(((off >> 8) & 0xFF) as u8);
-    amb.push((off & 0xFF) as u8);
+    amb.extend_from_slice(&[
+        (region.value << 4) | length_m1 as u8,
+        ((off >> 16) & 0xFF) as u8,
+        ((off >> 8) & 0xFF) as u8,
+        (off & 0xFF) as u8,
+    ]);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:434-441
@@ -470,7 +546,9 @@ pub(crate) fn iupacaa_codes(letters: &[u8]) -> Vec<u8> {
 }
 
 fn convert_1_to_1(src: &[u8], table: &[u8; 256]) -> Vec<u8> {
-    src.iter().map(|&byte| table[usize::from(byte)]).collect()
+    let mut out = src.to_vec();
+    convert_1_to_1_in_place(&mut out, table);
+    out
 }
 
 fn convert_1_to_1_in_place(bytes: &mut [u8], table: &[u8; 256]) {
@@ -696,6 +774,7 @@ pub(crate) fn seq_data_to_binary(
         // its `c_str()`: its bytes, then the terminating zero.
         SeqData::Iupacna(v) => {
             let mut na4 = iupacna_to_ncbi4na(&v);
+            drop(v);
             let byte_length = na4.len();
             na4.push(0);
             ncbi4na_to_binary(na4, byte_length, length, cout)

@@ -521,12 +521,10 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
         ),
     )
     .unwrap();
-    let got = database_lookup_files(
-        dir.join("m").as_os_str().as_encoded_bytes(),
-        SeqType::Nucleotide,
-        Some(vols.as_os_str().as_encoded_bytes()),
-        DbUse::TOOL,
-    );
+    let m_path = dir.join("m");
+    let m_bytes = m_path.as_os_str().as_encoded_bytes();
+    let vols_bytes = vols.as_os_str().as_encoded_bytes();
+    let got = database_lookup_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
     let has = |path: &std::path::Path| {
         let want = path.as_os_str().as_encoded_bytes();
         got.iter().any(|p| p.as_slice() == want)
@@ -549,12 +547,7 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
     }
     // The files whose presence the resolution checks come apart from those of what it found
     // (`windowmasker -out` counts only the former).
-    let split = super::database_files(
-        dir.join("m").as_os_str().as_encoded_bytes(),
-        SeqType::Nucleotide,
-        Some(vols.as_os_str().as_encoded_bytes()),
-        DbUse::TOOL,
-    );
+    let split = super::database_files(m_bytes, SeqType::Nucleotide, Some(vols_bytes), DbUse::TOOL);
     let within = |files: &[Vec<u8>], path: std::path::PathBuf| {
         files
             .iter()
@@ -691,9 +684,10 @@ fn database_files_follow_what_the_run_asks_for() {
         }
     }
     // The RPS files belong to the RPS searches only.
+    let prot_core = ["w.pin", "w.phr", "w.psq", "w.pdb"];
     let blastp = files(b"w", SeqType::Protein, DbUse::of_program("blastp"));
     let rps = files(b"w", SeqType::Protein, DbUse::of_program("rpsblast"));
-    for name in ["w.pin", "w.phr", "w.psq", "w.pdb"] {
+    for name in prot_core {
         assert!(has(&blastp, name) && has(&rps, name), "{name}");
     }
     for name in ["w.rps", "w.loo", "w.aux", "w.freq"] {
@@ -745,7 +739,7 @@ fn database_files_follow_what_the_run_asks_for() {
         }
     }
     let segmasker = files(b"w", SeqType::Protein, DbUse::of_program("segmasker"));
-    for name in ["w.pin", "w.phr", "w.psq", "w.pdb"] {
+    for name in prot_core {
         assert!(has(&segmasker, name), "{name} in {segmasker:?}");
     }
     for name in ["w.psi", "w.psd", "w.pog", "w.rps"] {

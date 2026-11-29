@@ -788,17 +788,20 @@ fn out_counts_only_the_files_that_a_database_looks_up() {
             .iter()
             .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
     };
+    let not_in_out = [
+        "v.nhr", "v.nsq", "v.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs",
+        "m.ndb", "mk.gni", "mk.gno",
+    ];
     for name in ["m.nal", "index.alx", "v.nin"] {
         assert!(has(&for_log, name) && has(&for_out, name), "{name}");
     }
     for name in ["v.nhr", "v.nsq", "v.ndb"] {
         assert!(has(&for_log, name), "{name} in {for_log:?}");
-        assert!(!has(&for_out, name), "{name} in {for_out:?}");
     }
-    for name in [
-        "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nog", "v.naa", "m.njs", "m.ndb", "mk.gni", "mk.gno",
-    ] {
+    for name in &not_in_out[3..] {
         assert!(!has(&for_log, name), "{name} in {for_log:?}");
+    }
+    for name in not_in_out {
         assert!(!has(&for_out, name), "{name} in {for_out:?}");
     }
 }

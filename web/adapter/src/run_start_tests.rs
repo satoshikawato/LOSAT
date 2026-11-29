@@ -1598,6 +1598,12 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
     }
+    let plain_validate = |path: &str, name: &str| {
+        let owned = words(path);
+        let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&argv).unwrap_or_else(|error| panic!("{name}: {error}"));
+        owned
+    };
     // The GI index and the GI-mask files are opened with a mask option only.
     for name in ["v.nog", "mk.gni", "mk.gno"] {
         let path = tmp_dir.join(name);
@@ -1611,9 +1617,8 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             "{name}: validate"
         );
         assert_eq!(run_db_of(&masked).0.unwrap_err(), want(path), "{name}: run");
-        let owned = words(path);
+        let owned = plain_validate(path, &format!("{name} without a mask option"));
         let plain: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&plain).unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
         run_db_of(&plain)
             .0
             .unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
@@ -1622,10 +1627,7 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
     // `-ipglist`, seqid LMDB without `-seqidlist`, and metadata.
     for name in ["v.ndb", "v.nhd", "v.npd", "v.nos", "v.njs"] {
         let path = tmp_dir.join(name);
-        let path = path.to_str().unwrap();
-        let owned = words(path);
-        let plain: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&plain).unwrap_or_else(|error| panic!("{name}: {error}"));
+        plain_validate(path.to_str().unwrap(), name);
     }
     // Control: a name that the run does not read is the run's log, with the search's hits.
     let owned = words("run.log");

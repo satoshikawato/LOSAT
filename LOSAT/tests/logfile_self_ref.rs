@@ -911,8 +911,10 @@ fn windowmasker_fa_list_entries_are_refused() {
     }
     let list_snap = snapshot(&list);
 
+    let run_log = |log: Option<&str>| run_in(&dir, &argv(log), &[]);
+
     // A missing entry: refused before `-logfile` creates it.
-    let out = run_in(&dir, &argv(Some("m.fa")), &[]);
+    let out = run_log(Some("m.fa"));
     assert_refused_and_unchanged(
         &out,
         &[(&list, &list_snap)],
@@ -924,23 +926,16 @@ fn windowmasker_fa_list_entries_are_refused() {
     // An existing entry: refused, its bytes and mtime unchanged.
     fs::write(&entry, NUCL_FASTA).unwrap();
     let entry_snap = snapshot(&entry);
-    let out = run_in(&dir, &argv(Some("m.fa")), &[]);
-    assert_refused_and_unchanged(
-        &out,
-        &[(&entry, &entry_snap), (&list, &list_snap)],
-        "windowmasker -fa_list entry",
-    );
+    let watched = [(entry.as_path(), &entry_snap), (list.as_path(), &list_snap)];
+    let out = run_log(Some("m.fa"));
+    assert_refused_and_unchanged(&out, &watched, "windowmasker -fa_list entry");
 
     // The list file itself: refused.
-    let out = run_in(&dir, &argv(Some("list.txt")), &[]);
-    assert_refused_and_unchanged(
-        &out,
-        &[(&entry, &entry_snap), (&list, &list_snap)],
-        "windowmasker -fa_list list file",
-    );
+    let out = run_log(Some("list.txt"));
+    assert_refused_and_unchanged(&out, &watched, "windowmasker -fa_list list file");
 
     // Without `-logfile` the run counts the entry.
-    let out = run_in(&dir, &argv(None), &[]);
+    let out = run_log(None);
     assert_eq!(
         out.status.code(),
         Some(0),

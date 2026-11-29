@@ -630,11 +630,12 @@ fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
     assert_blastn_refused(&words, &dir, &["mk.gni", "mk.gno"]);
     assert!(!refused("blastn", &words, &dir.join("mk.gnd")));
     // An index of one data volume reads `mk.gnd`.
-    std::fs::write(dir.join("mk.gni"), gi_mask_index_header(1)).unwrap();
+    let gni = dir.join("mk.gni");
+    std::fs::write(&gni, gi_mask_index_header(1)).unwrap();
     assert!(refused("blastn", &words, &dir.join("mk.gnd")));
     assert!(!refused("blastn", &words, &dir.join("mk.00.gnd")));
     // An index of three: `mk.00.gnd`, then the first missing one, `mk.01.gnd`.
-    std::fs::write(dir.join("mk.gni"), gi_mask_index_header(3)).unwrap();
+    std::fs::write(&gni, gi_mask_index_header(3)).unwrap();
     std::fs::write(dir.join("mk.00.gnd"), b"x").unwrap();
     assert_blastn_refused(&words, &dir, &["mk.00.gnd", "mk.01.gnd"]);
     assert_blastn_allowed(&words, &dir, &["mk.02.gnd", "mk.gnd"]);
@@ -674,9 +675,23 @@ fn tools_refuse_the_database_files_that_they_read() {
         words.extend(after.iter().map(OsString::from));
         words
     };
+    let assert_refused = |program: &str, argv: &[OsString], names: &[&str]| {
+        for name in names {
+            assert!(refused(program, argv, &dir.join(name)), "{program} {name}");
+        }
+    };
+    let assert_allowed = |program: &str, argv: &[OsString], names: &[&str]| {
+        for name in names {
+            assert!(!refused(program, argv, &dir.join(name)), "{program} {name}");
+        }
+    };
     let sequences = ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"];
     let masks = ["v.naa", "v.nab", "v.nba", "v.nog", "mk.gni", "mk.gnd"];
     let unread = ["v.nsi", "v.nsd", "v.nni", "v.nhd", "v.njs", "m.njs"];
+    let non_sequences: Vec<&str> = masks.iter().chain(&unread).copied().collect();
+    let seq_and_masks: Vec<&str> = sequences.iter().chain(&masks).copied().collect();
+    let prot_core = ["w.pin", "w.phr", "w.psq", "w.pdb"];
+    let prot_unread = ["w.psi", "w.psd", "w.pog"];
     let readers = [
         ("dustmasker", words(&nucl, &["-in"], &["-infmt", "blastdb"])),
         (
@@ -696,16 +711,9 @@ fn tools_refuse_the_database_files_that_they_read() {
             words(&nucl, &["-input"], &["-iformat", "blastdb"]),
         ),
     ];
-    for (program, words) in &readers {
-        for name in sequences {
-            assert!(refused(program, words, &dir.join(name)), "{program} {name}");
-        }
-        for name in masks.iter().chain(&unread) {
-            assert!(
-                !refused(program, words, &dir.join(name)),
-                "{program} {name}"
-            );
-        }
+    for (program, argv) in &readers {
+        assert_refused(program, argv, &sequences);
+        assert_allowed(program, argv, &non_sequences);
     }
     let copies = [
         (
@@ -725,24 +733,13 @@ fn tools_refuse_the_database_files_that_they_read() {
             ),
         ),
     ];
-    for (program, words) in &copies {
-        for name in sequences.iter().chain(&masks) {
-            assert!(refused(program, words, &dir.join(name)), "{program} {name}");
-        }
-        for name in unread {
-            assert!(
-                !refused(program, words, &dir.join(name)),
-                "{program} {name}"
-            );
-        }
+    for (program, argv) in &copies {
+        assert_refused(program, argv, &seq_and_masks);
+        assert_allowed(program, argv, &unread);
     }
     let segmasker = words(&prot, &["-in"], &["-infmt", "blastdb"]);
-    for name in ["w.pin", "w.phr", "w.psq", "w.pdb"] {
-        assert!(refused("segmasker", &segmasker, &dir.join(name)), "{name}");
-    }
-    for name in ["w.psi", "w.psd", "w.pog"] {
-        assert!(!refused("segmasker", &segmasker, &dir.join(name)), "{name}");
-    }
+    assert_refused("segmasker", &segmasker, &prot_core);
+    assert_allowed("segmasker", &segmasker, &prot_unread);
     let blastdbcmd = words(&nucl, &["-db"], &["-entry", "all"]);
     for name in sequences.iter().chain(&masks).chain(&unread) {
         assert!(
@@ -764,22 +761,25 @@ fn tools_refuse_the_database_files_that_they_read() {
         assert!(has(&dust_log, name), "dustmasker {name} in {dust_log:?}");
         assert!(has(&wm_log, name), "windowmasker {name} in {wm_log:?}");
     }
-    for name in masks.iter().chain(&unread) {
+    for name in &non_sequences {
         assert!(!has(&dust_log, name), "dustmasker {name} in {dust_log:?}");
         assert!(!has(&wm_log, name), "windowmasker {name} in {wm_log:?}");
-        assert!(!has(&dust_out, name), "dustmasker {name} in {dust_out:?}");
     }
     for name in ["m.nal", "v.nin"] {
         assert!(has(&dust_out, name), "dustmasker {name} in {dust_out:?}");
     }
-    for name in ["v.nhr", "v.nsq", "v.ndb"] {
+    for name in non_sequences
+        .iter()
+        .copied()
+        .chain(["v.nhr", "v.nsq", "v.ndb"])
+    {
         assert!(!has(&dust_out, name), "dustmasker {name} in {dust_out:?}");
     }
     let (seg_log, seg_out) = crate::segmasker::read_files(&segmasker);
-    for name in ["w.pin", "w.phr", "w.psq", "w.pdb"] {
+    for name in prot_core {
         assert!(has(&seg_log, name), "segmasker {name} in {seg_log:?}");
     }
-    for name in ["w.psi", "w.psd", "w.pog"] {
+    for name in prot_unread {
         assert!(!has(&seg_log, name), "segmasker {name} in {seg_log:?}");
     }
     assert!(
@@ -920,13 +920,9 @@ fn a_version_5_volume_refuses_the_lmdb_file_that_its_index_names() {
 #[test]
 fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     let dir = fresh_dir("d26-cdd-fdb");
-    for ext in ["pin", "phr", "psq"] {
-        std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(&dir, "w", &["pin", "phr", "psq"]);
     for base in ["v", "f"] {
-        for ext in ["nin", "nhr", "nsq", "naa"] {
-            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
-        }
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "naa"]);
     }
     let check = |extra: &[&str]| -> Vec<OsString> {
         let mut args = vec!["-dbtype", "prot"];
@@ -996,9 +992,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
 fn strategy_and_archive_databases_are_refused() {
     let dir = fresh_dir("d26-strategy-archive");
     for base in ["s", "o", "bn"] {
-        for ext in ["nin", "nhr", "nsq"] {
-            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
-        }
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy =
@@ -1123,9 +1117,11 @@ fn deltablast_rpsdb_components_including_wcounts_and_obsr_are_refused() {
 fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
     let dir = fresh_dir("deltablast-db-rpsdb");
     for base in ["prot_db", "cdd_sub"] {
-        for ext in ["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"] {
-            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
-        }
+        write_volume_files(
+            &dir,
+            base,
+            &["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"],
+        );
     }
     let words: Vec<OsString> = vec![
         "-db".into(),
@@ -1166,9 +1162,7 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
 fn strategy_forced_index_with_db_override_refuses_index_db_and_not_overridden_db_index() {
     let dir = fresh_dir("d26-strategy-s4");
     for base in ["x", "o"] {
-        for ext in ["nin", "nhr", "nsq"] {
-            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
-        }
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy = std::fs::read_to_string(

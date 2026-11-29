@@ -149,6 +149,13 @@ fn rows_for(class: DayClass) -> Vec<Row> {
     chosen
 }
 
+/// A pipe whose reader is closed.
+fn closed_pipe() -> std::process::Stdio {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    writer.into()
+}
+
 fn has_prlimit() -> bool {
     Command::new("prlimit")
         .arg("--version")
@@ -321,30 +328,33 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
             other => panic!("unknown kind {other}"),
         };
         std::fs::write(tmp.join("in.fa"), input).unwrap();
-        let mut command = Command::new("sh");
-        command
-            .current_dir(&tmp)
-            .env("HOME", &tmp)
-            .env("TZ", &zone)
-            .env_remove("BLASTDB")
-            .arg("-c")
-            .arg(format!(
-                "trap '' XFSZ; exec prlimit --fsize={} -- \"$@\"",
-                row.limit
-            ))
-            .arg("sh")
-            .arg(env!("CARGO_BIN_EXE_losat"))
-            .args([
-                "makeblastdb",
-                "-in",
-                "in.fa",
-                "-dbtype",
-                dbtype,
-                "-parse_seqids",
-            ])
-            .args(&args)
-            .args(["-out", "o/db"]);
-        let output = command.output().expect("run losat makeblastdb");
+        let command = || {
+            let mut command = Command::new("sh");
+            command
+                .current_dir(&tmp)
+                .env("HOME", &tmp)
+                .env("TZ", &zone)
+                .env_remove("BLASTDB")
+                .arg("-c")
+                .arg(format!(
+                    "trap '' XFSZ; exec prlimit --fsize={} -- \"$@\"",
+                    row.limit
+                ))
+                .arg("sh")
+                .arg(env!("CARGO_BIN_EXE_losat"))
+                .args([
+                    "makeblastdb",
+                    "-in",
+                    "in.fa",
+                    "-dbtype",
+                    dbtype,
+                    "-parse_seqids",
+                ])
+                .args(&args)
+                .args(["-out", "o/db"]);
+            command
+        };
+        let output = command().output().expect("run losat makeblastdb");
         let d = tmp.to_str().unwrap();
         let status = output.status.code().unwrap_or(-1);
         // The limit refuses an instrumented build's profile too: its lines are not compared.
@@ -376,6 +386,25 @@ fn a_full_disk_leaves_the_index_as_ncbi_reads_it() {
             .collect();
         assert_eq!(masked(&pjs, d), row.pjs, "{name}");
         assert_eq!(files, row.files, "{name}");
+        if row.rc == -11 {
+            // With the standard error a pipe whose reader closed it (no `-logfile`), the refusal
+            // meets the closed pipe and keeps its exit status 1 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES
+            // exception 10, version 1.40), the log and the files as with the stream open.
+            std::fs::remove_dir_all(&out_dir).unwrap();
+            std::fs::create_dir_all(&out_dir).unwrap();
+            let closed = command()
+                .stderr(closed_pipe())
+                .output()
+                .expect("run losat makeblastdb");
+            let closed_name = format!("{name}, standard error closed");
+            assert_eq!(closed.status.code(), Some(1), "{closed_name}");
+            assert_eq!(
+                masked(&String::from_utf8_lossy(&closed.stdout), d),
+                row.out,
+                "{closed_name}"
+            );
+            assert_eq!(listing(&out_dir), row.files, "{closed_name}");
+        }
         let _ = std::fs::remove_dir_all(&tmp);
         compared += 1;
     }

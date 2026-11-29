@@ -305,16 +305,30 @@ fn raw_copy_error(error: RawCopyError) -> MakedbError {
     }
 }
 
-/// Whether `error` is LOSAT's own (a refusal, a failed write of LOSAT's), which removes every
-/// file of the build (`BuildDatabase::erase_after_refusal`), rather than an error of NCBI's,
-/// after which makeblastdb's writer is closed when it is destroyed
-/// (`BuildDatabase::close_at_destruction`) and the files that NCBI leaves stay.
+/// Whether `error` is LOSAT's own end of the run rather than an error of NCBI's: a refusal or a
+/// failed write of LOSAT's (`MakedbError::Unsupported`, `WriteDbError::is_losat_own`), or LOSAT's
+/// refusal of the database it built where NCBI's reader crashes or reads outside its mapping
+/// (`MakedbError::Database` with `is_refusal`). The one rule for LOSAT's ends: the report keeps
+/// LOSAT's words (`catch_all_report`) and its exit status where it meets a closed pipe
+/// (`finish`), no message of `~CBuildDatabase` follows it (`destructor_messages`), and one inside
+/// the build leaves no file of it (`erases_build`).
 fn is_losat_error(error: &MakedbError) -> bool {
     match error {
         MakedbError::Unsupported(_) => true,
         MakedbError::Build(error) => error.is_losat_own(),
+        MakedbError::Database(error) => is_refusal(error),
         _ => false,
     }
+}
+
+/// Whether the build that ended with `error` loses every file of its own
+/// (`BuildDatabase::erase_after_refusal`): an end of LOSAT's ([`is_losat_error`]) inside the
+/// build. After an error of NCBI's makeblastdb's writer is closed when it is destroyed
+/// (`BuildDatabase::close_at_destruction`) and the files that NCBI leaves stay; so do the files
+/// of a database that LOSAT refuses to open after the build's close (`MakedbError::Database`,
+/// `open_new_database`), as NCBI's process leaves them where its reader crashes.
+fn erases_build(error: &MakedbError) -> bool {
+    is_losat_error(error) && !matches!(error, MakedbError::Database(_))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1762-1807
@@ -961,7 +975,7 @@ fn build_database_with_log(
         true => Err(MakedbError::Build(WriteDbError::ClosedPipe)),
         false => result,
     };
-    if result.as_ref().is_err_and(is_losat_error) {
+    if result.as_ref().is_err_and(erases_build) {
         db.erase_after_refusal();
     }
     *end_messages = destructor_messages(&db, result.as_ref().err());
@@ -970,7 +984,7 @@ fn build_database_with_log(
     if (blastdb_input || asn_format.is_some())
         && result
             .as_ref()
-            .is_err_and(|error| !is_losat_error(error) && !error.is_closed_pipe())
+            .is_err_and(|error| !erases_build(error) && !error.is_closed_pipe())
     {
         end_messages.extend(db.close_at_destruction());
     }
@@ -1070,7 +1084,7 @@ fn copy_input_databases(
     };
     if let Err(error) = copied {
         let error = raw_copy_error(error);
-        if is_losat_error(&error) {
+        if erases_build(&error) {
             let mut warn = warn_to(err);
             // A closed pipe at the log of that `EndBuild` ends the run there (`endl`); the
             // refused build leaves no file all the same (`build_database_with_log`).
@@ -1095,14 +1109,11 @@ fn copy_input_databases(
 
 /// What `~CBuildDatabase` posts (build_db.cpp:1204-1213), in its order: the message about the
 /// masks, then the one about the taxids. Each entry is one message, without its final newline.
-/// Nothing after a refusal of LOSAT (`error`): those messages are NCBI's words about the state
-/// of NCBI's run, which LOSAT did not follow (the refusal of `-in ""` posts none either).
+/// Nothing after an end of LOSAT's (`error`, [`is_losat_error`]): those messages are NCBI's
+/// words about the state of NCBI's run, which LOSAT did not follow (the refusal of `-in ""` posts
+/// none either).
 fn destructor_messages(db: &BuildDatabase<'_>, error: Option<&MakedbError>) -> Vec<Vec<u8>> {
-    if matches!(
-        error,
-        Some(MakedbError::Unsupported(_) | MakedbError::Build(WriteDbError::Unsupported(_)))
-    ) || matches!(error, Some(MakedbError::Database(error)) if is_refusal(error))
-    {
+    if error.is_some_and(is_losat_error) {
         return Vec::new();
     }
     let mut messages = Vec::new();
@@ -1867,8 +1878,9 @@ impl Write for LogLines<'_> {
 /// closed pipe. Where the report or a message met a closed pipe, the run ends there with exit
 /// status 0, as SIGPIPE ends NCBI's process (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10),
 /// but for an argument error, which keeps its exit status 1 as the reader's do (version 1.19:
-/// NCBI's `-taxid_map` and `-logfile` that are not accessible), and LOSAT's refusals, which keep
-/// theirs (`ncbi_app::Diag::refuse`).
+/// NCBI's `-taxid_map` and `-logfile` that are not accessible), and LOSAT's own ends (its
+/// refusals, among them that of the database it built, and its failed writes: [`is_losat_error`]),
+/// which keep theirs as `ncbi_app::Diag::refuse` keeps a refusal's.
 fn finish(result: Result<(), MakedbError>, end_messages: &[Vec<u8>], err: &mut dyn Write) -> i32 {
     let (status, kept) = match result {
         Ok(()) => (0, false),

@@ -158,3 +158,82 @@ fn a_run_s_arg_exception_is_reported_after_the_usage_with_its_backlog() {
         )
     );
 }
+
+/// A run of blastdb_aliastool and blastdbcheck in the process (`run_with`, `run_app_target`) is no
+/// process that SIGPIPE ends (line RG item T8c, review 3's N1): a diagnostics writer that returns
+/// `BrokenPipe` gives the exit status that a `Vec` writer gives (blastdb_aliastool's database
+/// error 2, where the command line's process with a closed standard error ends with exit status 0
+/// at that post; blastdbcheck's error of a `-logfile` that cannot be opened, 1).
+#[test]
+fn a_closed_pipe_at_the_diagnostics_keeps_the_status_of_a_run_in_the_process() {
+    /// A diagnostics writer whose reader has closed.
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    type Run = fn(&[OsString], &mut dyn Read, &mut dyn Write, &mut dyn Write) -> i32;
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-ncbi-app-closed-diag-{}",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let missing = dir.join("none").join("x");
+    let alias = dir.join("alias");
+    let log = dir.join("none").join("log");
+    let words = |words: &[&std::ffi::OsStr]| -> Vec<OsString> {
+        words.iter().map(|word| word.to_os_string()).collect()
+    };
+    let runs: [(&str, Run, Vec<OsString>, i32); 2] = [
+        (
+            "blastdb_aliastool",
+            crate::blastdb_aliastool::run_with,
+            words(&[
+                "-dblist".as_ref(),
+                missing.as_os_str(),
+                "-dbtype".as_ref(),
+                "prot".as_ref(),
+                "-out".as_ref(),
+                alias.as_os_str(),
+                "-title".as_ref(),
+                "t".as_ref(),
+            ]),
+            2,
+        ),
+        (
+            "blastdbcheck",
+            crate::blastdbcheck::run_with,
+            words(&[
+                "-db".as_ref(),
+                missing.as_os_str(),
+                "-logfile".as_ref(),
+                log.as_os_str(),
+            ]),
+            1,
+        ),
+    ];
+    for (name, run, words, status) in runs {
+        let mut diagnostics = Vec::new();
+        let open = run(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut diagnostics,
+        );
+        assert_eq!(open, status, "{name}");
+        assert!(!diagnostics.is_empty(), "{name}");
+        let closed = run(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut Closed,
+        );
+        assert_eq!(closed, open, "{name}: a closed pipe");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

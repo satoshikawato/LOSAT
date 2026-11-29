@@ -3572,10 +3572,11 @@ fn makeblastdbs_refused_argv_is_a_tools_error() {
     }
 }
 
-/// A tool's run through the library is no process that SIGPIPE ends (line RG item T8c, review
+/// A tool's run through the library is no process that SIGPIPE ends (line RG item T8c, reviews
 /// N1): a diagnostics writer that returns `BrokenPipe` gives the run's own result, the error that
 /// a `Vec` writer gives, where the command line's process with a closed standard error ends with
-/// exit status 0 at its first post.
+/// exit status 0 at its first post. makeblastdb's posts (`Posts`) go on past it too: a warning of
+/// a sequence leaves the whole database, as with a `Vec` writer.
 #[test]
 fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     /// A diagnostics writer whose reader has closed.
@@ -3597,7 +3598,14 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
     let absent = temp_path("closed_pipe_absent");
     let missing = absent.join("x");
     let missing = missing.to_str().unwrap();
-    let runs: [(&str, Tool, Vec<&str>); 5] = [
+    let work = TempPath::new(temp_path("closed_pipe_work"));
+    std::fs::create_dir_all(work.path()).unwrap();
+    let not_fasta = work.join("not_fasta.txt");
+    std::fs::write(&not_fasta, "garbage\n").unwrap();
+    let not_fasta = not_fasta.to_str().unwrap();
+    let db = work.join("db");
+    let db = db.to_str().unwrap();
+    let runs: [(&str, Tool, Vec<&str>); 7] = [
         ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
         (
             "dustmasker",
@@ -3615,6 +3623,23 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
             vec!["-ustat", missing, "-in", missing],
         ),
         ("makembindex", run_makembindex, vec!["-input", missing]),
+        (
+            "makeblastdb",
+            run_makeblastdb,
+            vec!["-in", missing, "-dbtype", "prot", "-out", db],
+        ),
+        (
+            "convert2blastmask",
+            run_convert2blastmask,
+            vec![
+                "-in",
+                not_fasta,
+                "-masking_algorithm",
+                "dust",
+                "-masking_options",
+                "x",
+            ],
+        ),
     ];
     for (name, tool, words) in runs {
         let mut diagnostics = Vec::new();
@@ -3634,6 +3659,37 @@ fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
         );
         assert_eq!(closed, Err(error), "{name}: a closed pipe");
     }
+    let warned = work.join("warned.fa");
+    std::fs::write(&warned, ">q1 one\nMK1V2LAAG\n>q2 two\nMKVL\n").unwrap();
+    let warned = warned.to_str().unwrap();
+    let built = |diagnostics: &mut dyn std::io::Write, name: &str| {
+        let out = work.join(name);
+        let out = out.to_str().unwrap();
+        let words = ["-in", warned, "-dbtype", "prot", "-out", out];
+        let result = run_makeblastdb(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            diagnostics,
+        );
+        let mut files: Vec<String> = std::fs::read_dir(work.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter_map(|file| file.strip_prefix(&format!("{name}.")).map(str::to_owned))
+            .collect();
+        files.sort();
+        (result, files)
+    };
+    let mut diagnostics = Vec::new();
+    let open = built(&mut diagnostics, "open");
+    assert!(!diagnostics.is_empty(), "makeblastdb's warning");
+    assert_eq!(open.0, Ok(()), "makeblastdb's warning");
+    assert!(open.1.iter().any(|file| file == "psq"), "{:?}", open.1);
+    assert_eq!(
+        built(&mut Closed, "closed"),
+        open,
+        "makeblastdb's warning: a closed pipe"
+    );
 }
 
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error

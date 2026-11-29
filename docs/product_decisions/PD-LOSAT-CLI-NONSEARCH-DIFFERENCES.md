@@ -598,12 +598,16 @@ BLAST+.
    `objtools/blast/seqdb_writer/writedb_impl.cpp:158-161`). An argument error keeps its exit
    status 1 (version 1.19; a `-taxid_map` or `-logfile` that is not accessible among them), and
    so does a refusal of LOSAT's own whose message meets the closed pipe, as `ncbi_app::Diag::refuse`
-   keeps it for the other tools (`writedb::makeblastdb::finish`; Owner-delegated, standing
-   instruction 2026-09-29, restated 2026-10-07, line RG item T8c; the option rejected is exit
-   status 0 for it, which would report a build that LOSAT refused as a success). Before, LOSAT
-   lost the posts and ran on to its end: a whole database where NCBI's makes none (a missing
-   input, a duplicate identifier with `-parse_seqids`, letters of the other molecule type, an
-   empty sequence).
+   keeps it for the other tools (`writedb::makeblastdb::finish`, `is_losat_error`; Owner-delegated,
+   standing instruction 2026-09-29, restated 2026-10-07, line RG item T8c; the option rejected is
+   exit status 0 for it, which would report a build that LOSAT refused as a success). Before, LOSAT
+   lost the posts and ran on (the probe's runs of LOSAT before the change): after a post that did
+   not end its run (a malformed `.ncbirc`, a `-mask_data` file that does not exist, letters of the
+   other molecule type or letters that are not residues, an accession warning with `-parse_seqids`,
+   a title that is not ASCII) it made a whole database where NCBI's makes none, or more of one than
+   NCBI's ended process leaves where the post comes later in the input or in a later volume; after
+   an error it ended with that error's exit status (1, 2 or 255), and a second `-in` file that is
+   not FASTA left 3 files of the build where NCBI's leaves none.
    Functions: `ncbi_app::files::OutputFile` (one stream of `-out` for each program, the searches'
    `report::ostream::ReportStream` without an exception mask; `ends_like_sigpipe`), `ncbi_app::Diag`
    (the tie before a text), `report::run_files::OpenFiles::finish_streams` (the end of the

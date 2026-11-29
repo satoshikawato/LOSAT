@@ -1248,10 +1248,10 @@ impl ReportedSubjects {
     }
 
     /// The run's record of the sequences that NCBI's BLAST database data loader loaded for the
-    /// query batch whose hit lists are `batches` (`shared::TaxdbRun::note_loaded`): BLASTX writes
-    /// each batch's reports before it searches the next and keeps none of their lists, so each
-    /// batch that does not stop is recorded for the stop of a later batch's prefetch (nothing for
-    /// a database that cannot stop). `loads`: what the batch's loads read of the lists that the
+    /// query batch whose hit lists are `batches` (`shared::TaxdbRun::note_loaded_with`): BLASTX
+    /// writes each batch's reports before it searches the next and keeps none of their lists, so
+    /// each batch that does not stop is recorded for the stop of a later batch's prefetch (nothing
+    /// for a database that cannot stop). `loads`: what the batch's loads read of the lists that the
     /// reports show (`shared::BatchLoads::Prefetched` where its prefetch read them, BLASTX's
     /// prefetched set being its reported set, `BatchLoads::reported_rows`; where it is off, or
     /// failed before it loaded anything, the rows of its reports; review 3 of line DBID loadord,

@@ -2277,7 +2277,7 @@ pub(crate) fn prefetch_off(format: PrefetchFormat, seq_aligns: usize) -> bool {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1216-1217 (the pairwise
 // report's alignments; its description lines likewise, 1550-1551)
 /// What NCBI's BLAST database data loader loaded for a query batch (`RegisterIds`; the run's
-/// record, [`TaxdbRun::note_loaded`]), as [`batch_loads`] tells it: the one answer to whether
+/// record, [`TaxdbRun::note_loaded_with`]), as [`batch_loads`] tells it: the one answer to whether
 /// the batch's prefetch ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BatchLoads {
@@ -2404,8 +2404,8 @@ impl<'a, T> LoadedBefore<'a, T> {
     // `Hit`, so it loads nothing)
     /// What NCBI's BLAST database data loader loaded for each held batch, in the order of the
     /// batches, each with the batch's number (its first query, as the stream numbers it for
-    /// [`TaxdbRun::note_loaded`]): `loaded(span, hits, loads)` of the batch of the queries `span`,
-    /// whose hits `batch` gives (`None`: the call does not hold them) and whose loads are
+    /// [`TaxdbRun::note_loaded_with`]): `loaded(span, hits, loads)` of the batch of the queries
+    /// `span`, whose hits `batch` gives (`None`: the call does not hold them) and whose loads are
     /// [`batch_loads`] of their Seq-aligns (`seq_aligns(span, hits)`, [`subject_seq_aligns`]);
     /// where they are the reports' reads ([`BatchLoads::Read`]), of each query of the batch whose
     /// report NCBI writes (`span` its query alone; not one whose outfmt 5 report the stream cut
@@ -5588,7 +5588,7 @@ pub(crate) struct TaxdbRun {
     /// those rows ([`TaxdbRun::open_for_rows`], [`tabular_names`]).
     rows_open: std::sync::OnceLock<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
     /// NCBI's places after the loads of the run's batches, rounds and PSSM reads that the program
-    /// recorded ([`TaxdbRun::note_loaded`], `report::db_subject::ScopeRecord`).
+    /// recorded ([`TaxdbRun::note_loaded_with`], `report::db_subject::ScopeRecord`).
     loaded: crate::report::db_subject::SharedRecord,
     /// Whether a prefetch of the run can stop, so that the run keeps `loaded`
     /// ([`TaxdbRun::prefetch_can_stop`]), decided once.
@@ -5620,10 +5620,10 @@ pub(crate) struct TaxdbRun {
 }
 
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
-/// run's, [`TaxdbRun::note_loaded`], or a stop's copy, [`TaxdbRun::loads_at_stop`]): its sequences
-/// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
-/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither,
-/// and the order of the walk of the batch's loads where one ran (`order`,
+/// run's, [`TaxdbRun::note_loaded_with`], or a stop's copy, [`TaxdbRun::loads_at_stop`]): its
+/// sequences with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with
+/// another sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has
+/// neither, and the order of the walk of the batch's loads where one ran (`order`,
 /// `report::db_subject::WalkOrder`); the one producer of a record's notes of batches.
 fn note_batch<'s>(
     record: &mut crate::report::db_subject::ScopeRecord,
@@ -7016,15 +7016,15 @@ impl TaxdbRun {
     /// Whether a prefetch of the run can stop at a lookup that fails on a file with NCBI's
     /// exception ([`batch_prefetch`]; every producer of `FoundInstead::Failed` with NCBI's message,
     /// `HeaderReader::found_instead`), the one gate of what the run keeps for such a stop (its
-    /// record of loads, [`TaxdbRun::note_loaded`]; BLASTX's scopes of the batches before in outfmt
-    /// 5): the lookup of `db` cannot be opened, or one of its LMDB files has no accession table
-    /// (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail to open
-    /// (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM, which
-    /// fails with NCBI's `Error: Could not open input file` where both files are regular files
-    /// and one does not open; review 3 of line DBID loadord, M1, and review 4, H1). Asked once, at
-    /// the first record of the run's loads (`note_loaded`, before it makes its subjects, review
-    /// 4, M1) or of psiblast's PSSM's reads: the files are opened, never read, and a database
-    /// whose lookups cannot stop keeps nothing for the rest of the run.
+    /// record of loads, [`TaxdbRun::note_loaded_with`]; BLASTX's scopes of the batches before in
+    /// outfmt 5): the lookup of `db` cannot be opened, or one of its LMDB files has no accession
+    /// table (`SeqidLookup::lacks_an_accession_table`), or an ISAM of a version 4 volume may fail
+    /// to open (`SeqDb::isams_may_fail_to_open`: the lookup's own open of a string or PIG ISAM,
+    /// which fails with NCBI's `Error: Could not open input file` where both files are regular
+    /// files and one does not open; review 3 of line DBID loadord, M1, and review 4, H1). Asked
+    /// once, at the first record of the run's loads (`note_loaded_with`, before it makes its
+    /// subjects, review 4, M1) or of psiblast's PSSM's reads: the files are opened, never read, and
+    /// a database whose lookups cannot stop keeps nothing for the rest of the run.
     pub(crate) fn prefetch_can_stop(&self, db: &SeqDb) -> bool {
         *self.can_stop.get_or_init(|| {
             db.seqid_lookup()
@@ -7052,24 +7052,13 @@ impl TaxdbRun {
     /// of the reports' loads (`BatchPrefetch::report_read`; psiblast's rounds of a query, its
     /// batch, share the number), whose scope holds them until a record of another batch
     /// ([`TaxdbRun::loads_before`]).
-    pub(crate) fn note_loaded<'s, I>(&self, batch: usize, subjects: impl FnOnce() -> I)
-    where
-        I: IntoIterator<Item = PrefetchSubject<'s>>,
-    {
-        note_batch(
-            &mut self.loaded.write().expect("the run's record"),
-            batch,
-            subjects(),
-            (&[], None),
-        );
-    }
-
-    /// [`TaxdbRun::note_loaded`] with the loads of the batch that NCBI's places answered before
-    /// the lookup with another sequence than its (`held`, the walk's
-    /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
-    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
-    /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds::order`), which tells
-    /// which of the batch's sequences registered a handle last (line DBID ord-hold).
+    ///
+    /// `held`: the loads of the batch that NCBI's places answered before the lookup with another
+    /// sequence than its (`held`, the walk's `report::db_subject::HitLoads::held_loads`), which the
+    /// record takes instead of those subjects' own (`ScopeRecord::note_with`; review 1 of line DBID
+    /// hr-3, H1), and the order of the walk of the batch's loads (`order`:
+    /// `report::db_subject::WalkIds::order`), which tells which of the batch's sequences registered
+    /// a handle last (line DBID ord-hold).
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
         batch: usize,
@@ -7092,8 +7081,8 @@ impl TaxdbRun {
     /// The loads before the stop of a batch's prefetch ([`batch_prefetch`]): the run's record
     /// after the loads of the call's batches before that the caller still holds (`before`, each
     /// subject with its batch's number, the batches in order), each batch a note of its own as
-    /// [`TaxdbRun::note_loaded`] makes it where the batch's reports are written before the next
-    /// batch, in a copy of the record. The record itself is left as it was: the held batches'
+    /// [`TaxdbRun::note_loaded_with`] makes it where the batch's reports are written before the
+    /// next batch, in a copy of the record. The record itself is left as it was: the held batches'
     /// reports, written after the stop one batch at a time, each walk from the record that the
     /// stream's walk had and record their batch ([`TaxdbRun::loads_before`]), so that both paths
     /// write the same bytes (review of line RG D-SO-5, H1). Without held batches, the record.
@@ -9687,7 +9676,7 @@ fn stops_before_failure(
 /// ([`batch_loads`]), each with its batch's number ([`LoadedBefore::subjects`]), read only where
 /// the batch stops, after the run's record of what its loader may hold
 /// ([`TaxdbRun::loads_at_stop`], which leaves the record as it was); a caller that records each
-/// batch itself ([`TaxdbRun::note_loaded`]) gives none. The outfmt 5 reports of the queries
+/// batch itself ([`TaxdbRun::note_loaded_with`]) gives none. The outfmt 5 reports of the queries
 /// before the batch, for that stop, are the queries' ([`PrefetchQueries::after_xml_reports`],
 /// [`XmlReportsBefore`]).
 pub(crate) fn batch_prefetch<'s, 'b>(
@@ -9893,7 +9882,7 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
 /// Seq-align id in the run's one walk (`run`, `RunLoads::prefetched` after the run's record on
 /// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`]. The walk is of the batch's own
 /// scope (`queries`' batch: its first query in the call, as the record names it,
-/// [`TaxdbRun::note_loaded`]): NCBI's batch loop resets the scope after each batch, so the
+/// [`TaxdbRun::note_loaded_with`]): NCBI's batch loop resets the scope after each batch, so the
 /// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
 /// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
 /// ord-hold, `report::db_subject::WalkOrder`).

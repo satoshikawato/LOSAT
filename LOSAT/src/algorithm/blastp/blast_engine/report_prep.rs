@@ -1090,7 +1090,7 @@ pub(super) fn prefetch_reported_subjects(
         // psiblast's round of a query is a call of its own: the run's record of what its prefetch
         // (the traceback hit lists, `psiblast_prefetched`), or where it is off its reports and its
         // PSSM's reads, loaded (`loaded`), for the stop of a later round's or query's prefetch
-        // (`shared::TaxdbRun::note_loaded`, on the database that the rounds share). The call
+        // (`shared::TaxdbRun::note_loaded_with`, on the database that the rounds share). The call
         // reaches here where its prefetch did not stop.
         // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
         // read that a holder answers loads the holder's blob, whose lines register again: review

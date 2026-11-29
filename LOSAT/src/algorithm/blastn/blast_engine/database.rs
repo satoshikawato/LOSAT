@@ -808,8 +808,8 @@ impl BlastnDatabase {
     /// `batch_prefetch`'s `before` no longer holds them): the run's record before it, from which
     /// the walk of its loads starts (`reported_subjects`), and the batch to note after that walk
     /// (`note_written`). `start`: the batch's first query in the call, its number in the record
-    /// (`shared::TaxdbRun::note_loaded`, as `reported_subjects` and `QueryFetches::batch` number
-    /// the batches); `rows`: the rows of its first format that read the subjects.
+    /// (`shared::TaxdbRun::note_loaded_with`, as `reported_subjects` and `QueryFetches::batch`
+    /// number the batches); `rows`: the rows of its first format that read the subjects.
     pub(super) fn before_batch(&self, start: usize, rows: SubjectFetch) {
         if self.parsed_seqids() {
             *self.written_batch.lock().expect("the written batch") = WrittenBatch {
@@ -820,17 +820,17 @@ impl BlastnDatabase {
     }
 
     /// The run's record of the sequences that NCBI's BLAST database data loader loaded for the
-    /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
-    /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's
-    /// loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports' loads,
-    /// where it is off or fails), with the walk's loads that NCBI's places answered with another
-    /// sequence than the lookup's (`held`, `HitLoads::held_loads`), which the record takes instead
-    /// of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose `m_Ids`
-    /// (`walk`, dropped here: no report reads it) tells which of the batch's sequences registered
-    /// a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose prefetch
-    /// is on and one whose reports load one by one. Nothing where no batch is set (the loop's single call without the stream, the
-    /// epilogs). The stream never writes outfmt 5 (`x_rpt_stream`), so no report of the batch is
-    /// cut (`shared::XmlCuts::NONE`).
+    /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded_with`; `loaded_subjects` of
+    /// its final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the
+    /// batch's loads (`reported_subjects`' `hit_loads`: its prefetch's pass, then its reports'
+    /// loads, where it is off or fails), with the walk's loads that NCBI's places answered with
+    /// another sequence than the lookup's (`held`, `HitLoads::held_loads`), which the record takes
+    /// instead of those subjects' own (review 2 of line DBID hr2b, M-2, finding A), and whose
+    /// `m_Ids` (`walk`, dropped here: no report reads it) tells which of the batch's sequences
+    /// registered a handle last (`WalkIds::order`; line DBID ord-hold): one note for a batch whose
+    /// prefetch is on and one whose reports load one by one. Nothing where no batch is set (the
+    /// loop's single call without the stream, the epilogs). The stream never writes outfmt 5
+    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
     fn note_written(
         &self,
         titles: &DatabaseTitles,

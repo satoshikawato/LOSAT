@@ -1595,7 +1595,7 @@ impl NoteUses {
 
 /// What a run loaded before a walk of its reports' loads ([`LoadsBefore`], noted batch by batch
 /// by `common::database::note_batch`, the one producer: the run's record,
-/// `TaxdbRun::note_loaded`, and a stop's copy, `TaxdbRun::loads_at_stop`):
+/// `TaxdbRun::note_loaded_with`, and a stop's copy, `TaxdbRun::loads_at_stop`):
 /// - the data loader's `m_Ids` ([`LoaderIds`], copy-on-write via `Arc`);
 /// - the compact `BlobKeys` of sequences that `m_Ids` may still hold as registrants (plus kept
 ///   scope sequences when the run keeps one scope, `keeps_scope != Some(false)`);
@@ -7140,8 +7140,8 @@ pub enum Described {
 /// and their names and taxonomy (`common::tabular::tabular_taxonomy`, the taxonomy database's
 /// lookups), the organism report (`tax_report::SubjectTable`), the taxonomy reads
 /// (`common::database::read_reported_taxonomy`, the texts of the subjects that a report reads one
-/// by one) and the run's record of the loads (`TaxdbRun::note_loaded`, the stop's `before`) take
-/// ([`HitLoads::of`]).
+/// by one) and the run's record of the loads (`TaxdbRun::note_loaded_with`, the stop's `before`)
+/// take ([`HitLoads::of`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum HitLoad {
     /// A report loads the subject (or the batch's prefetch does), as every subject of a run that

@@ -905,7 +905,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     // DECISIONS 60 (6) to (8) decided them): `ldg`'s `gi|1|ref|NP_000002.1|` holds it, and its
     // load registers it in NCBI's data loader: refused where the batch loads that sequence
     // before the stop (its gi's packed number 1 is smaller), or where the run loaded it
-    // before (`TaxdbRun::note_loaded`: a batch, query or round before; review 2's
+    // before (`TaxdbRun::note_loaded_with`: a batch, query or round before; review 2's
     // `B.loaded`), or after calls that nothing recorded (the library's batches); not where no
     // batch loaded it (review 2, M1: `B.never`, `P.first.it2`).
     let unsure = |db: &SeqDb,
@@ -962,14 +962,14 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     // A run that reported the holder before (a batch, query or round before; the record of
     // a run that can stop: `lda` has no accession table).
     let loaded = TaxdbRun::default();
-    loaded.note_loaded(0, || [unparsed, held]);
+    loaded.note_loaded_with(0, || [unparsed, held], (&[], None));
     assert_eq!(loaded.loaded(), [holder]);
     let why = unsure(&db, &loaded, &[stopping], stop_queries(1), stop_parsed).unwrap();
     assert!(why.contains("the run loaded that sequence"), "{why}");
     // A run that reported only sequences without parsed Seq-ids: nothing recorded, NCBI looks
     // the stopping id up (M1).
     let never = TaxdbRun::default();
-    never.note_loaded(0, || [unparsed]);
+    never.note_loaded_with(0, || [unparsed], (&[], None));
     assert!(never.loaded().is_empty());
     assert_eq!(
         unsure(&db, &never, &[stopping], stop_queries(1), stop_parsed),
@@ -1016,12 +1016,16 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         .unwrap() as u32;
     let stopping = PrefetchSubject::unflipped(stop, parsed[stop as usize].as_deref());
     let copied = TaxdbRun::default();
-    copied.note_loaded(0, || {
-        [PrefetchSubject::unflipped(
-            copy,
-            parsed[copy as usize].as_deref(),
-        )]
-    });
+    copied.note_loaded_with(
+        0,
+        || {
+            [PrefetchSubject::unflipped(
+                copy,
+                parsed[copy as usize].as_deref(),
+            )]
+        },
+        (&[], None),
+    );
     assert!(copied.loaded().is_empty());
     assert_eq!(
         unsure(
@@ -1088,10 +1092,14 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     let closed = open(&["ldp"]);
     let run = TaxdbRun::default();
     let mut made = 0;
-    run.note_loaded(0, || {
-        made += 1;
-        std::iter::empty::<PrefetchSubject<'_>>()
-    });
+    run.note_loaded_with(
+        0,
+        || {
+            made += 1;
+            std::iter::empty::<PrefetchSubject<'_>>()
+        },
+        (&[], None),
+    );
     assert!(!run.prefetch_can_stop(&closed) && made == 1);
     assert!(run.loaded().is_empty());
     let open_gate = open(&["lda", "ldp"]);
@@ -1105,7 +1113,11 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     let stop = accession(&parsed, "NP_000002.1");
     assert_eq!(db.oid(stop).get(), 3);
     let recorded = TaxdbRun::default();
-    recorded.note_loaded(0, || [PrefetchSubject::unflipped(2, parsed[2].as_deref())]);
+    recorded.note_loaded_with(
+        0,
+        || [PrefetchSubject::unflipped(2, parsed[2].as_deref())],
+        (&[], None),
+    );
     assert_eq!(recorded.loaded(), [1]);
     let stopping = [PrefetchSubject::unflipped(
         stop,
@@ -1347,7 +1359,7 @@ fn a_batch_with_two_stopping_lookups_ends_at_the_first_that_ncbi_makes() {
         // The run that loaded the holder and looked its taxonomy up (its batch's prefetch).
         let looked_up = || {
             let run = TaxdbRun::default();
-            run.note_loaded(0, || [subject(&parsed, holder)]);
+            run.note_loaded_with(0, || [subject(&parsed, holder)], (&[], None));
             let opened = prefetch_messages(
                 &db,
                 &run,
@@ -1375,7 +1387,7 @@ fn a_batch_with_two_stopping_lookups_ends_at_the_first_that_ncbi_makes() {
         // the texts of opening, which NCBI writes only where it skips the first lookup.
         let fresh = || {
             let run = TaxdbRun::default();
-            run.note_loaded(0, || [subject(&parsed, holder)]);
+            run.note_loaded_with(0, || [subject(&parsed, holder)], (&[], None));
             run
         };
         for (subjects, what) in [
@@ -1658,7 +1670,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         "BLASTP",
     )
     .unwrap()];
-    run.note_loaded(0, || [subject(&parsed, holder)]);
+    run.note_loaded_with(0, || [subject(&parsed, holder)], (&[], None));
     let open_text = String::from_utf8(reads[0][0].text.clone()).unwrap();
     let before = XmlCuts::of(true, &cut)
         .reports_before(&reads, &none)
@@ -4266,7 +4278,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     let x_parsed = x.parsed.unwrap();
     assert!(dual.stops() && x.stops());
     let run = TaxdbRun::default();
-    run.note_loaded(0, || [dual]);
+    run.note_loaded_with(0, || [dual], (&[], None));
     assert_eq!(run.loaded(), [dual.ordinal]);
     assert_eq!(
         run.loads_before(None)

@@ -2570,10 +2570,10 @@ impl ListedTitles<'_> {
     }
 
     /// The run's record of the subjects of ranks `ranks` that NCBI's BLAST database data loader
-    /// loaded for a call's batches (`shared::TaxdbRun::note_loaded`): psiblast's round of a query,
-    /// a call of its own, for the stop of a later round's or query's prefetch; `batch`: the query
-    /// batch of the loads (the
-    /// round's query, `TaxdbRun::note_loaded`); `held` and `order`: the round's walk's
+    /// loaded for a call's batches (`shared::TaxdbRun::note_loaded_with`): psiblast's round of a
+    /// query, a call of its own, for the stop of a later round's or query's prefetch; `batch`: the
+    /// query batch of the loads (the
+    /// round's query, `TaxdbRun::note_loaded_with`); `held` and `order`: the round's walk's
     /// (`TaxdbRun::note_loaded_with`).
     pub(super) fn note_loaded<I: IntoIterator<Item = usize>>(
         &self,
@@ -2745,7 +2745,7 @@ impl ListedTitles<'_> {
         // The included subjects without them, where such a load throws.
         let mut by_ordinal: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
         // The PSSM's reads one by one are kept for the run's record of loads
-        // (`shared::TaxdbRun::note_loaded`).
+        // (`shared::TaxdbRun::note_loaded_with`).
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
@@ -4208,7 +4208,7 @@ impl PssmReads {
     /// The included subjects with parsed Seq-ids, by rank, that the PSSM of the call's query
     /// `query` reads by their Seq-align ids where its batch loads one by one (prefetch off or
     /// failing: `shared::BatchPrefetch::loads_one_by_one`), before the cut: loads of NCBI's BLAST
-    /// database data loader that no prefetch made (`shared::TaxdbRun::note_loaded`; where the
+    /// database data loader that no prefetch made (`shared::TaxdbRun::note_loaded_with`; where the
     /// prefetch is on and does not fail, it loaded them first). Empty for the other queries, where no PSSM reads
     /// are made, and where no prefetch of the run can stop (`shared::TaxdbRun::prefetch_can_stop`:
     /// nothing reads them then).

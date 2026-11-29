@@ -68,8 +68,8 @@ const HTML_POSTS_CHILD: &str = "LOSAT_TEST_HTML_POSTS_CHILD";
 // (`Outcome::diagnostics`), not on the process's standard error. A `./.ncbirc` with a repeated key
 // posts at each read: NCBI BLAST+ 2.17.0 reads it at each reference of the prolog, at the
 // description table and at the alignments of each query with hits, and its id links' `InitConfig`
-// reads it once, with `GETURL_DEBUG`'s `REGISTRY:` line (merged probes
-// `T/t4/fix1/merged/{bp_nd0,bn_mb,bx,tn,tx}.ncbi`: blastp 2 references, the others 1). Fix round 2
+// reads it once (blastp 2 references, psiblast 3, the others 1; `GETURL_DEBUG` is ignored under
+// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15). Fix round 2
 // (review c C3 = review d D5): one rule in the five programs, each format's report posts what a
 // call of that format alone posts, at any place among the call's formats (BLASTX's later formats
 // too), in each report of the same format (formats 0 and 0: `InitConfig`'s first call is each
@@ -95,7 +95,6 @@ fn html_posts_reach_the_diagnostics() {
             "1",
         ])
         .env(HTML_POSTS_CHILD, "1")
-        .env("GETURL_DEBUG", "1")
         .env_remove("FMTCFG")
         .env_remove("NCBI")
         .current_dir(&directory)
@@ -110,10 +109,7 @@ fn html_posts_reach_the_diagnostics() {
     assert!(stdout.contains("html posts checked"), "{stdout}");
     // Nothing of the posts went to the process's standard error.
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        !stderr.contains("PROTOCOL") && !stderr.contains("REGISTRY"),
-        "{stderr}"
-    );
+    assert!(!stderr.contains("PROTOCOL"), "{stderr}");
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
@@ -141,9 +137,9 @@ fn html_posts_child() {
             "Warning: (110.8) [{}] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3\n",
             program.name().to_ascii_lowercase()
         );
-        // The references, the query's description table, `InitConfig` at its first id link (the
-        // post, then the line), and its alignments.
-        let report = format!("{}REGISTRY: .ncbirc\n{post}", post.repeat(references + 2));
+        // The references, the query's description table, `InitConfig` at its first id link,
+        // and its alignments.
+        let report = post.repeat(references + 3);
         let html = ["-html"];
         let zero = call(&html, &["0"]);
         assert_eq!(String::from_utf8_lossy(&zero), report, "{program} [0]");
@@ -214,11 +210,10 @@ const LATER_FORMATS_CHILD: &str = "LOSAT_TEST_HTML_LATER_FORMATS_CHILD";
 // Line RG T4b review b N3: in a call of several formats, a `-html` report of outfmt 1 to 4 at any
 // place gets the posts of NCBI's formatter registries (`report::query_warnings::report_posts`,
 // `ReportFormat::writes_html_links`). Here `FMTCFG` names a registry file whose read posts (a
-// repeated key) and `GETURL_DEBUG` is set, the run's directory has no `./.ncbirc`: each format's
-// call alone posts the command line's standard error of that format alone, each report's bytes
-// in the call are those of the call of that format alone, and the call's posts are the same lines
-// as those calls' posts (in their order where the call has one pairwise format), in the five
-// programs.
+// repeated key), and the run's directory has no `./.ncbirc`: each format's call alone posts the
+// command line's standard error of that format alone, each report's bytes in the call are those of
+// the call of that format alone, and the call's posts are the same lines as those calls' posts (in
+// their order where the call has one pairwise format), in the five programs.
 // The child process gets the environment (the tests do not change their own).
 #[test]
 fn later_formats_post_as_their_runs_alone() {
@@ -241,7 +236,6 @@ fn later_formats_post_as_their_runs_alone() {
         ])
         .env(LATER_FORMATS_CHILD, "1")
         .env("FMTCFG", &registry)
-        .env("GETURL_DEBUG", "1")
         .env_remove("NCBI")
         .current_dir(&run_directory)
         .output()

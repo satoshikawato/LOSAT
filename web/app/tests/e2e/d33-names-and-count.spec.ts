@@ -251,10 +251,10 @@ test('a tool tab names a file whose name starts or ends with a space as the run 
   await page.getByTestId('tab-blast-formatter').click();
   await described(page, 'bf-panel', 'ready');
   await page.getByTestId('bf-archive-file-input').setInputFiles([file('bn.asn ', archive)]);
-  await expect(page.getByTestId('bf-command')).toHaveText("losat blast_formatter -archive 'bn.asn ' -outfmt 8");
+  await expect(page.getByTestId('bf-command')).toHaveText("losat blast_formatter -archive 'bn.asn '");
   await runTool(page, 'bf', 4);
   const formatted = await standardOutput(page);
-  const formattedNative = nativeRun(['blast_formatter', '-archive', 'bn.asn ', '-outfmt', '8'], new Map([['bn.asn ', archive]]), 'UTC');
+  const formattedNative = nativeRun(['blast_formatter', '-archive', 'bn.asn '], new Map([['bn.asn ', archive]]), 'UTC');
   expect(formattedNative.status).toBe(0);
   expect(formatted.toString(), 'blast_formatter -archive').toBe(formattedNative.stdout.toString());
 });

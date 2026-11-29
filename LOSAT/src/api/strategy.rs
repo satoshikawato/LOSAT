@@ -46,6 +46,7 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
         Commands::Tblastx(args) => args.import_search_strategy.as_deref(),
         Commands::Blastx(args) => args.import_search_strategy.as_deref(),
         Commands::Psiblast(_)
+        | Commands::Deltablast(_)
         | Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
         | Commands::Makedb(_)
@@ -228,6 +229,12 @@ impl Strategy {
     /// The strategy's database name.
     pub(crate) fn database(&self) -> Option<&str> {
         self.database.as_deref()
+    }
+
+    /// What the strategy makes a search read (its import's `ImportRun::reads`): the input set of
+    /// a call's refusal of a `-logfile` that names one of them (`Inputs::supplied`).
+    pub(crate) fn reads(&self) -> Option<&crate::report::archive::read::import::StrategyReads> {
+        import_run(&self.applied.0).map(|run| &run.reads)
     }
 
     /// The arguments of `search`, which must be the search that read this strategy.

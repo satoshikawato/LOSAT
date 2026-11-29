@@ -3,15 +3,25 @@ use super::*;
 #[test]
 fn toolkit_variables_are_rejected_and_harmless_entries_accepted() {
     let reject = |name: &str, _value: &str| rejected_variable(OsStr::new(name));
-    assert!(reject("DIAG_POST_LEVEL", "Error").is_some());
-    assert!(reject("DIAG_OLD_POST_FORMAT", "false").is_some());
+    // NCBI diagnostic, error-handling and thread-stack variables are ignored
+    // (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
+    assert!(reject("DIAG_POST_LEVEL", "Error").is_none());
+    assert!(reject("DIAG_OLD_POST_FORMAT", "false").is_none());
+    assert!(reject("ABORT_ON_THROW", "1").is_none());
+    assert!(reject("DEBUG_STACK_TRACE_LEVEL", "Error").is_none());
+    assert!(reject("EXCEPTION_STACK_TRACE_LEVEL", "Error").is_none());
+    assert!(reject("NCBI_ABORT_ON_COBJECT_THROW", "1").is_none());
+    assert!(reject("NCBI_ABORT_ON_NULL", "1").is_none());
+    assert!(reject("LOG_TRUNCATE", "1").is_none());
+    assert!(reject("LOG_NOCREATE", "1").is_none());
+    assert!(reject("LOG_PERFLOGGING", "1").is_none());
+    assert!(reject("THREAD_STACK_SIZE", "8388608").is_none());
     assert!(reject("NCBI_CONFIG__DIAG__POST_FILTER", "!BLAST").is_some());
     assert!(reject("NCBI_CONFIG__BLAST__LONG_SEQID", "1").is_some());
     assert!(reject("NCBI_CONFIG__NCBI__MemorySizeLimit", "1").is_some());
     assert!(reject("NCBI_CONFIG_OVERRIDES", "/tmp/x").is_some());
     assert!(reject("NCBI_CONFIG_LONG_SEQID__BLAST", "1").is_some());
     assert!(reject("NCBI_CONFIG_PATH", "/etc").is_none());
-    assert!(reject("ABORT_ON_THROW", "1").is_some());
     // NCBI's Seq-id matching parameters (c++/src/objects/seq/seq_id_tree.cpp:692-707): their own message.
     for name in ["OBJECTS_PACK_TEXTID", "OBJECTS_PACK_GENERAL"] {
         let message = reject(name, "0").unwrap();
@@ -20,7 +30,7 @@ fn toolkit_variables_are_rejected_and_harmless_entries_accepted() {
     }
     assert!(reject("NCBI_CONFIG__OBJECTS__PACK_TEXTID", "0").is_some());
     assert!(reject("NCBI_CONFIG__OBJECTS__PACK_GENERAL", "0").is_some());
-    // `application_start` refuses a `BLAST_USAGE_REPORT` that is not a Boolean.
+    // `BLAST_USAGE_REPORT` and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT` are ignored at any value.
     assert!(reject("BLAST_USAGE_REPORT", "bogus").is_none());
     assert!(reject("BLAST_USAGE_REPORT", "false").is_none());
     assert!(reject("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT", "bogus").is_none());
@@ -96,7 +106,7 @@ fn harmless_entries_are_the_listed_ones() {
 fn no_home() -> Option<OsString> {
     None
 }
-fn no_dirs(_: bool) -> Result<Vec<PathBuf>, String> {
+fn no_dirs() -> Result<Vec<PathBuf>, String> {
     Ok(Vec::new())
 }
 const NO_PROCESS: ProcessFacts<'static> = ProcessFacts {
@@ -120,19 +130,13 @@ fn the_search_path_follows_ncbi_config_path() {
                 .map(|(_, value)| OsString::from(value))
         }
     };
-    // The program's directories after the arguments are set, and before.
-    let dirs = |arguments_set: bool| {
-        Ok(match arguments_set {
-            true => vec![PathBuf::from("/p/"), PathBuf::from("/q/")],
-            false => vec![PathBuf::from("/q/")],
-        })
-    };
+    let dirs = || Ok(vec![PathBuf::from("/p/"), PathBuf::from("/q/")]);
     let process = ProcessFacts {
         home_by_uid: &no_home,
         program_dirs: &dirs,
         files: &FileSystem,
     };
-    let search = |pairs| registry_search_path("blastn", &env(pairs), &process).unwrap();
+    let search = |pairs| registry_search_path(&env(pairs), &process).unwrap();
     let only = search(&[("NCBI_CONFIG_PATH", "/a;/b")]);
     assert_eq!(only, vec![PathBuf::from("/a"), PathBuf::from("/b")]);
     // ':' splits the path outside Windows only (metareg.cpp:54-56).
@@ -157,29 +161,35 @@ fn the_search_path_follows_ncbi_config_path() {
         &[PathBuf::from("/a"), PathBuf::from("."), PathBuf::from("/h")]
     );
     assert_eq!(
-        &spliced[spliced.len() - 2..],
-        &[PathBuf::from("/q/"), PathBuf::from("/z")]
+        &spliced[spliced.len() - 3..],
+        &[
+            PathBuf::from("/p/"),
+            PathBuf::from("/q/"),
+            PathBuf::from("/z"),
+        ]
     );
     let no_local = search(&[("NCBI_DONT_USE_LOCAL_CONFIG", ""), ("NCBI", "/n")]);
     assert_eq!(&no_local[..1], &[PathBuf::from("/n")]);
-    assert_eq!(no_local.last(), Some(&PathBuf::from("/q/")));
-    // A false BLAST_USAGE_REPORT, or .ncbirc turned off in the environment (an empty value
-    // too), makes the path after the arguments are set (blast_usage_report.cpp:195-209,
-    // ncbireg.cpp:1634-1648); a true BLAST_USAGE_REPORT, before.
-    for (variable, value, set) in [
-        ("BLAST_USAGE_REPORT", "false", true),
-        ("BLAST_USAGE_REPORT", "0", true),
-        ("BLAST_USAGE_REPORT", "on", false),
-        ("NCBI_DONT_USE_NCBIRC", "", true),
-        ("NCBI_CONFIG__NCBI__DONT_USE_NCBIRC", "", true),
+    assert_eq!(
+        &no_local[no_local.len() - 2..],
+        &[PathBuf::from("/p/"), PathBuf::from("/q/")]
+    );
+    // Program directories are always included after arguments are set, regardless of
+    // `BLAST_USAGE_REPORT` or `.ncbirc` toggles.
+    for (variable, value) in [
+        ("BLAST_USAGE_REPORT", "false"),
+        ("BLAST_USAGE_REPORT", "0"),
+        ("BLAST_USAGE_REPORT", "on"),
+        ("NCBI_DONT_USE_NCBIRC", ""),
+        ("NCBI_CONFIG__NCBI__DONT_USE_NCBIRC", ""),
     ] {
         let env = |name: &str| match name {
             "HOME" => Some(OsString::from("/h")),
             _ if name == variable => Some(OsString::from(value)),
             _ => None,
         };
-        let path = registry_search_path("blastn", &env, &process).unwrap();
-        let last = dirs(set).unwrap();
+        let path = registry_search_path(&env, &process).unwrap();
+        let last = dirs().unwrap();
         assert_eq!(
             &path[path.len() - last.len()..],
             &last[..],
@@ -234,7 +244,7 @@ fn the_home_directory_is_ncbis() {
         program_dirs: &no_dirs,
         files: &FileSystem,
     };
-    let path = registry_search_path("blastn", &env(&[]), &process).unwrap();
+    let path = registry_search_path(&env(&[]), &process).unwrap();
     assert_eq!(path[0], PathBuf::from("."));
     assert!(!path.contains(&PathBuf::new()), "{path:?}");
 }
@@ -1108,7 +1118,9 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
     .unwrap();
     for program in ["blastn", "blastp"] {
         let start = start_of(program, &[]);
-        let at_start = start.usage_report().unwrap().to_string();
+        let Ok(ConfigLoad::Loaded(at_start)) = start.config else {
+            panic!("{program}: {:?}", start.config);
+        };
         assert!(
             at_start.starts_with("Critical: (110.6) CNcbiRegistry: "),
             "{program}"
@@ -1141,32 +1153,31 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
     )
     .is_ok());
     // A one-byte file whose stream fails, read before with the registry's flags (by the
-    // usage report, or by the application without a `.ini`): its loads post nothing.
+    // application without a `.ini`): its loads post nothing.
     std::fs::write(&ncbirc, b"\xef").unwrap();
     assert_eq!(registry(&[]), WindowMaskerRegistry::default());
     assert_eq!(
         registry(&[("BLAST_USAGE_REPORT", "0")]),
         WindowMaskerRegistry::default()
     );
+    // With a `.ini` that turns `.ncbirc` off for the application, `-window_masker_taxid`'s first
+    // load reads `.ncbirc` fresh and posts once, regardless of `BLAST_USAGE_REPORT`.
     let ini = dir.join("blastn.ini");
     std::fs::write(&ini, "[NCBI]\nDONT_USE_NCBIRC = 1\n").unwrap();
-    assert_eq!(registry(&[]), WindowMaskerRegistry::default());
-    // Without such a read (a `.ini`, and no usage report): its first load posts it.
     let mut posts = Posts::new();
     posts.post(
         ERROR,
         "Error: (110.4) [blastn] Error reading the registry after line 1: \n",
     );
-    assert_eq!(
-        registry(&[("BLAST_USAGE_REPORT", "0")]),
-        WindowMaskerRegistry {
-            path: None,
-            load_posts: posts,
-            posts_once: true,
-        }
-    );
-    // An entry set again while its value is not empty: a warning, kept as the stream that
-    // failed is (NCBI BLAST+ 2.17.0 on 2026-11-12, line NP M3c review `d1`, `d2`).
+    let expected_bom = WindowMaskerRegistry {
+        path: None,
+        load_posts: posts,
+        posts_once: true,
+    };
+    assert_eq!(registry(&[]), expected_bom);
+    assert_eq!(registry(&[("BLAST_USAGE_REPORT", "0")]), expected_bom);
+    // An entry set again while its value is not empty: a warning, posted once with a `.ini` and
+    // kept without one.
     let twice = "[WINDOW_MASKER]\nWINDOW_MASKER_PATH = /u\nwindow_masker_path = /w\n";
     std::fs::write(&ncbirc, twice).unwrap();
     let mut posts = Posts::new();
@@ -1174,15 +1185,13 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         WARNING,
         "Warning: (110.8) [blastn] Found multiple [WINDOW_MASKER] window_masker_path settings; using the one from line 3\n",
     );
-    assert_eq!(
-        registry(&[("BLAST_USAGE_REPORT", "0")]),
-        WindowMaskerRegistry {
-            path: Some(b"/w".to_vec()),
-            load_posts: posts.clone(),
-            posts_once: true,
-        }
-    );
-    assert_eq!(registry(&[]), path_of("/w"));
+    let expected_dup = WindowMaskerRegistry {
+        path: Some(b"/w".to_vec()),
+        load_posts: posts.clone(),
+        posts_once: true,
+    };
+    assert_eq!(registry(&[]), expected_dup);
+    assert_eq!(registry(&[("BLAST_USAGE_REPORT", "0")]), expected_dup);
     // Above a malformed line: the warning, then the error, at each load (`d3`).
     std::fs::write(&ncbirc, format!("{twice}[my blast]\n")).unwrap();
     for extra in [&[][..], &[("BLAST_USAGE_REPORT", "0")][..]] {
@@ -1206,10 +1215,7 @@ fn window_masker_registry_values_are_read_or_refused_as_ncbi_stores_them() {
         "[WINDOW_MASKER]\nWINDOW_MASKER_PATH =\nWINDOW_MASKER_PATH = /w\n",
     )
     .unwrap();
-    assert_eq!(
-        registry(&[("BLAST_USAGE_REPORT", "0")]).load_posts,
-        Posts::new()
-    );
+    assert_eq!(registry(&[]).load_posts, Posts::new());
     std::fs::write(
         &ncbirc,
         "[BLAST]\nLONG_SEQID = 1\n[WINDOW_MASKER]\nWINDOW_MASKER_PATH = /w\n",
@@ -1648,12 +1654,9 @@ fn the_command_line_opens_the_file_that_ncbi_opens() {
 }
 
 /// The writes of an application start on the standard error stream and on the file of a
-/// `-logfile` for the three targets, as the command line's entry and blastdbcmd make them:
-/// the usage report's messages on stderr at once, the first `SetupDiag`, then the
-/// configuration's.
+/// `-logfile` for the three targets, as the command line's entry and blastdbcmd make them.
 fn writes_of(start: &ApplicationStart, target: &str) -> (String, String, Option<i32>) {
     let mut stderr = Vec::new();
-    stderr.extend_from_slice(start.usage_report().unwrap().as_bytes());
     let file = crate::utils::test_dir::temp_dir().join(format!(
         "losat-ncbi-environment-start-{target}-{}",
         crate::utils::test_dir::process_id()
@@ -1664,7 +1667,6 @@ fn writes_of(start: &ApplicationStart, target: &str) -> (String, String, Option<
         "file" => diag_target(Some(file.as_os_str())),
         _ => diag_target(Some(OsStr::new("/dev/null"))),
     };
-    start.write_log_setup(&mut diag, &mut stderr);
     let status = start.write_config_load(&mut diag, &mut stderr).unwrap();
     drop(diag);
     let logged = std::fs::read_to_string(&file).unwrap_or_default();
@@ -1672,85 +1674,53 @@ fn writes_of(start: &ApplicationStart, target: &str) -> (String, String, Option<
     (String::from_utf8(stderr).unwrap(), logged, status)
 }
 
-/// A start with the usage report's messages `u` and the configuration `config`.
-fn start_with(u: &str, config: ConfigLoad) -> ApplicationStart {
-    start_of("tblastx", u, config)
+/// A start with the configuration `config`.
+fn start_with(config: ConfigLoad) -> ApplicationStart {
+    start_of("tblastx", config)
 }
 
 /// `start_with` of `program`.
-fn start_of(program: &str, u: &str, config: ConfigLoad) -> ApplicationStart {
+fn start_of(program: &str, config: ConfigLoad) -> ApplicationStart {
     ApplicationStart {
         program: program.to_string(),
-        usage_report: Ok(u.to_string()),
         config: Ok(config),
         settings: Ok(ApplicationSettings::default()),
         registry_inputs: Vec::new(),
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:3863-3874 (cited at
-// `ApplicationStart::write_log_setup`), c++/src/corelib/ncbiapp.cpp:669-674 (cited at
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:669-674 (cited at
 // `ApplicationStart`) and c++/src/algo/blast/api/blast_aux.cpp:1181-1187 (cited at
-// `replays_to_stderr`). NCBI BLAST+ 2.17.0 (g_reg probes: x_blastp, x_ini, x_iniUR,
-// x_inibothbad, o1, o2, l, h_log, inibad_null, inibad_empty; probe_h of 2026-11-12 for every
-// program): where the messages go. tblastx, rpsblast, makeblastdb and blastdbcmd replay the
-// collected messages to the target; blastn, blastp, blastx, tblastn and psiblast to stderr.
+// `replays_to_stderr`). tblastx, rpsblast, makeblastdb and blastdbcmd replay the failed
+// configuration report to the target; blastn, blastp, blastx, tblastn and psiblast to stderr.
 #[test]
 fn the_start_writes_where_ncbi_writes() {
-    let (u, a, p) = ("U\n", "A\n", "P\n");
+    let (a, p) = ("A\n", "P\n");
     let s = |text: &str| text.to_string();
-    let loaded = start_with(u, ConfigLoad::Loaded(s(a)));
-    assert_eq!(writes_of(&loaded, "stderr"), (s("U\nA\n"), s(""), None));
-    assert_eq!(writes_of(&loaded, "file"), (s(u), s("U\nA\n"), None));
-    assert_eq!(writes_of(&loaded, "nowhere"), (s(u), s(""), None));
-    let failed = start_with(u, ConfigLoad::Failed(s(p).into_bytes()));
-    assert_eq!(
-        writes_of(&failed, "stderr"),
-        (s("U\nP\nU\nP\n"), s(""), Some(2))
-    );
-    assert_eq!(
-        writes_of(&failed, "file"),
-        (s(u), s("U\nP\nU\nP\n"), Some(2))
-    );
-    assert_eq!(writes_of(&failed, "nowhere"), (s(u), s(""), Some(2)));
-    // Without the usage report's messages.
-    let failed = start_with("", ConfigLoad::Failed(s(p).into_bytes()));
-    assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
-    assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
-    let loaded = start_with("", ConfigLoad::Loaded(s(a)));
+    let loaded = start_with(ConfigLoad::Loaded(s(a)));
     assert_eq!(writes_of(&loaded, "stderr"), (s(a), s(""), None));
     assert_eq!(writes_of(&loaded, "file"), (s(""), s(a), None));
     assert_eq!(writes_of(&loaded, "nowhere"), (s(""), s(""), None));
+    let failed = start_with(ConfigLoad::Failed(s(p).into_bytes()));
+    assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
+    assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
+    assert_eq!(writes_of(&failed, "nowhere"), (s(""), s(""), Some(2)));
     // The programs with a `CBlastAppDiagHandler`: the report to the target, the replay to
     // stderr.
     for program in ["blastn", "blastp", "blastx", "tblastn", "psiblast"] {
-        let failed = start_of(program, u, ConfigLoad::Failed(s(p).into_bytes()));
-        assert_eq!(
-            writes_of(&failed, "stderr"),
-            (s("U\nP\nU\nP\n"), s(""), Some(2))
-        );
-        assert_eq!(
-            writes_of(&failed, "file"),
-            (s("U\nU\nP\n"), s("U\nP\n"), Some(2))
-        );
-        assert_eq!(
-            writes_of(&failed, "nowhere"),
-            (s("U\nU\nP\n"), s(""), Some(2))
-        );
-        let failed = start_of(program, "", ConfigLoad::Failed(s(p).into_bytes()));
+        let failed = start_of(program, ConfigLoad::Failed(s(p).into_bytes()));
+        assert_eq!(writes_of(&failed, "stderr"), (s("P\nP\n"), s(""), Some(2)));
         assert_eq!(writes_of(&failed, "file"), (s(p), s(p), Some(2)));
-        let loaded = start_of(program, u, ConfigLoad::Loaded(s(a)));
-        assert_eq!(writes_of(&loaded, "file"), (s(u), s("U\nA\n"), None));
+        assert_eq!(writes_of(&failed, "nowhere"), (s(p), s(""), Some(2)));
+        let loaded = start_of(program, ConfigLoad::Loaded(s(a)));
+        assert_eq!(writes_of(&loaded, "file"), (s(""), s(a), None));
     }
     for program in ["tblastx", "rpsblast", "makeblastdb", "blastdbcmd"] {
-        let failed = start_of(program, u, ConfigLoad::Failed(s(p).into_bytes()));
-        assert_eq!(
-            writes_of(&failed, "file"),
-            (s(u), s("U\nP\nU\nP\n"), Some(2))
-        );
+        let failed = start_of(program, ConfigLoad::Failed(s(p).into_bytes()));
+        assert_eq!(writes_of(&failed, "file"), (s(""), s("P\nP\n"), Some(2)));
     }
     // A refusal at the configuration.
-    let mut refused = start_with(u, ConfigLoad::Loaded(s(a)));
+    let mut refused = start_with(ConfigLoad::Loaded(s(a)));
     refused.config = Err(s("no"));
     let mut stderr = Vec::new();
     assert_eq!(
@@ -1771,12 +1741,10 @@ fn critical(line: usize) -> String {
 }
 
 // NCBI's rpsbproc 0.5.1 (the 2025-05-13 package and bioconda's, env parity probe of
-// 2026-11-12 on ws; cited at `has_usage_report`): no usage report, so neither its read of
-// `.ncbirc` nor its `BLAST_USAGE_REPORT`; a `.ncbirc` that rpsbproc reports is posted once, at
-// the configuration load, naming the 2025-05-13 package's build tree, and the entries before
-// the bad line are kept (env parity probe I of 2026-11-14, `i_probe/`); a malformed
-// `rpsbproc.ini` or `-conffile` file is NCBI's report, exit status 2 (line RG probes
-// `c_ini_bad`, `c_conf_bad`).
+// 2026-11-12 on ws): `.ncbirc` is posted once, at the configuration load, naming the
+// 2025-05-13 package's build tree, and the entries before the bad line are kept (env parity
+// probe I of 2026-11-14, `i_probe/`); a malformed `rpsbproc.ini` or `-conffile` file is NCBI's
+// report, exit status 2 (line RG probes `c_ini_bad`, `c_conf_bad`).
 #[test]
 fn rpsbproc_starts_without_the_usage_report() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1806,12 +1774,10 @@ fn rpsbproc_starts_without_the_usage_report() {
     };
     std::fs::write(&ncbirc, "[BLAST]\nBLASTDB=/db\n").unwrap();
     let read = start(&[("BLAST_USAGE_REPORT", "abc")]);
-    assert_eq!(read.usage_report, Ok(String::new()));
     assert_eq!(read.config, Ok(ConfigLoad::Loaded(String::new())));
     assert_eq!(read.settings.unwrap().blastdb, Some(b"/db".to_vec()));
     std::fs::write(&ncbirc, "[BLAST]\nBLASTDB=/db\ngarbage\n").unwrap();
     let malformed = start(&[]);
-    assert_eq!(malformed.usage_report, Ok(String::new()));
     let post = "Critical: (110.6) CNcbiRegistry: Syntax error in system-wide configuration file: NCBI C++ Exception:\n    T0 \"/export/home/tomcat/TeamCity/Agent2/work/b895474bf74772ad/struct_tree/src/corelib/ncbireg.cpp\", line 722: Error: (CRegistryException::eEntry) ncbi::IRWRegistry::x_Read() - Invalid registry entry format: 'garbage' (m_Pos = 3)\n\n";
     assert_eq!(
         malformed.config,
@@ -1832,9 +1798,7 @@ fn rpsbproc_starts_without_the_usage_report() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// dustmasker has no usage report (dust_mask_app.hpp:47-55, cited at `has_usage_report`):
-// `BLAST_USAGE_REPORT` is not read, and `.ncbirc` is read once, by the configuration load,
-// whose posts go to the diagnostics as blastdbcmd's do.
+// dustmasker reads `.ncbirc` once at configuration load and ignores `BLAST_USAGE_REPORT`.
 #[test]
 fn dustmasker_starts_without_the_usage_report() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1864,21 +1828,18 @@ fn dustmasker_starts_without_the_usage_report() {
     };
     std::fs::write(&ncbirc, "[BLAST]\nBLASTDB=/db\n").unwrap();
     let read = start(&[("BLAST_USAGE_REPORT", "abc")]);
-    assert_eq!(read.usage_report, Ok(String::new()));
     assert_eq!(read.config, Ok(ConfigLoad::Loaded(String::new())));
     assert_eq!(read.settings.unwrap().blastdb, Some(b"/db".to_vec()));
     std::fs::write(&ncbirc, "[BLAST]\nBLASTDB=/db\ngarbage\n").unwrap();
     let malformed = start(&[]);
-    assert_eq!(malformed.usage_report, Ok(String::new()));
     assert_eq!(malformed.config, Ok(ConfigLoad::Loaded(critical(3))));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_usage_report.cpp:195-211,
-// c++/src/corelib/ncbiapp.cpp:1247-1279 and c++/src/corelib/metareg.cpp:200-209 (cited at
-// `application_start`). NCBI BLAST+ 2.17.0 (g_reg probes of 2026-11-11: run.sh `partial`
-// default and BLAST_USAGE_REPORT=false, x_dontuse, x_inidont, x_ini, x_inibothbad, b1full,
-// b1ini, inib1r): what each read writes.
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1247-1279 and
+// c++/src/corelib/metareg.cpp:200-209 (cited at `application_start`). Every program reads
+// `.ncbirc` once at configuration load and ignores `BLAST_USAGE_REPORT` and `DIAG_*`
+// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[test]
 fn the_start_reads_the_files_as_ncbi_reads_them() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -1909,36 +1870,30 @@ fn the_start_reads_the_files_as_ncbi_reads_them() {
     };
     let loaded = |text: &str| Ok(ConfigLoad::Loaded(text.to_string()));
     let empty = start(&[]);
-    assert_eq!(empty.usage_report, Ok(String::new()));
     assert_eq!(empty.config, loaded(""));
-    // A syntax error: both reads report it, and the entries before it are used.
+    // A syntax error: reported once at configuration load, and the entries before it are used.
     std::fs::write(&ncbirc, "[BLAST]\nBLASTDB=/db\ngarbage\n").unwrap();
     let partial = start(&[]);
-    assert_eq!(partial.usage_report, Ok(critical(3)));
     assert_eq!(partial.config, loaded(&critical(3)));
     assert_eq!(
         partial.settings.as_ref().unwrap().blastdb,
         Some(b"/db".to_vec())
     );
     let late = start(&[("BLAST_USAGE_REPORT", "false")]);
-    assert_eq!(late.usage_report, Ok(String::new()));
     assert_eq!(late.config, loaded(&critical(3)));
     for variable in ["NCBI_DONT_USE_NCBIRC", "NCBI_CONFIG__NCBI__DONT_USE_NCBIRC"] {
         let off = start(&[(variable, "")]);
-        assert_eq!(off.usage_report, Ok(String::new()));
         assert_eq!(off.config, loaded(""));
         assert_eq!(off.settings.unwrap().blastdb, None);
     }
-    // `[NCBI] DONT_USE_NCBIRC` in the program's file: the usage report's read alone.
+    // `[NCBI] DONT_USE_NCBIRC` in the program's file: `.ncbirc` is not read.
     std::fs::write(&ini, "[NCBI]\nDONT_USE_NCBIRC=1\n").unwrap();
     let ini_off = start(&[]);
-    assert_eq!(ini_off.usage_report, Ok(critical(3)));
     assert_eq!(ini_off.config, loaded(""));
     // A malformed program's file: exit status 2 with NCBI's report, `.ncbirc` not read.
     std::fs::write(&ini, "garbage\n").unwrap();
     let report = "Error: (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\nError: (106.15) Application's initialization failed (CRegistryException::eEntry) Invalid registry entry format: 'garbage' (m_Pos = 1)\n";
     let failed = start(&[]);
-    assert_eq!(failed.usage_report, Ok(critical(3)));
     assert_eq!(
         failed.config,
         Ok(ConfigLoad::Failed(
@@ -1947,7 +1902,6 @@ fn the_start_reads_the_files_as_ncbi_reads_them() {
     );
     std::fs::remove_file(&ncbirc).unwrap();
     let failed = start(&[]);
-    assert_eq!(failed.usage_report, Ok(String::new()));
     assert_eq!(
         failed.config,
         Ok(ConfigLoad::Failed(
@@ -1967,12 +1921,9 @@ fn the_start_reads_the_files_as_ncbi_reads_them() {
     .unwrap_err()
     .contains("exit status 2"));
     std::fs::remove_file(&ini).unwrap();
-    // A `.ncbirc` of one byte that starts a byte order mark: reported by each read that is
-    // not kept from the usage report's.
+    // A `.ncbirc` of one byte that starts a byte order mark: reported once at configuration load.
     std::fs::write(&ncbirc, b"\xEF").unwrap();
-    let one = start(&[]);
-    assert_eq!(one.usage_report, Ok(error_reading_post().to_string()));
-    assert_eq!(one.config, loaded(""));
+    assert_eq!(start(&[]).config, loaded(error_reading_post()));
     assert_eq!(
         start(&[("BLAST_USAGE_REPORT", "0")]).config,
         loaded(error_reading_post())
@@ -1985,74 +1936,46 @@ fn the_start_reads_the_files_as_ncbi_reads_them() {
     let silent = start(&[]);
     assert_eq!(silent.config, loaded(""));
     std::fs::remove_file(&ini).unwrap();
-    // LOSAT's refusals: a variable it refuses when there is a message to write; a UTF-16
-    // file where it is read; a usage report's entry that NCBI aborts on.
+    // LOSAT's refusals: a refused variable when there is a message to write, and a UTF-16 file
+    // where it is read.
     std::fs::write(&ncbirc, "garbage\n").unwrap();
-    let refused = start(&[("DIAG_POST_LEVEL", "Error")]);
-    assert!(refused
-        .usage_report
-        .unwrap_err()
-        .contains("DIAG_POST_LEVEL"));
-    let refused = start(&[("DIAG_POST_LEVEL", "Error"), ("BLAST_USAGE_REPORT", "off")]);
-    assert_eq!(refused.usage_report, Ok(String::new()));
-    assert!(refused.config.unwrap_err().contains("DIAG_POST_LEVEL"));
+    let refused = start(&[("OBJECTS_PACK_TEXTID", "0")]);
+    assert!(refused.config.unwrap_err().contains("OBJECTS_PACK_TEXTID"));
+    // `DIAG_*` is no longer refused.
+    let diag_ok = start(&[("DIAG_POST_LEVEL", "Error")]);
+    assert_eq!(diag_ok.config, loaded(&critical(1)));
+    assert!(diag_ok.settings.is_ok());
     std::fs::remove_file(&ncbirc).unwrap();
-    let quiet = start(&[("DIAG_POST_LEVEL", "Error")]);
-    assert_eq!(quiet.usage_report, Ok(String::new()));
+    let quiet = start(&[("OBJECTS_PACK_TEXTID", "0")]);
     assert_eq!(quiet.config, loaded(""));
-    assert!(quiet.settings.unwrap_err().contains("DIAG_POST_LEVEL"));
+    assert!(quiet.settings.unwrap_err().contains("OBJECTS_PACK_TEXTID"));
     std::fs::write(&ncbirc, b"\xFF\xFE[\0B\0]\0").unwrap();
-    assert!(start(&[]).usage_report.unwrap_err().contains("UTF-16"));
+    assert!(start(&[]).config.unwrap_err().contains("UTF-16"));
     assert!(start(&[("BLAST_USAGE_REPORT", "no")])
         .config
         .unwrap_err()
         .contains("UTF-16"));
     assert_eq!(start(&[("NCBI_DONT_USE_NCBIRC", "1")]).config, loaded(""));
-    std::fs::write(&ncbirc, "[BLAST]\nBLAST_USAGE_REPORT = maybe\n").unwrap();
-    assert!(start(&[])
-        .usage_report
-        .unwrap_err()
-        .contains("[BLAST] BLAST_USAGE_REPORT"));
-    std::fs::write(&ncbirc, "[BLAST]\nBLAST_USAGE_REPORT = off\n").unwrap();
-    assert_eq!(start(&[]).usage_report, Ok(String::new()));
-    // The usage report alone reads `[BLAST] BLAST_USAGE_REPORT`: not with
-    // `BLAST_USAGE_REPORT` false, nor from the program's file (probes `l1.*`).
-    std::fs::write(&ncbirc, "[BLAST]\nBLAST_USAGE_REPORT = maybe\n").unwrap();
-    let off = start(&[("BLAST_USAGE_REPORT", "false")]);
-    assert_eq!(off.usage_report, Ok(String::new()));
-    assert!(off.settings.is_ok());
-    assert!(start(&[("NCBI_DONT_USE_NCBIRC", "")]).settings.is_ok());
-    assert!(start(&[("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT", "yes")])
-        .settings
-        .is_ok());
-    std::fs::write(&ini, "[NCBI]\nDONT_USE_NCBIRC = 1\n").unwrap();
-    assert!(start(&[]).usage_report.is_err());
+    // `BLAST_USAGE_REPORT` (env, `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT`, or `[BLAST]
+    // BLAST_USAGE_REPORT` in `.ncbirc` / `.ini`) is accepted and ignored at any value.
+    for value in ["maybe", "off", "abc", ""] {
+        std::fs::write(&ncbirc, format!("[BLAST]\nBLAST_USAGE_REPORT = {value}\n")).unwrap();
+        let direct = start(&[("BLAST_USAGE_REPORT", value)]);
+        assert_eq!(direct.config, loaded(""));
+        assert!(direct.settings.is_ok(), "BLAST_USAGE_REPORT={value:?}");
+        let config_env = start(&[("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT", value)]);
+        assert_eq!(config_env.config, loaded(""));
+        assert!(
+            config_env.settings.is_ok(),
+            "NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT={value:?}"
+        );
+    }
     std::fs::remove_file(&ncbirc).unwrap();
     std::fs::write(&ini, "[BLAST]\nBLAST_USAGE_REPORT = maybe\n").unwrap();
     let from_ini = start(&[]);
-    assert_eq!(from_ini.usage_report, Ok(String::new()));
+    assert_eq!(from_ini.config, loaded(""));
     assert!(from_ini.settings.is_ok());
     std::fs::remove_file(&ini).unwrap();
-    // The variables: `BLAST_USAGE_REPORT` before any file (probes `m2.*`), the environment's
-    // layer of the entry where the report makes its registry.
-    for value in ["abc", ""] {
-        let aborts = start(&[("BLAST_USAGE_REPORT", value)]);
-        assert!(aborts
-            .usage_report
-            .unwrap_err()
-            .contains("the environment variable BLAST_USAGE_REPORT"));
-    }
-    let layer = [("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT", "maybe")];
-    assert!(start(&layer)
-        .usage_report
-        .unwrap_err()
-        .contains("NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT"));
-    assert!(start(&[layer[0], ("NCBI_DONT_USE_NCBIRC", "1")])
-        .usage_report
-        .is_err());
-    let off = start(&[layer[0], ("BLAST_USAGE_REPORT", "0")]);
-    assert_eq!(off.usage_report, Ok(String::new()));
-    assert!(off.settings.is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -2253,35 +2176,13 @@ fn preparse_takes_ncbi_s_words() {
     assert_eq!(log_file(&os), Some(OsStr::new("-version")));
 }
 
-// D3c-3c review R1: `SERIAL_VERIFY_DATA_WRITE` as NCBI BLAST+ 2.17.0 reads it (probe D3c-3c review
-// `probeF`: rows `v.*` of the NULL element, `x.*` of the reports).
+// `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` are ignored
+// at every value (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 16); their registry
+// forms (`NCBI_CONFIG__SERIAL__VERIFY_DATA_*`) stay refused as unknown registry entries.
 #[test]
-fn write_verification_is_read_as_ncbi_reads_its_variable() {
-    let of = |value: &str| WriteVerification::of(OsStr::new(value));
-    for off in [
-        "NO",
-        "no",
-        "NEVER",
-        "never",
-        "DEFVALUE",
-        "DEFVALUE_ALWAYS",
-        "defvalue_always",
-    ] {
-        assert!(of(off).is_some_and(|setting| setting.off()), "{off}");
-    }
-    for value in ["NO", "NEVER", "DEFVALUE"] {
-        assert!(!of(value).unwrap().blast_xml_changed(), "{value}");
-    }
-    for value in ["ALWAYS", "always", "DEFVALUE_ALWAYS"] {
-        assert!(of(value).unwrap().blast_xml_changed(), "{value}");
-    }
-    assert!(!of("ALWAYS").unwrap().off());
-    for unchanged in ["YES", "yes", "", "N", " NO", "NO ", "maybe"] {
-        assert_eq!(of(unchanged), None, "{unchanged:?}");
-    }
-
+fn serial_verify_data_variables_are_ignored() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-ncbi-environment-verify-write-{}",
+        "losat-ncbi-environment-serial-verify-{}",
         crate::utils::test_dir::process_id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -2300,131 +2201,37 @@ fn write_verification_is_read_as_ncbi_reads_its_variable() {
             &env,
             &NO_PROCESS,
         )
-        .map(|settings| settings.write_verification)
     };
-    assert_eq!(settings(&[]), Ok(None));
-    assert_eq!(settings(&[("SERIAL_VERIFY_DATA_WRITE", "YES")]), Ok(None));
-    assert_eq!(
-        settings(&[("SERIAL_VERIFY_DATA_WRITE", "never")]),
-        Ok(of("never"))
-    );
-    // The parameter's registry form (which wins over the variable in NCBI) is an entry that LOSAT
-    // does not know, refused at every value.
-    assert!(settings(&[("NCBI_CONFIG__SERIAL__VERIFY_DATA_WRITE", "YES")]).is_err());
-    let _ = std::fs::remove_dir_all(&dir);
-
-    // The BLAST XML report changes under ALWAYS and DEFVALUE_ALWAYS only; no other report does.
-    let refusal = |value: &str, formats: &[i32]| {
-        WriteVerification::blast_xml_refusal(of(value).as_ref(), formats.iter().copied())
-    };
-    assert_eq!(
-        refusal("ALWAYS", &[7, 5]).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_WRITE=ALWAYS, which changes NCBI BLAST+'s XML report (-outfmt 5), is not supported by LOSAT"
-        )
-    );
-    assert!(refusal("defvalue_always", &[5]).is_some());
-    assert_eq!(refusal("ALWAYS", &[0, 6, 8, 9, 11, 13, 14, 15, 16]), None);
-    for value in ["NO", "NEVER", "DEFVALUE", "YES"] {
-        assert_eq!(refusal(value, &[5]), None, "{value}");
-    }
-}
-
-// D3c-3d: `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` as NCBI BLAST+ 2.17.0 reads them
-// (probe D3c-3d A: the values YES yes ALWAYS NO no NEVER DEFVALUE DefValue_Always maybe and empty
-// on each variable; only the four words, in any case, turn a check off).
-#[test]
-fn read_verification_is_read_as_ncbi_reads_its_variables() {
-    for off in [
-        "NO",
-        "no",
-        "NEVER",
-        "Never",
-        "DEFVALUE",
-        "DEFVALUE_ALWAYS",
-        "DefValue_Always",
+    let baseline = settings(&[]).unwrap();
+    for var in [
+        "SERIAL_VERIFY_DATA_READ",
+        "SERIAL_VERIFY_DATA_GET",
+        "SERIAL_VERIFY_DATA_WRITE",
     ] {
-        assert!(verification_off(off), "{off}");
+        for value in [
+            "NO",
+            "no",
+            "NEVER",
+            "DEFVALUE",
+            "DEFVALUE_ALWAYS",
+            "ALWAYS",
+            "YES",
+            "",
+            "maybe",
+        ] {
+            assert_eq!(
+                settings(&[(var, value)]),
+                Ok(baseline.clone()),
+                "{var}={value:?}"
+            );
+        }
     }
-    for on in ["YES", "yes", "ALWAYS", "", "maybe", " NO", "NO ", "N"] {
-        assert!(!verification_off(on), "{on:?}");
+    for var in [
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_READ",
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_GET",
+        "NCBI_CONFIG__SERIAL__VERIFY_DATA_WRITE",
+    ] {
+        assert!(settings(&[(var, "NO")]).is_err(), "{var}");
     }
-    let of = |read: Option<&str>, get: Option<&str>| {
-        ReadVerification::of(read.map(OsStr::new), get.map(OsStr::new))
-    };
-    assert_eq!(of(None, None), ReadVerification::default());
-    assert_eq!(of(Some("YES"), Some("ALWAYS")), ReadVerification::default());
-    assert_eq!(of(Some(""), Some("maybe")), ReadVerification::default());
-
-    use crate::ncbi_exception::{NcbiException, ThrowSite};
-    use crate::report::serial::object_frame::{EXPECTED_MEMBER, UNASSIGNED_MEMBER};
-    let format_error = ThrowSite::generated("CSerialException::eFormatError");
-    let read = NcbiException::new(EXPECTED_MEMBER, "member numRows expected");
-    let get = NcbiException::new(UNASSIGNED_MEMBER, "C_E_Field_name::Get(): unassigned");
-    let other = NcbiException::new(format_error, "another error");
-    let refused =
-        |setting: &ReadVerification, exception: &NcbiException| setting.refused(exception, "X");
-    let read_off = of(Some("never"), None);
-    assert_eq!(
-        refused(&read_off, &read).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_READ=never with X that lacks a mandatory member"
-        )
-    );
-    // The first throw decides: a rethrow of the check is the check's.
-    let rethrown = NcbiException::new(EXPECTED_MEMBER, "member seqid expected")
-        .rethrow(format_error, "at byte 34");
-    assert!(refused(&read_off, &rethrown).is_some());
-    let other_first = other
-        .clone()
-        .rethrow(EXPECTED_MEMBER, "member seqid expected");
-    assert_eq!(refused(&read_off, &other_first), None);
-    assert_eq!(refused(&read_off, &get), None);
-    assert_eq!(refused(&read_off, &other), None);
-    let get_off = of(Some("YES"), Some("DEFVALUE"));
-    assert_eq!(
-        refused(&get_off, &get).as_deref(),
-        Some(
-            "the environment variable SERIAL_VERIFY_DATA_GET=DEFVALUE with X of which NCBI BLAST+ gets a member that is not set"
-        )
-    );
-    assert_eq!(refused(&get_off, &read), None);
-    assert_eq!(refused(&ReadVerification::default(), &read), None);
-    assert_eq!(refused(&ReadVerification::default(), &get), None);
-
-    let dir = crate::utils::test_dir::temp_dir().join(format!(
-        "losat-ncbi-environment-verify-read-{}",
-        crate::utils::test_dir::process_id()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    let settings = |pairs: &[(&str, &str)]| {
-        let mut all = vec![("NCBI_CONFIG_PATH".to_string(), dir.display().to_string())];
-        all.extend(pairs.iter().map(|(n, v)| (n.to_string(), v.to_string())));
-        let env = |name: &str| {
-            all.iter()
-                .find(|(key, _)| key == name)
-                .map(|(_, value)| OsString::from(value))
-        };
-        application_settings(
-            "psiblast",
-            all.iter()
-                .map(|(n, v)| (OsString::from(n), OsString::from(v))),
-            &env,
-            &NO_PROCESS,
-        )
-        .map(|settings| settings.read_verification)
-    };
-    assert_eq!(settings(&[]), Ok(ReadVerification::default()));
-    assert_eq!(
-        settings(&[
-            ("SERIAL_VERIFY_DATA_READ", "no"),
-            ("SERIAL_VERIFY_DATA_GET", "yes")
-        ]),
-        Ok(of(Some("no"), None))
-    );
-    assert_eq!(
-        settings(&[("SERIAL_VERIFY_DATA_GET", "DEFVALUE_ALWAYS")]),
-        Ok(of(None, Some("DEFVALUE_ALWAYS")))
-    );
     let _ = std::fs::remove_dir_all(&dir);
 }

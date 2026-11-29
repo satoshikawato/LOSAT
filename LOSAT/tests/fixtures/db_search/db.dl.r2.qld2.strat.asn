@@ -1,0 +1,110 @@
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "delta_blast",
+    queries bioseq-set {
+      seq-set {
+        seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">qdd serpin fragment, kinase, serpin"
+                }
+              }
+            },
+            title "qdd serpin fragment, kinase, serpin"
+          },
+          inst {
+            repr raw,
+            mol aa,
+            length 1294,
+            seq-data ncbieaa "ENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQL
+RKALGLPWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAAT
+INNWAEEKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRMEGG
+DQRTKLTPATVMGLYQSKTPGEGEGGEGGGQFKIPSAIAVKSCCSKNATRRSPPSDSPYSLRPMKRLKKNNGEVGGKA
+PPPVTLRLREDYESTPYNFNRNKKKRPITIDENQFATLNPTYATDIIKKQQLPSVSAASVLRKHRANADTQYRKRFSH
+PNCAKFSTVNLKARDYTPLSVLRSHVKGPKHLKSSCDTVTETNVVKRNFSSIDKWVKLEKPPCYFAVAEADTNIAAGL
+ESPFHLIRQAAKLGLISDVQDVSSNYETIKQSCIDAKEKASKFLWSNNRTKQPPSSWWPVGFGSKNLSVLDTSPLLNW
+NRLCKNNGKGWIKTMSIDHMAKNVFKLSPGACESILEKKTTLLGEVTAQCKKWESYRRNIPVPAHVQPEYASQVVMIG
+PSELYLEVKVGVYYMLETGKVIKFMTDKEMYCEFVFETVFSHALEGRMKGAVGVRKMCVEGFCVEMDFAGISVIDVLN
+GDLKCKMDENVVQQPNPSTTSSKPAAELMQDHGSLCRMRDTLYGVRMLQATGRLPEGLQSKCKKPITDSISAIAIVGK
+MRERMLNQLPFVLVEIVNIVTRLSQQGLVNPDIKSDNIVIDGITGQPKMIDFGLIVPCKKYYNFKCWGTDERFFSNHP
+HTAPEFINSELCSETAMTFGLAYLLIDMLSILIKRTADLSANSIYTNIPFLSIVSKMYDQEKTNRPRAYEIAPVIGAC
+FPFKDNIAKLFQSPKHSLYSKKVKENNDFELDLYNQLAKWEPDERVVFSSLSIAWALALPYLGAKGETRHQLRKALGL
+PWLDDEGVHQAIKSLLWSLKDWEKGVHLKLARRLFVTKGLTAKEDFPDLAKNYYDAHVESVGFANPHAAAATINNWAE
+EKTRGKIKGLLSPGALDPGTRLVPVNAIDFKGKCKTPFGPELTVKRPFDVSEGHSVQVSMMYQYGKFRDAEDEHLDAQ
+ALELPDKGSDPSMLIMLPKEATGLAHLEEKPSAEKPDDLLWNLKEVEVEVYLPKFNIESSPDLKEALQALKITDLISP
+SAGLSSIWSDEPPYVSKAIHKAIIEVNHEGTEEAAATEVSIVSRRPSSPVEFNADRPILFLIVDDTTKTILFPGRV"
+          }
+        }
+      }
+    },
+    subject database "tests/db_search/delta/dbs",
+    algorithm-options {
+      {
+        name "EvalueThreshold",
+        value cutoff e-value { 1, 10, 1 }
+      },
+      {
+        name "InclusionThreshold",
+        value real { 2, 10, -3 }
+      },
+      {
+        name "PseudoCountWeight",
+        value integer 0
+      },
+      {
+        name "MaskAtHash",
+        value boolean FALSE
+      },
+      {
+        name "SegFiltering",
+        value boolean FALSE
+      },
+      {
+        name "WordThreshold",
+        value integer 11
+      },
+      {
+        name "WindowSize",
+        value integer 40
+      },
+      {
+        name "HitlistSize",
+        value integer 500
+      },
+      {
+        name "CompositionBasedStats",
+        value integer 1
+      },
+      {
+        name "SmithWatermanMode",
+        value boolean FALSE
+      },
+      {
+        name "GapTrigger",
+        value real { 22, 10, 0 }
+      },
+      {
+        name "DomainInclusionThreshold",
+        value real { 5, 10, -2 }
+      }
+    },
+    program-options {
+      {
+        name "RequiredStart",
+        value integer 1
+      },
+      {
+        name "RequiredEnd",
+        value integer 1293
+      }
+    }
+  }
+}

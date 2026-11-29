@@ -1,0 +1,188 @@
+PHIBLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set.
+           1 sequences; 5,000,056 total letters
+
+Results from round 1
+
+
+Query= pz_del1_q
+
+Length=175
+3 occurrence(s) of pattern: 
+C-W-H-X(1,2)-X at position(s) 1, 1, 171 of query sequence
+pattern probability=5.62999e-06
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                             326     3e-98
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                             324     1e-97
+
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pz_del1_s                                                              1.0    2.9  
+
+
+
+Significant alignments for pattern occurrence 1 at position 1
+
+> pz_del1_s
+Length=5000056
+
+ Score = -1.0 bits (-1),  Expect = 0.0
+ Identities = 176/177 (99%), Positives = 176/177 (99%), Gaps = 1/177 (1%)
+
+pattern           *****                                       
+Query    1        CWHWW-MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  43
+                  CWHWW MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  4999924
+
+Query    44       RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  87
+                  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT
+Sbjct    4999925  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  4999968
+
+Query    88       RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  131
+                  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS
+Sbjct    4999969  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  5000012
+
+Query    132      RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000013  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+
+ Score = 326 bits (856),  Expect = 3e-98
+ Identities = 175/176 (99%), Positives = 175/176 (99%), Gaps = 1/176 (1%)
+
+pattern           *****                                       
+Query    1        CWHWW-MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  43
+                  CWHWW MGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  4999924
+
+Query    44       RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  87
+                  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT
+Sbjct    4999925  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  4999968
+
+Query    88       RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  131
+                  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS
+Sbjct    4999969  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  5000012
+
+Query    132      RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000013  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+
+
+Significant alignments for pattern occurrence 2 at position 1
+
+> pz_del1_s
+Length=5000056
+
+ Score = 324 bits (851),  Expect = 1e-97
+ Identities = 174/176 (99%), Positives = 174/176 (99%), Gaps = 1/176 (1%)
+
+pattern           ******                                      
+Query    1        CWHWWM-GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  43
+                  CWHWW  GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST
+Sbjct    4999881  CWHWWWMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTST  4999924
+
+Query    44       RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  87
+                  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT
+Sbjct    4999925  RSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAFT  4999968
+
+Query    88       RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  131
+                  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS
+Sbjct    4999969  RPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPIS  5000012
+
+Query    132      RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  175
+                  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK
+Sbjct    5000013  RSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHKK  5000056
+
+
+ Score = 324 bits (850),  Expect = 1e-97
+ Identities = 174/177 (98%), Positives = 174/177 (98%), Gaps = 3/177 (2%)
+
+pattern           ******                                      
+Query    1        CWHWWM--GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTS  42
+                  CWHWW   GGEVLNNEGMPLAELKQETIPISRSESSESLNSLTS
+Sbjct    4999881  CWHWW-WMGGEVLNNEGMPLAELKQETIPISRSESSESLNSLTS  4999923
+
+Query    43       TRSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAF  86
+                  TRSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAF
+Sbjct    4999924  TRSSSSNRPKTYFDYDGKAFTRPSILTEHQLSVHQGLRAFQKAF  4999967
+
+Query    87       TRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPI  130
+                  TRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPI
+Sbjct    4999968  TRPSILTEHQLSVHQGLRAFQMGGEVLNNEGMPLAELKQETIPI  5000011
+
+Query    131      SRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHK  174
+                  SRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHK
+Sbjct    5000012  SRSESSESLNSLTSTRSSSSNRPKTYFDYDGKAFTRPSILCWHK  5000055
+
+Query    175      K  175
+                  K
+Sbjct    5000056  K  5000056
+
+
+
+
+Significant alignments for pattern occurrence 3 at position 171
+
+> pz_del1_s
+Length=5000056
+
+ Score =  1.0 bits (1),  Expect = 2.9
+ Identities = 6/17 (35%), Positives = 7/17 (41%), Gaps = 6/17 (35%)
+
+pattern                      ******
+Query    160      DGKAFTRPSILCWH-KK  175
+                  DG+ F      CWH   
+Sbjct    4999875  DGEEFD-----CWHWWW  4999886
+
+
+ Score =  1.0 bits (1),  Expect = 2.9
+ Identities = 6/16 (38%), Positives = 7/16 (44%), Gaps = 5/16 (31%)
+
+pattern                      *****
+Query    160      DGKAFTRPSILCWHKK  175
+                  DG+ F      CWH  
+Sbjct    4999875  DGEEFD-----CWHWW  4999885
+
+
+
+
+Lambda      K        H        a         alpha
+   0.270   0.0470     1.00     0.00     0.00 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.270   0.0470     1.00     0.00     0.00     0.00 
+
+Effective search space used: 5000051
+
+
+  Database: User specified sequence set.
+    Posted date:  Unknown
+  Number of letters in database: 5,000,056
+  Number of sequences in database:  1
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

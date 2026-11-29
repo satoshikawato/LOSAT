@@ -82,11 +82,11 @@ fn init_config_finds_fmtcfg_then_ncbi() {
 }
 
 #[test]
-fn the_local_id_url_and_the_debug_line_are_ncbis() {
+fn the_local_id_url_and_call_posts_are_ncbis() {
     // NCBI BLAST+ 2.17.0 `-html` with `T/t4/rc/localid/.ncbirc` (probes `bp.di.f0.rc_localid.h`,
-    // `bp.s.f0.rc_localid.h`) and `GETURL_DEBUG=1` (`bp.di.f0.env_geturl.h`: one line).
+    // `bp.s.f0.rc_localid.h`).
     let ncbirc = b"[LOCAL_ID]\nTOOL_URL=http://local.example/<@seq_id@>?db=<@db_name@>&taxid=<@taxid@>&p=<@protocol@>&t=<@title@>\n";
-    let config = InitConfig::of("blastp", Some((".ncbirc".into(), ncbirc.to_vec())), true).unwrap();
+    let config = InitConfig::of("blastp", Some((".ncbirc".into(), ncbirc.to_vec()))).unwrap();
     assert_eq!(
         config.local_id_url(b"s3_local_identifier", b"../../../t2/db/ps_ids", 9606).unwrap(),
         b"http://local.example/s3_local_identifier?db=..%2F..%2F..%2Ft2%2Fdb%2Fps_ids&taxid=9606&p=https:&t=s3_local_identifier"
@@ -99,43 +99,40 @@ fn the_local_id_url_and_the_debug_line_are_ncbis() {
         config.map_protocol(b"<@protocol@>//x").unwrap(),
         b"https://x"
     );
-    // The run's first call writes the debug line, the others nothing (`call_posts`, which the
-    // report's writer asks at each id URL in the report's order).
-    assert_eq!(
-        config.call_posts(0),
-        (Vec::new(), b"REGISTRY: .ncbirc\n".to_vec())
+    assert_eq!(config.call_posts(0), Vec::<u8>::new());
+    // With a repeated entry, each report's first call writes the post, its later calls nothing
+    // (`call_posts`, which the report's writer asks at each id URL in the report's order; line RG
+    // T4a2 fix round 2, review c C3: formats 0 and 0).
+    let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
+    let with_post = InitConfig::of("blastp", Some((".ncbirc".into(), repeated.to_vec()))).unwrap();
+    let warning = b"Warning: (110.8) [blastp] Found multiple [BLASTFMTUTIL] PROTOCOL settings; using the one from line 3\n".to_vec();
+    assert_eq!(with_post.call_posts(0), warning);
+    assert!(
+        with_post.call_posts(0).is_empty(),
+        "second call for index 0"
     );
-    assert_eq!(config.call_posts(0), Default::default());
-    // Each report of a call of several formats has its first call, as a run of its format alone
-    // (line RG T4a2 fix round 2, review c C3: formats 0 and 0).
-    assert_eq!(
-        config.call_posts(2),
-        (Vec::new(), b"REGISTRY: .ncbirc\n".to_vec())
+    assert_eq!(with_post.call_posts(2), warning);
+    assert!(
+        with_post.call_posts(2).is_empty(),
+        "second call for index 2"
     );
-    assert_eq!(config.call_posts(2), Default::default());
-    assert_eq!(
-        config.call_posts(1),
-        (Vec::new(), b"REGISTRY: .ncbirc\n".to_vec())
-    );
-    assert_eq!(config.call_posts(0), Default::default());
-    // Without a file: no URL, no line (`env_geturl_none`); `PROTOCOL` of the file, an empty one
-    // too, else `https:`.
-    let none = InitConfig::of("blastp", None, true).unwrap();
+    assert_eq!(with_post.call_posts(1), warning);
+    assert!(with_post.call_posts(0).is_empty(), "later call for index 0");
+    // Without a file: no URL, no posts; `PROTOCOL` of the file, an empty one too, else `https:`.
+    let none = InitConfig::of("blastp", None).unwrap();
     assert_eq!(none.local_id_url(b"Subject_1", b"", 0).unwrap(), b"");
     assert_eq!(none.map_protocol(b"<@protocol@>//x").unwrap(), b"https://x");
-    assert_eq!(none.call_posts(0), Default::default());
+    assert_eq!(none.call_posts(0), Vec::<u8>::new());
     let empty = InitConfig::of(
         "blastp",
         Some(("f".into(), b"[blastfmtutil]\nprotocol=\n".to_vec())),
-        false,
     )
     .unwrap();
     assert_eq!(empty.map_protocol(b"<@protocol@>//x").unwrap(), b"//x");
-    assert_eq!(empty.call_posts(0), Default::default());
+    assert_eq!(empty.call_posts(0), Vec::<u8>::new());
     assert!(InitConfig::of(
         "blastp",
         Some(("f".into(), b"[NCBI]\n.Inherits=g\n".to_vec())),
-        false
     )
     .is_err());
 }
@@ -148,12 +145,11 @@ fn a_malformed_init_config_file_throws_at_each_id() {
     let config = InitConfig::of(
         "blastp",
         Some(("bad.rc".into(), b"this line has no equals sign\n".to_vec())),
-        true,
     )
     .unwrap();
     for _ in 0..2 {
         // Each call posts the read's posts (none for this file) and throws.
-        assert_eq!(config.call_posts(0), Default::default());
+        assert_eq!(config.call_posts(0), Vec::<u8>::new());
         let error = config.map_protocol(b"<@protocol@>").unwrap_err();
         let exception = crate::ncbi_exception::NcbiException::of_io_error(&error).unwrap();
         // NCBI's report in LOSAT's words (`crate::wording::losat_text`).
@@ -189,8 +185,8 @@ fn a_registry_read_posts_as_ncbi() {
 // file of mode 000, a broken link and an empty file (probes `T/t4/fix2/out/c1.*`, the five programs
 // with `-html` and outfmt 18 with and without it): a directory posts `Error reading the registry
 // after line 1` at every read of the formatter and is no file of `InitConfig` (`CFile::Exists`);
-// mode 000 posts nothing, and `InitConfig` names it in its `GETURL_DEBUG` line with the default
-// links (rc 0); a broken link is no file; an empty file posts nothing and is `InitConfig`'s file.
+// mode 000 posts nothing and `InitConfig` uses the default links (rc 0); a broken link is no file;
+// an empty file posts nothing and is `InitConfig`'s file.
 // Mode 000 cannot be committed as a fixture: this test makes it (and skips it in a process that
 // reads such a file anyway, as root does).
 #[cfg(unix)]
@@ -205,22 +201,16 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
     std::fs::create_dir_all(&directory).unwrap();
     let path = |name: &str| directory.join(name);
     let failed = b"Error: (110.4) [blastp] Error reading the registry after line 1: \n".to_vec();
-    let line = |name: &str| {
-        let mut line = b"REGISTRY: ".to_vec();
-        line.extend_from_slice(path(name).as_os_str().as_encoded_bytes());
-        line.push(b'\n');
-        line
-    };
     let init_config = |name: &str| {
         let found = path(name).is_file().then(|| path(name).into_os_string());
-        InitConfig::read_file("blastp", found, true).unwrap()
+        InitConfig::read_file("blastp", found).unwrap()
     };
 
     // No file and a broken link: the stream does not open.
     assert_eq!(read_stream(&path("none")), Ok(None));
     std::os::unix::fs::symlink(path("missing"), path("broken")).unwrap();
     assert_eq!(read_stream(&path("broken")), Ok(None));
-    assert_eq!(init_config("broken").call_posts(0), Default::default());
+    assert_eq!(init_config("broken").call_posts(0), Vec::<u8>::new());
 
     // An empty file: an empty registry, no posts; `InitConfig`'s file.
     std::fs::write(path("empty"), b"").unwrap();
@@ -228,10 +218,7 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
         read_stream(&path("empty")),
         Ok(Some(RegistryRead::default()))
     );
-    assert_eq!(
-        init_config("empty").call_posts(0),
-        (Vec::new(), line("empty"))
-    );
+    assert_eq!(init_config("empty").call_posts(0), Vec::<u8>::new());
 
     // A directory opens and fails at its first read: each read of the formatter posts.
     std::fs::create_dir(path("dir")).unwrap();
@@ -241,9 +228,9 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
     let ncbirc = FormatterNcbirc::of_read("blastp", Ok(Some(dir.clone()))).unwrap();
     assert_eq!(ncbirc.posts(), failed);
     assert_eq!(ncbirc.protocol().unwrap(), b"https:");
-    assert_eq!(init_config("dir").call_posts(0), Default::default());
+    assert_eq!(init_config("dir").call_posts(0), Vec::<u8>::new());
 
-    // Mode 000: the stream does not open; `InitConfig` keeps an empty registry and names it.
+    // Mode 000: the stream does not open; `InitConfig` keeps an empty registry.
     std::fs::write(path("noperm"), b"[BLASTFMTUTIL]\nPROTOCOL=http:\n").unwrap();
     std::fs::set_permissions(path("noperm"), std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::File::open(path("noperm")).is_err() {
@@ -253,7 +240,7 @@ fn the_formatter_reads_its_files_as_ncbis_stream() {
             config.map_protocol(b"<@protocol@>//x").unwrap(),
             b"https://x"
         );
-        assert_eq!(config.call_posts(0), (Vec::new(), line("noperm")));
+        assert_eq!(config.call_posts(0), Vec::<u8>::new());
         let ncbirc = FormatterNcbirc::of_read("blastp", read_stream(&path("noperm"))).unwrap();
         assert!(ncbirc.posts().is_empty());
     }

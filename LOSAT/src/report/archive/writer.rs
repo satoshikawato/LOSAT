@@ -140,20 +140,29 @@ pub struct BatchArchive<'a> {
     pub round: Option<ArchiveRound>,
 }
 
-// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-271
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-276
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496,540-544
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
-/// What psiblast's archive of one round sets in its request beyond the run's (`WriteArchive` with
-/// the round's number, after the round's search): the `Web_StepNumber` format option is the round's
-/// number with `-db` (`BlastBuildArchive`'s `num_iters`; the bl2seq archive of `-subject` has
-/// none), and a PSSM search's set-up leaves its own composition-based mode in the options
-/// (`PsiBlastSetupScoreBlock` resets 2 and 3 to 1 for the query's later rounds;
-/// `algorithm::psiblast::in_pssm::position_based_mode`).
+/// What psiblast's and deltablast's archive of one round sets in its request beyond the run's
+/// (`WriteArchive` with the round's number, after the round's search): the `Web_StepNumber` format
+/// option is the round's number with `-db` (`BlastBuildArchive`'s `num_iters`; the bl2seq archive
+/// of `-subject` has none), a PSSM search's set-up leaves its own composition-based mode in the
+/// options (`PsiBlastSetupScoreBlock` resets 2 and 3 to 1 for the query's later rounds;
+/// `algorithm::psiblast::in_pssm::position_based_mode`), and `takes_messages` records whether the
+/// application passes its saved messages into `WriteArchive` and calls `ResetMessages` after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchiveRound {
-    /// `itr.GetIterationNumber()`, from 1.
+    /// `itr.GetIterationNumber()`, from 1 (0 for one-round deltablast).
     pub number: i32,
     /// The `CompositionBasedStats` option of a PSSM search (`None`: the command line's).
     pub comp_based_stats: Option<i32>,
+    /// Whether the archive takes the messages saved since the last archive and calls
+    /// `ResetMessages` after it returns: psiblast's rounds and deltablast's round 1
+    /// (`WriteArchive` with the handler's messages, then `ResetMessages`); deltablast's later
+    /// rounds (`deltablast_app.cpp:540-544`) write none and do not reset, leaving prior messages
+    /// and posts made during the write (including `Close`'s 802.4 when only `Close` fails) for
+    /// the next archive or the error archive (`write_error_archive`).
+    pub takes_messages: bool,
 }
 
 /// What the `EffectiveSearchSpace` option of a searched batch reads of the batch's context 0
@@ -536,8 +545,14 @@ struct BatchRequest<'a> {
 }
 
 impl RequestSource for BatchRequest<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:536-561
+    // A PSSM request switches `service` (including deltablast's `"delta_blast"`) to `"psi"`.
     fn program_and_service(&self) -> (&str, &str) {
-        (self.request.program, self.request.service)
+        if matches!(self.batch.queries, RequestQueries::Pssm(_)) {
+            (self.request.program, "psi")
+        } else {
+            (self.request.program, self.request.service)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-617,648-655
@@ -894,6 +909,15 @@ fn write_error_document<E: Encoder>(out: &mut ArchiveOut<'_, E>, messages: &[Mes
 /// as NCBI writes them: each after the bytes of the document that NCBI's buffer had written to
 /// the output by then (`Traced::posting`; NCBI's `cerr` is tied to `cout`).
 ///
+/// The messages are NCBI's one list of the application's saved posts (`CBlastAppDiagHandler`):
+/// when `ArchiveRound::takes_messages` is true (every search program and deltablast's round 1),
+/// the archive holds a copy of the list, posts made while the archive is written are saved after
+/// it, and the application's `ResetMessages` after a written archive empties it; where the write
+/// throws, the list keeps the archive's messages and those posts for the error archive. When
+/// `takes_messages` is false (deltablast's PSSM rounds 2+), NCBI omits the messages argument and
+/// skips `ResetMessages`, so the archive holds no messages and earlier messages plus any posts
+/// made during the write (including `Close`'s 802.4 when only `Close` fails) remain in the list.
+///
 /// The archive is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`, `CBlastFormat::PrintArchive`: the archive inserted with `MSerial_AsnText`),
 /// then `~CObjectOStream`'s flush. LOSAT inserts it in large parts; where one fails at the device,
@@ -907,8 +931,40 @@ pub fn write_archive<A: AlignSource>(
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     use crate::report::ostream::Site;
-    let messages = handle.take_messages();
-    sink.site(Site::Serial { whole: true })?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:305-306
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:281-282
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:284-285
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:295-296,331-332
+    // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:198-199
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:270-276,358-364
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:218-219
+    // NCBI reference (598d8ae6): c++/src/app/blast/rpstblastn_app.cpp:212-213
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:361-362,494-496,540-544
+    // Every search application passes its saved messages into `WriteArchive` and empties them
+    // with `ResetMessages` after it returns, except deltablast's PSSM rounds (round 2 and later
+    // in `DoPsiBlastIterations`), which omit the messages argument and do not call
+    // `ResetMessages`.
+    let takes_messages = batch.round.is_none_or(|round| round.takes_messages);
+    let messages = if takes_messages {
+        handle.take_messages()
+    } else {
+        Vec::new()
+    };
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:265-276
+    // NCBI's exception leaves `WriteArchive` before the application's `ResetMessages` (a failed
+    // write of the device, or the throw of its stream at a `NULL` list element,
+    // `encoder::NullElement`): the archive's messages are saved still, in their order, and after
+    // them the posts made while it was written before the throw (`post_replaced`; NCBI's handler
+    // saves every post, blast_aux.cpp:1155-1172), for the error archive (`PrintErrorArchive` of
+    // the application's `CATCH_ALL`).
+    let failed = |error: anyhow::Error| {
+        if takes_messages {
+            handle.restore_messages(messages.clone());
+        }
+        error
+    };
+    sink.site(Site::Serial { whole: true })
+        .map_err(|error| failed(error.into()))?;
     // The object and `Close`'s flush: where a device write of either fails, NCBI's pieces of the
     // object decide NCBI's end (LOSAT writes the archive in pieces of its own).
     let written = write_archive_object(handle, batch, aligns, &messages, sink, diagnostics)
@@ -918,21 +974,29 @@ pub fn write_archive<A: AlignSource>(
         .err()
         .and_then(|error| error.downcast_ref::<std::io::Error>())
         .is_some_and(crate::report::ostream::is_undecided_report_write_failure);
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:265-276
-    // NCBI's exception leaves `WriteArchive` before the application's `ResetMessages` (a failed
-    // write of the device, or the throw of its stream at a `NULL` list element,
-    // `encoder::NullElement`): the archive's messages are saved still, in their order, for the
-    // error archive (`PrintErrorArchive` of the application's `CATCH_ALL`).
-    let failed = |error: anyhow::Error| {
-        handle.restore_messages(messages.clone());
-        error
-    };
     if undecided {
-        let pieces = archive_pieces(handle, batch, aligns, &messages)?;
+        let pieces = archive_pieces(handle, batch, aligns, &messages).map_err(failed)?;
         sink.resolve_object(&pieces)
             .map_err(|error| failed(error.into()))?;
+        if !takes_messages {
+            // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
+            // Only `Close`'s flush failed (`resolve_object` posted 802.4 and returned without
+            // throwing): without `ResetMessages`, NCBI's handler keeps that 802.4 post in the
+            // list for the next archive or end-of-run error archive.
+            handle.post(
+                super::ERROR,
+                crate::report::ostream::cannot_close_post(handle.request().application).as_bytes(),
+            );
+        }
     } else {
         written.map_err(failed)?;
+    }
+    if takes_messages {
+        // `WriteArchive` returned (also where only `Close`'s flush failed): `ResetMessages` drops
+        // the posts made while the archive was written.
+        drop(handle.take_messages());
     }
     sink.site(Site::Report)?;
     Ok(())
@@ -1010,8 +1074,14 @@ fn write_archive_object<A: AlignSource>(
                 ));
             }
             let request = handle.request();
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1099
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+            // `WriteArchive` sets `Web_StepNumber` only for a database search with a non-zero
+            // iteration number (deltablast passes 0 for one round, and the iteration number when
+            // running multiple iterations).
             round_request = super::ArchiveRequest {
-                step_number: request.database.is_some().then_some(round.number),
+                step_number: (request.database.is_some() && round.number != 0)
+                    .then_some(round.number),
                 ..request.clone()
             };
             &round_request

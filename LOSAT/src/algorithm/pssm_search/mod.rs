@@ -13,7 +13,6 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2826
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:113-126
 
-pub(crate) mod annot_index;
 pub(crate) mod evalue;
 pub(crate) mod gapalign;
 pub(crate) mod in_pssm;
@@ -25,6 +24,7 @@ pub(crate) mod traceback0;
 pub(crate) mod ungapped;
 
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::objmgr::annot_index;
 use crate::stats::KarlinParams;
 
 /// The statistical values of a PSSM's `finalData`, each `None` where NCBI's getter gives
@@ -382,30 +382,6 @@ impl PsiSearch {
     /// not stop before the search (`stop_before_search`, `strategy` and `database` as there).
     pub(crate) fn searches(&self, strategy: bool, database: bool) -> bool {
         self.joins_scope() && self.stop_before_search(strategy, database).is_none()
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-262 (round 1's files)
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:150-168 (the archive)
-    /// Whether the run writes the PSSM that the application read into a file of NCBI's object
-    /// streams, where a list element stated as NULL meets their check: the search strategy's
-    /// request (`request`, written before the stops that follow NCBI's check of the PSSM,
-    /// `PssmQueryStop::after_request`), psiblast's `-out_pssm` of round 1 (`out_pssm`, before the
-    /// query set-up's stop, `PssmQueryStop::after_round_files`) and the archive of a database
-    /// search (`archive`: psiblast's outfmt 11, after the search; with `-subject` NCBI stops at it,
-    /// `blastp::report_write::psi_archive`). None of them where the query does not join NCBI's
-    /// scope (`joins_scope`). `strategy` and `database` are as for `stop_before_search`.
-    pub(crate) fn writes_pssm_as_read(
-        &self,
-        strategy: bool,
-        database: bool,
-        out_pssm: bool,
-        archive: bool,
-    ) -> bool {
-        let stop = self.stop_before_search(strategy, database);
-        self.joins_scope()
-            && (self.request.is_some()
-                || (out_pssm && stop.as_ref().is_none_or(PssmQueryStop::after_round_files))
-                || (archive && database && stop.is_none()))
     }
 
     /// The query that NCBI's scope holds for the PSSM of `-in_pssm`: the PSSM's Bioseq, which

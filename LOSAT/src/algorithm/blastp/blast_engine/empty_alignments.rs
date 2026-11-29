@@ -190,6 +190,7 @@ pub(super) fn refuse_merge_frees(
             q_idx,
             &rows,
             subject_titles,
+            &[],
             joins,
         )? {
             anyhow::bail!(UNPORTED_ANCHORED_FREE);

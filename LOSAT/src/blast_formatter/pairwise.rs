@@ -121,13 +121,42 @@ pub(super) struct PairwiseInputs<'a> {
 
 /// One query's Seq-aligns as the report reads them, and its per-query subject runs
 /// (`CDisplaySeqalign`'s and `CShowBlastDefline`'s grouping, showalign.cpp:1972-1975): each entry
-/// of `runs` is the source index (`Subjects::sources`) for that query-local subject index `s_idx`.
+/// of `runs` is the key of the subject (`RunSubject::key`: the source index, `Subjects::sources`,
+/// or after the sources an unheld Seq-align id's) for that query-local subject index `s_idx`.
 struct PlannedQuery<'a> {
     aligns: Vec<(ReadAlign<'a>, u32)>,
     runs: Vec<u32>,
 }
 
-/// The values of one source as the writers read them (by source index).
+/// The subject of a run of a query's Seq-aligns: a source of the object's subjects
+/// (`Subjects::sources`, by index), or a Seq-align id that no Bioseq of an object without a
+/// database holds (`ScopeBioseqs::holds_none`), by its index among the object's such ids: NCBI's
+/// scope gets an empty Bioseq handle for it, read as LOSAT's search programs read a database
+/// sequence whose Bioseq the scope does not get (`ParsedSubject::of_unheld_id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RunSubject {
+    Source(usize),
+    Unheld(usize),
+}
+
+impl RunSubject {
+    /// The subject's key among the object's `sources` sources, then its unheld ids: its index in
+    /// `SourceShown`s (`run_source`).
+    fn key(self, sources: usize) -> u32 {
+        (match self {
+            RunSubject::Source(at) => at,
+            RunSubject::Unheld(at) => sources + at,
+        }) as u32
+    }
+}
+
+/// The source of the subject of key `key` (`RunSubject::key`) among `sources`; `None` for an
+/// unheld Seq-align id (`RunSubject::Unheld`), which has no letters, no record and no OID.
+fn run_source(sources: &[SubjectSource], key: u32) -> Option<&SubjectSource> {
+    sources.get(key as usize)
+}
+
+/// The values of one subject as the writers read them (by key, `RunSubject::key`).
 struct SourceShown {
     title: Arc<[u8]>,
     parsed: Option<Arc<ParsedSubject>>,
@@ -241,14 +270,18 @@ pub(super) fn print_object(
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
     // Seq-align whose Seq-ids do not read (`ids_stop`): the report ends in that query's, after
-    // the queries before it.
+    // the queries before it. The Seq-align ids that no Bioseq of an object without a database
+    // holds (`ScopeBioseqs::holds_none`) are subjects of their own (`RunSubject::Unheld`), once
+    // each, which the prefetch did not load either (`prefetch_subjects`).
     let mut planned: Vec<PlannedQuery<'_>> = Vec::with_capacity(sets.len());
+    let mut planned_runs: Vec<Vec<RunSubject>> = Vec::with_capacity(sets.len());
+    let mut unheld: Vec<ParsedSeqId> = Vec::new();
     let mut stopped: Option<(usize, anyhow::Error)> = None;
     'queries: for (q, set) in sets.iter().enumerate() {
         let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
         let mut aligns = Vec::with_capacity(all.len());
-        let mut runs: Vec<u32> = Vec::new();
-        let mut previous: Option<(&ParsedSeqId, usize)> = None;
+        let mut runs: Vec<RunSubject> = Vec::new();
+        let mut previous: Option<(&ParsedSeqId, RunSubject)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
         for align in all {
@@ -279,7 +312,17 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let source = subjects.index_of(inputs, &scope, id, PAIRWISE_FORMATS)?;
+            let source = if inputs.database.is_none() && scope.holds_none(id) {
+                RunSubject::Unheld(match unheld.iter().position(|seen| seen == id) {
+                    Some(at) => at,
+                    None => {
+                        unheld.push(id.clone());
+                        unheld.len() - 1
+                    }
+                })
+            } else {
+                RunSubject::Source(subjects.index_of(inputs, &scope, id, PAIRWISE_FORMATS)?)
+            };
             let s_idx = match previous {
                 Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => runs.len() - 1,
                 Some((_, previous_source)) if previous_source == source => {
@@ -289,7 +332,7 @@ pub(super) fn print_object(
                     ))
                 }
                 _ => {
-                    runs.push(source as u32);
+                    runs.push(source);
                     runs_before += 1;
                     runs.len() - 1
                 }
@@ -297,7 +340,18 @@ pub(super) fn print_object(
             previous = Some((id, source));
             aligns.push((align, s_idx as u32));
         }
-        planned.push(PlannedQuery { aligns, runs });
+        planned.push(PlannedQuery {
+            aligns,
+            runs: Vec::new(),
+        });
+        planned_runs.push(runs);
+    }
+    // The keys of the runs' subjects, the unheld ids' after every source (`RunSubject::key`).
+    for (pq, runs) in planned.iter_mut().zip(planned_runs) {
+        pq.runs = runs
+            .into_iter()
+            .map(|run| run.key(subjects.sources.len()))
+            .collect();
     }
 
     // The values of each source as the writers show them, checked as the search programs check
@@ -312,7 +366,7 @@ pub(super) fn print_object(
     )?;
     let db = inputs.database.map(|(_, db)| db);
     let taxdb_found = db.is_some_and(|db| inputs.taxdb.found(db));
-    let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len());
+    let mut shown: Vec<SourceShown> = Vec::with_capacity(subjects.sources.len() + unheld.len());
     for (at, source) in subjects.sources.iter().enumerate() {
         shown.push(source_shown(
             source,
@@ -325,6 +379,18 @@ pub(super) fn print_object(
             formatting.show_gis,
         )?);
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
+    // The unheld ids, after the sources (`RunSubject::key`): an empty Bioseq handle, of no title,
+    // length, source or OID.
+    shown.extend(unheld.iter().map(|id| SourceShown {
+        title: Arc::from(&b""[..]),
+        parsed: Some(Arc::new(
+            ParsedSubject::of_unheld_id(id).showing_gis(formatting.show_gis),
+        )),
+        source: SourceTaxname::Unnamed,
+        length: 0,
+        oid: None,
+    }));
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:913-917
     // Every subject of a query may print a description line (a superset of those that the
     // counts show: the refusal is the same); checked once per unique subject source.
@@ -972,14 +1038,16 @@ fn validate_object_hits<'r>(
     for (q, pq) in planned.iter().enumerate() {
         for (align, s_idx) in &pq.aligns {
             let source_at = pq.runs[*s_idx as usize] as usize;
-            let source = &sources[source_at];
+            let source = run_source(sources, pq.runs[*s_idx as usize]);
             let ds = align.pair_dense_seg().map_err(read_stop)?;
             let range = subject_range(&ds);
             check_read((0, q))?;
-            match *source {
-                SubjectSource::Bioseq(at) => check_read((1, at))?,
-                SubjectSource::Query(at) => check_read((0, at))?,
-                SubjectSource::Database { ordinal, .. } => {
+            match source {
+                Some(&SubjectSource::Bioseq(at)) => check_read((1, at))?,
+                Some(&SubjectSource::Query(at)) => check_read((0, at))?,
+                // An unheld id's empty Bioseq handle: no letters are read.
+                None => {}
+                Some(&SubjectSource::Database { ordinal, .. }) => {
                     if let (Some((from, to)), Some(db)) = (range, db) {
                         if db.seqtype() == SeqType::Protein {
                             if !checked_prot[source_at] {
@@ -1008,7 +1076,8 @@ fn validate_object_hits<'r>(
                 }
             }
             let core = hsp_core(align, &ds, nucleotide, scratch).map_err(read_stop)?;
-            if core.aln.width(0) == 3 || core.aln.width(1) == 3 {
+            let translated = core.aln.width(0) == 3 || core.aln.width(1) == 3;
+            if let Some(source) = source.filter(|_| translated) {
                 let plus = pair_plus(ds.strands, ds.first_minus);
                 let row_letters = letters
                     .letters(range, Some(plus), codes, scope, inputs, source, q)
@@ -1031,11 +1100,12 @@ fn validate_object_hits<'r>(
         }
         let mut q_hits: Vec<PairwiseHit> = Vec::new();
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
+        let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         for (q, pq) in planned.iter().enumerate() {
             let has_self_hit = pq
                 .runs
                 .iter()
-                .any(|&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q));
+                .any(|&at| matches!(run_source(sources, at), Some(&SubjectSource::Query(idx)) if idx == q));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
             if !has_self_hit && !check_frees {
                 continue;
@@ -1046,6 +1116,8 @@ fn validate_object_hits<'r>(
                     .iter()
                     .map(|&at| Arc::clone(&shown[at as usize].title)),
             );
+            q_run_parsed.clear();
+            q_run_parsed.extend(pq.runs.iter().map(|&at| shown[at as usize].parsed.clone()));
             build_query_hits(
                 q,
                 pq,
@@ -1071,6 +1143,7 @@ fn validate_object_hits<'r>(
                 sources,
                 &q_hits,
                 &q_subject_titles,
+                &q_run_parsed,
                 nucleotide,
                 check_frees,
                 has_self_hit,
@@ -1107,7 +1180,6 @@ fn build_query_hits<'r>(
     let query_length = usize::try_from(queries[q].length).unwrap_or(0);
     for (align, s_idx) in &pq.aligns {
         let source_at = pq.runs[*s_idx as usize] as usize;
-        let source = &sources[source_at];
         let ds = align.pair_dense_seg().map_err(read_stop)?;
         let context = HitContext {
             nucleotide,
@@ -1116,7 +1188,9 @@ fn build_query_hits<'r>(
             subject_length: shown[source_at].length,
             title: &shown[source_at].title,
         };
-        let hit = if with_rows {
+        // An unheld id's HSPs have no rows: their alignments are NCBI's skipped lines.
+        let source = run_source(sources, source_at as u32).filter(|_| with_rows);
+        let hit = if let Some(source) = source {
             let range = subject_range(&ds);
             let plus = pair_plus(ds.strands, ds.first_minus);
             let row_letters = letters
@@ -1245,7 +1319,7 @@ fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8
 impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         self.q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(self.sources[at as usize], SubjectSource::Query(q) if q == q_idx),
+            |&at| matches!(run_source(self.sources, at), Some(&SubjectSource::Query(q)) if q == q_idx),
         )
     }
 
@@ -1256,11 +1330,15 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
+        // The section leaves an unheld id's HSPs out (`ParsedSubject::scope_finds_none`).
+        let Some(source) = run_source(self.sources, at as u32) else {
+            unreachable!("an unheld id's letters are never read")
+        };
         let mut cache = self
             .cache
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match self.sources[at] {
+        match *source {
             SubjectSource::Database { ordinal, .. } => {
                 let db = self.db.expect("a database subject");
                 if db.seqtype() == SeqType::Protein {
@@ -1330,7 +1408,10 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
         let at = self.q_runs[s_idx as usize] as usize;
-        match self.sources[at] {
+        let Some(source) = run_source(self.sources, at as u32) else {
+            unreachable!("the section leaves an unheld id's HSPs out")
+        };
+        match *source {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(
                 self.shown[at].parsed.as_deref(),
                 self.shown[at].oid.expect("a database subject's OID"),
@@ -1381,6 +1462,7 @@ fn refuse_anchored_aborts(
     sources: &[SubjectSource],
     hits: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<ParsedSubject>>],
     nucleotide: bool,
     check_frees: bool,
     has_self_hit: bool,
@@ -1388,7 +1470,7 @@ fn refuse_anchored_aborts(
     let io_error = |error: io::Error| anyhow::Error::from(error);
     let is_query = |s_idx: u32| {
         q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(sources[at as usize], SubjectSource::Query(idx) if idx == q),
+            |&at| matches!(run_source(sources, at), Some(&SubjectSource::Query(idx)) if idx == q),
         )
     };
     let aborts = if !has_self_hit {
@@ -1402,7 +1484,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query),
+            |group| blastn_section_hsps(num_alignments, group, (parsed, None), is_query),
         )
         .map_err(io_error)?
     } else {
@@ -1413,6 +1495,7 @@ fn refuse_anchored_aborts(
             q,
             hits,
             subject_titles,
+            parsed,
             is_query,
         )
         .map_err(io_error)?
@@ -1431,6 +1514,7 @@ fn refuse_anchored_aborts(
             q,
             hits,
             subject_titles,
+            parsed,
             |_, _| false,
         )
         .map_err(io_error)?

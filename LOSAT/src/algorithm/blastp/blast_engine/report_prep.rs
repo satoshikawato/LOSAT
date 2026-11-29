@@ -1256,6 +1256,7 @@ pub(super) fn refuse_unreportable(
                 q_idx,
                 &rows,
                 subject_titles,
+                &[],
                 |s_idx| {
                     subject_records.get(s_idx as usize).is_some_and(|subject| {
                         crate::report::query_anchored::subject_is_query_record(record, subject)

@@ -4188,6 +4188,43 @@ impl ParsedSubject {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+    /// The subject of a Seq-align id `id` that no Bioseq of blast_formatter's scope holds (an
+    /// object without a database whose queries and `-subject` Bioseqs have no such id): its
+    /// Bioseq handle is empty (`scope_finds_none`), so that the pairwise reports show it as a
+    /// database sequence whose Bioseq the scope does not get, with no letters and no title read:
+    /// outfmt 0 `Unknown` and `no longer exists in database...alignment skipped`, outfmt 1 to 4
+    /// without its HSPs (NCBI BLAST+ 2.17.0, probe of line RG-F3 5A2-4). Its one definition line
+    /// holds the id alone, whose description id the refusals measure (`thrown_description`).
+    pub fn of_unheld_id(id: &ParsedSeqId) -> Self {
+        Self {
+            set: DeflineSet {
+                deflines: vec![BlastDefline {
+                    ids: vec![id.clone()],
+                    ..BlastDefline::default()
+                }],
+                utf8: false,
+            },
+            alignment_id: id.clone(),
+            target: 0,
+            described: 0,
+            unfetchable: false,
+            resolution: ScopeResolution::default(),
+            scope_finds_none: true,
+            load_throws: false,
+            sequence: None,
+            show_gis: false,
+            source: SourceTaxname::Unnamed,
+            record: false,
+            local_record: false,
+            use_this_seqid: Vec::new(),
+            saccver: std::sync::OnceLock::new(),
+            query_scope_keys: std::sync::OnceLock::new(),
+            skipped_id: std::sync::OnceLock::new(),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:482-498
     /// Whether the outfmt 0, XML and archive reports show this `-subject` record as one read
     /// without `-parse_deflines` (a local id `Subject_N`, `BelievedIds::subject_local`); its

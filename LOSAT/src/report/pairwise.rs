@@ -4052,7 +4052,10 @@ fn blastx_anchored_stop(
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
-/// BLASTP `-subject` search (`section_aborts` of `blastp_section_aborts`).
+/// BLASTP `-subject` search (`section_aborts` of `blastp_section_aborts`). `parsed`: the subjects
+/// with parsed Seq-ids by subject index, of which the section leaves out those whose Bioseq the
+/// scope does not get (`section_hsps`; blast_formatter's unheld ids, none of a search's).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blastp_section_aborts(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4060,6 +4063,7 @@ pub(crate) fn blastp_section_aborts(
     q_idx: usize,
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     is_query: impl Fn(u32) -> bool,
 ) -> io::Result<bool> {
     section_aborts(
@@ -4070,7 +4074,7 @@ pub(crate) fn blastp_section_aborts(
         rows,
         subject_titles,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query),
+        |group| blastp_section_hsps(num_alignments, group, (parsed, None), &is_query),
     )
 }
 
@@ -4078,7 +4082,8 @@ pub(crate) fn blastp_section_aborts(
 /// `-ungapped` search frees a segment that it still reads (`query_anchored::section_frees`, which
 /// NCBI BLAST+ crashes on): an HSP of length 0 among the section's aligned subjects, `rows` the
 /// rows of the call's hits in the final order and `joins` the copies of one database record
-/// (`blastp_report_group`).
+/// (`blastp_report_group`); `parsed` as `blastp_section_aborts` reads it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn blastp_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
@@ -4086,6 +4091,7 @@ pub(crate) fn blastp_section_frees(
     q_idx: usize,
     rows: &[PairwiseHit],
     subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     joins: impl Fn(u32, u32) -> bool,
 ) -> io::Result<bool> {
     if view == PairwiseView::Pairwise {
@@ -4099,7 +4105,7 @@ pub(crate) fn blastp_section_frees(
     super::query_anchored::section_frees(&blastp_section_hsps(
         num_alignments,
         &group,
-        (&[], None),
+        (parsed, None),
         |_| false,
     ))
 }

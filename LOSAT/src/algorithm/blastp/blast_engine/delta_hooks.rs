@@ -99,11 +99,13 @@ impl DomainFormatter {
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-369
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
     /// The posts of a domain section's batch where the scope reads its subjects (`reads`: the
-    /// batch has a hit and the prefetch of the domain results runs): NCBI formats the domain
-    /// search's results (no RPS search of the section's own), whose subjects the scope reads
-    /// through the domain database deltablast opened for it (`DeltaRun::open_shown_database`).
-    /// That database builds its OID list there where its open did not: its lines once, at the
-    /// first such batch (probe O4-6 of line RG-F3, `dlts`).
+    /// batch has a hit, and the prefetch of the domain results runs or, where it is off, a row
+    /// of the section's report reads one, `common::database::rps_scope_reads`): NCBI formats the
+    /// domain search's results (no RPS search of the section's own), whose subjects the scope
+    /// reads through the domain database deltablast opened for it
+    /// (`DeltaRun::open_shown_database`). That database builds its OID list there where its open
+    /// did not: its lines once, at the first such batch (probes O4-6 and O4-8 of line RG-F3,
+    /// `dlts`, `dpfs`).
     pub(crate) fn scope_posts(&self, reads: bool) -> crate::report::diag_log::Posts {
         if !reads {
             return crate::report::diag_log::Posts::default();

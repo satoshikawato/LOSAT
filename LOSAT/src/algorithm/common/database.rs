@@ -295,9 +295,38 @@ pub(crate) struct RpsBatchPosts {
     /// titles.
     pub(crate) read: crate::report::diag_log::Posts,
     /// The lines of the run's database (`open_database`'s, the scope's), which the RPS search
-    /// does not ask for OIDs: where its open did not build the list, at the first prefetch of a
-    /// batch with hits, before the prefetch's own posts (once, `SeqDb::take_search_cerr`).
+    /// does not ask for OIDs: where its open did not build the list, at the first batch whose
+    /// subjects the scope reads ([`rps_scope_reads`]), before the batch's prefetch's own posts
+    /// (once, `SeqDb::take_search_cerr`).
     pub(crate) scope: crate::report::diag_log::Posts,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262 (cited at
+// `search_start_posts`)
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753 (cited at
+// `PrefetchFormat`)
+/// Whether the scope of an RPS search (the run's database, rpsblast's and rpstblastn's, or the
+/// domain database of deltablast's `-show_domain_hits`) reads a subject of a query batch with
+/// `seq_aligns` Seq-aligns, where its first read builds the OID list that its open did not
+/// ([`RpsBatchPosts::scope`], `DomainFormatter::scope_posts`): the batch has a hit and its
+/// prefetch reads the subjects (`loads`, [`BatchLoads::Prefetched`]), or where the prefetch is
+/// off, a row of the first format's reports reads one (`reads` of the rows,
+/// [`BatchLoads::Read`]); none where no row reads (the Seq-annots and the archive,
+/// [`PrefetchFormat::report_rows`]). The one rule of the RPS programs (probe O4-8 of line RG-F3,
+/// `PRE_FETCH_SEQS_LIMIT=1`: rpsblast's outfmt 0, 5, 6 and 7 read, `6 qseqid qstart`, 8 and 11
+/// not; rpstblastn's outfmt 0 reads, 8 and `6 qseqid qstart` not; deltablast's domain section
+/// as rpsblast's).
+pub(crate) fn rps_scope_reads(
+    seq_aligns: usize,
+    loads: BatchLoads,
+    reads: impl FnOnce(crate::report::tabular::SubjectFetch) -> bool,
+) -> bool {
+    seq_aligns > 0
+        && match loads {
+            BatchLoads::Prefetched => true,
+            BatchLoads::Read(crate::report::tabular::SubjectFetch::Never) => false,
+            BatchLoads::Read(rows) => reads(rows),
+        }
 }
 
 impl RpsBatchPosts {
@@ -319,19 +348,20 @@ impl RpsBatchPosts {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:727-753
 /// The one owner of the RPS batch lines ([`RpsBatchPosts`]) of a batch whose results have a hit
-/// where `hits` (a Seq-align) and whose prefetch runs where `prefetches`
-/// (`PrefetchFormat::batch_prefetches`; an archive makes none): NCBI's RPS search of each batch
-/// opens the database again; the run's database builds its list, where it did not at its open,
-/// at the first prefetch of a batch with hits. `scope` is taken (later calls give none); a call
-/// with neither (`false, false`) takes nothing, for `start` alone.
-pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, prefetches: bool) -> RpsBatchPosts {
+/// where `hits` (a Seq-align) and whose subjects the scope reads where `scope_reads`
+/// ([`rps_scope_reads`]: its prefetch, or the rows of its reports where the prefetch is off; an
+/// archive reads none): NCBI's RPS search of each batch opens the database again; the run's
+/// database builds its list, where it did not at its open, at the first read of a subject of a
+/// batch with hits. `scope` is taken (later calls give none); a call with neither
+/// (`false, false`) takes nothing, for `start` alone.
+pub(crate) fn rps_batch_posts(db: &SeqDb, hits: bool, scope_reads: bool) -> RpsBatchPosts {
     let reopen = db.reopen_cerr();
     let read = if reopen.at_open {
         Vec::new()
     } else {
         reopen.lines_if(hits)
     };
-    let scope = if hits && prefetches {
+    let scope = if hits && scope_reads {
         db.take_search_cerr()
     } else {
         Vec::new()
@@ -2322,6 +2352,31 @@ impl PrefetchFormat {
     /// The format's number (`PrefetchFormat::of`).
     pub(crate) fn outfmt(self) -> i32 {
         self.outfmt
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
+    /// Which rows of the format's reports read the subjects' Bioseqs, which NCBI's formatters
+    /// fetch one by one where a batch's prefetch does not run, of `rows` (a field list's
+    /// `TabularSpec::subject_fetch`, every row of the other formats): none of the Seq-annots (8, 9
+    /// and 12) and the archive (11), whose writers put the Seq-aligns as they are into the
+    /// Seq-annot (`x_WrapAlignmentInSeqAnnot`, after `PruneSeqalign`, which compares the
+    /// Seq-align ids) or the archive (`BlastBuildArchive`) and load no subject (review 5 of line
+    /// DBID pfoff-4, M1).
+    pub(crate) fn report_rows(
+        self,
+        rows: crate::report::tabular::SubjectFetch,
+    ) -> crate::report::tabular::SubjectFetch {
+        use crate::blastinput::app::output_format::{
+            ARCHIVE_FORMAT, ASN_BINARY, ASN_TEXT, JSON_SEQALIGN,
+        };
+        if matches!(
+            self.outfmt,
+            ASN_TEXT | ASN_BINARY | ARCHIVE_FORMAT | JSON_SEQALIGN
+        ) {
+            crate::report::tabular::SubjectFetch::Never
+        } else {
+            rows
+        }
     }
 
     /// Whether a batch's prefetch reads its Seq-aligns (their subject ids and ranges,

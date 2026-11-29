@@ -880,17 +880,48 @@ fn run_inner(
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:374-386
         // rpstblastn: the lines of the batch's RPS search where its reads of its hits' Seq-ids
         // build its OID list, after the search (`common::database::RpsBatchPosts::read`), and those
-        // of the scope's first prefetch of a batch with hits (`scope`, after the reads of the
-        // batch's titles, before its prefetch's posts; an archive makes no prefetch). Probes O4-5
-        // and O4-6 of line RG-F3.
+        // of the scope's first read of a subject of a batch with hits (`scope`: its prefetch, or
+        // where it is off the rows of its reports that read one, `rps_scope_reads`; an archive
+        // reads none; after the reads of the batch's titles, before its prefetch's posts).
+        // Probes O4-5, O4-6 and O4-8 of line RG-F3.
         let rps_posts = match (&database, options.rpstblastn.is_some()) {
             (Some(database), true) => {
                 let prefetch =
                     batch_prefetch(results, &options, super::empty_rows::SubjectLoc::Whole);
+                let loads = prefetch.loads(
+                    prefetch.format.report_rows(
+                        options
+                            .tabular
+                            .map_or(crate::report::tabular::SubjectFetch::Every, |spec| {
+                                spec.subject_fetch(crate::blastinput::app::Program::Blastx)
+                            }),
+                    ),
+                );
+                // Where the prefetch is off: a row of the reports NCBI writes reads a subject
+                // (`database::loaded_lists`, the walk of the run's record of the loads; none of an
+                // outfmt 5 report that NCBI's XML stream cut before its hits).
+                let reads = crate::algorithm::common::database::rps_scope_reads(
+                    prefetch.seq_aligns,
+                    loads,
+                    |_| {
+                        let borrowed = query_scopes.borrow();
+                        let scopes = borrowed
+                            .as_ref()
+                            .map(|scopes| scopes.numbered_from(queries_before));
+                        let xml_cut = |query: usize| xml_report_cut(scopes, queries, query);
+                        let cuts = crate::algorithm::common::database::XmlCuts::of(
+                            options.outfmt == 5,
+                            &xml_cut,
+                        );
+                        super::database::loaded_lists(results, options.gapped, loads, cuts)
+                            .next()
+                            .is_some()
+                    },
+                );
                 crate::algorithm::common::database::rps_batch_posts(
                     &database.db,
                     prefetch.seq_aligns > 0,
-                    archive.is_none() && !prefetch.off,
+                    reads,
                 )
             }
             _ => crate::algorithm::common::database::RpsBatchPosts::default(),
@@ -1561,6 +1592,27 @@ impl<'a> BatchScopes<'a> {
 /// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
 /// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
 /// line RG item X7-1).
+/// Whether NCBI's XML stream cuts the outfmt 5 report of the query `query` of the reader batch
+/// `queries` before its hits (`names::iteration_cut_before_hits` of the record that the report
+/// shows, `query_batch::xml_shown_of` in the run's scopes `query_scopes`): such a report loads
+/// nothing (`common::database::XmlCuts`).
+fn xml_report_cut(
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+    queries: &[FastaRecord],
+    query: usize,
+) -> bool {
+    let shown = crate::blastinput::query_batch::xml_shown_of(query_scopes, query);
+    queries.get(shown).is_some_and(|record| {
+        crate::report::blast_xml::names::iteration_cut_before_hits(
+            record.internal_id.as_bytes(),
+            record.warning_id(),
+            record.believed(),
+            &record.title,
+            false,
+        )
+    })
+}
+
 pub(super) fn reported_batch(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
@@ -1780,19 +1832,7 @@ pub(super) fn reported_batch(
                 spec.subject_fetch(crate::blastinput::app::Program::Blastx)
             }),
     );
-    // The record that the report shows (`query_batch::xml_shown_of`).
-    let xml_cut = |query: usize| {
-        let shown = crate::blastinput::query_batch::xml_shown_of(query_scopes, query);
-        queries.get(shown).is_some_and(|record| {
-            crate::report::blast_xml::names::iteration_cut_before_hits(
-                record.internal_id.as_bytes(),
-                record.warning_id(),
-                record.believed(),
-                &record.title,
-                false,
-            )
-        })
-    };
+    let xml_cut = |query: usize| xml_report_cut(query_scopes, queries, query);
     reported.note_loaded(
         (database, queries_before),
         results,

@@ -273,19 +273,39 @@ pub fn query_texts(
     has_hits: impl Fn(usize) -> bool,
     labelled: impl Fn(usize) -> bool,
 ) -> anyhow::Result<Vec<QueryText>> {
+    query_texts_with_warning_title(
+        program, records, protein, warnings, None, has_hits, labelled,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-165
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
+/// [`query_texts`] with an optional `warning_title` override for `Iteration_message`'s query label
+/// (when a PSSM search's query Bioseq has a different title than the FASTA record, e.g.
+/// deltablast's CDD PSSM whose query Bioseq carries no title, `PsiSearch::warning_title`).
+pub fn query_texts_with_warning_title(
+    program: &str,
+    records: &[crate::blastinput::fasta_reader::FastaRecord],
+    protein: bool,
+    warnings: &[Vec<String>],
+    warning_title: Option<&[u8]>,
+    has_hits: impl Fn(usize) -> bool,
+    labelled: impl Fn(usize) -> bool,
+) -> anyhow::Result<Vec<QueryText>> {
     records
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
+            let msg_title = warning_title.unwrap_or(&record.title);
             if labelled(q_idx) {
                 return Ok(labelled_query_text(
                     record.warning_id(),
-                    &record.title,
+                    msg_title,
                     &warnings[q_idx],
                     has_hits(q_idx),
                 ));
             }
-            query_text(
+            let mut text = query_text(
                 program,
                 record.local_id.as_bytes(),
                 record.warning_id(),
@@ -294,7 +314,16 @@ pub fn query_texts(
                 protein,
                 &warnings[q_idx],
                 has_hits(q_idx),
-            )
+            )?;
+            if warning_title.is_some() {
+                text.message = own_message(
+                    record.warning_id(),
+                    msg_title,
+                    &warnings[q_idx],
+                    has_hits(q_idx),
+                );
+            }
+            Ok(text)
         })
         .collect()
 }

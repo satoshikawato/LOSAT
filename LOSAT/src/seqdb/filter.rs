@@ -81,7 +81,7 @@ pub enum DbList {
 /// A warning NCBI writes while it applies the list, to be written as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListWarning {
-    /// `LOG_POST` of `text` as a `Warning` or a line written to `cerr`: the text alone.
+    /// `LOG_POST` of `text` as a `Warning`: the text alone.
     Log(Vec<u8>),
     /// `ERR_POST` of `text` as a `Warning`: with the diagnostic prefix of the program.
     Posted(String),
@@ -194,8 +194,7 @@ impl OidFilter {
         self
     }
 
-    /// The iteration range `(begin, end)` (of `SeqDb::included_length`).
-    #[cfg(any(test, feature = "parallel"))]
+    /// The iteration range `(begin, end)` (NCBI's `m_RestrictBegin..m_RestrictEnd`).
     pub(crate) fn range(&self) -> (u32, u32) {
         (self.begin, self.end)
     }
@@ -1560,31 +1559,29 @@ impl SeqDb {
     // review A of line RG D1b-1).
     /// Makes every read of a sequence fail with the failure of NCBI's build of its OID list
     /// ([`SeqDb::build_oid_list`]), as the reads of a search follow its first request of OIDs:
-    /// the database's opening for a search (`common::database::open_search_database`).
+    /// the database's opening for a search (`common::database::open_search_database`). The
+    /// reads follow the failure as the search's list changes it
+    /// (`SeqDb::x_give_search_reads_oid_list_error`).
     pub fn fail_search_reads_with_oid_list(&mut self) {
-        if let Some(failure) = &self.oid_list_error {
-            for volume in &mut self.volumes {
-                volume.fail_sequence_reads(failure.clone());
-            }
-        }
+        self.search_reads_meet_oid_list = true;
+        self.x_give_search_reads_oid_list_error();
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
-    /// Reads the header records under the run's `SERIAL_VERIFY_DATA_READ` (`setting`): where a
-    /// record fails NCBI's check of a mandatory member (NCBI's exception, `SeqDbError::Ncbi`) and
-    /// the setting turns the check off, NCBI posts the member as missing and reads on, which LOSAT
-    /// refuses at that read (`SeqDbError::Setting`, `ReadVerification::refused`). Every program
-    /// that reads the definition lines of a database calls it after the open.
-    pub fn refuse_unchecked_reads(
-        &mut self,
-        setting: &crate::blastinput::ncbi_environment::ReadVerification,
-    ) {
-        if !setting.turns_read_check_off() {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:394-466
+    // NCBI builds its OID list once, under the search's list: the alias files' id lists that a
+    // build without the list fails to translate (a GI list over a volume without a GI ISAM) are
+    // not translated under a list without Seq-ids or taxids (an emptied `-seqidlist`), so the
+    // search's reads, also those of its multithreaded scan, meet no failure (NCBI 2.17.0, row
+    // `db.il.bp.gul.sgi.6` of `blastp.il.tsv` at 1, 2 and 4 threads).
+    /// Gives the volumes of a search's database the failure of NCBI's build of its OID list as
+    /// it stands (`oid_list_error`), none where the build succeeds: at the open, and again where
+    /// the search's list translates the alias files' id lists (`SeqDb::translate_alias_lists`).
+    pub(super) fn x_give_search_reads_oid_list_error(&mut self) {
+        if !self.search_reads_meet_oid_list {
             return;
         }
-        let setting = Arc::new(setting.clone());
         for volume in &mut self.volumes {
-            volume.refuse_unchecked_reads(Arc::clone(&setting));
+            volume.set_sequence_read_failure(self.oid_list_error.clone());
         }
     }
 
@@ -2138,7 +2135,7 @@ impl SeqDb {
     /// Whether the database's reads may keep a sequence without any of its lines (a list of any
     /// kind, or the alias files' erasure of model lines): such a sequence is
     /// searched and counts in the statistics, and its hits that reach NCBI's Seq-aligns leave the
-    /// reports there (`keeps_line`, `algorithm::common::database::SeqAligned`).
+    /// reports there (`line_read`, `algorithm::common::database::SeqAligned`).
     pub fn drops_lineless_hits(&self) -> bool {
         self.volumes.iter().any(|volume| volume.filters_lines())
     }
@@ -2166,7 +2163,7 @@ impl SeqDb {
     // protein subject of an ungapped search is fetched by none of them and reaches the
     // Seq-align (`drops_lineless_hits`).
     /// Whether NCBI's fetches with `check_oid_exclusion` exclude the sequences that keep no
-    /// line (`keeps_line`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
+    /// line (`line_read`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
     /// negative seqid list, a positive GI list, or a negative GI list;
     /// `algorithm::common::database::FetchExcluded`).
     pub fn excludes_lineless_at_fetch(&self) -> bool {
@@ -2175,18 +2172,13 @@ impl SeqDb {
             .any(|volume| volume.has_fetch_exclusion_list())
     }
 
-    /// Whether NCBI turns a hit on `ordinal` into a Seq-align: false where the database's list
-    /// or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but none of its
-    /// definition lines, and where no line it keeps holds a Seq-id (an edited header; the lists
-    /// erase such lines); the reader's error where a tag cannot be read as NCBI's header read
-    /// adjusts it.
-    pub fn keeps_line(&self, ordinal: u32) -> Result<bool, SeqDbError> {
-        self.line_read(ordinal).map(|(kept, _)| kept)
-    }
-
-    /// [`SeqDb::keeps_line`], read as NCBI's `GetSeqIDs` reads the header, with whether the
-    /// record holds a UTF8String where a VisibleString is expected (NCBI's read then posts its
-    /// warning, `Utf8Reads`): false where the volume filters no line, whose walk of the record
+    /// Whether NCBI turns a hit on `ordinal` into a Seq-align (the first answer): false where the
+    /// database's list or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but
+    /// none of its definition lines, and where no line it keeps holds a Seq-id (an edited header;
+    /// the lists erase such lines); the reader's error where a tag cannot be read as NCBI's header
+    /// read adjusts it. Read as NCBI's `GetSeqIDs` reads the header, with whether the record holds
+    /// a UTF8String where a VisibleString is expected (the second answer: NCBI's read then posts
+    /// its warning, `Utf8Reads`): false where the volume filters no line, whose walk of the record
     /// reads no string (`Volume::line_read`).
     pub fn line_read(&self, ordinal: u32) -> Result<(bool, bool), SeqDbError> {
         let at = self.find_volume(ordinal)?;
@@ -2203,8 +2195,8 @@ impl SeqDb {
         Some(file.path().to_path_buf())
     }
 
-    /// [`SeqDb::keeps_line`] of the sequence of OID `oid`, included or not (the Seq-aligns of an
-    /// RPS search read their profiles' headers by OID).
+    /// [`SeqDb::line_read`]'s first answer of the sequence of OID `oid`, included or not (the
+    /// Seq-aligns of an RPS search read their profiles' headers by OID).
     pub fn keeps_line_of_oid(&self, oid: u32) -> Result<bool, SeqDbError> {
         let at = self.locate_oid(oid)?;
         self.volumes[at.volume]
@@ -2498,22 +2490,16 @@ impl SeqDb {
         for oid in filter.walk(true).oids(filter) {
             let at = self.locate_oid(oid)?;
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
-            // Protein lengths are signed 32-bit `int`s sign-extended into `Uint8` `base_count`, and
-            // `max_count` starts at `0`, so a protein of `>= 2^31` residues wraps `total` and does
-            // not raise `longest`. Nucleotide lengths stay widened.
-            match self.seqtype {
-                SeqType::Protein => {
-                    let length = self.volumes[at.volume].protein_length_i32(at.vol_oid)?;
-                    total = total.wrapping_add(i64::from(length) as u64);
-                    if length > 0 {
-                        longest = longest.max(length as u32);
-                    }
-                }
-                SeqType::Nucleotide => {
-                    let length = self.nucleotide_length_at(at)? as u32;
-                    total += u64::from(length);
-                    longest = longest.max(length);
-                }
+            // Both protein (`GetSeqLengthProt`) and nucleotide (`GetSeqLengthExact`) lengths are
+            // signed 32-bit `int`s sign-extended into `Uint8` `base_count`, and `max_count` starts
+            // at `0`, so negative lengths wrap `total` and do not raise `longest`.
+            let length = match self.seqtype {
+                SeqType::Protein => self.volumes[at.volume].protein_length_i32(at.vol_oid)?,
+                SeqType::Nucleotide => self.nucleotide_length_i32_at(at)?,
+            };
+            total = total.wrapping_add(i64::from(length) as u64);
+            if length > 0 {
+                longest = longest.max(length as u32);
             }
         }
         Ok((total, longest))
@@ -2551,14 +2537,10 @@ impl SeqDb {
                     if !list.listed(start + oid) {
                         continue;
                     }
-                    match self.seqtype {
-                        SeqType::Protein => {
-                            totals.add_protein(approx_protein_length(&seq, i));
-                        }
-                        SeqType::Nucleotide => {
-                            totals.add_nucleotide(approx_nucleotide_length(&seq, &amb, i, oid));
-                        }
-                    }
+                    totals.add_length(match self.seqtype {
+                        SeqType::Protein => approx_protein_length(&seq, i),
+                        SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, i, oid),
+                    });
                 }
                 first = end;
             }
@@ -2620,10 +2602,10 @@ impl SeqDb {
                         continue;
                     }
                     let length = match self.seqtype {
-                        SeqType::Protein => approx_protein_length(&seq, i).max(0) as u32,
+                        SeqType::Protein => approx_protein_length(&seq, i),
                         SeqType::Nucleotide => approx_nucleotide_length(&seq, &amb, i, oid),
                     };
-                    visit(length);
+                    visit(length.max(0) as u32);
                 }
                 first = end;
             }
@@ -2637,9 +2619,10 @@ impl SeqDb {
 struct ScanTotals {
     count: u32,
     total: u64,
-    /// Non-negative sum of searchable sequence lengths for LOSAT's parallel scheduling
-    /// (`SeqDb::included_length`); differs from `total` only when a protein has `>= 2^31`
-    /// residues and wraps negative in NCBI's `Uint8` `base_count`.
+    /// The sum of the positive lengths, for LOSAT's parallel scheduling
+    /// (`SeqDb::included_length`); differs from `total` where NCBI's `Uint8` `base_count` adds a
+    /// negative `int` length (a protein of `2^31` residues or more, offsets of a damaged index of
+    /// either type).
     searchable_total: u64,
     longest: u32,
     shortest: i32,
@@ -2659,7 +2642,11 @@ impl Default for ScanTotals {
 
 impl ScanTotals {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
-    fn add_protein(&mut self, length: i32) {
+    /// The `int` length of an OID that the scan visits (`approx_protein_length`,
+    /// `approx_nucleotide_length`): `base_count` adds it sign-extended into its `Uint8`, so a
+    /// negative one wraps `total`; `min_count` takes it; `max_count`, which starts at 0, and
+    /// `searchable_total` take only a positive one.
+    fn add_length(&mut self, length: i32) {
         self.count += 1;
         self.total = self.total.wrapping_add(i64::from(length) as u64);
         if length > 0 {
@@ -2668,16 +2655,6 @@ impl ScanTotals {
             self.longest = self.longest.max(positive);
         }
         self.shortest = self.shortest.min(length);
-    }
-
-    fn add_nucleotide(&mut self, length: u32) {
-        self.count += 1;
-        self.total += u64::from(length);
-        self.searchable_total = self.searchable_total.saturating_add(u64::from(length));
-        self.longest = self.longest.max(length);
-        if let Ok(signed) = i32::try_from(length) {
-            self.shortest = self.shortest.min(signed);
-        }
     }
 
     fn add(&mut self, other: ScanTotals) {
@@ -2697,12 +2674,20 @@ fn approx_protein_length(seq: &[u32], i: usize) -> i32 {
     super::ncbi_protein_length(raw)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
 /// The approximate length of nucleotide `i` of a window of the index (`seq`, `amb`: its sequence
-/// and ambiguity offsets; `oid`: its volume-relative OID) as NCBI's `GetSeqLengthApprox` computes
-/// it, widened without signed overflow (`scan_totals`).
-fn approx_nucleotide_length(seq: &[u32], amb: &[u32], i: usize, oid: u32) -> u32 {
-    let length = 4 * (i64::from(amb[i]) - i64::from(seq[i]) - 1) + i64::from(oid & 3);
-    u32::try_from(length.max(0)).unwrap_or(u32::MAX)
+/// and ambiguity offsets; `oid`: its volume-relative OID) as NCBI's `GetSeqLengthApprox` returns
+/// it (`scan_totals`): the whole bytes, the offsets' 64-bit difference less one, narrowed to a
+/// signed 32-bit `int`, then four bases a byte and `oid & 3` in NCBI's 32-bit `int` arithmetic,
+/// as its build computes it (`x_GetSequence`'s same length, `Volume::x_first_negative_nucleotide_in`):
+/// it wraps where the whole bytes pass `2^29` (blastdbcmd `-info` of a GI-list alias over such
+/// offsets prints the totals of the wrapped lengths: the frozen rows `ap_*` of `nonasc_xprog`,
+/// test `nonasc_approx_length_info_parity`). It is
+/// negative where the ambiguity offset is not past the sequence's start (`amb == seq` gives
+/// `oid & 3 - 4`) or the wrapped product is.
+fn approx_nucleotide_length(seq: &[u32], amb: &[u32], i: usize, oid: u32) -> i32 {
+    let whole_bytes = (i64::from(amb[i]) - i64::from(seq[i]) - 1) as i32;
+    whole_bytes.wrapping_mul(4).wrapping_add((oid & 3) as i32)
 }
 
 #[cfg(test)]

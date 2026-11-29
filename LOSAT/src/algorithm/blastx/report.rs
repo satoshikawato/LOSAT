@@ -72,72 +72,6 @@ pub(super) fn reported(list: &super::results::HspList, gapped: bool) -> bool {
     list.hsps.iter().any(|hsp| has_seqalign(hsp, gapped))
 }
 
-/// RPSTBLASTN: the scopes of the batches (`AnchoredBatchScopes`) where a profile of the database
-/// can have the generated id (`lcl|Query_N`) of a query of the batch that reports it, which NCBI's
-/// scope finds as that query (PS15a-1, PS15a-2, followup `rps_lcl_query_title.md`); `None` for
-/// every other program, a subject set and queries read with `-parse_deflines`.
-pub(super) fn rps_generated_scopes(
-    options: &ResolvedOptions,
-    queries: &[FastaRecord],
-    shown: &ShownSubjects<'_>,
-    batches: &[BatchResults],
-) -> Option<crate::blastinput::query_batch::AnchoredBatchScopes> {
-    if options.rpstblastn.is_none() || !matches!(shown, ShownSubjects::Database { .. }) {
-        return None;
-    }
-    let ids: Vec<(
-        &str,
-        Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
-    )> = queries
-        .iter()
-        .map(|query| (query.internal_id.as_str(), query.believed()))
-        .collect();
-    let scopes = crate::blastinput::query_batch::AnchoredBatchScopes::of_ids(
-        &ids,
-        batches
-            .iter()
-            .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
-            .collect(),
-    );
-    scopes.generated().then_some(scopes)
-}
-
-/// The refusal of a reported list of the query `ordinal` (`lists`, those that `reported` keeps
-/// and where the format differs for its profile, `differs`) whose profile has the generated id of
-/// a query of its batch (`rps_generated_scopes`, `common::database::refuse_generated_query_id`),
-/// with what NCBI does with it in the format asked for (`effect`).
-pub(super) fn refuse_rps_generated_ids(
-    scopes: &crate::blastinput::query_batch::AnchoredBatchScopes,
-    shown: &ShownSubjects<'_>,
-    lists: &[super::results::HspList],
-    ordinal: usize,
-    options: &ResolvedOptions,
-    differs: impl Fn(&super::results::HspList, &crate::report::db_subject::ParsedSubject) -> bool,
-    effect: &str,
-) -> Result<()> {
-    let ShownSubjects::Database {
-        reported: names, ..
-    } = shown
-    else {
-        return Ok(());
-    };
-    for list in lists.iter().filter(|list| reported(list, options.gapped)) {
-        if let Some(subject) = names
-            .parsed_subject(list.oid)
-            .filter(|subject| differs(list, subject))
-        {
-            crate::algorithm::common::database::refuse_generated_query_id(
-                subject,
-                names.oid(list.oid),
-                scopes.of_query(ordinal),
-                options.program().upper,
-                effect,
-            )?;
-        }
-    }
-    Ok(())
-}
-
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904 (cited at
 // `report::tabular::TabularSpec::subject_fetch`)
 /// Whether a report whose batch's prefetch is off reads the subject of the hit list `list`: one
@@ -352,7 +286,7 @@ pub(crate) fn hsp_scores(
     Ok(crate::report::hit_sort::HspScores::of_values(
         hsp.bit_score,
         hsp.evalue,
-        hsp.identity,
+        hsp.identity as i64,
         length,
         (usize::try_from(qstart)?, usize::try_from(qend)?),
         (usize::try_from(raw.s_start + 1)?, usize::try_from(s_end)?),
@@ -474,57 +408,6 @@ impl RecordsParsed {
 }
 
 impl ShownSubjects<'_> {
-    /// Which lookups of subject `oid`'s tabular ids fail (`report::tabular::LookupFailure`) for a
-    /// report of `spec` (`None`: the default fields): a record's (with parsed ids, no
-    /// `RecordTabularIds::ids`; else `subject_tabular_id`), or a database sequence's (no
-    /// `ReportedSubjects::tabular_ids`; with parsed Seq-ids and a report of `sall*`,
-    /// `ParsedSubject::lookup_failure`).
-    pub(super) fn lookup_failure(
-        &self,
-        spec: Option<&crate::report::tabular::TabularSpec>,
-        subject: &FastaRecord,
-        oid: usize,
-    ) -> Option<crate::report::tabular::LookupFailure> {
-        use crate::report::tabular::LookupFailure;
-        match self {
-            ShownSubjects::Fasta { parsed, .. } => {
-                let failed = match parsed.tabular.get(oid).and_then(Option::as_ref) {
-                    Some(ids) => ids.ids.is_none(),
-                    None => subject.subject_tabular_id().is_none(),
-                };
-                failed.then(|| LookupFailure::of_plain(false))
-            }
-            // A subject whose load throws where the query's batch has its prefetch off
-            // (`report::db_subject::HitLoads::thrown`) fails there, before every other lookup.
-            ShownSubjects::Database { reported, .. } if reported.loads().thrown(oid).is_some() => {
-                Some(LookupFailure::thrown())
-            }
-            ShownSubjects::Database { reported, .. } => match reported.parsed_subject(oid) {
-                // The scope's Bioseq handle is empty (`ParsedSubject::scope_finds_none`).
-                Some(parsed) if parsed.scope_finds_none() => Some(LookupFailure::empty_handle()),
-                Some(parsed)
-                    if spec.is_some_and(crate::algorithm::common::tabular::reports_all_ids) =>
-                {
-                    parsed.lookup_failure(true).ok().flatten()
-                }
-                Some(_) => reported
-                    .tabular_ids(oid)
-                    .is_none()
-                    .then_some(LookupFailure {
-                        subject_id: true,
-                        all_ids: false,
-                        bioseq: false,
-                        length: false,
-                        lineless: false,
-                    }),
-                None => reported
-                    .tabular_ids(oid)
-                    .is_none()
-                    .then(|| LookupFailure::of_plain(true)),
-            },
-        }
-    }
-
     /// The `-db` database's `Database:` lines.
     fn pairwise_database(&self) -> Option<&crate::report::pairwise::PairwiseDatabase> {
         match self {
@@ -612,22 +495,36 @@ pub(super) fn sort_lists(batches: &mut [BatchResults], loc: SubjectLoc) {
     }
 }
 
+/// The report of `options` as line RG item X7 sorts it (`report::query_bioseq::FoundWriters`;
+/// RPSTBLASTN's driver is BLASTX's).
+pub(super) fn found_writers(
+    options: &ResolvedOptions,
+) -> crate::report::query_bioseq::FoundWriters<'static> {
+    use crate::report::query_bioseq::FoundWriter;
+    crate::report::query_bioseq::FoundWriters {
+        program: crate::blastinput::app::Program::Blastx,
+        writers: vec![match options.outfmt {
+            0 => FoundWriter::Pairwise,
+            1..=4 => FoundWriter::Anchored,
+            8 | 9 | 11 | 12 => FoundWriter::Annots,
+            18 => FoundWriter::TaxReport,
+            6 | 7 | 10 | 20 => FoundWriter::Table(options.tabular),
+            17 => FoundWriter::Sam {
+                target_letters: false,
+            },
+            _ => FoundWriter::Structured,
+        }],
+        search_reads: crate::report::query_bioseq::SearchReads::None,
+    }
+}
+
 /// Whether the reports of `options` show NCBI's bytes for a reported sequence that the scope finds
-/// as a query of its batch (`report::query_bioseq`): BLASTX's tables that read no letter of the
-/// found Bioseq (`query_bioseq::tabular_shows`), the organism report, the Seq-annots and the
-/// archive (which write the Seq-align id alone), without `-query_loc`. RPSTBLASTN keeps LOSAT's
-/// refusal.
+/// as a query of its batch by its `-parse_deflines` id (`report::query_bioseq`,
+/// `FoundWriters::shows_shown`), without `-query_loc`. RPSTBLASTN keeps LOSAT's refusal.
 pub(super) fn shows_query_bioseqs(options: &ResolvedOptions) -> bool {
     options.rpstblastn.is_none()
         && options.query_range.is_none()
-        && match options.outfmt {
-            8 | 9 | 11 | 12 | 18 => true,
-            6 | 7 | 10 | 20 => crate::report::query_bioseq::tabular_shows(
-                options.tabular,
-                crate::blastinput::app::Program::Blastx,
-            ),
-            _ => false,
-        }
+        && found_writers(options).shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).
@@ -639,124 +536,28 @@ pub(super) fn reported_hsps(batches: &[BatchResults], gapped: bool) -> usize {
         .sum()
 }
 
-/// LOSAT's refusals of the tabular report (`options.tabular`, `None`: the default fields) of the
-/// batches' rows whose subject lookup fails where NCBI has no result
-/// (`report::tabular::check_failed_lookups`; each query of a batch is a result set), with the
-/// query (its index in `queries`, the call's: the batch's `query_ordinal` and the set) whose row
-/// NCBI stops at.
-fn check_failed_lookups(
-    options: &ResolvedOptions,
+/// What LOSAT's refusal at a tabular row where NCBI has no result (`report::tabular::RowStop`)
+/// says of its subject `oid`: a database sequence (`failed_database_subject`) or a `-subject`
+/// record (`failed_record_title`).
+pub(super) fn stopped_subject(
+    shown: &ShownSubjects<'_>,
     subjects: &[FastaRecord],
-    shown: &ShownSubjects<'_>,
-    batches: &[BatchResults],
-) -> std::result::Result<(), (usize, anyhow::Error)> {
-    if !crate::report::tabular::may_stop_at_failed_lookup_for(
-        options.tabular,
-        crate::blastinput::app::Program::Blastx,
-    ) {
-        return Ok(());
-    }
-    for batch in batches {
-        // A subject that the scope finds as a query fails no lookup (`SEEN_ROW`).
-        let row = |qidx: usize, oid: usize| match shown {
-            ShownSubjects::Database { reported, .. }
-                if reported.seen_of(batch.query_ordinal + qidx, oid).is_some() =>
-            {
-                crate::report::query_bioseq::SEEN_ROW
-            }
-            _ => oid,
-        };
-        crate::report::tabular::check_failed_lookups(
-            options.tabular,
-            (0..batch.queries.len()).map(|qidx| {
-                batch
-                    .shown_lists(qidx, options)
-                    .iter()
-                    .filter(|list| {
-                        list.hsps
-                            .iter()
-                            .any(|hsp| has_seqalign(hsp, options.gapped))
-                    })
-                    .map(move |list| row(qidx, list.oid))
-            }),
-            |oid| {
-                if oid == crate::report::query_bioseq::SEEN_ROW {
-                    return None;
-                }
-                shown.lookup_failure(options.tabular, &subjects[oid], oid)
-            },
-            |oid, failure| match shown {
-                ShownSubjects::Database { reported, .. } => {
-                    crate::report::tabular::failed_database_subject(
-                        reported.oid(oid),
-                        reported.loads().thrown(oid),
-                        reported.parsed_subject(oid),
-                        failure,
-                    )
-                }
-                ShownSubjects::Fasta { .. } => {
-                    crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
-                }
-            },
-            crate::blastinput::app::Program::Blastx,
-            options.program().upper,
-            options.taxdb_found,
-        )
-        .map_err(|error| {
-            let set = error
-                .downcast_ref::<crate::report::tabular::FailedLookupRefusal>()
-                .map_or(0, crate::report::tabular::FailedLookupRefusal::set);
-            (batch.query_ordinal + set, error)
-        })?;
-    }
-    Ok(())
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-/// What NCBI writes to `stderr` before it stops at the tabular row of the query `stop` (its index
-/// in `queries`) that LOSAT refuses (`error`): the batch's warning of `-subject`'s prefetch, then
-/// for each query up to `stop` what the tabular report writes to the standard error of its report
-/// (`tabular::write_blastx_tabular`: its warnings and fetch texts, its formatter's warning, its
-/// subject reads; `FailedLookupRefusal::posts_before_stop`, whose reads name a subject by its
-/// `oid`). The batch's reader messages and `-db` prefetch texts came before the report.
-#[allow(clippy::too_many_arguments)]
-fn posts_before_lookup_stop(
-    stderr: &mut dyn Write,
-    options: &ResolvedOptions,
-    queries: &[FastaRecord],
-    shown: &ShownSubjects<'_>,
-    batches: &[BatchResults],
-    stop: usize,
-    error: &anyhow::Error,
-) -> Result<()> {
-    let Some(refusal) = error.downcast_ref::<crate::report::tabular::FailedLookupRefusal>() else {
-        return Ok(());
-    };
-    if !options.gapped
-        && SubjectLoc::of(shown) == SubjectLoc::Interval
-        && super::native::batch_prefetch(batches, options, SubjectLoc::Interval).fails
-    {
-        stderr.write_all(&crate::algorithm::common::database::prefetch_warning(
-            options.program().lower,
-        ))?;
-    }
-    let (mut posts, mut reads) = (Vec::new(), Vec::new());
-    for batch in batches {
-        for qidx in 0..batch.queries.len() {
-            let ordinal = batch.query_ordinal + qidx;
-            if ordinal > stop {
-                break;
-            }
-            let mut text = query_warning(options, &queries[ordinal], batch.search_skipped);
-            text.extend_from_slice(shown.query_fetches(ordinal));
-            posts.push(crate::report::diag_log::Posts::of_lines(text));
-            reads.push(shown.query_reads(ordinal).clone());
+    oid: usize,
+    lineless: bool,
+) -> String {
+    match shown {
+        ShownSubjects::Database { reported, .. } => {
+            crate::report::tabular::failed_database_subject(
+                reported.oid(oid),
+                reported.loads().thrown(oid),
+                reported.parsed_subject(oid),
+                lineless,
+            )
+        }
+        ShownSubjects::Fasta { .. } => {
+            crate::report::tabular::failed_record_title(oid, subjects[oid].shown_id())
         }
     }
-    refusal
-        .posts_before_stop(&posts, &reads, |oid| oid as u32)
-        .write(stderr, None)?;
-    Ok(())
 }
 
 /// `render_queries`, with what `run_local` adds (`local`), of `batches` whose lists are in the
@@ -807,32 +608,6 @@ pub(super) fn render_queries_with(
             tabular,
         ))? {
             return Ok(());
-        }
-    }
-    // The rows of subjects whose lookup fails where NCBI has no result
-    // (`report::tabular::check_failed_lookups`), before the batch's tabular report and before
-    // the format writes a warning of the batch (the prefetch's below, the queries'), so that a
-    // format that fails alone leaves them to the next (`local::write_run`); a refusal that fails
-    // the call comes after those warnings up to the row's query (`posts_before_lookup_stop`).
-    if options
-        .tabular_report()
-        .is_some_and(crate::report::tabular::TabularSpec::writes_rows)
-    {
-        let (stop, checked) = match check_failed_lookups(options, subjects, shown, batches) {
-            Ok(()) => (None, Ok(())),
-            Err((stop, error)) => (Some(stop), Err(error)),
-        };
-        match writes(checked) {
-            Ok(true) => {}
-            Ok(false) => return Ok(()),
-            Err(error) => {
-                if let Some(stop) = stop {
-                    posts_before_lookup_stop(
-                        stderr, options, queries, shown, batches, stop, &error,
-                    )?;
-                }
-                return Err(error);
-            }
         }
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-287 (cited at
@@ -923,38 +698,6 @@ pub(super) fn render_queries_with(
             options.outfmt
         )
     })?;
-    // RPSTBLASTN's organism report (outfmt 18) and comma-separated values with a header line
-    // (outfmt 20, item PS15a-2): a profile whose Seq-align id is the generated id of a query of
-    // its batch is that query for NCBI's formatter, whose rows then differ or stop with an
-    // exception (`TabularSpec::refuses_generated_id`). Refused before any byte, as the documents
-    // above; outfmt 6, 7 and 10 of the same rows are line RG item X7's.
-    if spec.refuses_generated_id(crate::blastinput::app::Program::Blastx, 1, true) {
-        if let Some(scopes) = rps_generated_scopes(options, queries, shown, batches) {
-            for batch in batches.iter() {
-                for qidx in 0..batch.queries.len() {
-                    refuse_rps_generated_ids(
-                        &scopes,
-                        shown,
-                        batch.shown_lists(qidx, options),
-                        batch.query_ordinal + qidx,
-                        options,
-                        |list, subject| {
-                            let taxid = subject.first_source_taxid().is_some();
-                            list.hsps.iter().any(|hsp| {
-                                has_seqalign(hsp, options.gapped)
-                                    && spec.refuses_generated_id(
-                                        crate::blastinput::app::Program::Blastx,
-                                        hsp.identity,
-                                        taxid,
-                                    )
-                            })
-                        },
-                        crate::algorithm::common::database::TABLE_EFFECT,
-                    )?;
-                }
-            }
-        }
-    }
     super::tabular::write_blastx_tabular(
         writer, stderr, options, spec, queries, subjects, shown, batches, probe, first_hsp,
     )
@@ -1087,11 +830,11 @@ fn write_pairwise(
     // before, are NCBI's own prefix), the refusals of what the description lines show
     // (`common::database::refuse_described_lines`, line RG-KB item 12 review 1; of the `-subject`
     // records whose ids `-parse_deflines` read, `refuse_described_records`, review 2) and those of
-    // the query-anchored formats (outfmt 1 to 4, line RG T3c): a reported database sequence that
-    // NCBI's scope finds as a query of its batch, by its Seq-align id (a generated `lcl|Query_N`)
-    // or, in a description line, by its display id
-    // (`common::database::refuse_query_ids_of_anchored_reports`, as BLASTN's and TBLASTN's): NCBI
-    // shows the query in its place.
+    // the description lines of outfmt 0 to 4 (line RG T3c, item X7-1): a reported database
+    // sequence whose display id NCBI's scope finds as a query of its batch
+    // (`common::database::refuse_display_ids_of_queries`, as BLASTN's and TBLASTN's): NCBI
+    // shows the query's title there. The Seq-align ids are checked per batch
+    // (`report::query_bioseq::check`, `native::reported_batch`).
     if !records_parsed.is_empty() {
         crate::algorithm::common::database::refuse_described_records(
             queries.len(),
@@ -1169,7 +912,7 @@ fn write_pairwise(
                 .map(|batch| batch.query_ordinal..batch.query_ordinal + batch.queries.len())
                 .collect(),
         );
-        crate::algorithm::common::database::refuse_query_ids_of_anchored_reports(
+        crate::algorithm::common::database::refuse_display_ids_of_queries(
             queries.len(),
             |q_idx| std::mem::take(&mut reported_ranks[q_idx]),
             described,
@@ -1177,7 +920,6 @@ fn write_pairwise(
             |rank| reported.oid(rank as usize),
             |q_idx| scopes.of_query(q_idx),
             scopes.generated(),
-            view != crate::report::pairwise::PairwiseView::Pairwise,
             options.program().upper,
         )?;
     }
@@ -1402,7 +1144,7 @@ pub(super) fn pairwise_hits(
                         // identities on the unmasked query frame (`statistics::identity_and_positive`),
                         // not those of the rows (`a.identity`), which the display's translation
                         // and the subject's stored gap characters make.
-                        seqalign_num_ident: hsp.identity,
+                        seqalign_num_ident: hsp.identity as i64,
                         edge: crate::report::pairwise::PairwiseEdge::Normal,
                     });
                     // The model of the reads sorts by `hsp_scores` of the batch's query length
@@ -1582,6 +1324,7 @@ fn pairwise_metadata(
         // BLASTX's sections read the counts of `BlastxPairwiseOptions` (`write_blastx_pairwise_report`).
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254
@@ -1611,9 +1354,15 @@ pub(crate) fn write_prolog(
             }),
         )?;
     }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:160-163
     // Outfmt 20's line of the field names, after its formatter's warning
-    // (`tabular::write_prolog`).
-    if let Some(spec) = options.tabular {
+    // (`tabular::write_prolog`), flushed as the formatter's destructor flushes NCBI's stream: the
+    // line reaches its device before the first search strategy request, also one written to
+    // another stream object (`-export_search_strategy /dev/stdout`, or `-` with `-out`).
+    if let Some(spec) = options
+        .tabular
+        .filter(|spec| spec.kind == crate::report::tabular::TabularKind::CsvWithHeader)
+    {
         super::tabular::write_prolog(
             options.program(),
             spec,
@@ -1621,6 +1370,7 @@ pub(crate) fn write_prolog(
             &mut *writer,
             diagnostics,
         )?;
+        writer.ncbi_flush()?;
     }
     Ok(())
 }

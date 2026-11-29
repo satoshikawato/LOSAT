@@ -2,7 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use super::column::{self, Column, MASK_DATA_TITLE};
 use super::file::DbFile;
@@ -11,8 +11,7 @@ use super::header::{
     decode_defline_taxids, decode_deflines_as, decode_full, decode_full_in, holds_a_seqid, Defline,
 };
 use super::index::IndexFile;
-use super::{SeqDbError, SeqType, XDbIdxRead};
-use crate::blastinput::ncbi_environment::ReadVerification;
+use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
 
 /// One volume of a database (`NAME.pin` / `.psq` / `.phr`, or the `n` files).
 #[derive(Debug)]
@@ -41,31 +40,8 @@ pub struct Volume {
     /// The column files (`.?xa`...), opened on first use (`m_HaveColumns`).
     columns: OnceLock<Vec<Column>>,
     /// The failure of NCBI's OID list that a search meets at its first read of a sequence
-    /// (`Volume::fail_sequence_reads`), none when the list can be built.
+    /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
-    /// The run's settings of NCBI's checks of what it reads (`SeqDb::refuse_unchecked_reads`),
-    /// none for NCBI's default.
-    read_verification: Option<Arc<ReadVerification>>,
-}
-
-/// A header record in LOSAT's refusal of a setting that turns a check of NCBI's reader off
-/// (`ReadVerification::refused`).
-const HEADER_RECORD: &str = "a database header record";
-
-/// `error` of a decode of a header record under `setting` (`SeqDb::refuse_unchecked_reads`):
-/// NCBI's exception of a check that the setting turns off is LOSAT's refusal, any other error
-/// stays. The one place of that choice for every read of a volume's records
-/// (`Volume::with_header_record`, `Volume::visit_headers`).
-#[cold]
-#[inline(never)]
-fn refused_read(setting: &ReadVerification, error: SeqDbError) -> SeqDbError {
-    match &error {
-        SeqDbError::Ncbi(exception) => match setting.refused(exception, HEADER_RECORD) {
-            Some(refused) => SeqDbError::Setting(refused),
-            None => error,
-        },
-        _ => error,
-    }
 }
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's first OID in
@@ -164,7 +140,9 @@ impl Volume {
         mode: XDbIdxRead,
     ) -> Result<Self, SeqDbError> {
         let index_path = with_extension(base, seqtype, "in");
-        let index_file = DbFile::open(&index_path)?.read_in_order();
+        let index_file = DbFile::open(&index_path)?
+            .read_in_order()
+            .zero_pad_last_page();
         let index = match mode {
             XDbIdxRead::Off => IndexFile::parse(&index_file.read_all()?, seqtype, &index_path)?,
             XDbIdxRead::On => IndexFile::open(index_file, seqtype)?,
@@ -181,7 +159,6 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
-            read_verification: None,
         })
     }
 
@@ -227,8 +204,9 @@ impl Volume {
         if let Some(file) = slot.get() {
             return Ok(file);
         }
-        let file =
-            DbFile::open(&with_extension(&self.base, self.index.seqtype, ext))?.read_in_order();
+        let file = DbFile::open(&with_extension(&self.base, self.index.seqtype, ext))?
+            .read_in_order()
+            .zero_pad_last_page();
         // Two threads may both open the file; the first one stored is used.
         Ok(slot.get_or_init(|| file))
     }
@@ -241,10 +219,13 @@ impl Volume {
     }
 
     /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence
-    /// (`SeqDb::fail_search_reads_with_oid_list`).
-    pub(super) fn fail_sequence_reads(&mut self, failure: super::oid_list::OidListError) {
-        self.read_failure = Some(failure);
+    /// list of the database, before which a search reads no sequence, or no read fail where
+    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    pub(super) fn set_sequence_read_failure(
+        &mut self,
+        failure: Option<super::oid_list::OidListError>,
+    ) {
+        self.read_failure = failure;
     }
 
     /// Opens the sequence file, as the first read of a sequence does (`seq_file`): its error
@@ -295,12 +276,209 @@ impl Volume {
             .ok_or_else(|| self.index.sequence_changed(oid, 2))
     }
 
+    fn protein_seq_bounds(&self, oid: u32) -> Result<(u64, u64), SeqDbError> {
+        self.check_range(oid, oid.saturating_add(1))?;
+        self.index.sequence_range(oid)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1838
+    /// The refusal of NCBI's read of a byte of this volume's sequence file when the file has no
+    /// bytes: NCBI maps it as a null pointer and crashes where it reads through it (the bytes of a
+    /// protein of positive length, the last byte of a nucleotide that does not start at offset 0,
+    /// `x_empty_file_nucleotide`). The one producer of that refusal.
+    fn x_empty_file_crash(&self) -> SeqDbError {
+        SeqDbError::NcbiCrashes {
+            path: with_extension(&self.base, self.index.seqtype, "sq"),
+            message: "the sequence file has no bytes, which NCBI maps as a null pointer"
+                .to_string(),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-378
+    /// NCBI's read of the nucleotide that starts at offset `start` of this volume's sequence
+    /// file, which has no bytes: the file maps a null pointer, so a sequence at offset 0 gets the
+    /// null pointer itself, a length of -1 (`Ok`: the multithreaded scan stops there, one thread
+    /// skips it, as a negative length); any other start adds its offset to the null pointer and
+    /// NCBI's read of the sequence's last byte crashes (`x_empty_file_crash`). The one owner of
+    /// that rule (the scan's walk, `x_first_negative_nucleotide_in`, and the block reader,
+    /// `read_nucleotide_irregular_block`).
+    fn x_empty_file_nucleotide(&self, start: u32) -> Result<(), SeqDbError> {
+        if start == 0 {
+            return Ok(());
+        }
+        Err(self.x_empty_file_crash())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:755-758
+    /// The bytes of `file` that NCBI's consumer reads for protein `named` (its OID in the
+    /// messages) of positive NCBI length `len` that starts at offset `start`: the residues with
+    /// the sentinel bytes around them, `start - 1 .. start + len + 1`. NCBI crashes where the file
+    /// has no bytes (`x_empty_file_crash`) and where `start` is 0 (the leading sentinel lies
+    /// before the mapping). NCBI reads no byte of a protein whose length is not positive. Read
+    /// as source, the cited lines return -1 for a protein whose leading sentinel is the null
+    /// pointer (start offset 1 of a file of no bytes, the first protein of a volume), but the
+    /// NCBI BLAST+ 2.17.0 binary has that test compiled away and crashes there (the frozen row
+    /// `p2_emptyv1_skipfirst_t2` of `nonasc_xprog`, `SIGSEGV`); LOSAT follows the binary.
+    fn x_protein_read_range(
+        &self,
+        file: &DbFile,
+        start: u64,
+        len: i32,
+        named: u64,
+    ) -> Result<(u64, u64), SeqDbError> {
+        if file.is_empty() {
+            return Err(self.x_empty_file_crash());
+        }
+        let Some(lead_start) = start.checked_sub(1) else {
+            return Err(SeqDbError::NcbiCrashes {
+                path: file.path().to_path_buf(),
+                message: format!(
+                    "sequence {named}: start offset 0 causes NCBI to read before the start of the \
+                     sequence file mapping"
+                ),
+            });
+        };
+        Ok((lead_start, start + len as u64 + 1))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:755-758
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// Relative index of the first protein in `first..end` whose NCBI `x_GetSequence` length is
+    /// negative (signed 32-bit `end - 1 - start < 0`), or `None`.
+    pub(super) fn x_first_negative_protein_in(
+        &self,
+        first: u32,
+        end: u32,
+    ) -> Result<Option<u32>, SeqDbError> {
+        assert!(
+            self.index.seqtype == SeqType::Protein,
+            "protein lengths of a nucleotide volume"
+        );
+        self.check_range(first, end)?;
+        let offsets = self.index.sequence_offsets(first, end)?;
+        for (i, pair) in offsets.windows(2).enumerate() {
+            let len_i32 = (pair[1] as i32)
+                .wrapping_sub(1)
+                .wrapping_sub(pair[0] as i32);
+            if len_i32 < 0 {
+                return Ok(Some(i as u32));
+            }
+        }
+        Ok(None)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:694-710
+    /// Relative index of the first nucleotide in `first..end` whose NCBI `x_GetSequence` length is
+    /// negative, or `None`. Checks that the byte NCBI reads (`file[start + whole_bytes]`) lies
+    /// within the mapped readable length for every scanned OID, reading the byte only when
+    /// `whole_bytes >= 2^29` can overflow 32-bit `whole_bytes * 4`. A sequence file of no bytes
+    /// maps a null pointer, which decides at the first OID (`x_empty_file_nucleotide`).
+    pub(super) fn x_first_negative_nucleotide_in(
+        &self,
+        first: u32,
+        end: u32,
+        first_oid: u32,
+    ) -> Result<Option<u32>, SeqDbError> {
+        assert!(
+            self.index.seqtype == SeqType::Nucleotide,
+            "nucleotide lengths of a protein volume"
+        );
+        self.check_range(first, end)?;
+        let seq_offsets = self.index.sequence_offsets(first, end)?;
+        let amb_offsets = self.index.ambiguity_offsets(first, end)?;
+        let file = self.seq_file()?;
+        if file.is_empty() {
+            self.x_empty_file_nucleotide(seq_offsets[0])?;
+            return Ok(Some(0));
+        }
+        let readable = file.readable_len();
+        for (i, &amb) in amb_offsets.iter().enumerate() {
+            let start = seq_offsets[i];
+            let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+            let last_pos = i64::from(start) + i64::from(whole_bytes);
+            if last_pos < 0 {
+                return Err(SeqDbError::NcbiCrashes {
+                    path: file.path().to_path_buf(),
+                    message: format!(
+                        "sequence {}: ambiguity offset {amb} causes NCBI to read before the \
+                         start of the sequence file mapping",
+                        u64::from(first_oid) + i as u64
+                    ),
+                });
+            }
+            if (last_pos as u64) >= readable {
+                file.x_check_range(last_pos as u64, last_pos as u64 + 1)?;
+            }
+            if !(0..(1 << 29)).contains(&whole_bytes) {
+                if whole_bytes < 0 {
+                    return Ok(Some(i as u32));
+                }
+                let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
+                let len_i32 = whole_bytes
+                    .wrapping_mul(4)
+                    .wrapping_add(i32::from(last & 3));
+                if len_i32 < 0 {
+                    return Ok(Some(i as u32));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// An empty `SequenceBlock` of the volume marked `stopped_at_negative`: NCBI's scan stopped
+    /// before the block and reads none of its sequences, so it opens no file of the volume here
+    /// (the scan opened the sequence file of each volume it read, `x_OpenSeqFile`, where the
+    /// readers of the OIDs before the stop did: `SeqDb::x_has_negative_in_oid_range`, the block
+    /// readers).
+    pub(super) fn empty_stopped_block(&self, first_ordinal: u32, first_oid: u32) -> SequenceBlock {
+        SequenceBlock::empty_stopped(
+            self.index.seqtype,
+            first_ordinal,
+            first_oid,
+            with_extension(&self.base, self.index.seqtype, "sq"),
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
     /// The signed 32-bit length of protein `oid` (volume-relative) as NCBI's `GetSeqLengthProt`
-    /// returns it ([`ncbi_protein_length`]): `0` for an empty protein and negative for `2^31` or
-    /// more residues.
+    /// returns it: `end_offset - 1 - start_offset` in 32-bit signed arithmetic (negative for
+    /// `2^31` or more residues or non-ascending offsets).
     pub fn protein_length_i32(&self, oid: u32) -> Result<i32, SeqDbError> {
-        self.protein_length(oid).map(ncbi_protein_length)
+        assert!(
+            self.index.seqtype == SeqType::Protein,
+            "protein length of a nucleotide volume"
+        );
+        let (start, end) = self.protein_seq_bounds(oid)?;
+        Ok((end as i32).wrapping_sub(1).wrapping_sub(start as i32))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1804
+    /// Opens `.psq` and returns NCBI's `x_GetSequence` signed 32-bit length for protein `oid`
+    /// (volume-relative). When `length <= 0`, NCBI performs only pointer arithmetic without
+    /// dereferencing `.psq` (also where the file has no bytes); when `length > 0`, the bytes that
+    /// NCBI's consumer reads (`x_protein_read_range`: refused where the file has no bytes, as the
+    /// 2.17.0 binary crashes there also at start offset 1, or `start == 0`) are checked against
+    /// the mapped 4 KiB page.
+    pub fn protein_sequence_len_i32(&self, oid: u32) -> Result<i32, SeqDbError> {
+        assert!(
+            self.index.seqtype == SeqType::Protein,
+            "protein sequence length of a nucleotide volume"
+        );
+        let (start, end) = self.protein_seq_bounds(oid)?;
+        let file = self.seq_file()?;
+        let len = (end as i32).wrapping_sub(1).wrapping_sub(start as i32);
+        if len <= 0 {
+            return Ok(len);
+        }
+        let (lead_start, read_end) = self.x_protein_read_range(file, start, len, u64::from(oid))?;
+        file.x_check_range(lead_start, read_end)?;
+        Ok(len)
     }
 
     fn checked_protein_range(&self, oid: u32) -> Result<(&DbFile, u64, u64), SeqDbError> {
@@ -318,12 +496,13 @@ impl Volume {
         Ok((file, start, end))
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1818
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1784-1804
     /// Opens the protein sequence file and validates that protein `oid` (volume-relative) lies
-    /// within the file without reading its bytes: matches NCBI's `x_OpenSeqFile` and mapping
-    /// check before `x_GetSequence` returns a non-positive length.
+    /// within the file without reading its bytes when `length > 0`; when `length <= 0`, NCBI's
+    /// `x_GetSequence` performs only pointer arithmetic without dereferencing `.psq`
+    /// (`protein_sequence_len_i32`, whose checks these are).
     pub fn check_protein_range(&self, oid: u32) -> Result<(), SeqDbError> {
-        self.checked_protein_range(oid).map(|_| ())
+        self.protein_sequence_len_i32(oid).map(drop)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1630-1635
@@ -397,15 +576,15 @@ impl Volume {
             return Ok(first + 1);
         }
         // `block_bytes(first, end) <= max_bytes` is `sequence_start(end) <= limit`.
-        let limit = self
-            .index
-            .sequence_start(first)?
-            .saturating_add(max_bytes - lead);
-        if self.index.sequence_start(n)? <= limit {
+        let first_start = self.index.sequence_start(first)?;
+        let limit = first_start.saturating_add(max_bytes - lead);
+        let last_start = self.index.sequence_start(n)?;
+        if last_start >= first_start && last_start <= limit {
             return Ok(n);
         }
         let mut window = window.max(1);
         let mut next = first + 1;
+        let mut prev = first_start;
         loop {
             // The end `n` does not fit, so the scan stops at or before it, unless the file
             // changed after the open and the entry of `n` reads differently.
@@ -414,8 +593,12 @@ impl Volume {
             }
             let count = window.min((n + 1 - next) as usize);
             let offsets = self.index.sequence_offsets(next, next + count as u32 - 1)?;
-            if let Some(at) = offsets.iter().position(|&offset| u64::from(offset) > limit) {
-                return Ok((next + at as u32).saturating_sub(1).max(first + 1));
+            for (at, &offset) in offsets.iter().enumerate() {
+                let offset = u64::from(offset);
+                if offset < prev || offset > limit {
+                    return Ok((next + at as u32).saturating_sub(1).max(first + 1));
+                }
+                prev = offset;
             }
             next += count as u32;
             window = (window * 2).min(X_BLOCK_END_MAX_WINDOW);
@@ -460,10 +643,16 @@ impl Volume {
                 window.first = first;
             }
             let base = (first - window.first) as usize;
-            let limit = u64::from(window.offsets[base]).saturating_add(max_bytes - lead);
+            let first_start = u64::from(window.offsets[base]);
+            let limit = first_start.saturating_add(max_bytes - lead);
             let after = &window.offsets[base + 1..];
-            if let Some(at) = after.iter().position(|&offset| u64::from(offset) > limit) {
-                return Ok((first + at as u32).max(first + 1));
+            let mut prev = first_start;
+            for (at, &offset) in after.iter().enumerate() {
+                let offset = u64::from(offset);
+                if offset < prev || offset > limit {
+                    return Ok((first + at as u32).max(first + 1));
+                }
+                prev = offset;
             }
             if window.first as usize + window.offsets.len() == n as usize + 1 {
                 return Ok(n);
@@ -507,7 +696,36 @@ impl Volume {
         first_ordinal: u32,
         first_oid: u32,
     ) -> Result<SequenceBlock, SeqDbError> {
-        self.read_protein_search_block_in(first, end, first_ordinal, first_oid, BlockBuffer::New)
+        self.read_protein_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::New,
+            false,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    /// [`Self::read_protein_search_block`] with `stop_at_negative` for multithreaded DB-split
+    /// scans where NCBI's `x_FillSeqBuffer` stops at the first OID whose `GetSequence` length is
+    /// negative.
+    pub(super) fn read_protein_search_block_mt(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        stop_at_negative: bool,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        self.read_protein_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::New,
+            stop_at_negative,
+        )
     }
 
     /// EXPERIMENT (LOSAT_X_BNMAPPED): `read_block` with the bytes in a buffer of
@@ -559,6 +777,26 @@ impl Volume {
             first_ordinal,
             first_oid,
             BlockBuffer::Given(kept),
+            false,
+        )
+    }
+
+    pub(super) fn x_read_protein_search_block_into_mt(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        kept: &mut Vec<u8>,
+        stop_at_negative: bool,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        self.read_protein_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::Given(kept),
+            stop_at_negative,
         )
     }
 
@@ -569,6 +807,7 @@ impl Volume {
         first_ordinal: u32,
         first_oid: u32,
         buffer: BlockBuffer<'_>,
+        stop_at_negative: bool,
     ) -> std::result::Result<SequenceBlock, SeqDbError> {
         assert!(
             self.index.seqtype == SeqType::Protein,
@@ -576,16 +815,32 @@ impl Volume {
         );
         self.check_range(first, end)?;
         let seq_offsets = self.index.sequence_offsets(first, end)?;
-        let all_non_negative = seq_offsets[0] >= 1
-            && seq_offsets.windows(2).all(|pair| {
-                pair[1]
-                    .checked_sub(pair[0])
-                    .and_then(|bytes| bytes.checked_sub(1))
-                    .is_some_and(|residues| ncbi_protein_length(residues) >= 0)
-            });
-        if all_non_negative {
-            return self.read_block_with_offsets(
-                first,
+        let mut all_positive = seq_offsets[0] >= 1;
+        let mut all_non_negative = all_positive;
+        for pair in seq_offsets.windows(2) {
+            let len = pair[1]
+                .checked_sub(pair[0])
+                .and_then(|bytes| bytes.checked_sub(1))
+                .map(ncbi_protein_length);
+            match len {
+                Some(n) if n > 0 => {}
+                Some(0) => all_positive = false,
+                _ => {
+                    all_positive = false;
+                    all_non_negative = false;
+                    break;
+                }
+            }
+        }
+        // A sequence file of no bytes takes the cold path, whose reads it refuses
+        // (`x_protein_read_range`) and which reads nothing of a non-positive length.
+        let file = self.seq_file()?;
+        if !file.is_empty()
+            && (all_positive
+                || (all_non_negative
+                    && u64::from(seq_offsets[seq_offsets.len() - 1]) <= file.readable_len()))
+        {
+            return self.read_checked_block_with_offsets(
                 first_ordinal,
                 first_oid,
                 seq_offsets,
@@ -593,33 +848,47 @@ impl Volume {
                 buffer,
             );
         }
-        // Cold path: at least one sequence has NCBI 32-bit length < 0 (>= 2^31 residues) or
-        // non-monotonic offsets. Validate the sequence file range without reading skipped bytes.
-        let changed = || self.index.sequence_changed(first, seq_offsets.len());
-        let file = self.seq_file()?;
-        let data_start = u64::from(seq_offsets[0])
-            .checked_sub(1)
-            .ok_or_else(changed)?;
-        let data_end = u64::from(*seq_offsets.last().expect("non-empty range"));
-        file.x_check_range(data_start, data_end)?;
+        // Cold path: at least one sequence has NCBI 32-bit length < 0 (>= 2^31 residues or
+        // non-monotonic offsets), start == 0, or an offset past readable_len. Follow NCBI's
+        // `x_GetSequence` / `s_SeqDbGetSequence` / `x_FillSeqBuffer` order: for length <= 0 NCBI
+        // only computes pointer arithmetic without dereferencing `.psq`; negative lengths end
+        // iteration in multithreaded DB-split mode (`seqdbimpl.cpp:699-707`), length 0 is skipped
+        // in both single-thread and multithreaded modes, and a positive length is refused where
+        // the consumer's read crashes NCBI (`x_protein_read_range`: a file of no bytes, or
+        // `start == 0`, where the leading sentinel lies before the mapping).
         let count = seq_offsets.len() - 1;
         let mut data = vec![0u8];
         let mut packed_offsets = Vec::with_capacity(seq_offsets.len());
         packed_offsets.push(1u32);
         let mut prev_skipped = false;
+        let mut stopped_at_negative = false;
         for i in 0..count {
             let start = seq_offsets[i];
             let next = seq_offsets[i + 1];
-            let raw_len = next
-                .checked_sub(start)
-                .and_then(|bytes| bytes.checked_sub(1))
-                .ok_or_else(changed)?;
-            if ncbi_protein_length(raw_len) <= 0 {
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1791-1804
+            // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbatlas.hpp:755-758
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+            let len_i32 = (next as i32).wrapping_sub(1).wrapping_sub(start as i32);
+            if len_i32 < 0 {
+                if stop_at_negative {
+                    stopped_at_negative = true;
+                    break;
+                }
+                data.push(0);
+                packed_offsets.push(data.len() as u32);
+                prev_skipped = true;
+            } else if len_i32 == 0 {
                 data.push(0);
                 packed_offsets.push(data.len() as u32);
                 prev_skipped = true;
             } else {
-                let raw = file.read_range(u64::from(start) - 1, u64::from(next))?;
+                let (lead_start, read_end) = self.x_protein_read_range(
+                    file,
+                    u64::from(start),
+                    len_i32,
+                    u64::from(first_oid) + i as u64,
+                )?;
+                let raw = file.read_range(lead_start, read_end)?;
                 if i == 0 || prev_skipped {
                     let last = data.len() - 1;
                     data[last] = raw[0];
@@ -638,6 +907,203 @@ impl Volume {
             data_start: 0,
             seq_offsets: packed_offsets,
             amb_offsets: Vec::new(),
+            stopped_at_negative,
+            amb_error: None,
+        })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841,2350-2363
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    /// Reads the nucleotide sequences `first..end` (volume-relative, non-empty) for a search or
+    /// retrieval: normal ascending blocks take the contiguous fast path; irregular ambiguity
+    /// offsets (`amb <= start` with `amb >= 1`, or `amb > next`) follow NCBI's `x_GetSequence`
+    /// and defer `x_GetAmbChar`'s `File error: could not get ambiguity data.` until ambiguity
+    /// data are requested. Offsets that read before the mapping (`amb == 0`) are refused.
+    pub(super) fn read_nucleotide_search_block_mt(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        stop_at_negative: bool,
+    ) -> SeqBlockResult {
+        self.read_nucleotide_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::New,
+            stop_at_negative,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
+    /// [`Self::read_nucleotide_search_block_mt`] reusing the caller's buffer `kept`.
+    pub(super) fn x_read_nucleotide_search_block_into_mt(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        kept: &mut Vec<u8>,
+        stop_at_negative: bool,
+    ) -> SeqBlockResult {
+        self.read_nucleotide_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::Given(kept),
+            stop_at_negative,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841,2350-2363
+    /// [`Self::read_nucleotide_search_block_mt`] into a mapped buffer for traceback / retrieval.
+    pub(super) fn x_read_nucleotide_search_block_mapped(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+    ) -> SeqBlockResult {
+        self.read_nucleotide_search_block_in(
+            first,
+            end,
+            first_ordinal,
+            first_oid,
+            BlockBuffer::Mapped,
+            false,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1839
+    fn read_nucleotide_search_block_in(
+        &self,
+        first: u32,
+        end: u32,
+        first_ordinal: u32,
+        first_oid: u32,
+        buffer: BlockBuffer<'_>,
+        stop_at_negative: bool,
+    ) -> SeqBlockResult {
+        assert!(
+            self.index.seqtype == SeqType::Nucleotide,
+            "nucleotide search block of a protein volume"
+        );
+        self.check_range(first, end)?;
+        let seq_offsets = self.index.sequence_offsets(first, end)?;
+        let amb_offsets = self.index.ambiguity_offsets(first, end)?;
+        // `seq_offsets[i] < amb <= seq_offsets[i + 1]` for every `i` implies `seq_offsets` is
+        // strictly ascending, so one pass validates both offset arrays for the contiguous fast path.
+        // A sequence file of no bytes takes the irregular path, which reads it as NCBI maps it
+        // (`x_empty_file_nucleotide`).
+        let all_regular = amb_offsets
+            .iter()
+            .enumerate()
+            .all(|(i, &amb)| seq_offsets[i] < amb && amb <= seq_offsets[i + 1]);
+        if all_regular && !self.seq_file()?.is_empty() {
+            return self.read_checked_block_with_offsets(
+                first_ordinal,
+                first_oid,
+                seq_offsets,
+                amb_offsets,
+                buffer,
+            );
+        }
+        self.read_nucleotide_irregular_block(
+            first_ordinal,
+            first_oid,
+            &seq_offsets,
+            &amb_offsets,
+            stop_at_negative,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841,2358-2363
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    fn read_nucleotide_irregular_block(
+        &self,
+        first_ordinal: u32,
+        first_oid: u32,
+        seq_offsets: &[u32],
+        amb_offsets: &[u32],
+        stop_at_negative: bool,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        let file = self.seq_file()?;
+        let empty = file.is_empty();
+        let count = seq_offsets.len() - 1;
+        let mut data = Vec::new();
+        let mut packed_seq = Vec::with_capacity(seq_offsets.len());
+        let mut packed_amb = Vec::with_capacity(count);
+        let mut amb_invalid = Vec::with_capacity(count);
+        let mut any_amb_invalid = false;
+        let mut stopped_at_negative = false;
+        packed_seq.push(0u32);
+        for i in 0..count {
+            let (start, amb, next) = (seq_offsets[i], amb_offsets[i], seq_offsets[i + 1]);
+            let whole_bytes = if empty {
+                // The null pointer of a file of no bytes: a length of -1 at offset 0, read as a
+                // negative length below; NCBI crashes at any other offset.
+                self.x_empty_file_nucleotide(start)?;
+                -1
+            } else {
+                let whole_bytes = (amb as i32).wrapping_sub(start as i32).wrapping_sub(1);
+                let last_pos = i64::from(start) + i64::from(whole_bytes);
+                if last_pos < 0 {
+                    return Err(SeqDbError::NcbiCrashes {
+                        path: file.path().to_path_buf(),
+                        message: format!(
+                            "sequence {}: ambiguity offset {amb} causes NCBI to read before the \
+                             start of the sequence file mapping",
+                            u64::from(first_oid) + i as u64
+                        ),
+                    });
+                }
+                // NCBI's `x_GetSequence` (`seqdbvol.cpp:1817-1838`) does pointer arithmetic on
+                // `start` and dereferences only `file[start + whole_bytes]` to compute the length.
+                file.x_check_range(last_pos as u64, last_pos as u64 + 1)?;
+                whole_bytes
+            };
+            if whole_bytes < 0 {
+                if stop_at_negative {
+                    stopped_at_negative = true;
+                    break;
+                }
+                data.push(0);
+                let end_off = data.len() as u32;
+                packed_amb.push(end_off);
+                packed_seq.push(end_off);
+                amb_invalid.push(false);
+            } else {
+                let packed_end = u64::from(start) + whole_bytes as u64 + 1;
+                let packed = file.read_range(u64::from(start), packed_end)?;
+                data.extend_from_slice(&packed);
+                packed_amb.push(data.len() as u32);
+                if amb <= next {
+                    if amb < next {
+                        let amb_bytes = file.read_range(u64::from(amb), u64::from(next))?;
+                        data.extend_from_slice(&amb_bytes);
+                    }
+                    amb_invalid.push(false);
+                } else {
+                    any_amb_invalid = true;
+                    amb_invalid.push(true);
+                }
+                packed_seq.push(data.len() as u32);
+            }
+        }
+        Ok(SequenceBlock {
+            seqtype: SeqType::Nucleotide,
+            first_ordinal,
+            first_oid,
+            path: file.path().to_path_buf(),
+            data,
+            data_start: 0,
+            seq_offsets: packed_seq,
+            amb_offsets: packed_amb,
+            stopped_at_negative,
+            amb_error: any_amb_invalid.then(|| amb_invalid.into_boxed_slice()),
         })
     }
 
@@ -672,16 +1138,46 @@ impl Volume {
         buffer: BlockBuffer<'_>,
     ) -> Result<SequenceBlock, SeqDbError> {
         let seqtype = self.index.seqtype;
-        // Each sequence's ambiguity data inside its data (checked at open): read from the file,
-        // the entries can break it only if the file changed after the open.
-        if !self.index.holds_offsets()
-            && !amb_offsets
-                .iter()
-                .enumerate()
-                .all(|(i, &amb)| seq_offsets[i] < amb && amb <= seq_offsets[i + 1])
+        let valid_seq = match seqtype {
+            SeqType::Protein => {
+                seq_offsets[0] >= 1 && seq_offsets.windows(2).all(|pair| pair[0] < pair[1])
+            }
+            SeqType::Nucleotide => seq_offsets.windows(2).all(|pair| pair[0] <= pair[1]),
+        };
+        if !valid_seq {
+            return Err(self.index.sequence_changed(first, seq_offsets.len()));
+        }
+        // For `amb <= start`, NCBI reads byte `start - 1` (inside the mapping when `amb >= 1`,
+        // before the mapping when `amb == 0`); for `amb > next`, NCBI reads into the next
+        // sequence's bytes (and multithreaded `blastn` aborts on traceback). `read_block` (used
+        // by `tblastn` and `tblastx`) refuses any `!(start < amb <= next)` (see `refusals.md`);
+        // `blastn`, `blastdbcmd`, and `blastdbcheck` use `read_nucleotide_search_block` /
+        // `nucleotide_length_i32`.
+        if !amb_offsets
+            .iter()
+            .enumerate()
+            .all(|(i, &amb)| seq_offsets[i] < amb && amb <= seq_offsets[i + 1])
         {
             return Err(self.index.ambiguity_changed(first, amb_offsets.len()));
         }
+        self.read_checked_block_with_offsets(
+            first_ordinal,
+            first_oid,
+            seq_offsets,
+            amb_offsets,
+            buffer,
+        )
+    }
+
+    fn read_checked_block_with_offsets(
+        &self,
+        first_ordinal: u32,
+        first_oid: u32,
+        seq_offsets: Vec<u32>,
+        amb_offsets: Vec<u32>,
+        buffer: BlockBuffer<'_>,
+    ) -> Result<SequenceBlock, SeqDbError> {
+        let seqtype = self.index.seqtype;
         let data_start = u64::from(seq_offsets[0]) - self.lead();
         let data_end = u64::from(seq_offsets[seq_offsets.len() - 1]);
         let file = self.seq_file()?;
@@ -699,6 +1195,8 @@ impl Volume {
             data_start,
             seq_offsets,
             amb_offsets,
+            stopped_at_negative: false,
+            amb_error: None,
         };
         Ok(block)
     }
@@ -725,7 +1223,10 @@ impl Volume {
         let seq_offsets = self.index.sequence_offsets(first, end)?;
         let amb_offsets = self.index.ambiguity_offsets(first, end)?;
         let (start, amb_start, next) = (seq_offsets[0], amb_offsets[0], seq_offsets[1]);
-        if !self.index.holds_offsets() && (start >= amb_start || amb_start > next) {
+        if start > next {
+            return Err(self.index.sequence_changed(first, seq_offsets.len()));
+        }
+        if start >= amb_start || amb_start > next {
             return Err(self.index.ambiguity_changed(first, amb_offsets.len()));
         }
         let file = self.seq_file()?;
@@ -743,6 +1244,8 @@ impl Volume {
             // empty, and nothing but `ambiguity_runs` reads it.
             seq_offsets: vec![amb_start, next],
             amb_offsets: vec![amb_start],
+            stopped_at_negative: false,
+            amb_error: None,
         };
         if length > i32::MAX as u64 {
             return Err(ambiguity.format(0, "the sequence is longer than a signed 32-bit length"));
@@ -775,10 +1278,22 @@ impl Volume {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
     /// [`Self::x_protein_lengths`] as NCBI's signed 32-bit `GetSeqLengthProt` lengths
-    /// ([`ncbi_protein_length`]).
+    /// (`end - 1 - start`, including negative lengths for `>= 2^31` or non-ascending offsets).
     pub fn x_protein_lengths_i32(&self, first: u32, end: u32) -> Result<Vec<i32>, SeqDbError> {
-        self.x_protein_lengths(first, end)
-            .map(|lengths| lengths.into_iter().map(ncbi_protein_length).collect())
+        assert!(
+            self.index.seqtype == SeqType::Protein,
+            "protein lengths of a nucleotide volume"
+        );
+        self.check_range(first, end)?;
+        let offsets = self.index.sequence_offsets(first, end)?;
+        Ok(offsets
+            .windows(2)
+            .map(|pair| {
+                (pair[1] as i32)
+                    .wrapping_sub(1)
+                    .wrapping_sub(pair[0] as i32)
+            })
+            .collect())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2302-2316
@@ -792,20 +1307,12 @@ impl Volume {
     /// path of the header file, which the messages of its decode name: the open file's own, not a
     /// name built again for each record. The record is lent from the thread's buffer of the reads
     /// of a range (`DbFile::with_range`): a read of one header per sequence allocates no record.
-    /// Under a setting that turns a check of NCBI's reader off, `read`'s error is the one
-    /// `refused_read` makes; NCBI's default reads with `read` itself, so that a record that
-    /// decodes costs nothing more than the test of the setting.
     fn with_header_record<T>(
         &self,
         oid: u32,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
-        match self.read_verification.as_deref() {
-            None => self.read_header_record(oid, read),
-            Some(setting) => self.read_header_record(oid, |record, path| {
-                read(record, path).map_err(|error| refused_read(setting, error))
-            }),
-        }
+        self.read_header_record(oid, read)
     }
 
     /// `with_header_record`'s read of the record.
@@ -817,12 +1324,39 @@ impl Volume {
         self.check_range(oid, oid.saturating_add(1))?;
         let (start, end) = self.index.header_range(oid)?;
         let file = self.hdr_file()?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2208-2220
+        // When `end < start`, `raw_data.size()` is non-zero (negative length cast to size), so
+        // `CObjectIStreamAsnBinary` runs and immediately hits EOF in `Blast-def-line-set`.
+        if end < start {
+            file.x_check_range(start, start)?;
+            return Err(SeqDbError::Ncbi(crate::seqid::ber::negative_length_eof()));
+        }
         file.with_range(start, end, |record| read(record, file.path()))?
     }
 
-    /// Sets the run's settings of NCBI's checks of what it reads (`SeqDb::refuse_unchecked_reads`).
-    pub(super) fn refuse_unchecked_reads(&mut self, setting: Arc<ReadVerification>) {
-        self.read_verification = Some(setting);
+    /// Cold-path collection of `Error: (803.7)` `Bad char [0x..]` posts emitted by NCBI's binary
+    /// ASN.1 reader while reading the header record of `oid` (volume-relative), whether decoding
+    /// succeeds or stops at a subsequent BER error.
+    #[cold]
+    #[inline(never)]
+    pub fn header_replaced_char_posts(
+        &self,
+        oid: u32,
+    ) -> Vec<crate::report::serial::encoder::ReplacedChar> {
+        let Ok(()) = self.check_range(oid, oid.saturating_add(1)) else {
+            return Vec::new();
+        };
+        let Ok((start, end)) = self.index.header_range(oid) else {
+            return Vec::new();
+        };
+        if end <= start {
+            return Vec::new();
+        }
+        let Ok(file) = self.hdr_file() else {
+            return Vec::new();
+        };
+        file.with_range(start, end, crate::seqid::ber::replaced_char_posts)
+            .unwrap_or_default()
     }
 
     /// The header of the sequence `oid` (volume-relative) from one read of its record
@@ -1046,13 +1580,13 @@ impl Volume {
     // `MEMB_BIT` runs first, then the lists' tests on the lines it keeps, and the erasure of model
     // lines last on the lines they keep; a line whose every test passes is kept. A sequence whose
     // every line is erased is read with none, as NCBI's `GetHdr` gives it (probes A2, A7a of line
-    // RG D1b): its hits get no Seq-align (`keeps_line`), and `GetBioseq` gives none. The accession
-    // guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's header
-    // reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a cache
-    // of the main thread): LOSAT does not count those reads and refuses such an id. NCBI decodes
-    // the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its decoder
-    // writes an error for each byte it reads as '#' in a line it then removes too (probe b1 of
-    // line RG D1b-2): refused as the bytes of a kept line are where they are read.
+    // RG D1b): its hits get no Seq-align (`SeqDb::line_read`), and `GetBioseq` gives none. The
+    // accession guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's
+    // header reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a
+    // cache of the main thread): LOSAT does not count those reads and refuses such an id. NCBI
+    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its
+    // decoder writes an error for each byte it reads as '#' in a line it then removes too (probe b1
+    // of line RG D1b-2): refused as the bytes of a kept line are where they are read.
     /// Which definition lines of the sequence `oid` (volume-relative), decoded as `set`, the reads
     /// keep, as NCBI's filtered header read tests them (`MEMB_BIT`, then the search's list rule
     /// and the alias files' id lists, `list_mask`, then the erasure of model lines): `None` where
@@ -1313,22 +1847,6 @@ impl Volume {
         })
     }
 
-    /// The offsets in the sequence file of nucleotide `oid` (volume-relative): `(start of its
-    /// packed bases, start of its ambiguity data, start of the next sequence)`.
-    fn part_offsets(&self, oid: u32, named: u32) -> Result<(u32, u32, u32), SeqDbError> {
-        self.check_range(oid, oid.saturating_add(1))?;
-        let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
-        let (start, amb_start, next) = (seq[0], amb[0], seq[1]);
-        if !(start < amb_start && amb_start <= next) {
-            return Err(SeqDbError::Format {
-                path: self.seq_file()?.path().to_path_buf(),
-                message: format!("sequence {named}: the ambiguity offset lies outside its data"),
-            });
-        }
-        Ok((start, amb_start, next))
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
     /// The lengths that the index alone gives for the nucleotides `first..end` (volume-relative),
     /// one read of each offset array for the range: `GetSeqLengthExact`'s whole bytes times four
@@ -1347,13 +1865,14 @@ impl Volume {
         self.check_range(first, end)?;
         let seq = self.index.sequence_offsets(first, end)?;
         let amb = self.index.ambiguity_offsets(first, end)?;
-        let file_len = self.seq_file()?.len();
+        let file_len = self.seq_file()?.readable_len();
         Ok(seq
-            .iter()
+            .windows(2)
             .zip(&amb)
-            .map(|(&start, &amb_start)| {
-                let (start, amb_start) = (u64::from(start), u64::from(amb_start));
-                if amb_start <= start || amb_start > file_len {
+            .map(|(pair, &amb_start)| {
+                let (start, amb_start, next) =
+                    (u64::from(pair[0]), u64::from(amb_start), u64::from(pair[1]));
+                if !(start < amb_start && amb_start <= next) || amb_start > file_len {
                     return None;
                 }
                 let high = packed_length(start, amb_start, 3);
@@ -1361,6 +1880,92 @@ impl Volume {
                     .then(|| (packed_length(start, amb_start, 0) as usize, high as usize))
             })
             .collect())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
+    /// Signed 32-bit exact length of nucleotide `oid` (volume-relative; `named` its OID in the
+    /// database) as NCBI's `GetSeqLengthExact` computes it (`GetSeqLength`: blastdbcmd's
+    /// `-outfmt %l` and `-exact_length`, the first OID's length of a search). It copies the last
+    /// byte of the packed bases out of the file, which crashes NCBI on a file of no bytes at any
+    /// offset (`x_empty_file_crash`); otherwise [`Self::x_nucleotide_length_from_last_byte`].
+    pub fn nucleotide_length_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
+        let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
+        let file = self.seq_file()?;
+        if file.is_empty() {
+            return Err(self.x_empty_file_crash());
+        }
+        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
+    /// Signed 32-bit length of nucleotide `oid` (volume-relative; `named` its OID in the
+    /// database) as NCBI's `x_GetSequence` gives it to the readers of the letters (`GetBioseq`,
+    /// `x_GetAmbigSeq`): a file of no bytes is NCBI's null pointer, a length of -1 at offset 0
+    /// and the crash at any other (`x_empty_file_nucleotide`); otherwise
+    /// [`Self::x_nucleotide_length_from_last_byte`].
+    pub fn nucleotide_sequence_len_i32(&self, oid: u32, named: u32) -> Result<i32, SeqDbError> {
+        let (start, amb_start) = self.x_nucleotide_start_and_ambiguity(oid)?;
+        let file = self.seq_file()?;
+        if file.is_empty() {
+            self.x_empty_file_nucleotide(start)?;
+            return Ok(-1);
+        }
+        self.x_nucleotide_length_from_last_byte(file, start, amb_start, named)
+    }
+
+    /// The sequence offset and the ambiguity offset of nucleotide `oid` (volume-relative).
+    fn x_nucleotide_start_and_ambiguity(&self, oid: u32) -> Result<(u32, u32), SeqDbError> {
+        self.check_range(oid, oid.saturating_add(1))?;
+        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
+        let seq = self.index.sequence_offsets(oid, oid + 1)?;
+        Ok((seq[0], amb[0]))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:312-323
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1828-1838
+    /// The signed 32-bit length of a nucleotide that starts at `start` of the non-empty `file`
+    /// and whose ambiguity data starts at `amb_start`:
+    /// `whole_bytes * 4 + (file[start + whole_bytes] & 3)` where `whole_bytes = int(amb - start - 1)`.
+    /// Refuses offsets whose `start + whole_bytes < 0` (e.g. `amb == 0`), where NCBI reads before
+    /// the sequence file mapping and crashes.
+    fn x_nucleotide_length_from_last_byte(
+        &self,
+        file: &DbFile,
+        start: u32,
+        amb_start: u32,
+        named: u32,
+    ) -> Result<i32, SeqDbError> {
+        let whole_bytes = (amb_start as i32)
+            .wrapping_sub(start as i32)
+            .wrapping_sub(1);
+        let last_pos = i64::from(start) + i64::from(whole_bytes);
+        if last_pos < 0 {
+            return Err(SeqDbError::NcbiCrashes {
+                path: file.path().to_path_buf(),
+                message: format!(
+                    "sequence {named}: ambiguity offset {amb_start} causes NCBI to read before \
+                     the start of the sequence file mapping"
+                ),
+            });
+        }
+        // NCBI's `GetSeqLengthExact` / `x_GetSequence` (`seqdbvol.cpp:312-323,1817-1838`) does
+        // pointer arithmetic on `start` and dereferences only `file[start + whole_bytes]`.
+        let last = file.with_range(last_pos as u64, last_pos as u64 + 1, |b| b[0])?;
+        if whole_bytes >= 0 {
+            let length = (whole_bytes as u64) * 4 + u64::from(last & 3);
+            if length > i32::MAX as u64 {
+                return Err(SeqDbError::Format {
+                    path: file.path().to_path_buf(),
+                    message: format!(
+                        "sequence {named}: the sequence is longer than a signed 32-bit length"
+                    ),
+                });
+            }
+            return Ok(length as i32);
+        }
+        Ok(whole_bytes
+            .wrapping_mul(4)
+            .wrapping_add(i32::from(last & 3)))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323 (quoted
@@ -1371,9 +1976,9 @@ impl Volume {
         self.check_range(oid, oid.saturating_add(1))?;
         let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
         let seq = self.index.sequence_offsets(oid, oid + 1)?;
-        let (start, amb_start) = (u64::from(seq[0]), u64::from(amb[0]));
+        let (start, amb_start, next) = (u64::from(seq[0]), u64::from(amb[0]), u64::from(seq[1]));
         let file = self.seq_file()?;
-        if amb_start <= start {
+        if !(start < amb_start && amb_start <= next) {
             return Err(SeqDbError::Format {
                 path: file.path().to_path_buf(),
                 message: format!("sequence {named}: the ambiguity offset lies outside its data"),
@@ -1414,19 +2019,34 @@ impl Volume {
         self.nucleotide_iupac_range_with(oid, named, 0, ambiguity.length, &ambiguity)
     }
 
-    /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database) and
-    /// its decoded ambiguity runs, read once for any number of
-    /// [`Volume::nucleotide_iupac_range_with`] calls on the same sequence.
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647,2350-2386
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbfile.hpp:652-662
+    /// The length of nucleotide `oid` (volume-relative; `named` its OID in the database), as
+    /// `x_GetSequence` gives it ([`Volume::nucleotide_sequence_len_i32`]), and its decoded
+    /// ambiguity runs, read once for any number of [`Volume::nucleotide_iupac_range_with`] calls
+    /// on the same sequence.
     pub fn nucleotide_ambiguity(
         &self,
         oid: u32,
         named: u32,
     ) -> Result<NucleotideAmbiguity, SeqDbError> {
-        let length = self.nucleotide_length(oid, named)?;
-        let (packed_start, amb_start, next) = self.part_offsets(oid, named)?;
+        let length_i32 = self.nucleotide_sequence_len_i32(oid, named)?;
+        let file = self.seq_file()?;
+        let seq = self.index.sequence_offsets(oid, oid + 1)?;
+        if length_i32 < 1 {
+            return Ok(NucleotideAmbiguity::new(0, u64::from(seq[0]), Vec::new()));
+        }
+        let length = length_i32 as usize;
+        let amb = self.index.ambiguity_offsets(oid, oid + 1)?;
+        let (packed_start, amb_start, next) = (seq[0], amb[0], seq[1]);
+        if amb_start > next {
+            return Err(SeqDbError::Format {
+                path: file.path().to_path_buf(),
+                message: super::AMBIGUITY_DATA_ERROR.to_string(),
+            });
+        }
         let mut runs = Vec::new();
         if u64::from(amb_start) < u64::from(next) {
-            let file = self.seq_file()?;
             let words: Vec<u32> =
                 file.with_range(u64::from(amb_start), u64::from(next), |data| {
                     data.chunks_exact(4)
@@ -1575,24 +2195,6 @@ impl Volume {
         )
     }
 
-    /// `visit_deflines` for `header`: the same pieces and fallbacks, with its decoder.
-    pub(super) fn visit_sequence_headers(
-        &self,
-        first: u32,
-        end: u32,
-        piece_bytes: u64,
-        visit: &mut dyn FnMut(u32, Result<VolumeHeader, SeqDbError>) -> bool,
-    ) -> bool {
-        self.visit_headers(
-            first,
-            end,
-            piece_bytes,
-            &|oid| self.header(oid),
-            &|oid, record, path| self.decode_header(oid, record, path),
-            visit,
-        )
-    }
-
     /// The shared walk of `visit_deflines` and `visit_defline_taxids`: `single(oid)` is the
     /// one-sequence read that gives the result for a sequence that is not read in a piece,
     /// `decode(oid, record, path)` decodes a record read in a piece.
@@ -1605,19 +2207,6 @@ impl Volume {
         decode: &dyn Fn(u32, &[u8], &Path) -> Result<T, SeqDbError>,
         visit: &mut dyn FnMut(u32, Result<T, SeqDbError>) -> bool,
     ) -> bool {
-        // As `with_header_record`: under a setting that turns a check of NCBI's reader off, the
-        // records read in a piece decode with `refused_read`'s errors (`single` reads through
-        // `with_header_record`).
-        let refusing;
-        let decode = match self.read_verification.as_deref() {
-            None => decode,
-            Some(setting) => {
-                refusing = move |oid: u32, record: &[u8], path: &Path| {
-                    decode(oid, record, path).map_err(|error| refused_read(setting, error))
-                };
-                &refusing as &dyn Fn(u32, &[u8], &Path) -> Result<T, SeqDbError>
-            }
-        };
         let one_by_one =
             |oids: std::ops::Range<u32>,
              visit: &mut dyn FnMut(u32, Result<T, SeqDbError>) -> bool| {
@@ -1635,8 +2224,8 @@ impl Volume {
         let count = (end - first) as usize;
         while i < count {
             let start = u64::from(offsets[i]);
-            if u64::from(offsets[i + 1]) > file.len() {
-                // `read_range`'s error, from `deflines`.
+            if offsets[i + 1] < offsets[i] || u64::from(offsets[i + 1]) > file.len() {
+                // Non-ascending or zero-page record: `deflines` gives its exact result.
                 if !one_by_one(first + i as u32..first + i as u32 + 1, visit) {
                     return false;
                 }
@@ -1645,6 +2234,7 @@ impl Volume {
             }
             let mut stop = i + 1;
             while stop < count
+                && offsets[stop + 1] >= offsets[stop]
                 && u64::from(offsets[stop + 1]) <= file.len()
                 && u64::from(offsets[stop + 1]) - start <= piece_bytes
             {
@@ -1711,10 +2301,24 @@ const X_BLOCK_END_MAX_WINDOW: usize = 1 << 18;
 /// `Volume::block_end` over the held sequence offsets (`lead`: `Volume::lead`).
 pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: u64) -> u32 {
     let n = (offsets.len() - 1) as u32;
-    let block_bytes =
-        |end: u32| u64::from(offsets[end as usize]) - u64::from(offsets[first as usize]) + lead;
-    let fitting = super::partition_point_u32(first + 1..n + 1, |end| block_bytes(end) <= max_bytes);
-    first + (fitting.max(1) as u32)
+    if max_bytes < lead {
+        return first + 1;
+    }
+    let first_start = u64::from(offsets[first as usize]);
+    let limit = first_start.saturating_add(max_bytes - lead);
+    let last_start = u64::from(offsets[n as usize]);
+    if last_start >= first_start && last_start <= limit {
+        return n;
+    }
+    let mut prev = first_start;
+    for end in first + 1..=n {
+        let offset = u64::from(offsets[end as usize]);
+        if offset < prev || offset > limit {
+            return (end - 1).max(first + 1);
+        }
+        prev = offset;
+    }
+    n
 }
 
 /// Where `Volume::read_block_in` puts the bytes of a block.
@@ -1745,6 +2349,13 @@ pub struct SequenceBlock {
     seq_offsets: Vec<u32>,
     /// Ambiguity start offsets of the block's sequences (nucleotide).
     amb_offsets: Vec<u32>,
+    /// Whether a multithreaded DB-split scan stopped early at a negative-length sequence
+    /// (`CSeqDBImpl::x_FillSeqBuffer`, seqdbimpl.cpp:699-707).
+    stopped_at_negative: bool,
+    /// Per-sequence flag for nucleotide sequences with `amb > next` whose ambiguity read throws
+    /// NCBI's `File error: could not get ambiguity data.` (`seqdbvol.cpp:2358-2363`); `None` on
+    /// every normal block.
+    amb_error: Option<Box<[bool]>>,
 }
 
 /// A run of one ambiguity code in a nucleotide sequence.
@@ -2186,6 +2797,58 @@ impl SequenceBlock {
         self.seq_offsets.len() - 1
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
+    /// Constructs an empty block marked `stopped_at_negative` when a multithreaded scan stopped
+    /// before this block (for example at an excluded OID).
+    pub(super) fn empty_stopped(
+        seqtype: SeqType,
+        first_ordinal: u32,
+        first_oid: u32,
+        path: PathBuf,
+    ) -> Self {
+        let (data, seq_offsets) = match seqtype {
+            SeqType::Protein => (vec![0u8], vec![1u32]),
+            SeqType::Nucleotide => (Vec::new(), vec![0u32]),
+        };
+        Self {
+            seqtype,
+            first_ordinal,
+            first_oid,
+            path,
+            data,
+            data_start: 0,
+            seq_offsets,
+            amb_offsets: Vec::new(),
+            stopped_at_negative: true,
+            amb_error: None,
+        }
+    }
+
+    /// Whether a multithreaded DB-split scan stopped at a negative-length sequence before the
+    /// end of the requested range (`CSeqDBImpl::x_FillSeqBuffer`, seqdbimpl.cpp:699-707).
+    pub fn stopped_at_negative(&self) -> bool {
+        self.stopped_at_negative
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
+    /// Checks whether nucleotide `i` had `amb > next` (`GetAmbStartEnd` false) and returns NCBI's
+    /// `File error: could not get ambiguity data.` (`seqdbvol.cpp:2358-2363`).
+    fn check_amb_valid(&self, i: usize) -> Result<(), SeqDbError> {
+        if self
+            .amb_error
+            .as_deref()
+            .and_then(|flags| flags.get(i))
+            .copied()
+            .unwrap_or(false)
+        {
+            return Err(SeqDbError::Format {
+                path: self.path.clone(),
+                message: super::AMBIGUITY_DATA_ERROR.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     fn slice(&self, start: u64, end: u64) -> &[u8] {
         let lo = (start - self.data_start) as usize;
         let hi = (end - self.data_start) as usize;
@@ -2312,6 +2975,7 @@ impl SequenceBlock {
     // ambiguity data, where NCBI reads past its vector, is a format error.
     /// The ambiguity runs of nucleotide `i`, in stored order.
     pub fn ambiguity_runs(&self, i: usize) -> Result<Vec<AmbiguityRun>, SeqDbError> {
+        self.check_amb_valid(i)?;
         decode_ambiguity_runs(&self.ambiguity_words(i)).map_err(|message| self.format(i, message))
     }
 
@@ -2361,6 +3025,7 @@ impl SequenceBlock {
     /// (`s_SeqDBRebuildDNA_NA4`, the runs as [`Self::nucleotide_iupac`] places them).
     pub fn nucleotide_seq_data(&self, i: usize) -> Result<(bool, Vec<u8>), SeqDbError> {
         let (packed, length) = self.nucleotide_packed_len(i)?;
+        self.check_amb_valid(i)?;
         let whole = length / 4;
         let remainder = length % 4;
         if self.ambiguity_bytes(i).len() < 4 {

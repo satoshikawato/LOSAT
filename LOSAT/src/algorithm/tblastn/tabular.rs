@@ -152,22 +152,23 @@ pub(super) fn tabular_spec(outfmt: impl AsRef<[u8]>) -> Option<TabularSpec> {
     )
 }
 
-/// Writes outfmt 20's line of the field names and its formatter's warning
-/// (`common::tabular::write_tabular_prolog`); nothing for the other kinds.
+/// Writes outfmt 20's line of the field names on `sink` and its formatter's warning
+/// (`common::tabular::write_tabular_prolog`), before the search
+/// (`tblastn_app::write_first_batch_prologs`); nothing for the other kinds.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
 pub(super) fn write_tabular_prolog(
     spec: &TabularSpec,
     taxdb_found: bool,
-    writer: &mut dyn Write,
+    sink: &mut crate::api::local_blast::OutputSink<'_>,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     crate::algorithm::common::tabular::write_tabular_prolog(
         spec,
         taxdb_found,
+        crate::blastinput::app::Program::Tblastn,
         "tblastn",
-        PROGRAM_VERSION,
-        writer,
+        sink,
         diagnostics,
     )
 }
@@ -294,7 +295,12 @@ pub(super) fn write_tblastn_tabular(
     }
     let code = GeneticCode::try_from_id(tab.genetic_code).map_err(anyhow::Error::msg)?;
     // The positives of the rows: the formatter's `m_ScoringMatrix` (`GetAsciiProteinMatrix`).
-    let table = TabularWriter::new(spec, tab.program_version, Some(tab.matrix));
+    let table = TabularWriter::new(
+        spec,
+        crate::blastinput::app::Program::Tblastn,
+        tab.program_version,
+        Some(tab.matrix),
+    );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
@@ -307,15 +313,8 @@ pub(super) fn write_tblastn_tabular(
         }
         Ok(())
     };
-    // Outfmt 20's line and its formatter's warning, before the first query's warnings (NCBI's
-    // `PrintProlog` comes before it reads the first query batch).
-    // (`render` gives the diagnostics wherever the warning is written.)
-    let mut no_diagnostics = std::io::sink();
-    let diagnostics: &mut dyn Write = match warnings.as_deref_mut() {
-        Some(warnings) => &mut *warnings.sink,
-        None => &mut no_diagnostics,
-    };
-    write_tabular_prolog(spec, tab.inputs.taxdb_found, writer, diagnostics)?;
+    // (Outfmt 20's line and its formatter's warning came before the search,
+    // `write_tabular_prolog`.)
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
@@ -603,7 +602,7 @@ pub(super) fn write_tblastn_tabular(
                     s_start: i64::from(s_start),
                     s_end: i64::from(s_end),
                     // The e-value of the default row: a linked set's sum e-value (`sum_e`).
-                    evalue: linked.evalue,
+                    evalue: crate::report::serial::seqalign::seqalign_evalue_read(linked.evalue),
                     bit_score: payload.bit_score,
                     score: hsp.score,
                     length: payload.align_length,
@@ -641,14 +640,28 @@ pub(super) fn write_tblastn_tabular(
                     writer.flush()?;
                     probe.begin(hsp_index);
                 }
-                table.row(
+                // A row where NCBI has no result ends the run after the bytes before its stop.
+                if let Some(stop) = table.row(
                     &mut buf,
                     &mut rows,
                     &tabular_query,
                     &subject,
                     kept.as_ref(),
                     &row,
-                );
+                ) {
+                    return Err(crate::report::tabular::row_stop_end(
+                        writer,
+                        &buf,
+                        stop,
+                        subjects.stopped_subject(stop.subject, stop.lineless),
+                        PROGRAM,
+                        || {
+                            if let Some(warnings) = warnings.as_deref_mut() {
+                                warnings.end_run();
+                            }
+                        },
+                    ));
+                }
                 writer.write_all(&buf)?;
                 buf.clear();
                 if let Some(probe) = probe.as_deref_mut() {

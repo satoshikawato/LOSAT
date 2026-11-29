@@ -190,6 +190,12 @@ class DbSearchFixtureTests(unittest.TestCase):
                     else:
                         self.assertLessEqual(cut, int(source["stdout_bytes"]), r["row_id"])
                         self.assertEqual(r["stdout_bytes"], str(cut), r["row_id"])
+                # A rejection row that expects the first N bytes of NCBI's run of its own command
+                # (`ncbi-first: N bytes`) has those N bytes as its own frozen stdout.
+                own = db_fixtures.own_cut(r)
+                if own is not None:
+                    self.assertEqual((r["kind"], near, r["stdout_bytes"]), ("losat-rejection", None, str(own)),
+                                     r["row_id"])
                 # A rejection row's frozen stderr is NCBI's up to its exception report (`ncbi-stderr`), or none.
                 err = db_fixtures.FROZEN / f"{r['row_id']}.err"
                 self.assertEqual(db_fixtures.sha256(err.read_bytes()) if err.exists() else "", r["stderr_sha256"], r["row_id"])
@@ -207,6 +213,8 @@ class DbSearchFixtureTests(unittest.TestCase):
                 # Its stderr, where NCBI writes one, is a warning of the arguments that names no copy.
                 err = db_fixtures.FROZEN / f"{r['row_id']}.err"
                 self.assertFalse(err.exists() and db_fixtures.COPY_PREFIX.encode() in err.read_bytes(), r["row_id"])
+            # An ncbi row takes all of its own run's bytes (`ncbi-first:` is a rejection row's).
+            self.assertIsNone(db_fixtures.own_cut(r), r["row_id"])
             # A row that expects a near input's NCBI run (`ncbi-near:`) reads that row's files and has its columns.
             near = db_fixtures.near_row_id(r)
             # A row frozen from NCBI under valgrind (`ncbi-valgrind`) has frozen files of its own run.
@@ -245,6 +253,19 @@ class DbSearchFixtureTests(unittest.TestCase):
             with self.assertRaises(SystemExit, msg=bad):
                 near(bad)
 
+    def test_own_first_bytes_marker_is_a_part_of_covers(self):
+        def own(covers):
+            return db_fixtures.own_cut({"row_id": "r", "covers": covers})
+        self.assertIsNone(own("staxid, expect: an uninitialised staxid"))
+        self.assertEqual(own("staxid, expect: x | ncbi-first: 12 bytes"), 12)
+        self.assertEqual(own("a | ncbi-first: 0 bytes | expect: b"), 0)
+        # Only a part after a ` | `; any other words in that part stop the tool.
+        self.assertIsNone(own("ncbi-first: 12 bytes"))
+        for bad in ("a | ncbi-first: 12", "a | ncbi-first: twelve bytes", "a | ncbi-first: -1 bytes",
+                    "a | ncbi-first: 12 byte"):
+            with self.assertRaises(SystemExit, msg=bad):
+                own(bad)
+
     def test_valgrind_marker_is_a_part_of_covers(self):
         self.assertTrue(db_fixtures.under_valgrind({"covers": "RG-J2A: windows past the buffers | ncbi-valgrind"}))
         self.assertTrue(db_fixtures.under_valgrind({"covers": "a | ncbi-valgrind | ncbi-near: db.x"}))
@@ -270,7 +291,7 @@ class DbSearchFixtureTests(unittest.TestCase):
         self.assertFalse(db_fixtures.is_env_token("NCBI_CONFIG_PATH=/x"))
         self.assertFalse(db_fixtures.is_env_token("NCBI"))  # a name without `=` is a word of the argv
         # the variables of the `-html` formatter's configuration and of NCBI's registry files
-        for token in ("FMTCFG=fmt.cfg", "NCBI=tests/db_search/html/ncbi", "GETURL_DEBUG=1", "NCBI_DONT_USE_NCBIRC=1"):
+        for token in ("FMTCFG=fmt.cfg", "NCBI=tests/db_search/html/ncbi", "NCBI_DONT_USE_NCBIRC=1"):
             self.assertTrue(db_fixtures.is_env_token(token), token)
         # the run directory: neither an environment variable nor an argument
         row = {"extra_args": "cwd=tests/x FMTCFG=fmt.cfg -html", "db": "d", "query": "q", "outfmt": "0"}
@@ -323,12 +344,12 @@ class DbSearchFixtureTests(unittest.TestCase):
 
     def test_the_library_skips_the_rows_that_set_the_process_settings(self):
         # The formatter's settings of the process (the run directory's .ncbirc and FMTCFG file, $NCBI,
-        # GETURL_DEBUG, NCBI_DONT_USE_NCBIRC) are not what a library call reads (LOSAT/src/api/mod.rs:78-86):
+        # NCBI_DONT_USE_NCBIRC) are not what a library call reads (LOSAT/src/api/mod.rs:78-86):
         # `check --library` skips such a row before it runs anything (the LOSAT path does not exist).
         row = {"row_id": "db.html.x", "program": "blastp", "kind": "ncbi", "db": "tests/d", "query": "tests/q.faa",
                "outfmt": "0", "covers": "", "rc": "0", "stdout_sha256": "", "stdout_bytes": "", "stderr_sha256": ""}
         missing = Path("/nonexistent/library_command_line")
-        for extra in ("cwd=tests/db_search -html", "FMTCFG=fmt.cfg -html", "NCBI=tests/n -html", "GETURL_DEBUG=1 -html",
+        for extra in ("cwd=tests/db_search -html", "FMTCFG=fmt.cfg -html", "NCBI=tests/n -html",
                       "NCBI_DONT_USE_NCBIRC=1 -html"):
             self.assertTrue(db_fixtures.process_settings({**row, "extra_args": extra}), extra)
             self.assertEqual(db_fixtures.check_row({**row, "extra_args": extra}, missing, 1, {}, library=True),
@@ -398,10 +419,10 @@ class DbSearchFixtureTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "posix", "the stand-in LOSAT is a shell script")
     def test_check_runs_losat_in_the_environment_of_the_freeze(self):
-        # The variable decides what the programs read (without it, a second read of a malformed `.ncbirc` for
-        # the usage report posts its Critical a second time: db.html.bp.di.f0.rc_bad.use, cfg.ncbibad.D.h/.p),
-        # so `check` runs LOSAT, for every row, in the environment the row was frozen in (`ncbi_env`). The
-        # stand-in prints the variable; the frozen file says `false`.
+        # `check` runs LOSAT, for every row, in the same clean environment the row was frozen in (`ncbi_env`:
+        # `BLAST_USAGE_REPORT=false`, which keeps NCBI BLAST+ from reading `.ncbirc` a second time for usage
+        # reporting; LOSAT ignores `BLAST_USAGE_REPORT` and always reads `.ncbirc` once). The stand-in prints
+        # the variable; the frozen file says `false`.
         rows = db_fixtures.read_manifest()[1]
         row = dict(next(r for r in rows if r["kind"] == "ncbi" and not xinclude.wants_files(r)
                         and not xinclude.wants_pssm(r) and db_fixtures.rps_cell(r["db"]) is None
@@ -906,12 +927,16 @@ class XincludeFixtureTests(unittest.TestCase):
                     continue
                 found += 1
                 row_id, outfmt = row[key], row["outfmt"]
-                master = (frozen / f"{row_id}.out").read_bytes()
+                # a rejection row's files are its near row's (`ncbi-near: ROW_ID first N bytes`): the first N
+                # bytes of its master and all its side files (`db_search_fixtures.rejection_side_problems`)
+                near = db_fixtures.near_row_id(row) if row.get("kind") == "losat-rejection" else None
+                source = near or row_id
+                master = (frozen / f"{source}.out").read_bytes()[:db_fixtures.near_cut(row) if near else None]
                 self.assertEqual(xinclude.sha256(master), row["stdout_sha256"], row_id)
                 self.assertEqual(str(len(master)), row["stdout_bytes"], row_id)
                 hashes = row["side_sha256"].split(",") if row["side_sha256"] else []
-                names = [xinclude.side_name(row_id, n, outfmt) for n in range(1, len(hashes) + 1)]
-                self.assertEqual(sorted(path.name for path in frozen.glob(f"{row_id}.out_*")), sorted(names), row_id)
+                names = [xinclude.side_name(source, n, outfmt) for n in range(1, len(hashes) + 1)]
+                self.assertEqual(sorted(path.name for path in frozen.glob(f"{source}.out_*")), sorted(names), row_id)
                 self.assertEqual([xinclude.sha256((frozen / name).read_bytes()) for name in names], hashes, row_id)
                 # a run that NCBI stops (rc other than 0) writes the side files of the batches before
                 # and no master, whose list comes after the last query's file: a batch's prefetch
@@ -1323,7 +1348,7 @@ class WasmDbTotalRowsTests(unittest.TestCase):
         rows = db_fixtures.read_manifest()[1]
         expected = [row["row_id"] for row in rows if row["kind"] == "ncbi" and 2**32 <= alias_length(row) < 2**63]
         self.assertEqual(sorted(watcher.DB_TOTAL_ROWS), sorted(expected))
-        self.assertEqual(len(set(watcher.DB_TOTAL_ROWS)), 28)
+        self.assertEqual(len(set(watcher.DB_TOTAL_ROWS)), 35)
         # The watcher selects each row by `--only` (a prefix of the row id): it names that row alone.
         for row_id in watcher.DB_TOTAL_ROWS:
             self.assertEqual([row["row_id"] for row in rows if row["row_id"].startswith(row_id)], [row_id])

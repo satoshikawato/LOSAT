@@ -186,6 +186,13 @@ FASTA files:
   `db.xs.tblastn.bat.e0.6` on `aliaskeys/e_nF` (volumes without an OID), whose setup fails to read the length of OID 0
   (`Database memory map file error`), and `db.xs.tblastn.bat.nosq.6` on `arch_tbn_snucl_nonsq` (no sequence file), whose
   search fails to read the first sequence of chunk 0 (the same error).
+  `xsb_nanr.fna` (rows `db.xs.blastx.bat.bank.*`, line RG item X-sb2n-rows) is `na` of `xsb_na.fna` (`pa`, 93 bases)
+  then `nr`, the first 8,714 of 9,000 random bases (Python's `random.Random(1124)`, `choice("ACGT")` 9,000 times):
+  with `-word_size 5 -threshold 1` the words of `nr`'s batch fill NCBI's 1024 overflow banks of the compressed table
+  from its first 8,694 bases (LOSAT's count of NCBI's cells, by bisection; 8,693 bases pass in both programs with the
+  same bytes; under memcheck NCBI's first write past its 1,024 bank pointers comes at 8,694 bases, none at 8,693), and
+  8,714 is the shortest length of a sweep (8,694 to 9,000) at which NCBI 2.17.0's native run crashes: up to 8,704
+  bases it ended with exit 0, the pointer past the array of 8,192 bytes landing in the 8 spare bytes of glibc's block.
 
 - `x2f_c0384_q.fna` / `x2f_c0384_s.faa`, `x2f_c0326_q.fna` / `x2f_c0326_s.faa`: two random pairs of the line RG
   X2f survey (cases c0384 and c0326), rows `db.x2f.*`: with `-window_size 0` and a low `-threshold`, BLASTX's
@@ -945,14 +952,75 @@ the subjects it loads, then `Warning: [<program>] Error pre-fetching sequence da
 batch's query warnings. A minus-strand Seq-align of `bbs|123` (no ISAM key in version 4, so no Bioseq) fails after every
 load (`ids/pfw_look_fw_rc.fna`, `ids/pfw_look_rc_fw.fna`: `fw70` on the plus strand of `gb|AF000070.1|`, `rc123` on the
 minus strand of `bbs|123`); the lookup of `gnl|BL_ORD_ID|0` with a text tag fails where the loads reach it, in the
-order of NCBI's Seq-id handles (the ids its mapper packs first), which LOSAT does not model, so a batch with it whose
-other subjects' loads write a text is LOSAT's refusal. In psiblast, where the report reads the sequences it shows
+order of NCBI's Seq-id handles (the ids its mapper packs first), which LOSAT follows since line NP item O4b2-10
+(below): a batch with it whose other subjects' loads write a text is LOSAT's refusal only where LOSAT does not know
+whether such a load comes before it (a handle of its key, both unpacked). In psiblast, where the report reads the sequences it shows
 (`pfw_weak_v5` with `pfw_q6.faa`, `-max_target_seqs 3`: the text tag ranks last, beyond the cut), the failed prefetch
 leaves `sp||NAMEY` unloaded and NCBI's formatter reads it one by one, matching `sp|P00042.1|NAMEY` weakly: LOSAT refuses
 there, and where the PSSM (`-out_ascii_pssm`) holds such a sequence (NCBI drops its letters). `pfw_bad/ntag_t5` fails the
 lookup of an accession on its file, which NCBI's prefetch rethrows (exit 2): LOSAT's refusal. With `-ungapped` BLASTN makes one Seq-align of a subject's HSPs, whose strand is its first
 HSP's: `ids/pfw_fwL_rcS.fna` aligns with `bbs|123` on the plus strand first (240 letters) and on the minus strand (60),
 `ids/pfw_fwS_rcL.fna` the other way round. `ids/pfw_ps_q21.faa` holds `pshare_q2.faa` and `pshare_q1.faa`.
+
+The order of a failed prefetch's loads (line NP item O4b2-10; rows `db.o4b2_10.*`, `db.id.pfw.bn.tag.off.6` and `db.id.pfw.bp.tag.bad.6`):
+`make_ids.py --pfworder-only` writes `ids/ntagx_t5` from `ids/nordtagx.fna` (`gnl|BL_ORD_ID|x002`, a text tag that
+NCBI's mapper packs as 2 and whose lookup throws, with `gb|FFF00093.1|`; then `gb|FFF00094.1|`, packed 94),
+`ids/ntagc_t5` from `ids/nordtagc.fna` with `ids/nordtagc.taxid_map` (`gb|FFF00010.1|`, `gnl|BL_ORD_ID|x050`, then
+`gb|FFF00090.1|` with taxid 150, which shares the slot of 99990 in a volume's 256-slot taxonomy cache) and the protein
+copies `ids/ptagx_t5` (`pordtagx.faa`) and `ids/ptagc_t5` (`pordtagc.faa`, `pordtagc.taxid_map`; `x051`), every other
+sequence with taxid 99990 (version 5, official makeblastdb 2.17.0). With `BLASTDB=tests/seqdb/taxdb/offset_last_past_end`
+and the queries `ids/nordtag_q.fna` and `ids/nordtag_q.faa` (qa hits the sequence with the text tag, qb the other ones),
+NCBI's prefetch loads the Seq-id handles below the failing one in its map and ends there: `ntag_t5` writes the offset
+error of `gb|FFF00092.1|` (92, before the unpacked text tag), then the warning; `ntagx_t5` the warning alone (a report
+that reads `gb|FFF00094.1|` loads it then and writes the offset error after the warning); `ntagc_t5` one offset error
+(`gb|FFF00010.1|`), then the warning, and `gb|FFF00090.1|` takes no step through the slot there. NCBI wrote the same
+bytes of every `ncbi` row in four heap layouts. Its default `-outfmt 6` of these databases stops at the first row's
+`saccver` (after its `qaccver` and a tab) with a null pointer exception whose report carries a stack trace with the
+run's addresses: LOSAT writes NCBI's bytes before it (that stdout, and the texts before the exception) and refuses there
+(the `.6.reject` rows: NCBI's stdout, `ncbi-stderr`). `pshare_t5`'s `lcl|555` and the text tag are both unpacked, so
+NCBI's map orders them by address: LOSAT refuses where that load writes the offset error (`ids/pshare_q2.faa`,
+`-max_target_seqs 2`, one query per batch: NCBI wrote 0, 1, 1 and 0 offset errors in four heap layouts) and writes
+NCBI's bytes where the load of a packed id before the failure wrote it first (`ids/pfw_ps_q21.faa`, and
+`db.id.pfw.bp.tag.bad.6` with `bad_magic`). PSIBLAST's `-outfmt 16` and the reports of `pshare_t5` that read its
+subjects are refused for other reasons (LOSAT's PSIBLAST has no outfmt 16; `lcl|555` is held by two sequences) and have
+no row here.
+
+The loads that a failed prefetch made (line NP item O4b2-10, round 2; query `ids/pordslot_q.faa`, the same
+`BLASTDB`): NCBI's data source holds the locks of a prefetch's loads until its data loader returns them to the scope,
+and a lookup that throws ends that, so the loads made before it go to the data source's cache of 10 (its map releases
+the largest key first, so the 10 smallest keys stay) and not to the scope, and a report's read of a dropped one loads it
+again and looks its slot up again. `make_ids.py --pfworder-only` writes `ids/pslot11_t5` (`ids/pordslot11.faa`,
+`ids/pordslot11.taxid_map`: `gb|FFF00090.1|` taxid 150, the best hit, then `gb|FFF00011.1|` to `gb|FFF00001.1|` taxid
+99990, then the failing `gnl|BL_ORD_ID|x050`, the worst hit): NCBI drops `gb|FFF00011.1|` and its report's read of it
+writes the offset error again after the 150 load; `ids/pslot12_t5` and `ids/pslot10_t5` the same with 12 and 10 loads
+before the failure (two dropped, none), `ids/pslotc_t5` the control with `gb|FFF00050.1|` in place of the failing id
+(every load held by the scope), and `ids/pslotr_t5` and `ids/pslotm_t5` with `gb|FFF00011.1|` or `gb|FFF00001.1|` the
+best hit (one offset error and two: the largest key is the dropped one). `ids/ptie_t5` and `ids/ptie150_t5`
+(`ids/pordtie.faa`: `gb|FFF00010.1|`, `gb|FFF00050.1|` of the failing tag's packed number, the tag, `gb|FFF00090.1|`
+taxid 150; `gb|FFF00050.1|` with taxid 99990 or 150) hold a load that NCBI's map may put before the failure or after it:
+LOSAT takes it made and not made, and writes NCBI's bytes where both give the same texts, as here (refused before); for
+the same reason `db.o4b2_9.bp.r2.mix.off.16` is an `ncbi` row now. The aliases `ids/pvab_t5.pal` and `ids/pvcd_t5.pal`
+put the loads before and after the tag in two volumes (`pordva.faa` to `pordvd.faa`). `ids/nordtag_rc.fna`, the reverse
+complement of `ids/nordtag_q.fna`, gives BLASTN Seq-aligns on the minus strand, whose lengths NCBI reads only after
+every lookup of the batch succeeded (rows `db.o4b2_10.bn.rc.*` on `ntag_t5`, `ntagx_t5` and `ntagc_t5`, with and without
+`BATCH_SIZE=1`), and `db.o4b2_10.psi.it{2,3}.*` run two and three rounds of psiblast on `ptagx_t5` and `ptagc_t5`.
+NCBI wrote the same bytes of every row in four heap layouts. The 200 ids of NCBI's map count every Seq-align id of the
+batch, also one that a query resolves (a query's own id, line RG-KB item 12; unit tests only).
+
+Every load that a failed prefetch made counts among the blobs that the cache of 10 takes after a load of a larger key,
+whatever its taxids (line NP item O4b2-10, round 3; rows `db.o4b2_10.bp.pslotmix*`, `db.o4b2_10.bp.pslotscope.*` and
+`db.o4b2_10.bp.pslottie.*`):
+`ids/pslotmix_t5` (`ids/pordslotmix.faa`, `ids/pordslotmix.taxid_map`) is `ids/pslot11_t5` with `gb|FFF00001.1|` of
+taxid 9606, another slot, so 10 releases follow `gb|FFF00011.1|`, which NCBI drops (an offset error after the 150 load),
+and `ids/pslotmix12_t5` puts the 9606 load at key 11, released first, so the cache keeps the 10 loads of 99990 after it.
+LOSAT counts such a load where NCBI's scope holds no read of the run since its reset and refuses where that decides the
+texts: `ids/pslotscope_t5` (`ids/pordslotscope.faa`, query `ids/pordslotscope_q.faa`, `BATCH_SIZE=1`, `-evalue 1e-10`)
+is `ids/pslotmix_t5` whose `gb|FFF00001.1|` is the first query's only hit, which the first batch reads; the pairwise
+report and outfmt 6 reset the scope after that batch (two offset errors in outfmt 0), and BLAST XML keeps it, so the
+second batch's prefetch resolves that load in the scope, which then releases nothing (one offset error; LOSAT refuses).
+`ids/pslottie_t5` (`ids/pordslottie.faa`): `gb|FFF00010.1|` to `gb|FFF00001.1|` and `gb|FFF00050.1|` of the failing
+tag's packed number, all of taxid 99990: NCBI loads `gb|FFF00050.1|` before the failure (released first and dropped
+after the 10 others) or not at all, and its report's read loads it either way (refused before).
 
 Copies of one record that follow each other in a hit list (line DBID N3; rows `db.id.join.*`): `make_ids.py
 --join-only` writes, from the FASTA of `ids/make_join_fasta.py`, `ids/pjoin_a`, `ids/pjoin_b`, `ids/pjoin_c` and
@@ -2041,6 +2109,25 @@ Rows `db.ak.*.l62*` (D1a-6 review A F2): `aliaskeys/n_nseq0_l62` (`NSEQ 0`, `LEN
 `allx_q649.faa` (TBLASTN, with and without `OLD_FSC=1`) or `alln_q.fna` (BLASTN split `CHUNK_SIZE=200`, TBLASTX):
 LOSAT writes the reports of the two unsearchable batches before batch 3 refuses the 64-bit effective search space overflow
 (`ncbi-near` against the matching `allx.faa` / `alln.fna` runs).
+Rows `db.ak.bp.*x6*`, `db.ak.bp.rej.nseq0.oldfsc.blocks*`, `db.ak.bp.*.b1*`, `db.ak.bp.*l55*`, `db.rps.*.b1*` and
+`db.rps.*ds55*` (line RG series D, item bp-SF1): BLASTP's and RPSBLAST's refusals of a call's setup come after the reports
+of the query batches before the batch that meets them. `aliaskeys/p_l55` (`LENGTH 36028797018963968`, 2^55, over
+`../taxfilter/tfp`) with `aliaskeys/q_hba_long.faa` (`hba`, the 142 letters of `taxfilter/q.faa`, then `long`, `hba` 35
+times, 4,970 letters) and `BATCH_SIZE=1`: the first batch has hits, the second's effective search space overflows `Int8`
+(NCBI wraps it and goes on); `aliaskeys/q_hba.faa` alone is the near run. `../fasta/rps/x6only.faa` (the six X-only
+queries of `x6q.faa`) is the near run of the count-0 refusal after six unsearched batches, and over `p_l55` an input
+whose invalid contexts NCBI computes no space for (exit 0).
+Review rows of bp-SF1: `db.ak.bp.rej.l55.b1.{0,5}` and `db.ak.bp.rej.nseq0.oldfsc.one.0` (a refusal of the first batch:
+outfmt 0's prolog, which NCBI writes before the batch's setup, then the refusal; nothing in outfmt 5),
+`db.ak.bp.l55.x1hba.7` (`aliaskeys/q_x1_hba.faa`: an X-only query of 10,000 letters, then `q_hba.faa`'s hba, in one
+batch: exit 0), `db.ak.bp.l55.hba.5` and `db.ak.bp.rej.l55.b2.5` (outfmt 5 up to the end of the first batch's iteration),
+`db.ak.ps.l55.hba.7` and `db.ak.ps.rej.l55.b2.7` (psiblast: the first query's report, then the plain refusal).
+Rows `db.ub.*` (line RG series D, item bp-SF2): NCBI's engine error of a query batch's setup (`The average subject length
+is too short`, exit 3) after first batches that NCBI does not search, in every format: `OLD_FSC=1 BATCH_SIZE=1` with
+`../fasta/rps/allx_q649.faa` (two X-only queries, then a valid one) against `-subject q1c/avg_s.faa` (2, 0 and 0 letters;
+BLASTP) or `rps_mini` with the alias `n1000rps` (RPSBLAST, `-comp_based_stats 0`). Rows `db.empty.unsearched.bs1.{5,11}`,
+`db.nopsq.unsearched.bs1.{7,5,11}` and `db.archtitle.blastp.nosq.{next,unsearched}` give BLASTP's database errors after such
+batches in the formats that LOSAT refused there before.
 Rows `db.cnt.avg2p32.g3.*`, `db.cnt.g3.*`, `db.ak.bn.rej.nseq0.g3.*` and `db.gr.bn.rej.mo00.g3.split.b1` (D1a-6 review A F1):
 `../fasta/rps/g3_acn.fna` (`>g3`, `aC` followed by 398 `N`) and `../fasta/rps/alln_g3.fna` (`alln.fna`, then `g3_acn.fna`)
 with `-task megablast -lcase_masking -soft_masking false -dust no -strand plus CHUNK_SIZE=200`: the whole batch keeps base `C`
@@ -2808,8 +2895,37 @@ organism report takes `BLASTDB=tests/seqdb/taxdb/t5`). NCBI's data loader makes 
 the description lines, the organism report's generated title and the heading's generated title of the untitled line
 show `t1`, while the heading, the tables and the XML documents list the sequence's own lines. Where no definition line
 holds the handle's id as NCBI's load reads the ids (one line with chain 321 then chain 65, the review probe
-`i12/review/p3` `e15b_oneline`), NCBI's load throws `oid headers do not contain target gi/seq_id`: LOSAT refuses the
-formats that read the Bioseq or prefetch it, outfmt 8 is NCBI's (no row here).
+`i12/review/p3` `e15b_oneline`), NCBI's load throws `oid headers do not contain target gi/seq_id` (line DBID pfoff-9:
+`pdbdual` below).
+`pdbchain/pdbdual` (line DBID pfoff-9; rows `db.pdbchain.pf9.*`) is the version 4 protein database of four records:
+`gb|AB600001.1|` `first`, the definition line `pdb|1AB1|A|pdb|1AB1|B` `dual` rewritten to `pdb 1AB1` chain 321 then
+`pdb 1AB1` chain 65, both without a chain-id, `gb|AB600003.1|` `after` and `gb|AB600004.1|` `alt` (other letters);
+`pdbchain/pdbndual` is its nucleotide database, the same letters back-translated. NCBI's lookup of the handle of the
+dual record's Seq-align id (chain 65) finds the record, whose Bioseq's build then throws: the batch's prefetch stops the
+run (`BLAST Database error`, exit status 2), and with `PRE_FETCH_SEQS_LIMIT=0` each format catches the throw as for a
+lookup that fails on a file, but that `GetLength` succeeds (`slen`, the XML2 and JSON `Hit_len`). `pdbchain/q_dual2.faa`
+(the `alt` record's letters, then the duplicated record's, those of `ids/pdup_q.faa`) with `-evalue 1e-10` and `BATCH_SIZE=1` reports the first batch before the
+second's prefetch stops; `q_dual.fna` and `q_dual2.fna` are the nucleotide queries of the same letters.
+`pdbchain/pdbdualx` (line DBID pf9b, review 2 of item pfoff-9, M1; rows `db.pdbchain.pf9b.*`) holds `pdbdual`'s first two
+records and X, the line `pdb|1AB1|C` `other` rewritten to `pdb 1AB1` chain 65 without a chain-id, of 200 other letters;
+`pdbchain/pdbndualx` is its nucleotide database (back-translated), `q_dualx.faa` and `q_dualx.fna` the queries of X's
+letters. NCBI's lookup of X's Seq-align id (`pdb|1AB1|A`) gives the dual record first, whose Bioseq's build throws: X's
+load throws as the dual record's own, and with `PRE_FETCH_SEQS_LIMIT=0` each format catches it as the dual record's,
+with the dual record's length (220 residues, 660 bases) where `GetLength` reads it (`slen`, the XML2 and JSON `len`).
+Without `-evalue` both X and the dual record are reported.
+`pdbchain/pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1; rows `db.pdbchain.tagdual.*`) holds the
+three records of `ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and
+`pdbdual`'s dual record and `first`; `pdbchain/pdbntagdual` is its nucleotide database, `q_tagdual.faa` and
+`q_tagdual.fna` the queries `qd` (the duplicated record's letters) and `qa`, `qb` of `ids/nordtag_q.faa`. NCBI's prefetch
+looks the packed handles up first: it fails at the text tag (`Error pre-fetching sequence data`) before the dual record's
+lookup, and the reports read the dual record one by one, exit 0, as with `PRE_FETCH_SEQS_LIMIT=0`. The rows are outfmt 5,
+15, 16 and 18: the tables' and outfmt 0's rows of the text tag's sequence end NCBI with a null pointer (exit 255).
+`pdbchain/pdbtagdualx` (line DBID pf9b, review pf9br, M1; rows `db.pdbchain.tagdualx.*`) holds `pdbtagdual`'s records
+with `pdbdualx`'s X; `pdbchain/pdbntagdualx` is its nucleotide database, `q_tagdualx.faa` and `q_tagdualx.fna` the queries
+`qad` (the letters of `qa` of `ids/nordtag_q.faa`, then the dual record's) and `qx` (X's letters). With `BATCH_SIZE=1`
+(psiblast: one query per batch) the first batch's prefetch fails at the text tag and its reports load the dual record,
+whose throwing load registers the handle of `pdb|1AB1|A` with it in NCBI's data loader; the second batch's prefetch stops
+at X with the same throw (exit 2), the data loader giving the dual record without the lookup.
 `pdbchain/q_pdb1ab1.faa` (decision KB-12-1 of line RG-KB item 12; rows `db.pdbchain.seen.*`) is the query `pdb|1AB1|A`
 of the duplicated record's letters: read with `-parse_deflines`, its Bioseq holds the id of the handle of `1AB1` chain 321
 (chain 65), so NCBI's scope finds the query for that sequence of `pdbonly` and `pdbtwo`: the tables show the query's ids,
@@ -2818,6 +2934,11 @@ item 12, F2; rows `db.pdbchain.seen.n.*` of TBLASTN, BLASTN and TBLASTX) is the 
 two records back-translated, with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb writes them, and
 `pdbchain/q_pdb1ab1.fna` the nucleotide query `pdb|1AB1|A` of the same letters back-translated (also BLASTX's against
 `pdbonly`, rows `db.pdbchain.seen.only.blastx.*`): NCBI's scope finds the query for `1AB1` in each program.
+`pdbchain/pdbnthrow` (line DBID item rf-2, review 1 L1; rows `db.rf2.seen.tn.*`) is a nucleotide database of a sequence
+without hits, then `pdbn`'s first record with one definition line holding `pdb 1AB1` chain 321 without a chain-id (the
+Seq-align id) and `pdb|1AB1|A`: NCBI's load of it throws, but its scope finds `q_pdb1ab1.faa` (read with `-parse_deflines`)
+for it, so TBLASTN's tables and outfmt 18 show the query; the sequence is the first reported (rank 0) and the second in the
+database (ordinal 1).
 `pdbchain/pdbnonly` (rows `db.pdbchain.nonly.tblastn.*`) is the one-sequence nucleotide database of `1AB1` with chain 321
 and no `chain-id` (empty Bioseq handle), paired with `q_pdb1ab1.faa` (plus-strand rows: `GetFrame` computes `(start % 3) + 1`
 without touching the handle) and `q_pdbn_minus.faa` (minus-strand row: `GetFrame` throws `CCoreException::eNullPtr`).
@@ -2969,3 +3090,12 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   negative-pair gaps (`q_neg_gap*`, `q_first`), valid letters only in a gap (`q_gapvalid`),
   unsearchable batch (`q_alln310`), and split duplicate-id batches (`q_dup300`, `q_dup_lc_both`,
   `q_dup_lc_first`, `q_dup_alln`).
+- `hr2/` (rows `db.hr2.bp.zpA.{pl4,qs,qsh,u8,txbm}.reject`, `db.hr2.bp.zpA.{txbm0,txoe}.6`, `db.hr2.bx.{L1e.*,qsh.reject}`,
+  line DBID hr-2): `pP4` and `zpApP4` are `-blastdb_version 4` copies of `multidb/pP` and `multidb/zpApP` (the prefetch's bulk
+  pass gives `zpApP`'s `ref|XP_000050.1| ^A ref|NP_100001.1|` for `pP`'s `ref|NP_100001.1|`), `pPt4` and `zpApPt4` the
+  same with tax ids (`-taxid 100001`; `-taxid_map` XP_000050.1 100002, NP_100001.1 100003), `u8/` the copies whose
+  holder's first title is tagged as a UTF8String (0x1A to 0x0C, the patch of `t5/make_t5.py`), `c_both.txt` a positive
+  list of both ids, `pq_self.faa` and `pq_self_xp.faa` the query `multidb/pq_2.faa` whose `-parse_deflines` id is the
+  subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
+  (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
+  `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`.

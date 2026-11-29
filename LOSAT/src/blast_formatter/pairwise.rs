@@ -52,11 +52,12 @@ use crate::report::pairwise::psiblast_round::{
 use crate::report::pairwise::{
     blastn_section_hsps, blastp_section_aborts, blastp_section_frees, scan_mode_definition_bytes,
     section_aborts, write_blastn_pairwise_prolog, write_blastn_pairwise_report,
-    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_tblastn_pairwise_prolog,
+    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
+    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
     write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
     Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
-    BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
-    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    BlastpPairwiseReport, BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge,
+    PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
@@ -283,9 +284,6 @@ pub(super) fn print_object(
         return Err(refused(
             "the query-anchored formats (1 to 4) of a translated search",
         ));
-    }
-    if translated == Some(Translated::Blastx) {
-        return Err(refused("a blastx or rpstblastn search"));
     }
 
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
@@ -616,7 +614,12 @@ pub(super) fn print_object(
         queries
             .iter()
             .map(|query| BlastpPairwiseQuery {
-                query_name: Vec::new(),
+                // BLASTX's writer reads its `Query=` text here, the others by query index.
+                query_name: if translated == Some(Translated::Blastx) {
+                    query.title.to_vec()
+                } else {
+                    Vec::new()
+                },
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 ungapped_karlin: gapped_karlin,
                 effective_search_space: 0,
@@ -629,8 +632,8 @@ pub(super) fn print_object(
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
     // TBLASTX's report (`write_tblastx_pairwise_report`): each query's footer is the archive's.
-    let mut tblastx_report = (translated == Some(Translated::Tblastx)).then(|| {
-        TblastxPairwiseReport {
+    let mut tblastx_report =
+        (translated == Some(Translated::Tblastx)).then(|| TblastxPairwiseReport {
             database_name: scan_mode_definition_bytes(b""),
             database_num_sequences: num_sequences,
             database_total_letters: total_letters,
@@ -644,8 +647,7 @@ pub(super) fn print_object(
             parsed_subjects: Vec::new(),
             subject_sources: Vec::new(),
             sum_stats: values.sum_statistics,
-        }
-    });
+        });
     let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
         queries
             .iter()
@@ -658,6 +660,15 @@ pub(super) fn print_object(
     } else {
         Vec::new()
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1548-1565
+    // BLASTX's and RPSTBLASTN's report (`write_blastx_pairwise_report`).
+    let blastx_options = (translated == Some(Translated::Blastx)).then(|| BlastxPairwiseOptions {
+        word_threshold: f64::from(values.word_threshold),
+        gapped: values.gapped,
+        sum_stats: values.sum_statistics,
+        num_descriptions: counts.num_descriptions,
+        num_alignments: counts.num_alignments,
+    });
     let round_number = match inputs.iteration {
         Ok(Some(number)) => number,
         _ => 0,
@@ -707,7 +718,10 @@ pub(super) fn print_object(
             blastn_report.as_mut(),
             &blastn_queries,
             translated,
-            tblastx_report.as_mut().map(|report| (report, &tblastx_queries[..])),
+            tblastx_report
+                .as_mut()
+                .map(|report| (report, &tblastx_queries[..])),
+            blastx_options.as_ref(),
             &blastp_report,
             &blastp_queries,
             &query_titles,
@@ -814,8 +828,8 @@ pub(super) fn print_object(
                 q_html_masks.as_mut(),
             );
         }
-        // The writers without a query range (TBLASTN's) write the query as their first.
-        if translated == Some(Translated::Tblastn) {
+        // The writers without a query range (TBLASTN's, BLASTX's) write the query as their first.
+        if matches!(translated, Some(Translated::Tblastn | Translated::Blastx)) {
             for hit in &mut q_hits {
                 hit.hit.q_idx = 0;
             }
@@ -854,6 +868,7 @@ pub(super) fn print_object(
             tblastx_report
                 .as_mut()
                 .map(|report| (report, &tblastx_queries[..])),
+            blastx_options.as_ref(),
             &blastp_report,
             &blastp_queries,
             &query_titles,
@@ -932,6 +947,13 @@ fn write_prolog(
             database,
             html,
         )?,
+        None if translated == Some(Translated::Blastx) => write_blastx_prolog(
+            &mut buffered,
+            &config.program.to_ascii_uppercase(),
+            blastp_report,
+            database,
+            html,
+        )?,
         None if translated == Some(Translated::Tblastn) => write_tblastn_pairwise_prolog(
             &mut buffered,
             &config.program.to_ascii_uppercase(),
@@ -971,6 +993,7 @@ fn write_query_range(
     blastn_queries: &[BlastnPairwiseQuery],
     translated: Option<Translated>,
     tblastx: Option<(&mut TblastxPairwiseReport, &[TblastxPairwiseQuery])>,
+    blastx: Option<&BlastxPairwiseOptions>,
     blastp_report: &BlastpPairwiseReport,
     blastp_queries: &[BlastpPairwiseQuery],
     query_titles: &[Arc<[u8]>],
@@ -1022,6 +1045,53 @@ fn write_query_range(
             row_masks,
             loads,
         );
+    }
+    if let Some(options) = blastx {
+        // The writer has no query range: the range's queries are its queries (their hits'
+        // `q_idx` from 0, `query_name` their `Query=` texts), its subjects the query's runs with
+        // their description lines (`database_description_label`, as the search's), a `-db`
+        // report's through `database`, a `-subject` report's as records.
+        let labels: Vec<crate::report::pairwise::DescriptionLabel> = subject_titles
+            .iter()
+            .enumerate()
+            .map(|(s_idx, title)| {
+                crate::report::pairwise::database_description_label(
+                    title,
+                    crate::report::pairwise::stored_source(subject_sources, s_idx as u32),
+                    run_parsed.get(s_idx).and_then(Option::as_deref),
+                    true,
+                    loads.describes_thrown(s_idx),
+                )
+            })
+            .collect();
+        let record_titles: Vec<&[u8]> = match database {
+            Some(_) => Vec::new(),
+            None => subject_titles.iter().map(|title| &title[..]).collect(),
+        };
+        write_blastx_pairwise_report(
+            hits,
+            out,
+            Some(warnings),
+            config,
+            &blastp_queries[range],
+            &labels,
+            blastp_report,
+            options,
+            database.map(|db| (db, subject_titles, run_parsed, subject_sources)),
+            if database.is_some() { &[] } else { run_parsed },
+            &record_titles,
+            None,
+            None,
+            0,
+            anchored,
+            None,
+            row_masks,
+            loads,
+        )?;
+        if epilog {
+            write_blastx_epilog(out, blastp_report, options, database, config.html.is_some())?;
+        }
+        return Ok(());
     }
     if translated == Some(Translated::Tblastn) {
         // The writer has no query range: the range's queries are its queries (their hits'
@@ -1152,8 +1222,8 @@ fn validate_object_hits<'r>(
             let source_at = pq.runs[*s_idx as usize] as usize;
             let source = &sources[source_at];
             let ds = align
-            .dense_seg(translated == Some(Translated::Tblastx))
-            .map_err(read_stop)?;
+                .dense_seg(translated == Some(Translated::Tblastx))
+                .map_err(read_stop)?;
             let range = row_extent(&ds, 1);
             check_read((0, q))?;
             match *source {
@@ -1817,9 +1887,6 @@ fn source_shown(
     }
 }
 
-/// The subject letters that the rows of `ds` read: from the first to the last letter of row 1's
-/// segments (plus strand, inclusive).
-
 /// What the HSP of a Seq-align reads besides it.
 struct HitContext<'c> {
     /// A blastn report (rows compared without the matrix, the Strand line).
@@ -1949,7 +2016,12 @@ fn hsp_core<'s>(
     );
     let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).map_err(ReadStop::Unsupported)?;
     let (length, gaps, gap_opens) = aln.align_lengths();
-    let ends = |row: usize| (aln.seq_start(row) as usize + 1, aln.seq_stop(row) as usize + 1);
+    let ends = |row: usize| {
+        (
+            aln.seq_start(row) as usize + 1,
+            aln.seq_stop(row) as usize + 1,
+        )
+    };
     let ((q_start, q_end), (s_start, s_end), frames) = match translated {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1233-1245
         // The searches' coordinates of a translated row: its record's nucleotides, from the high

@@ -19,9 +19,10 @@ fn stored_gap_columns_are_letters_shown_as_gaps() {
     assert!(stored_gap_columns(&ds, b"ACDEFGH", 1).is_empty());
 }
 
-// The subject letters that the rows read: from the first to the last letter of row 1.
+// The subject letters that the rows read (`row_extent` of row 1): from the first to the last
+// letter of row 1.
 #[test]
-fn subject_range_spans_row_one() {
+fn row_extent_spans_row_one() {
     let ds = PairDenseg {
         starts: vec![10, 20, 13, -1, 15, 23],
         lens: vec![3, 2, 4],
@@ -30,7 +31,7 @@ fn subject_range_spans_row_one() {
         first_minus: false,
         translated: false,
     };
-    assert_eq!(subject_range(&ds), Some((20, 26)));
+    assert_eq!(row_extent(&ds, 1), Some((20, 26)));
 }
 
 /// A sink whose writes fail from the `fail_at`th on, recording the regions (`Site`) and flushes

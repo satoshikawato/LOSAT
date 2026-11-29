@@ -617,9 +617,9 @@ fn x_bucket_fill_is_the_count_and_fill_build() {
 // Line RG item X-bxmem: one table of all the segments (a BLASTX or TBLASTN batch's): both bucket
 // fills (`i32`, the record fill; `u16`, BLASTX's chunks) and the count-and-fill builder build the
 // reference's table slot for slot. A table of 16 million appends, whose overflow cells fill more
-// than one of NCBI's banks (`compressed_list_get_new_cell`, approved exception Q-BANK), takes the
-// `i32` fill's return of the record it has read (`x_return_read_record`) and is the count-and-fill
-// builder's table and the reference's.
+// than one of NCBI's banks (`compressed_list_get_new_cell`, approved exception Q-BANK), takes more
+// than one block of the `i32` fill's record (`XRecord`) and is the count-and-fill builder's table
+// and the reference's.
 #[test]
 fn the_bucket_fills_build_a_batchs_reference_table() {
     let mut rng = XorShift(0x6a09_e667_f3bc_c908);
@@ -659,8 +659,7 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
         assert_eq!(c.pv, a.pv, "{what}: u16 pv");
         assert_eq!(c.longest_chain, a.longest_chain, "{what}");
     }
-    // The record's return: more appends than the record keeps (the mapped arena and the largest
-    // bucket) and `X_RECORD_RETURN` more.
+    // More appends than one block of the record holds.
     let (query, locations, _) = queries(&mut rng, &[4_000], &LETTERS, 0);
     let want = flat_table(x_try_build_flat_in_chunks(
         5,
@@ -671,10 +670,7 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
         0,
     ));
     let hits = *want.starts.last().expect("the number of hits") as usize;
-    assert!(
-        hits > x_mapped_record_entries() + X_RECORD_RETURN + hits / 64,
-        "{hits} appends"
-    );
+    assert!(hits > X_RECORD_BLOCK + hits / 64, "{hits} appends");
     let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
         x_try_build_flat_by_buckets(5, 1100, &query, &locations, 0)
     else {
@@ -689,6 +685,147 @@ fn the_bucket_fills_build_a_batchs_reference_table() {
         reference.overflow_cells.len()
     );
     x_assert_same_compressed_table(&want, &reference);
+}
+
+// The blocks `XRecord::pop_back` has freed on this thread (the fills below are serial).
+fn x_record_blocks_freed() -> usize {
+    X_RECORD_BLOCKS_FREED.with(std::cell::Cell::get)
+}
+
+// No NCBI counterpart: memory only (line RG item X-bxmem, review 1 point 4, review 2 point 6).
+// The record of the appends in blocks of 8 entries keeps them in order (each block holds at most 8),
+// and its backward read (`pop_back`, one call per query offset, whose entries may lie in more than
+// one block) gives them from the last to the first and frees each block but the first once it is
+// read: the blocks left hold exactly the entries not read yet, and the blocks freed (counted) and
+// the blocks alive are the blocks made, after every call.
+#[test]
+fn the_record_frees_each_block_once_read() {
+    let mut rng = XorShift(0x510e_527f_ade6_82d1);
+    let mut record = XRecord::<8>::new(0);
+    let (mut made, mut offsets) = (Vec::new(), Vec::new());
+    for _ in 0..300 {
+        let before = made.len();
+        for _ in 0..rng.below(4) {
+            let partial = 16 * made.len() as u32;
+            let last: Vec<u32> = (0..rng.below(7) as u32).collect();
+            record.many(partial, &last);
+            made.extend(last.iter().map(|&letter| partial + letter));
+        }
+        if rng.below(2) == 0 {
+            let index = 16 * made.len() as u32 + 7;
+            record.one(index);
+            made.push(index);
+        }
+        if made.len() > before {
+            offsets.push(made.len() - before);
+        }
+    }
+    assert_eq!(record.len(), made.len());
+    assert_eq!(record.blocks().flatten().copied().collect::<Vec<_>>(), made);
+    assert!(record.full.len() > 20, "{} blocks", record.full.len() + 1);
+    assert!(record.blocks().all(|block| block.len() <= 8));
+    let made_blocks = record.full.len() + 1;
+    let freed_before = x_record_blocks_freed();
+    let mut read = Vec::new();
+    for &n in offsets.iter().rev() {
+        record.pop_back(n, |entry| read.push(entry));
+        let left = made.len() - read.len();
+        assert_eq!(record.len(), left);
+        assert_eq!(
+            record.blocks().flatten().copied().collect::<Vec<_>>(),
+            made[..left]
+        );
+        // No block read to its first entry is alive, but the first.
+        assert!(record.full.iter().all(|block| !block.is_empty()));
+        assert!(!record.last.is_empty() || record.full.is_empty());
+        // Each block read is freed by the call that reads it, not later.
+        assert_eq!(
+            x_record_blocks_freed() - freed_before + record.full.len() + 1,
+            made_blocks
+        );
+    }
+    assert_eq!(x_record_blocks_freed() - freed_before, made_blocks - 1);
+    read.reverse();
+    assert_eq!(read, made);
+    let first = record.into_first();
+    assert!(first.is_empty() && first.capacity() <= 8);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768 (module header,
+// "The bucket fill")
+// Line RG item X-bxmem, review 1 point 4: the record fill in blocks of 1 and 64 entries (a query
+// offset's appends over several blocks, a neighbour list longer than a block, the largest bucket
+// past the first block, so that the fill's scratch is a vector of its appends) builds the
+// count-and-fill builder's table, with and without the caller's count of the appends, on vectors
+// lent by the pool too.
+#[test]
+fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
+    fn fill<const BLOCK: usize>(
+        query: &[u8],
+        locations: &[(i32, i32)],
+        pooled: bool,
+        appends: usize,
+    ) -> XFlatCompressedLookup {
+        match x_buckets_with::<_, BLOCK>(
+            Blosum62Compressed,
+            5,
+            1100,
+            query,
+            locations,
+            pooled,
+            appends,
+        ) {
+            XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
+            _ => panic!("the record fill builds this table"),
+        }
+    }
+    let mut rng = XorShift(0x9b05_688c_2b3e_6c1f);
+    for (length, letters) in [(300usize, &LETTERS[..]), (200, &FEW_LETTERS[..])] {
+        let (query, locations, _) = queries(&mut rng, &[length], letters, 0);
+        let want = flat_table(x_try_build_flat_in_chunks(
+            5,
+            1100,
+            &query,
+            &locations,
+            X_COUNT_CHUNK,
+            0,
+        ));
+        let cells = want.starts.len() - 1;
+        let appends = want.starts[cells] as usize;
+        let largest = (0..cells)
+            .step_by(X_BUCKET_CELLS)
+            .map(|cell| {
+                let end = (cell + X_BUCKET_CELLS).min(cells);
+                (want.starts[end] - want.starts[cell]) as usize
+            })
+            .max()
+            .expect("a bucket");
+        assert!(
+            largest > 64,
+            "{length} letters: {largest} appends in a bucket"
+        );
+        for (pooled, count) in [(false, 0), (false, appends), (true, 0)] {
+            let what = format!("{length} letters, pooled {pooled}, count {count}");
+            let freed_before = x_record_blocks_freed();
+            let one = fill::<1>(&query, &locations, pooled, count);
+            let freed_one = x_record_blocks_freed() - freed_before;
+            let sixty_four = fill::<64>(&query, &locations, pooled, count);
+            let freed_sixty_four = x_record_blocks_freed() - freed_before - freed_one;
+            // The fill frees the record's blocks as it reads them (a forward read of the blocks
+            // frees none): every block but the first, and no block holds more than BLOCK entries.
+            assert!(freed_one > 0, "{what}: {freed_one} blocks freed (block 1)");
+            assert!(
+                freed_sixty_four + 1 >= appends.div_ceil(64),
+                "{what}: {freed_sixty_four} blocks freed (block 64) of {appends} appends"
+            );
+            for mut got in [one, sixty_four] {
+                x_assert_same_flat_tables_as(&what, &got, &want);
+                if pooled {
+                    x_give_back_wide_flat(&mut got);
+                }
+            }
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:340-404

@@ -390,9 +390,11 @@ fn psi_archive(
         round: crate::report::archive::ArchiveRound {
             number,
             comp_based_stats,
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:270-276,358-364
             // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
             // deltablast's archives here are its later rounds' (round 1's is its batch's,
-            // `psi_round::write_delta_batch_archive`), which NCBI writes without the messages.
+            // `psi_round::write_delta_batch_archive`), which NCBI writes without the messages
+            // and without `ResetMessages()`.
             takes_messages: args.app != BlastpApp::Deltablast,
         },
         pssm,

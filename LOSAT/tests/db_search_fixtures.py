@@ -69,6 +69,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   past the range of a double, with the near `-evalue 1e-200` whose quotient stays finite; exception 37: DELTABLAST
   `-query_loc` with a range whose domain hits NCBI writes past its alignment of conserved domains, where NCBI
   crashes, with the near input the range's letters as a query of their own, in fields that read no query letter;
+  exception 39: the organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id and two or
+  more HSPs, where NCBI repeats the lines before it once per HSP, with the near `-max_hsps 1` run;
   exception 40 (Q-BANK, rows `db.xs.*.qbank.C.6`): the compressed lookup table of a query batch that needs more than 1024
   overflow banks, past which NCBI writes outside its array of bank pointers and crashes (SIGABRT, exit 134), with the
   near row the same file with `BATCH_SIZE=1`, each query's table fitting in NCBI's banks: LOSAT searches to the end and

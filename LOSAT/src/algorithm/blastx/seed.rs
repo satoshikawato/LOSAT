@@ -721,7 +721,8 @@ impl Lookup {
     /// [`Lookup::x_new_as`] with another matrix than BLOSUM62 (items SC6 and SC6b of line NP) or the
     /// standard table of another word size than 3 (`-word_size` 2 and 4, item SC9): the compressed
     /// table of `-word_size` 5 to 7 with the matrix's scores (`x_bx_build_compressed_lookup_of`:
-    /// BLOSUM62's builders with the matrix's words, in `parts`), the
+    /// BLOSUM62's builders with the matrix's words, `u16` hits at word size 5 and `Int4` hits at 6
+    /// and 7 and past 65,536 letters, in `parts`), the
     /// standard one as BLOSUM62's
     /// (`build_ncbi_lookup_from_prepared_of`: the pool, `parts`, 16-bit hits from `narrow_cutoff`)
     /// with its scores and word length. Not inlined, so that BLOSUM62's builds keep their code.

@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { described, openSearch } from './support/search';
+import { checked, described, openSearch } from './support/search';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FASTA_ASKED = 'Enter sequences or open FASTA files.';
@@ -28,17 +28,10 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SCREENSHOT_DIR, `${test.info().project.name}-empty-${name}.png`), fullPage: true, animations: 'disabled' });
 }
 
-/** The check of the tab (`ms`, `wm`) has answered (`ok` or `invalid`). */
-async function answered(page: Page, prefix: 'ms' | 'wm'): Promise<void> {
-  await expect(page.getByTestId(`${prefix}-argv-validation`)).toHaveAttribute('data-state', /^(ok|invalid)$/, { timeout: 30_000 });
-}
-
-/** The check of the tab (`ms`, `wm`) has answered `state`; for `ok` no refusal is shown (else the failure names it). */
+/** The check of the tab (`ms`, `wm`) has answered `state` (`checked`); for `ok` no refusal is shown. */
 async function checkIs(page: Page, prefix: 'ms' | 'wm', state: 'ok' | 'invalid'): Promise<void> {
-  const validation = page.getByTestId(`${prefix}-argv-validation`);
-  await answered(page, prefix);
-  if (state === 'ok') await expect(validation).toHaveText('');
-  await expect(validation).toHaveAttribute('data-state', state);
+  await checked(page, `${prefix}-panel` as const, state);
+  if (state === 'ok') await expect(page.getByTestId(`${prefix}-argv-validation`)).toHaveText('');
 }
 
 /** Run LOSAT says `message` and queues no run. */

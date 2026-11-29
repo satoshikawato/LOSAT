@@ -112,6 +112,9 @@ pub(super) struct ReportView<'a> {
     /// What the XML2 and JSON reports do at each subject's `Hit`, by rank
     /// (`ListedTitles::hit_loads`, from `report_prep::prefetch_reported_subjects`).
     pub(super) hit_loads: &'a crate::report::db_subject::HitLoads,
+    /// Whether the first format's held database reports make their lookups where NCBI makes each
+    /// report (`ReportedPrefetch::held_reads`), not where the call writes it.
+    pub(super) held_reads: bool,
     pub(super) engine_counts: &'a EngineCounts,
     pub(super) pairwise_hits: &'a Option<Arc<Vec<PairwiseHit>>>,
     pub(super) psiblast_hits_found: &'a Option<Vec<usize>>,
@@ -411,6 +414,7 @@ pub(super) fn write_xml(
         rps_multi_volume,
         xml_matrix_failure,
         xml_only_xml2,
+        held_reads,
         ..
     } = *view;
     // The XML2 and JSON documents of outfmt 15 and 16 (`blast_xml2`) take the path
@@ -576,7 +580,8 @@ pub(super) fn write_xml(
         crate::algorithm::common::database::TaxdbNotes,
     ) = match (xml2_kind, listed_titles.as_ref(), database) {
         (Some(_), Some(titles), Some(database)) => {
-            titles.read_taxids(database, hit_lists, hit_loads)?
+            // A held report's lookups are made at its arrival (`held_reads`).
+            titles.read_taxids(database, hit_lists, hit_loads, !held_reads)?
         }
         _ => (Vec::new(), Vec::new(), Vec::new(), Default::default()),
     };
@@ -838,7 +843,10 @@ pub(super) fn write_xml2_round_end(
         crate::report::blast_xml2::Xml2Kind,
         crate::report::blast_xml2::Xml2Run,
     ),
-    carry: crate::report::blast_xml2::Xml2Carry,
+    (carry, arrival): (
+        crate::report::blast_xml2::Xml2Carry,
+        Option<&crate::report::blast_xml2::HeldArrival>,
+    ),
     format: &mut FormatOutput<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<()> {
@@ -850,6 +858,8 @@ pub(super) fn write_xml2_round_end(
         side_sink.as_ref(),
     );
     document.document_mut().resume(carry);
+    // NCBI makes the held report at the epilog (`Xml2Document::arrive`).
+    document.document_mut().arrive(arrival);
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     let mut buf = Vec::new();
     let written = crate::report::blast_xml::StructuredXml::finish(&mut document, &mut buf);

@@ -867,8 +867,13 @@ fn write_round_epilogs(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2203-2216
     // The epilog makes the held report after the last query's `ResetScopeHistory`: its `Hit`s load
     // their subjects in a new scope, and the first whose lookup throws fails the report
-    // (`Xml2Carry::fail_held`).
-    let held_failure = match subject_source.database() {
+    // (`Xml2Carry::fail_held`). The first format, where it is one of these documents, writes the
+    // texts of those loads there (`BlastpDatabase::held_arrival`, as `report_prep` models a call's).
+    let first_xml2 = outputs
+        .formats
+        .first()
+        .is_some_and(|format| crate::report::db_subject::FormatThrow::is_xml2(format.outfmt));
+    let (held_failure, held_arrival) = match subject_source.database() {
         Some(database) if !ends.held.hits.is_empty() => {
             let call = crate::report::db_subject::CallReads {
                 held: true,
@@ -878,9 +883,25 @@ fn write_round_epilogs(
             };
             let loads = database.held_loads((0, None), 0, (ends.held.run, &call));
             database.check_held_in(&call.held_in, &loads)?;
-            loads.held_failure().cloned()
+            let arrival = match loads.made().first().filter(|_| first_xml2) {
+                Some(made) => {
+                    let hits: Vec<crate::report::db_subject::HeldHit> = made
+                        .hits
+                        .iter()
+                        .filter_map(|key| match *key {
+                            crate::report::db_subject::HeldKey::Carried(place) => {
+                                call.held_in.get(place).cloned()
+                            }
+                            crate::report::db_subject::HeldKey::Key(_) => None,
+                        })
+                        .collect();
+                    Some(database.held_arrival(made, &hits, None)?)
+                }
+                None => None,
+            };
+            (loads.held_failure().cloned(), arrival)
         }
-        _ => None,
+        _ => (None, None),
     };
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         if let Some(spec) = super::super::tabular::custom_tabular_spec(format.outfmt, args.app) {
@@ -946,7 +967,7 @@ fn write_round_epilogs(
                     super::report_write::write_xml2_round_end(
                         args,
                         (kind, params),
-                        carry,
+                        (carry, held_arrival.as_ref().filter(|_| format_index == 0)),
                         format,
                         &mut *outputs.diagnostics,
                     )

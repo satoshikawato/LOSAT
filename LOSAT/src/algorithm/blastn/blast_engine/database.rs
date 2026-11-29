@@ -616,7 +616,14 @@ impl BlastnDatabase {
             .map(|hsp| hsp.s_idx as usize)
             .filter(|&rank| loads.loaded(rank))
             .collect();
-        shared::read_reported_taxonomy(&self.db, &self.taxdb, ordinals, &reported, parsed, PROGRAM)
+        shared::read_reported_taxonomy(
+            &self.db,
+            &self.taxdb,
+            ordinals,
+            &reported,
+            parsed,
+            (PROGRAM, true),
+        )
     }
 
     /// Whether `taxdb.bti` is on the search path, asked once for the run

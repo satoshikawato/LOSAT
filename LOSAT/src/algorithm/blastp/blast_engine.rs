@@ -11281,6 +11281,7 @@ fn run_call(
         subject_stitles: &subject_stitles,
         hit_lists: &hit_lists,
         hit_loads: &prefetched.hit_loads,
+        held_reads: prefetched.held_reads,
         engine_counts: &engine_counts,
         pairwise_hits: &pairwise_hits,
         psiblast_hits_found: &psiblast_hits_found,
@@ -11374,7 +11375,9 @@ fn run_call(
                     .map(|posts| posts as &mut dyn std::io::Write),
             );
             match first_lines {
-                Some(_) => warnings.with_subject_reads(prefetched.subject_reads.queries()),
+                Some(_) => warnings
+                    .with_subject_reads(prefetched.subject_reads.queries())
+                    .with_held_arrivals(&prefetched.held_arrivals),
                 None => warnings,
             }
         });

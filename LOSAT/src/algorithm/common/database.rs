@@ -7080,6 +7080,22 @@ impl TaxdbRun {
         Ok(())
     }
 
+    /// The texts of opening that the `Hit`s of a held report made where NCBI makes it
+    /// ([`TaxdbRun::open_for_rows`] at the first `Hit` that asks, in the [`subject_read_texts`] of
+    /// its arrival), as the posts of `program` that the first `Hit` that asks writes
+    /// (`report::blast_xml2::HeldArrival::opening`).
+    pub(crate) fn take_rows_opening(&self, program: &str) -> Vec<u8> {
+        let prefix = self.prefix(program);
+        std::mem::take(&mut *self.rows_open().lock().expect("the texts of opening"))
+            .iter()
+            .flat_map(|line| {
+                let mut post = crate::seqdb::taxdb::err_post_line(&prefix, line).into_bytes();
+                post.push(b'\n');
+                post
+            })
+            .collect()
+    }
+
     /// The texts of opening kept for the rows ([`TaxdbRun::open_for_rows`]), made at the first use.
     fn rows_open(&self) -> &std::sync::Arc<std::sync::Mutex<Vec<String>>> {
         self.rows_open.get_or_init(Default::default)
@@ -7749,13 +7765,19 @@ fn taxdb_error(error: SeqDbError, program: &str) -> anyhow::Error {
 /// loads are the caller's model too: a batch's prefetch in the order of its Seq-id handles
 /// ([`prefetch_slot_plan`]), or with the prefetch off each `Hit`'s read in the report's order
 /// ([`load_read_texts`]), as for the other formats, which refuse what that order does not decide.
+///
+/// `opens`: whether these lookups are where NCBI makes them. A held report of psiblast's XML2 and
+/// JSON (`report::blast_xml2::HeldArrival`) makes them later, at the next report's arrival, whose
+/// model writes the texts of opening (`TaxdbRun::take_rows_opening`): without `opens` the run's
+/// database is not opened here and no texts of opening are returned (the answers come from a
+/// handle of the same files where the run's has not opened it yet).
 pub(crate) fn read_reported_taxonomy<P>(
     db: &SeqDb,
     run: &TaxdbRun,
     ordinals: &[u32],
     reported: &std::collections::BTreeSet<usize>,
     parsed: &[Option<P>],
-    program: &str,
+    (program, opens): (&str, bool),
 ) -> Result<(
     Vec<i32>,
     Vec<crate::report::blast_xml::HitTaxonomy>,
@@ -7801,9 +7823,21 @@ where
     // NCBI opens the database at its first lookup: a load's (the texts are the load's, modelled
     // before this call) or a `Hit`'s, whose texts the caller's model of the batches kept
     // ([`TaxdbRun::open_for_rows`]); the texts are written at the first `Hit` that asks. The open
-    // here makes texts only where that model opened nothing (no `Hit` asks).
-    let mut open = std::mem::take(&mut *run.rows_open().lock().expect("the texts of opening"));
-    open.extend(taxdb.open().map_err(|error| taxdb_error(error, program))?);
+    // here makes texts only where that model opened nothing (no `Hit` asks). A held report's
+    // lookups (not `opens`) leave the run's database as it is.
+    let (taxdb, open) = if opens {
+        let mut open = std::mem::take(&mut *run.rows_open().lock().expect("the texts of opening"));
+        open.extend(taxdb.open().map_err(|error| taxdb_error(error, program))?);
+        (taxdb, open)
+    } else {
+        let taxdb = if taxdb.opened() {
+            taxdb
+        } else {
+            std::sync::Arc::new(crate::seqdb::taxdb::LazyTaxDb::new(search_path.clone()))
+        };
+        taxdb.open().map_err(|error| taxdb_error(error, program))?;
+        (taxdb, Vec::new())
+    };
     let notes = TaxdbNotes {
         program: run.prefix(program),
         open,

@@ -192,6 +192,53 @@ impl BlastpDatabase {
         )
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
+    /// The texts of the loads of a held report's `Hit`s (`hits`, the subjects of `made.hits` in
+    /// order) where NCBI makes the report (`made`, `HitLoads::made`: the arrival of a report of the
+    /// call, after its batch's prefetch, or the epilog): each `Hit` loads its subject, up to the one
+    /// whose load throws (`made.thrown`), and the first that asks the taxonomy database opens it
+    /// where the run's lookups have not (`shared::RowLookups::Taxids`). The loads are the run's
+    /// record of the arrival's batch `batch` (`shared::TaxdbRun::note_loaded`; none at the epilog).
+    pub(super) fn held_arrival(
+        &self,
+        made: &crate::report::db_subject::HeldMade,
+        hits: &[crate::report::db_subject::HeldHit],
+        batch: Option<usize>,
+    ) -> Result<crate::report::blast_xml2::HeldArrival> {
+        let made_hits = &hits[..made
+            .thrown
+            .map_or(hits.len(), |thrown| thrown + 1)
+            .min(hits.len())];
+        let reads = shared::subject_read_texts(
+            &self.db,
+            &self.taxdb,
+            made_hits
+                .iter()
+                .enumerate()
+                .map(|(place, hit)| (place as u32, hit.ordinal, hit.subject.as_deref())),
+            shared::RowLookups::Taxids,
+            self.program,
+        )?;
+        let opening = self.taxdb.take_rows_opening(self.program);
+        if let Some(batch) = batch {
+            let loaded = &made_hits[..made
+                .thrown
+                .map_or(made_hits.len(), |thrown| thrown.min(made_hits.len()))];
+            self.taxdb.note_loaded(batch, || {
+                loaded.iter().map(|hit| {
+                    shared::PrefetchSubject::unflipped(hit.ordinal, hit.subject.as_deref())
+                })
+            });
+        }
+        Ok(crate::report::blast_xml2::HeldArrival {
+            at: made.at,
+            reads,
+            opening,
+            thrown: made.thrown,
+        })
+    }
+
     /// LOSAT's refusal of a `Hit` of the held report that the calls before handed on (`held_in`,
     /// `CallReads::held_in`) whose load where this call made the report (`loads`) gives another
     /// sequence (`HitLoad::Shown`) or is refused (`HitLoad::Refused`: `ParsedSubject::fetched`, as
@@ -2315,12 +2362,14 @@ impl ListedTitles<'_> {
     ///
     /// Of the reported subjects, those that the reports load (`loads`, `hit_loads`: the reads of
     /// a subject whose `Hit` throws, and of one shown only after it, are never made; review 1 of
-    /// line DBID pfoff-1, H1).
+    /// line DBID pfoff-1, H1). `opens`: whether the reports make their lookups here, not at a
+    /// later arrival (a held report, `shared::read_reported_taxonomy`).
     pub(super) fn read_taxids(
         &self,
         database: &BlastpDatabase,
         hit_lists: &[Option<BlastpHitList>],
         loads: &HitLoads,
+        opens: bool,
     ) -> Result<(
         Vec<i32>,
         Vec<HitTaxonomy>,
@@ -2335,7 +2384,7 @@ impl ListedTitles<'_> {
             &self.listed.ordinals,
             &reported,
             &self.parsed,
-            self.program,
+            (self.program, opens),
         )
     }
 

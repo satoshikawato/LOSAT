@@ -289,7 +289,7 @@ impl TblastnDatabase {
             &reported.ordinals,
             &ranks,
             &reported.parsed,
-            PROGRAM,
+            (PROGRAM, true),
         )?;
         Ok(XmlTaxa {
             taxids,

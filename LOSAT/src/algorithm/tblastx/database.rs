@@ -1085,6 +1085,13 @@ pub(crate) fn parsed_shown(
 ) -> ParsedShown {
     let pairwise = formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
+        holder_tables: shared::HolderTables::of(
+            crate::blastinput::app::Program::Tblastx,
+            formats
+                .iter()
+                .filter(|format| format.is_tabular())
+                .map(|format| format.tabular_spec()),
+        ),
         tabular: formats.iter().any(|format| format.tabular_reads_subject()),
         pairwise,
         structured: formats.iter().any(|format| format.is_structured_xml()),
@@ -1190,7 +1197,15 @@ pub(crate) fn reported_subjects(
     let mut kept = Vec::new();
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        crate::blastinput::app::Program::Tblastx,
+        PROGRAM,
+    );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
+        // The sequence whose letters and length the reports read: the subject's, or its holder's.
+        let mut read_ordinal = ordinal;
         let header = titles.get(&ordinal).with_context(|| {
             format!(
                 "database sequence {} has no title read",
@@ -1216,39 +1231,53 @@ pub(crate) fn reported_subjects(
                 // Whether `taxdb.bti` is on the search path, looked up at the first sequence
                 // with parsed Seq-ids that outfmt 0 shows (once for the run, `taxdb_found`).
                 let taxdb = shown.pairwise && database.taxdb_found();
+                let shown_bioseq = holders.shown(
+                    &loads,
+                    ordinal as usize,
+                    (ordinal, subject),
+                    0,
+                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    seen,
+                )?;
+                let written = crate::report::shown_bioseq::Written::of(
+                    shown_bioseq.as_ref(),
+                    (ordinal, subject),
+                    || loads.load(ordinal as usize),
+                );
+                read_ordinal = written.ordinal;
                 shared::check_reported_parsed(
                     &database.db,
-                    subject,
+                    written.record,
                     reads.shown(shown, ordinal),
-                    loads.load(ordinal as usize),
+                    written.load,
                     false,
                     taxdb,
-                    ordinal,
-                    seen_all.contains(&ordinal),
+                    written.ordinal,
+                    written.seen_by_scope(seen_all.contains(&ordinal)),
                     PROGRAM,
                 )?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
-                parsed[rank] = Some(Arc::clone(subject));
-                subject.first_title().to_vec()
+                parsed[rank] = Some(Arc::clone(written.record));
+                written.record.first_title().to_vec()
             }
         };
         lengths.push(match stores {
             Some(stores) => {
-                let store = stores.get(&ordinal).with_context(|| {
+                let store = stores.get(&read_ordinal).with_context(|| {
                     format!(
                         "database sequence {} was not read",
-                        database.db.oid(ordinal)
+                        database.db.oid(read_ordinal)
                     )
                 })?;
                 kept.push(store.clone());
                 u32::try_from(store.shown.len()).expect("a database sequence's length fits Int4")
             }
-            None => *read_lengths.get(&ordinal).with_context(|| {
+            None => *read_lengths.get(&read_ordinal).with_context(|| {
                 format!(
                     "database sequence {} was not read",
-                    database.db.oid(ordinal)
+                    database.db.oid(read_ordinal)
                 )
             })?,
         });
@@ -1328,14 +1357,13 @@ impl ReportedSubjects {
     pub(crate) fn library_subjects(
         &self,
         database: &TblastxDatabase,
-    ) -> Vec<crate::api::local_blast::ReportedSubject> {
+    ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
         shared::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,
             &self.parsed,
             &self.sources,
-            |rank| self.lengths[rank] as usize,
             PROGRAM,
         )
     }

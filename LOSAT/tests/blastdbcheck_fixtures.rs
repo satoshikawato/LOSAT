@@ -1878,6 +1878,17 @@ fn poke_amb_offset(nin: &Path, oid: usize, crash: bool) {
     fs::write(nin, bytes).unwrap();
 }
 
+/// Protein `oid` of the version 4 volume index `pin` gets the length -1: its end (the next start)
+/// is set to its start.
+fn protein_negative_length(pin: &Path, oid: usize) {
+    let mut bytes = fs::read(pin).unwrap();
+    let (count, _, seq, _) = nin_v4_layout(&bytes);
+    assert!(oid < count);
+    let start: [u8; 4] = bytes[seq + 4 * oid..seq + 4 * oid + 4].try_into().unwrap();
+    bytes[seq + 4 * (oid + 1)..seq + 4 * (oid + 1) + 4].copy_from_slice(&start);
+    fs::write(pin, bytes).unwrap();
+}
+
 /// NCBI's frozen result `nonasc_xprog/<label>.{rc,out,err}` as NCBI wrote it: (exit status,
 /// standard output, standard error). A label without a frozen row panics, so no row is skipped
 /// for a typo.
@@ -2063,16 +2074,6 @@ fn nonasc_protein_scan_stop_parity() {
         ),
     )
     .unwrap();
-    // Protein `oid` of the volume index `pin` gets the length -1: its end (the next start) is
-    // set to its start.
-    let negative = |pin: &Path, oid: usize| {
-        let mut bytes = fs::read(pin).unwrap();
-        let (count, _, seq, _) = nin_v4_layout(&bytes);
-        assert!(oid < count);
-        let start: [u8; 4] = bytes[seq + 4 * oid..seq + 4 * oid + 4].try_into().unwrap();
-        bytes[seq + 4 * (oid + 1)..seq + 4 * (oid + 1) + 4].copy_from_slice(&start);
-        fs::write(pin, bytes).unwrap();
-    };
     // (row, GI list, the OID of length -1, `pv1.psq`, blastx too)
     let cases: [(&str, Option<&str>, Option<(&str, usize)>, Pv1Psq, bool); 13] = [
         (
@@ -2170,7 +2171,7 @@ fn nonasc_protein_scan_stop_parity() {
         }
         fs::write(dir.join("p.pal"), "TITLE p\nDBLIST pv0 pv1\n").unwrap();
         if let Some((volume, oid)) = negative_oid {
-            negative(&dir.join(format!("{volume}.pin")), oid);
+            protein_negative_length(&dir.join(format!("{volume}.pin")), oid);
         }
         match psq {
             Kept => {}
@@ -2225,6 +2226,198 @@ fn nonasc_protein_scan_stop_parity() {
         assert_eq!(results["p2_none_neg_missingv1_t2"], (0, 0));
         assert_eq!(results["p2_v1firstneg_emptyv1_t2"], (0, 3));
         assert_eq!(results["p2x_v1firstneg_emptyv1_t2"], (0, 3));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The first read of the database by a search without `CLocalBlast`'s catch (RG-D2 item 5,
+/// 2026-11-29: psiblast, deltablast and PSI-TBLASTN, whose `CPsiBlast` reports SeqDB's error
+/// itself) where a later volume's sequence file is missing or empty. `psi_rows.tsv` holds NCBI
+/// BLAST+ 2.17.0's results (the exit status, then the standard output and error as files of this
+/// folder, `-` for none, `<RUN>` for the test's folder): `psi_p2_<case>` of `psiblast -db p` and
+/// `delta_p2_<case>` of `deltablast -db p -rpsdb tests/db_search/delta/deltatest` on `p2db` (`p`:
+/// `DBLIST pv0 pv1`), `phi_p2_<case>` of `psiblast -phi_pattern psi_ykn.pat` (whose one round
+/// runs through `CLocalBlast`: its catch gives `BLAST engine error: Database memory map file error`,
+/// exit status 3), `ptn_pt3_<case>` of `tblastn -in_pssm` (the PSSM of
+/// `tests/fixtures/db_search/db.ps.asn.rnd.6.asn`) `-db n` on `pt3db` (`n`: `DBLIST v0 v1 v2`),
+/// and `<program>_empty_whole`, `ptn_nempty_whole` on a database without sequences
+/// (`tests/seqdb/db/empty`, `tests/db_search/aliaskeys/en`: `OID not found` at one thread), with
+/// `-outfmt 6` at 1, 2 and 4 threads. A case names its list (`trail`, `gil0a`: the first OID;
+/// `gil0`: the first volume's; `gil1`: the first OID of the second volume; `none`, `gnone`: a GI
+/// that the database does not hold; `neg2`: `-negative_gilist` of the last volume's; `whole`: no
+/// list), `neg` for a negative length of OID 1 of the first volume (-1 for a protein, -4 for a
+/// nucleotide), and the volume whose sequence file is missing or empty; `bigq`: a query file of
+/// more than 200,000 bytes, which deltablast searches with threads as any other (no split by
+/// queries). One thread opens only the volumes that hold an included OID and reports SeqDB's
+/// `Error: File (...) not found.`; more threads read every OID of the iteration range up to the
+/// first negative length, and the thread's catch reports `Database memory map file error -
+/// Database memory map file error`; exit status 2 for both. A row at more threads than the host's
+/// CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_psi_search_first_read_parity() {
+    let root = scratch("psi-first-read");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog");
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let pssm = manifest.join("tests/fixtures/db_search/db.ps.asn.rnd.6.asn");
+    let rpsdb = manifest.join("tests/db_search/delta/deltatest");
+    let pattern = base.join("psi_ykn.pat");
+    let letters = "YKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY\n";
+    let query = root.join("q.faa");
+    fs::write(&query, format!(">q\n{letters}")).unwrap();
+    let big_query = root.join("qbig.faa");
+    fs::write(&big_query, format!(">q {}\n{letters}", "0".repeat(210_000))).unwrap();
+    let table = fs::read_to_string(base.join("psi_rows.tsv")).unwrap();
+    let cpus = usable_cpus();
+    let mut results = BTreeMap::new();
+    let mut threads_of_rows = Vec::new();
+    for line in table.lines().skip(1) {
+        let cell: Vec<&str> = line.split('\t').collect();
+        let label = cell[0];
+        let (rest, threads) = label.rsplit_once("_t").unwrap();
+        let threads: i64 = threads.parse().unwrap();
+        threads_of_rows.push(threads);
+        if threads > cpus {
+            continue;
+        }
+        let (program, rest) = rest.split_once('_').unwrap();
+        let (db, case) = rest.split_once('_').unwrap();
+        let dir = root.join(format!("run_{label}"));
+        let (volumes, index, sequences, alias): (&[&str], _, _, _) = match db {
+            "p2" | "pt3" => {
+                let (fixture, volumes, index, sequences, alias, extension): (
+                    _,
+                    &[&str],
+                    _,
+                    _,
+                    _,
+                    _,
+                ) = match db {
+                    "p2" => ("p2db", &["pv0", "pv1"], "pin", "psq", "p", "pal"),
+                    _ => ("pt3db", &["v0", "v1", "v2"], "nin", "nsq", "n", "nal"),
+                };
+                copy_tree(&base.join(fixture), &dir);
+                fs::write(
+                    dir.join(format!("{alias}.{extension}")),
+                    format!("TITLE {alias}\nDBLIST {}\n", volumes.join(" ")),
+                )
+                .unwrap();
+                (volumes, index, sequences, alias)
+            }
+            // A database without sequences, protein and nucleotide.
+            "empty" | "nempty" => {
+                let (source, extensions) = match db {
+                    "empty" => ("tests/seqdb/db/empty", ["phr", "pin", "psq"]),
+                    _ => ("tests/db_search/aliaskeys/en", ["nhr", "nin", "nsq"]),
+                };
+                fs::create_dir_all(&dir).unwrap();
+                for extension in extensions {
+                    fs::copy(
+                        manifest.join(format!("{source}.{extension}")),
+                        dir.join(format!("{db}.{extension}")),
+                    )
+                    .unwrap();
+                }
+                (&[], "", "", db)
+            }
+            other => panic!("{label}: database {other}"),
+        };
+        let mut tokens: Vec<&str> = case.split('_').collect();
+        let big = tokens[0] == "bigq";
+        if big {
+            tokens.remove(0);
+        }
+        let list = match tokens[0] {
+            "trail" => Some(("-gilist", "7001\n")),
+            "none" => Some(("-gilist", "9999\n")),
+            "gil0a" => Some(("-gilist", "9001\n")),
+            "gil0" => Some(("-gilist", "9001\n9002\n9003\n")),
+            "gil1" => Some(("-gilist", "9004\n")),
+            "gnone" => Some(("-gilist", "99999\n")),
+            "neg2" => Some(("-negative_gilist", "9007\n9008\n9009\n")),
+            "whole" => None,
+            other => panic!("{label}: list {other}"),
+        };
+        for token in &tokens[1..] {
+            let volume = |at: &str| volumes[at.parse::<usize>().unwrap()];
+            if *token == "neg" {
+                let path = dir.join(format!("{}.{index}", volumes[0]));
+                match db {
+                    "p2" => protein_negative_length(&path, 1),
+                    _ => poke_amb_offset(&path, 1, false),
+                }
+            } else if let Some(at) = token.strip_prefix("missingv") {
+                fs::remove_file(dir.join(format!("{}.{sequences}", volume(at)))).unwrap();
+            } else if let Some(at) = token.strip_prefix("emptyv") {
+                fs::write(dir.join(format!("{}.{sequences}", volume(at))), b"").unwrap();
+            } else {
+                panic!("{label}: {token}");
+            }
+        }
+        let threads = threads.to_string();
+        let mut args: Vec<&str> = match program {
+            "ptn" => vec!["-in_pssm", pssm.to_str().unwrap()],
+            _ => {
+                let query = if big { &big_query } else { &query };
+                vec!["-query", query.to_str().unwrap()]
+            }
+        };
+        args.extend(["-db", alias, "-outfmt", "6"]);
+        if program == "phi" {
+            args.extend(["-phi_pattern", pattern.to_str().unwrap()]);
+        }
+        if let Some((flag, gis)) = list {
+            fs::write(dir.join("gl.txt"), gis).unwrap();
+            args.extend([flag, "gl.txt"]);
+        }
+        args.extend(["-num_threads", &threads]);
+        if program == "delta" {
+            args.extend(["-rpsdb", rpsdb.to_str().unwrap()]);
+        }
+        let sub = match program {
+            "psi" | "phi" => "psiblast",
+            "delta" => "deltablast",
+            _ => "tblastn",
+        };
+        let got = run_losat_sub(&root, &dir, sub, &args);
+        let file = |name: &str| match name {
+            "-" => Vec::new(),
+            name => fs::read(base.join(name)).unwrap(),
+        };
+        let ncbi_rc: i32 = cell[1].parse().unwrap();
+        assert_tail_row(label, &got, (ncbi_rc, &file(cell[2]), &file(cell[3])));
+        results.insert(label.to_string(), losat_status(&got));
+    }
+    assert_rows_ran(
+        "nonasc_psi_search_first_read_parity",
+        results.len(),
+        &threads_of_rows,
+    );
+    // LOSAT's results: one thread never opens the missing file of a volume without an included OID
+    // (the list of no OID warns), and opens it where it holds one; two threads open every volume
+    // of the range unless a negative length stops the scan before it.
+    assert_eq!(results["psi_p2_trail_missingv1_t1"], (0, 1));
+    assert_eq!(results["psi_p2_none_missingv1_t1"], (0, 0));
+    assert_eq!(results["psi_p2_whole_missingv1_t1"], (2, 0));
+    assert_eq!(results["ptn_pt3_gil0_missingv2_t1"].0, 0);
+    assert_eq!(results["ptn_pt3_whole_missingv2_t1"], (2, 0));
+    // PHI-BLAST's first round reads as `CLocalBlast` reads, whose catch gives the engine error.
+    assert_eq!(results["phi_p2_trail_missingv1_t1"], (0, 1));
+    assert_eq!(results["phi_p2_whole_missingv1_t1"], (3, 0));
+    assert_eq!(results["phi_empty_whole_t1"], (3, 0));
+    assert_eq!(results["psi_empty_whole_t1"], (2, 0));
+    if cpus >= 2 {
+        assert_eq!(results["phi_p2_trail_missingv1_t2"], (3, 0));
+        assert_eq!(results["phi_p2_trail_neg_missingv1_t2"], (0, 1));
+        assert_eq!(results["psi_p2_trail_missingv1_t2"], (2, 0));
+        assert_eq!(results["psi_p2_trail_neg_missingv1_t2"], (0, 1));
+        assert_eq!(results["psi_p2_none_missingv1_t2"], (2, 0));
+        assert_eq!(results["psi_p2_none_neg_missingv1_t2"], (0, 0));
+        assert_eq!(results["delta_p2_bigq_whole_neg_missingv1_t2"].0, 0);
+        assert_eq!(results["ptn_pt3_gil0_missingv2_t2"], (2, 0));
+        assert_eq!(results["ptn_pt3_gil0a_neg_missingv2_t2"].0, 0);
     }
     let _ = fs::remove_dir_all(&root);
 }

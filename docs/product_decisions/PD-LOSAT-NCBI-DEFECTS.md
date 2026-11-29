@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.137
+- Version: 1.139
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1150,17 +1150,27 @@
   end and crashes, and approved exception 36 extended to nucleotide databases with a sequence of
   length 0 searched at more than one thread, line RG-D2 item PE; Owner 2026-11-28 14:04 JST,
   Q-D2-PASTEND=A and Q-DBA0-NT=A);
-  1.137 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
+  1.137 2026-11-29 (approved exception 39, organism report (`-outfmt 18`) for a database sequence
+  with a definition line without a Seq-id, line RG item `d18once`: the Owner's answer of 2026-11-28
+  14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.136 at the
+  merge of dev 002e12d8ea that brought line RG-D2 item PE's 1.136; first 1.136 as exception 38; then
+  1.137 as exception 39);
+  1.138 2026-11-28 / 2026-11-29 (psiblast and TBLASTN `-in_pssm`, line RG item O-2: author names of a binary or
+  XML PSSM whose second read fails, in `-out_pssm`, `-export_search_strategy` and `-outfmt 11`,
+  are no longer refused; LOSAT writes NCBI's bytes, the file up to where NCBI stops, then NCBI's
+  exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
+  1.139 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
   1.53 and 1.73, a Smith-Waterman redo that NCBI repeats without end and a failed round whose
   query holds a redone match, on which NCBI's clean-up crashes, extended to PSIBLAST's first round
   and PSSM rounds, rule 3, within the class of 1.30, after the reports of the queries and rounds
   before; a failed last match, the status that a subject excluded at the redo's fetch clears, and
   the OID order of the redo at `-comp_based_stats 0` reproduced, rule 2; Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered 1.137 on 2026-11-29 at the merge of
-  dev 5d360f851b that brought 1.127 to 1.136; first 1.123, then 1.124 at the
+  instruction 2026-09-29, restated 2026-10-07; numbered 1.139 on 2026-11-29 at the merge of
+  dev 029d0d0489 that brought 1.137 and 1.138; first 1.123, then 1.124 at the
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
-  T4b-f's 1.126, then 1.129 on 2026-11-28)
+  T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3766,7 +3776,7 @@ file would differ, and NCBI's programs still could not open the database).
   `-strand minus` inputs on which NCBI ends, `db.rpstbn.sw.tksm.minus.6`,
   `db.rpstbn.sw.tksw.minus.6` and `db.rpstbn.sw.s5e.minus.*`).
 
-- PSIBLAST `-use_sw_tback` (version 1.137, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
+- PSIBLAST `-use_sw_tback` (version 1.139, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
   standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and the rules of
   1.53; P2, P3: the same match body and round loop as BLASTP's,
   `core::composition_adjustment::smith_waterman_match`, and one redo loop for PSIBLAST's X-drop and
@@ -4045,12 +4055,19 @@ file would differ, and NCBI's programs still could not open the database).
   (valgrind: an invalid write) though it exits 0. With 29, one less than the letters, NCBI answers
   (exit 0, clean under valgrind) in ASN.1 text and binary alike: it searches the 29 letters with
   the PSSM, and its E-values are those of a query of 29 letters. LOSAT gives that answer since
-  line PS item PS7c (the query is searched as its first 29 letters), and refuses the other lengths. Not a rule-3 item but
-  a refusal: with `-out_pssm`, author names (`Auth-list` `names`) of a binary PSSM, which NCBI keeps
-  in a delay buffer and reads again only while it writes them, where that read posts a message or
-  fails (NCBI reports it in the middle of the file it writes; not ported). The warning of a
+  line PS item PS7c (the query is searched as its first 29 letters), and refuses the other lengths. Author
+  names (`Auth-list` `names`) of a binary or XML PSSM, which NCBI keeps in a delay buffer and reads
+  again only while it writes them in another format (with `-out_pssm`, `-export_search_strategy`
+  with `-db`, also of `tblastn -in_pssm`, and `-outfmt 11`), were refused there where that read
+  fails; since line RG item O-2 (version 1.138) LOSAT writes NCBI's bytes instead: where the read
+  fails (a number too large for its type, such as a Dbtag tag id 99999999999), the file up to
+  where NCBI stops, then NCBI's exception, exit status 255 (rows `db.xml.ps.*dl_ovf*`,
+  `db.xml.tbn.*dl_ovf.strat` and `db.ps15b.dlread.*`). Where the read posts a byte outside the
+  visible ASCII range (803.7), LOSAT posts NCBI's message and writes `#`, as NCBI does. A read
+  that would post another message is still refused (`report::archive::pssm_unwritten`; none of
+  LOSAT's inputs is known to reach it). The warning of a
   UTF8String tag (803.10) is not one of them: NCBI posts it once per process, when it first reads
-  the file, so the second read posts nothing and the names are written. Also not a rule-3 item
+  the file, so the second read posts nothing and the names are written. Not a rule-3 item
   but a refusal, of the text form too: a gapped `lambda` of `PLUS-INFINITY`, a gapped `lambda`,
   `kappa` or `h` of `NOT-A-NUMBER`, a negative gapped value, and psiblast's `lambdaUngapped` of
   `PLUS-INFINITY` were refused here while LOSAT did not compute NCBI's output of them. Since line PS
@@ -5770,6 +5787,51 @@ past-range-end OIDs contain damage.
     in `nonasc_cross_program_parity` and `nonasc_alias_range_past_end_exception_parity`
     (`LOSAT/tests/blastdbcheck_fixtures.rs`), and unit test
     `mt_scan_reads_the_excluded_oids_after_the_last_included_one` (`LOSAT/src/seqdb/volume_tests.rs`).
+
+## Approved exception 39 (organism report (`-outfmt 18`) for a database sequence with a definition line without a Seq-id, version 1.137)
+
+Version 1.137, line RG (series D) item `d18once`. Decided by the Owner on 2026-11-28 at 14:04 JST
+(`qbatch-20261128/ANSWERS.md` Q-D1c1cb-18; `remaining-gaps-20261112/DECISIONS.md` OQ-1128-1), with
+the words 「subject ごとに 1 回（推奨）」, whose option text read 「最初の HSP で 1 回だけ書く（NCBI の印が働いた時の出力）。新しい承認済み例外、違いは outfmt 18 で HSP 2 個以上 + Seq-id の無い行がある subject だけ。」
+("write once, at the first HSP — NCBI's output when its mark works; new approved exception; differs
+only in outfmt 18 for a subject with 2+ HSPs and a definition line without a Seq-id"). Not taken
+(`remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §4.3): option A (reproducing NCBI's per-HSP
+duplication) and option C (formatting lineless definition lines without `catch` fallbacks across
+every output format).
+
+39. **Organism report (`-outfmt 18`) for a database sequence with a definition line without a
+    Seq-id.** In `CTaxFormat::x_InitTaxInfoMap` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:987-1035), NCBI BLAST+ 2.17.0 skips consecutive
+    HSPs of one subject by updating `previousId` after walking the sequence's definition lines. For
+    each definition line, `x_FillTaxDispParams` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:944-947) passes the line's `WorstRank`-best Seq-id
+    to `MatchSeqInSeqList` before checking any positive id list; for a definition line without a
+    Seq-id (only a hand-edited database has one; `makeblastdb` and `makeprofiledb` write none) that
+    id is null and throws `CCoreException::eNullPtr`. Each line before the lineless one was already
+    added to the report's map, and the `catch` handler continues to the next HSP before setting
+    `previousId` (NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034).
+    For a sequence with one HSP, or whose first definition line lacks a Seq-id (no row added), the
+    skipped mark has no effect. For a sequence with two or more HSPs and one or more id-bearing
+    lines before a lineless line, NCBI repeats those rows once per HSP, each with that HSP's bit
+    score and E-value (for example three times for `x1` OID 6 in `blastp` and ten times for `pn`
+    OID 1 in `tblastx`, `remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §1.9). LOSAT stops each
+    subject's walk before the first definition line without a Seq-id
+    (`ParsedSubject::tax_deflines`, before filtering by a positive id list, matching
+    `x_FillTaxDispParams`) and marks the subject shown after its first HSP, writing those rows once
+    per subject with its first HSP's bit score and E-value in both text and `-html` output across
+    every search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`,
+    `deltablast`, `rpsblast`, `rpstblastn`) and the library/Web path. Where a subject has one HSP
+    or a lineless first line, LOSAT's bytes equal NCBI BLAST+ 2.17.0's (`db.il.bp.x1.q3.18`,
+    `db.il.bp.x1.q4.18`, `db.il.bn.pn.qa.18`, `db.il.tbn.pn.qa.18`, `db.il.rps.ln.b.q102.18`).
+    Where a subject has two or more HSPs, LOSAT's bytes equal NCBI BLAST+ 2.17.0's run of the same
+    command with `-max_hsps 1`, which leaves each subject's first HSP intact (`ncbi-near` rows
+    `db.il.bp.x1.q1.18`, `db.il.bp.x1.q1.h18`, `db.il.bp.x1.q6.18`, `db.il.bx.ln.q1.18`,
+    `db.il.tbx.pn.qa.18`, `db.il.ps.x1.q1.18`, `db.il.rps.ln.txa.q101d.18`,
+    `db.il.rtbn.ln.txa.q101.18`). Unit tests:
+    `the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal`
+    (`LOSAT/src/report/db_subject_tests.rs`),
+    `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
+    (`LOSAT/src/report/tax_report_tests.rs`).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

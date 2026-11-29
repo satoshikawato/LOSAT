@@ -354,7 +354,7 @@ fn a_query_and_a_subject_share_an_id_only_as_one_record() {
 // NCBI's scope finds a query for a subject's `pir` or `prf` accession alone that the query has as
 // a name with nothing else, in any case and of any text type (not `sp||X` or `tr||X`, which have a
 // release), and shows the query for the subject; a query's accession is not found for a subject's
-// name (line RG-XT item X7-2l probe). The order of the readers does not change it (`pssm_search`
+// name (line RG-XT probe x72l). The order of the readers does not change it (`pssm_search`
 // reads the subjects first).
 #[test]
 fn a_subject_whose_id_finds_a_query_weakly_is_refused() {

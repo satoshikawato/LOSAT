@@ -147,7 +147,7 @@ impl IdScope {
             // NCBI's lookup of a subject's id meets the query data source first and the query
             // there that the id matches weakly, as a database sequence's does, and NCBI shows that
             // query for the subject (NCBI 2.17.0: of a `pir` or `prf` accession alone, a query's
-            // name alone; line RG-XT item X7-2l probe). Not the other way: a subject that a query's
+            // name alone; line RG-XT probe x72l). Not the other way: a subject that a query's
             // id matches weakly is written (the query's lookup finds the query itself first).
             let found_weakly = if query {
                 kinds.iter().any(|key| subjects_find.contains(key))
@@ -221,7 +221,7 @@ fn name_kind_key(name: &[u8], accession: bool) -> u64 {
 /// `eAllowWeakMatch`): for an accession without a version, that accession with one; for a name
 /// with an accession, the name alone; for a name alone, the name with an accession; for a `pir` or
 /// `prf` accession alone, that text as a name of an id with nothing else (`eOnlyName`: not `sp||X`,
-/// whose release NCBI's reader sets; line RG-XT item X7-2l probe); in any letter case and across
+/// whose release NCBI's reader sets; line RG-XT probe x72l); in any letter case and across
 /// the alternatives
 /// (`CSeq_id_Mapper::GetMatchingHandles` asks every text tree), without the release that NCBI also
 /// compares for a name (a superset). A sequence that holds one of them has it among

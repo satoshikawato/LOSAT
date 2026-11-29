@@ -139,7 +139,7 @@ fn the_scope_of_a_batch_holds_its_input_records() {
     assert!(!scope.has_key(&local_keys("Query_1")));
 }
 
-// seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT item X7-2l probe, cells a_pird/a_gbqd): a
+// seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
 // database sequence `pir|KCPIR7|` finds the queries `pir||KCPIR7` and `gb||KCPIR7` weakly, not
 // `sp||KCPIR7` (a release); a batch's scope keeps those keys as the scope of shown records does.
 #[test]

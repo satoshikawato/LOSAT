@@ -1195,7 +1195,7 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     assert!(!finds(&pir(None, Some("ABCD")), &pir(Some("ABCD"), None)));
     assert!(!finds(&gb("ABCD", None), &pir(None, Some("ABCD"))));
     // Only a name with nothing else: not `sp||ABCD`, whose release NCBI's reader sets (line RG-XT
-    // item X7-2l probe, case a_spq), nor a name with an accession.
+    // probe x72l, case a_spq), nor a name with an accession.
     let reviewed = ParsedSeqId::Swissprot(TextseqId {
         release: Some(b"reviewed".to_vec()),
         ..text(None, Some("ABCD"), None)

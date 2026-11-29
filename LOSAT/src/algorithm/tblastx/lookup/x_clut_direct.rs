@@ -1674,6 +1674,7 @@ fn x_try_build_flat_in_chunks(
         locations,
         count_chunk,
         appends,
+        None,
     )
 }
 
@@ -1695,10 +1696,13 @@ fn x_try_build_flat_of(
         locations,
         count_chunk,
         0,
+        None,
     )
 }
 
-// The body of both builders above, so that BLOSUM62's keeps its constant matrix.
+// The body of both builders above, so that BLOSUM62's keeps its constant matrix. `max_appends` is
+// the bound on the appends (`None`: `x_max_appends`, the builders' bound; a unit test takes smaller
+// ones, as the parallel builder's `XParallelCuts::max_appends`).
 #[inline(always)]
 fn x_flat_of<S: CompressedScores>(
     scores: S,
@@ -1708,13 +1712,14 @@ fn x_flat_of<S: CompressedScores>(
     locations: &[(i32, i32)],
     count_chunk: usize,
     appends: usize,
+    max_appends: Option<usize>,
 ) -> Option<XFlatBuild> {
     let header = XHeader::new(word_size)?;
     let matrix = scores.score_matrix(header.alphabet)?;
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
     let backbone_size = header.backbone_size;
-    let max_appends = x_max_appends(backbone_size);
+    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
 
     // Count pass, over the segments in order.
     // With `appends` (the caller's count), the record is reserved once; an offset has at most one
@@ -2289,6 +2294,7 @@ fn x_buckets_on(
         query,
         locations,
         fill,
+        None,
     )
 }
 
@@ -2302,7 +2308,15 @@ fn x_buckets_of(
     locations: &[(i32, i32)],
     fill: XRecordFill<'_>,
 ) -> XBucketBuild {
-    x_buckets_with::<_, X_RECORD_BLOCK>(matrix, word_size, scaled_threshold, query, locations, fill)
+    x_buckets_with::<_, X_RECORD_BLOCK>(
+        matrix,
+        word_size,
+        scaled_threshold,
+        query,
+        locations,
+        fill,
+        None,
+    )
 }
 
 // No NCBI counterpart: one run's appends (`x_buckets_with`).
@@ -2341,7 +2355,8 @@ impl XSlotsOut {
 }
 
 // The body of both builders above, so that BLOSUM62's keeps its constant matrix; `BLOCK` is the
-// record's (`XRecord`; a unit test takes smaller blocks).
+// record's (`XRecord`; a unit test takes smaller blocks), `max_appends` the bound on the appends
+// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_flat_of`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (the loop),
 // :787-849 (the appends), :1182-1242 (`finalize`)
 // NCBI builds a query chunk's table on one thread before the search threads start
@@ -2363,6 +2378,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     query: &[u8],
     locations: &[(i32, i32)],
     fill: XRecordFill<'_>,
+    max_appends: Option<usize>,
 ) -> XBucketBuild {
     if !x_bucket_packs(query.len()) {
         return XBucketBuild::Declined;
@@ -2376,7 +2392,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = x_max_appends(backbone_size);
+    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
     let pooled = fill.pooled;
@@ -2844,6 +2860,7 @@ fn x_bx_buckets_on<const WORD: usize>(
         locations,
         pooled,
         parts,
+        None,
         |word| word.try_into().expect("a word of the word length"),
     )
 }
@@ -3007,8 +3024,9 @@ const X_BUCKET_RANGES_PER_PART: usize = 4;
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
 /// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
 /// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
-/// those), where the serial fill stops: `TooLarge` at any part. `word_of` gives `scores`' query
-/// word type of a word of the word length.
+/// those), where the serial fill stops: `TooLarge` at any part. `max_appends` is that bound
+/// (`None`: `x_max_appends`; a unit test takes smaller ones, as `x_buckets_with`). `word_of` gives
+/// `scores`' query word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn x_bx_buckets_with<S, H, Q>(
@@ -3019,6 +3037,7 @@ fn x_bx_buckets_with<S, H, Q>(
     locations: &[(i32, i32)],
     pooled: bool,
     parts: usize,
+    max_appends: Option<usize>,
     word_of: impl Fn(&[u8]) -> &Q + Sync,
 ) -> XBucketBuild<H>
 where
@@ -3038,7 +3057,7 @@ where
     };
     let info = CompressedNeighborInfo::new(&matrix, header.alphabet);
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
-    let max_appends = x_max_appends(backbone_size);
+    let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
 
@@ -4049,6 +4068,7 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
             locations,
             false,
             parts,
+            None,
             |word| word,
         )
     } else {

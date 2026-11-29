@@ -5806,7 +5806,7 @@ allocator.
     cells that `s_CompressedListGetNewCell` allocates one at a time into an array of 1024 bank pointers (NCBI
     reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:757-774, the backbone at :1316-1320 and the array of bank pointers at :1321-1323; the cells of a
     word hit are added at :782-849; one table per query chunk, c++/src/algo/blast/api/lookup_wrap.c:104-105). The
-    the count is not tested: the 1025th bank's pointer is written one slot past the array's 8,192 bytes.
+    count is not tested: the 1025th bank's pointer is written one slot past the array's 8,192 bytes.
     - Where the batch needs exactly 1025 banks, the write lands in the 8 spare bytes of glibc's block, which
       memcheck reports as one invalid 8-byte write, and NCBI runs to its end with exit 0 and its complete report
       (one query of 714 letters in BLASTP and TBLASTN, of 647 bases in BLASTX, about 5.4 GB; probe files
@@ -5821,12 +5821,13 @@ allocator.
     table, no capacity), and BLASTP, BLASTX and TBLASTN search to the end where they refused before
     (decision D3, versions 1.97, 1.108 and 1.110). Where NCBI survives, LOSAT writes NCBI's bytes (the `S`
     rows); where NCBI crashes, LOSAT writes the bytes NCBI writes with `BATCH_SIZE=1`, that is, with enough
-    banks (the `C` rows; where a batch fits, NCBI's report is the same whether its queries share a table or not:
+    banks (BLASTX's `C` row; where a batch fits, NCBI's report is the same whether its queries share a table or not:
     the probe's control above). TBLASTX has no compressed table (NCBI refuses `-word_size` above 4 for it, c++/src/algo/blast/core/blast_options.c:1312-1325),
-    so the exception does not reach it. Rows (kind `ncbi`; `C` rows with `ncbi-near` the `C.b1` row, the same file
-    with `BATCH_SIZE=1`): `db.xs.blastp.qbank.{S,C.b1,C}.6`, `db.xs.blastx.qbank.{S,C.b1,C}.6`,
-    `db.xs.tblastn.qbank.{S,C.b1,C}.6` in `LOSAT/tests/db_search_manifest/`, files
-    `LOSAT/tests/fasta/outfmt0/xsb_qb_{pS,pC}.faa` and `xsb_qb_{xS,xC}.fna` (README in `LOSAT/tests/db_search/`);
+    so the exception does not reach it. Rows (kind `ncbi`; the `C` row with `ncbi-near` the `C.b1` row, the same
+    file with `BATCH_SIZE=1`): `db.xs.blastp.qbank.S.6`, `db.xs.blastx.qbank.{S,C.b1,C}.6`,
+    `db.xs.tblastn.qbank.S.6` in `LOSAT/tests/db_search_manifest/`, files
+    `LOSAT/tests/fasta/outfmt0/xsb_qb_pS.faa` and `xsb_qb_{xS,xC}.fna` (README in `LOSAT/tests/db_search/`, which
+    says why only BLASTX has `C` rows; each row carries `mem: 7 GiB`, so that the runners run them one at a time);
     `db.xs.blastx.bat.bank.t2.6` (`-threshold 2`, whose words fit) stays as a plain `ncbi` row. The rows
     `db.xs.blastx.bat.bank.{0,6,7}` and their near rows `.bank.na.{0,6,7}`, which pinned LOSAT's refusal, are
     removed.

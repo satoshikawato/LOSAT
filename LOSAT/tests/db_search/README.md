@@ -194,16 +194,21 @@ FASTA files:
   exit 0, the pointer past the array of 8,192 bytes landing in the 8 spare bytes of glibc's block; at 8,714 it
   crashes). Since line RG item Q-BANK=B (2026-11-30) LOSAT searches to the end there (approved exception Q-BANK,
   PD-LOSAT-NCBI-DEFECTS exception 40); the row of `-threshold 2`, whose words fit, is the only one that keeps the file.
-- `xsb_qb_pS.faa` / `xsb_qb_pC.faa` (BLASTP `-task blastp-fast` and TBLASTN) and `xsb_qb_xS.fna` / `xsb_qb_xC.fna` (BLASTX),
-  rows `db.xs.{blastp,blastx,tblastn}.qbank.*` (line RG item Q-BANK=B, probe `remaining-gaps-20261112/X/x2/qbank/probe`,
+- `xsb_qb_pS.faa` (BLASTP `-task blastp-fast` and TBLASTN) and `xsb_qb_xS.fna` / `xsb_qb_xC.fna` (BLASTX), rows
+  `db.xs.{blastp,blastx,tblastn}.qbank.*` (line RG item Q-BANK=B, probe `remaining-gaps-20261112/X/x2/qbank/probe`,
   generator `qb_lib.py`), all with `-word_size 6 -threshold 0.1` against `xsb_qa.faa` (BLASTP, BLASTX) or `xsb_na.fna`
   (TBLASTN): `S` is one query whose compressed lookup table needs exactly 1025 overflow banks (714 letters: `xsb_qa` and
   683 random letters; BLASTX 647 bases: `xsb_na` and the first 554 bases of `nr`), where NCBI's 1025th bank pointer
-  lands in the spare 8 bytes of its 8,192-byte array and it runs to its end (exit 0, 5.4 GB); `C` is two queries in one
-  batch whose tables together need more banks, where NCBI crashes (SIGABRT, exit 134, `malloc(): corrupted top size`).
-  The `C` rows (exception 40's near rows) take the bytes of the `C.b1` rows, the same file with `BATCH_SIZE=1`, where each
-  query's table fits and NCBI exits 0: LOSAT writes the bytes NCBI writes with enough banks. A control (the first
-  query 60 letters shorter, so that the batch fits) was byte-identical to `BATCH_SIZE=1` in NCBI's outfmt 0, 6 and 7.
+  lands in the spare 8 bytes of its 8,192-byte array and it runs to its end (exit 0, 5.4 GB); BLASTX's `C` is two
+  queries in one batch whose tables together need more banks, where NCBI crashes (SIGABRT, exit 134,
+  `malloc(): corrupted top size`). The `C` row (exception 40's near row) takes the bytes of the `C.b1` row, the same
+  file with `BATCH_SIZE=1`, where each query's table fits and NCBI exits 0: LOSAT writes the bytes NCBI writes with
+  enough banks. A control (the first query 60 letters shorter, so that the batch fits) was byte-identical to
+  `BATCH_SIZE=1` in NCBI's outfmt 0, 6 and 7 in all three programs. Only BLASTX has `C` rows: BLASTX builds a
+  table per query batch on the vectors of the batch before (`LOSAT_X_BXCLUTPOOL`), which `C.b1` runs after a table
+  near 1025 banks; BLASTP's one table of a call's batches and TBLASTN's table per batch are built by the builders that
+  `S` runs past 1024 banks, which take no count per batch. Each row takes up to about 7 GB (`mem: 7 GiB` in its covers
+  cell: the runners run these rows after the others, one at a time, `../db_search_fixtures.py`).
   The cells of these rows are not frozen yet (NCBI 2.17.0 runs of about 5.4 GB each, on the remote machine).
 
 - `x2f_c0384_q.fna` / `x2f_c0384_s.faa`, `x2f_c0326_q.fna` / `x2f_c0326_s.faa`: two random pairs of the line RG

@@ -976,8 +976,8 @@ fn build_compressed_lookup_of<S: CompressedScores>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1071-1121
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1019-1053
 // No NCBI counterpart: counts the words of `add_word_hits` (above) without a table, for LOSAT's
-// choice of a path and of the blocks' ends (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp/blast_engine.rs`
-// `x_block_search_refuses_nothing` and `x_word_blocks`); it changes no value NCBI computes.
+// choice of the blocks' ends (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp/blast_engine.rs`
+// `x_word_blocks`); it changes no value NCBI computes.
 /// The number of words that `add_word_hits` adds to a table for one query offset: none when a
 /// letter of the word has no compressed letter; otherwise the word itself (`add_unencoded`) when
 /// there is no threshold or its own score is below it, and with a threshold the neighbors that

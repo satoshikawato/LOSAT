@@ -3808,8 +3808,9 @@ file would differ, and NCBI's programs still could not open the database).
   returns, `showdefline.cpp:1576-1589`, `:388-394`), which the description line prints when it is
   positive (`:886-892`): three runs of one search gave no GI, `gi|300995824|` and `gi|395411296|`.
   LOSAT refuses (exit 1, "... whose outfmt 0 to 4 description line with -show_gis prints a GI that
-  NCBI BLAST+ 2.17.0 never sets ...") where a report prints the description line of such a
-  subject (within `-num_descriptions`, `common::database::refuse_described_lines`, as the refusal
+  NCBI BLAST+ 2.17.0 reads from memory it never initialises ...") where a report prints the
+  description line of such a subject (within `-num_descriptions`,
+  `common::database::refuse_described_lines`, as the refusal
   of a description id longer than 65 bytes; row `db.pdbchain.only.blastp.0gs`); with
   `-num_descriptions 0`, or where the subject's rank is past it, the output is NCBI's (row
   `db.pdbchain.only.blastp.0g`).

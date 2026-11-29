@@ -3212,9 +3212,11 @@ impl<'a> HeaderReader<'a> {
                             resolution.gives_keys = loader_keeps(&set, subject)
                                 .then(|| subject.shown_keys(&set, sequence));
                             // Where `x_GetOid` keeps it and no line holds the id, `GetBioseq`
-                            // throws (`scope_bioseq`): NCBI's prefetch stops there.
-                            resolution.gives_throws =
-                                other_bioseq(&set, other, subject).is_some_and(|read| read.throws);
+                            // throws (`scope_bioseq`): NCBI's prefetch stops there; where the
+                            // line it builds the Bioseq of holds the id, it is a holder.
+                            let read = other_bioseq(&set, other, subject);
+                            resolution.gives_throws = read.is_some_and(|read| read.throws);
+                            resolution.gives_bioseq = read.is_some_and(|read| read.bioseq);
                         }
                         Some(FoundInstead::Sequence(sequence))
                     }

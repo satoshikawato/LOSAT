@@ -2855,6 +2855,14 @@ impl ListedTitles<'_> {
                 let Some(shown) = hit_loads.read_after(*query, rank) else {
                     continue;
                 };
+                // The holder that the subject's own lookup gives: the PSSM reads its letters
+                // (`shared::scope_bioseq`), as NCBI's scope does.
+                if shown
+                    .holder()
+                    .is_some_and(|holder| subject.lookup_gives_holder(holder))
+                {
+                    continue;
+                }
                 // A holder whose letters end before every included Seq-align's range, for a
                 // subject whose lookup fails: each read throws and warns, as LOSAT's.
                 if let Some(holder) = shown.holder().filter(|_| subject.lookup_throws().is_some()) {

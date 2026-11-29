@@ -4619,3 +4619,39 @@ fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
     );
     assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
+// Review 3 of line DBID hr-2a, M2 (the `lpP pP` layout): where the Seq-align id's own lookup gives
+// another database sequence whose record holds it (`FoundInstead::Sequence`; the holder sorts
+// first in NCBI's OID order), the load gives that holder's Bioseq by its line that holds the id:
+// the writers write the holder (`HitLoad::Shown`), as for a holder that `m_Ids` keeps. Where that
+// holder's Bioseq build throws (`ScopeResolution::gives_throws`: NCBI's prefetch stops), or where
+// the line it builds the Bioseq of does not hold the id (`gives_bioseq` false: a null handle, rows
+// `db.id.prd2.{bn,tx}.z.rc`), the answer stays the subject's own, whose words name the lookup.
+#[test]
+fn a_lookup_that_gives_a_holder_writes_the_holder() {
+    let holder = DbSequence::of_unrestricted(0);
+    let record = lines(vec![vec![gb("AAA00009", 1), gb("AAA00001", 1)]]).in_database(holder);
+    let subject = |gives_throws: bool, gives_bioseq: bool| {
+        let own = sequence(vec![gb("AAA00001", 1)], 2);
+        let keys = own.shown_keys(&record.set, holder);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys),
+            gives_throws,
+            gives_bioseq,
+            ..ScopeResolution::default()
+        })
+    };
+    let held = subject(false, true);
+    assert!(held.lookup_gives_holder(holder));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 0));
+    for (throws, bioseq) in [(true, false), (false, false)] {
+        let own = subject(throws, bioseq);
+        assert!(!own.lookup_gives_holder(holder));
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        assert_eq!(walk.load(&own), HitLoad::Loaded, "{throws} {bioseq}");
+    }
+}

@@ -255,6 +255,13 @@ pub struct ScopeResolution {
     /// definition lines holds the Seq-align id as the load reads the ids
     /// (`common::database::scope_bioseq`'s `throws`; `ParsedSubject::prefetch_stops`).
     pub gives_throws: bool,
+    /// Whether the Bioseq that NCBI's data loader builds of the sequence that the lookup gives
+    /// where its record differs (`FoundInstead::Sequence`) holds the Seq-align id: the ids of its
+    /// definition line that holds the id or its local form compare equal to it
+    /// (`common::database::scope_bioseq`'s `bioseq`). Such a sequence is a holder whose record the
+    /// writers write ([`ParsedSubject::lookup_gives_holder`]); without it the scope's handle is
+    /// null (`gi|777` of `lcl|777 ^A gi|777`).
+    pub gives_bioseq: bool,
     pub utf8: Option<DbSequence>,
     pub unrecorded: ScopeHolders,
 }
@@ -2547,12 +2554,22 @@ impl ScopeWalk {
         self.loader(subject, handle)
     }
 
-    /// The reports' answer of `resolved` for `subject` ([`ScopeWalk::load`]).
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
+    /// The reports' answer of `resolved` for `subject` ([`ScopeWalk::load`]): a blob of the
+    /// subject or of a copy of its record is its own (`HitLoad::Loaded`); another sequence's,
+    /// also the one that the subject's own lookup gives first where its Bioseq holds the id
+    /// ([`ParsedSubject::lookup_gives_holder`]: the holder sorts first in NCBI's OID order), is
+    /// a holder whose record the writers write (`HitLoad::Shown`; review 3 of line DBID hr-2a,
+    /// M2). The one mapping of the loads, the prefetch's walk and the description table's lookup.
     fn answer(subject: &ParsedSubject, resolved: Option<Resolved>) -> HitLoad {
         match resolved {
             None | Some(Resolved::Nothing) => HitLoad::Loaded,
             Some(Resolved::Throws) => HitLoad::Throws,
-            Some(Resolved::Blob(sequence, ..)) if subject.mine(sequence) => HitLoad::Loaded,
+            Some(Resolved::Blob(sequence, ..))
+                if subject.mine(sequence) && !subject.lookup_gives_holder(sequence) =>
+            {
+                HitLoad::Loaded
+            }
             Some(Resolved::Blob(sequence, by, line)) => {
                 HitLoad::Shown(ShownInstead::new(Some(sequence), by, line))
             }
@@ -3583,6 +3600,18 @@ impl ParsedSubject {
     /// is the lookup's, `FoundInstead::Sequence`).
     fn mine(&self, sequence: DbSequence) -> bool {
         self.sequence == Some(sequence) || self.resolution.gives == Some(sequence)
+    }
+
+    /// Whether the lookup of the Seq-align id gives `sequence` first, another database sequence
+    /// whose record differs and whose Bioseq holds the id (`FoundInstead::Sequence`, its build does
+    /// not throw, `ScopeResolution::gives_bioseq`): the holder whose record NCBI's formatters write
+    /// for the subject ([`ScopeWalk::answer`]), whose letters psiblast's PSSM reads
+    /// (`common::database::scope_bioseq`).
+    pub fn lookup_gives_holder(&self, sequence: DbSequence) -> bool {
+        self.resolution.gives == Some(sequence)
+            && matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
+            && self.resolution.gives_bioseq
+            && !self.resolution.gives_throws
     }
 
     /// Non-allocating reference to the blob that a load of this subject by its own Seq-align id

@@ -839,6 +839,20 @@ impl std::fmt::Display for PreliminaryReadError {
 
 impl std::error::Error for PreliminaryReadError {}
 
+/// The error of a batch whose search meets a read of the database that failed (the check's error,
+/// or a read of `x_db_stream.rs`): NCBI's engine error of a reader error of NCBI's own
+/// (`PreliminaryReadError`, `BLAST engine error: <text>`), any other error as it is (LOSAT's
+/// refusal of the database, SeqDB's own error of `-in_pssm`). Both end the run where NCBI's read
+/// error of the batch does, after the reports of the batches before and the batch's reader
+/// messages (line RG series D, D-SO-5: TBLASTX; TBLASTN since item tbn-unr-fold). The one place
+/// of that choice for the search programs.
+pub(crate) fn batch_read_error(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<PreliminaryReadError>() {
+        Ok(read_error) => crate::blastinput::app::engine_error(read_error.as_bytes()),
+        Err(error) => error,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/serial/objistrasnb.cpp:304-309
 /// NCBI's first read, in a run of reported sequences' headers (`HeaderReader`), of a record that
 /// holds a UTF8String where a VisibleString is expected: the query whose hit list reached it

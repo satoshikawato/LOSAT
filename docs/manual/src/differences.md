@@ -193,6 +193,20 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **GI-indexed masks.** With `-db_soft_mask` or `-db_hard_mask` on a database whose masks are indexed by GI (`makeblastdb -gi_mask`), NCBI's `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` on more than one thread stop with a memory-map error or crash in some runs (in one test, 1 to 18 of 60 runs at 2, 4 and 8 threads, and up to 10 of 30 at 8 threads). LOSAT writes the `-num_threads 1` output at every thread count.
 - **Record.** [The decision record on database search](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md).
 
+### Database sequence of length 0 at more than one thread
+
+- **What you see.** LOSAT writes NCBI's `-num_threads 1` output at every `-num_threads`, with no warning or error. NCBI BLAST+ 2.17.0 aborts (exit status 134, no output) at 2 or more threads.
+- **When.** `blastp`, `blastx`, `psiblast`, `blastn`, `tblastn` or `tblastx` searching a protein or nucleotide `-db` that contains a sequence of length 0 with `-num_threads` 2 or more. NCBI `makeblastdb` drops empty records and does not write such databases; they occur only when written or modified by other tools.
+- **Why.** At 2 or more threads NCBI checks a sequence out of a per-thread buffer, returns an error on length 0 without releasing the buffer, and throws `Sequence not returned.` on the next refill. LOSAT skips length-0 sequences at every thread count, as NCBI does at 1 thread.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 36.
+
+### Alias `FIRST_OID`/`LAST_OID` ranges at more than one thread
+
+- **What you see.** LOSAT searches only the OIDs inside the alias range and writes the range's valid result (NCBI's `-num_threads 1` bytes) at every `-num_threads`. NCBI BLAST+ 2.17.0 can crash (`SIGSEGV`) at 2 or more threads when an index entry at or past the range end is damaged.
+- **When.** A search at `-num_threads` 2 or more against a top-level alias file whose sole filter is `FIRST_OID`/`LAST_OID` ending inside a volume, when an OID at or past the range end in that volume has a damaged index entry (such as an ambiguity offset past the `.nsq` file). Ordinary undamaged databases give the same output in both tools.
+- **Why.** NCBI's multithreaded buffer fill reads the OID at the range end before comparing it with the end and, in volumes after the first, compares the volume-relative OID with the database-wide range end, reading past the range end as far as the chunk budget goes. LOSAT never reads at or past the range end.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 38.
+
 ## Platforms
 
 ### Last digit of a full-precision value on macOS

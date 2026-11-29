@@ -1618,13 +1618,16 @@ fn nonasc_cross_program_parity() {
     // {304}` (OID 3 excluded) NCBI at 1 thread and `-mt_mode 1` never reads OID 3; at 2+ threads in
     // DB-split mode `x_FillSeqBuffer` reads the excluded OIDs after the last included one up to
     // the iteration range's end and crashes. A list that excludes every OID is scanned the same
-    // way, and an alias file's OID range is read through the OID at its end. LOSAT refuses where
-    // NCBI crashes.
+    // way. LOSAT refuses those inside-range crashes. For an alias file's `FIRST_OID`/`LAST_OID`
+    // range (`n4r`: OIDs 0..2, range end 3), NCBI's loop reads OID 3 at the range's end and
+    // crashes at 2+ threads, while LOSAT never reads at or past the range's end and returns the
+    // range's valid result (= NCBI's 1-thread bytes; PD-LOSAT-NCBI-DEFECTS approved exception 38,
+    // Q-D2-PASTEND=A).
     let d_past = root.join("n4_amb_past_end");
     cp_db(&d_past, "n4", true);
     poke(d_past.join("n4.nin"), 108, "10000000");
     // Alias files whose only filter is an OID range (OIDs 0..2 and 0..1): NCBI's iteration range
-    // ends at OID 3 (2), and its loop reads that OID too before it compares it with the end.
+    // ends at OID 3 (2).
     fs::write(
         d_past.join("n4r.nal"),
         b"TITLE r\nDBLIST n4\nFIRST_OID 1\nLAST_OID 3\n",
@@ -1715,6 +1718,36 @@ fn nonasc_cross_program_parity() {
         let want = load_nonasc_expected(name);
         assert_eq!(got, want, "{name}");
     }
+    // Approved exception 38 (Q-D2-PASTEND=A): NCBI's frozen `n4_ambpast_blastn_range3_t4` crashes
+    // (SIGSEGV, rc=-11) reading OID 3 at the end of `n4r`'s range; LOSAT does not read OID 3 and
+    // matches `n4_ambpast_blastn_range3_t1` byte-for-byte at any thread count.
+    assert_eq!(
+        load_nonasc_expected("n4_ambpast_blastn_range3_t4").2,
+        -11,
+        "n4_ambpast_blastn_range3_t4 provenance"
+    );
+    let want_range3_t1 = load_nonasc_expected("n4_ambpast_blastn_range3_t1");
+    for threads in ["2", "4"] {
+        let got = run_losat_sub(
+            &root,
+            &d_past,
+            "blastn",
+            &[
+                "-query",
+                qns,
+                "-db",
+                "n4r",
+                "-outfmt",
+                "6",
+                "-num_threads",
+                threads,
+            ],
+        );
+        assert_eq!(
+            got, want_range3_t1,
+            "n4_ambpast_blastn_range3_t{threads} (exception 38)"
+        );
+    }
     for (name, args) in [
         (
             "n4_ambpast_blastn_t1",
@@ -1768,19 +1801,6 @@ fn nonasc_cross_program_parity() {
                 "6",
                 "-negative_gilist",
                 n4_neg_gi_alls,
-                "-num_threads",
-                "4",
-            ],
-        ),
-        (
-            "n4_ambpast_blastn_range3_t4",
-            vec![
-                "-query",
-                qns,
-                "-db",
-                "n4r",
-                "-outfmt",
-                "6",
                 "-num_threads",
                 "4",
             ],
@@ -2724,4 +2744,88 @@ fn nonasc_masker_entry_without_bioseq_parity() {
         // Every row ends with NCBI's exit status 3 of the exception, after the earlier output.
         assert_eq!(got.2, 3, "{label}");
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+/// PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A): in a multi-volume database whose
+/// alias `FIRST_OID`/`LAST_OID` range ends inside a volume after the first (`mv3db` with
+/// `FIRST_OID 1`, `LAST_OID 7` ending at DB OID 7 inside `v1`), NCBI BLAST+ 2.17.0 at 2+ threads
+/// compares the volume-relative OID with the DB-wide range end and reads at (`ate`, `v1` OID 2 =
+/// DB OID 7) and past (`paste`, `v1` OID 4 = DB OID 9) the range end, crashing with `SIGSEGV`
+/// (`rc=-11`) when an index entry there is damaged. LOSAT never reads at or past the range end and
+/// writes NCBI's `-num_threads 1` bytes at every thread count. A row at more threads than the
+/// host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_alias_range_past_end_exception_parity() {
+    let root = scratch("mv3-pastend");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog");
+    let query = root.join("qn.fna");
+    fs::write(
+        &query,
+        b">qn\nAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG\n",
+    )
+    .unwrap();
+    let query = query.to_str().unwrap().to_string();
+    // 100 comment lines (~8 KiB) so NCBI's atlas chunk budget covers `v1` OID 4 at 2 and 4 threads.
+    let pad = format!("# {}\n", "x".repeat(78)).repeat(100);
+    let cpus = usable_cpus();
+    let mut ran = 0usize;
+    let mut threads_of_rows = Vec::new();
+    for (case, v1_oid) in [("ate", 2usize), ("paste", 4)] {
+        let dir = root.join(format!("run_{case}"));
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(base.join("mv3db")).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        fs::write(dir.join("n.nal"), "TITLE n\nDBLIST v0 v1 v2\n").unwrap();
+        fs::write(
+            dir.join("r_head.nal"),
+            format!("TITLE r\nDBLIST n\nFIRST_OID 1\nLAST_OID 7\n{pad}"),
+        )
+        .unwrap();
+        poke_amb_offset(&dir.join("v1.nin"), v1_oid, true);
+
+        let t1 = frozen_tail_row(&format!("mv3_pastend_{case}_t1"));
+        assert_eq!(t1.0, 0, "mv3_pastend_{case}_t1 provenance");
+        for threads in [1i64, 2, 4] {
+            let label = format!("mv3_pastend_{case}_t{threads}");
+            let ncbi = frozen_tail_row(&label);
+            if threads > 1 {
+                assert_eq!(ncbi.0, -11, "{label} provenance: NCBI crashes");
+            }
+            threads_of_rows.push(threads);
+            if threads > cpus {
+                continue;
+            }
+            let t_str = threads.to_string();
+            let got = run_losat_sub(
+                &root,
+                &dir,
+                "blastn",
+                &[
+                    "-query",
+                    &query,
+                    "-db",
+                    "r_head",
+                    "-outfmt",
+                    "6",
+                    "-num_threads",
+                    &t_str,
+                ],
+            );
+            assert_tail_row(&label, &got, (t1.0, &t1.1, &t1.2));
+            assert_eq!(losat_status(&got), (0, 35), "{label}");
+            ran += 1;
+        }
+    }
+    assert_rows_ran(
+        "nonasc_alias_range_past_end_exception_parity",
+        ran,
+        &threads_of_rows,
+    );
+    let _ = fs::remove_dir_all(&root);
 }

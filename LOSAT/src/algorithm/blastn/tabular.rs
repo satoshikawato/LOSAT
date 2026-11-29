@@ -2,8 +2,8 @@
 //! default `std` fields with a tab) and outfmt 10 and 20: the adapter of the shared writer
 //! (`report::tabular`, NCBI's `CBlastTabularInfo`). For each query in order it writes the query's
 //! warnings, outfmt 7's comment lines and one row per HSP of the query's final hit list, in the
-//! list's order; outfmt 20's header line comes before the first query of the run and outfmt 7's
-//! count of queries after the last.
+//! list's order; outfmt 7's count of queries comes after the last (outfmt 20's header line is the
+//! run's, before the search, `report::tabular::write_field_names`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
 //! What `SetFields` reads of an HSP is its Seq-align (`algorithm::blastn::blast_xml` has the
@@ -32,8 +32,6 @@ use crate::report::tabular::{
 };
 use crate::utils::lower_bound::lower_bound_by;
 
-const PROGRAM: &str = "BLASTN";
-
 /// What the report needs besides the final hit lists.
 pub(crate) struct BlastnTabular<'a> {
     pub spec: &'a TabularSpec,
@@ -58,40 +56,22 @@ pub(crate) struct BlastnTabular<'a> {
     pub letters: SubjectLetters<'a>,
     /// By query: whether NCBI did not search its batch (outfmt 7's lines without a count).
     pub unsearched: &'a [bool],
-    /// Whether outfmt 20's header line comes before the first query (the run's first report).
-    pub prolog: bool,
     /// The number of queries formatted (outfmt 7's last line), `None` without the epilog.
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
     pub taxdb_found: bool,
-    /// The running application (`BlastnArgs::app`), the prefix of the taxonomy warning.
+    /// The running application (`BlastnArgs::app`): the prefix of the taxonomy warning and the
+    /// name in LOSAT's refusals.
     pub app: crate::blastinput::app::Program,
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
 }
 
-/// Writes outfmt 20's line of the field names (`PrintProlog`; nothing for the other kinds).
-/// The taxonomy database's warning of the formatter that NCBI makes for it is written before the
-/// search (`write_tabular_prolog_warning`).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
-pub(crate) fn write_tabular_prolog(spec: &TabularSpec, writer: &mut dyn Write) -> Result<()> {
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
-    TabularWriter::new(
-        spec,
-        crate::blastinput::app::Program::Blastn,
-        &version,
-        None,
-    )
-    .prolog(writer)?;
-    Ok(())
-}
-
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastn_app.cpp:258): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
-/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). A run that finds it writes nothing here, so
-/// the line itself can come with the first report, after LOSAT's refusals.
+/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself follows it
+/// (`report::tabular::write_field_names`, in `blast_engine::write_pairwise_prologs`).
 pub(crate) fn write_tabular_prolog_warning(
     spec: &TabularSpec,
     taxdb_found: bool,
@@ -109,9 +89,9 @@ pub(crate) fn write_tabular_prolog_warning(
 }
 
 /// Writes the report of every query of `hit_lists` (indexed by query) to `writer`, each query's
-/// warnings (and the taxonomy database's warning of its formatter) before its lines, outfmt 20's
-/// header line first when `tab.prolog` and outfmt 7's last line after the last query when
-/// `tab.epilog`. `probe` marks each row (the format observer).
+/// warnings (and the taxonomy database's warning of its formatter) before its lines, and outfmt
+/// 7's last line after the last query when `tab.epilog` (outfmt 20's header line came before the
+/// search, `report::tabular::write_field_names`). `probe` marks each row (the format observer).
 pub(crate) fn write_blastn_tabular(
     tab: &BlastnTabular<'_>,
     hit_lists: &[Option<BlastnHitList>],
@@ -130,7 +110,7 @@ pub(crate) fn write_blastn_tabular(
         for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
                 tab.subjects
-                    .values_for(q_idx, first.s_idx as usize, spec, PROGRAM)?;
+                    .values_for(q_idx, first.s_idx as usize, spec, tab.app.name())?;
             }
         }
     }
@@ -153,9 +133,6 @@ pub(crate) fn write_blastn_tabular(
         }
         Ok(())
     };
-    if tab.prolog {
-        table.prolog(writer)?;
-    }
     let mut buf: Vec<u8> = Vec::new();
     let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
     let mut query_ranges: Vec<(u64, u64)> = Vec::new();
@@ -232,7 +209,9 @@ pub(crate) fn write_blastn_tabular(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values_for(q_idx, s_idx, spec, PROGRAM)?;
+            let values = tab
+                .subjects
+                .values_for(q_idx, s_idx, spec, tab.app.name())?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
             // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
             // subject once).
@@ -265,7 +244,7 @@ pub(crate) fn write_blastn_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values_for(q_idx, kept, spec, PROGRAM)?)
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app.name())?)
                 }
                 _ => None,
             };
@@ -374,7 +353,7 @@ pub(crate) fn write_blastn_tabular(
                         &buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        PROGRAM,
+                        tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();

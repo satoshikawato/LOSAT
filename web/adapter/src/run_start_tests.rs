@@ -1584,8 +1584,9 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         )
     };
     // The files that a search of the sequences opens, found or not, are refused as the command
-    // line refuses them (line WQA D26 round 1: only those the run can open).
-    for name in ["v.ndb", "v.nsd", "v.nsi"] {
+    // line refuses them (line WQA D26: string, GI and trace-id indexes are content-dependent and
+    // refused for every search; a version 4 volume has no LMDB file).
+    for name in ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
@@ -1617,8 +1618,9 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             .0
             .unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
     }
-    // The id-lookup, header-hash and metadata files are no file of this run.
-    for name in ["v.nhd", "v.nnd", "v.nos", "v.njs"] {
+    // Files not opened by this run: LMDB on a version 4 volume, header-hash, IPG index without
+    // `-ipglist`, seqid LMDB without `-seqidlist`, and metadata.
+    for name in ["v.ndb", "v.nhd", "v.npd", "v.nos", "v.njs"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);

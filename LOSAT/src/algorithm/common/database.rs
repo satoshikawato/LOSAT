@@ -4280,34 +4280,11 @@ pub(crate) fn description_line_refusal(
 /// (`described`, by rank: `pairwise::blastp_described_subjects`, the first `-num_descriptions`); a
 /// sequence below `-num_descriptions` prints no line and is not refused (review 1 of line RG-KB
 /// item 12, R1). Nothing is asked where no sequence has such a line. The `-subject` records go
-/// through the same refusals (`refuse_described_records`).
+/// through the same refusals (`refuse_described_records`). `protein`: whether the lines are those
+/// of a protein program's subjects (`description_line_refusal`); `program`: the name in the
+/// refusal (the running application's, also where it runs another program's strategy).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn refuse_described_lines(
-    num_queries: usize,
-    reported: impl FnMut(usize) -> Vec<u32>,
-    described: impl FnMut(usize) -> Result<Vec<u32>>,
-    parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    load_of: impl Fn(u32) -> crate::report::db_subject::HitLoad,
-    oid_of: impl Fn(u32) -> crate::seqdb::Oid,
-    program: &str,
-) -> Result<()> {
-    let protein = matches!(program, "BLASTP" | "PSIBLAST" | "BLASTX" | "RPSBLAST");
-    refuse_described_lines_of(
-        num_queries,
-        reported,
-        described,
-        parsed,
-        load_of,
-        oid_of,
-        protein,
-        program,
-    )
-}
-
-/// [`refuse_described_lines`] of a report whose subjects are proteins where `protein`, named
-/// `program` in the refusal (blast_formatter's, whose name does not say the archive's program).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn refuse_described_lines_of(
     num_queries: usize,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
@@ -4327,21 +4304,9 @@ pub(crate) fn refuse_described_lines_of(
 /// (`records`, `db_subject::parsed_records`, by subject index: each is its own Bioseq), whose
 /// refusal names the record (`ParsedSubject::record_refusal`); `reported` and `described` give
 /// subject indexes. One owner with the database's sequences: a record whose description line no
-/// report prints is not refused (review 2 of line RG-KB item 12, N2).
+/// report prints is not refused (review 2 of line RG-KB item 12, N2). `protein` and `program` as
+/// `refuse_described_lines` reads them.
 pub(crate) fn refuse_described_records(
-    num_queries: usize,
-    reported: impl FnMut(usize) -> Vec<u32>,
-    described: impl FnMut(usize) -> Result<Vec<u32>>,
-    records: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    program: &str,
-) -> Result<()> {
-    let protein = matches!(program, "BLASTP" | "PSIBLAST" | "BLASTX" | "RPSBLAST");
-    refuse_described_records_of(num_queries, reported, described, records, protein, program)
-}
-
-/// [`refuse_described_records`] of a report whose subjects are proteins where `protein`, named
-/// `program` in the refusal (blast_formatter's).
-pub(crate) fn refuse_described_records_of(
     num_queries: usize,
     reported: impl FnMut(usize) -> Vec<u32>,
     described: impl FnMut(usize) -> Result<Vec<u32>>,
@@ -5389,22 +5354,41 @@ const NCBISTDAA_GAP: u8 = 0;
 // kernels score it: an ungapped extension stops at it and a gapped alignment goes round it
 // with a gap. A byte that is no NCBIstdaa residue (28 or more) indexes NCBI's matrix past
 // its rows and is rejected.
-/// LOSAT's refusal of a protein database sequence (`oid` gives its OID, which the refusal names;
-/// `with_sentinels`: its residues with the byte before and the byte after them in the sequence
-/// file) when
-/// `program` cannot search it as NCBI does: a sequence not between two 0 bytes, or one
-/// with a byte that is no NCBIstdaa residue.
-pub(crate) fn check_protein_sequence(
-    with_sentinels: &[u8],
-    oid: impl Fn() -> crate::seqdb::Oid,
-    program: &str,
-) -> Result<()> {
+/// What makes a protein database sequence one that LOSAT cannot search as NCBI does
+/// (`protein_defect`); `refusal` is LOSAT's refusal of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProteinDefect {
+    /// The sequence is not between two 0 bytes in its sequence file (the volume is damaged).
+    Sentinels,
+    /// The sequence holds a byte that is no NCBIstdaa residue at this position (from 1).
+    NonResidue(usize),
+}
+
+impl ProteinDefect {
+    /// LOSAT's refusal of the database sequence `oid` with this defect, naming the running
+    /// application `program`. The checks call it on their error path only, so a check of a
+    /// sequence takes no name (the BLASTX reads check every sequence of a database once,
+    /// `XStreamDb::x_check`).
+    #[cold]
+    pub(crate) fn refusal(self, oid: crate::seqdb::Oid, program: &str) -> anyhow::Error {
+        match self {
+            Self::Sentinels => anyhow::anyhow!(
+                "database sequence {oid} is not between two NUL bytes in its sequence file (the volume is damaged), which is not supported by LOSAT's {program}"
+            ),
+            Self::NonResidue(position) => anyhow::anyhow!(
+                "database sequence {oid} holds a byte that is no NCBIstdaa residue at position {position}, which is not supported by LOSAT's {program}"
+            ),
+        }
+    }
+}
+
+/// The defect of a protein database sequence (`with_sentinels`: its residues with the byte before
+/// and the byte after them in the sequence file) that LOSAT cannot search as NCBI does: a
+/// sequence not between two 0 bytes, or one with a byte that is no NCBIstdaa residue (the first).
+pub(crate) fn protein_defect(with_sentinels: &[u8]) -> std::result::Result<(), ProteinDefect> {
     let (first, last) = (with_sentinels[0], with_sentinels[with_sentinels.len() - 1]);
     if first != NCBISTDAA_GAP || last != NCBISTDAA_GAP {
-        bail!(
-            "database sequence {} is not between two NUL bytes in its sequence file (the volume is damaged), which is not supported by LOSAT's {program}",
-            oid()
-        );
+        return Err(ProteinDefect::Sentinels);
     }
     let residues = &with_sentinels[1..with_sentinels.len() - 1];
     // Every residue must be a byte below BLASTAA_SIZE. The largest byte, taken over all bytes
@@ -5415,17 +5399,13 @@ pub(crate) fn check_protein_sequence(
     if usize::from(largest) < crate::utils::matrix::BLASTAA_SIZE {
         return Ok(());
     }
-    if let Some(position) = residues
+    match residues
         .iter()
         .position(|&residue| usize::from(residue) >= crate::utils::matrix::BLASTAA_SIZE)
     {
-        bail!(
-            "database sequence {} holds a byte that is no NCBIstdaa residue at position {}, which is not supported by LOSAT's {program}",
-            oid(),
-            position + 1
-        );
+        Some(position) => Err(ProteinDefect::NonResidue(position + 1)),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Bytes of the sequence file that one read of `x_check_protein_stores` holds at most
@@ -5437,7 +5417,7 @@ const PROTEIN_STORE_BLOCK_BYTES: u64 = 1 << 20;
 /// `PROTEIN_STORE_BLOCK_BYTES` in ordinal order, as its sequence files store them, and checks
 /// them: a reader error is NCBI's error of the preliminary search (`search_read_error`: NCBI
 /// reads every sequence there); a sequence `program` cannot search as NCBI does is LOSAT's
-/// refusal (`check_protein_sequence`). The number of residues of each sequence is handed to
+/// refusal (`protein_defect`). The number of residues of each sequence is handed to
 /// `each` (ordinal id, residues) and its bytes are dropped with its block. BLASTX's passes
 /// (`blastx/x_db_stream.rs`) check the blocks they read the same way and take this order's first
 /// error where one fails (`BlastxDatabase::x_check_stores`). NCBI searches the stored bytes in place
@@ -5464,7 +5444,8 @@ pub(crate) fn x_check_protein_stores(
                 each(ordinal, 0);
                 continue;
             }
-            check_protein_sequence(with_sentinels, || db.oid(ordinal), program)?;
+            protein_defect(with_sentinels)
+                .map_err(|defect| defect.refusal(db.oid(ordinal), program))?;
             each(ordinal, with_sentinels.len() - 2);
         }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707

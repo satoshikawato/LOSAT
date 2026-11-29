@@ -2110,7 +2110,9 @@ impl<'a> BatchTake<'a> {
             .subjects
             .seqdb()
             .map(|db| match self.options.rpstblastn {
-                Some(_) => crate::algorithm::common::database::rps_batch_posts(db, false, false).start,
+                Some(_) => {
+                    crate::algorithm::common::database::rps_batch_posts(db, false, false).start
+                }
                 None => crate::algorithm::common::database::search_start_posts(db),
             })
             .unwrap_or_default();

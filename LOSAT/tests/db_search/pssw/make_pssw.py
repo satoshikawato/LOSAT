@@ -34,7 +34,14 @@ and sfail, and makes the version 5 databases with `-parse_seqids`:
 - `tests/fasta/pssw/sflip.faa`: sfail, then sb (tks_W with H8N and V63N): in round 1 of tks_W sb's match is redone last,
   in round 2 (the PSSM of that round) sfail's, which fails after sb's was kept.
 
-usage: make_pssw.py --ncbi-bin DIR [--fix2-only]"""
+With `--review2-only` (review of fix round 2, item N2-2, 2026-11-29) it writes only the version 5 database
+`tests/db_search/pssw/pende6` (`-parse_seqids`), where a subject's rank among the subjects with a match differs from its
+OID: OIDs 0 to 4 fifty W, E, C, S and T (`dbj|BAA200601.1|` to `dbj|BAA200605.1|`), whose words score at most 9
+against the tk PSSM, below psiblast's word threshold 11, so that they have no match even at `-searchsp 1000 -evalue 1e4`
+(random proteins such as hd0 match there), OID 5 stk (rank 0) with its title's tag an OctetString, OID 6 smm (rank 1),
+whose redo never ends in NCBI.
+
+usage: make_pssw.py --ncbi-bin DIR [--fix2-only | --review2-only]"""
 import gzip
 import importlib.util
 import os
@@ -42,10 +49,10 @@ import subprocess
 import sys
 
 args = sys.argv[1:]
-if len(args) not in (2, 3) or args[0] != "--ncbi-bin" or args[2:] not in ([], ["--fix2-only"]):
+if len(args) not in (2, 3) or args[0] != "--ncbi-bin" or args[2:] not in ([], ["--fix2-only"], ["--review2-only"]):
     sys.exit(__doc__)
 NCBI = args[1]
-FIX2 = args[2:] == ["--fix2-only"]
+ONLY = args[2:]
 D = os.path.dirname(os.path.abspath(__file__))
 TESTS = os.path.dirname(os.path.dirname(D))
 
@@ -71,27 +78,31 @@ assert "MAGRVE" in tks_w
 ENV = {"PATH": "/usr/bin:/bin", "HOME": D, "BLAST_USAGE_REPORT": "false"}
 
 
-def fix2():
-    """The inputs of fix round 2 (`--fix2-only`)."""
+def t5_module():
+    """`tests/db_search/t5/make_t5.py` as a module (its header edits)."""
     spec = importlib.util.spec_from_file_location("make_t5", f"{TESTS}/db_search/t5/make_t5.py")
     t5 = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(t5)
+    return t5
+
+
+def fix2_proteins():
+    """The proteins of hd.faa by name, and stk."""
     hd = fasta(f"{TESTS}/db_search/t5/hd.faa")
     assert hd["hd0"] == fasta(f"{TESTS}/db_search/t5/hd_q0.faa")["q0"]
     stk = fasta(f"{TESTS}/fasta/WSSV.faa")["YP_009220601.1"]
     assert stk[1:].startswith(tks_w[1:]) and len(stk) == 398, "stk is the tk PSSM's query, tks_W its start"
+    return hd, stk
 
-    def tag(new):
-        return lambda record: t5.with_first_tag(record, b"\xa0\x80", 0x1A, new)
 
-    dbs = {
-        "pfu8": ([("NSW1.1", "weak", hd["hd2"])] + [(f"NSS{k}.1", f"strong copy {k}", hd["hd0"]) for k in range(1, 11)]
-                 + [("NSW2.1", "other", hd["hd1"])], {0: tag(0x0C)}),
-        "pfu2t": ([("NSW1.1", "weak", hd["hd2"]), ("NSS1.1", "strong", hd["hd0"]), ("NSW2.1", "other", hd["hd1"])],
-                  {0: tag(0x04), 1: tag(0x02)}),
-        "pende": ([("dbj|BAA200501.1|", "smm tks_M twice", tks_m + tks_m),
-                   ("dbj|BAA200502.1|", "stk the tk PSSM's query", stk)], {1: tag(0x04)}),
-    }
+def title_tag(t5, new):
+    """The header edit that sets the tag of the title's VisibleString to `new`."""
+    return lambda record: t5.with_first_tag(record, b"\xa0\x80", 0x1A, new)
+
+
+def write_dbs(t5, dbs):
+    """The version 5 databases `dbs` ({name: (records (id, title, residues), {OID: header edit})}) with
+    `-parse_seqids`, each header edit applied after makeblastdb."""
     for name, (records, edits) in dbs.items():
         fa = f"{D}/{name}.fa"
         with open(fa, "w") as f:
@@ -101,6 +112,25 @@ def fix2():
         os.remove(fa)
         for oid, edit in edits.items():
             t5.patch_record_any(f"{D}/{name}", "p", oid, edit)
+
+
+def fix2():
+    """The inputs of fix round 2 (`--fix2-only`)."""
+    t5 = t5_module()
+    hd, stk = fix2_proteins()
+
+    def tag(new):
+        return title_tag(t5, new)
+
+    dbs = {
+        "pfu8": ([("NSW1.1", "weak", hd["hd2"])] + [(f"NSS{k}.1", f"strong copy {k}", hd["hd0"]) for k in range(1, 11)]
+                 + [("NSW2.1", "other", hd["hd1"])], {0: tag(0x0C)}),
+        "pfu2t": ([("NSW1.1", "weak", hd["hd2"]), ("NSS1.1", "strong", hd["hd0"]), ("NSW2.1", "other", hd["hd1"])],
+                  {0: tag(0x04), 1: tag(0x02)}),
+        "pende": ([("dbj|BAA200501.1|", "smm tks_M twice", tks_m + tks_m),
+                   ("dbj|BAA200502.1|", "stk the tk PSSM's query", stk)], {1: tag(0x04)}),
+    }
+    write_dbs(t5, dbs)
 
     pssm = f"{D}/hd0.asn"
     subprocess.run([f"{NCBI}/psiblast", "-query", f"{TESTS}/db_search/t5/hd_q0.faa", "-subject",
@@ -117,8 +147,21 @@ def fix2():
         f.write(f">sfail tks_M with D first, twice\n{sfail}\n>sb tks_W with H8N and V63N\n{sb}\n")
 
 
-if FIX2:
+def review2():
+    """The input of the review of fix round 2 (`--review2-only`)."""
+    t5 = t5_module()
+    _, stk = fix2_proteins()
+    fillers = [(f"dbj|BAA20060{k + 1}.1|", f"poly{letter} no match", letter * 50) for k, letter in enumerate("WECST")]
+    write_dbs(t5, {"pende6": (fillers + [("dbj|BAA200606.1|", "stk the tk PSSM's query", stk),
+                                         ("dbj|BAA200607.1|", "smm tks_M twice", tks_m + tks_m)],
+                              {5: title_tag(t5, 0x04)})})
+
+
+if ONLY == ["--fix2-only"]:
     fix2()
+    sys.exit(0)
+if ONLY == ["--review2-only"]:
+    review2()
     sys.exit(0)
 
 os.makedirs(f"{TESTS}/fasta/pssw", exist_ok=True)

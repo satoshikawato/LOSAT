@@ -1536,7 +1536,11 @@ e-value, with an OctetString tag), the PSSM of hd_q0
 `db.sw.rej.crash.r2.*`: sfail, then tks_W with two letters changed, whose match round 2 redoes before sfail's). Under a
 negative list NCBI's redo reads the header of each subject it fetches: in OID order at `-comp_based_stats 0` and in
 e-value order at 1 to 3, so the mode decides which header NCBI reads first, or whether it reaches one after a redo that
-never ends.
+never ends. With `--review2-only` (review of fix round 2) it writes `pssw/pende6` (row
+`db.sw.rej.hdr.endless.rank.inpssm.c0`): five subjects without a match (fifty W, E, C, S and T: no word of theirs reaches
+the word threshold against the tk PSSM), then stk with the OctetString tag and smm. LOSAT ranks stk and smm 0 and 1
+among the subjects with a match, not 5 and 6: at `-comp_based_stats 0` NCBI ends at OID 5's header before smm's redo,
+and LOSAT gives that refusal only where it maps smm's rank back to its OID before it compares the two.
 
 ## Alias files with OIDLIST (line RG, series D, D1b-1)
 

@@ -5223,7 +5223,7 @@ fn the_holder_writer_asks_the_shared_checks_question_of_losats_load() {
             let (blob, _) = prefetch_load(&db, a, &subject, "BLASTP").unwrap().unwrap();
             assert_eq!(blob, y);
         }
-        let held = subject.volume_taxids();
+        let held = db.defline_set(a).unwrap();
         let after = |batch| PrefetchLookups::after_prefetch(&run).of_batch(batch);
         for lookups in [PrefetchLookups::unknown(&run), after(Some(0)), after(None)] {
             let answer = lookups
@@ -5253,9 +5253,9 @@ fn the_holder_writer_takes_a_prefetch_that_loads_nothing_as_no_lookup() {
         ReportedHeader::Parsed(subject) => subject,
         _ => panic!("pshare_t5 {ordinal}: a sequence with parsed Seq-ids"),
     };
-    let (own, holder) = (subject(0), subject(1));
-    let held = holder.volume_taxids();
-    assert_eq!(held, [99990]);
+    let own = subject(0);
+    let held = db.defline_set(1).unwrap();
+    assert_eq!(defline_set_taxids(&held), [99990]);
     let run = TaxdbRun::default();
     let lookups = PrefetchLookups::unknown(&run);
     // Its own load: one volume, the same lookups.
@@ -5329,6 +5329,61 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
             )
             .unwrap();
         assert_eq!(shown.map(|bioseq| bioseq.ordinal()), Some(1));
+    }
+}
+
+#[test]
+fn a_subject_that_losats_prefetch_refuses_keeps_the_offset_error_slots_clause() {
+    // Line DBID item pcnc, review 2, N3: where LOSAT's prefetch refuses the subject
+    // (`prefetch_load` None: a copy whose taxonomy texts the reads tell apart), `load_differs`
+    // asks the subject's own taxids with the clause of the offset error's slot. On `tm_cache150`
+    // (taxids 99990, 150, 99990) a load of 150 clears 99990 from its slot, which
+    // `LookupTexts::differ` alone does not see.
+    use crate::report::db_subject::{CopyApart, FoundInstead};
+    let cwd = empty_cwd("refused_slot");
+    let db = db_search("tm_cache150", Some(&variant("offset_last_past_end")), &cwd);
+    let texts = LookupTexts::of(&db);
+    let run = TaxdbRun::default();
+    assert!(run.cache_collision(&db).is_some());
+    let headers = HeaderReader::new(&db, false);
+    let ReportedHeader::Parsed(own) = read_header(&headers, 1, 0, "BLASTP").unwrap() else {
+        panic!("tm_cache150 1: a sequence with parsed Seq-ids");
+    };
+    let held = db.defline_set(1).unwrap();
+    assert_eq!(defline_set_taxids(&held), [150]);
+    assert_eq!(own.volume_taxids(), [150]);
+    assert!(!texts.differ(&[150], &[150]));
+    let refused = crate::report::db_subject::ParsedSubject::clone(&own).found_instead(Some(
+        FoundInstead::CopyApart(
+            crate::seqdb::DbSequence::of_unrestricted(0),
+            CopyApart::TaxonomyTexts,
+        ),
+    ));
+    assert_eq!(prefetch_load(&db, 1, &refused, "BLASTP").unwrap(), None);
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(lookups
+            .load_differs(&db, texts, (1, &refused), (1, &held), "BLASTP")
+            .unwrap());
+    }
+}
+
+#[test]
+fn a_holder_whose_lookup_faults_on_an_empty_btd_differs() {
+    // Line DBID item pcnc, review 2, N1 (D-22): an empty `taxdb.btd` (`btd_empty`, mapped as a
+    // null pointer). NCBI's load of a holder that looks up 9606 (a record of 37 bytes) faults
+    // wherever LOSAT's load of the subject does not look it up; holders of taxids outside the
+    // index (777, 100000) find nothing, and NCBI answers.
+    let cwd = empty_cwd("holder_faults");
+    let db = db_search("ids/pdup_ab", Some(&variant("btd_empty")), &cwd);
+    let run = TaxdbRun::default();
+    let texts = LookupTexts::of(&db);
+    assert!(!texts.unknown && run.prefetch_texts(&db).maps_null);
+    assert!(run.cache_collision(&db).is_none());
+    assert!(!texts.differ(&[777], &[9606]));
+    for lookups in [PrefetchLookups::unknown(&run), PrefetchLookups::now(&run)] {
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (0, &[9606])]));
+        assert!(lookups.differ(&db, texts, [(0, &[777]), (1, &[100000, 9606])]));
+        assert!(!lookups.differ(&db, texts, [(0, &[777]), (0, &[100000])]));
     }
 }
 

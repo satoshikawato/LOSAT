@@ -26,6 +26,7 @@ const DEFAULT_REPEAT_DB: &[u8] = b"repeat/repeat_9606";
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast_options.cpp:57-73
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/phiblast_prot_options.cpp:46-51
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_rps_options.cpp:61-109
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/tblastx_options.cpp:73
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_local_priv.hpp:684-978
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:788-813
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:58-157

@@ -10,33 +10,34 @@ A value that NCBI rejects gets NCBI's error. A format that NCBI writes but a LOS
 
 | `-outfmt` | Format | Written by |
 | --- | --- | --- |
-| `0` | Pairwise | all eight search programs |
-| `1` | Query-anchored, showing identities | all eight |
-| `2` | Query-anchored, no identities | all eight |
-| `3` | Flat query-anchored, showing identities | all eight |
-| `4` | Flat query-anchored, no identities | all eight |
-| `5` | BLAST XML | all eight |
-| `6` | Tabular | all eight |
-| `7` | Tabular with comment lines | all eight |
-| `8` | Seqalign, ASN.1 text | all eight |
-| `9` | Seqalign, ASN.1 binary | all eight |
-| `10` | Comma-separated values | all eight |
-| `11` | BLAST archive (ASN.1 text, ASN.1 binary or XML) | all eight |
-| `12` | Seqalign, JSON | all eight |
-| `13` | Multiple-file BLAST JSON (needs `-out`) | all but `psiblast` |
-| `14` | Multiple-file BLAST XML2 (needs `-out`) | all but `psiblast` |
-| `15` | Single-file BLAST JSON | all but `psiblast` |
-| `16` | Single-file BLAST XML2 | all but `psiblast` |
+| `0` | Pairwise | all nine search programs |
+| `1` | Query-anchored, showing identities | all nine search programs |
+| `2` | Query-anchored, no identities | all nine search programs |
+| `3` | Flat query-anchored, showing identities | all nine search programs |
+| `4` | Flat query-anchored, no identities | all nine search programs |
+| `5` | BLAST XML | all nine search programs |
+| `6` | Tabular | all nine search programs |
+| `7` | Tabular with comment lines | all nine search programs |
+| `8` | Seqalign, ASN.1 text | all nine search programs |
+| `9` | Seqalign, ASN.1 binary | all nine search programs |
+| `10` | Comma-separated values | all nine search programs |
+| `11` | BLAST archive (ASN.1 text, ASN.1 binary or XML) | all nine search programs |
+| `12` | Seqalign, JSON | all nine search programs |
+| `13` | Multiple-file BLAST JSON (needs `-out`) | all but `psiblast` and `deltablast` |
+| `14` | Multiple-file BLAST XML2 (needs `-out`) | all but `psiblast` and `deltablast` |
+| `15` | Single-file BLAST JSON | all but `psiblast` and `deltablast` |
+| `16` | Single-file BLAST XML2 | all but `psiblast` and `deltablast` |
 | `17` | SAM | `blastn` only |
-| `18` | Organism report | all eight |
-| `20` | Comma-separated values with header lines | all eight |
+| `18` | Organism report | all nine search programs |
+| `20` | Comma-separated values with header lines | all nine search programs |
 
-"All eight" is the five programs, `psiblast`, `rpsblast` and `rpstblastn`. Some programs write fewer formats than the table shows:
+Some programs write fewer formats than the table shows:
 
 - `psiblast` writes `0` to `12`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`. Its XML report holds one `Iteration` per round; it writes one query-anchored report, Seq-annot, JSON Seq-align set, archive or organism report per round. Formats `13` to `16` are not yet supported.
+- `deltablast` writes `0` to `12`, `18` and `20`, with `6`, `7`, `10` and `20` taking a custom field list. Its report shows each round, as `psiblast`'s does. Formats `13` to `16` are not yet supported.
 - `tblastn` with `-in_pssm` writes every format but `11`.
 
-`rpsbproc` is not a search: it writes its own tab-delimited report (see [rpsbproc](programs/rpsbproc.md)). `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` have their own formats, listed on their pages. `blast_formatter` writes `-outfmt` `0` (its default) to `4` (also with `-html`), `6`, `7`, `10`, `20` (archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`), `8`, `9` and `12` from the `-outfmt 11` archive of a search, and the archive itself again with `-outfmt 11` (see [blast_formatter](programs/blast_formatter.md)).
+`rpsbproc` is not a search: it writes its own tab-delimited report (see [rpsbproc](programs/rpsbproc.md)). `makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` have their own formats, listed on their pages. `blast_formatter` writes `-outfmt` `0` (its default) to `4` (also with `-html`, for archives of `blastn`, `blastp`, `psiblast`, `deltablast`, PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`), `6`, `7`, `8`, `9`, `10`, `12` and `20` from the `-outfmt 11` archive of a search, and the archive itself again with `-outfmt 11` (see [blast_formatter](programs/blast_formatter.md)).
 
 ## Pairwise and query-anchored text (0 to 4)
 
@@ -44,7 +45,7 @@ A value that NCBI rejects gets NCBI's error. A format that NCBI writes but a LOS
 
 `-num_descriptions`, `-num_alignments`, `-line_length`, `-sorthits` and `-sorthsps` shape these formats. For formats above `4` they are ignored with a warning, as in NCBI.
 
-With `-html`, `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `rpsblast` and `rpstblastn` write formats `0` to `4` as the HTML page that NCBI BLAST+ writes: a sequence id with an accession links to its record at NCBI. Format `18` is written as NCBI's HTML too (see below); the other formats are the same as without `-html`.
+With `-html`, all nine search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast` and `rpstblastn`) write formats `0` to `4` as the HTML page that NCBI BLAST+ writes: a sequence id with an accession links to its record at NCBI. Format `18` is written as NCBI's HTML too (see below); the other formats are the same as without `-html`.
 
 ## Tabular and custom fields (6, 7, 10, 20)
 
@@ -75,7 +76,7 @@ To change the separator, add `delim=` right after the number (before the field n
 losat blastn -query query.fna -subject genome.fna -outfmt "10 delim=@ qacc sacc score"
 ```
 
-As in NCBI BLAST+, `psiblast`, `rpsblast` and `rpstblastn` read and check `delim=` but keep the tab or comma. In every program, a separator that a listed field uses between its entries (`;` with `sallseqid`, `staxids`, `sscinames`, `scomnames`, `sblastnames` or `sskingdoms`, `/` with `frames`, `<>` with `salltitles`) gets NCBI's error.
+As in NCBI BLAST+, `psiblast`, `deltablast`, `rpsblast` and `rpstblastn` read and check `delim=` but keep the tab or comma. In every program, a separator that a listed field uses between its entries (`;` with `sallseqid`, `staxids`, `sscinames`, `scomnames`, `sblastnames` or `sskingdoms`, `/` with `frames`, `<>` with `salltitles`) gets NCBI's error.
 
 LOSAT ignores a word that is not a field name; a list with no known field gives the default columns.
 
@@ -98,7 +99,7 @@ LOSAT ignores a word that is not a field name; a list with no known field gives 
 | `sstrand` | Subject strand. |
 | `qcovs`, `qcovhsp`, `qcovus` | Query coverage per subject, per HSP, per unique subject (`qcovus` is for `blastn`). |
 
-That is 50 field names. The GI fields print `0` where a sequence has no GI. The tax id fields come from the database (or print `N/A`); the name fields also need NCBI's `taxdb` files, otherwise they print `N/A` with a warning (see [BLAST databases](databases.md)). All the fields work with `psiblast`, `rpsblast` and `rpstblastn` too.
+That is 50 field names. The GI fields print `0` where a sequence has no GI. The tax id fields come from the database (or print `N/A`); the name fields also need NCBI's `taxdb` files, otherwise they print `N/A` with a warning (see [BLAST databases](databases.md)). All the fields work with `psiblast`, `deltablast`, `rpsblast` and `rpstblastn` too.
 
 ## XML, JSON and XML2 (5, 12 to 16)
 

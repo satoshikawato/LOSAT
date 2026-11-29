@@ -52,8 +52,7 @@ fn subject_set_database_lines_print_totals_of_2_to_the_32_letters_or_more() {
 // (`ReportWrite::ncbi_flush`, line RG item T6a; line RG T4a1's review note N3 had kept each
 // program's flushes of dev): blastp's driver (blastp, psiblast, rpsblast), megablast and the
 // other blastn tasks, blastx, rpstblastn, tblastn (also with `-in_pssm`) and tblastx, the plain
-// prolog and the `-html` one (line RG T4a2 review B4: blastp's `-html -out /dev/full` with
-// `GETURL_DEBUG` wrote `REGISTRY: .ncbirc` before NCBI's write error).
+// prolog and the `-html` one.
 #[test]
 fn every_prolog_flushes_after_its_two_newlines() {
     /// Keeps what is written and the number of bytes written at each flush of NCBI's, and at
@@ -95,6 +94,7 @@ fn every_prolog_flushes_after_its_two_newlines() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let blastp = |program: &'static str| -> Prolog<'_> {
         Box::new(move |out: &mut Flushes, html: Html<'_>| {
@@ -1242,7 +1242,6 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
     };
     let queries: Vec<BlastnPairwiseQuery> = (0..4)
         .map(|q_idx| BlastnPairwiseQuery {
-            ancillary: None,
             query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
             query_length: 100,
             karlin: Some((karlin, karlin)),
@@ -1273,6 +1272,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
         subject_oids: None,
+        ancillary: None,
     };
     // The prolog, which the search writes before the first query batch (`run`'s
     // `write_pairwise_prologs`), then the reports.
@@ -1358,7 +1358,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
 /// no file for the id links.
 fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
     crate::report::html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of("blastp", None, false).unwrap(),
+        registry: crate::report::formatter_registry::InitConfig::of("blastp", None).unwrap(),
         db_name: Vec::new(),
         nucleotide: false,
         ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(
@@ -1882,7 +1882,6 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         let mut hit = PairwiseHit::from(make_hit());
         hit.edge = PairwiseEdge::NullbEmptySubjectRow { left };
         let queries = [BlastpPairwiseQuery {
-            ancillary: None,
             query_name: Vec::new(),
             query_length: 30,
             ungapped_karlin: Default::default(),
@@ -1908,6 +1907,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             show_linked_set_size: false,
             num_descriptions: 0,
             num_alignments: 1,
+            ancillary: None,
         };
         let config = PairwiseConfig {
             view,
@@ -1968,4 +1968,59 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         true,
     )
     .unwrap();
+}
+
+// Review 1 of line DBID hr-2b, H-1 (probe `R/ad41/hr2br/bin/rprobe.py`, `blastp.F4n3.pf.1`): five
+// copies of one record (one Bioseq) whose hits X, Z, X, Y, X are cut at three alignments by
+// `-num_alignments 3`; the prefetch joined every copy to the first by key (`HitLoads::note_rows`),
+// whose hit the section does not show. NCBI's `CAlnMix` still takes the two shown X hits for one
+// sequence (rows X, X, Z): the row is the first of that Bioseq that the section shows. A subject
+// of its own row keeps it.
+#[test]
+fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
+    let hits: Vec<PairwiseHit> = [6, 5, 4, 3, 2, 1, 0]
+        .into_iter()
+        .map(|s_idx| {
+            PairwiseHit::from(Hit {
+                s_idx,
+                ..make_hit()
+            })
+        })
+        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
+    let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
+    let group =
+        crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {
+            matches!((before, s_idx), (6, 5) | (3, 2))
+        })
+        .unwrap();
+    let loads =
+        crate::report::db_subject::HitLoads::with_joined_copies(&[(6, 0), (5, 0), (3, 0), (2, 0)]);
+    let aligned = group.aligned(3);
+    assert_eq!(aligned, [6, 4, 3]);
+    let row = |s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads));
+    assert_eq!((row(6), row(3), row(4)), (Some(6), Some(6), None));
+    // The first copy shown: its row.
+    let aligned = group.aligned(5);
+    assert_eq!(
+        [6, 3, 0].map(|s_idx| anchored_section_row(&group, aligned, s_idx, Some(&loads))),
+        [Some(0), Some(0), None]
+    );
+    assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+}
+
+#[test]
+fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
+    // Archive-wide ancillary footer data lives boxed on the run-level report structs so search
+    // query vectors pay zero bytes per query (PR #1747 R2).
+    assert!(
+        std::mem::size_of::<BlastpPairwiseQuery>() <= 88,
+        "BlastpPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastpPairwiseQuery>()
+    );
+    assert!(
+        std::mem::size_of::<BlastnPairwiseQuery>() <= 128,
+        "BlastnPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastnPairwiseQuery>()
+    );
 }

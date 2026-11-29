@@ -176,6 +176,36 @@ describe('BlastFormatterDraft', () => {
     expect(bad.ok).toBe(false);
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
   });
+
+  it('selects outfmt 8 for translated session archives while keeping 0 for non-translated and preserving explicit non-pairwise formats', async () => {
+    for (const program of ['blastx', 'tblastn', 'tblastx'] as const) {
+      const { draft, queued } = setup();
+      expect(draft.state.get().outfmt).toBe('0');
+      draft.useSessionArchive({ runId: `r-${program}`, runNumber: 1, program, name: `run_1_${program}.asn` });
+      await waitDescribed(draft);
+      expect(draft.state.get().outfmt).toBe('8');
+      const res = await draft.submit();
+      expect(res.ok).toBe(true);
+      expect(queued[0]!.argv).toEqual(['blast_formatter', '-archive', `run_1_${program}.asn`, '-outfmt', '8']);
+    }
+
+    // Selecting a translated session archive from the dropdown when outfmt is pairwise (0-4) also switches to 8.
+    const { draft: dropdown } = setup();
+    dropdown.setOutfmt('2');
+    dropdown.selectSessionArchive({ runId: 'r-tx', runNumber: 2, program: 'tblastx', name: 'run_2_tblastx.asn' });
+    expect(dropdown.state.get().outfmt).toBe('8');
+
+    // Non-pairwise format choices (e.g. 12) stay untouched for translated archives.
+    const { draft: keep } = setup();
+    keep.setOutfmt('12');
+    keep.useSessionArchive({ runId: 'r-bx', runNumber: 3, program: 'blastx', name: 'run_3_blastx.asn' });
+    expect(keep.state.get().outfmt).toBe('12');
+
+    // Non-translated archives keep the default outfmt 0.
+    const { draft: nt } = setup();
+    nt.useSessionArchive({ runId: 'r-bp', runNumber: 4, program: 'blastp', name: 'run_4_blastp.asn' });
+    expect(nt.state.get().outfmt).toBe('0');
+  });
   it('refuses a second file under a name already in the run directory, as WindowMasker does', async () => {
     const { draft } = setup();
     draft.addRunFiles([new File(['a'], 'app.ini')]);
@@ -203,6 +233,21 @@ describe('BlastFormatterDraft', () => {
     const last = validateTool.mock.calls.at(-1)!;
     expect(last[0]).toEqual(['blast_formatter', '-archive', 'bn.asn']);
     expect(last[1]?.directory?.map((entry) => entry.name)).toEqual(['bn.asn']);
+  });
+
+  // Line WQA's D33 R2 (H2): an archive file named with a space at its start or end is named so in -archive, as the run directory
+  // holds it, in the argv checked, shown and run.
+  it('names the archive in -archive as the run directory holds it, a space at its start or end included', async () => {
+    const { draft, queued, validateTool } = setup();
+    draft.ensureLoaded();
+    await waitDescribed(draft);
+    draft.setArchiveFile(new File(['Blast4-archive ::= {}'], 'r.asn '));
+    await vi.waitFor(() => expect(draft.state.get().validation.state).toBe('ok'));
+    expect(validateTool.mock.calls.at(-1)![0]).toEqual(['blast_formatter', '-archive', 'r.asn ']);
+    expect(draft.previewArgv()).toEqual(['blast_formatter', '-archive', 'r.asn ']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued.at(-1)!.argv).toEqual(['blast_formatter', '-archive', 'r.asn ']);
+    expect(queued.at(-1)!.directory.map((entry) => entry.name)).toEqual(['r.asn ']);
   });
 
   it('runs words that name -archive themselves from the run directory, as the CLI does', async () => {

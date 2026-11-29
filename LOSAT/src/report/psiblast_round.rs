@@ -181,7 +181,7 @@ impl<'a> RoundSections<'a> {
             super::stored_source(self.subject_sources, s_idx),
             self.parsed(s_idx),
             true,
-            self.thrown(s_idx).is_some(),
+            self.loads.describes_thrown(s_idx as usize),
         )
     }
 
@@ -394,7 +394,7 @@ impl QuerySections for RoundSections<'_> {
             .map_or(&b""[..], |title| title.as_ref());
         write_query_preamble(
             writer,
-            Some(self.round.number),
+            Some(super::SectionHeading::Round(self.round.number)),
             query_title,
             query.query_length,
             self.config.html.is_some(),
@@ -408,7 +408,12 @@ impl QuerySections for RoundSections<'_> {
             } else {
                 write_query_footer(
                     writer,
-                    &query.footer(report.gapped_karlin, report.gumbel, report.gapped),
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        report.gapped_karlin,
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -497,7 +502,7 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                self.parsed_subjects,
+                (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
@@ -513,6 +518,7 @@ impl QuerySections for RoundSections<'_> {
         write_query_footer(
             writer,
             &query.footer(
+                self.report.ancillary.as_deref(),
                 self.report.gapped_karlin,
                 self.report.gumbel,
                 self.report.gapped,

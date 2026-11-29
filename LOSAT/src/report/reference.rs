@@ -286,9 +286,10 @@ pub(crate) fn write_reference<W: Write + ?Sized>(
 /// first one; `None`: the plain form.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:395-437
-/// (The `NcbiEndl` pair is `pairwise::write_prolog`'s, with its flushes. `deltablast`'s
-/// references are blast_formatter's of a deltablast archive; LOSAT has no domain database
-/// report: its branch is not taken, the same two newlines as deltablast's.)
+/// (The `NcbiEndl` pair is `pairwise::write_prolog`'s, with its flushes. deltablast writes its
+/// own reference first and psiblast's compositionally adjusted matrices, and none for the
+/// composition-based statistics; the lines of the domain database of `-show_domain_hits` come
+/// after, with the database's, `pairwise::write_blast_database_header`.)
 pub(crate) fn write_prolog_references<W: Write + ?Sized>(
     out: &mut W,
     mut html: Option<(&super::formatter_registry::FormatterNcbirc, &mut dyn Write)>,
@@ -317,8 +318,7 @@ pub(crate) fn write_prolog_references<W: Write + ?Sized>(
         }
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:396-400
-    // deltablast's own reference and a line feed first (blast_formatter's report of a deltablast
-    // archive without psiblast's parameters, whose program stays deltablast).
+    // deltablast's own reference and a line feed first.
     if deltablast {
         write(&mut *out, Publication::DeltaBlast, false)?;
         crate::cli::insert(out, b"\n")?;

@@ -14,6 +14,7 @@ use super::super::{
     cpp_default_double, write_description_table, write_no_hits_found, write_query_preamble,
     write_spaces, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
     BlastpPairwiseReport, PairwiseConfig, PairwiseDatabase, PairwiseHit, RowDecoration,
+    SectionHeading,
 };
 use super::{ReportRound, RoundSections, RoundWriter};
 use crate::api::local_blast::{FormatProbe, HspIndex};
@@ -147,7 +148,7 @@ pub(crate) fn write_phi_round_report(
         .map_or(&b""[..], |title| title.as_ref());
     write_query_preamble(
         writer,
-        Some(sections.round.number),
+        Some(SectionHeading::Round(sections.round.number)),
         query_title,
         queries[q_idx].query_length,
         false,

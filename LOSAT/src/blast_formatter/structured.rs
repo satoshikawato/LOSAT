@@ -10,7 +10,7 @@
 //! closing the document.
 
 use std::collections::BTreeSet;
-use std::io::{self, Write};
+use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -21,11 +21,12 @@ use super::archive::{
     check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
+use super::pairwise::pairwise_covered;
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    covered, prefetch_reads, scope_index, set_titles, LetterCache, LetterEnd, ObjectInputs,
-    QueryEntry, ScopeBioseqs, SubjectSource, Subjects,
+    prefetch_reads, set_titles, LetterCache, LetterEnd, ObjectInputs, QueryEntry, ScopeBioseqs,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -35,7 +36,6 @@ use crate::algorithm::common::database::{
 use crate::blastinput::app::{prefetch_seqs_limit, FormatChoice, ReportFormat};
 use crate::blastinput::fasta_reader::believed::BelievedIds;
 use crate::blastinput::ncbi_environment::ApplicationSettings;
-use crate::cli::NativeError;
 use crate::common::GapEditOp;
 use crate::ncbi_app::Diag;
 use crate::report::archive::bioseq::SeqLocStrand;
@@ -58,16 +58,15 @@ use crate::report::blast_xml::{
 use crate::report::blast_xml2::framing::{RunSideFiles, Xml2Kind};
 use crate::report::blast_xml2::{Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::defline::{bioseq_facts, generate_bioseq_defline};
-use crate::report::ostream::{caught_failure, ReportWrite, Site};
 use crate::report::pairwise::Ancillary;
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{Denseg, SeqKey};
-use crate::report::query_warnings::{write_posts_to, HitPosts};
+use crate::report::query_warnings::HitPosts;
 use crate::report::record::ProgramType;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::seqalign::Strand;
 use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
-use crate::report::tabular_seqalign::RowLetters;
+use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
@@ -83,6 +82,14 @@ pub(super) fn is_structured(outfmt: i32) -> bool {
 /// Refusal helper for forms not yet covered by structured formats.
 fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
+}
+
+/// The Bioseq of a query of the document: every query is one (`Document::object` refuses
+/// locations before it reads them).
+fn query_bioseq<'r>(query: &QueryEntry<'r>) -> Bioseq<'r> {
+    query
+        .bioseq()
+        .expect("a query Bioseq: queries given as locations are refused")
 }
 
 /// Refusal helper for unread sequence letters.
@@ -311,6 +318,9 @@ pub(super) struct ObjectArgs<'a> {
     pub(super) database: Option<&'a SeqDb>,
     pub(super) taxdb: &'a TaxdbRun,
     pub(super) iteration: std::result::Result<Option<u32>, ()>,
+    /// The run's index of outfmt 7's subjects (`tabular::ObjectInputs::subject_index`), which the
+    /// scope's inputs carry.
+    pub(super) subject_index: &'a std::cell::Cell<u32>,
 }
 
 /// Publication reference string by BLAST task (`s_GetBlastPublication`).
@@ -386,7 +396,9 @@ impl Document {
         diag: &mut Diag,
     ) -> Result<Self> {
         let program = args.options.program;
-        if !covered(program) {
+        // The programs of one Dense-seg or Dense-diag per HSP, as the pairwise formats (the
+        // translated programs' Std-segs follow in PR 5c of line RG-F3).
+        if !pairwise_covered(program) {
             return Err(refused(
                 "a translated search or a program other than blastn, blastp, psiblast, deltablast, \
                  PHI-BLAST of a protein query and rpsblast",
@@ -617,12 +629,7 @@ impl Document {
             .as_ref()
             .map(Subject::bioseqs)
             .unwrap_or_default();
-        let scope = ScopeBioseqs {
-            query_ids: scope_index(queries.iter().map(|query| query.bioseq)),
-            queries: &queries,
-            subject_ids: scope_index(subject_bioseqs.iter().copied()),
-            subjects: &subject_bioseqs,
-        };
+        let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
         let inputs = ObjectInputs {
             settings: args.settings,
             options: args.options,
@@ -634,6 +641,7 @@ impl Document {
             database: args.database.map(|db| (self.head.db_name.as_slice(), db)),
             taxdb: args.taxdb,
             iteration: args.iteration,
+            subject_index: args.subject_index,
         };
 
         let mut subjects = Subjects::default();
@@ -725,9 +733,10 @@ impl Document {
         let query_protein = !self.head.nucleotide;
         let mut stale = Vec::with_capacity(queries.len());
         for query in &queries {
-            let (id, title) = xml_query_identity(query.bioseq, query_protein)?;
+            let bioseq = query_bioseq(query);
+            let (id, title) = xml_query_identity(bioseq, query_protein)?;
             let mut fasta_id = Vec::new();
-            if let Some(best) = query.bioseq.best_id() {
+            if let Some(best) = bioseq.best_id() {
                 crate::seqid::label::fasta(best, &mut fasta_id);
             }
             stale.push(StaleQuery {
@@ -735,7 +744,7 @@ impl Document {
                 title,
                 fasta_id,
                 len: query.length as i32,
-                seq_id: query.bioseq.best_id().cloned(),
+                seq_id: bioseq.best_id().cloned(),
             });
         }
         self.stale_queries = stale;
@@ -1077,18 +1086,7 @@ fn is_query_conflicted(
 
 /// Clones `SubjectNames` for a buffered held hit.
 fn clone_subject_names(names: &SubjectNames) -> SubjectNames {
-    SubjectNames {
-        id: names.id.clone(),
-        title: names.title.clone(),
-        accession: names.accession.clone(),
-        taxid: names.taxid,
-        taxonomy: names.taxonomy.clone(),
-        descriptions: names.descriptions.clone(),
-        volume_taxids: names.volume_taxids.clone(),
-        defline_thrown: names.defline_thrown,
-        unloaded: names.unloaded,
-        lookup_throws: names.lookup_throws.clone(),
-    }
+    names.clone()
 }
 
 /// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
@@ -1270,7 +1268,7 @@ fn build_subject_names(
                 lengths_out.push(len);
             }
             SubjectSource::Query(index) => {
-                let bioseq = scope.queries[*index].bioseq;
+                let bioseq = query_bioseq(&scope.queries[*index]);
                 let (names, len) = bioseq_subject_names(bioseq, protein)?;
                 names_out.push(names);
                 lengths_out.push(len);
@@ -1318,6 +1316,7 @@ fn collect_group_hsps<'r>(
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
 ) -> Result<Vec<(OwnedHsp, Vec<GapEditOp>)>> {
+    let codes = GeneticCodes::new(1, 0);
     let mut out = Vec::with_capacity(aligns.len());
     if unloaded {
         for align in aligns {
@@ -1350,11 +1349,11 @@ fn collect_group_hsps<'r>(
         let scores = align.scores().map_err(read_stop)?;
         let raw_score =
             i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
-        let ds = align.dense_seg().map_err(read_stop)?;
+        let ds = align.dense_seg(false).map_err(read_stop)?;
         let span = subject_span(&ds);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
         let row_letters = letters
-            .letters(span, Some(plus), scope, inputs, source, q_idx)
+            .letters(span, Some(plus), &codes, scope, inputs, source, q_idx)
             .map_err(unread_letters)?;
         let mut ops = Vec::new();
         let hsp = build_xml_hsp(
@@ -1389,6 +1388,7 @@ fn write_group_hsps<'r>(
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
 ) -> Result<()> {
+    let codes = GeneticCodes::new(1, 0);
     if !hsp_sink.reads_alignment() {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
@@ -1409,11 +1409,11 @@ fn write_group_hsps<'r>(
         let scores = align.scores().map_err(read_stop)?;
         let raw_score =
             i32::try_from(scores.score).map_err(|_| refused("a score past the int range"))?;
-        let ds = align.dense_seg().map_err(read_stop)?;
+        let ds = align.dense_seg(false).map_err(read_stop)?;
         let span = subject_span(&ds);
         let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
         let row_letters = letters
-            .letters(span, Some(plus), scope, inputs, source, q_idx)
+            .letters(span, Some(plus), &codes, scope, inputs, source, q_idx)
             .map_err(unread_letters)?;
         let hsp = build_xml_hsp(
             &ds,
@@ -1509,6 +1509,7 @@ fn build_xml_hsp(
         &ds.starts,
         &ds.lens,
         ds.strands,
+        ds.widths,
         ds.first_minus,
     );
     let aln = AlnMap::new_in(&denseg, map_bufs).map_err(refused)?;
@@ -1620,17 +1621,21 @@ fn dense_seg_stop(ds: &PairDenseg, row: usize) -> i32 {
     0
 }
 
-/// Writes `prolog` bytes to `output` in `Site::Report`.
+/// Writes the document's prolog `bytes` (`PrintProlog`) into the stream, as the search programs
+/// write theirs (one insertion, in `Site::Report`).
 fn flush_prolog(bytes: &[u8], output: &mut Output<'_>, diag: &mut Diag) -> Result<()> {
     if bytes.is_empty() {
         return Ok(());
     }
-    let mut out = StructuredOut::new(output, diag);
-    out.write_all(bytes).map_err(|e| out.error_of(e))
+    output.write_structured(bytes, &HitPosts::default(), 0, diag)
 }
 
-/// Writes `report` bytes and all `HitPosts` (including `Cuts` for `/dev/full`, 803.7, 802.5, and
-/// `ends_run` exceptions) to `output` and `diag`.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:517-524
+/// Writes `report`, a query's report or the document's end, with its posts `hit_posts`
+/// (`Output::write_structured`). The exception of a 13 or 14 side file that ends the run
+/// (`DocumentPosts::ends_run`), a `CSerialException` (`serial_end`), leaves NCBI's formatting loop
+/// through its `catch` of serial exceptions: `Invalid input format for BLAST Archive.`, exit
+/// status 1. A failure of the stream is the stream's (`Output::end_object`).
 fn flush_hit_posts(
     report: &[u8],
     hit_posts: &HitPosts,
@@ -1639,143 +1644,12 @@ fn flush_hit_posts(
     output: &mut Output<'_>,
     diag: &mut Diag,
 ) -> Result<()> {
-    let mut diag_buf = Vec::new();
-    let result = {
-        let mut out = StructuredOut::new(output, diag);
-        let written = write_posts_to(report, hit_posts, query, &mut out, &mut diag_buf, None);
-        match written {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                if let Some(failed) = out.take_failed() {
-                    Err(failed)
-                } else {
-                    Err(error)
-                }
-            }
+    let written = output.write_structured(report, hit_posts, query, diag);
+    match written {
+        Err(error) if serial_end && error.downcast_ref::<io::Error>().is_none() => {
+            Err(invalid_archive())
         }
-    };
-    if !diag_buf.is_empty() {
-        post_line(output, diag, &diag_buf);
-    }
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => {
-            // NCBI's `blast_formatter.cpp:523` converts `CSerialException` from side-file writes
-            // (outfmt 13/14) into `Invalid input format for BLAST Archive.` (exit status 1).
-            if serial_end {
-                return Err(invalid_archive());
-            }
-            Err(error)
-        }
-    }
-}
-
-/// Adapter implementing `ReportWrite` over `archive::Output` and `Diag` so `/dev/full` and write
-/// errors in `Site::XmlIteration` / `Site::Xml2Report` / `Site::Report` match NCBI 2.17.0
-/// (`S5b.085-087`).
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-764
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:750-765,877-892
-struct StructuredOut<'x, 'o, 'd> {
-    output: &'x mut Output<'o>,
-    diag: &'x mut Diag<'d>,
-    site: Site,
-    region_posted: bool,
-    failed: Option<anyhow::Error>,
-}
-
-impl<'x, 'o, 'd> StructuredOut<'x, 'o, 'd> {
-    fn new(output: &'x mut Output<'o>, diag: &'x mut Diag<'d>) -> Self {
-        Self {
-            output,
-            diag,
-            site: Site::Report,
-            region_posted: false,
-            failed: None,
-        }
-    }
-
-    fn take_failed(&mut self) -> Option<anyhow::Error> {
-        self.failed.take()
-    }
-
-    fn error_of(&mut self, error: io::Error) -> anyhow::Error {
-        self.failed
-            .take()
-            .unwrap_or_else(|| NativeError::of_writer(error))
-    }
-
-    fn handle_throw(&mut self, flushing: bool) -> io::Result<()> {
-        let tied = self.diag.is_cerr();
-        let is_stdout = self.output.is_stdout();
-        match self.site {
-            Site::XmlIteration => {
-                if is_stdout && tied {
-                    self.failed = Some(NativeError::ios_failure_abort().into());
-                    return Err(io::Error::other("ios failure"));
-                }
-                if !std::mem::replace(&mut self.region_posted, true) {
-                    self.diag
-                        .write_text(b"Error: Failed s_BlastXMLAddIteration Q(0/1\n");
-                }
-                Err(caught_failure())
-            }
-            Site::Xml2Report { .. } if is_stdout && tied => {
-                self.failed = Some(NativeError::ios_failure_abort().into());
-                Err(io::Error::other("ios failure"))
-            }
-            Site::Xml2Report { .. } if flushing => {
-                self.diag
-                    .write_text(crate::report::ostream::cannot_close_post_tagged("").as_bytes());
-                Ok(())
-            }
-            Site::Xml2Report { json } => {
-                let format = if json { "JSON" } else { "XML" };
-                let text = format!(
-                    "{}Error: {format} format failed\n",
-                    crate::report::ostream::cannot_close_post_tagged("")
-                );
-                self.diag.write_text(text.as_bytes());
-                Err(caught_failure())
-            }
-            _ => {
-                self.failed = Some(NativeError::write_failure().into());
-                Err(io::Error::other("write failure"))
-            }
-        }
-    }
-}
-
-impl Write for StructuredOut<'_, '_, '_> {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.output.insert_throws(buf) {
-            self.handle_throw(false)?;
-        }
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl ReportWrite for StructuredOut<'_, '_, '_> {
-    fn site(&mut self, site: Site) -> io::Result<()> {
-        self.site = site;
-        self.region_posted = false;
-        Ok(())
-    }
-
-    fn ncbi_flush(&mut self) -> io::Result<()> {
-        if self.output.flush_throws() {
-            self.handle_throw(true)?;
-        }
-        Ok(())
-    }
-
-    fn badbit(&mut self) -> io::Result<()> {
-        self.output.set_badbit();
-        self.failed = Some(NativeError::write_failure().into());
-        Err(io::Error::other("badbit"))
+        written => written,
     }
 }
 

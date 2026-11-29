@@ -163,6 +163,17 @@ const REFUSED: &[(&str, &str, Refused)] = &[
     ("psiblast", "entrez_query", Refused::Read(None)),
     ("psiblast", "import_search_strategy", Refused::Read(None)),
     ("psiblast", "remote", Refused::Read(None)),
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
+    // deltablast (items PS13a, PS13b and PS15b-3): the arguments of every program that LOSAT does
+    // not run (the remote options, `-import_search_strategy`).
+    ("deltablast", "entrez_query", Refused::Read(None)),
+    ("deltablast", "import_search_strategy", Refused::Read(None)),
+    ("deltablast", "remote", Refused::Read(None)),
+    (
+        "deltablast",
+        "use_sw_tback",
+        Refused::Run("the Smith-Waterman traceback"),
+    ),
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:917-918 (cited at
     // blastp's check, `validate_requested_blastp_support`)
     (

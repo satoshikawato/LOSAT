@@ -141,6 +141,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         starts: vec![0, 100, 60, 160],
         lens: vec![60, 60],
         strands: [Strand::Minus, Strand::Minus],
+        widths: [1, 1],
+        translated: false,
         first_minus: true,
     };
     assert_eq!(dense_seg_start(&ds, 0) + 1, 61);
@@ -153,6 +155,8 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         starts: vec![60, 100, 0, 160],
         lens: vec![60, 60],
         strands: [Strand::Minus, Strand::Plus],
+        widths: [1, 1],
+        translated: false,
         first_minus: true,
     };
     assert_eq!(dense_seg_start(&normal_minus, 0) + 1, 1);

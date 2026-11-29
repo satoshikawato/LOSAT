@@ -23,6 +23,7 @@ use super::{
     KCACHE_SIZE, MOL_AA, NA2_TO_IUPACNA, NA4_TO_IUPACNA, NCBI2NA, NCBI4NA, NCBIEAA, NCBISTDAA,
     NO_SEGMENT, OUT_OF_RANGE, REPR_MAP, REPR_VIRTUAL, V,
 };
+use crate::report::serial::asn_types::table::member;
 use crate::sequence::stdaa_letters::protein_fasta_letters;
 
 /// `kCacheSize` as a `TSeqPos`.
@@ -65,12 +66,12 @@ impl<'a> SeqMap<'a> {
                 ))
             }
         };
-        let inst = bioseq.value().field("inst");
+        let inst = bioseq.value().field(member::bioseq::INST);
         // A Bioseq without data of the length `kInvalidSeqPos`: a `virtual` one is a gap of 0
         // letters, a `map` one throws (seq_map.cpp:244-248, 258-271).
-        let unset = declared == INVALID_SEQ_POS && inst.get("seq-data").is_none();
-        let ext = inst.get("ext").map(|ext| ext.choice().0);
-        let (pieces, declared) = match (unset, ext, inst.field("repr").int()) {
+        let unset = declared == INVALID_SEQ_POS && inst.get(member::seq_inst::SEQ_DATA).is_none();
+        let ext = inst.get(member::seq_inst::EXT).map(|ext| ext.choice().0);
+        let (pieces, declared) = match (unset, ext, inst.field(member::seq_inst::REPR).int()) {
             (true, Some("map"), _) => {
                 return Err(map_throw(
                     246,

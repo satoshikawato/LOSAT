@@ -233,8 +233,6 @@ impl RpsblastArgs {
             app: BlastpApp::Rpsblast,
             taxdb_setting: None,
             matrix_search: None,
-            write_verification: None,
-            read_verification: Default::default(),
             inclusion_ethresh: None,
             gap_trigger: None,
             sum_stats: false,
@@ -252,7 +250,9 @@ impl RpsblastArgs {
                 x_drop_final_bits: self.xdrop_gap_final,
                 sum_stats: self.sum_stats == Some(true),
                 use_sw_tback: self.use_sw_tback,
+                domain_search: false,
             }),
+            delta: None,
         })
     }
 

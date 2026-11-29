@@ -76,6 +76,7 @@ impl<'a> XmlTitles<'a> {
 }
 
 /// The names of a `Hit`.
+#[derive(Clone)]
 pub struct SubjectNames {
     pub id: Vec<u8>,
     /// The title as generated (`-subject`) or stored (`-db`), not yet replaced by
@@ -104,6 +105,10 @@ pub struct SubjectNames {
     /// `Hit` loads it (`of_thrown`, `db_subject::HitLoad::Throws`): the writer of each document
     /// decides what the `Hit` is (`XmlHit::lookup_throws`).
     pub lookup_throws: Option<crate::ncbi_exception::NcbiException>,
+    /// The length that the `Hit` of XML2 and JSON writes in place of the record's own
+    /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
+    /// Bioseq's build throws (`of_thrown`, `ParsedSubject::given_length`); `None` for the others.
+    pub given_length: Option<usize>,
 }
 
 impl SubjectNames {
@@ -125,6 +130,7 @@ impl SubjectNames {
             defline_thrown: false,
             unloaded: false,
             lookup_throws: None,
+            given_length: None,
         })
     }
 
@@ -153,18 +159,34 @@ impl SubjectNames {
             defline_thrown: true,
             unloaded: false,
             lookup_throws: None,
+            given_length: None,
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:376-407
-    /// The names of a database sequence whose lookup of its Seq-align id throws where its `Hit`
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The names of a database sequence whose load by its Seq-align id throws where its `Hit`
     /// loads it (`exception`, `db_subject::HitLoad::Throws`): those of NCBI's `catch` of outfmt 5
-    /// (`of_unknown`'s, of the Seq-align id's FASTA form, `ParsedSubject::alignment_fasta`), with
-    /// the exception, which the XML2 and JSON documents raise instead (`lookup_throws`).
+    /// (`of_unknown`'s, of the Seq-align id's FASTA form, `ParsedSubject::alignment_fasta`). Where
+    /// only `GetBioseqNoData` throws while `GetSequenceLength` succeeds
+    /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9), XML2 and JSON catch the load
+    /// throw, succeed in `sequence::GetLength`, and write the `HitDescr` of the id alone with the
+    /// length that it reads (the record's own, or that of the sequence the lookup gives,
+    /// `given_length`) and caught HSPs (`unloaded: true`, `lookup_throws: None`), while outfmt 5
+    /// writes `Unknown`, `Hit_len` 0 and caught HSPs; otherwise XML2 and JSON raise `exception`
+    /// (`lookup_throws`).
     pub fn of_thrown(
         subject: &ParsedSubject,
         exception: crate::ncbi_exception::NcbiException,
     ) -> Self {
+        if subject.bioseq_load_throws() {
+            return SubjectNames {
+                unloaded: true,
+                given_length: subject.given_length(),
+                ..Self::of_unknown(subject.alignment_fasta())
+            };
+        }
         SubjectNames {
             defline_thrown: false,
             lookup_throws: Some(exception),
@@ -216,6 +238,7 @@ impl SubjectNames {
             defline_thrown: false,
             unloaded: false,
             lookup_throws: None,
+            given_length: None,
         })
     }
 
@@ -239,6 +262,7 @@ impl SubjectNames {
             defline_thrown: false,
             unloaded: false,
             lookup_throws: None,
+            given_length: None,
         }
     }
 
@@ -308,6 +332,7 @@ impl SubjectNames {
             defline_thrown: false,
             unloaded: false,
             lookup_throws: None,
+            given_length: None,
         }
     }
 }

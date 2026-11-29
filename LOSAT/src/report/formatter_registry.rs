@@ -211,9 +211,8 @@ enum ConfigFile {
     /// report's `./.ncbirc`, none that opens (each read makes an empty registry and posts nothing).
     #[default]
     Absent,
-    /// The file `path` and its read (`m_Reg`), with the posts of the read (`registry_posts`).
+    /// The read (`m_Reg`), with the posts of the read (`registry_posts`).
     Read {
-        path: std::ffi::OsString,
         registry: RegistryRead,
         posts: Vec<u8>,
     },
@@ -246,26 +245,18 @@ impl ConfigFile {
         }
     }
 
-    /// The file `path` of the read `registry` (`read_stream`) while `program` (in lower case)
-    /// runs. `Err(what)` for a file that LOSAT refuses (completing `the registry file <path>
-    /// ...`): one with `[NCBI] .Inherits` (NCBI then reads the files it names, which LOSAT's
-    /// registry reads refuse elsewhere too).
-    fn of(
-        program: &str,
-        path: std::ffi::OsString,
-        mut registry: RegistryRead,
-    ) -> Result<Self, String> {
+    /// The read `registry` (`read_stream`) while `program` (in lower case) runs. `Err(what)` for
+    /// a file that LOSAT refuses (completing `the registry file <path> ...`): one with `[NCBI]
+    /// .Inherits` (NCBI then reads the files it names, which LOSAT's registry reads refuse
+    /// elsewhere too).
+    fn of(program: &str, mut registry: RegistryRead) -> Result<Self, String> {
         if registry.last_value("NCBI", ".Inherits").is_some() {
             return Err("sets [NCBI] .Inherits".to_string());
         }
         let posts = registry_posts(&registry, program);
         Ok(match registry.error.take() {
             Some(exception) => ConfigFile::Throws { posts, exception },
-            None => ConfigFile::Read {
-                path,
-                registry,
-                posts,
-            },
+            None => ConfigFile::Read { registry, posts },
         })
     }
 }
@@ -308,7 +299,7 @@ impl FormatterNcbirc {
     ) -> Result<Self, String> {
         let file = read.and_then(|read| match read {
             None => Ok(ConfigFile::Absent),
-            Some(registry) => ConfigFile::of(program, CWD_NCBIRC.into(), registry),
+            Some(registry) => ConfigFile::of(program, registry),
         });
         file.map(FormatterNcbirc).map_err(|what| {
             format!(
@@ -348,69 +339,59 @@ impl FormatterNcbirc {
 }
 
 /// The registry of NCBI's id links with `-html` (`CAlignFormatUtil::InitConfig`, `m_Reg`,
-/// `m_Protocol`, `m_geturl_debug_flag`): one per run, made only with `-html` (`InitConfig::read`,
-/// which reads the file at once so that LOSAT's refusals come before the first byte), and used
-/// where NCBI calls `InitConfig`: at each id URL of the report (`map_protocol`, `local_id_url`),
-/// never by the organism report. The effects of a call, the posts and the `GETURL_DEBUG` line of
-/// the run's first (`call_posts`) and the exception of a malformed file at every call, happen at
-/// the id URL's place in the report, as in NCBI (line RG T4 probes `env_geturl`, `cfg.*`: a
-/// malformed file fails only with hits, rc 255): the exception is the call's result, the text is
-/// written by the report's writer where the call comes in the report (`html_ids::HtmlPost`).
+/// `m_Protocol`): one per run, made only with `-html` (`InitConfig::read`, which reads the file
+/// at once so that LOSAT's refusals come before the first byte), and used where NCBI calls
+/// `InitConfig`: at each id URL of the report (`map_protocol`, `local_id_url`), never by the
+/// organism report. The effects of a call, the posts of the run's first (`call_posts`) and the
+/// exception of a malformed file at every call, happen at the id URL's place in the report, as in
+/// NCBI (line RG T4 probes `cfg.*`: a malformed file fails only with hits, rc 255): the exception
+/// is the call's result, the text is written by the report's writer where the call comes in the
+/// report (`html_ids::HtmlPost`). `GETURL_DEBUG` is ignored
+/// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[derive(Debug)]
 pub(crate) struct InitConfig {
     file: ConfigFile,
-    /// `GETURL_DEBUG` is set (to any value, the empty one too).
-    debug: bool,
-    /// By the report's place among the search's formats, whether it has written the posts and the
-    /// `GETURL_DEBUG` line of a `Read`, those of its first call (`call_posts`).
+    /// By the report's place among the search's formats, whether it has written the posts of a
+    /// `Read`, those of its first call (`call_posts`).
     reported: std::sync::Mutex<Vec<bool>>,
 }
 
 impl InitConfig {
     /// The registry of the run of `program` (in lower case, as NCBI's posts name it), from the
-    /// environment (`FMTCFG`, `NCBI`, `GETURL_DEBUG`) and the current directory: the file that
-    /// `init_config_path` finds, read as NCBI's formatter reads its files (`read_stream`). A file
-    /// that does not open is read as an empty registry, which NCBI keeps (`m_Reg`) and names in the
-    /// `GETURL_DEBUG` line (NCBI BLAST+ 2.17.0, line RG T4a2 fix round 2, probes
-    /// `T/t4/fix2/out/c1.noperm.*`: mode 000, rc 0, `REGISTRY: .ncbirc`, the default links). LOSAT
-    /// refuses what `read_stream` refuses and a file with `[NCBI] .Inherits` (`CNcbiRegistry`
-    /// reads the files it names, which LOSAT's registry reads refuse elsewhere too); `what`
-    /// completes `the registry file <path> ...`.
+    /// environment (`FMTCFG`, `NCBI`) and the current directory: the file that `init_config_path`
+    /// finds, read as NCBI's formatter reads its files (`read_stream`). A file that does not open
+    /// is read as an empty registry, which NCBI keeps (`m_Reg`). LOSAT refuses what `read_stream`
+    /// refuses and a file with `[NCBI] .Inherits` (`CNcbiRegistry` reads the files it names, which
+    /// LOSAT's registry reads refuse elsewhere too); `what` completes `the registry file <path> ...`.
     pub(crate) fn read(program: &str) -> Result<Self, String> {
         let path = init_config_path(
             std::env::var_os("FMTCFG").as_deref(),
             std::env::var_os("NCBI").as_deref(),
             &|path| path.is_file(),
         );
-        Self::read_file(program, path, std::env::var_os("GETURL_DEBUG").is_some())
+        Self::read_file(program, path)
     }
 
-    /// `read` of the file `path` that `init_config_path` found (`None`: none), `debug`:
-    /// `GETURL_DEBUG` is set.
-    fn read_file(
-        program: &str,
-        path: Option<std::ffi::OsString>,
-        debug: bool,
-    ) -> Result<Self, String> {
+    /// `read` of the file `path` that `init_config_path` found (`None`: none).
+    fn read_file(program: &str, path: Option<std::ffi::OsString>) -> Result<Self, String> {
         let file = path.map(|path| {
             let read = read_stream(path.as_ref()).map(Option::unwrap_or_default);
             (path, read)
         });
-        Self::of_read(program, file, debug)
+        Self::of_read(program, file)
     }
 
     /// `read` of the file `file` (its path as NCBI names it and its read, `read_stream`; `None`:
-    /// no file), `debug`: `GETURL_DEBUG` is set.
+    /// no file).
     pub(crate) fn of_read(
         program: &str,
         file: Option<(std::ffi::OsString, Result<RegistryRead, String>)>,
-        debug: bool,
     ) -> Result<Self, String> {
         let file = match file {
             None => ConfigFile::Absent,
             Some((path, read)) => {
                 let shown = std::path::Path::new(&path).display().to_string();
-                read.and_then(|registry| ConfigFile::of(program, path, registry))
+                read.and_then(|registry| ConfigFile::of(program, registry))
                     .map_err(|what| {
                         format!(
                             "the registry file {shown} {what}, which NCBI BLAST+'s -html links read (FMTCFG, NCBI); this is not supported by LOSAT"
@@ -420,7 +401,6 @@ impl InitConfig {
         };
         Ok(InitConfig {
             file,
-            debug,
             reported: Default::default(),
         })
     }
@@ -430,11 +410,10 @@ impl InitConfig {
     pub(crate) fn of(
         program: &str,
         file: Option<(std::ffi::OsString, Vec<u8>)>,
-        debug: bool,
     ) -> Result<Self, String> {
         use crate::blastinput::ncbi_registry::{read_registry, Layer};
         let file = file.map(|(path, bytes)| (path, read_registry(&bytes, Layer::SystemWide)));
-        Self::of_read(program, file, debug)
+        Self::of_read(program, file)
     }
 
     /// `InitConfig()` where `m_Reg` is null, then `m_Reg`: the registry (`None`: no file), or for a
@@ -444,24 +423,21 @@ impl InitConfig {
         self.file.registry()
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3410-3412
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3383-3415
     /// What one call of `InitConfig` (an id URL, `map_protocol`) by the report of the search's
     /// `report`th format writes, where the report reaches it: the posts of the read, to the run's
-    /// diagnostics, and with `GETURL_DEBUG` the line `REGISTRY: <path>`, which NCBI writes to the
-    /// process's standard error itself, not as a post (`QueryWarnings::html_stderr_line`: with
-    /// tblastx's `-logfile` the posts go to the file and the line stays on the terminal). The first
-    /// call of a report that reads a file writes both, its later calls nothing (`m_Reg` is set); a
-    /// file whose read throws posts at every call (before its exception, `registry`). NCBI's
-    /// `m_Reg` is a static of the process, and each report writes what a run of its format alone
-    /// writes, so each report of a library call of several formats has its first call (line RG
-    /// T4a2 fix round 2, review c C3 = review d D5: formats 0 and 0); the command line has one. The
-    /// report's writer asks it in the report's order, so the first call is the report's first id
-    /// URL also where the parts of the report are formatted on threads
-    /// (`x_pairwise_par::write_parallel`).
-    pub(crate) fn call_posts(&self, report: usize) -> (Vec<u8>, Vec<u8>) {
+    /// diagnostics. The first call of a report that reads a file writes them, its later calls
+    /// nothing (`m_Reg` is set); a file whose read throws posts at every call (before its
+    /// exception, `registry`). NCBI's `m_Reg` is a static of the process, and each report writes
+    /// what a run of its format alone writes, so each report of a library call of several formats
+    /// has its first call (line RG T4a2 fix round 2, review c C3 = review d D5: formats 0 and 0);
+    /// the command line has one. The report's writer asks it in the report's order, so the first
+    /// call is the report's first id URL also where the parts of the report are formatted on
+    /// threads (`x_pairwise_par::write_parallel`).
+    pub(crate) fn call_posts(&self, report: usize) -> Vec<u8> {
         match &self.file {
-            ConfigFile::Absent => Default::default(),
-            ConfigFile::Read { path, posts, .. } => {
+            ConfigFile::Absent => Vec::new(),
+            ConfigFile::Read { posts, .. } => {
                 let mut reported = self
                     .reported
                     .lock()
@@ -470,17 +446,11 @@ impl InitConfig {
                     reported.resize(report + 1, false);
                 }
                 if std::mem::replace(&mut reported[report], true) {
-                    return Default::default();
+                    return Vec::new();
                 }
-                let mut line = Vec::new();
-                if self.debug {
-                    line.extend_from_slice(b"REGISTRY: ");
-                    line.extend_from_slice(path.as_encoded_bytes());
-                    line.push(b'\n');
-                }
-                (posts.clone(), line)
+                posts.clone()
             }
-            ConfigFile::Throws { posts, .. } => (posts.clone(), Vec::new()),
+            ConfigFile::Throws { posts, .. } => posts.clone(),
         }
     }
 

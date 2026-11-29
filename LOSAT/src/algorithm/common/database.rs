@@ -5572,20 +5572,24 @@ pub(crate) struct TaxdbRun {
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
 /// run's, [`TaxdbRun::note_loaded`], or a stop's copy, [`TaxdbRun::loads_at_stop`]): its sequences
 /// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
-/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither;
-/// the one producer of a record's notes of batches.
+/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither,
+/// and the order of the walk of the batch's loads where one ran (`order`,
+/// `report::db_subject::WalkOrder`); the one producer of a record's notes of batches.
 fn note_batch<'s>(
     record: &mut crate::report::db_subject::ScopeRecord,
     batch: usize,
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
-    held: &[&crate::report::db_subject::HeldLoad],
+    (held, order): (
+        &[&crate::report::db_subject::HeldLoad],
+        Option<crate::report::db_subject::WalkOrder<'_>>,
+    ),
 ) {
     let parsed: Vec<&crate::report::db_subject::ParsedSubject> = subjects
         .into_iter()
         .filter_map(|subject| subject.parsed)
         .collect();
     if !parsed.is_empty() || !held.is_empty() {
-        record.note_with(batch, parsed, held);
+        record.note_with(batch, parsed, held, order);
     }
 }
 
@@ -7006,19 +7010,24 @@ impl TaxdbRun {
             &mut self.loaded.write().expect("the run's record"),
             batch,
             subjects(),
-            &[],
+            (&[], None),
         );
     }
 
     /// [`TaxdbRun::note_loaded`] with the loads of the batch that NCBI's places answered before
     /// the lookup with another sequence than its (`held`, the walk's
     /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
-    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1).
+    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
+    /// the walk of the batch's loads (`order`: `report::db_subject::WalkIds::order`), which tells
+    /// which of the batch's sequences registered a handle last (line DBID ord-hold).
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
         batch: usize,
         subjects: impl FnOnce() -> I,
-        held: &[&crate::report::db_subject::HeldLoad],
+        (held, order): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkOrder<'_>>,
+        ),
     ) where
         I: IntoIterator<Item = PrefetchSubject<'s>>,
     {
@@ -7026,7 +7035,7 @@ impl TaxdbRun {
             &mut self.loaded.write().expect("the run's record"),
             batch,
             subjects(),
-            held,
+            (held, order),
         );
     }
 
@@ -7052,7 +7061,7 @@ impl TaxdbRun {
             while let Some((_, subject)) = before.next_if(|(next, _)| *next == batch) {
                 subjects.push(subject);
             }
-            note_batch(&mut copy, batch, subjects, &[]);
+            note_batch(&mut copy, batch, subjects, (&[], None));
         }
         self.loads_of(&std::sync::Arc::new(std::sync::RwLock::new(copy)), None)
     }
@@ -9828,14 +9837,21 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     Ok(posts)
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-318
 /// The subjects `subjects` of a query batch's prefetch (BLASTN's and TBLASTX's, whose
 /// Seq-aligns can flip, [`PrefetchSubject::flipped`]) with what the prefetch gives for each
 /// Seq-align id in the run's one walk (`run`, `RunLoads::prefetched` after the run's record on
-/// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`].
+/// `taxdb`, [`TaxdbRun::loads_before`]), for [`batch_prefetch`]. The walk is of the batch's own
+/// scope (`queries`' batch: its first query in the call, as the record names it,
+/// [`TaxdbRun::note_loaded`]): NCBI's batch loop resets the scope after each batch, so the
+/// prefetch never finds the batch before's places (only outfmt 5's run keeps one scope), and the
+/// walk's order of the batch's loads is the one that the record of the batch takes (line DBID
+/// ord-hold, `report::db_subject::WalkOrder`).
 pub(crate) fn walk_prefetch<'s>(
     taxdb: &TaxdbRun,
     run: &crate::report::db_subject::RunLoads,
     subjects: &[PrefetchSubject<'s>],
+    queries: &PrefetchQueries<'_>,
 ) -> Vec<PrefetchSubject<'s>> {
     // Each sequence once (TBLASTX gives one for each HSP).
     let set: std::collections::BTreeMap<usize, &crate::report::db_subject::ParsedSubject> =
@@ -9843,7 +9859,7 @@ pub(crate) fn walk_prefetch<'s>(
             .iter()
             .filter_map(|subject| Some((subject.ordinal as usize, subject.parsed?)))
             .collect();
-    let answers = run.prefetched(taxdb.loads_before(None), set);
+    let answers = run.prefetched(taxdb.loads_before(Some(queries.error_query)), set);
     subjects
         .iter()
         .map(|&subject| PrefetchSubject {
@@ -10399,8 +10415,9 @@ enum LoadBeforeStop {
 }
 
 /// The most distinct Seq-align ids that NCBI's prefetch loads in one map of Seq-id handles
-/// (`CScope_Impl::GetBioseqHandles`, cited at [`load_before_stop`]).
-const PREFETCH_ONE_MAP_IDS: usize = 200;
+/// (`CScope_Impl::GetBioseqHandles`, cited at [`load_before_stop`]; the walk's pieces,
+/// `report::db_subject::PASS_ONE_PIECE_IDS`).
+const PREFETCH_ONE_MAP_IDS: usize = crate::report::db_subject::PASS_ONE_PIECE_IDS;
 
 /// The key of the Seq-id handle of the Seq-align id of `subject` in NCBI's map of a batch's loads:
 /// its position among handles of different `m_Packed` (`seqid::mask_handle::mask_handle_order`)

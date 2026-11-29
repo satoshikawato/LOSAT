@@ -382,10 +382,15 @@ impl QueryScope {
         ) {
             return Err(refusal);
         }
-        // `duplicate_id` keeps the version's kind of two BLASTN queries only.
-        let mut other_form = false;
+        // `duplicate_id` keeps the version's kind of two BLASTN queries only. The scope keeps the
+        // `kind_keys` of every id, as `add_ids` does: by them a database sequence's id that matches
+        // a query weakly (`id_scope::weak_keys`) finds it.
+        let (mut other_form, mut kinds) = (false, Vec::new());
         for id in ids {
             other_form |= self.add_version_form(id);
+            kinds.clear();
+            crate::seqid::id_scope::kind_keys(id, &mut kinds);
+            self.keys.extend(kinds.iter().copied());
         }
         self.note_first(ids, record);
         Ok(other_form)

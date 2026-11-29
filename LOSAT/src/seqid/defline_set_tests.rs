@@ -493,11 +493,11 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         let mut weak = Vec::new();
         crate::seqid::id_scope::weak_keys(id, &mut weak);
         if let ParsedSeqId::Pir(t) = id {
+            // A `pir` accession alone finds the name of an id with nothing else (`eOnlyName`).
             let accession = t.accession.as_deref().unwrap();
-            assert_eq!(
-                weak.last(),
-                Some(&kind(label(b"name kind"), false, accession))
-            );
+            let mut hasher = std::hash::DefaultHasher::new();
+            (label(b"only name"), up(accession).as_slice()).hash(&mut hasher);
+            assert_eq!(weak.last(), Some(&hasher.finish()));
         }
     }
 }

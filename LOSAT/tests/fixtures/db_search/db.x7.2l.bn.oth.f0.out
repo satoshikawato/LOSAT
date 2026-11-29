@@ -1,0 +1,75 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: User specified sequence set (Input: tests/db_search/x72l/sn_pir.fa).
+           2 sequences; 960 total letters
+
+
+
+Query= pir||KCPIR8 q x72l
+
+Length=480
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+pir|KCPIR7| x72l subject                                              665     0.0  
+
+
+>pir|KCPIR7| x72l subject
+Length=360
+
+ Score = 665 bits (360),  Expect = 0.0
+ Identities = 360/360 (100%), Gaps = 0/360 (0%)
+ Strand=Plus/Plus
+
+Query  1    TTCAACTCTATCGAATGCTACCACGCTGAACACAAACGTAAAGTTTGCATGACCCAGCTG  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  1    TTCAACTCTATCGAATGCTACCACGCTGAACACAAACGTAAAGTTTGCATGACCCAGCTG  60
+
+Query  61   ATCATCATGACCACCGGTAAATGGCGTGAACACATGACCGCTTTCGAAGACCACCCGTGG  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  61   ATCATCATGACCACCGGTAAATGGCGTGAACACATGACCGCTTTCGAAGACCACCCGTGG  120
+
+Query  121  TCTTTCTGGGGTCTGTGCTGCGAAAAAGTTCAGGGTATCCCGCCGACCGAACGTGAACAC  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  121  TCTTTCTGGGGTCTGTGCTGCGAAAAAGTTCAGGGTATCCCGCCGACCGAACGTGAACAC  180
+
+Query  181  TGGCACCAGATCGACCTGTGCTCTGCTATGGTTGCTGACTGCTACTACGTTTGGGACAAC  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  181  TGGCACCAGATCGACCTGTGCTCTGCTATGGTTGCTGACTGCTACTACGTTTGGGACAAC  240
+
+Query  241  GTTAACACCTGCCTGGTTTACGACGGTGACTACATGTTCGGTCAGTGGCCGTCTAAACAG  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  241  GTTAACACCTGCCTGGTTTACGACGGTGACTACATGTTCGGTCAGTGGCCGTCTAAACAG  300
+
+Query  301  GGTTACCCGTCTCACGCTCAGGTTACCCTGTTCCCGGTTTACCAGATGACCTGGCCGCCG  360
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  301  GGTTACCCGTCTCACGCTCAGGTTACCCTGTTCCCGGTTTACCAGATGACCTGGCCGCCG  360
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 438048
+
+
+  Database: User specified sequence set (Input: tests/db_search/x72l/sn_pir.fa).
+    Posted date:  Unknown
+  Number of letters in database: 960
+  Number of sequences in database:  2
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

@@ -6320,16 +6320,11 @@ fn blastp_xml_failing_query(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2399
 /// psiblast's XML2 and JSON documents (outfmt 13 to 16) against a database, whose reports NCBI
 /// holds (`blast_xml2::reports_held`) and makes at the next query's first result, after that
-/// query's search and prefetch, or at the epilog: LOSAT's refusals before the search.
-///
-/// - A database whose loads write texts or throw (a damaged taxonomy database on the search path,
-///   `BlastpDatabase::loads_write_texts`): NCBI writes the texts of the held report's loads there,
-///   after the next query's (or none, where that query's prefetch stops the run first), while
-///   LOSAT's loads write them where it makes the report (probe corpus `ht` of line PS item
-///   PS15b-4: the lists `multidb/ldl multidb/ldp` with `btd_empty`).
-/// - Of FASTA queries, made after NCBI drops each query from its scope
-///   (`blast_xml2::queries_dropped`): a searched query `queries` whose Seq-id the database holds
-///   (`report::query_bioseq::refuse_found_dropped_query`).
+/// query's search and prefetch, or at the epilog (where LOSAT makes the held report's loads and
+/// writes their texts too, `BlastpDatabase::held_arrival`): LOSAT's refusal before the search of
+/// FASTA queries, made after NCBI drops each query from its scope
+/// (`blast_xml2::queries_dropped`), a searched query `queries` whose Seq-id the database holds
+/// (`report::query_bioseq::refuse_found_dropped_query`).
 #[cold]
 #[inline(never)]
 fn refuse_held_xml2_reports(
@@ -6352,16 +6347,6 @@ fn refuse_held_xml2_reports(
     });
     if !xml2 || !crate::report::blast_xml2::reports_held(false, iterative) {
         return Ok(());
-    }
-    if database.loads_write_texts() {
-        anyhow::bail!(
-            "-outfmt 13 to 16 against a database with a damaged taxonomy database on the search \
-             path (its lookups write messages or fail): NCBI BLAST+ makes the XML2 and JSON \
-             report of a query when the next query's first result arrives or at the end of the \
-             run, and writes those messages as it loads the report's sequences there; this is \
-             not supported by LOSAT's {}",
-            args.app.name()
-        );
     }
     if !crate::report::blast_xml2::queries_dropped(false, iterative, args.psi_search.is_none()) {
         return Ok(());

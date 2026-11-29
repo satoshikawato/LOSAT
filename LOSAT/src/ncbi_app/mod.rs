@@ -279,6 +279,21 @@ impl Diag<'_> {
         let _ = stderr.flush();
     }
 
+    /// The C++ runtime's text before `std::terminate` aborts NCBI's program
+    /// (`report::ostream::TERMINATE_TEXT`): written to the standard error stream itself (C's
+    /// `stderr`), not to the target of `-logfile`, without `cerr`'s tie, also after a failed write
+    /// of `cerr` (NCBI BLAST+ 2.17.0's blast_formatter with `-logfile` and a failed tabular report:
+    /// the text on the standard error, the posts in the file; probes of line RG item T8b merge 3).
+    /// Nothing after a closed pipe ended the run (`closed`).
+    pub(crate) fn runtime_text(&mut self, text: &[u8]) {
+        if self.closed {
+            return;
+        }
+        let mut stderr = self.noted();
+        let _ = stderr.write_all(text);
+        let _ = stderr.flush();
+    }
+
     /// LOSAT's refusal: a line on the standard error stream itself, not on the target of
     /// `-logfile` (NCBI has no text for it, and `-logfile /dev/null` must not hide it: as the
     /// searches' refusals, line RG DECISIONS 32), exit status 1.
@@ -534,8 +549,7 @@ pub(crate) type Body = fn(
 // configuration before the arguments are read; cited at `ApplicationStart`)
 /// The run of `tool` with `words`, its standard input `input`, its output on `out` and its
 /// errors on `err`; the exit status. The library API's run, which runs NCBI's application start
-/// of this process as the command line's entry does (`ApplicationStart::of_process`): the usage
-/// report's messages go to `err` at once.
+/// of this process as the command line's entry does (`ApplicationStart::of_process`).
 ///
 /// The order is NCBI's: the diagnostic file of `-logfile` is opened first (append; stderr when
 /// it cannot be opened), then `-version` and the full versions are read (the first one is
@@ -556,15 +570,6 @@ pub(crate) fn run_with(
     body: Body,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = err.write_all(text.as_bytes());
-        }
-        Err(reason) => {
-            let _ = writeln!(err, "Error: {reason}");
-            return 1;
-        }
-    }
     run_app(
         tool,
         words,
@@ -589,15 +594,6 @@ pub(crate) fn run_in(
     body: Body,
 ) -> i32 {
     let start = ApplicationStart::of_process(tool.program, words);
-    match start.usage_report() {
-        Ok(text) => {
-            let _ = err.write_all(text.as_bytes());
-        }
-        Err(reason) => {
-            let _ = writeln!(err, "Error: {reason}");
-            return 1;
-        }
-    }
     run_app(
         tool,
         words,
@@ -726,14 +722,13 @@ impl Write for TiedOut<'_, '_> {
     }
 }
 
-/// The run of `run`, `run_with` and `run_in` after the application start `start` (whose usage
-/// report's messages the caller has written), with the writer of NCBI's XML of `-xmlhelp` that the
-/// command line's `run` has (`xml_help`); the library API's run has none and refuses `-xmlhelp`
-/// (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the library does not carry the XML. The
-/// run's files go to `files`: the file of `-logfile` and the files that the program opens by name
-/// (`Args::files`), through the run's `OpenFiles`. `command_line`: the run is the command line's
-/// process (`run`), whose standard output and `-out` are NCBI's streams tied to its standard error
-/// (`OpenFiles::of_command_line`).
+/// The run of `run`, `run_with` and `run_in` after the application start `start`, with the writer
+/// of NCBI's XML of `-xmlhelp` that the command line's `run` has (`xml_help`); the library API's
+/// run has none and refuses `-xmlhelp` (`cli::xml_help_refusal`, line RG DECISIONS E2x-1), so the
+/// library does not carry the XML. The run's files go to `files`: the file of `-logfile` and the
+/// files that the program opens by name (`Args::files`), through the run's `OpenFiles`.
+/// `command_line`: the run is the command line's process (`run`), whose standard output and `-out`
+/// are NCBI's streams tied to its standard error (`OpenFiles::of_command_line`).
 fn run_app(
     tool: &'static Tool,
     words: &[OsString],
@@ -743,8 +738,6 @@ fn run_app(
     files: &RunFiles,
     command_line: bool,
 ) -> i32 {
-    // NCBI's application start (`ncbi_environment::ApplicationStart`): the file of `-logfile`
-    // gets the usage report's messages when NCBI opens it, before `-version`.
     // The files that the run opens by name, which end when the run ends (`OpenFiles`).
     let files = OpenFiles::new(files);
     let files = if command_line {
@@ -760,8 +753,7 @@ fn run_app(
                 tool.refusal_name,
             ))
         }
-        Ok(ToolLog::Target(mut target)) => {
-            start.write_log_setup(&mut target, err);
+        Ok(ToolLog::Target(target)) => {
             if command_line {
                 run_app_target(
                     tool,
@@ -801,9 +793,6 @@ fn run_app(
                 shared.borrow_mut().write_log(text);
             };
             let tie_stdout = || shared.borrow_mut().flush_held();
-            if let Ok(text) = start.usage_report() {
-                write_stdout(text.as_bytes());
-            }
             let mut shared_out = SharedOut(&shared);
             let status = run_app_target(
                 tool,

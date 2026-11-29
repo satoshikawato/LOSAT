@@ -1578,15 +1578,19 @@ fn the_identities_of_a_seq_align_as_ncbi_reads_them() {
     use super::seqalign::{read_num_ident, seq_align_num_ident};
     use crate::report::record::ProgramType;
     let psiblast = Some(ProgramType::PsiBlast);
+    let deltablast = Some(ProgramType::DeltaBlast);
     assert_eq!(read_num_ident(66, None), 66);
     assert_eq!(read_num_ident(0, None), 0);
     assert_eq!(read_num_ident(-1, None), -1);
     assert_eq!(read_num_ident(0, psiblast), -1);
     assert_eq!(read_num_ident(5, psiblast), 5);
+    assert_eq!(read_num_ident(0, deltablast), -1);
+    assert_eq!(read_num_ident(5, deltablast), 5);
     assert_eq!(read_num_ident(0, Some(ProgramType::PsiTblastn)), 0);
     assert_eq!(read_num_ident(i64::from(i32::MAX) + 1, None), i32::MAX);
     // The score the Seq-annot formats write: none where XML's `catch` reads -1.
     assert_eq!(seq_align_num_ident(0, psiblast), None);
+    assert_eq!(seq_align_num_ident(0, deltablast), None);
     assert_eq!(seq_align_num_ident(0, Some(ProgramType::RpsBlast)), Some(0));
     assert_eq!(seq_align_num_ident(-1, None), None);
 }
@@ -1630,6 +1634,12 @@ fn pssm_searches_name_their_type_and_psiblast_omits_zero_identities() {
     assert!(!psiblast.contains("num_ident"), "{psiblast}");
     let psiblast_ident = write(Some(ProgramType::PsiBlast), Program::Blastp, 7);
     assert!(psiblast_ident.contains("num_ident"), "{psiblast_ident}");
+    let deltablast = write(Some(ProgramType::DeltaBlast), Program::Blastp, 0);
+    assert!(deltablast.contains("str \"deltablast\""), "{deltablast}");
+    assert!(deltablast.contains("int 14"), "{deltablast}");
+    assert!(!deltablast.contains("num_ident"), "{deltablast}");
+    let deltablast_ident = write(Some(ProgramType::DeltaBlast), Program::Blastp, 7);
+    assert!(deltablast_ident.contains("num_ident"), "{deltablast_ident}");
     let blastp = write(None, Program::Blastp, 0);
     assert!(blastp.contains("str \"blastp\""), "{blastp}");
     assert!(blastp.contains("num_ident"), "{blastp}");

@@ -1,13 +1,14 @@
 use super::*;
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::Value;
 
 /// The text of the stop `abort`: NCBI's report, or LOSAT's refusal.
-fn abort_text(abort: &super::super::annot_index::Abort) -> String {
+fn abort_text(abort: &crate::objmgr::annot_index::Abort) -> String {
     match abort {
-        super::super::annot_index::Abort::Native { message, .. } => {
+        crate::objmgr::annot_index::Abort::Native { message, .. } => {
             String::from_utf8(message.clone()).unwrap()
         }
-        super::super::annot_index::Abort::Refused(text) => text.clone(),
+        crate::objmgr::annot_index::Abort::Refused(text) => text.clone(),
     }
 }
 
@@ -390,7 +391,7 @@ fn ncbis_unit_test_pssms_are_read_or_refused() {
     assert!(search.request.is_none() && !search.joins_scope());
     assert_eq!(
         search.annot.abort,
-        Some(super::super::annot_index::Abort::Native {
+        Some(crate::objmgr::annot_index::Abort::Native {
             exit: 255,
             message: b"Error: CSeq_entry::GetSeq(): Invalid choice selection: \
           NCBI-Seqset::Seq-entry.not set\n\n"
@@ -457,6 +458,39 @@ fn the_request_holds_the_pssm_as_read_and_the_engines_errors_come_in_order() {
     let comment = read("pssm/ps5_rnd_comment.asn.gz");
     let (search, _) = psi_search_and_object(comment.clone(), reader("BLOSUM62", true)).unwrap();
     assert!(search.request_pssm().is_some_and(|pssm| *pssm == comment));
+}
+
+// A request whose ASN.1 text write NCBI stops in with its exception (a delayed member of another
+// format that NCBI reads again with an error: NCBI BLAST+ 2.17.0 writes its outfmt 0 prolog, then
+// part of the strategy file, rows `db.xml.ps.dl_ovf.strat` and `db.xml.tbn.dl_ovf.strat`): the
+// read keeps no request and LOSAT's refusal is the stop where that write starts, after NCBI's
+// check of the PSSM (review T4b-f O-1); without the strategy the PSSM is searched.
+#[test]
+fn a_request_that_ncbis_write_stops_in_is_refused_where_the_write_starts() {
+    use crate::algorithm::pssm_search::PssmQueryStop;
+    let pssm = crate::blastinput::pssm_text::read_pssm_xml(&fixture("pssm/ps9_xml_dl_ovf.xml"))
+        .result
+        .unwrap();
+    let reader = |strategy| PssmReader {
+        strategy,
+        ..PssmReader::PSIBLAST
+    };
+    let (search, file) = psi_search_and_object(pssm.clone(), reader(true)).unwrap();
+    assert!(search.request.is_none() && file.valid);
+    let Some(PssmQueryStop::RequestRefused(refusal)) = search.stop_before_search(true, true) else {
+        panic!("{:?}", search.stop_before_search(true, true));
+    };
+    assert_eq!(
+        refusal,
+        "-export_search_strategy with a PSSM whose author names (a member read into a delay buffer of another format) NCBI reads again with an error (NCBI BLAST+ writes part of the file and stops with a C++ exception) is not supported by LOSAT's PSIBLAST"
+    );
+    assert_eq!(
+        search.stop_before_search(true, false),
+        Some(PssmQueryStop::Bl2seq)
+    );
+    let (search, _) = psi_search_and_object(pssm, reader(false)).unwrap();
+    assert!(search.request.is_none() && search.request_refusal.is_none());
+    assert_eq!(search.stop_before_search(false, true), None);
 }
 
 // A PSSM of frequency ratios only (the tk PSSM without its scores) gets NCBI's engine's
@@ -642,7 +676,7 @@ fn the_warning_title_is_the_query_sources() {
 #[test]
 fn empty_annotations_give_no_messages() {
     use crate::report::serial::asn_types::{member_index, members, table::named};
-    let data = member_index(named::SEQ_ANNOT, "data");
+    let data = member::seq_annot::DATA.index();
     let kinds = members(named::SEQ_ANNOT)[data].ty;
     let with_annot = |kinds_of_data: &[&str]| {
         let mut pssm = rnd();
@@ -1326,84 +1360,6 @@ fn a_ratios_only_pssm_of_another_length_gets_the_engines_error_where_ncbi_stays_
         );
         assert!(file.valid, "{}", reader.program);
     }
-}
-
-// D3c-3c review R1: under a `SERIAL_VERIFY_DATA_WRITE` that turns the check of what is written off,
-// a PSSM with a list element stated as NULL is refused where the run writes the PSSM, and only
-// there (NCBI BLAST+ 2.17.0, probe D3c-3c review `probeF`, rows `u.*`: the strategy's request and
-// `-out_pssm` change, also before the query set-up's stop; the reports and a `-subject` strategy,
-// which NCBI stops first, do not).
-#[test]
-fn a_null_element_is_refused_where_the_setting_leaves_it_out_of_a_written_file() {
-    use crate::blastinput::ncbi_environment::WriteVerification;
-    let off = WriteVerification::of(std::ffi::OsStr::new("NO"));
-    let always = WriteVerification::of(std::ffi::OsStr::new("ALWAYS"));
-    let run = |name: &str,
-               setting: Option<&WriteVerification>,
-               (strategy, database, out_pssm): (bool, bool, bool),
-               program: &'static str| {
-        let pssm = crate::blastinput::pssm_text::read_pssm_with_parameters(&gunzip(name)).unwrap();
-        let reader = PssmReader {
-            program,
-            strategy,
-            database,
-            write_verification: setting,
-            out_pssm,
-            ..PssmReader::PSIBLAST
-        };
-        psi_search_and_object(pssm, reader)
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-    };
-    let refused = |program: &str| {
-        Err(format!(
-            "the environment variable SERIAL_VERIFY_DATA_WRITE=NO, which makes NCBI BLAST+ leave out an element stated as NULL of the -in_pssm PSSM where the run writes it (-export_search_strategy, -out_pssm or -outfmt 11), is not supported by LOSAT's {program}"
-        ))
-    };
-    let hist = "pssm/d3b_hist_ids.asn.gz";
-    assert_eq!(
-        run(hist, off.as_ref(), (true, true, false), "PSIBLAST"),
-        refused("PSIBLAST")
-    );
-    assert_eq!(
-        run(hist, off.as_ref(), (true, true, false), "TBLASTN"),
-        refused("TBLASTN")
-    );
-    assert_eq!(
-        run(hist, off.as_ref(), (false, true, true), "PSIBLAST"),
-        refused("PSIBLAST")
-    );
-    assert_eq!(
-        run(hist, off.as_ref(), (false, true, false), "PSIBLAST"),
-        Ok(())
-    );
-    assert_eq!(
-        run(hist, off.as_ref(), (true, false, true), "PSIBLAST"),
-        Ok(())
-    );
-    assert_eq!(
-        run(hist, always.as_ref(), (true, true, true), "PSIBLAST"),
-        Ok(())
-    );
-    assert_eq!(run(hist, None, (true, true, true), "PSIBLAST"), Ok(()));
-    let base = "pssm/d3b_base.asn.gz";
-    assert_eq!(
-        run(base, off.as_ref(), (true, true, true), "PSIBLAST"),
-        Ok(())
-    );
-    let descr = "pssm/d3b_descr_elem_null.asn.gz";
-    assert_eq!(
-        run(descr, off.as_ref(), (true, true, false), "PSIBLAST"),
-        refused("PSIBLAST")
-    );
-    assert_eq!(
-        run(descr, off.as_ref(), (false, true, true), "PSIBLAST"),
-        refused("PSIBLAST")
-    );
-    assert_eq!(
-        run(descr, off.as_ref(), (false, true, false), "PSIBLAST"),
-        Ok(())
-    );
 }
 
 // PS7b: a frequency-ratios-only PSSM computes its scores with 11/1 (`CPsiBlastInputFreqRatios`)

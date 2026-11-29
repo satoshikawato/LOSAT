@@ -29,7 +29,7 @@ const HELP: &str = include_str!("help.txt");
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1380-1386
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:1546-1559
-/// blastdbcheck as NCBI's application runs it (`ncbi_app`): BLAST's usage report, the arguments
+/// blastdbcheck as NCBI's application runs it (`ncbi_app`): the arguments
 /// of its XML (`ncbi_xmlhelp/blastdbcheck.xml`) and the prefix `blastdbcheck` on the diagnostics
 /// of its `Run` (`SetDiagPostPrefix`).
 static TOOL: Tool = Tool {

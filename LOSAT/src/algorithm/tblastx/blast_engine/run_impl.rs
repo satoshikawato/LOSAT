@@ -3542,6 +3542,18 @@ fn x_pipe_plan(
     plan
 }
 
+/// The reports `formats` as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`):
+/// its check (`check_found_queries`) and the holders (`database::reported_subjects`).
+fn found_writers(
+    formats: &[report::TblastxOutputFormat],
+) -> crate::report::query_bioseq::FoundWriters<'_> {
+    crate::report::query_bioseq::FoundWriters {
+        program: crate::blastinput::app::Program::Tblastx,
+        writers: formats.iter().map(|format| format.found_writer()).collect(),
+        search_reads: crate::report::query_bioseq::SearchReads::None,
+    }
+}
+
 /// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
 /// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
 /// run's searched query records; `input_records`, its input records, whole; `ranged`: a
@@ -3580,11 +3592,7 @@ fn check_found_queries(
         .iter()
         .map(|format| report::output_format(format.outfmt))
         .collect();
-    let writers = crate::report::query_bioseq::FoundWriters {
-        program: crate::blastinput::app::Program::Tblastx,
-        writers: formats.iter().map(|format| format.found_writer()).collect(),
-        search_reads: crate::report::query_bioseq::SearchReads::None,
-    };
+    let writers = found_writers(&formats);
     // The batch's searched queries (`start..end`), the scope's span.
     let record = |query: usize| {
         crate::report::query_bioseq::QueryRecordRef::of(
@@ -4983,7 +4991,7 @@ impl BatchReports<'_> {
                         &self.lengths.borrow(),
                         *stream,
                     ),
-                    (shown, prefetch_format),
+                    (shown, prefetch_format, &found_writers(&formats)),
                     (
                         super::super::database::after_throw(
                             outputs.formats.iter().map(|format| format.outfmt),

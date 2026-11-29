@@ -24,7 +24,18 @@ import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { asNative, downloadAll, folderOf, maskedFiles, nativeRun, treeOf, type Written } from './support/makeblastdb-native';
+import {
+  asNative,
+  downloadAll,
+  folderOf,
+  GI_MASK_INPUTS,
+  GI_MASK_MAKEBLASTDB,
+  giMaskQuery,
+  maskedFiles,
+  nativeRun,
+  treeOf,
+  type Written,
+} from './support/makeblastdb-native';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openSearch, paste, pickRun, result, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -332,11 +343,14 @@ function nativeMade(argv: readonly string[], inputs: ReadonlyMap<string, Buffer>
 /** `files` under `folder`: where "Use as Database (-db)" puts a run's database in Search (run<N>/, one folder per run). */
 const inFolder = (folder: string, files: ReadonlyMap<string, Buffer>) => [...files].map(([name, bytes]) => [`${folder}/${name}`, bytes] as const);
 
-/** The native search's outfmt `format` in a folder of `files` (the database that the browser made, and the query). */
-function nativeSearch(argv: readonly string[], files: ReadonlyMap<string, Buffer>, format: 0 | 6): string {
+/**
+ * The native search's outfmt `format` in a folder of `files` (the database that the browser made, and the query), with the
+ * environment variables `env` (`BLASTDB` of the command that the browser shows).
+ */
+function nativeSearch(argv: readonly string[], files: ReadonlyMap<string, Buffer>, format: 0 | 6, env: Readonly<Record<string, string>> = {}): string {
   const folder = folderOf(files);
   try {
-    const run = spawnSync(NATIVE!, [...argv, '-outfmt', String(format), '-num_threads', '1'], { cwd: folder, maxBuffer: 1 << 28 });
+    const run = spawnSync(NATIVE!, [...argv, '-outfmt', String(format), '-num_threads', '1'], { cwd: folder, env: { ...process.env, ...env }, maxBuffer: 1 << 28 });
     if (run.status !== 0) throw new Error(`native ${argv.join(' ')} exited ${run.status}: ${run.stderr.toString()}`);
     return run.stdout.toString('utf8');
   } finally {
@@ -477,6 +491,78 @@ test("real engine: a database above the run's folder (-out ../db) is the native 
   for (const format of [0, 6] as const) {
     const shown = await result(page, 2, format);
     expect(shown.output, `blastn -db outfmt ${format}`).toBe(nativeSearch(['blastn', '-db', 'run1/db', '-query', 'q.fna'], files, format));
+  }
+  expect(external, 'requests outside the origin').toEqual([]);
+});
+
+test('real engine: a database with GI masks (-gi_mask) is searched with them after Use as Database, as its command (BLASTDB=run<N>) is (WW4l)', async ({
+  page,
+}) => {
+  test.skip(!BUILD_HAS_ENGINE, 'requires built Wasm reactors');
+  test.skip(NATIVE === undefined, NO_NATIVE_REASON ?? 'requires the native losat binary');
+  const external = trackNet(page);
+  const inputs = new Map([...GI_MASK_INPUTS].map(([name, path]) => [name, readFileSync(path)] as const));
+  const query = giMaskQuery();
+  await openMakeblastdb(page);
+  await page.getByTestId('mk-input-files').setInputFiles({ name: 'nucl.fa', mimeType: 'text/plain', buffer: inputs.get('nucl.fa')! });
+  await page.getByTestId('mk-param-dbtype-nucl').check();
+  await openOptions(page);
+  await page.getByTestId('mk-param-parse_seqids').check();
+  await page
+    .getByTestId('mk-param-mask_data-file')
+    .setInputFiles({ name: 'dust_nucl.asnb', mimeType: 'application/octet-stream', buffer: inputs.get('dust_nucl.asnb')! });
+  await page.getByTestId('mk-param-gi_mask').check();
+  await page.getByTestId('mk-param-gi_mask_name').fill('gm1');
+
+  // The GI mask's files are named from the run's directory (makeblastdb's current directory), wherever -out puts the
+  // database: beside it (`-out db`), above it (`-out dbs/mydb`: the command line's current-directory case), or below it
+  // (`-out ../db`, which "Use as Database" hands over in the run's folder, WW4i).
+  let run = 0;
+  for (const { out, db } of [
+    { out: 'db', db: 'db' },
+    { out: 'dbs/mydb', db: 'dbs/mydb' },
+    { out: '../db', db: 'db' },
+  ]) {
+    await page.getByTestId('tab-makeblastdb').click();
+    await page.getByTestId('mk-param-out').fill(out);
+    await expect(page.getByTestId('mk-command')).toHaveText(`losat makeblastdb ${GI_MASK_MAKEBLASTDB.join(' ')} -out ${out}`);
+    run += 1;
+    const made = run;
+    await runMakeblastdb(page, made);
+    const listed = await page.getByTestId('tool-made-files-list').locator('.source-name').allTextContents();
+    expect(listed, `-out ${out}: the GI mask's files are among the run's files`).toEqual(expect.arrayContaining(['gm1.gni', 'gm1.gno', 'gm1.gnd']));
+    const files = await downloadAll(page);
+    expect([...files.files.keys()]).toEqual(expect.arrayContaining(['gm1.gni', 'gm1.gno', 'gm1.gnd']));
+
+    await page.getByTestId('tool-use-as-database').click();
+    const folder = `run${made}`;
+    await expect(page.getByTestId('subject-db-selected')).toContainText(`${folder}/${db}`);
+    await paste(page, 'query', query);
+    const details = page.getByTestId('subject-db-filters');
+    if ((await details.getAttribute('open')) === null) await page.getByTestId('subject-db-filters-toggle').click();
+    const searched = new Map([...inFolder(folder, files.files), ['q.fa', Buffer.from(query)]]);
+    for (const flag of out === 'db' ? ['-db_soft_mask', '-db_hard_mask'] : ['-db_hard_mask']) {
+      await page.getByTestId('db-mask-mode').selectOption(flag === '-db_soft_mask' ? 'soft' : 'hard');
+      await page.getByTestId('db-mask-algorithm').fill('0');
+      await expect(page.getByTestId('argv-validation')).not.toHaveAttribute('data-state', 'checking');
+      await page.getByTestId('run-losat').click();
+      run += 1;
+      await waitStatus(page, run, 'completed');
+      for (const format of [0, 6] as const) {
+        const shown = await result(page, run, format);
+        expect(shown.command.startsWith(`BLASTDB=${folder} losat blastn `), `-out ${out} ${flag}: ${shown.command}`).toBe(true);
+        expect(shown.command).toContain(`${flag} 0`);
+        expect(shown.output, `-out ${out} ${flag} 0 outfmt ${format}`).toBe(
+          nativeSearch(['blastn', '-db', `${folder}/${db}`, '-query', 'q.fa', flag, '0'], searched, format, { BLASTDB: folder }),
+        );
+        if (out === 'db' && flag === '-db_hard_mask' && format === 6) {
+          // The mask is in effect: the same search without it finds other hits (WW4l R1 N5).
+          expect(shown.output, '-db_hard_mask 0 changes the hits').not.toBe(
+            nativeSearch(['blastn', '-db', `${folder}/${db}`, '-query', 'q.fa'], searched, format, { BLASTDB: folder }),
+          );
+        }
+      }
+    }
   }
   expect(external, 'requests outside the origin').toEqual([]);
 });

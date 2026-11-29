@@ -350,6 +350,7 @@ fn the_stream_holds_the_longest_length_and_their_sum() {
         let stream = XDbStream::new(&db, 1, "TBLASTN").unwrap();
         let lengths: Vec<usize> = shared::read_nucleotide_stores(&db, "TBLASTN")
             .unwrap()
+            .0
             .iter()
             .map(PackedNucleotide::len)
             .collect();
@@ -567,10 +568,12 @@ fn copied(name: &str, tag: &str) -> std::path::PathBuf {
 /// The check of a stream fails where the copy of the database
 /// (`common::database::read_nucleotide_stores`) fails, with its error: a sequence file
 /// missing, cut at every length or with any byte changed, and an index with any byte changed,
-/// in one volume and in several.
+/// in one volume and in several. Where the copy cannot read a sequence's ambiguity data, the
+/// stream's read of that sequence keeps the error for the fetch of its letters
+/// (`XDbStream::fetched`), and of no other sequence.
 #[test]
 fn the_check_fails_where_the_copy_fails_with_its_error() {
-    let mut failed = 0;
+    let (mut failed, mut deferred) = (0, 0);
     for (name, files) in [
         ("nucl_v4", &["nucl_v4.nsq", "nucl_v4.nin"][..]),
         ("nucl_mv", &["nucl_mv.01.nsq", "nucl_mv.05.nsq"][..]),
@@ -597,9 +600,28 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
                 };
                 let what = format!("{} damage {number}", file.display());
                 let check = XDbStream::new(&db, 1, "TBLASTX").map(|_| ());
-                let copy = shared::read_nucleotide_stores(&db, "TBLASTX").map(|_| ());
-                match (check, copy) {
-                    (Ok(()), Ok(())) => {}
+                let copy = shared::read_nucleotide_stores(&db, "TBLASTX");
+                let faults = copy.as_ref().map_or(Vec::new(), |(_, faults)| {
+                    faults.iter().map(|(ordinal, _)| *ordinal).collect()
+                });
+                match (check, copy.map(|_| ())) {
+                    (Ok(()), Ok(())) if faults.is_empty() => {}
+                    (Ok(()), Ok(())) => {
+                        let stream = XDbStream::new(&db, 1, "TBLASTX").unwrap();
+                        let unread: Vec<usize> = (0..stream.count())
+                            .filter(|&ordinal| {
+                                stream.read(ordinal).unwrap();
+                                stream.ambiguity_unread(ordinal)
+                            })
+                            .collect();
+                        assert_eq!(unread, faults, "{what}");
+                        for ordinal in unread {
+                            stream
+                                .fetched(ordinal, shared::AmbiguityFetch::Preliminary)
+                                .unwrap_err();
+                        }
+                        deferred += 1;
+                    }
                     (Err(check), Err(copy)) => {
                         assert_eq!(format!("{check:#}"), format!("{copy:#}"), "{what}");
                         assert_eq!(
@@ -617,6 +639,7 @@ fn the_check_fails_where_the_copy_fails_with_its_error() {
         std::fs::remove_dir_all(&dir).unwrap();
     }
     assert!(failed > 100, "{failed} damaged databases fail");
+    assert!(deferred > 0, "no damage of the ambiguity data");
 }
 
 /// NCBI's scan of a database with a sequence of negative length (its ambiguity offset at its
@@ -666,13 +689,34 @@ fn a_negative_length_ends_the_stream_with_threads_and_is_empty_without() {
         let next = u32::from_be_bytes(original[seq_at(ordinal + 1)..][..4].try_into().unwrap());
         bytes[amb_at(ordinal)..amb_at(ordinal) + 4].copy_from_slice(&(next + 4).to_be_bytes());
         std::fs::write(&nin, &bytes).unwrap();
+        // NCBI reads the ambiguity data where it fetches the letters of a sequence with hits:
+        // the check passes, and the read of the sequence keeps the error for that fetch.
         for stop in [false, true] {
             let mut db = SeqDb::open(name.to_str().unwrap(), SeqType::Nucleotide).unwrap();
             db.set_mt_stop_at_negative(stop);
-            let error = XDbStream::new(&db, 2, "TBLASTX").map(|_| ()).unwrap_err();
+            let what = format!("amb > next at {ordinal}, stop {stop}");
+            let stream = XDbStream::new(&db, 2, "TBLASTX").unwrap();
+            assert_eq!(stream.count(), count, "{what}");
+            for oid in 0..count {
+                stream.read(oid).unwrap();
+                assert_eq!(stream.ambiguity_unread(oid), oid == ordinal, "{what} {oid}");
+            }
+            // The preliminary stage's fetch gives NCBI's engine error of the search, the
+            // traceback's at one thread NCBI's database error.
+            let error = stream
+                .fetched(ordinal, shared::AmbiguityFetch::Preliminary)
+                .unwrap_err();
+            assert!(error.is::<XReadError>(), "{what}");
+            assert!(
+                format!("{error:#}").contains("Database memory map file error"),
+                "{what}: {error:#}"
+            );
+            let error = stream
+                .fetched(ordinal, shared::AmbiguityFetch::Traceback { mt_threads: 1 })
+                .unwrap_err();
             assert!(
                 format!("{error:#}").contains("could not get ambiguity data"),
-                "amb > next at {ordinal}, stop {stop}: {error:#}"
+                "{what}: {error:#}"
             );
         }
     }

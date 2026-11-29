@@ -157,9 +157,9 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   and 4 threads. Columns: label, kind, list, program, threads, NCBI's exit status, standard
   output and error files (`mv3z_o*.out`; `-` for none). NCBI maps the empty file as a null
   pointer: a sequence at offset 0 has the length -1 (the multithreaded scan stops there, one
-  thread skips it), any other offset crashes (30 rows, refused by LOSAT). LOSAT matches 16 of the
-  18 other rows byte for byte; `mv3z_zero_posv1first_{tblastn,tblastx}_t1` (one thread skips
-  OID 5 and completes) are still refused (`MV3Z_OPEN`).
+  thread skips it), any other offset crashes (30 rows, refused by LOSAT). LOSAT matches the 18
+  other rows byte for byte (round 2, 2026-11-29: `mv3z_zero_posv1first_{tblastn,tblastx}_t1`,
+  where one thread skips OID 5 and completes, were refused before).
 - blastdbcmd on a sequence file of no bytes (RG-D2 tail R6, review R5 findings 1 and 5, frozen
   2026-11-28; test `nonasc_blastdbcmd_empty_sequence_file_parity`). `mv3z_dbcmd_<row>`: `mv3db` of
   kind `zero` (`v1.nsq` of no bytes, the first sequence offset of `v1` 0) under the alias `n`,

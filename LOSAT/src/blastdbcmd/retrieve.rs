@@ -418,7 +418,9 @@ impl<'a> Source<'a> {
                 self.db
                     .nucleotide_iupac_range_at(at, from as usize, to as usize + 1)?
             }
-            None => self.db.nucleotide_iupac_at(at)?,
+            None => self
+                .db
+                .nucleotide_iupac_at(at, crate::seqdb::RebuildDna::Na8)?,
         })
     }
 

@@ -173,7 +173,7 @@ fn check_sequence(block: &SequenceBlock, i: usize, letters: &[u8], what: &str) {
                 }
             }
             let covered: u32 = block
-                .ambiguity_runs(i)
+                .ambiguity_runs(i, RebuildDna::Na8, upper.len())
                 .expect("ambiguity runs")
                 .iter()
                 .map(|run| run.length)
@@ -352,7 +352,9 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
                 ranges.push((from, (from + step + 2).min(n)));
             }
         }
-        let ambiguity = db.nucleotide_ambiguity(entry.ordinal).unwrap();
+        let ambiguity = db
+            .nucleotide_ambiguity(entry.ordinal, RebuildDna::Na8)
+            .unwrap();
         assert_eq!(ambiguity.length(), n, "{what}: cached length");
         for (from, to) in ranges {
             assert_eq!(
@@ -562,7 +564,9 @@ fn both_ambiguity_formats_are_read() {
     let old = block.ambiguity_bytes(4);
     assert_eq!(old[0] & 0x80, 0, "old format");
     assert_eq!(
-        block.ambiguity_runs(4).unwrap(),
+        block
+            .ambiguity_runs(4, RebuildDna::Na8, block.nucleotide_len(4).unwrap())
+            .unwrap(),
         [
             AmbiguityRun {
                 offset: 30,
@@ -584,7 +588,9 @@ fn both_ambiguity_formats_are_read() {
     // n06: a run of 40 takes the new format (eight bytes per run).
     let new = block.ambiguity_bytes(5);
     assert_eq!(new[0] & 0x80, 0x80, "new format");
-    let runs = block.ambiguity_runs(5).unwrap();
+    let runs = block
+        .ambiguity_runs(5, RebuildDna::Na8, block.nucleotide_len(5).unwrap())
+        .unwrap();
     assert_eq!(runs.len() * 8 + 4, new.len());
     assert!(runs.contains(&AmbiguityRun {
         offset: 37,
@@ -593,11 +599,17 @@ fn both_ambiguity_formats_are_read() {
     }));
     // n01: no ambiguity data.
     assert!(block.ambiguity_bytes(0).is_empty());
-    assert!(block.ambiguity_runs(0).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(0, RebuildDna::Na8, block.nucleotide_len(0).unwrap())
+        .unwrap()
+        .is_empty());
     // n07, the one base "G": makeblastdb 2.17.0 writes ambiguity data that
     // hold the count zero.
     assert_eq!(block.ambiguity_bytes(6), [0, 0, 0, 0]);
-    assert!(block.ambiguity_runs(6).unwrap().is_empty());
+    assert!(block
+        .ambiguity_runs(6, RebuildDna::Na8, 1)
+        .unwrap()
+        .is_empty());
     assert_eq!(block.nucleotide_blastna(6).unwrap(), [15, 2, 15]);
     assert_eq!(block.nucleotide_iupac(6).unwrap(), b"G");
 }
@@ -2213,12 +2225,17 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
     assert_eq!(intact[1 + 30..1 + 35], [14; 5]);
     assert_eq!((intact[1 + 55], intact[1 + 59]), (4, 5));
 
-    // A run that starts past the end of the sequence ends the loop: the run
-    // after it is not applied either (seqdbvol.cpp:837-838, `break`).
+    // A run that starts past the end of the sequence ends NCBI's loop of the searches
+    // (`RebuildDna::Na8`): the run after it is not applied either. NCBI's rebuild of the
+    // Seq-data (`RebuildDna::Na4`, blastdbcmd's FASTA) writes it past its buffer.
     // Runs now: N x 5 at 30, R at 74 (the sequence has 74 bases), Y at 59.
     let mut past_end = original.clone();
     past_end[72..76].copy_from_slice(&[0x50, 0, 0, 74]);
     let clipped = read(&past_end).nucleotide_blastna(0).unwrap();
+    assert!(matches!(
+        read(&past_end).nucleotide_seq_data(0),
+        Err(SeqDbError::Format { message, .. }) if message.contains("outside NCBI's buffer")
+    ));
     assert_eq!(
         read(&past_end).nucleotide_iupac(0).unwrap(),
         letters_of(&clipped)
@@ -2230,13 +2247,22 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
         "the run after the break is not applied"
     );
 
-    // A run that crosses the end is applied up to the end.
+    // A run that crosses the end is applied up to the end by `Na8`; `Na4` writes past its
+    // buffer of 37 bytes.
     let mut crossing = original.clone();
     crossing[76..80].copy_from_slice(&[0xf4, 0, 0, 72]);
     let crossed = read(&crossing).nucleotide_blastna(0).unwrap();
+    assert!(read(&crossing).nucleotide_seq_data(0).is_err());
     assert_eq!(
         read(&crossing).nucleotide_iupac(0).unwrap(),
         letters_of(&crossed)
+    );
+    let mut inside = original.clone();
+    inside[76..80].copy_from_slice(&[0xf1, 0, 0, 72]);
+    assert!(read(&inside).nucleotide_seq_data(0).is_ok());
+    assert_eq!(
+        read(&inside).nucleotide_iupac(0).unwrap(),
+        letters_of(&read(&inside).nucleotide_blastna(0).unwrap())
     );
     assert_eq!(crossed.len(), 74 + 2);
     assert_eq!(crossed[1 + 72..1 + 74], [14, 14]);
@@ -2266,8 +2292,16 @@ fn check_as_read_block(db: &SeqDb, range: BlockRange, what: &str) -> bool {
     match (read, check) {
         (Ok(block), Ok((length, ambiguity))) => {
             assert_eq!(Ok(length), block.nucleotide_len(0).map_err(text), "{what}");
-            let runs = block.ambiguity_runs(0).map_err(text);
-            assert_eq!(ambiguity.ambiguity_runs(0).map_err(text), runs, "{what}");
+            let runs = block
+                .ambiguity_runs(0, RebuildDna::Na8, length)
+                .map_err(text);
+            assert_eq!(
+                ambiguity
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text),
+                runs,
+                "{what}"
+            );
             runs.is_err()
         }
         (read, check) => {
@@ -2392,8 +2426,16 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
                 if negative {
                     assert_eq!(length, 0, "{what}");
                 }
-                let runs = search.ambiguity_runs(0).map_err(text);
-                assert_eq!(ambiguity.ambiguity_runs(0).map_err(text), runs, "{what}");
+                let runs = search
+                    .ambiguity_runs(0, RebuildDna::Na8, length)
+                    .map_err(text);
+                assert_eq!(
+                    ambiguity
+                        .ambiguity_runs(0, RebuildDna::Na8, length)
+                        .map_err(text),
+                    runs,
+                    "{what}"
+                );
                 assert_eq!(
                     runs.is_err(),
                     amb.is_some_and(|amb| amb > next),
@@ -2403,8 +2445,9 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
         }
     }
     // A sequence file of no bytes, whose first sequence starts at offset 0: the check is the
-    // search's read (with `mt_stop_at_negative` the scan stops at offset 0; the other reads
-    // fail with the read's error).
+    // search's read (NCBI's null pointer, the length -1: with `mt_stop_at_negative` the scan
+    // stops at offset 0, else it is a sequence of no bases; the read of any other offset fails
+    // with the read's error, `x_empty_file_nucleotide`).
     let mut nin = original.clone();
     nin[seq_at(0)..seq_at(0) + 4].copy_from_slice(&0u32.to_be_bytes());
     std::fs::write(&nin_path, &nin).unwrap();
@@ -2419,13 +2462,21 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
             let check = db.x_nucleotide_search_check(range).map_err(text);
             assert_eq!(
                 check.is_ok(),
-                stop && ordinal == 0,
+                ordinal == 0,
                 "{what}: {:?}",
                 check.as_ref().err()
             );
             match (search, check) {
                 (Ok(block), Ok(check)) => {
-                    assert!(block.stopped_at_negative() && check.is_none(), "{what}")
+                    assert_eq!(block.stopped_at_negative(), stop, "{what}");
+                    assert_eq!(check.is_none(), stop, "{what}");
+                    if let Some((length, _)) = check {
+                        assert_eq!(
+                            (length, block.nucleotide_len(0).ok()),
+                            (0, Some(0)),
+                            "{what}"
+                        );
+                    }
                 }
                 (search, check) => {
                     assert_eq!(search.map(|_| ()), check.map(|_| ()), "{what}")

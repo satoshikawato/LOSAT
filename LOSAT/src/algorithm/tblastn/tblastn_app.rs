@@ -50,8 +50,9 @@ fn fails_one_batch(error: &anyhow::Error) -> bool {
 /// overflows NCBI's `Int8`, `stage_d_pipeline::search_space_overflow`, line RG D1a-6 review A
 /// F2), or the batch's search fails
 /// after those reports (the failed or endless Smith-Waterman redo of `-use_sw_tback`,
-/// `match_redo`): that error, as the batch's failure. Any other refusal of LOSAT's (and any other
-/// error) is returned as `Err` to stop the run before its first byte.
+/// `match_redo`): that error, as the batch's failure; also a read of a later stage that gives
+/// NCBI's own error (`NativeError`). Any other refusal of LOSAT's (and any other error) is
+/// returned as `Err` to stop the run before its first byte.
 fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, anyhow::Error> {
     if let Some(SetupEngineError(text)) = error.downcast_ref::<SetupEngineError>() {
         return Ok(crate::blastinput::app::engine_error(text.as_bytes()));
@@ -66,6 +67,10 @@ fn batch_failure(error: anyhow::Error) -> std::result::Result<anyhow::Error, any
     };
     match error.downcast::<PreliminaryReadError>() {
         Ok(read_error) => Ok(crate::blastinput::app::engine_error(read_error.as_bytes())),
+        // NCBI's own error of a later stage's read (`common::database::database_error_of`: the
+        // traceback's fetch of ambiguity data that cannot be read, `AmbiguityFetch::Traceback`),
+        // which NCBI throws in that batch's search.
+        Err(error) if error.is::<crate::cli::NativeError>() => Ok(error),
         Err(error) => Err(error),
     }
 }

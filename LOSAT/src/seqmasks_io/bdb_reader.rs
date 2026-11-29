@@ -21,7 +21,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::defline::bioseq_facts;
 use crate::report::defline::bioseq_title_from_source;
 use crate::seqdb::alias::SearchPath;
-use crate::seqdb::{NucleotideAmbiguity, SeqDb, SeqDbError, SeqType};
+use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqDbError, SeqType};
 use crate::seqid::{DeflineSet, ParsedSeqId};
 
 /// One sequence of the database (`CBioseq`).
@@ -308,10 +308,19 @@ impl MaskBdbReader {
             .unwrap_or_default();
         let title = set.bioseq_title();
         let (residues, ambiguity) = match self.molecule {
-            SeqType::Nucleotide if letters => (self.db.nucleotide_iupac(oid).map_err(error)?, None),
+            SeqType::Nucleotide if letters => (
+                self.db
+                    .nucleotide_iupac(oid, RebuildDna::Na4)
+                    .map_err(error)?,
+                None,
+            ),
             SeqType::Nucleotide => (
                 Vec::new(),
-                Some(self.db.nucleotide_ambiguity(oid).map_err(error)?),
+                Some(
+                    self.db
+                        .nucleotide_ambiguity(oid, RebuildDna::Na4)
+                        .map_err(error)?,
+                ),
             ),
             // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
             // NCBI reference (598d8ae6): c++/src/app/segmasker/segmasker.cpp:228-232

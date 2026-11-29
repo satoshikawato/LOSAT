@@ -91,7 +91,9 @@ pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub(crate) use volume::ncbi_protein_length;
-pub use volume::{AmbiguityRun, NucleotideAmbiguity, SequenceBlock, Volume, VolumeHeader};
+pub use volume::{
+    AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
+};
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
 
@@ -3525,6 +3527,12 @@ impl SeqDb {
         self.volumes[at.volume].nucleotide_length_i32(at.vol_oid, self.location_oid(&at))
     }
 
+    /// Signed 32-bit length of nucleotide `ordinal` as NCBI's `x_GetSequence` gives it to the
+    /// readers of the letters (`Volume::nucleotide_sequence_len_i32`).
+    pub fn nucleotide_sequence_len_i32(&self, ordinal: u32) -> Result<i32, SeqDbError> {
+        self.nucleotide_sequence_len_i32_at(self.find_volume(ordinal)?)
+    }
+
     /// Signed 32-bit length of the nucleotide at `at` as NCBI's `x_GetSequence` gives it to the
     /// readers of the letters (`Volume::nucleotide_sequence_len_i32`).
     pub fn nucleotide_sequence_len_i32_at(&self, at: SeqLocation) -> Result<i32, SeqDbError> {
@@ -3563,22 +3571,34 @@ impl SeqDb {
     }
 
     /// [`SeqDb::nucleotide_iupac_at`] of nucleotide `ordinal`.
-    pub fn nucleotide_iupac(&self, ordinal: u32) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_iupac_at(self.find_volume(ordinal)?)
+    pub fn nucleotide_iupac(
+        &self,
+        ordinal: u32,
+        rebuild: RebuildDna,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        self.nucleotide_iupac_at(self.find_volume(ordinal)?, rebuild)
     }
 
-    /// The IUPAC letters of the whole nucleotide at `at`: [`SeqDb::nucleotide_iupac_range_at`]
-    /// of `[0, length)`, the length read once, with the sequence's ambiguity data
-    /// (`Volume::nucleotide_iupac`).
-    pub fn nucleotide_iupac_at(&self, at: SeqLocation) -> Result<Vec<u8>, SeqDbError> {
-        self.volumes[at.volume].nucleotide_iupac(at.vol_oid, self.location_oid(&at))
+    /// The IUPAC letters of the whole nucleotide at `at` as NCBI's `rebuild` writes them:
+    /// [`SeqDb::nucleotide_iupac_range_at`] of `[0, length)`, the length read once, with the
+    /// sequence's ambiguity data (`Volume::nucleotide_iupac`).
+    pub fn nucleotide_iupac_at(
+        &self,
+        at: SeqLocation,
+        rebuild: RebuildDna,
+    ) -> Result<Vec<u8>, SeqDbError> {
+        self.volumes[at.volume].nucleotide_iupac(at.vol_oid, self.location_oid(&at), rebuild)
     }
 
-    /// The length and the ambiguity runs of nucleotide `ordinal`, read once for any number of
-    /// [`SeqDb::nucleotide_iupac_range_with`] calls on it.
-    pub fn nucleotide_ambiguity(&self, ordinal: u32) -> Result<NucleotideAmbiguity, SeqDbError> {
+    /// The length and the ambiguity runs that NCBI's `rebuild` of nucleotide `ordinal` writes,
+    /// read once for any number of [`SeqDb::nucleotide_iupac_range_with`] calls on it.
+    pub fn nucleotide_ambiguity(
+        &self,
+        ordinal: u32,
+        rebuild: RebuildDna,
+    ) -> Result<NucleotideAmbiguity, SeqDbError> {
         let at = self.find_volume(ordinal)?;
-        self.volumes[at.volume].nucleotide_ambiguity(at.vol_oid, self.location_oid(&at))
+        self.volumes[at.volume].nucleotide_ambiguity(at.vol_oid, self.location_oid(&at), rebuild)
     }
 
     /// [`SeqDb::nucleotide_iupac_range_at`] of nucleotide `ordinal` with the length and the runs

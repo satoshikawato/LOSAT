@@ -2480,8 +2480,7 @@ fn assert_translated_row(
 /// before `v1` with threads) and `v1negemptyv2` (OID 6, and `v2.nsq` of 0 bytes), on the whole
 /// database `n` and the alias ranges `r_head` (OIDs 1..7), `r_tail` (12..15) and `r_pre` (1..5),
 /// at 1, 2 and 4 threads. A crash is refused; every other row is byte-identical. A row at more
-/// threads than the host's CPUs runs the threads that run (`effective_threads`) against their
-/// row, where one was frozen.
+/// threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_scan_stop_parity() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2537,21 +2536,14 @@ fn nonasc_translated_scan_stop_parity() {
             (shape, dir)
         })
         .collect();
-    let (refused, completed, skipped) = (
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-    );
+    let cpus = usable_cpus();
+    let (refused, completed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     for_each_row_in_parallel(&rows, |row| {
         let (label, shape, program, db, mode) = (row[0], row[1], row[2], row[3], row[4]);
-        let run = effective_threads(row[5].parse().unwrap()).to_string();
-        let Some(cell) = rows
-            .iter()
-            .find(|other| other[1..5] == row[1..5] && other[5] == run)
-        else {
-            skipped.fetch_add(1, Ordering::Relaxed);
+        let run = row[5];
+        if run.parse::<i64>().unwrap() > cpus {
             return;
-        };
+        }
         let query = translated_query(&root, program);
         let mut args = vec![
             "-query",
@@ -2561,7 +2553,7 @@ fn nonasc_translated_scan_stop_parity() {
             "-outfmt",
             "6",
             "-num_threads",
-            &run,
+            run,
         ];
         if program == "tblastn" {
             args.extend(["-seg", "no"]);
@@ -2571,34 +2563,21 @@ fn nonasc_translated_scan_stop_parity() {
         }
         let dir = &dirs.iter().find(|(s, _)| *s == shape).unwrap().1;
         let got = run_losat_sub(&root, dir, program, &args);
-        let crash = assert_translated_row(label, &got, cell[6].parse().unwrap(), cell[7], cell[8]);
+        let crash = assert_translated_row(label, &got, row[6].parse().unwrap(), row[7], row[8]);
         if crash { &refused } else { &completed }.fetch_add(1, Ordering::Relaxed);
     });
-    let (refused, completed, skipped) = (
-        refused.into_inner(),
-        completed.into_inner(),
-        skipped.into_inner(),
+    let (refused, completed) = (refused.into_inner(), completed.into_inner());
+    let threads: Vec<i64> = rows.iter().map(|row| row[5].parse().unwrap()).collect();
+    assert_rows_ran(
+        "nonasc_translated_scan_stop_parity",
+        refused + completed,
+        &threads,
     );
-    assert_eq!(refused + completed + skipped, rows.len());
-    if effective_threads(4) == 4 {
+    if cpus >= 4 {
         assert_eq!((refused, completed), (28, 260));
-    } else {
-        assert!(refused + completed > 0, "every row skipped");
     }
     let _ = fs::remove_dir_all(&root);
 }
-
-/// Rows of `mv3z_rows.tsv` where NCBI completes and LOSAT still refuses: at one thread NCBI's
-/// search skips the sequence at offset 0 of the empty `v1.nsq` (the null pointer's length -1)
-/// and completes, where LOSAT's reader at one thread refuses a read of the empty file (it takes
-/// offset 0 as NCBI does only where the multithreaded scan stops there). The rule belongs to the
-/// shared reader's owner of an empty sequence file (`x_empty_file_nucleotide`, line RG-D2 tail
-/// R5, not on this branch); the test asserts the refusal, so the fix of the rows updates this
-/// list.
-const MV3Z_OPEN: [&str; 2] = [
-    "mv3z_zero_posv1first_tblastn_t1",
-    "mv3z_zero_posv1first_tblastx_t1",
-];
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1838
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
@@ -2608,10 +2587,9 @@ const MV3Z_OPEN: [&str; 2] = [
 /// `-negative_gilist` of OID 0 (`negv0`), at 1, 2 and 4 threads. `mv3z_rows.tsv` holds NCBI
 /// BLAST+ 2.17.0's results (`mv3z_o*.out`, frozen 2026-11-28 with `D/d2/tt/probe/tt_zero.py`):
 /// NCBI maps the empty file as a null pointer, so a sequence at offset 0 has the length -1,
-/// which stops its multithreaded scan, and it crashes where it reads any other offset. A crash
-/// is refused; every other row is byte-identical, except the rows of `MV3Z_OPEN`. A row at more
-/// threads than the host's CPUs runs the threads that run (`effective_threads`) against their
-/// row, where one was frozen.
+/// which stops its multithreaded scan, and one thread skips it (`x_empty_file_nucleotide`), and
+/// it crashes where it reads any other offset. A crash is refused; every other row is
+/// byte-identical. A row at more threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_empty_volume_parity() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -2644,22 +2622,14 @@ fn nonasc_translated_empty_volume_parity() {
         .skip(1)
         .map(|line| line.split('\t').collect())
         .collect();
-    let (refused, completed, open, skipped) = (
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-        AtomicUsize::new(0),
-    );
+    let cpus = usable_cpus();
+    let (refused, completed) = (AtomicUsize::new(0), AtomicUsize::new(0));
     for_each_row_in_parallel(&rows, |row| {
         let (label, kind, list, program) = (row[0], row[1], row[2], row[3]);
-        let run = effective_threads(row[4].parse().unwrap()).to_string();
-        let Some(cell) = rows
-            .iter()
-            .find(|other| other[1..4] == row[1..4] && other[4] == run)
-        else {
-            skipped.fetch_add(1, Ordering::Relaxed);
+        let run = row[4];
+        if run.parse::<i64>().unwrap() > cpus {
             return;
-        };
+        }
         let dir = &dirs.iter().find(|(k, _)| *k == kind).unwrap().1;
         let query = translated_query(&root, program);
         let list_path = dir.join(format!("{list}.txt"));
@@ -2671,7 +2641,7 @@ fn nonasc_translated_empty_volume_parity() {
             "-outfmt",
             "6",
             "-num_threads",
-            &run,
+            run,
         ];
         match list {
             "none" => {}
@@ -2682,26 +2652,18 @@ fn nonasc_translated_empty_volume_parity() {
             args.extend(["-seg", "no"]);
         }
         let got = run_losat_sub(&root, dir, program, &args);
-        if MV3Z_OPEN.contains(&cell[0]) {
-            assert_eq!(cell[5], "0", "{label}: NCBI completes");
-            assert_tail_refusal(label, &got);
-            open.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        let crash = assert_translated_row(label, &got, cell[5].parse().unwrap(), cell[6], cell[7]);
+        let crash = assert_translated_row(label, &got, row[5].parse().unwrap(), row[6], row[7]);
         if crash { &refused } else { &completed }.fetch_add(1, Ordering::Relaxed);
     });
-    let (refused, completed, open, skipped) = (
-        refused.into_inner(),
-        completed.into_inner(),
-        open.into_inner(),
-        skipped.into_inner(),
+    let (refused, completed) = (refused.into_inner(), completed.into_inner());
+    let threads: Vec<i64> = rows.iter().map(|row| row[4].parse().unwrap()).collect();
+    assert_rows_ran(
+        "nonasc_translated_empty_volume_parity",
+        refused + completed,
+        &threads,
     );
-    assert_eq!(refused + completed + open + skipped, rows.len());
-    if effective_threads(4) == 4 {
-        assert_eq!((refused, completed, open), (30, 16, 2));
-    } else {
-        assert!(refused + completed > 0, "every row skipped");
+    if cpus >= 4 {
+        assert_eq!((refused, completed), (30, 18));
     }
     let _ = fs::remove_dir_all(&root);
 }

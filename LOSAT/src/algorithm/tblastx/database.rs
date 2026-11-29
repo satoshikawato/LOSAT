@@ -462,11 +462,13 @@ pub(crate) struct ReportedStore {
 }
 
 impl ReportedStore {
-    /// The letters of sequence `ordinal` of `stream`.
+    /// The letters of sequence `ordinal` of `stream` (a fetch of its ambiguity data, which the
+    /// re-evaluation of its HSPs read before: `XDbStream::fetched`).
     fn read(stream: &XDbStream<'_>, ordinal: usize) -> Result<Self> {
         let shown = stream.read_shared(ordinal)?;
         // Without a hard mask this is `shown` again (the stream shares a store while it is held).
         let engine = stream.read_stage(ordinal)?;
+        stream.fetched(ordinal, stream.traceback_fetch())?;
         Ok(Self { shown, engine })
     }
 }

@@ -1454,7 +1454,11 @@ pub(super) fn reported_subjects(
         };
         lengths.push(if letters {
             let store = match stores {
-                SubjectLetters::Stream(stream) => stream.read(read_ordinal as usize)?,
+                SubjectLetters::Stream(stream) => {
+                    let store = stream.read(read_ordinal as usize)?;
+                    stream.fetched(read_ordinal as usize, stream.traceback_fetch())?;
+                    store
+                }
                 _ => stored()?.clone(),
             };
             let length = store.len();

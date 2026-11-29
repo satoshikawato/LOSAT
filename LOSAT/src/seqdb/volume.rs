@@ -2081,19 +2081,26 @@ impl Volume {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1647
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1424
     /// The IUPAC letters `[from, to)` of nucleotide `oid` (volume-relative; `named` its OID in
     /// the database, which the messages name), as its stored data give them: the 2-bit bases of
-    /// the range and the ambiguity runs that overlap it, as NCBI's rebuild of that region
-    /// (`GetAmbigSeq`, `RebuildDna::Na8` up to `to`) writes them. Only the bytes of the range and
-    /// the sequence's ambiguity data are read.
+    /// the range and the ambiguity runs that overlap it, as NCBI's `rebuild` writes them:
+    /// `RebuildDna::Na8` rebuilds the region up to `to` (`GetAmbigSeq` of a range), `Na4` the
+    /// whole sequence (`GetBioseq`, whose letters of the range are written). Only the bytes of the
+    /// range and the sequence's ambiguity data are read.
     pub fn nucleotide_iupac_range(
         &self,
         oid: u32,
         named: u32,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        let ambiguity = self.x_nucleotide_ambiguity(oid, named, RebuildDna::Na8, Some(to))?;
+        let region_end = match rebuild {
+            RebuildDna::Na8 => Some(to),
+            RebuildDna::Na4 => None,
+        };
+        let ambiguity = self.x_nucleotide_ambiguity(oid, named, rebuild, region_end)?;
         self.nucleotide_iupac_range_with(oid, named, from, to, &ambiguity)
     }
 

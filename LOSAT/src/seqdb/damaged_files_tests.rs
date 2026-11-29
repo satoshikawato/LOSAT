@@ -264,7 +264,9 @@ fn exercise(dir: &Path, name: &str, seqtype: SeqType, masks: bool, tally: &mut T
                         (length, length + 1),
                     ];
                     for (from, to) in ranges {
-                        tally.check(db.nucleotide_iupac_range(ordinal, from, to));
+                        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                            tally.check(db.nucleotide_iupac_range(ordinal, from, to, rebuild));
+                        }
                     }
                     if let Some(ambiguity) =
                         tally.check(db.nucleotide_ambiguity(ordinal, RebuildDna::Na8))

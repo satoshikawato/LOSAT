@@ -160,6 +160,33 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   thread skips it), any other offset crashes (30 rows, refused by LOSAT). LOSAT matches the 18
   other rows byte for byte (round 2, 2026-11-29: `mv3z_zero_posv1first_{tblastn,tblastx}_t1`,
   where one thread skips OID 5 and completes, were refused before).
+- `mv3a_rows.tsv` (RG-D2 item 1 round 2, 2026-11-30; test `nonasc_translated_ambiguity_parity`,
+  probe `D/d2/tt/probe2/freeze_tt2.py`): the columns, queries and aliases of `mv3t`, modes
+  `plain`, `mt1` and `ungapped` (`tblastn -comp_based_stats 0 -ungapped`). Shapes: `amb1` (OID 2
+  of `v0` with `amb = start + 1`: the count in the header passes the data, NCBI reads the runs it
+  has and completes), `next` (OID 2 of `v0` with `amb` 4 bytes past the next start), `nextv2`
+  (the same on OID 3 of `v2`) and `seqdesc` (OID 3's sequence offset 2 below OID 2's start).
+  NCBI reads the ambiguity data only where it aligns the subject: `File error: could not get
+  ambiguity data.` is `BLAST engine error: Database memory map file error` (exit status 3) in
+  `tblastx` and `tblastn -ungapped` at every thread count, and `BLAST Database error: File
+  error: could not get ambiguity data.` (exit status 2) in gapped `tblastn` at one thread. Gapped
+  `tblastn` at 2 and 4 threads crashes (`SIGSEGV`, `SIGABRT` with `-mt_mode 1`) or changes its
+  exit status with the threads' timing (`racy`: three runs differed or gave the error; 8 runs per
+  row in `D/d2/tt/logs2/racy_ncbi.log`): 32 rows refused by LOSAT, the other 144 byte for byte.
+- `nhdb/` and `nh_rows.tsv` (RG-D2 item 1 round 2, 2026-11-30; test
+  `nonasc_translated_unaligned_damage_parity`, probe `D/d2/tt/probe2/freeze_tt2.py`): `nh` and
+  `nhc`, made with NCBI `makeblastdb -parse_seqids -blastdb_version 4` (GIs 801..804; `n0`, `n2`
+  and `n3` hold the motif of the queries, `n1` is 120 `A`s in `nh` and `A`x60 `NNNN` `A`x56 in
+  `nhc`, with no word hit). The test copies one of them to `nh.*` under the alias `n`. Columns of
+  `mv3t` (database always `n`); modes `plain`, `mt1`, `cbs0`, `cbs1`, `cbs3`
+  (`-comp_based_stats`), `ungapped` and `of0` (`-outfmt 0`, one thread). Shapes: `nhok`
+  (intact), `nhnext` (`n1`'s `amb` 4 bytes past the next start), `nhnext0` (the same on `n0`,
+  which has hits) and `nhcnt` (`nhc`, `n1`'s count of ambiguity entries raised by 2). NCBI
+  completes `nhnext` and `nhcnt` as `nhok` (it never reads `n1`'s ambiguity data); `nhnext0`
+  gives the errors of `mv3a`, and its gapped `tblastn` rows at 2 and 4 threads crash or are
+  `racy` (`D/d2/tt/logs2/racy_cbs_ncbi.log`: with `-comp_based_stats 1` at 2 threads, 4 of 32
+  runs pinned to two CPUs end in `SIGSEGV`). 10 rows refused by LOSAT, the other 78 byte for
+  byte.
 - blastdbcmd on a sequence file of no bytes (RG-D2 tail R6, review R5 findings 1 and 5, frozen
   2026-11-28; test `nonasc_blastdbcmd_empty_sequence_file_parity`). `mv3z_dbcmd_<row>`: `mv3db` of
   kind `zero` (`v1.nsq` of no bytes, the first sequence offset of `v1` 0) under the alias `n`,

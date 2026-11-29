@@ -357,11 +357,14 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
             .unwrap();
         assert_eq!(ambiguity.length(), n, "{what}: cached length");
         for (from, to) in ranges {
-            assert_eq!(
-                db.nucleotide_iupac_range(entry.ordinal, from, to).unwrap(),
-                entry.seq[from..to],
-                "{what}: letters {from}..{to}"
-            );
+            for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+                assert_eq!(
+                    db.nucleotide_iupac_range(entry.ordinal, from, to, rebuild)
+                        .unwrap(),
+                    entry.seq[from..to],
+                    "{what}: letters {from}..{to} ({rebuild:?})"
+                );
+            }
             assert_eq!(
                 db.nucleotide_iupac_range_with(entry.ordinal, from, to, &ambiguity)
                     .unwrap(),
@@ -372,8 +375,14 @@ fn check_nucleotide_ranges(db: &SeqDb, entries: &[Entry], name: &str) {
         assert!(db
             .nucleotide_iupac_range_with(entry.ordinal, 0, n + 1, &ambiguity)
             .is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 0, n + 1).is_err());
-        assert!(db.nucleotide_iupac_range(entry.ordinal, 2, 1).is_err());
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 0, n + 1, rebuild)
+                .is_err());
+            assert!(db
+                .nucleotide_iupac_range(entry.ordinal, 2, 1, rebuild)
+                .is_err());
+        }
     }
 }
 

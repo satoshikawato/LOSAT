@@ -2435,21 +2435,136 @@ fn for_each_row_in_parallel(rows: &[Vec<&str>], check: impl Fn(&[&str]) + Sync) 
     });
 }
 
+/// Damages OID `oid` of the version 4 nucleotide `.nin` at `nin` (`kind`): `neg` and `crash`
+/// (`poke_amb_offset`), `lt` (its ambiguity offset 4 below its start), `amb1` (1 past its start:
+/// the ambiguity data begin inside the last word of its letters), `next` (4 past the next
+/// sequence's start: NCBI's `could not get ambiguity data`) or `seqdesc` (the next sequence's
+/// offset 2 below its start).
+fn poke_nin(nin: &Path, oid: usize, kind: &str) {
+    if matches!(kind, "neg" | "crash") {
+        return poke_amb_offset(nin, oid, kind == "crash");
+    }
+    let mut bytes = fs::read(nin).unwrap();
+    let (count, _, seq, amb) = nin_v4_layout(&bytes);
+    assert!(oid < count);
+    let word = |at: usize| u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+    let (start, next) = (word(seq + 4 * oid), word(seq + 4 * (oid + 1)));
+    let (at, value) = match kind {
+        "lt" => (amb + 4 * oid, start - 4),
+        "amb1" => (amb + 4 * oid, start + 1),
+        "next" => (amb + 4 * oid, next + 4),
+        "seqdesc" => (seq + 4 * (oid + 1), start - 2),
+        other => panic!("unknown poke {other}"),
+    };
+    bytes[at..at + 4].copy_from_slice(&value.to_be_bytes());
+    fs::write(nin, bytes).unwrap();
+}
+
+/// `mv3_copy` of `shape`, with the alias ranges `r_head` (OIDs 1..7), `r_tail` (12..15) and
+/// `r_pre` (1..5) of `n`, damaged by `pokes` (volume, OID in it, and `poke_nin`'s kind, or
+/// `empty` for a `.nsq` of 0 bytes).
+fn mv3_shape_dir(root: &Path, shape: &str, pokes: &[(&str, usize, &str)]) -> PathBuf {
+    let dir = mv3_copy(root, shape);
+    for (name, first, last) in [("r_head", 1, 7), ("r_tail", 12, 15), ("r_pre", 1, 5)] {
+        let head = format!("TITLE {name}\nDBLIST n\nFIRST_OID {first}\nLAST_OID {last}\n");
+        fs::write(dir.join(format!("{name}.nal")), head).unwrap();
+    }
+    for &(volume, oid, kind) in pokes {
+        if kind == "empty" {
+            fs::write(dir.join(format!("{volume}.nsq")), b"").unwrap();
+        } else {
+            poke_nin(&dir.join(format!("{volume}.nin")), oid, kind);
+        }
+    }
+    dir
+}
+
+/// The options of a row's `mode` in `mv3t_rows.tsv`, `mv3a_rows.tsv` and `nh_rows.tsv`, after
+/// `-outfmt 6` (`of0`: `-outfmt 0`, see `run_translated_table`).
+fn translated_mode_args(mode: &str) -> &'static [&'static str] {
+    match mode {
+        "plain" | "of0" => &[],
+        "mt1" => &["-mt_mode", "1"],
+        "ungapped" => &["-comp_based_stats", "0", "-ungapped"],
+        "cbs0" => &["-comp_based_stats", "0"],
+        "cbs1" => &["-comp_based_stats", "1"],
+        "cbs3" => &["-comp_based_stats", "3"],
+        other => panic!("unknown mode {other}"),
+    }
+}
+
+/// Runs every row of `nonasc_xprog/<table>` (label, shape, program, database, mode, threads,
+/// NCBI's exit status and output files) in the directory `dir_of` makes for its shape (once per
+/// shape), with TBLASTN's `-seg no`, and checks it (`assert_translated_row`). Returns the rows
+/// refused and completed; a row at more threads than the host's CPUs is skipped (`usable_cpus`).
+fn run_translated_table(
+    test: &str,
+    root: &Path,
+    table: &str,
+    dir_of: impl Fn(&str) -> PathBuf,
+) -> (usize, usize) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let table = fs::read_to_string(fixtures().join("nonasc_xprog").join(table)).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .skip(1)
+        .map(|line| line.split('\t').collect())
+        .collect();
+    let mut shapes: Vec<&str> = rows.iter().map(|row| row[1]).collect();
+    shapes.dedup();
+    let dirs: Vec<(&str, PathBuf)> = shapes.iter().map(|&shape| (shape, dir_of(shape))).collect();
+    let cpus = usable_cpus();
+    let (refused, completed) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    for_each_row_in_parallel(&rows, |row| {
+        let (label, shape, program, db, mode) = (row[0], row[1], row[2], row[3], row[4]);
+        let run = row[5];
+        if run.parse::<i64>().unwrap() > cpus {
+            return;
+        }
+        let query = translated_query(root, program);
+        let outfmt = if mode == "of0" { "0" } else { "6" };
+        let mut args = vec![
+            "-query",
+            query.to_str().unwrap(),
+            "-db",
+            db,
+            "-outfmt",
+            outfmt,
+            "-num_threads",
+            run,
+        ];
+        if program == "tblastn" {
+            args.extend(["-seg", "no"]);
+        }
+        args.extend(translated_mode_args(mode));
+        let dir = &dirs.iter().find(|(s, _)| *s == shape).unwrap().1;
+        let got = run_losat_sub(root, dir, program, &args);
+        let refusal = assert_translated_row(label, &got, row[6], row[7], row[8]);
+        if refusal { &refused } else { &completed }.fetch_add(1, Ordering::Relaxed);
+    });
+    let (refused, completed) = (refused.into_inner(), completed.into_inner());
+    let threads: Vec<i64> = rows.iter().map(|row| row[5].parse().unwrap()).collect();
+    assert_rows_ran(test, refused + completed, &threads);
+    (refused, completed)
+}
+
 /// What a row of NCBI's frozen TBLASTN or TBLASTX results asks of LOSAT (`ncbi_rc`, and the
 /// files of `nonasc_xprog/` that hold NCBI's standard output and error, `-` for none): a crash
-/// (`SIGSEGV`, `SIGABRT`) is refused, anything else is byte-identical (`assert_tail_row`).
-/// Returns whether NCBI crashed.
+/// (`SIGSEGV`, `SIGABRT`), or `racy` (NCBI's exit status follows its threads' timing: an error
+/// in one run, a crash in another), is refused, anything else is byte-identical
+/// (`assert_tail_row`). Returns whether the row was refused.
 fn assert_translated_row(
     label: &str,
     got: &(Vec<u8>, Vec<u8>, i32),
-    ncbi_rc: i32,
+    ncbi_rc: &str,
     stdout_file: &str,
     stderr_file: &str,
 ) -> bool {
-    if matches!(ncbi_rc, -11 | -6) {
+    if matches!(ncbi_rc, "-11" | "-6" | "racy") {
         assert_tail_refusal(label, got);
         return true;
     }
+    let ncbi_rc: i32 = ncbi_rc.parse().unwrap();
     let file = |name: &str| {
         if name == "-" {
             Vec::new()
@@ -2483,7 +2598,6 @@ fn assert_translated_row(
 /// threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_translated_scan_stop_parity() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
     let root = scratch("mv3-translated");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
@@ -2503,78 +2617,130 @@ fn nonasc_translated_scan_stop_parity() {
             other => panic!("unknown shape {other}"),
         }
     };
-    let table = fs::read_to_string(fixtures().join("nonasc_xprog/mv3t_rows.tsv")).unwrap();
-    let rows: Vec<Vec<&str>> = table
-        .lines()
-        .skip(1)
-        .map(|line| line.split('\t').collect())
-        .collect();
-    let mut shapes: Vec<&str> = rows.iter().map(|row| row[1]).collect();
-    shapes.dedup();
-    let dirs: Vec<(&str, PathBuf)> = shapes
-        .iter()
-        .map(|&shape| {
-            let dir = mv3_copy(&root, shape);
-            for (name, first, last) in [("r_head", 1, 7), ("r_tail", 12, 15), ("r_pre", 1, 5)] {
-                let head = format!("TITLE {name}\nDBLIST n\nFIRST_OID {first}\nLAST_OID {last}\n");
-                fs::write(dir.join(format!("{name}.nal")), head).unwrap();
-            }
-            for &(volume, oid, kind) in pokes(shape) {
-                let nin = dir.join(format!("{volume}.nin"));
-                if kind == "empty" {
-                    fs::write(dir.join(format!("{volume}.nsq")), b"").unwrap();
-                } else if kind == "lt" {
-                    let mut bytes = fs::read(&nin).unwrap();
-                    let (_, _, seq, amb) = nin_v4_layout(&bytes);
-                    let start = u32::from_be_bytes(bytes[seq + 4 * oid..][..4].try_into().unwrap());
-                    bytes[amb + 4 * oid..][..4].copy_from_slice(&(start - 4).to_be_bytes());
-                    fs::write(&nin, bytes).unwrap();
-                } else {
-                    poke_amb_offset(&nin, oid, kind == "crash");
-                }
-            }
-            (shape, dir)
-        })
-        .collect();
-    let cpus = usable_cpus();
-    let (refused, completed) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    for_each_row_in_parallel(&rows, |row| {
-        let (label, shape, program, db, mode) = (row[0], row[1], row[2], row[3], row[4]);
-        let run = row[5];
-        if run.parse::<i64>().unwrap() > cpus {
-            return;
-        }
-        let query = translated_query(&root, program);
-        let mut args = vec![
-            "-query",
-            query.to_str().unwrap(),
-            "-db",
-            db,
-            "-outfmt",
-            "6",
-            "-num_threads",
-            run,
-        ];
-        if program == "tblastn" {
-            args.extend(["-seg", "no"]);
-        }
-        if mode == "mt1" {
-            args.extend(["-mt_mode", "1"]);
-        }
-        let dir = &dirs.iter().find(|(s, _)| *s == shape).unwrap().1;
-        let got = run_losat_sub(&root, dir, program, &args);
-        let crash = assert_translated_row(label, &got, row[6].parse().unwrap(), row[7], row[8]);
-        if crash { &refused } else { &completed }.fetch_add(1, Ordering::Relaxed);
-    });
-    let (refused, completed) = (refused.into_inner(), completed.into_inner());
-    let threads: Vec<i64> = rows.iter().map(|row| row[5].parse().unwrap()).collect();
-    assert_rows_ran(
+    let (refused, completed) = run_translated_table(
         "nonasc_translated_scan_stop_parity",
-        refused + completed,
-        &threads,
+        &root,
+        "mv3t_rows.tsv",
+        |shape| mv3_shape_dir(&root, shape, pokes(shape)),
     );
-    if cpus >= 4 {
+    if usable_cpus() >= 4 {
         assert_eq!((refused, completed), (28, 260));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2350-2363
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1404-1405
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:819-828
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3429-3460
+/// RG-D2 item 1 round 2: TBLASTN and TBLASTX `-db` searches of `mv3db` whose ambiguity data are
+/// damaged: `amb1` (OID 2's ambiguity offset 1 past its start, so the header's count of entries
+/// passes the data: NCBI reads the runs it has), `next` (OID 2's offset 4 bytes past the next
+/// sequence's start), `nextv2` (the same on OID 14, the last of `v2`) and `seqdesc` (OID 3's
+/// sequence offset 2 below OID 2's start). NCBI reads a subject's ambiguity data only where it
+/// fetches its letters for an alignment: the preliminary stage of TBLASTX and of TBLASTN's
+/// `-ungapped` (`ungapped`: `-comp_based_stats 0 -ungapped`) ends in NCBI's engine error
+/// (`rc=3`), TBLASTN's gapped traceback in its database error (`rc=2`) at one thread, and with
+/// more threads (plain and `-mt_mode 1`) in a crash or in an exit status that follows the
+/// threads' timing (`racy`), which LOSAT refuses. `mv3a_rows.tsv` holds NCBI BLAST+ 2.17.0's
+/// results (`mv3a_o*.out`, `mv3a_e*.err`, frozen 2026-11-30 with
+/// `D/d2/tt/probe2/freeze_tt2.py`) on `n`, `r_head`, `r_tail` and `r_pre` at 1, 2 and 4 threads.
+/// A crash or a `racy` row is refused; every other row is byte-identical. A row at more threads
+/// than the host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_translated_ambiguity_parity() {
+    let root = scratch("mv3-translated-amb");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    write_translated_queries(&root);
+    let pokes = |shape: &str| -> &'static [(&'static str, usize, &'static str)] {
+        match shape {
+            "amb1" => &[("v0", 2, "amb1")],
+            "next" => &[("v0", 2, "next")],
+            "nextv2" => &[("v2", 3, "next")],
+            "seqdesc" => &[("v0", 2, "seqdesc")],
+            other => panic!("unknown shape {other}"),
+        }
+    };
+    let (refused, completed) = run_translated_table(
+        "nonasc_translated_ambiguity_parity",
+        &root,
+        "mv3a_rows.tsv",
+        |shape| mv3_shape_dir(&root, shape, pokes(shape)),
+    );
+    if usable_cpus() >= 4 {
+        assert_eq!((refused, completed), (32, 144));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2350-2363
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:819-828
+/// RG-D2 item 1 round 2: a damaged subject that shares nothing with the query is searched, as
+/// NCBI reads ambiguity data only for the subjects it aligns. `nhdb/` holds `nh` and `nhc`, made
+/// with NCBI `makeblastdb` (v4, GIs 801..804): `n0`, `n2` and `n3` hold the motif of the queries,
+/// `n1` is 120 `A`s in `nh` and 60 `A`s, `NNNN` and 56 `A`s in `nhc` (no word hit for either
+/// query). Shapes (each searched as `n`, an alias of the one volume, copied to `nh.*`): `nhok`
+/// (`nh` intact), `nhnext` (`n1`'s ambiguity offset 4 bytes past the next sequence's start:
+/// NCBI completes), `nhnext0` (the same on `n0`, a subject with hits: NCBI's errors, see
+/// `nonasc_translated_ambiguity_parity`) and `nhcnt` (`nhc` with `n1`'s count of ambiguity
+/// entries 2 past its one entry: NCBI completes). Modes: `plain`, `mt1`, `cbs0`, `cbs1`, `cbs3`
+/// (`-comp_based_stats`), `ungapped` and `of0` (`-outfmt 0`, one thread). `nh_rows.tsv` holds
+/// NCBI BLAST+ 2.17.0's results (`nh_o*.out`, `nh_e*.err`, frozen 2026-11-30 with
+/// `D/d2/tt/probe2/freeze_tt2.py`). A crash or a `racy` row is refused; every other row is
+/// byte-identical. A row at more threads than the host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_translated_unaligned_damage_parity() {
+    let root = scratch("nh-translated");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    write_translated_queries(&root);
+    let make = |shape: &str| {
+        let (base, poke) = match shape {
+            "nhok" => ("nh", None),
+            "nhnext" => ("nh", Some(("next", 1))),
+            "nhnext0" => ("nh", Some(("next", 0))),
+            "nhcnt" => ("nhc", Some(("cnt", 1))),
+            other => panic!("unknown shape {other}"),
+        };
+        let dir = root.join(format!("run_{shape}"));
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(fixtures().join("nonasc_xprog/nhdb")).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if let Some(ext) = name.strip_prefix(&format!("{base}.")) {
+                let from = fixtures().join("nonasc_xprog/nhdb").join(&name);
+                fs::copy(from, dir.join(format!("nh.{ext}"))).unwrap();
+            }
+        }
+        fs::write(dir.join("n.nal"), "TITLE n\nDBLIST nh\n").unwrap();
+        match poke {
+            Some(("next", oid)) => poke_nin(&dir.join("nh.nin"), oid, "next"),
+            Some((_, oid)) => {
+                let nin = fs::read(dir.join("nh.nin")).unwrap();
+                let (_, _, _, amb) = nin_v4_layout(&nin);
+                let word = |bytes: &[u8], at: usize| {
+                    u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap())
+                };
+                let at = word(&nin, amb + 4 * oid) as usize;
+                let mut nsq = fs::read(dir.join("nh.nsq")).unwrap();
+                let count = word(&nsq, at) + 2;
+                nsq[at..at + 4].copy_from_slice(&count.to_be_bytes());
+                fs::write(dir.join("nh.nsq"), nsq).unwrap();
+            }
+            None => {}
+        }
+        dir
+    };
+    let (refused, completed) = run_translated_table(
+        "nonasc_translated_unaligned_damage_parity",
+        &root,
+        "nh_rows.tsv",
+        make,
+    );
+    if usable_cpus() >= 4 {
+        assert_eq!((refused, completed), (10, 78));
     }
     let _ = fs::remove_dir_all(&root);
 }
@@ -2652,7 +2818,7 @@ fn nonasc_translated_empty_volume_parity() {
             args.extend(["-seg", "no"]);
         }
         let got = run_losat_sub(&root, dir, program, &args);
-        let crash = assert_translated_row(label, &got, row[5].parse().unwrap(), row[6], row[7]);
+        let crash = assert_translated_row(label, &got, row[5], row[6], row[7]);
         if crash { &refused } else { &completed }.fetch_add(1, Ordering::Relaxed);
     });
     let (refused, completed) = (refused.into_inner(), completed.into_inner());
@@ -2710,12 +2876,7 @@ fn nonasc_filtering_db_repeat_search_runs_one_thread() {
             if named == "neg" {
                 poke_amb_offset(&dir.join("rep.nin"), 1, false);
             } else if named == "ambnext" {
-                let nin = dir.join("repa.nin");
-                let mut bytes = fs::read(&nin).unwrap();
-                let (_, _, seq, amb) = nin_v4_layout(&bytes);
-                let next = u32::from_be_bytes(bytes[seq + 8..seq + 12].try_into().unwrap());
-                bytes[amb + 4..amb + 8].copy_from_slice(&(next + 4).to_be_bytes());
-                fs::write(&nin, bytes).unwrap();
+                poke_nin(&dir.join("repa.nin"), 1, "next");
             }
             let threads = threads.to_string();
             let args = [

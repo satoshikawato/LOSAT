@@ -3555,19 +3555,28 @@ impl SeqDb {
         ordinal: u32,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_iupac_range_at(self.find_volume(ordinal)?, from, to)
+        self.nucleotide_iupac_range_at(self.find_volume(ordinal)?, from, to, rebuild)
     }
 
-    /// The IUPAC letters `[from, to)` of the nucleotide at `at`: the bases of the range and the
-    /// ambiguity runs that overlap it, read without the rest of the sequence.
+    /// The IUPAC letters `[from, to)` of the nucleotide at `at` as NCBI's `rebuild` writes them:
+    /// the bases of the range and the ambiguity runs that overlap it, read without the rest of
+    /// the sequence (`Volume::nucleotide_iupac_range`).
     pub fn nucleotide_iupac_range_at(
         &self,
         at: SeqLocation,
         from: usize,
         to: usize,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, SeqDbError> {
-        self.volumes[at.volume].nucleotide_iupac_range(at.vol_oid, self.location_oid(&at), from, to)
+        self.volumes[at.volume].nucleotide_iupac_range(
+            at.vol_oid,
+            self.location_oid(&at),
+            from,
+            to,
+            rebuild,
+        )
     }
 
     /// [`SeqDb::nucleotide_iupac_at`] of nucleotide `ordinal`.

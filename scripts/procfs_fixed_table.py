@@ -17,26 +17,33 @@ The list of line WQA's D34 (2026-11-29) combines Linux 5.15 (WSL 2) and Linux 6.
 The measurements hold their hosts' names (interfaces, devices) and are not committed.
 
 Each row is `<class> <path below /proc>`. A process's entries are below `[pid]` (measured in
-`/proc/self`), a thread's below `[pid]/task/[tid]` (`/proc/self/task/<tid>`), and those of their
-network namespace below `net` (`/proc/self/net`, where `/proc/net` leads). Their descriptors and
-mappings (`fd`, `fdinfo`, `map_files`) are the run's and have no rows. The classes:
+`/proc/self` and in init's `/proc/1`), a thread's below `[pid]/task/[tid]` (`/proc/self/task/<tid>`
+and `/proc/1/task/1`), and those of their network namespace below `net` (`/proc/self/net`, where
+`/proc/net` leads). Their descriptors and mappings (`fd`, `fdinfo`, `map_files`) are the run's and
+have no rows. The classes:
 
     d   a directory, or a link to one (`/proc/net`)
     m   a directory of another file system (`binfmt_misc`): it makes no name that it does not
         have, but its open of one fails at the create (`EACCES`), and it takes no name longer
         than `NAME_MAX`
-    f   a file, or a link to one, that the system's open for writing refuses (`EACCES`); in a
-        process and a thread, every entry that is no directory (their links `cwd`, `exe` and
-        `root` too: the model's user follows none of another process's, and the run's own are
-        the model's links)
-    n   a link to a namespace, whose open for writing the system refuses (`EPERM`)
-    w   a file that the user may open for writing (not opened here)
+    f   a file, or a link to one, whose open for writing the system refuses (`EACCES`), in a
+        process the user's own and another's; a process's links `cwd`, `exe` and `root` too
+        (never opened here: the model's user follows none of another process's, and the run's
+        own are the model's links)
+    w   a file that the user opens for writing, in a process the user's own and another's
+        (`[pid]/attr/current`, `[pid]/timerslack_ns`)
+    o   a process's file that the user opens for writing in the user's own process only
+        (`[pid]/mem`); another's refuses it (`EACCES`)
+    n   a link to a namespace, whose open for writing the system refuses (`EPERM`) in the user's
+        own process; another's refuses its lookup (`EACCES`)
 
 The class is the system's open of the entry (O_WRONLY | O_CREAT | O_TRUNC), as the command line
-opens an output file.
+opens an output file. Only files of procfs (and of `binfmt_misc`) are opened, never a name below a
+process's `cwd`, `exe`, `root`, `fd` or `map_files`, and the script does not run as root.
 
-`combine` keeps a row that every measurement has with the same class, and then drops the names
-that host state makes (`DROP_RULES`):
+`combine` keeps a row that every measurement has; where the kernels give the row different
+classes, the newest kernel's (`kernel-dependent`, counted). It then drops the names that host
+state makes (`DROP_RULES`):
 
     interface   a network interface of a measured host other than `lo` (`eth0`, `docker0`), in
                 any folder (`net/dev_snmp6/eth0`, `sys/net/ipv4/conf/eth0`)
@@ -74,6 +81,19 @@ def mounts() -> set[str]:
     return {point for point in points if point.startswith("/proc/")}
 
 
+def open_class(path: str) -> str:
+    """The class of the system's open of `path` for writing, a file of procfs (`w`, `f` or `n`)."""
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
+    except OSError as error:
+        if error.errno == errno.EACCES:
+            return "f"
+        if error.errno == errno.EPERM:
+            return "n"
+        raise SystemExit(f"{path}: open gives {errno.errorcode[error.errno]}, no class for it")
+    return "w"
+
+
 def entry_class(path: str, mount_points: set[str]) -> str:
     status = os.lstat(path)
     if stat.S_ISDIR(status.st_mode):
@@ -84,17 +104,13 @@ def entry_class(path: str, mount_points: set[str]) -> str:
         target = None
     if target is not None and stat.S_ISDIR(target.st_mode):
         return "d"
-    if os.access(path, os.W_OK):
-        return "w"
-    try:
-        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
-    except OSError as error:
-        if error.errno == errno.EACCES:
-            return "f"
-        if error.errno == errno.EPERM:
-            return "n"
-        raise SystemExit(f"{path}: open gives {errno.errorcode[error.errno]}, no class for it")
-    raise SystemExit(f"{path}: opens for writing though the user may not write it")
+    return open_class(path)
+
+
+# A process's class from the open of its entry in the user's own process and in another's.
+PROCESS_CLASSES = {("f", "f"): "f", ("w", "w"): "w", ("w", "f"): "o", ("n", "f"): "n"}
+# A process's links that the script never opens nor follows (class `f`).
+PROCESS_PATH_LINKS = {"cwd", "exe", "root"}
 
 
 def searchable(path: str) -> bool:
@@ -113,30 +129,44 @@ def measure_rows() -> list[str]:
             if kind in "dm" and not os.path.islink(path) and searchable(path):
                 walk(path, f"{key}/{name}")
 
-    def process(directory: str, key: str) -> None:
-        """A process's or a thread's entries (`d` or `f`), with its `task`, `attr` and `ns`."""
+    def process(directory: str, other: str, key: str) -> None:
+        """A process's or a thread's entries, `directory` in the user's own process and `other` in
+        init's (`/proc/1`), with its `task`, `attr` and `ns`."""
         out.append(f"d {key}")
         for name in sorted(os.listdir(directory)):
             path = f"{directory}/{name}"
             folder = stat.S_ISDIR(os.lstat(path).st_mode)
-            out.append(f"{'d' if folder else 'f'} {key}/{name}")
+            if folder:
+                out.append(f"d {key}/{name}")
+            elif name in PROCESS_PATH_LINKS:
+                out.append(f"f {key}/{name}")
+            else:
+                out.append(f"{process_class(path, f'{other}/{name}')} {key}/{name}")
             if not folder or name in RUN_STATE or name == "net":
                 continue
             if name == "task":
                 for tid in sorted(os.listdir(path))[:1]:
-                    process(f"{path}/{tid}", f"{key}/task/[tid]")
-            elif name == "ns":
-                walk(path, f"{key}/ns")
+                    process(f"{path}/{tid}", f"{other}/task/1", f"{key}/task/[tid]")
             else:
-                attr(path, f"{key}/{name}")
+                files(path, f"{other}/{name}", f"{key}/{name}")
 
-    def attr(directory: str, key: str) -> None:
+    def files(directory: str, other: str, key: str) -> None:
+        """The entries of a process's folder (`attr`, `ns`)."""
         for name in sorted(os.listdir(directory)):
             path = f"{directory}/{name}"
             folder = stat.S_ISDIR(os.lstat(path).st_mode)
-            out.append(f"{'d' if folder else 'f'} {key}/{name}")
-            if folder and searchable(path):
-                attr(path, f"{key}/{name}")
+            if folder:
+                out.append(f"d {key}/{name}")
+                if searchable(path):
+                    files(path, f"{other}/{name}", f"{key}/{name}")
+            else:
+                out.append(f"{process_class(path, f'{other}/{name}')} {key}/{name}")
+
+    def process_class(path: str, other: str) -> str:
+        pair = (open_class(path), open_class(other))
+        if pair not in PROCESS_CLASSES:
+            raise SystemExit(f"{path}: opens {pair[0]}, {other} {pair[1]}: no class for them")
+        return PROCESS_CLASSES[pair]
 
     for name in sorted(os.listdir("/proc")):
         if name.isdigit() or name in PROCESS_LINKS:
@@ -147,11 +177,13 @@ def measure_rows() -> list[str]:
         if kind in "dm" and not os.path.islink(path) and searchable(path):
             walk(path, name)
     walk("/proc/self/net", "net")
-    process("/proc/self", "[pid]")
+    process("/proc/self", "/proc/1", "[pid]")
     return out
 
 
 def measure(path: str) -> int:
+    if os.geteuid() == 0:
+        raise SystemExit("measure as an ordinary user: root opens what the model's user cannot")
     with open("/proc/self/net/dev", encoding="utf-8") as dev:
         interfaces = sorted(line.split(":", 1)[0].strip() for line in dev if ":" in line)
     with open("/proc/partitions", encoding="utf-8") as partitions:
@@ -180,6 +212,12 @@ def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]]]:
                 kind, key = line.split(" ", 1)
                 rows[key] = kind
     return rows, facts
+
+
+def kernel_version(facts: dict[str, list[str]]) -> tuple[int, ...]:
+    """The version of a measurement's kernel (`5.15.167.4-microsoft-standard-WSL2`: 5, 15, 167, 4)."""
+    release = facts.get("kernel", ["0"])[0]
+    return tuple(int(part) for part in re.findall(r"\d+", release.split("-", 1)[0]))
 
 
 def drop_rule(key: str, rows: dict[str, str], interfaces: set[str], devices: set[str]) -> str | None:
@@ -213,12 +251,17 @@ def combine(out_path: str, paths: list[str]) -> int:
     measured = [read_measurement(path) for path in paths]
     interfaces = {name for _, facts in measured for name in facts.get("interfaces", [])} - {"lo"}
     devices = {name for _, facts in measured for name in facts.get("devices", [])}
+    # The newest kernel's class where the kernels differ (`kernel-dependent`).
+    newest = max(range(len(measured)), key=lambda at: kernel_version(measured[at][1]))
     first = measured[0][0]
-    common = {key: kind for key, kind in first.items() if all(rows.get(key) == kind for rows, _ in measured)}
+    common = {key: measured[newest][0][key] for key in first if all(key in rows for rows, _ in measured)}
+    dependent = sum(1 for key in common if any(rows[key] != common[key] for rows, _ in measured))
     for path, (rows, facts) in zip(paths, measured):
         alone = sum(1 for key in rows if key not in common)
-        print(f"{' '.join(facts.get('kernel', ['?']))} ({path}): {len(rows)} rows, {alone} not on every kernel"
-              " with one class", file=sys.stderr)
+        print(f"{' '.join(facts.get('kernel', ['?']))} ({path}): {len(rows)} rows, {alone} not on every kernel",
+              file=sys.stderr)
+    print(f"kernel-dependent: {dependent} rows of every kernel with another class there, kept with"
+          f" {' '.join(measured[newest][1].get('kernel', ['?']))}'s", file=sys.stderr)
     kept: list[str] = []
     dropped = dict.fromkeys(DROP_RULES, 0)
     for key, kind in common.items():

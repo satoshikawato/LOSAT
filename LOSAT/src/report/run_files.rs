@@ -2236,7 +2236,6 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
         // Procfs makes no file: a name that it does not have fails at its lookup (`ENOENT`), before
         // the system checks the create; a file that the user does not write is `EACCES`.
         return match procfs_entry(&path) {
-            _ if is_procfs_file(&path) => OutputName::Special,
             ProcEntry::Writable => OutputName::Special,
             ProcEntry::Directory => OutputName::Unopened(OpenFailure::IsADirectory),
             ProcEntry::File | ProcEntry::Uncreated => {
@@ -2474,12 +2473,15 @@ const CLOSED_DIRECTORIES: [&[u8]; 39] = [
 ];
 
 /// The entries of another process (`INIT` and its thread `/proc/1/task/1`) in which the model's
-/// user looks up no name (`searchable`): its descriptors (`fd`, `map_files`) and its links to its
-/// executable and its working and root directories (`exe`, `cwd`, `root`), which only the
-/// process's user may follow. LOSAT Web's own process is `SELF`; `INIT` is root's (measured as the user on the model's host: `stat` of
-/// `<entry>/.` is refused there, and allowed in `fdinfo`, `ns`, `attr` and `net`; line WQA's D11
-/// round 7, 2026-11-21).
-const CLOSED_PROCESS_ENTRIES: [&[u8]; 5] = [b"cwd", b"exe", b"fd", b"map_files", b"root"];
+/// user looks up no name (`searchable`): its descriptors (`fd`, `fdinfo`, `map_files`) and its
+/// links to its executable and its working and root directories (`exe`, `cwd`, `root`), which only
+/// the process's user may follow. LOSAT Web's own process is `SELF`; `INIT` is root's (measured as
+/// the user on the model's host: `stat` of `<entry>/.` is refused there, and allowed in `ns`,
+/// `attr` and `net`; line WQA's D11 round 7, 2026-11-21). Linux 6.8 refuses `fdinfo` too, which
+/// 5.15 searched: where the measured kernels differ, the model's Linux is the newer (line WQA
+/// DECISIONS 68, 2026-11-29).
+const CLOSED_PROCESS_ENTRIES: [&[u8]; 6] =
+    [b"cwd", b"exe", b"fd", b"fdinfo", b"map_files", b"root"];
 
 /// Whether a user looks up names in `directory`, a path without links (`Walk`): not in
 /// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES` or links to its
@@ -2539,48 +2541,6 @@ const LOST_DEVICES: [&[u8]; 8] = [
     b"/dev/net/tun",
 ];
 
-/// The files of procfs that a process may open for writing as a user, of the process (`SELF`) and
-/// of its thread (`THREAD`): those of the model's host's Linux 5.15 that `open` opens with
-/// `O_WRONLY`, `O_APPEND` and `O_CREAT` (line WQA's sweep, D11 round 2, 2026-11-20). The file
-/// descriptors 0 to 2 (`fd/0`...) are the standard streams.
-const PROCESS_FILES: [&[u8]; 18] = [
-    b"attr/current",
-    b"attr/exec",
-    b"attr/fscreate",
-    b"attr/keycreate",
-    b"attr/sockcreate",
-    b"clear_refs",
-    b"comm",
-    b"coredump_filter",
-    b"gid_map",
-    b"loginuid",
-    b"mem",
-    b"oom_adj",
-    b"oom_score_adj",
-    b"projid_map",
-    b"sched",
-    b"timens_offsets",
-    b"timerslack_ns",
-    b"uid_map",
-];
-const THREAD_FILES: [&[u8]; 15] = [
-    b"attr/current",
-    b"attr/exec",
-    b"attr/fscreate",
-    b"attr/keycreate",
-    b"attr/sockcreate",
-    b"clear_refs",
-    b"comm",
-    b"gid_map",
-    b"loginuid",
-    b"mem",
-    b"oom_adj",
-    b"oom_score_adj",
-    b"projid_map",
-    b"sched",
-    b"uid_map",
-];
-
 /// The entries of procfs in LOSAT Web's Linux, a Linux without host state (line WQA DECISIONS 68,
 /// 2026-11-29): those that the kernel always makes, which scripts/procfs_fixed_table.py measured as
 /// an ordinary user on Linux 5.15 and 6.8 and kept where both have them, without the names that a
@@ -2589,10 +2549,11 @@ const THREAD_FILES: [&[u8]; 15] = [
 /// thread's below `[pid]/task/[tid]` (`THREAD`, `/proc/1/task/1`) and those of their network
 /// namespace below `net` (`/proc/net` leads there); the class `d` a directory, `m` a directory of
 /// another file system (`binfmt_misc`), `f` a file or a link to one that the user's open for
-/// writing refuses (`EACCES`; a process's or a thread's entry that is no directory, its links
-/// `cwd`, `exe` and `root` too), `n` a link to a namespace (`EPERM`), `w` a file that the user
-/// opens for writing. The run's descriptors and mappings (`fd`, `fdinfo`, `map_files`) have no
-/// rows (`procfs_entry`).
+/// writing refuses (`EACCES`; a process's links `cwd`, `exe` and `root` too), `w` a file that the
+/// user opens for writing (in the run's process and in another's: `[pid]/attr/current`), `o` a
+/// file of a process that the user opens for writing in the run's own only (`[pid]/mem`), `n` a
+/// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). The run's
+/// descriptors and mappings (`fd`, `fdinfo`, `map_files`) have no rows (`procfs_entry`).
 const PROCFS_FIXED: &str = include_str!("procfs_fixed.txt");
 
 /// The process of LOSAT Web's Linux besides the run's own (`SELF`): root's init, `/proc/1`, whose
@@ -2628,12 +2589,12 @@ enum ProcEntry {
     /// A directory: `/proc` and `PROCFS_FIXED`'s `d` and `m` (a process, `SELF`, `INIT`, a thread
     /// of it, `/proc/sys`).
     Directory,
-    /// `PROCFS_FIXED`'s `f`, another process's file that the user opens for writing and its link
-    /// to a namespace, and the descriptors of the standard streams (`fd/0` to `fd/2`, also in
-    /// `fdinfo`): no directory, whose open for writing the system refuses (`EACCES`).
+    /// `PROCFS_FIXED`'s `f`, another process's file of `o` and its link to a namespace, and the
+    /// descriptors of the standard streams (`fd/0` to `fd/2`, also in `fdinfo`): no directory,
+    /// whose open for writing the system refuses (`EACCES`).
     File,
-    /// A file that the user opens for writing (`PROCFS_FIXED`'s `w`:
-    /// `/proc/sys/kernel/ns_last_pid`).
+    /// A file that the user opens for writing (`PROCFS_FIXED`'s `w`, and `o` in the run's
+    /// process: `/proc/sys/kernel/ns_last_pid`, `/proc/1/attr/current`, `/proc/self/mem`).
     Writable,
     /// A link of the run's process to its namespace (`PROCFS_FIXED`'s `n`: `/proc/self/ns/net`),
     /// whose open for writing the system refuses (`EPERM`).
@@ -2682,14 +2643,18 @@ fn procfs_key<'a>(parts: &[&'a [u8]]) -> Option<(Vec<&'a [u8]>, bool)> {
     Some((key, other))
 }
 
-/// What procfs has at `path` (`ProcEntry`), a path without links in `/proc`.
-fn procfs_entry(path: &[u8]) -> ProcEntry {
-    let parts: Vec<&[u8]> = path
-        .strip_prefix(b"/proc".as_slice())
+/// The components of `path` below `/proc`, a path without links in `/proc` (`procfs_key`).
+fn procfs_parts(path: &[u8]) -> Vec<&[u8]> {
+    path.strip_prefix(b"/proc".as_slice())
         .unwrap_or_default()
         .split(|byte| *byte == b'/')
         .skip(1)
-        .collect();
+        .collect()
+}
+
+/// What procfs has at `path` (`ProcEntry`), a path without links in `/proc`.
+fn procfs_entry(path: &[u8]) -> ProcEntry {
+    let parts = procfs_parts(path);
     let Some((key, other)) = procfs_key(&parts) else {
         return ProcEntry::Missing;
     };
@@ -2710,7 +2675,8 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
     let key = key.join(b"/".as_slice());
     match procfs_listed(&key) {
         Some(b'd' | b'm') => ProcEntry::Directory,
-        Some(b'w') if !other => ProcEntry::Writable,
+        Some(b'w') => ProcEntry::Writable,
+        Some(b'o') if !other => ProcEntry::Writable,
         Some(b'n') if !other => ProcEntry::Namespace,
         Some(_) => ProcEntry::File,
         None => {
@@ -2773,16 +2739,42 @@ fn within(path: &[u8], directory: &[u8]) -> bool {
         .is_some_and(|rest| rest.is_empty() || rest[0] == b'/' || directory.ends_with(b"/"))
 }
 
-/// Whether `path`, a path without links, is a file of procfs that the model knows in `SELF` or
-/// `THREAD`: a standard stream (`fd/0` to `fd/2`) or a file of `PROCESS_FILES` or `THREAD_FILES`.
+/// Whether `path`, a path without links, is a file of procfs that the user opens for writing: a
+/// standard stream of the run's (`fd/0` to `fd/2` of `SELF` and `THREAD`) or a file that
+/// `procfs_entry` finds `ProcEntry::Writable`.
 fn is_procfs_file(path: &[u8]) -> bool {
-    let stream = |file: &[u8]| matches!(file, b"fd/0" | b"fd/1" | b"fd/2");
-    let file = |directory: &[u8]| path.strip_prefix(directory)?.strip_prefix(b"/");
-    match (file(THREAD), file(SELF)) {
-        (Some(file), _) => stream(file) || THREAD_FILES.contains(&file),
-        (None, Some(file)) => stream(file) || PROCESS_FILES.contains(&file),
-        (None, None) => false,
-    }
+    let stream = |of: &[u8]| {
+        path.strip_prefix(of)
+            .is_some_and(|file| matches!(file, b"/fd/0" | b"/fd/1" | b"/fd/2"))
+    };
+    within(path, b"/proc")
+        && (stream(SELF) || stream(THREAD) || procfs_entry(path) == ProcEntry::Writable)
+}
+
+/// Whether `directory`, a path without links, is a folder of procfs that holds a file that the
+/// user opens for writing (`is_procfs_file`): `/proc`, a process's, a thread's and their `fd`,
+/// `attr` and `task`, `/proc/sys/kernel`.
+fn holds_procfs_file(directory: &[u8]) -> bool {
+    let streams = [SELF, THREAD].iter().any(|of| {
+        let stream = [*of, b"/fd/0".as_slice()].concat();
+        stream.len() > directory.len() && within(&stream, directory)
+    });
+    let parts = procfs_parts(directory);
+    let listed = within(directory, b"/proc")
+        && procfs_key(&parts).is_some_and(|(key, other)| {
+            let key = key.join(b"/".as_slice());
+            PROCFS_FIXED.lines().any(|row| {
+                row.split_once(' ').is_some_and(|(class, path)| {
+                    (class == "w" || (class == "o" && !other))
+                        && (key.is_empty()
+                            || path
+                                .as_bytes()
+                                .strip_prefix(key.as_slice())
+                                .is_some_and(|rest| rest.starts_with(b"/")))
+                })
+            })
+        });
+    streams || listed
 }
 
 /// Whether `path`, a path without links, is one of the files that the model knows (`opens`): a
@@ -2793,18 +2785,10 @@ fn is_known_file(path: &[u8]) -> bool {
 }
 
 /// Whether `directory` holds a file that the model knows (`is_known_file`): `/dev`, `/dev/net`,
-/// `SELF` and its `fd` and `attr`, its `task`, `THREAD` and its `fd` and `attr`.
+/// and the folders of procfs of `holds_procfs_file`.
 fn holds_known_file(directory: &[u8]) -> bool {
     let holds = |path: &[u8]| path.len() > directory.len() && within(path, directory);
-    let in_procfs = |process: &[u8], files: &[&[u8]]| {
-        [b"fd/0".as_slice()]
-            .iter()
-            .chain(files)
-            .any(|file| holds(&[process, b"/".as_slice(), *file].concat()))
-    };
-    LOST_DEVICES.iter().any(|device| holds(device))
-        || in_procfs(SELF, PROCESS_FILES.as_slice())
-        || in_procfs(THREAD, THREAD_FILES.as_slice())
+    LOST_DEVICES.iter().any(|device| holds(device)) || holds_procfs_file(directory)
 }
 
 /// What LOSAT Web's Linux has at `directory`, a path without links (`log_name`).
@@ -2845,14 +2829,14 @@ fn directory_at(directory: &[u8]) -> Directory {
 
 /// Whether a user's system opens `path` for writing, a path without links in a directory that
 /// exists: a file that a name may make or write, also a device (No NCBI counterpart). In procfs,
-/// only the standard streams and the files of `PROCESS_FILES` and `THREAD_FILES` (a name that
-/// procfs does not have is not made there); sysfs and devpts open none of a user's names; an
+/// only the standard streams and the files that the user opens for writing (`is_procfs_file`; a
+/// name that procfs does not have is not made there); sysfs and devpts open none of a user's names; an
 /// mqueue file is a name in `/dev/mqueue`; the devices of `LOST_DEVICES` are open to every user.
 /// Any other name opens where the user makes entries (`user_makes`): a new name in a directory of
 /// root's is not made, and another device or a file of the system's (`/dev/kmsg`, `/dev/console`,
 /// `/dev/tty` in a run without a terminal, `/etc/passwd`) is not open to a user.
 fn opens(path: &[u8]) -> bool {
-    if within(path, SELF) {
+    if within(path, b"/proc") {
         return is_procfs_file(path);
     }
     if let Some(queue) = path.strip_prefix(b"/dev/mqueue/") {

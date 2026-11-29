@@ -216,6 +216,8 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/etc/ssl/private/../../../tmp/run.log",
         "/var/spool/cron/crontabs/../../../../tmp/run.log",
         "/proc/1/fd/../../../tmp/run.log",
+        // Another process's `fdinfo` (Linux 6.8; 5.15 searched it: line WQA DECISIONS 68).
+        "/proc/1/fdinfo/../../../tmp/run.log",
         "/proc/1/root/../../../tmp/run.log",
         "/proc/1/task/1/cwd/../../../../../tmp/run.log",
         // Round 7: the thread's directory is a link to a task of the process (`..` is in its
@@ -367,12 +369,11 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("/proc/1/../../tmp/run.log", "/tmp/run.log"),
         ("/proc/self/fd/../../../tmp/run.log", "/tmp/run.log"),
         // Round 7: the model's host and its first user (review r6): the thread's `..` climbs
-        // out of procfs, 40 links, `fdinfo` of Linux 5.15, a directory of the user's group
-        // `adm`, a directory at the host's root, and places where the user writes.
+        // out of procfs, 40 links, a directory of the user's group `adm`, a directory at the
+        // host's root, and places where the user writes.
         ("/proc/thread-self/../../../../tmp/run.log", "/tmp/run.log"),
         (links_40.as_str(), "/tmp/run.log"),
         (root_links_40.as_str(), root_links_40.as_str()),
-        ("/proc/1/fdinfo/../../../tmp/run.log", "/tmp/run.log"),
         (
             "/var/log/unattended-upgrades/../../../tmp/run.log",
             "/tmp/run.log",
@@ -1081,6 +1082,20 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/self/environ", unopened(PermissionDenied)),
         ("/proc/self/fdinfo/0", unopened(PermissionDenied)),
         ("/proc/1/fd/x", unopened(PermissionDenied)),
+        ("/proc/1/fdinfo/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/task/1/fdinfo/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/fdinfo", unopened(IsADirectory)),
+        // Files that the user opens for writing: the run's process's, also another's `attr`
+        // and `timerslack_ns`; the run's `setgroups` refuses a user's open for writing.
+        ("/proc/1/attr/current", OutputName::Special),
+        ("/proc/1/task/1/attr/exec", OutputName::Special),
+        ("/proc/1/timerslack_ns", OutputName::Special),
+        ("/proc/self/timerslack_ns", OutputName::Special),
+        ("/proc/self/mem", OutputName::Special),
+        ("/proc/1/mem", unopened(PermissionDenied)),
+        ("/proc/1/task/1/comm", unopened(PermissionDenied)),
+        ("/proc/self/setgroups", unopened(PermissionDenied)),
+        ("/proc/1/attr/current/x", unopened(NotADirectory)),
         ("/proc/self/fd", unopened(IsADirectory)),
         ("/proc/sys", unopened(IsADirectory)),
         ("/proc/1", unopened(IsADirectory)),

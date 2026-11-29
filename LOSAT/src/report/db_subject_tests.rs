@@ -4410,6 +4410,39 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     assert_eq!(walk.read(&s), HitLoad::Loaded);
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360
+// blast_formatter loads each id of an archive as it is (line RG item F3 PR 3b, fix3b6.py's
+// loc_sl2): the Bioseq of a load by the second line's id is that line's.
+#[test]
+fn a_load_by_another_lines_id_makes_that_lines_bioseq() {
+    let set = || DeflineSet {
+        deflines: vec![
+            BlastDefline {
+                title: Some(b"s1 in gb".to_vec()),
+                ids: vec![gb("AB000011", 1)],
+                ..BlastDefline::default()
+            },
+            BlastDefline {
+                title: Some(b"s1 again".to_vec()),
+                ids: vec![gb("AB000021", 1)],
+                ..BlastDefline::default()
+            },
+        ],
+        utf8: false,
+    };
+    let searched = ParsedSubject::new(set()).unwrap();
+    assert_eq!(searched.alignment_id(), &gb("AB000011", 1));
+    assert_eq!(searched.bioseq_line(), 0);
+    let second = ParsedSubject::of_seq_align_id(set(), Some(&gb("AB000021", 1))).unwrap();
+    assert_eq!(second.alignment_id(), &gb("AB000021", 1));
+    assert_eq!(second.bioseq_line(), 1);
+    assert_eq!(
+        second.bioseq_defline().title.as_deref(),
+        Some(&b"s1 again"[..])
+    );
+    assert!(!second.unfetchable() && !second.scope_finds_none() && !second.bioseq_load_throws());
+}
+
 // Review of line RG series D's D-SO-5, H1 and L6: the run's record notes each query batch alone
 // (the stream's notes, and the stop's copy of the batches that the loop holds,
 // `common::database::TaxdbRun::loads_at_stop`), so a later batch's load registers a handle after

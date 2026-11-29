@@ -204,11 +204,7 @@ fn run_main_entry() -> Result<()> {
     // versions are read before the program's arguments and before the configuration load,
     // `cli::ncbi_version_request`).
     if let Some(text) = crate::cli::ncbi_version_request(argv.iter().cloned()) {
-        if argv_is_rpsbproc {
-            crate::rpsbproc::write_stdout(&text);
-        } else {
-            write_dropping_errors(&mut crate::cli::standard_output(), &text);
-        }
+        write_dropping_errors(&mut crate::cli::standard_output(), &text);
         return Ok(());
     }
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:413-424 (`x_TryInit`: the
@@ -302,30 +298,6 @@ fn run_main_entry() -> Result<()> {
             ));
         }
         return Ok(());
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:784-793 (cited at
-    // `ncbi_environment::WriteVerification`)
-    // The BLAST XML report (outfmt 5) of every search program changes under a
-    // `SERIAL_VERIFY_DATA_WRITE` of `ALWAYS` or `DEFVALUE_ALWAYS`: LOSAT refuses such a run here,
-    // before any output, with its other refusals of the settings (the settings that each program
-    // refuses come first, in its own arm below).
-    if let Ok(settings) = start.settings() {
-        let number = search_outfmt(&cli.command)
-            .and_then(|outfmt| {
-                crate::blastinput::app::parse_formatting_string(
-                    crate::utils::os_bytes::os_str_bytes(outfmt),
-                )
-                .ok()
-            })
-            .map(|choice| choice.number);
-        if let Some(refusal) =
-            crate::blastinput::ncbi_environment::WriteVerification::blast_xml_refusal(
-                settings.write_verification.as_ref(),
-                number.into_iter(),
-            )
-        {
-            return Err(anyhow::Error::msg(refusal));
-        }
     }
     // The messages of tblastx's, rpsblast's and rpstblastn's runs go where the diagnostics go
     // (`ncbi_environment::run_messages_follow_log`): the standard error becomes the `-logfile`
@@ -447,6 +419,17 @@ fn run_main_entry() -> Result<()> {
                 return Err(error);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:586-588
+        Commands::Deltablast(args) => {
+            // deltablast is an NCBI application as psiblast: its application layer reads its
+            // environment and registry files (`deltablast.ini`, then `.ncbirc`) before its own
+            // code runs; LOSAT rejects the settings that change the output.
+            let settings = start.settings().map_err(anyhow::Error::msg)?;
+            if let Err(error) = crate::algorithm::deltablast::run(args, settings) {
+                crate::cli::exit_on_native_error(&error);
+                return Err(error);
+            }
+        }
         // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:324-328
         Commands::Rpsblast(args) => {
             // rpsblast is an NCBI application as blastp: its application layer reads its
@@ -533,23 +516,7 @@ fn import_strategy(
 /// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s
 /// `m_app_status`, or the application layer's for an exception; exit status 0 returns), or
 /// LOSAT's refusal, an error (exit 1) written as `main` writes an error, through
-/// `rpsbproc::write_stderr_bytes` (a closed standard error: exit 4; the message may quote data
-/// bytes).
-/// The `-outfmt` value of a search program's command line; `None` for the other programs.
-fn search_outfmt(command: &Commands) -> Option<&std::ffi::OsStr> {
-    match command {
-        Commands::Blastx(args) => Some(&args.outfmt),
-        Commands::Blastn(args) => Some(&args.outfmt),
-        Commands::Blastp(args) => Some(&args.outfmt),
-        Commands::Tblastx(args) => Some(&args.outfmt),
-        Commands::Tblastn(args) => Some(&args.outfmt),
-        Commands::Psiblast(args) => Some(&args.outfmt),
-        Commands::Rpsblast(args) => Some(&args.outfmt),
-        Commands::Rpstblastn(args) => Some(&args.outfmt),
-        Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
-    }
-}
-
+/// `rpsbproc::write_refusal` (the message may quote data bytes).
 fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
     match outcome {
         crate::rpsbproc::Outcome::Exit(0) => {}
@@ -558,7 +525,7 @@ fn exit_rpsbproc(outcome: crate::rpsbproc::Outcome) {
             let mut line = b"Error: ".to_vec();
             line.extend_from_slice(&message);
             line.push(b'\n');
-            crate::rpsbproc::write_stderr_bytes(&line);
+            crate::rpsbproc::write_refusal(&line);
             std::process::exit(1);
         }
     }

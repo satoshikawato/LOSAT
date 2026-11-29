@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.127
+- Version: 1.130
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1047,7 +1047,30 @@
   prefetch and each format's catch of the throw written, the refusals left named; line DBID item
   pfoff-9, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after
   1.126 at the merge of dev f6326e36a that brought 1.123 to 1.126, line RG-KB item 18b, line RG-D2
-  and line RG item T4b-f; first 1.126)
+  and line RG item T4b-f; first 1.126);
+  1.128 2026-11-24 / 2026-11-26 (DELTABLAST, the order of tied domain hits and tied hit segments,
+  psiblast line item PS13a: an approved difference decided by the Owner — Q-DL-TIE=B on 2026-11-24
+  for domain-hit sorting and Q-DL-SEGTIE=A on 2026-11-26 for hit-segment sorting; numbered after
+  dev's 1.127; first 1.95, then 1.109, then 1.110, then 1.111, then 1.113, then 1.114, then 1.115,
+  then 1.116, then 1.117, then 1.118, then 1.120, then 1.121, then 1.122, then 1.123, then 1.124,
+  then 1.127);
+  1.129 2026-11-26 (rule-3 rejections of `losat deltablast` for damaged `.wcounts`/`.obsr` files
+  and a zero-count `.wcounts` column aligned to a non-`X` query residue, psiblast line item PS13a:
+  empty 0-byte files at open where NCBI crashes on a null mapping, truncated headers/offsets/columns
+  on hit where NCBI reads past its mapping, and zero-count `.wcounts` columns aligned to non-`X`
+  residues where NCBI divides 0 by 0 and converts `log(NaN)` to `long` in `BLAST_Nint` with C99
+  6.3.1.4p1 undefined behaviour; 1-to-3-byte files zero-pad to 4 bytes like POSIX mmap so their
+  magic check matches NCBI; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07;
+  first 1.116, then 1.117, then 1.118, then 1.119, then 1.121, then 1.122, then 1.123, then 1.124,
+  then 1.125, then 1.128);
+  1.130 2026-11-28 (approved exception 8 extended from TBLASTX to all eight search programs —
+  BLASTN, TBLASTX, TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN: when the
+  `BLAST_Cutoffs` quotient `K * searchsp / E` overflows a double, every program keeps the
+  mathematically equal finite cutoff `ln K + ln searchsp - ln E` instead of NCBI's undefined
+  `double`-to-`Int4` conversion; BLASTN's rule-2 `INT_MIN` reproduction removed and the six
+  protein/translated programs' prior delegated behaviour, including BLASTX `-ungapped` 17 against
+  16 rows, brought under exception 8; Owner 2026-11-28 21:46 JST 「Q-ETOS8=B」 superseding 20:5x
+  JST A, and 22:06 JST 「v0.2.0に入れる。」; line RG item RG-XTetos8b)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1442,33 +1465,60 @@ do not build it in the tabular formats, and NCBI and LOSAT agree there, as excep
    (`LOSAT/tests/cli_smoke.rs`, `makeblastdb_reads_compressed_inputs_as_makeblastdb_does`).
    Line GZ, DECISIONS 9 (Owner-delegated).
 
-## Approved exception (TBLASTX, a cutoff quotient past the range of a double, version 1.12)
+## Approved exception (all eight search programs, a cutoff quotient past the range of a double, version 1.12; extended 1.130)
 
-Accepted by the maintainer on 2026-11-12 (line PS `DECISIONS.md` 36).
+Accepted for TBLASTX by the maintainer on 2026-11-12 (line PS `DECISIONS.md` 36, 「Q1=A」), and
+extended to all eight search programs (BLASTN, TBLASTX, TBLASTN, BLASTX, BLASTP, PSI-BLAST,
+RPS-BLAST and RPSTBLASTN) by the Owner on 2026-11-28 21:46 JST (「Q-ETOS8=B」, superseding the
+20:5x JST A answer; confirmed for v0.2.0 at 22:06 JST 「v0.2.0に入れる。」; line RG item RG-XTetos8b).
 
 8. **A cutoff whose quotient `K * searchsp / E` is past the range of a double.** NCBI computes a
    cutoff score as `(Int4) (ceil( log((double)(K * searchsp / E)) / Lambda ))`
-   (`blast_stat.c:4059-4061`, with `E` at least `kSmallFloat`). When the quotient overflows to
-   infinity, the conversion to `Int4` is undefined in C; on x86-64 it gives `INT_MIN`, so
-   `BLAST_Cutoffs` keeps a cutoff of 1, and TBLASTX's word cutoff (the smallest of the update
-   cutoff, the gap trigger and `cutoff_score_max`) becomes 1, so every ungapped HSP reaches the
-   sum statistics. TBLASTX asks this cutoff for an E-value of `1e-300` (`CUTOFF_E_TBLASTX`) over
-   `MIN(subject length, query length) * subject length` (`blast_parameters.c:348-363`), so with
-   the default options the quotient overflows once K times that search space passes about 1.8e11
-   (the largest double times `kSmallFloat`), which ordinary genome pairs reach. On E. coli K-12
-   MG1655 positions 1 to 1,200,000 against the 5.5 Mb E. coli O157:H7 Sakai genome (outfmt 6,
-   one thread), NCBI BLAST+ 2.17.0 stopped with SIGSEGV in `BLAST_LinkHsps` after 12 min 58 s
-   and 43.8 GB under a 48 GB address-space limit, and
-   wrote nothing in 4 hours under a 300 GB limit (91.8 GB resident after 1.5 hours). With an
-   extreme `-searchsp` and `-evalue` on a small input NCBI does write rows: 320 for a
-   6,077-codon sequence against itself with `-searchsp 9223372036854775807 -evalue 1e-300`.
-   A valid result exists and can be checked: LOSAT keeps the finite cutoff of the mathematically
-   equal `ln K + ln searchsp - ln E` (`stats::cutoffs`), and on a nearby pair
-   whose quotient stays finite (the same 1.2 Mb query against a 2 Mb subject made of 30 kb of
-   the Sakai genome inside N) NCBI and LOSAT write the same 457 rows byte for byte. On the
-   genome pair above LOSAT writes 88,562 rows in 2 minutes, and on the small input 262 rows. The
-   maintainer's rule of 2026-10-10 (no reproduction of NCBI's undefined behaviour or integer
-   overflow) applies, also on these ordinary inputs.
+   (`blast_stat.c:4059-4061`, with `E` raised to at least `kSmallFloat` = `1e-297`). When `K *
+   searchsp` passes about `1.8e11` with an E-value of `1e-297` or less (or a larger search space
+   with a larger E-value), the quotient overflows to `+inf`, whose conversion to `Int4` is
+   undefined in C: on x86-64 it yields `INT_MIN` (the aarch64 conversion instruction saturates to
+   `INT_MAX`; NCBI's aarch64 build was not run), so on x86-64 `BLAST_Cutoffs` keeps its starting
+   cutoff of 1 and the word cutoff (the smallest of the update cutoff, the gap trigger and
+   `cutoff_score_max`) becomes 1, causing every seed or ungapped HSP to be extended or passed to
+   sum statistics. Under the maintainer's rule of 2026-10-10 (no reproduction of NCBI's undefined
+   behaviour or integer overflow), all eight search programs in LOSAT keep the finite cutoff of
+   the mathematically equal `ln K + ln searchsp - ln E` (`stats::cutoffs::karlin_etos_simple`):
+   - **TBLASTX** (version 1.12): TBLASTX asks this cutoff for `CUTOFF_E_TBLASTX = 1e-300` over
+     `MIN(subject length, query length) * subject length` (`blast_parameters.c:348-363`), so
+     ordinary genome pairs overflow with the default options. On E. coli K-12 MG1655 positions 1
+     to 1,200,000 against the 5.5 Mb E. coli O157:H7 Sakai genome (outfmt 6, one thread), NCBI
+     BLAST+ 2.17.0 stopped with SIGSEGV in `BLAST_LinkHsps` after 12 min 58 s and 43.8 GB under a
+     48 GB address-space limit, and wrote nothing in 4 hours under a 300 GB limit (91.8 GB
+     resident after 1.5 hours); LOSAT writes 88,562 rows in 2 minutes. On a nearby pair whose
+     quotient stays finite (the same 1.2 Mb query against a 2 Mb subject made of 30 kb of Sakai
+     inside `N`), NCBI and LOSAT write the same 457 rows byte for byte. With `-searchsp
+     9223372036854775807 -evalue 1e-300` on a 6,077-codon self-search, NCBI writes 346 rows
+     (earlier 320 on another build) and LOSAT writes 315 rows (earlier 262).
+   - **BLASTN** (version 1.130; moved from rule 2): an ordinary genome pair with only `-evalue
+     1e-300` overflows the quotient (E. coli MG1655 x O157:H7 Sakai, `LOSAT/tests/fasta/`). On
+     that pair (one thread), x86-64 NCBI BLAST+ 2.17.0 writes 476 rows with `-task blastn` in
+     195.9 s and 1.19 GiB RSS (LOSAT's old `INT_MIN` reproduction took 146.7 s and 1.39 GiB RSS,
+     116% of NCBI) and 455 rows with `megablast` in 1.13 s and 201 MiB. With the finite cutoff
+     LOSAT writes 476 rows in 9.7 s and 61 MiB (`-task blastn`, 15x faster and 1/23 the memory;
+     1 row is an equal-score alternative alignment) and 455 rows in 0.73 s and 101 MiB
+     (`megablast`; 6 rows are equal-score alternative alignments). All 931 LOSAT rows appear byte
+     for byte in NCBI's own finite-quotient `-evalue 1e-290` output (the 7 x86-64 `INT_MIN` forms
+     do not). On the constructed input (`LOSAT/tests/fasta/etos/gq.fna` x `gs.fna`, `-task blastn
+     -searchsp 9223372036854775807 -evalue 1e-300`, row `db.etos.bn.int4min.ss.e300`), LOSAT keeps
+     word cutoff 29 and writes 0 rows, matching NCBI's finite-quotient `-evalue 1e-200` output
+     (`db.etos.bn.finite.ss.e200`), where x86-64 NCBI writes 1 row (score 2258) because its
+     undefined conversion drops the word cutoff to 1. A finite quotient whose score passes `Int4`
+     (for example with scaled scoring parameters whose Lambda is below about 3e-7) converts with
+     saturation, as in the other programs; that cutoff is above every `Int4` score, so no HSP
+     reaches E either way. (Decision D4's `INT_MIN` reproduction for `-threshold` and X-drops is
+     unchanged.)
+   - **TBLASTN, BLASTX, BLASTP, PSI-BLAST, RPS-BLAST and RPSTBLASTN** (version 1.130; previously
+     delegated under line PS `DECISIONS.md` 28): all six protein and translated programs (including
+     PSSM searches) use the same finite cutoff. Across 19 probed extreme `-searchsp` / `-evalue
+     1e-300` inputs, 18 match NCBI byte for byte; on BLASTX `-ungapped -comp_based_stats 0`
+     (`big.fna` x `ps5c_big.faa`, `-searchsp 9223372036854775807 -evalue 1e-300`), LOSAT writes 16
+     rows where x86-64 NCBI writes 17.
 
 ## Approved exception (`losat rpsbproc`, PSSM-IDs of 2^31 and more, version 1.13)
 
@@ -2409,6 +2459,57 @@ query with a NaN E-value or bit score, with the number of such blocks and lines 
 `tied/CLASSES.tsv` lists. Code: `rpsbproc::domains::e_value_order`, the sorts of
 `rpsbproc::data` (`CddData`'s lookups) and `rpsbproc::data::sort_ties_in_input_order`.
 
+## Approved difference (DELTABLAST, the order of tied domain hits and hit segments, version 1.128)
+
+Decided by the Owner on 2026-11-24 (question Q-DL-TIE, answer B; psiblast line `DECISIONS.md` 103;
+the Owner's words are in [`OWNER_DECISIONS.md`](../decisions/OWNER_DECISIONS.md)): `losat deltablast`
+sorts the domain hits of a query with Rust's standard stable sort, as `losat rpsbproc` does (the
+approved difference of version 1.67). NCBI's order is deterministic for its binary, so rule 2 would
+otherwise reproduce it.
+
+Before it builds the alignment of conserved domains from which a query's first PSSM is made, NCBI's
+DELTA-BLAST sorts the query's domain hits with `std::sort` by the domain's Seq-id, then by E-value,
+and trims each hit by the hits of its domain kept before it, the last kept first
+(`CCddInputData::x_RemoveMultipleCdHits`, NCBI reference (598d8ae6):
+c++/src/algo/blast/api/cdd_pssm_input.cpp:168-219). The C++ standard does not keep the order of
+elements that compare equal in `std::sort`; NCBI's Linux builds leave hits of one domain with one
+E-value in the order that their C++ library's sort gives. LOSAT sorts with Rust's `slice::sort_by`,
+which is stable: such hits keep the order of the domain search's results.
+
+Where it shows: the order of two tied hits changes the alignment, and with it the PSSM, when their
+query ranges overlap (the hit sorted first trims the other) or when a worse hit of their domain
+overlaps the query ranges of both (it is cut by the two in their order, and the two cuts do not
+commute: a cut can drop a segment that follows the subtracted range, and the second cut reads the
+hit as the first left it). Then the query's PSSM scores, and so every round's alignments,
+statistics and PSSM files for that query, can differ from NCBI's. A search of NCBI's `rpsblast` with
+DELTA-BLAST's domain search options (E-value 0.05, no SEG, composition-based statistics 1) against
+cdd_delta (NCBI FTP, 2020-06-30) on the 4,300 proteins of E. coli K-12 MG1655 (2026-11-24) found 3,909
+queries with domain hits. By E-value, which NCBI's sort compares, 27 of them have two hits of one
+domain with one E-value, and 10 (0.26 %) are where the order can change the PSSM: two tied hits
+overlap in the query in all 10, and a worse hit of the domain overlaps two tied ones in 5, all among
+the 10. The counts come from the E-values that search printed (psiblast line `PR/ps13/ties/ties.tsv`)
+and are an upper bound: equal printed E-values include values that are equal only after rounding.
+
+Fixtures: the unit test `hits_of_one_domain_with_one_evalue_keep_the_order_of_the_search`
+(`LOSAT/src/algorithm/rps_search/cdd_input_tests.rs`) holds an example of each case and LOSAT's
+order. No fixture row holds a tie. Code: `rps_search::cdd_input::remove_multiple_cd_hits`.
+
+Extended by the Owner on 2026-11-26 at 21:56 JST (question Q-DL-SEGTIE, answer A;
+`gemini-collab-20261122/DECISIONS.md` 45; the Owner's words are in
+[`OWNER_DECISIONS.md`](../decisions/OWNER_DECISIONS.md)): the same approved difference covers the
+segment sort inside `CHit::IntersectWith` (NCBI reference (598d8ae6):
+`c++/src/algo/blast/api/cdd_pssm_input.cpp:592`), which sorts the intersected segments of a hit by
+`subject.from` with `std::sort`. When a kept hit has a gap in the query, adjacent subject ranges
+`[s, x]` and `[x, b]` share `x`, producing two segments starting at `x`; with 17 or more segments
+libstdc++'s `std::sort` can reorder equal starts, and if a tie lands at an endpoint while another
+hit overlaps it in the query, `CHit::Subtract` (which reads only the first and last segment's query
+bounds) and the resulting PSSM could differ. LOSAT keeps Rust's stable `slice::sort_by_key`
+(`rps_search::cdd_input::Hit::intersect_with_ranges`, unit test
+`intersected_segments_with_equal_subject_start_keep_stable_order`). Measured on the 4,300 E. coli
+K-12 MG1655 proteins against `cdd_delta` (9,031 `intersect_with_ranges` calls, 2026-11-26): 1 hit
+(`NP_418205.1`) had 17 or more segments with an endpoint tie, and its two hits did not overlap in
+the query, so 0 queries differed in output.
+
 ## Approved exception 25 (makeblastdb `-gi_mask`, a database of one volume, version 1.81)
 
 Version 1.81, line NP item M4c-1. The Owner answered on 2026-11-20 「Q1=A Q2=B Q3=A Q4=A Q5=A Q6=B Q7=A
@@ -2854,26 +2955,9 @@ file would differ, and NCBI's programs still could not open the database).
   masked subject `n` is the number of hard ranges, a read 4 bytes past the array of
   `CSeqDB`; the overlap it chooses only merges HSPs that intersect across a chunk boundary, and
   hard chunks are disjoint), and the catch in `BlastSetupPreliminarySearchEx` that never
-  matches.
-- The out-of-range `double` to `Int4` conversion (`INT_MIN`) of BLASTN's `BLAST_Cutoffs`
-  (`BlastKarlinEtoS_simple`, `blast_stat.c:4041-4064`), listed until 2026-11-28 among the defects
-  without an effect, does change the output. The quotient `K * searchsp / E` is past the range of
-  a double once `K * searchsp` passes about 1.8e11 with an `-evalue` of 1e-297 or less (E is
-  raised to `kSmallFloat`), or a larger search space with a larger `-evalue`. An ordinary genome
-  pair with only `-evalue 1e-300` reaches it (MG1655 x Sakai, `LOSAT/tests/fasta/`). NCBI's
-  x86-64 build converts it to `INT_MIN`, the hit-saving cutoff stays 1 and so does the word
-  cutoff, and every seed is extended. On that pair (one thread) NCBI BLAST+ 2.17.0 and LOSAT
-  write the same 476 rows with `-task blastn` (NCBI 196 s and 1.19 GiB, LOSAT 147 s and
-  1.39 GiB) and 455 rows with megablast. The finite value of exception 8 gives as many rows, 1
-  and 6 of them another alignment of the same score, in 10 s and 61 MiB with `-task blastn`;
-  NCBI's own output with `-evalue 1e-290`, a finite quotient, holds those rows byte for byte. On
-  a constructed input (rows `db.etos.bn.int4min.ss.e300`: `-searchsp 9223372036854775807
-  -evalue 1e-300`) NCBI writes an alignment that the finite value would not find (one row
-  against none; with `-evalue 1e-200` the quotient is finite and NCBI writes none,
-  `db.etos.bn.finite.ss.e200`). LOSAT reproduces it (`stats::cutoffs::CutoffConversion::BLASTN`),
-  as decision D4 reproduces the conversions of `-threshold` and the X-drops. Whether it stays so
-  is the maintainer's open question Q-ETOS8 (line RG item X-etos-owner), with the other programs'
-  conversion of the same quotient.
+  matches. (BLASTN's out-of-range `double`-to-`Int4` conversion in `BLAST_Cutoffs`, previously
+  reproduced under rule 2, moved to approved exception 8 in version 1.130 by Owner decision
+  `Q-ETOS8=B` on 2026-11-28.)
 - `losat windowmasker -mk_counts`, `-convert` and `-checkdup` (version 1.72, 2026-11-22, line NP
   item M5b, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07): NCBI's defined
   but surprising results are written byte for byte (fixture rows of `LOSAT/tests/windowmasker`):
@@ -4633,6 +4717,36 @@ file would differ, and NCBI's programs still could not open the database).
   punctuation-only Bioseq title that `CDeflineGenerator::x_CleanAndCompress` reads past the end of
   and crashes on (class of 1.2 and 1.37). LOSAT refuses each with exit status 1 and erases the
   partial build (`erase_after_refusal`).
+- `losat deltablast` damaged `.wcounts`/`.obsr` files and zero-count `.wcounts` columns (version
+  1.129, 2026-11-26, psiblast line item PS13a, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07):
+  (a) At open (`CRpsFreqsFile` / `CRpsObsrFile`, `rps_aux.cpp:386-449`), NCBI maps the file and
+  reads only the 4-byte `magic_number`. An empty file (0 bytes) crashes NCBI (`SIGSEGV` on a null
+  mapping), so LOSAT refuses a 0-byte file at open. On a 1-to-3-byte file, POSIX mmap zero-fills
+  the remainder of the last 4,096-byte page, so NCBI's 4-byte magic check is defined (reproduced by
+  LOSAT by zero-padding the available bytes to 4, matching the precedent of `taxdb.btd` version
+  1.43): a wrong zero-padded magic number produces NCBI's corrupt-profile error (exit 3), and a
+  valid zero-padded magic number (`0x17 0x1e` or `0x17 0x1e 0x00`, yielding `0x00001e17 =
+  RPS_MAGIC_NUM_28`) opens cleanly so a query with no domain hits exits 0. A 4-byte or longer file
+  behaves the same way, and reading `num_profiles` and the offset table is deferred until a domain
+  hit reads the file (`seqdb::rps::cd_data::CdFile`).
+  (b) On a domain hit, a `.wcounts` or `.obsr` file shorter than its header, offset table, or
+  profile data, or whose profile holds fewer columns than the hit covers, causes NCBI to read past
+  its memory mapping (`cdd_pssm_input.cpp:804-889`, release builds drop `ASSERT`). LOSAT refuses
+  with exit status 1.
+  (c) A `.wcounts` column whose residue counts sum to 0 (`cdd_pssm_input.cpp:837-847`) yields
+  `0.0 / 0.0 = NaN` frequencies, which pass `_PSIValidateCdMSA` (`blast_psi_priv.c:895-903`).
+  When aligned to a query `X` residue (NCBISTDAA 21), `_PSIComputeFreqRatiosFromCDs`
+  (`blast_psi_priv.c:2245-2248`) sets every frequency ratio to 0 without reading `wfreqs`
+  (defined); LOSAT reproduces NCBI there. When aligned to any non-`X` query residue, `NaN`
+  propagates through `_PSIComputeFrequenciesFromCDs` (`blast_psi_priv.c:1709-1734`) and
+  `_PSIComputeFreqRatiosFromCDs` into `_PSIConvertFreqRatiosToPSSM`
+  (`blast_psi_priv.c:2438-2440`), which calls `BLAST_Nint(kPSIScaleFactor * log(NaN) / ideal_lambda)`
+  (`ncbi_math.c:437-441`, `(long)(NaN - 0.5)` — C99 6.3.1.4p1 undefined behaviour; on x86-64
+  `CVTTSD2SI` yields `LONG_MIN`, truncated to `(int)0`). LOSAT validates the CD MSA first (so
+  NCBI's own `BadProfile` errors come first) and then refuses a zero-count `.wcounts` column
+  aligned to a non-`X` query residue with exit status 1 (`blast_engine::delta_hooks::cdd_pssm`,
+  unit and integration tests in `cd_data_tests.rs` and `deltablast_refusals.rs`).
 
 ## Explicit rejections of a taxonomy record past NCBI's mapping (rule 3, version 1.43)
 

@@ -263,8 +263,7 @@ fn a_stored_protein_title_from_any_source_ends_in_its_own_text() {
 fn each_batch_prefetches_by_its_own_seq_aligns() {
     // Seq-aligns of the queries 0 to 4 of a call.
     let counts = [2, 1, 0, 3, 1];
-    use crate::report::archive::options::RequestKind;
-    let table = PrefetchFormat::of(6, RequestKind::Blastp);
+    let table = PrefetchFormat::of(6, false);
     let of_format = |limit, format, first, batches: &[std::ops::Range<usize>]| {
         let seq_aligns = |span: std::ops::Range<usize>| counts[span].iter().sum();
         let prefetch = BatchPrefetch::at(
@@ -308,43 +307,37 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
         of(Some(1), 10, &[3..10, 10..11, 11..13, 13..15]),
         [false, true, true, false, false, true]
     );
-    // Review 5 of line DBID pfoff-4, M2 and H2: the Seq-annots and psiblast's archive prefetch
-    // only at `INT_MAX`, whatever the count; the other applications' archive never.
+    // Review 5 of line DBID pfoff-4, M2 and H2: the Seq-annots and archives written after
+    // prefetch (psiblast, multi-round deltablast) prefetch only at `INT_MAX`, whatever the count;
+    // archives written without prefetch never.
     for outfmt in [8, 9, 12] {
-        for app in [RequestKind::Blastp, RequestKind::Psiblast] {
-            let format = PrefetchFormat::of(outfmt, app);
+        for archive_after_prefetch in [false, true] {
+            let format = PrefetchFormat::of(outfmt, archive_after_prefetch);
             for limit in [None, Some(4), Some(7), Some(0)] {
                 assert_eq!(
                     of_format(limit, format, 0, &[0..2, 2..5]),
                     [false; 6],
-                    "{outfmt} {app:?} {limit:?}"
+                    "{outfmt} {archive_after_prefetch} {limit:?}"
                 );
             }
             assert_eq!(of_format(Some(i32::MAX), format, 0, &[0..2, 2..5]), every);
         }
     }
-    let archive = |app| PrefetchFormat::of(11, app);
     assert_eq!(
-        of_format(None, archive(RequestKind::Psiblast), 0, &[0..2, 2..5]),
+        of_format(None, PrefetchFormat::of(11, true), 0, &[0..2, 2..5]),
         [false; 6]
     );
     assert_eq!(
-        of_format(Some(i32::MAX), archive(RequestKind::Psiblast), 0, &[0..2]),
+        of_format(Some(i32::MAX), PrefetchFormat::of(11, true), 0, &[0..2]),
         every
     );
-    for app in [
-        RequestKind::Blastp,
-        RequestKind::Rpsblast,
-        RequestKind::Tblastn,
-    ] {
-        assert_eq!(
-            of_format(Some(i32::MAX), archive(app), 0, &[0..2]),
-            [false; 6]
-        );
-    }
+    assert_eq!(
+        of_format(Some(i32::MAX), PrefetchFormat::of(11, false), 0, &[0..2]),
+        [false; 6]
+    );
     // The XML2 and JSON formats prefetch as outfmt 0 does.
     for outfmt in [0, 5, 7, 13, 16, 17, 18] {
-        let format = PrefetchFormat::of(outfmt, RequestKind::Psiblast);
+        let format = PrefetchFormat::of(outfmt, true);
         assert_eq!(
             of_format(Some(3), format, 0, &[0..2, 2..5]),
             of(Some(3), 0, &[0..2, 2..5])
@@ -370,7 +363,7 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
     let none = BatchPrefetch::at(Some(0), table, 5, 0, &[0..2, 2..5], (sum, never)).reads([(0, 7)]);
     assert!(!none.prefetched(7));
     // Review 5 of line DBID pfoff-4, H3: psiblast's outfmt 8 reads its subjects one by one.
-    let seq_annot = PrefetchFormat::of(8, RequestKind::Psiblast);
+    let seq_annot = PrefetchFormat::of(8, true);
     let annot =
         BatchPrefetch::at(None, seq_annot, 5, 0, &[0..2, 2..5], (sum, never)).reads([(3, 9)]);
     assert!(!annot.prefetched(9));
@@ -436,10 +429,9 @@ fn each_batch_prefetches_by_its_own_seq_aligns() {
 // read (`6 qseqid evalue`: nothing).
 #[test]
 fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
-    use crate::report::archive::options::RequestKind;
     use crate::report::tabular::SubjectFetch::{Every, Never, WithIdentities};
     use BatchLoads::{Prefetched, Read};
-    let table = PrefetchFormat::of(6, RequestKind::Blastp);
+    let table = PrefetchFormat::of(6, false);
     for rows in [Every, Never, WithIdentities] {
         // No limit, `INT_MAX`, a batch of no more Seq-aligns than the limit: the prefetch.
         assert_eq!(batch_loads_at(None, table, 4, rows), Prefetched);
@@ -454,7 +446,7 @@ fn a_batch_loads_its_seq_aligns_subjects_or_what_its_reports_read() {
         // Review 5 of line DBID pfoff-4, H2: psiblast's outfmt 8 and 11 load only what their
         // reports read (nothing) and the PSSM, but at `INT_MAX`.
         for outfmt in [8, 11] {
-            let format = PrefetchFormat::of(outfmt, RequestKind::Psiblast);
+            let format = PrefetchFormat::of(outfmt, true);
             assert_eq!(batch_loads_at(None, format, 4, rows), Read(rows));
             assert_eq!(batch_loads_at(Some(4), format, 4, rows), Read(rows));
             assert_eq!(batch_loads_at(Some(i32::MAX), format, 4, rows), Prefetched);
@@ -940,7 +932,7 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
             assert_eq!(of(outfmts), TitleReads::Reports, "{app:?} {outfmts:?}");
         }
         for outfmt in [8, 9, 12] {
-            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, app))) {
+            let expected = if prefetches_subjects(Some(PrefetchFormat::of(outfmt, false))) {
                 TitleReads::Reports
             } else {
                 TitleReads::SeqAligns
@@ -948,9 +940,10 @@ fn only_the_seq_align_formats_read_titles_at_the_seq_aligns_alone() {
             assert_eq!(of(&[outfmt, 11]), expected, "{app:?} {outfmt}");
         }
     }
-    // psiblast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
+    // psiblast, deltablast, rpsblast and rpstblastn always stay `TitleReads::Reports`.
     for app in [
         RequestKind::Psiblast,
+        RequestKind::Deltablast,
         RequestKind::Rpsblast,
         RequestKind::Rpstblastn,
     ] {

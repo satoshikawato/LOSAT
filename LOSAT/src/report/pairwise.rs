@@ -455,7 +455,10 @@ impl PairwiseHit {
             gaps: self.gaps.unwrap_or_else(|| self.hit.gap_letters()),
             gap_opens: self.hit.gapopen,
         }
-        .within_query_range(self.hit.gap_info.as_deref().unwrap_or_default())
+        .within_query_range_for_score(
+            self.hit.gap_info.as_deref().unwrap_or_default(),
+            self.hit.raw_score,
+        )
     }
 }
 
@@ -1845,7 +1848,10 @@ pub fn write_hsp_info<W: Write>(
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     let expect = expect_label(hit.sum_n);
     // psiblast's first round has blastp's methods; rpsblast's redo marks its HSPs likewise.
-    if matches!(config.program.as_str(), "blastp" | "psiblast" | "rpsblast") {
+    if matches!(
+        config.program.as_str(),
+        "blastp" | "psiblast" | "deltablast" | "rpsblast"
+    ) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
         let method = match hit.comp_adjust_method {
             Some(1) => ", Method: Composition-based stats.",
@@ -2086,12 +2092,27 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     let [query_span, subject_span] = row_spans(ops, [q_chars.len(), s_chars.len()]);
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
     // The rows may carry lowercase masking, which NCBI applies only when it prints a
     // row (showalign.cpp:2495-2521), so they are compared without case, and the protein
     // middle line shows the uppercase residue; a PSSM query's Bioseq letters compare as they are
-    // (`row_letters::QueryCase`).
+    // (`row_letters::QueryCase`), and a row's end gaps are spaces (`query_span`, `subject_span`).
     let compared = query_case.compared_letters();
+    let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
     let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
+        if has_end_gaps {
+            return write_middle_end_gaps(
+                writer,
+                &q_chars,
+                &s_chars,
+                columns,
+                query_span,
+                subject_span,
+                compared,
+                nucleotide,
+                config.protein_matrix,
+            );
+        }
         let middle = q_chars[columns.clone()]
             .iter()
             .zip(s_chars[columns].iter())
@@ -2599,11 +2620,73 @@ fn ascii_row_strings<'a>(
 /// remaining-gaps X1b-p). Only a Smith-Waterman alignment has end gaps (`-use_sw_tback`:
 /// `ALIGN_EX` runs from the Smith-Waterman start over a rectangle whose best path may start with
 /// a gap); an X-drop alignment starts and ends with a substitution.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+/// Cold path of `write_alignment_with_sequences`'s middle line when either row has end gaps
+/// (rendered as spaces rather than `-` before comparison).
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn write_middle_end_gaps<W: Write>(
+    writer: &mut W,
+    q_chars: &[char],
+    s_chars: &[char],
+    columns: std::ops::Range<usize>,
+    query_span: (usize, usize),
+    subject_span: (usize, usize),
+    compared: &[u8; 256],
+    nucleotide: bool,
+    protein_matrix: ScoringMatrix,
+) -> io::Result<()> {
+    let start = columns.start;
+    let middle = q_chars[columns.clone()]
+        .iter()
+        .zip(s_chars[columns].iter())
+        .enumerate()
+        .map(|(offset, (&q, &s))| {
+            let col = start + offset;
+            let q = if col < query_span.0 || col >= query_span.1 {
+                ' '
+            } else {
+                char::from(compared[usize::from(q as u8)])
+            };
+            let s = if col < subject_span.0 || col >= subject_span.1 {
+                ' '
+            } else {
+                s.to_ascii_uppercase()
+            };
+            if nucleotide {
+                if q == s {
+                    '|'
+                } else {
+                    ' '
+                }
+            } else if q == s {
+                q
+            } else if is_positive_match(q, s, protein_matrix) {
+                '+'
+            } else {
+                ' '
+            }
+        });
+    write_buffered(writer, middle)
+}
+
+#[inline]
 fn row_spans(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
-    use super::serial::seqalign::row_end_gaps;
+    if !super::serial::seqalign::has_any_end_gaps(ops) {
+        return [(0, lens[0]), (0, lens[1])];
+    }
+    row_spans_end_gaps(ops, lens)
+}
+
+#[cold]
+#[inline(never)]
+fn row_spans_end_gaps(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+    use super::serial::seqalign::{ops_span_len, row_end_gaps};
     [
-        row_end_gaps(ops, AlignRow::Query).span(lens[0]),
-        row_end_gaps(ops, AlignRow::Subject).span(lens[1]),
+        row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, lens[0])),
+        row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, lens[1])),
     ]
 }
 
@@ -2875,14 +2958,14 @@ const HTML_PREFIX: &[u8] = b"<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292
 const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>\n";
 
-/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `rpsblast`, `phiblastp`
-/// (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or `blastp` for any
-/// other name (its tasks).
+/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `deltablast`, `rpsblast`,
+/// `phiblastp` (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or
+/// `blastp` for any other name (its tasks).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
 pub(crate) fn blastp_family_program(program: &str) -> &str {
     match program {
-        "psiblast" | "rpsblast" | "phiblastp" => program,
+        "psiblast" | "deltablast" | "rpsblast" | "phiblastp" => program,
         _ => "blastp",
     }
 }
@@ -5680,13 +5763,6 @@ fn write_tblastx_epilog<W: crate::report::ostream::ReportWrite>(
 /// A `double` written to a C++ stream with the default flags: `%g` with precision 6
 /// (`1e+06` for 1000000, `1.23457e+06` for 1234567).
 pub(crate) fn cpp_default_double(value: f64) -> String {
-    fn trim(text: &str) -> &str {
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            text
-        }
-    }
     // glibc's `%g` keeps the sign of a zero (segmasker's `-locut -0` in `algo-options`).
     if value == 0.0 {
         return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
@@ -5702,6 +5778,141 @@ pub(crate) fn cpp_default_double(value: f64) -> String {
             "nan"
         }
         .to_string();
+    }
+    match g_of_shortest(value) {
+        Some(text) => text,
+        None => g_exact(value),
+    }
+}
+
+/// `%g` with precision 6 of a normal `value`, from the shortest decimal `S` that reads back as
+/// `value` (`{:e}`), where `S` decides it; `None` where it may not (`g_exact` decides). `S` and
+/// `value` lie in an interval of the decimals that read back as `value`, a few units of
+/// `value`'s 16th significant digit wide, in which no decimal has fewer digits than `S`. With at
+/// most 6 significant digits, `S` is the 6-digit decimal nearest `value`: `%g`'s. With 8 or more,
+/// no decimal of 7 digits or fewer lies between `value` and `S` (it would lie in the interval), so
+/// rounding either at its 6th digit gives the same digits, and neither is a midpoint of 6-digit
+/// decimals (a midpoint has 7 digits). With 7, `S` may be such a midpoint, which `value` itself
+/// lies above, on or below.
+fn g_of_shortest(value: f64) -> Option<String> {
+    if !value.is_normal() {
+        return None;
+    }
+    let mut shortest = Bytes32::default();
+    std::fmt::Write::write_fmt(&mut shortest, format_args!("{:e}", value.abs())).ok()?;
+    let text = shortest.bytes();
+    let e = text.iter().position(|&c| c == b'e')?;
+    let mut exponent: i32 = std::str::from_utf8(&text[e + 1..]).ok()?.parse().ok()?;
+    // The first 6 significant digits (0 past the last), the 7th, and how many there are.
+    let mut kept = [0u8; 6];
+    let mut seventh = 0;
+    let mut count = 0;
+    for &c in text[..e].iter().filter(|&&c| c != b'.') {
+        match count {
+            0..=5 => kept[count] = c - b'0',
+            6 => seventh = c - b'0',
+            _ => {}
+        }
+        count += 1;
+    }
+    if count == 7 {
+        return None;
+    }
+    // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
+    if count > 7 && seventh >= 5 {
+        let mut i = 5;
+        loop {
+            if kept[i] < 9 {
+                kept[i] += 1;
+                break;
+            }
+            kept[i] = 0;
+            if i == 0 {
+                kept[0] = 1;
+                exponent += 1;
+                break;
+            }
+            i -= 1;
+        }
+    }
+    let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
+    let mut out = Bytes32::default();
+    let digit = |i: usize| b'0' + kept[i];
+    if value < 0.0 {
+        out.push(b'-');
+    }
+    if !(-4..6).contains(&exponent) {
+        out.push(digit(0));
+        if digits > 1 {
+            out.push(b'.');
+            (1..digits).for_each(|i| out.push(digit(i)));
+        }
+        out.push(b'e');
+        out.push(if exponent < 0 { b'-' } else { b'+' });
+        // At least two digits (at most 308).
+        let magnitude = exponent.unsigned_abs();
+        let decimal = |d: u32| b'0' + (d % 10) as u8;
+        if magnitude >= 100 {
+            out.push(decimal(magnitude / 100));
+        }
+        out.push(decimal(magnitude / 10));
+        out.push(decimal(magnitude));
+    } else if exponent >= 0 {
+        let whole = exponent as usize + 1;
+        (0..whole).for_each(|i| out.push(digit(i)));
+        if digits > whole {
+            out.push(b'.');
+            (whole..digits).for_each(|i| out.push(digit(i)));
+        }
+    } else {
+        out.push(b'0');
+        out.push(b'.');
+        (1..-exponent).for_each(|_| out.push(b'0'));
+        (0..digits).for_each(|i| out.push(digit(i)));
+    }
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+#[derive(Default)]
+struct Bytes32 {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl Bytes32 {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Appends `byte` (`%g` of a double has at most 13 bytes).
+    fn push(&mut self, byte: u8) {
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+}
+
+impl std::fmt::Write for Bytes32 {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(std::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// `%g` with precision 6 of a finite `value` other than 0, by the exact conversions of `{:.5e}`
+/// and `{:.N}`.
+fn g_exact(value: f64) -> String {
+    fn trim(text: &str) -> &str {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            text
+        }
     }
     let scientific = format!("{value:.5e}");
     let (mantissa, exponent) = scientific.split_once('e').expect("exponent");

@@ -1499,14 +1499,17 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     );
     assert_eq!(QueryMasks::of_blastn(false, false, false), QueryMasks::None);
 
-    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`: stays refused.
-    let err = refused_batch_error(
-        run("PSIBLAST", None, false, &[b">q1\nMK\n", b">q1\nMKV\n"]),
-        false,
-        |_| panic!("no set-up"),
-    )
-    .unwrap_err();
-    assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`, and `DELTABLAST` fails in its domain
+    // search instead of `SetupQueries_OMF`: both stay refused.
+    for program in ["PSIBLAST", "DELTABLAST"] {
+        let err = refused_batch_error(
+            run(program, None, false, &[b">q1\nMK\n", b">q1\nMKV\n"]),
+            false,
+            |_| panic!("no set-up"),
+        )
+        .unwrap_err();
+        assert!(ScopeRefusal::of(&err).is_some(), "{program}: {err}");
+    }
 
     // `BatchSetUp::NoValidContext` (review 2 B1/B2): proceeds under XML matrix failure only when
     // `subjects_pass` is true.

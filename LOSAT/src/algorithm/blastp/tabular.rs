@@ -844,7 +844,7 @@ fn write_tabular_rows<const RPS: bool>(
                         .hsps
                         .iter()
                         .filter(|hsp| hsp.length > 0)
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.q_end as u64 - 1)),
+                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                 );
                 coverage_percent(union_length(&mut query_ranges), query_length)
             } else {
@@ -1013,8 +1013,9 @@ fn hsp_rows<'r>(
     }
 }
 
-/// The values of one HSP's row: its Seq-align's coordinates, scores and lengths (`SetFields`),
-/// its `qcovhsp` by its subject's rule `coverage`, `rows` when a field shows them.
+/// The values of one HSP's row: its Seq-align's coordinates (`BlastpHsp::seqalign_ends`), scores
+/// and lengths (`SetFields`), its `qcovhsp` by its subject's rule `coverage`, `rows` when a field
+/// shows them.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1094
 /// The gaps are the alignment's columns that are neither identities nor mismatches
@@ -1025,28 +1026,63 @@ fn tabular_hsp<'r>(
     coverage: QueryCoveragePerHsp,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
+    let (q_end, s_end) = hsp.seqalign_ends();
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let (length, gap_opens, gaps) = if hsp.raw_score < 0 {
+        strip_trailing_both_gaps(hsp.length, hsp.gapopen, hsp.gap_letters(), ops)
+    } else {
+        (hsp.length, hsp.gapopen, hsp.gap_letters())
+    };
     TabularHsp {
         q_start: hsp.q_start as i64,
-        q_end: hsp.q_end as i64,
+        q_end: q_end as i64,
         s_start: hsp.s_start as i64,
-        s_end: hsp.s_end as i64,
+        s_end: s_end as i64,
         evalue: crate::report::serial::seqalign::seqalign_evalue_read(hsp.e_value),
         bit_score: hsp.bit_score,
         score: hsp.raw_score,
-        length: hsp.length,
-        gap_opens: hsp.gapopen,
-        gaps: hsp.gap_letters(),
+        length,
+        gap_opens,
+        gaps,
         num_ident: hsp.num_ident,
         q_frame: 1,
         s_frame: 1,
         rows,
-        ops: hsp.gap_info.as_deref().unwrap_or_default(),
-        // The HSP's query letters, in its context and in its Seq-align.
-        qcovhsp: {
-            let span = (hsp.q_end + 1 - hsp.q_start) as i32;
-            coverage.of_hsp(span, span)
-        },
+        ops,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1222-1226
+        // The HSP's query letters, in its context (its own ends: `Blast_HSPGetQueryCoverage` of
+        // the BlastHSP) and in its Seq-align.
+        qcovhsp: coverage.of_hsp(
+            (hsp.q_end + 1 - hsp.q_start) as i32,
+            (q_end + 1 - hsp.q_start) as i32,
+        ),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+/// Strips any trailing all-gap segment (`length > sum(ops)`) of a remapped `-subject` PHI-BLAST
+/// HSP (`raw_score < 0`) before `TabularHsp::within_query_range` removes query end gaps in `ops`.
+#[cold]
+#[inline(never)]
+fn strip_trailing_both_gaps(
+    length: usize,
+    gap_opens: usize,
+    gaps: usize,
+    ops: &[crate::common::GapEditOp],
+) -> (usize, usize, usize) {
+    if !ops.is_empty() {
+        let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
+        let both_gaps = length.saturating_sub(ops_len);
+        if both_gaps > 0 {
+            return (
+                length.saturating_sub(both_gaps),
+                gap_opens.saturating_sub(1),
+                gaps.saturating_sub(both_gaps),
+            );
+        }
+    }
+    (length, gap_opens, gaps)
 }
 
 #[cfg(test)]

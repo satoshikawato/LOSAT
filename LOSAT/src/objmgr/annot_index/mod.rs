@@ -371,24 +371,17 @@ fn index_tse(
 /// The object manager's step as the query's Seq-entry `entry` of a PSSM read by `program`
 /// (`psiblast`, `tblastn`: the diagnostic prefix) joins the scope (`index_tse`), or LOSAT's
 /// refusal. `ids_known`: no other sequence is in NCBI's scope before it (a search of `-db`), so the
-/// attach's messages name the entry's own Seq-ids. `refusal` is LOSAT's refusal of an exception
-/// that a check of the data throws where the run's settings turn the check off
-/// (`ncbi_environment::ReadVerification`): the run stops there in LOSAT's words, as at a
-/// `Refusal`.
+/// attach's messages name the entry's own Seq-ids.
 pub(crate) fn index_entry(
     program: &str,
     entry: &SeqEntry,
     ids_known: bool,
-    refusal: &dyn Fn(&NcbiException) -> Option<String>,
 ) -> Result<AnnotOutcome, Refusal> {
     let Indexed { posts, muted, end } =
         index_tse(program, &entry::Tse::of(entry), ids_known, false)?;
     let abort = match end {
         None => None,
-        Some(End::Exception(e)) => match refusal(&e) {
-            Some(text) => return Ok(AnnotOutcome::refused(text)),
-            None => Some(Abort::of(crate::cli::NativeError::exception(&e), muted)),
-        },
+        Some(End::Exception(e)) => Some(Abort::of(crate::cli::NativeError::exception(&e), muted)),
         // The failed write ends the run with no text, whatever the stream's state.
         Some(End::FailedWrite) => {
             let silent = End::FailedWrite.native();
@@ -446,7 +439,7 @@ pub(crate) fn index_annots(
         inst: SeqInst::new(("raw", 2), ("aa", 3), None, None),
         annot: Some(annots.to_vec()),
     };
-    index_entry(program, &SeqEntry::Seq(Box::new(query)), true, &|_| None)
+    index_entry(program, &SeqEntry::Seq(Box::new(query)), true)
 }
 
 impl<'p> Indexer<'p> {

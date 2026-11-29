@@ -113,10 +113,10 @@
 //! order and by the same statements.
 //!
 //! With more than one thread the search's pool builds the same table: the bucket fill in parts, or
-//! where it declines (a query of 2^22 letters or more, a build ahead of its block) the count-and-fill
-//! builder in parts (`x_clut_par.rs`, exactness argument in its header); at one thread (and in builds
-//! without threads) the serial builder runs: the bucket fill, or the count-and-fill builder where it
-//! declines.
+//! where it declines (a query of 2^22 letters or more, a build ahead of its block) the
+//! count-and-fill builder in parts (`x_clut_par.rs`, exactness argument in its header); at one
+//! thread (and in builds without threads) the serial builder runs: the bucket fill, or the
+//! count-and-fill builder where it declines.
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!
@@ -1855,13 +1855,10 @@ type XCellSlots = [u32; X_BUCKET_CELLS];
 
 // No NCBI counterpart: the bucket fill's partition (`x_buckets_with`), scheduling only.
 /// Per bucket of `X_BUCKET_CELLS` cells: the first slot of its appends (`records`, the blocks of
-/// cell indices in order) after those of the buckets before, and one entry more (all the appends);
-/// and the most appends of one bucket. Out of line, so that its loop keeps its registers.
+/// cell indices in order) after those of the buckets before, and one entry more (all the appends).
+/// Out of line, so that its loop keeps its registers.
 #[inline(never)]
-fn x_bucket_starts<'a>(
-    records: impl Iterator<Item = &'a [u32]>,
-    buckets: usize,
-) -> (Vec<u32>, usize) {
+fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize) -> Vec<u32> {
     let mut starts = vec![0u32; buckets + 1];
     let counts = &mut starts[1..];
     for block in records {
@@ -1869,12 +1866,10 @@ fn x_bucket_starts<'a>(
             counts[(index >> X_BUCKET_SHIFT) as usize] += 1;
         }
     }
-    let mut largest = 0usize;
     for b in 0..buckets {
-        largest = largest.max(starts[b + 1] as usize);
         starts[b + 1] += starts[b];
     }
-    (starts, largest)
+    starts
 }
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
@@ -2422,8 +2417,15 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     let parts = cuts.len();
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
+    // The extra tasks run on the pool's tasks also where there are fewer runs than parts (one run:
+    // the query's offsets fewer than the parts), as in the count-and-fill builder in parts.
+    let tasks = if fill.extra.is_some() {
+        fill.parts.max(parts)
+    } else {
+        parts
+    };
     let mut runs = x_bucket_items(
-        parts,
+        tasks,
         parts,
         fill.extra,
         || (),
@@ -2472,7 +2474,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
             let cursors = if stop {
                 Vec::new()
             } else {
-                x_bucket_starts(targets.blocks(), buckets).0
+                x_bucket_starts(targets.blocks(), buckets)
             };
             XRecordRun {
                 targets,
@@ -2573,8 +2575,8 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
         parts,
         &bucket_starts,
         &mut starts[..backbone_size],
-        &mut hits,
-        &mut pv,
+        &mut hits[..],
+        &mut pv[..],
     );
     let statistics = x_bucket_items(
         parts,
@@ -3003,10 +3005,10 @@ const X_BUCKET_RANGES_PER_PART: usize = 4;
 /// its slots follow those of the buckets before. The buckets, in ranges of whole buckets (whole PV
 /// words: 2^`X_BUCKET_SHIFT` cells), are counted, laid out and filled as on one thread, each range
 /// into its own slices of `starts`, `hits` and `pv` (`x_bucket_ranges`). The work is the serial
-/// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass `x_max_appends` (its
-/// own, the runs' together, or another run's stop, which follows one of those), where the serial
-/// fill stops: `TooLarge` at any part. `word_of` gives `scores`' query word type of a word of the
-/// word length.
+/// fill's but for a pass over each bucket's runs. A run stops only where the build's appends pass
+/// `x_max_appends` (its own, the runs' together, or another run's stop, which follows one of
+/// those), where the serial fill stops: `TooLarge` at any part. `word_of` gives `scores`' query
+/// word type of a word of the word length.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn x_bx_buckets_with<S, H, Q>(
@@ -4093,12 +4095,12 @@ pub(crate) fn x_bx_build_compressed_lookup_of(
 // `x_tbn_build_compressed_lookup_of`)
 /// blastp-fast's compressed lookup table with the words of the search matrix `matrix`, any but
 /// BLOSUM62 (items SC2b, SC2d-2): `x_bp_build_compressed_lookup` with the matrix's words. The flat
-/// table by `pool`'s threads where `x_pool_builds` (the bucket fill in parts, `x_bp_buckets_in_pool`,
-/// or `x_try_build_flat_in_pool_of`, with `x_flat_args`: the spare vectors and the build ahead, as
-/// BLOSUM62's; the reference builder where it declines), else `x_tbn_build_compressed_lookup_of` on this thread; the reference table with
-/// the switch off. A build ahead of its block (`XFlatArgs::x_ahead`) is only the pool's build with
-/// the switch on; elsewhere it returns `None` at once. Out of line, so that BLOSUM62's build keeps
-/// its code.
+/// table by `pool`'s threads where `x_pool_builds` (the bucket fill in parts,
+/// `x_bp_buckets_in_pool`, or `x_try_build_flat_in_pool_of`, with `x_flat_args`: the spare vectors
+/// and the build ahead, as BLOSUM62's; the reference builder where it declines), else
+/// `x_tbn_build_compressed_lookup_of` on this thread; the reference table with the switch off. A
+/// build ahead of its block (`XFlatArgs::x_ahead`) is only the pool's build with the switch on;
+/// elsewhere it returns `None` at once. Out of line, so that BLOSUM62's build keeps its code.
 #[inline(never)]
 pub(crate) fn x_bp_build_compressed_lookup_of(
     matrix: ScoringMatrix,
@@ -4162,10 +4164,10 @@ pub(crate) fn x_bp_build_compressed_lookup_of(
 /// once per query batch by `blastx::seed`), so that the bucket fill's walk of the neighbouring
 /// words takes its length as a constant, as it did when 5 was the only one (item SC9 of line NP;
 /// 6 and 7 too since line RG item X-bxmem-r, which sets the PV bits at the shift `finalize`
-/// chooses, `x_pv_at_shift`). A unit under the cap (`parts` above 1, `LOSAT_X_BXBUILDPAR`) builds its table in that
-/// many parts: the bucket fill in parts (`x_bx_buckets_on`, line NP SC9e) and where it declines the
-/// count-and-fill builder's table in parts, the stripes writing the `u16` offsets into vectors the
-/// pool lends (`x_flat_in_parts`, items SC9b (2) and SC9d of line NP).
+/// chooses, `x_pv_at_shift`). A unit under the cap (`parts` above 1, `LOSAT_X_BXBUILDPAR`) builds
+/// its table in that many parts: the bucket fill in parts (`x_bx_buckets_on`, line NP SC9e) and
+/// where it declines the count-and-fill builder's table in parts, the stripes writing the `u16`
+/// offsets into vectors the pool lends (`x_flat_in_parts`, items SC9b (2) and SC9d of line NP).
 #[inline(never)]
 pub(crate) fn x_bx_build_compressed_lookup<const WORD: usize>(
     scaled_threshold: i32,

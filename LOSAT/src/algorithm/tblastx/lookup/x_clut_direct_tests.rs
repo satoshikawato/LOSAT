@@ -498,13 +498,14 @@ fn flat_table_equals_reference_on_random_queries() {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1303-1310
 // Every search matrix but IDENTITY at word size 5 (BLOSUM45 also at 6, PAM30 at 7), random queries
-// in one batch, the word sizes' thresholds and lower ones: the bucket fill (word size 5) and the
-// count-and-fill builder of the matrix's words build the reference table of those words
+// in one batch, the word sizes' thresholds and lower ones: the bucket fill (every word size since
+// line RG item X-bxmem-r, the PV array at the shift `finalize` chooses) and the count-and-fill
+// builder of the matrix's words build the reference table of those words
 // (`try_build_compressed_lookup`), and `x_tbn_build_compressed_lookup_of` takes them.
 #[test]
 fn flat_tables_of_each_matrix_are_its_reference_tables() {
     let mut rng = XorShift(0x3c6e_f372_fe94_f82b);
-    let mut built_seen = 0;
+    let (mut built_seen, mut larger_shift_seen) = (0, false);
     for matrix in ScoringMatrix::ALL {
         if matrix == ScoringMatrix::Identity {
             assert!(x_try_build_flat_of(matrix, 5, 1100, &[], &[], 1).is_none());
@@ -537,14 +538,18 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
                 };
                 x_assert_same_compressed_table(&flat, &reference);
                 built_seen += 1;
-                match x_buckets_of(matrix, word, threshold, &query, &locations) {
-                    // Word sizes 6 and 7 only (`x_try_build_flat_by_buckets`).
-                    XBucketBuild::Declined => assert!(word != 5, "{what}: declined"),
-                    XBucketBuild::Built(Some(XFlatBuild::Table(flat))) => {
-                        x_assert_same_compressed_table(&flat, &reference);
-                    }
-                    XBucketBuild::Built(_) => panic!("{what}: no bucket table"),
-                }
+                let XBucketBuild::Built(Some(XFlatBuild::Table(flat))) = x_buckets_of(
+                    matrix,
+                    word,
+                    threshold,
+                    &query,
+                    &locations,
+                    XRecordFill::default(),
+                ) else {
+                    panic!("{what}: no bucket table")
+                };
+                x_assert_same_compressed_table(&flat, &reference);
+                larger_shift_seen |= flat.pv_array_bts > PV_ARRAY_BTS as i32;
                 let Some(XCompressedLookup::Flat(flat)) = x_tbn_build_compressed_lookup_of(
                     matrix, word, threshold, &query, &locations, 1,
                 ) else {
@@ -555,6 +560,7 @@ fn flat_tables_of_each_matrix_are_its_reference_tables() {
         }
     }
     assert!(built_seen > 0, "{built_seen}");
+    assert!(larger_shift_seen, "a PV shift above PV_ARRAY_BTS");
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:787-849 (module header)
@@ -589,8 +595,9 @@ fn x_bucket_fill_is_the_count_and_fill_build() {
     }
     assert!(built > 0 && overflow_seen);
     // Offsets up to 2^22 - 1 (bit 31 of the packed append set): a query of 2^22 - 1 letters
-    // with one segment at its end; a query of 2^22 letters is declined, and so is word size 6
-    // (the PV shift depends on the counts).
+    // with one segment at its end; a query of 2^22 letters is declined. Word sizes 6 and 7 (line RG
+    // item X-bxmem-r): the count-and-fill builder's table, whose PV shift depends on the counts
+    // (larger than `PV_ARRAY_BTS` with under 1 % of the cells used).
     let length = (1usize << 22) - 1;
     let mut query: Vec<u8> = (0..length)
         .map(|_| FEW_LETTERS[rng.below(FEW_LETTERS.len())])
@@ -608,8 +615,31 @@ fn x_bucket_fill_is_the_count_and_fill_build() {
     query.push(FEW_LETTERS[0]);
     let got = x_try_build_flat_by_buckets(5, 1100, &query, &locations, 0);
     assert!(matches!(got, XBucketBuild::Declined), "2^22 letters");
-    let got = x_try_build_flat_by_buckets(6, 1100, &query[..1000], &[(0, 999)], 0);
-    assert!(matches!(got, XBucketBuild::Declined), "word size 6");
+    let mut shifts = Vec::new();
+    for (word, length, threshold) in [(6, 1000, 1100), (7, 1000, 1100), (6, 30, 1600)] {
+        let what = format!("word size {word}, {length} letters, threshold {threshold}");
+        let segment = [(0, length as i32 - 1)];
+        let want = x_try_build_flat_in_chunks(
+            word,
+            threshold,
+            &query[..length],
+            &segment,
+            X_COUNT_CHUNK,
+            0,
+        );
+        let got = x_try_build_flat_by_buckets(word, threshold, &query[..length], &segment, 0);
+        let (XBucketBuild::Built(Some(XFlatBuild::Table(got))), Some(XFlatBuild::Table(want))) =
+            (got, want)
+        else {
+            panic!("{what}: not two tables");
+        };
+        x_assert_same_flat_tables_as(&what, &got, &want);
+        shifts.push(want.pv_array_bts);
+    }
+    assert!(
+        shifts.iter().any(|&shift| shift > PV_ARRAY_BTS as i32),
+        "PV shifts {shifts:?}"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:759-768 (module header,
@@ -772,8 +802,11 @@ fn the_record_fill_in_small_blocks_is_the_count_and_fill_build() {
             1100,
             query,
             locations,
-            pooled,
-            appends,
+            XRecordFill {
+                pooled,
+                appends,
+                ..XRecordFill::default()
+            },
         ) {
             XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
             _ => panic!("the record fill builds this table"),
@@ -1048,7 +1081,11 @@ fn pooled_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
             .collect()
     };
     let wide = |query: &[u8], locations: &[(i32, i32)]| match x_buckets_on(
-        5, 1100, query, locations, false, 0,
+        5,
+        1100,
+        query,
+        locations,
+        XRecordFill::default(),
     ) {
         XBucketBuild::Built(Some(XFlatBuild::Table(table))) => x_narrow_flat(table),
         _ => panic!("the bucket fill builds this table"),
@@ -1229,9 +1266,20 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
         let XBucketBuild::Built(Some(XFlatBuild::Table(want_wide))) = wide(1) else {
             panic!("round {round}: BLASTX's bucket fill builds BLOSUM45's table");
         };
-        let XBucketBuild::Built(Some(XFlatBuild::Table(record))) =
-            x_buckets_of(ScoringMatrix::Blosum45, 5, 1100, &query, &segments)
-        else {
+        let record_fill = |parts: usize| {
+            x_buckets_of(
+                ScoringMatrix::Blosum45,
+                5,
+                1100,
+                &query,
+                &segments,
+                XRecordFill {
+                    parts,
+                    ..XRecordFill::default()
+                },
+            )
+        };
+        let XBucketBuild::Built(Some(XFlatBuild::Table(record))) = record_fill(1) else {
             panic!("round {round}: the record fill builds BLOSUM45's table");
         };
         assert_eq!(want_wide.starts, record.starts, "round {round}: B45 starts");
@@ -1262,6 +1310,13 @@ fn blastx_bucket_fill_in_parts_is_the_one_part_fill() {
             assert_eq!(got.hits, want_wide.hits, "{what}: B45 hits");
             assert_eq!(got.pv, want_wide.pv, "{what}: B45 pv");
             assert_eq!(got.longest_chain, want_wide.longest_chain, "{what}");
+            // The record fill in parts (line RG item X-bxmem-r).
+            let XBucketBuild::Built(Some(XFlatBuild::Table(got))) =
+                pool.install(|| record_fill(parts))
+            else {
+                panic!("{what}: no BLOSUM45 record table");
+            };
+            x_assert_same_flat_tables_as(&what, &got, &record);
         }
     }
     assert!(longest > 32, "a cell passes 32 offsets ({longest})");
@@ -1345,8 +1400,8 @@ fn blastx_tables_built_in_parts_are_the_one_part_tables() {
     for matrix in [ScoringMatrix::Blosum62, ScoringMatrix::Blosum45] {
         for word in 5..=7 {
             let want = fields(build(matrix, word, &query, 1));
-            // `u16` offsets but for another matrix's count-and-fill builder (word sizes 6, 7).
-            assert_eq!(want.1, matrix == ScoringMatrix::Blosum62 || word == 5);
+            // `u16` offsets: the bucket fill at every word size (line RG item X-bxmem-r).
+            assert!(want.1, "{matrix:?} word {word}: u16 offsets");
             for parts in [2, 3, 5, 2] {
                 let got = pool.install(|| fields(build(matrix, word, &query, parts)));
                 assert!(
@@ -1375,7 +1430,11 @@ fn pooled_wide_flat_tables_equal_the_unpooled_ones_on_kept_vectors() {
     let mut rng = XorShift(0x9E37_79B9_7F4A_7C15);
     let build = |query: &[u8], pooled: bool| {
         let locations = [(0, query.len() as i32 - 1)];
-        match x_buckets_on(5, 1100, query, &locations, pooled, 0) {
+        let fill = XRecordFill {
+            pooled,
+            ..XRecordFill::default()
+        };
+        match x_buckets_on(5, 1100, query, &locations, fill) {
             XBucketBuild::Built(Some(XFlatBuild::Table(table))) => table,
             _ => panic!("the bucket fill builds this table"),
         }

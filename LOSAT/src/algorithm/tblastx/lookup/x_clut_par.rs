@@ -1106,15 +1106,27 @@ fn x_with_gang<R: Send>(threads: usize, body: impl FnOnce(&XGang) -> R + Send) -
 
 // No NCBI counterpart: scheduling only (line NP, SC9e).
 /// `items` on `threads` tasks of the current pool (the one-latch pass), each task with its own
-/// scratch from `init`: the passes of BLASTX's bucket fill in parts (`x_clut_direct.rs`
-/// `x_bx_buckets_with`). The results in item order.
+/// scratch from `init`, then the `extra` tasks (if any): the passes of the bucket fills in parts
+/// (`x_clut_direct.rs` `x_bx_buckets_with`, `x_buckets_with`). The results in item order.
 pub(super) fn x_items_in_parts<S, R: Send + Sync>(
     threads: usize,
     items: usize,
+    extra: Option<&dyn XExtraTasks>,
     init: impl Fn() -> S + Sync,
     item: impl Fn(&mut S, usize) -> R + Sync,
 ) -> Vec<R> {
-    x_one_latch_pass(threads, items, 0, init, item, |_| {})
+    x_one_latch_pass(
+        threads,
+        items,
+        extra.map_or(0, |extra| extra.count()),
+        init,
+        item,
+        |index| {
+            if let Some(extra) = extra {
+                extra.run(index);
+            }
+        },
+    )
 }
 
 /// The parameters of `x_try_build_flat_parallel_with` that the module header's argument leaves free

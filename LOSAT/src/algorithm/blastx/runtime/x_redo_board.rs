@@ -353,21 +353,21 @@ mod helper_spawn {
         /// Ensures helper jobs are queued on the current Rayon pool (up to the lesser of open
         /// matches and `threads - 1`) while open matches exist and no spawned batch is waiting to
         /// start.
-        pub(crate) fn spawn_helper(self: &Arc<Self>) {
+        pub(super) fn spawn_helpers(board: &Arc<XRedoBoard>) {
             if rayon::current_thread_index().is_none()
-                || self.starting_batches.load(Ordering::SeqCst) > 0
+                || board.starting_batches.load(Ordering::SeqCst) > 0
             {
                 return;
             }
             let max_helpers = rayon::current_num_threads().saturating_sub(1);
             if max_helpers == 0
-                || self.helpers.queued.load(Ordering::SeqCst)
-                    + self.helpers.running.load(Ordering::SeqCst)
+                || board.helpers.queued.load(Ordering::SeqCst)
+                    + board.helpers.running.load(Ordering::SeqCst)
                     >= max_helpers
             {
                 return;
             }
-            let total_open: usize = self
+            let total_open: usize = board
                 .sets
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -380,12 +380,12 @@ mod helper_spawn {
                 return;
             }
             loop {
-                let queued = self.helpers.queued.load(Ordering::SeqCst);
-                let running = self.helpers.running.load(Ordering::SeqCst);
-                if queued + running >= want || self.starting_batches.load(Ordering::SeqCst) > 0 {
+                let queued = board.helpers.queued.load(Ordering::SeqCst);
+                let running = board.helpers.running.load(Ordering::SeqCst);
+                if queued + running >= want || board.starting_batches.load(Ordering::SeqCst) > 0 {
                     return;
                 }
-                if self
+                if board
                     .helpers
                     .queued
                     .compare_exchange(queued, queued + 1, Ordering::SeqCst, Ordering::SeqCst)
@@ -393,9 +393,9 @@ mod helper_spawn {
                 {
                     continue;
                 }
-                let board = Arc::clone(self);
+                let next = Arc::clone(board);
                 rayon::spawn(move || {
-                    board.run_helper();
+                    next.run_helper();
                 });
             }
         }
@@ -412,9 +412,17 @@ mod helper_spawn {
 
     impl XRedoBoard {
         /// No-op on single-threaded `wasm32` targets without `wasm-threads`.
-        pub(crate) fn spawn_helper(self: &Arc<Self>) {
-            let _ = &self.helpers;
+        pub(super) fn spawn_helpers(b: &Arc<XRedoBoard>) {
+            let _ = &b.helpers;
         }
+    }
+}
+
+impl XRedoBoard {
+    /// Ensures helper jobs are queued on the current Rayon pool while open matches exist and no
+    /// spawned batch is waiting to start (no-op on single-threaded `wasm32` targets).
+    pub(crate) fn spawn_helper(self: &Arc<Self>) {
+        Self::spawn_helpers(self);
     }
 }
 

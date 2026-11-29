@@ -7571,26 +7571,39 @@ Scheduling (each value computed by one thread with the original function; order 
   `tests/blastx_unit_cap.rs` was one the loop took (12 runs at 2, 4 and 8 threads), that row took 0.48-0.53 s
   (`=0` 0.52-0.60 s) and 8 x 4,000 x 595 `-max_target_seqs 1` the same 0.06-0.09 s, with the same bytes.
   Since 2026-11-29 (no new switch; scheduling only), active flows register on a run-scoped board
-  (`runtime/x_redo_board.rs`, `XRedoBoard`): each helper job runs one match from the open batch with the most remaining
-  unclaimed matches and returns to Rayon (waking up to `min(open, threads - 1)` helpers in parallel and yielding while
-  a newly spawned batch is waiting to start via `XStartingBatch`), a waiting owner in `Ahead::take_or` helps another
-  active batch instead of idling, and per-thread `KappaState` scratch workers are pooled on `XRedoBoard` (`take_worker`)
-  and rebound across batches (`XKappaTemplate`, `KappaState::x_rebind`) so concurrent batches share at most `threads`
-  grown `GapAlignScratch` / `SwMatchScratch` instances. Before, `threads - 1` monolithic `xahead::work` helper tasks
-  per batch held pool threads inside the first batch until it drained, starving newly spawned batches, idling while its
-  ring filled or a helper finished one long match, and growing per-batch scratch buffers. Measured 2026-11-29 on the
-  workstation (node 1, CPUs 32-47, 3-arm interleaved with a byte-copy null arm; paired per-round medians, null arm not
-  used as tolerance; every output byte identical across all 324 runs and matching NCBI BLAST+ 2.17.0): 200 queries of
-  q200k against 40 proteins of `ov_atha`, `-use_sw_tback`, `LOSAT_BLASTX_BATCH_SIZE=40000` (6 rounds) at 4 / 8 / 16
-  threads wall x0.985 / x0.968 / x0.960 (6/6, 6/6, 5/6 rounds faster; VmHWM x0.978 / x0.964 / x0.926, -1.0 / -2.2 /
-  -6.9 MB), default batch size at 16 threads (16 rounds) wall x0.985 (10/16 faster; VmHWM x0.931, -5.1 MB); 800 fly
-  cDNAs against 6,600 yeast proteins at 16 threads (16 rounds) wall x1.003 (+10 ms, null x1.000), VmHWM x0.874 (-7.5 MB);
-  6 pieces of 60 kb against 595 proteins (`-max_target_seqs 5`) at 16 threads (6 rounds) wall x1.000, VmHWM x0.903
-  (-4.5 MB); EDL933 against AMRProt at 16 threads (16 rounds) wall x1.000 (median x0.999; null x0.999), VmHWM x0.999
-  (-0.4 MB); 1 x 9,000 x 595 `-use_sw_tback -max_target_seqs 3` at 4 threads (36 rounds; bimodal in all arms, fast <12.6 s
-  / slow >=12.6 s: `d` 11/25 at 12.060 / 13.470 s, CPU 28.23 s; null `e` 9/27 at 12.120 / 13.580 s, CPU 29.02 s; `f`
-  11/25 at 12.160 / 13.470 s, CPU 27.79 s) wall paired x1.001 / overall median x0.997 (null paired x1.006), VmHWM x1.017
-  (+0.41 MB; `max(maxrss, VmHWM)` x1.006, +0.1 MB).
+  (`runtime/x_redo_board.rs`, `XRedoBoard`): each helper job keeps claiming open matches while
+  `starting_batches == 0` (re-picking the open batch with the most remaining unclaimed matches and
+  re-checking `starting_batches` before every match, waking up to `min(open, threads - 1)` helpers in
+  parallel only when `x_announce_while` opened work, and returning to Rayon when nothing is open or a
+  newly spawned batch is waiting to start via `XStartingBatch`), a waiting owner in `Ahead::take_or`
+  helps another active batch instead of idling, and per-thread `KappaState` scratch workers live in
+  cache-line-padded per-thread slots (`thread_workers`, `seed_thread_worker`, `take_worker`,
+  `OwnerKappa`) pinned by `rayon::current_thread_index()` and rebound across batches (`XKappaTemplate`,
+  `KappaState::x_rebind` with `Arc::ptr_eq` fast path) so concurrent batches share at most `threads`
+  grown `GapAlignScratch` / `SwMatchScratch` instances without migrating allocations across threads or
+  glibc arenas. Before, `threads - 1` monolithic `xahead::work` helper tasks per batch held pool
+  threads inside the first batch until it drained, starving newly spawned batches, idling while its
+  ring filled or a helper finished one long match, and growing per-batch scratch buffers. Measured
+  2026-11-29 on the workstation (node 1, CPUs 32-47, 3-arm interleaved `d`=`ebb0ea465f` / byte-copy
+  null `e` / `f`=`d140525e6e`; paired per-round medians, null arm not used as tolerance; every output
+  byte identical across all 324 runs and matching NCBI BLAST+ 2.17.0): 200 queries of q200k against
+  40 proteins of `ov_atha`, `-use_sw_tback`, `LOSAT_BLASTX_BATCH_SIZE=40000` (6 rounds) at 4 / 8 / 16
+  threads wall x0.981 / x0.959 / x0.960 (6/6, 6/6, 5/6 rounds faster; VmHWM x0.969 / x0.950 / x0.944,
+  -1.22 / -2.75 / -3.34 MiB), default batch size at 16 threads (16 rounds) wall x0.991 (11/16 faster;
+  VmHWM x0.919, -6.93 MiB); 1 x 9,000 x 595 `-use_sw_tback -max_target_seqs 3` at 4 threads (36 rounds;
+  bimodal in all arms, fast <12.6 s / slow >=12.6 s: `d` 12/24 at 12.125 / 13.465 s, CPU 28.01 s; null
+  `e` 8/28 at 11.890 / 13.550 s, CPU 29.18 s; `f` 8/28 at 12.140 / 13.515 s, CPU 27.80 s) wall paired
+  x1.006 inside bimodal null x1.019 (`f/e` x0.994), VmHWM x0.998 (-0.08 MiB; `max(maxrss, VmHWM)`
+  x1.000; live heap peak 9.49 MiB < `d` 9.55-9.57 MiB with 4 total `KappaState`s vs `d`'s 5); 6 pieces
+  of 60 kb against 595 proteins (`-max_target_seqs 5`) at 16 threads (6 rounds) wall 0.14 s matching
+  null (paired x1.038 = null x1.038 at 10 ms resolution), VmHWM x0.914 (-3.85 MiB); 800 fly cDNAs
+  against 6,600 yeast proteins at 16 threads (16 rounds) wall x1.003 (+10 ms, null x1.000; `batch_end`
+  loop 5.005 -> 3.881 s, `main_jobs` 503 vs `d` 399, `instructions:u` +0.046%), VmHWM x0.894 (-6.63 MiB);
+  EDL933 against AMRProt at 16 threads (16 rounds) wall x1.003 (+30 ms, null x1.002; single batch with
+  `kappa_redo` 0.059 -> 0.054 s = 0.6% of runtime, `instructions:u` -0.029%), VmHWM x1.002 (null x1.003).
+  The shared +0.33%-+0.34% wall / +0.35% user-CPU shift on `flys 16t` and `edl 16t` comes from an
+  exact `+0x3f80` (`mod 0x100: 0x00 -> 0x80`) address shift on the untouched hot SIMD seed/scan loops
+  (`x_word_finder_fused_sent`, `x_cross_drain_w128`, `x_scan_cells_avx2_cross`, `x_cross_flush_cold`).
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
   unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the chunk
   subject tasks of `LOSAT_X_BXUNITCAP` below, where `-window_size` plus twice the longest subject is at most 2^28):

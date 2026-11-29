@@ -1026,10 +1026,12 @@ impl RepeatQuery {
             letters.fill(filler);
             return;
         }
-        for (letter, first) in letters
-            .iter_mut()
-            .zip(first_letters.iter().map(Some).chain(std::iter::repeat(None)))
-        {
+        for (letter, first) in letters.iter_mut().zip(
+            first_letters
+                .iter()
+                .map(Some)
+                .chain(std::iter::repeat(None)),
+        ) {
             *letter = match first {
                 Some(first) if letter.is_ascii_lowercase() => first.to_ascii_lowercase(),
                 Some(first) => first.to_ascii_uppercase(),
@@ -1302,9 +1304,9 @@ impl SetUpReading {
         match meets {
             _ if end <= from => Some(SetUpRead::Empty),
             Meets::New => Some(SetUpRead::Own { has_context }),
-            Meets::Repeat {
-                first: Some(first),
-            } if end <= first.1 => Some(SetUpRead::InFirst { has_context, first }),
+            Meets::Repeat { first: Some(first) } if end <= first.1 => {
+                Some(SetUpRead::InFirst { has_context, first })
+            }
             Meets::Repeat { first: Some(first) } => Some(SetUpRead::PastFirst {
                 pos: match self.strand {
                     crate::algorithm::blastn::args::QueryStrand::Minus => 0,
@@ -1490,10 +1492,11 @@ pub(crate) fn repeat_views(
 /// earlier batch and only a scope that spans the run (`-subject`, outfmt 5) meets them: NCBI BLAST+
 /// 2.17.0 searches a query read within its earlier record's letters there, and crashes (SIGSEGV)
 /// where one reads past their end (probe 4 of line RG-KB item 7d), whose batch stays refused.
+/// DELTABLAST goes on to its PSSM engine, which fails a batch at its first query read past its
+/// earlier record's end (`read_deltablast_query_batches`).
 fn follows_repeats(program: &str, repeats: &[(usize, RepeatQuery)]) -> bool {
     match program {
         "PSIBLAST" => repeats.iter().all(|(_, repeat)| repeat.past_end.is_none()),
-        "DELTABLAST" => false,
         _ => true,
     }
 }
@@ -1554,6 +1557,10 @@ pub(crate) struct ScopeRefusal {
     /// on past the batch (`read_query_batches`). Always `false` when `setup_failure` is
     /// set, because NCBI stops at this batch before reaching any later batch.
     xml_takes: bool,
+    /// The batch's searched queries that repeat an earlier record's ids (`RepeatQuery`, by the
+    /// run's searched-query number), where LOSAT follows NCBI's set-up of every searched record of
+    /// the batch and each refusal of the batch is of such a repeat (`None` otherwise; `repeats`).
+    repeats: Option<Vec<(usize, RepeatQuery)>>,
 }
 
 impl std::fmt::Display for ScopeRefusal {
@@ -1597,6 +1604,16 @@ impl ScopeRefusal {
     /// readers read on past its batch, whose set-up then decides (`refused_batch_error`).
     pub(crate) fn xml_takes(&self) -> bool {
         self.xml_takes
+    }
+
+    /// The batch's repeats (`RepeatQuery`, by the run's searched-query number) where LOSAT follows
+    /// NCBI's set-up of every searched record of the batch and each of its refusals is of a repeat;
+    /// `None` otherwise. NCBI's request of the batch (`-export_search_strategy`: `SaveSearchStrategy`,
+    /// before `CLocalBlast` sets the batch up) holds each as NCBI's scope finds it
+    /// (`RepeatQuery::set_up_view`), also where the set-up then fails (`setup_queries_error`): the
+    /// program writes that request with their views before the batch's stop (`refused_batch_error`).
+    pub(crate) fn repeats(&self) -> Option<&[(usize, RepeatQuery)]> {
+        self.repeats.as_deref()
     }
 }
 
@@ -2061,8 +2078,7 @@ impl QueryScopes {
                         Ok(other_form) => other_form,
                         Err(error) => {
                             // `duplicate_id` stopped at the id it refuses: the record's other keys.
-                            unexplained |=
-                                !matches!(meets, Some(Meets::Repeat { first: Some(_) }));
+                            unexplained |= !matches!(meets, Some(Meets::Repeat { first: Some(_) }));
                             message.get_or_insert_with(|| error.to_string());
                             scope.add_after_refusal(&believed.ids, record)
                         }
@@ -2102,19 +2118,21 @@ impl QueryScopes {
             .and_then(|batch_reads| setup_queries_failure(batch_reads, self.query_masks));
         let set_up = fails.is_none();
         // NCBI crashes (SIGSEGV) where PSIBLAST's set-up of such a batch fails (NCBI BLAST+
-        // 2.17.0, probe 1 of line RG-KB item 7b), and DELTABLAST fails in its domain search rather
-        // than with `SetupQueries_OMF`'s message (NCBI BLAST+ 2.17.0, `-num_iterations 1` and `2`
-        // probes of PR #1664 dev merge): both stay refused.
-        let setup_failure = fails.filter(|_| !matches!(self.program, "PSIBLAST" | "DELTABLAST"));
+        // 2.17.0, probe 1 of line RG-KB item 7b): it stays refused. DELTABLAST's domain search
+        // fails with `SetupQueries_OMF`'s message as the others do (probe 5 of line RG-KB item 7d:
+        // `-num_iterations 2`, a repeat read past its earlier record alone in its batch).
+        let setup_failure = fails.filter(|_| self.program != "PSIBLAST");
         // Where a context stays valid, NCBI's set-up reads each repeat in its earlier record's
         // letters, or invalidates it where the read passes that record's end, and goes on: a batch
         // whose refusals are all of such repeats is searched as NCBI searches it (`RepeatQuery`;
-        // line RG-KB item 7d), where the program's search follows it (`follows_repeats`).
-        if let Some(repeats) = reads
+        // line RG-KB item 7d), where the program's search follows it (`follows_repeats`). Else the
+        // refusal keeps them (`ScopeRefusal::repeats`).
+        let mut repeats = reads
             .as_deref()
-            .filter(|_| set_up && !unexplained && !self.export)
-            .and_then(|batch_reads| repeat_queries(batch_reads, first_searched, self.scope_input))
-            .filter(|repeats| follows_repeats(self.program, repeats))
+            .filter(|_| !unexplained)
+            .and_then(|batch_reads| repeat_queries(batch_reads, first_searched, self.scope_input));
+        if let Some(repeats) = repeats
+            .take_if(|repeats| set_up && !self.export && follows_repeats(self.program, repeats))
         {
             self.repeats.extend(repeats);
             return Ok(());
@@ -2128,6 +2146,7 @@ impl QueryScopes {
             reads,
             setup_failure,
             xml_takes,
+            repeats,
         }
         .into())
     }
@@ -2463,6 +2482,7 @@ pub(crate) fn read_query_batches(
                 .err()
                 .or_else(|| no_data_batch_error(batch))
         },
+        &|_, _, _| None,
         query_scopes,
     )
 }
@@ -2510,16 +2530,20 @@ pub(crate) fn read_psiblast_query_batches(
                 crate::blastinput::app::check_query_split_environment(false, true).err()
             })
         },
+        &|_, _, _| None,
         query_scopes,
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-91
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-135
 /// deltablast's query batches (`read_query_batches` with deltablast's batch size: NCBI's 10000
 /// letters or `BATCH_SIZE`, 1 with `-num_iterations` above 1). The domain search, an RPS-BLAST
-/// search of the whole batch, comes first: its query splitter, then its set-up, which fails where
-/// a query of the batch has no letters (`deltablast_batch_error`).
+/// search of the whole batch, comes first: its query splitter, then its set-up, which fails as
+/// blastp's where no query of the batch has a valid context (every query without letters, or read
+/// past the end of the earlier record whose ids it repeats: `QueryScopes::add_batch_records`).
+/// Then the PSSM engine makes each query's profile in batch order and fails the batch at its
+/// first query without letters or read past that end (`deltablast_pssm_error`).
 pub(crate) fn read_deltablast_query_batches(
     input_records: &[FastaRecord],
     searched: &[FastaRecord],
@@ -2537,14 +2561,19 @@ pub(crate) fn read_deltablast_query_batches(
         &|batch| {
             crate::blastinput::app::check_query_split_environment(false, true)
                 .err()
-                .or_else(|| deltablast_batch_error(batch))
+                .or_else(|| no_data_batch_error(batch))
         },
+        &deltablast_pssm_error,
         query_scopes,
     )
 }
 
 /// `read_query_batches`, where the batch errors after those of NCBI's batch reader (a reader
-/// error, `Empty CBlastQueryVector`) are `batch_error` of the batch's searched queries.
+/// error, `Empty CBlastQueryVector`) are `batch_error` of the batch's searched queries, then, once
+/// the scopes have taken the batch, `set_up_error` of those queries, the run's number of the first
+/// and the repeats among them (`QueryScopes::repeats_in`): the errors of a set-up that reads the
+/// queries as NCBI's scope holds them (deltablast's PSSM engine).
+#[allow(clippy::too_many_arguments)]
 fn read_batches(
     input_records: &[FastaRecord],
     searched: &[FastaRecord],
@@ -2552,6 +2581,7 @@ fn read_batches(
     mut reading: QueryReading,
     batch_size: u32,
     batch_error: &dyn Fn(&[FastaRecord]) -> Option<anyhow::Error>,
+    set_up_error: &dyn Fn(&[FastaRecord], usize, &[(usize, RepeatQuery)]) -> Option<anyhow::Error>,
     mut query_scopes: Option<QueryScopes>,
 ) -> QueryBatches {
     let mut warnings: Vec<Vec<u8>> = vec![Vec::new(); searched.len()];
@@ -2629,12 +2659,14 @@ fn read_batches(
         // XML failure for its matrix name may take (`ScopeRefusal::xml_takes`) waits for the
         // program's set-up of the batch (`QueryBatches::resolve_refusals`), and the reading goes on
         // as NCBI's does where the set-up passes.
+        let mut refused = false;
         if let Some(scopes) = query_scopes.as_mut() {
             if let Err(refusal) = scopes.add_batch(
                 &input_records[input_start..input_end],
                 &input.skipped[input_start..input_end],
                 start,
             ) {
+                refused = true;
                 if ScopeRefusal::of(&refusal).is_some_and(ScopeRefusal::xml_takes) {
                     xml_refusals.push((starts.len(), refusal));
                 } else {
@@ -2651,6 +2683,24 @@ fn read_batches(
                     };
                 }
             }
+        }
+        // NCBI made the batch's query factory before this set-up (`stop_batch`).
+        let repeats = QueryScopes::repeats_in(query_scopes.as_ref(), start..end);
+        if let Some(error) = (!refused)
+            .then(|| set_up_error(&searched[start..end], start, repeats))
+            .flatten()
+        {
+            return QueryBatches {
+                warnings,
+                input_done: input_start,
+                searched_done: start,
+                starts,
+                stop: Some((batch_warnings, error)),
+                stop_batch: Some(start..end),
+                query_scopes,
+                scope_refusal: false,
+                xml_refusals,
+            };
         }
         warnings[start].extend_from_slice(&batch_warnings);
         starts.push((input_start, start));
@@ -2681,18 +2731,38 @@ fn no_data_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
     )
 }
 
-/// The error of a deltablast batch with a query without letters (`read_deltablast_query_batches`):
-/// where every query has none, blastp's (`no_data_batch_error`); where others have letters, the
-/// domain search's set-up fails with `Bad argument to function detected` (exit 3; NCBI 2.17.0,
-/// probes `e1s`, `e2_0`, `ees`, `see` of line PS item PS13a's fix round 1).
-fn deltablast_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
-    if !batch.iter().any(|record| record.seq().is_empty()) {
-        return None;
-    }
-    no_data_batch_error(batch).or_else(|| {
-        Some(crate::blastinput::app::engine_error(
-            "Bad argument to function detected",
-        ))
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:105-130
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi_priv.c:861-877
+/// The error of deltablast's PSSM engine for a batch whose domain search was set up
+/// (`read_deltablast_query_batches`; `batch`: its searched queries, the first the run's `first`,
+/// and the repeats among them): the engine makes each query's profile in batch order, and the first
+/// query without letters fails with `Bad argument to function detected` (exit 3; NCBI 2.17.0,
+/// probes `e1s`, `e2_0`, `ees`, `see` of line PS item PS13a's fix round 1), the first read past the
+/// end of the earlier record whose ids it repeats (`RepeatQuery::past_end`, whose sequence holds
+/// gap residues there) with `Gap found in query sequence` (probe 5 of line RG-KB item 7d, rows
+/// `deltablast.*.it1`).
+fn deltablast_pssm_error(
+    batch: &[FastaRecord],
+    first: usize,
+    repeats: &[(usize, RepeatQuery)],
+) -> Option<anyhow::Error> {
+    let past_end = |at: usize| {
+        repeats
+            .iter()
+            .any(|&(query, repeat)| query == first + at && repeat.past_end.is_some())
+    };
+    batch.iter().enumerate().find_map(|(at, record)| {
+        if record.seq().is_empty() {
+            Some(crate::blastinput::app::engine_error(
+                "Bad argument to function detected",
+            ))
+        } else if past_end(at) {
+            Some(crate::blastinput::app::engine_error(
+                "Gap found in query sequence",
+            ))
+        } else {
+            None
+        }
     })
 }
 

@@ -1078,17 +1078,20 @@ fn dustmasker_maskinfo_on_a_full_standard_output_gives_ncbis_results() {
                 ),
             )
         } else {
+            // NCBI's posts, in LOSAT's words (as the rows of the table).
+            let ncbi = format!(
+                "Error: (802.5) CObjectOStream: error at byte {length}: stack is empty: \
+                 cannot close output stream\n\
+                 Error: (CIOException::eFlush) COStreamBuffer::Flush: failed\n\
+                 Error: (CSerialException::eIoError) byte {length}: cannot close output \
+                 stream\n\
+                 Error: (802.4) Cannot close serializing output stream \
+                 (CSerialException::eIoError) byte {length}: cannot close output stream\n"
+            );
             (
                 Some(0),
-                format!(
-                    "Error: (802.5) CObjectOStream: error at byte {length}: stack is empty: \
-                     cannot close output stream\n\
-                     Error: (CIOException::eFlush) COStreamBuffer::Flush: failed\n\
-                     Error: (CSerialException::eIoError) byte {length}: cannot close output \
-                     stream\n\
-                     Error: (802.4) Cannot close serializing output stream \
-                     (CSerialException::eIoError) byte {length}: cannot close output stream\n"
-                ),
+                String::from_utf8(losat::wording::losat_bytes(ncbi.as_bytes()).into_owned())
+                    .unwrap(),
             )
         };
         assert_eq!(

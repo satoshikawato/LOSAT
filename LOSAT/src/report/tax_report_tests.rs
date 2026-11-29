@@ -295,7 +295,7 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
 /// `NP_000110 g1`, then a line without a Seq-id; 3 HSPs, NCBI BLAST+ 2.17.0 probe `x.bp.x1.o18`
 /// shows `NP_000110 g1` three times): its walk ends before that line and the sequence is taken as
 /// shown, so its row comes once, with its first HSP's scores, and its later HSPs read nothing
-/// (approved exception 38 of PD-LOSAT-NCBI-DEFECTS). A sequence whose first line has no Seq-id
+/// (approved exception 39 of PD-LOSAT-NCBI-DEFECTS). A sequence whose first line has no Seq-id
 /// (x1 OID3) writes no row and is also read once across multiple HSPs. Both text and HTML forms
 /// follow the same rule.
 #[test]

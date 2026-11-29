@@ -3273,6 +3273,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             &parsed,
             |_| HitLoad::Loaded,
             crate::seqdb::Oid::of_unrestricted,
+            true,
             "BLASTP",
         )
     };
@@ -3290,6 +3291,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             |_| vec![1],
             |_| Ok(described.clone()),
             &records,
+            true,
             "BLASTP",
         )
     };
@@ -4180,7 +4182,7 @@ fn a_line_without_a_seq_id_is_unknown_in_the_tabular_ids_and_its_sallacc_stops()
 
 // The organism report's lines end before the first line without a Seq-id (NCBI's walk stops
 // there), none where it is the first line; LOSAT then takes the subject as shown, so its rows come
-// once (approved exception 38). A set with no Seq-id at all gets no Seq-align (PR 2a) and is an
+// once (approved exception 39). A set with no Seq-id at all gets no Seq-align (PR 2a) and is an
 // internal error here.
 #[test]
 fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal() {

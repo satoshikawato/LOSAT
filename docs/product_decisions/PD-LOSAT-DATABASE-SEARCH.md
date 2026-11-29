@@ -147,7 +147,7 @@
   sequence's own (row "A Seq-align id or display id" below); on 2026-11-29 line RG (series D) item
   `d18once` wrote the organism report (outfmt 18) for a sequence with a definition line without a
   Seq-id once per subject, at its first HSP, per the Owner's answer of 2026-11-28 to question
-  Q-D1c1cb-18 (`PD-LOSAT-NCBI-DEFECTS` approved exception 38, version 1.136), removing that refusal
+  Q-D1c1cb-18 (`PD-LOSAT-NCBI-DEFECTS` approved exception 39, version 1.137), removing that refusal
   across all search programs and profile databases; the rest of this history
   under the maintainer's standing delegation (Owner-delegated, standing instruction 2026-09-29,
   restated 2026-10-07))
@@ -1281,7 +1281,7 @@ one (an empty title counts) follows the first titled line, its HSPs as always; X
 the `HitDescr` of the lines before the first such line, with their taxonomy, and then the Seq-align
 id alone, with the sequence's length; the organism report (outfmt 18, text and `-html`) writes the
 rows of the lines before the first such line once per subject with its first HSP's scores (none
-where the first line lacks one; `PD-LOSAT-NCBI-DEFECTS` approved exception 38, version 1.136:
+where the first line lacks one; `PD-LOSAT-NCBI-DEFECTS` approved exception 39, version 1.137:
 rows `db.il.*.18`, `db.il.bp.x1.q1.h18`); the tabular formats print `Unknown` in `sallseqid`, 0 in
 `sallgi` and `N/A` for an untitled line in `salltitles`, and are refused only at `sallacc` (the
 table above), after the reports of the query batches before, which NCBI writes before it stops

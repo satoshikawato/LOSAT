@@ -22,9 +22,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   or `N`; for exception 3 the same volume with zero bytes after its last memory page; for exception 19 the hit list
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
   exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
-  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter; for exception 38
+  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter; for exception 39
   `-max_hsps 1` in outfmt 18 for a sequence with a definition line without a Seq-id), where NCBI's own
-  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 38);
+  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where

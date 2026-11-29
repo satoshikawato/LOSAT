@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::build_db::VOLUME_EXTENSIONS;
-use super::ofstream::{BasicStream, IoState, OfStream, StreamBuf, IOS_FAILURE_WHAT};
+use super::ofstream::{BasicStream, IoState, OfStream, StreamBuf};
 
 /// `CBlast_db_metadata` (`c++/src/objects/blastdb/blastdb.asn:79-97`) as makeblastdb fills it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,27 +310,13 @@ pub(crate) enum IoErrCode {
     Flush,
 }
 
-/// A `CIOException` that `COStreamBuffer` throws: its code and message (`GetMsg()`).
+/// A `CIOException` that `COStreamBuffer` throws: its code and message (`GetMsg()`), all that a
+/// call of the serializer's buffer throws (the streams of makeblastdb and blastdbcmd set no
+/// exception mask, so no `ios_base::failure` leaves their writes).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct IoException {
     pub(crate) code: IoErrCode,
     pub(crate) msg: &'static str,
-}
-
-/// What a call of the serializer's buffer throws: its `CIOException`, or the `ios_base::failure`
-/// of an output stream set to throw on `badbit` (`BasicStream::set_exceptions`, blast_formatter's
-/// `-out`), thrown by the stream's write or flush before the buffer looks at the state.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum BufferError {
-    Io(IoException),
-    /// `ios_base::failure`, whose `what()` is `IOS_FAILURE_WHAT`.
-    Stream,
-}
-
-impl From<IoException> for BufferError {
-    fn from(exception: IoException) -> Self {
-        BufferError::Io(exception)
-    }
 }
 
 impl IoException {
@@ -348,9 +334,7 @@ impl IoException {
 // it the stream without ownership (`eNoOwnership`). The line count and line length serve the
 // line positions and the wrapping of other formats; they write nothing here.
 /// `COStreamBuffer` over the stream the metadata goes to: makeblastdb's metadata file
-/// (`OfStream`), blastdbcmd's `-out` file or standard output (`super::cout`); and over
-/// blast_formatter's `-out` (`blast_formatter::archive`, a Seq-annot's bytes through
-/// `write_bytes`).
+/// (`OfStream`), blastdbcmd's `-out` file or standard output (`super::cout`).
 pub(crate) struct OStreamBuffer<'a, B: StreamBuf> {
     /// `m_Output`.
     output: &'a mut BasicStream<B>,
@@ -396,14 +380,14 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
     // NCBI reference (598d8ae6): c++/include/util/strbuffer.inl:283-312
     // `DoSkip` (strbuffer.inl:273-281) is `DoReserve` and the same advance.
     /// `Skip` of `count`: the position of the `count` bytes taken.
-    fn skip(&mut self, count: usize) -> Result<usize, BufferError> {
+    fn skip(&mut self, count: usize) -> Result<usize, IoException> {
         let pos = self.reserve(count)?;
         self.current = pos + count;
         Ok(pos)
     }
 
     /// `Reserve(count)`: the position where `count` bytes fit.
-    fn reserve(&mut self, count: usize) -> Result<usize, BufferError> {
+    fn reserve(&mut self, count: usize) -> Result<usize, IoException> {
         if self.current + count <= self.buffer.len() {
             Ok(self.current)
         } else {
@@ -413,7 +397,7 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:921-948
     // `BiggerBufferSize` doubles (strbuffer.cpp:48-52).
-    fn do_reserve(&mut self, count: usize) -> Result<usize, BufferError> {
+    fn do_reserve(&mut self, count: usize) -> Result<usize, IoException> {
         self.flush_buffer(false)?;
         let need_size = self.current + count;
         let mut buffer_size = self.buffer.len();
@@ -429,20 +413,16 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:871-907
     // With no back limit, both forms write all the buffer holds. A failed write keeps it there.
     /// `FlushBuffer` with `fullBuffer`.
-    fn flush_buffer(&mut self, _full_buffer: bool) -> Result<(), BufferError> {
+    fn flush_buffer(&mut self, _full_buffer: bool) -> Result<(), IoException> {
         let count = self.current;
         if count != 0 {
             self.output.write(&self.buffer[..count]);
-            if self.output.take_thrown() {
-                return Err(BufferError::Stream);
-            }
             if self.output.fail() {
                 self.error = Some("write fault");
                 return Err(IoException {
                     code: IoErrCode::Write,
                     msg: "write fault",
-                }
-                .into());
+                });
             }
             self.current = 0;
             self.buffer_pos += count as u64;
@@ -451,22 +431,18 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
     }
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:813-837,910-918
-    // `eFlush` sets no `m_Error`. The guard's destructor restores the state and catches the
-    // `ios_base::failure` of a stream that throws on it.
+    // `eFlush` sets no `m_Error`. The guard's destructor restores the state.
     /// `Flush()`.
-    pub(crate) fn flush(&mut self) -> Result<(), BufferError> {
+    pub(crate) fn flush(&mut self) -> Result<(), IoException> {
         let state = self.output.rdstate();
         self.output.clear(IoState::GOOD);
         let result = self.flush_buffer(true).and_then(|()| {
             self.output.flush();
-            if self.output.take_thrown() {
-                Err(BufferError::Stream)
-            } else if self.output.fail() {
+            if self.output.fail() {
                 Err(IoException {
                     code: IoErrCode::Flush,
                     msg: "COStreamBuffer::Flush: failed",
-                }
-                .into())
+                })
             } else {
                 Ok(())
             }
@@ -475,46 +451,15 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
         result
     }
 
-    /// The destructor of `STemporarilyClearStreamState`: `setstate` of the state it saved, whose
-    /// `ios_base::failure` it catches.
+    /// The destructor of `STemporarilyClearStreamState`: `setstate` of the state it saved.
     fn restore_state(&mut self, state: IoState) {
         self.output.setstate(state);
-        let _ = self.output.take_thrown();
-    }
-
-    // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:1143-1161
-    /// `Write` of the bytes `data`: the buffer filled up and flushed whenever it is full, without
-    /// growing it.
-    pub(crate) fn write_bytes(&mut self, mut data: &[u8]) -> Result<(), BufferError> {
-        while !data.is_empty() {
-            let mut available = self.buffer.len() - self.current;
-            if available == 0 {
-                self.flush_buffer(false)?;
-                available = self.buffer.len() - self.current;
-            }
-            if available >= data.len() {
-                break;
-            }
-            let (now, rest) = data.split_at(available);
-            self.buffer[self.current..self.current + available].copy_from_slice(now);
-            self.current += available;
-            data = rest;
-        }
-        self.buffer[self.current..self.current + data.len()].copy_from_slice(data);
-        self.current += data.len();
-        Ok(())
-    }
-
-    // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:559-564
-    /// `EndOfWrite`'s `FlushBuffer`: what the buffer holds goes to the stream.
-    pub(crate) fn end_of_write(&mut self) -> Result<(), BufferError> {
-        self.flush_buffer(true)
     }
 
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:843-862
     // `m_Output` as a condition is true while the stream's `fail()` is false.
     /// `Close()`.
-    fn close(&mut self) -> Result<(), BufferError> {
+    fn close(&mut self) -> Result<(), IoException> {
         if !self.closed && !self.output.fail() {
             self.closed = true;
             let state = self.output.rdstate();
@@ -535,18 +480,18 @@ impl<'a, B: StreamBuf> OStreamBuffer<'a, B> {
 // metadata object are written byte by byte (`x_WriteString`); `PutString` gets the numbers
 // and the escapes, all shorter than 1024 bytes.
 impl<B: StreamBuf> JsonOut for OStreamBuffer<'_, B> {
-    type Error = BufferError;
-    fn put_char(&mut self, c: u8) -> Result<(), BufferError> {
+    type Error = IoException;
+    fn put_char(&mut self, c: u8) -> Result<(), IoException> {
         let pos = self.skip(1)?;
         self.buffer[pos] = c;
         Ok(())
     }
-    fn put_string(&mut self, s: &[u8]) -> Result<(), BufferError> {
+    fn put_string(&mut self, s: &[u8]) -> Result<(), IoException> {
         let pos = self.skip(s.len())?;
         self.buffer[pos..pos + s.len()].copy_from_slice(s);
         Ok(())
     }
-    fn put_eol(&mut self) -> Result<(), BufferError> {
+    fn put_eol(&mut self) -> Result<(), IoException> {
         let pos = self.reserve(1)?;
         self.buffer[pos] = b'\n';
         self.current = pos + 1;
@@ -569,7 +514,7 @@ const F_NOT_OPEN: u32 = 1 << 7;
 
 /// The parts of `CObjectOStream` that act on its stream after the object is written: the fail
 /// flags and the close of its destructor, with the posts of the application's diagnostic prefix
-/// `prefix` (makeblastdb's and blastdbcmd's `[program] `; blast_formatter's posts have none).
+/// `prefix` (makeblastdb's and blastdbcmd's `[program] `).
 pub(crate) struct ObjectOStream<'a, B: StreamBuf> {
     /// `m_Output`.
     pub(crate) output: OStreamBuffer<'a, B>,
@@ -579,14 +524,8 @@ pub(crate) struct ObjectOStream<'a, B: StreamBuf> {
     prefix: Option<&'static str>,
 }
 
-/// What `CObjectOStream::Close` throws: the `CSerialException` of its handler, or an exception
-/// that is not a `CException` (the stream's `ios_base::failure`), which its handler lets through.
-enum Closed {
-    Serial(SerialException),
-    Stream,
-}
-
-/// The `CSerialException` that `ThrowError1` throws over the exception it was given.
+/// The `CSerialException` that `ThrowError1` throws over the exception it was given (what
+/// `CObjectOStream::Close` throws: its handler's).
 struct SerialException {
     /// `byte N: <message>`.
     msg: String,
@@ -620,12 +559,12 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
         let old = self.fail;
         self.fail |= flags;
         if old == 0 && flags != 0 {
+            let header = format!("Error: (802.5) {}", self.tag());
             let line = format!(
-                "Error: (802.5) {}CObjectOStream: error at byte {}: stack is empty: {message}",
-                self.tag(),
+                "CObjectOStream: error at byte {}: stack is empty: {message}",
                 self.output.stream_pos()
             );
-            self.post(err, &line, false);
+            self.post(err, &header, &line, false);
         }
     }
 
@@ -662,20 +601,18 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
     }
 
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:327-355
-    // The handler takes `CException`s only: the stream's `ios_base::failure` leaves `Close`.
     /// `Close()`.
-    fn close(&mut self, err: &mut dyn Write) -> Result<(), Closed> {
+    fn close(&mut self, err: &mut dyn Write) -> Result<(), SerialException> {
         if self.fail != F_NOT_OPEN {
             let result = self.output.flush().and_then(|()| {
                 self.fail = F_NOT_OPEN;
                 self.output.close()
             });
             match result {
-                Err(BufferError::Io(exc)) if self.in_good_state(err) => {
+                Err(exc) if self.in_good_state(err) => {
                     let exc = self.rethrow_write_error("cannot close output stream", exc, err);
-                    return Err(Closed::Serial(exc));
+                    return Err(exc);
                 }
-                Err(BufferError::Stream) => return Err(Closed::Stream),
                 _ => {}
             }
         }
@@ -690,32 +627,19 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
     // of the report itself ("title" and the newest exception). The predecessor of the
     // `CSerialException` is the `CIOException` of the failed flush, which has no predecessor
     // of its own; neither has extra text (`ReportExtra`).
-    // NCBI reference (598d8ae6): c++/include/corelib/ncbiexpt.hpp:626-633,653-657
-    // `NCBI_CATCH_X` reports any other `std::exception` as "[title] Exception: what()".
     /// `~CObjectOStream`.
     pub(crate) fn destroy(&mut self, err: &mut dyn Write) {
         let tag = self.tag();
-        match self.close(err) {
-            Err(Closed::Serial(exc)) => {
-                let (kind, msg) = (exc.predecessor.type_and_code(), exc.predecessor.msg);
-                self.post(err, &format!("Error: ({kind}) {tag}{msg}"), true);
-                let line = format!("Error: ({SERIAL_IO_ERROR}) {tag}{}", exc.msg);
-                self.post(err, &line, true);
-                let line = format!(
-                    "Error: (802.4) {tag}Cannot close serializing output stream \
-                     ({SERIAL_IO_ERROR}) {}",
-                    exc.msg
-                );
-                self.post(err, &line, true);
-            }
-            Err(Closed::Stream) => {
-                let line = format!(
-                    "Error: (802.4) {tag}[Cannot close serializing output stream] Exception: \
-                     {IOS_FAILURE_WHAT}"
-                );
-                self.post(err, &line, true);
-            }
-            Ok(()) => {}
+        if let Err(exc) = self.close(err) {
+            let (kind, msg) = (exc.predecessor.type_and_code(), exc.predecessor.msg);
+            self.post(err, &format!("Error: ({kind}) {tag}"), msg, true);
+            let header = format!("Error: ({SERIAL_IO_ERROR}) {tag}");
+            self.post(err, &header, &exc.msg, true);
+            let line = format!(
+                "Cannot close serializing output stream ({SERIAL_IO_ERROR}) {}",
+                exc.msg
+            );
+            self.post(err, &format!("Error: (802.4) {tag}"), &line, true);
         }
         self.destroy_buffer(err);
     }
@@ -728,38 +652,29 @@ impl<'a, B: StreamBuf> ObjectOStream<'a, B> {
     /// `~COStreamBuffer` (a member of the object stream, destroyed after its body).
     fn destroy_buffer(&mut self, err: &mut dyn Write) {
         let tag = self.tag();
-        match self.output.close() {
-            Err(BufferError::Io(exc)) => {
-                let (kind, msg) = (exc.type_and_code(), exc.msg);
-                self.post(err, &format!("Error: ({kind}) {tag}{msg}"), true);
-                let line = format!(
-                    "Error: (205.2) {tag}~COStreamBuffer: exception while closing ({kind}) {msg}"
-                );
-                self.post(err, &line, true);
-            }
-            Err(BufferError::Stream) => {
-                let line = format!(
-                    "Error: (205.2) {tag}[~COStreamBuffer: exception while closing] Exception: \
-                     {IOS_FAILURE_WHAT}"
-                );
-                self.post(err, &line, true);
-            }
-            Ok(()) => {}
+        if let Err(exc) = self.output.close() {
+            let (kind, msg) = (exc.type_and_code(), exc.msg);
+            self.post(err, &format!("Error: ({kind}) {tag}"), msg, true);
+            let line = format!("~COStreamBuffer: exception while closing ({kind}) {msg}");
+            self.post(err, &format!("Error: (205.2) {tag}"), &line, true);
         }
     }
 
-    /// Writes the diagnostic line `line`, in LOSAT's words when `words` (`crate::wording::
-    /// losat_text`: without the exception's class and code, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
-    /// exception 12). Nothing after a write found a closed pipe: SIGPIPE has ended NCBI's
-    /// process there (`StreamBuf::closed_pipe`).
-    fn post(&mut self, err: &mut dyn Write, line: &str, words: bool) {
+    /// Writes the diagnostic line of `header` and `message` (the header alone after the main
+    /// thread's diagnostic stream failed, `ncbi_exception::post_text`), in LOSAT's words when
+    /// `words` (`crate::wording::losat_text`: without the exception's class and code,
+    /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12). Nothing after a write found a closed
+    /// pipe: SIGPIPE has ended NCBI's process there (`StreamBuf::closed_pipe`).
+    fn post(&mut self, err: &mut dyn Write, header: &str, message: &str, words: bool) {
         if self.output.output().rdbuf().closed_pipe() {
             return;
         }
+        let line = crate::ncbi_exception::post_text(header.as_bytes(), message.as_bytes());
+        let line = String::from_utf8(line).expect("the parts are UTF-8");
         let line = if words {
-            crate::wording::losat_text(line)
+            crate::wording::losat_text(&line).into_owned()
         } else {
-            line.into()
+            line
         };
         let _ = err.write_all(format!("{line}\n").as_bytes());
     }
@@ -824,10 +739,10 @@ pub(crate) fn write_metadata<B: StreamBuf>(
     if json_out.output.output().rdbuf().closed_pipe() {
         return None;
     }
-    result.err().and_then(|exception| match exception {
-        BufferError::Io(exception) if exception.code == IoErrCode::Flush => Some(exception.msg),
-        _ => None,
-    })
+    result
+        .err()
+        .filter(|exception| exception.code == IoErrCode::Flush)
+        .map(|exception| exception.msg)
 }
 
 #[cfg(test)]

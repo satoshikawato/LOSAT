@@ -1713,6 +1713,7 @@ fn the_program_type_decides_an_iterative_search() {
     for (program_type, iterative) in [
         (None, false),
         (Some(ProgramType::PsiBlast), true),
+        (Some(ProgramType::DeltaBlast), true),
         (Some(ProgramType::PsiTblastn), true),
         (Some(ProgramType::RpsBlast), false),
         (Some(ProgramType::RpsTblastn), false),

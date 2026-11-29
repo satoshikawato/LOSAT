@@ -92,17 +92,19 @@ pub fn blast_formatter_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>
     crate::blast_formatter::read_files(words)
 }
 
-/// File names that `seqdb` checks or opens for a search's `-db` (`dbs`) and BLASTN's
-/// `-filtering_db` (`filtering_dbs`), plus the taxonomy lookup files
-/// (`seqdb::taxdb::lookup_files_for_use`) when `outfmt` consults `taxdb`
-/// (`algorithm::common::database::outfmt_taxdb_use`) and `taxonomy4blast.sqlite3` when
-/// `expands_taxids` is true and a taxonomy file exists on the search path (line WQA D19b).
+pub use crate::report::log_inputs::SearchDatabases;
+
+/// File names that `seqdb` checks or opens for the databases `databases` of a search
+/// ([`SearchDatabases`]), plus the taxonomy lookup files (`seqdb::taxdb::lookup_files_for_use`)
+/// when `outfmt` consults `taxdb` (`algorithm::common::database::outfmt_taxdb_use`) and
+/// `taxonomy4blast.sqlite3` when `expands_taxids` is true and a taxonomy file exists on the
+/// search path (line WQA D19b). The databases of an imported strategy are opened as the type of
+/// its program's subjects (line RG-F item F2f).
 pub fn search_database_read_files(
     program: crate::api::Program,
     arguments: &[&str],
     registry: &dyn RegistryFiles,
-    dbs: &[&str],
-    filtering_dbs: &[&str],
+    databases: SearchDatabases<'_>,
     outfmt: &str,
     expands_taxids: bool,
 ) -> Vec<Vec<u8>> {
@@ -118,9 +120,20 @@ pub fn search_database_read_files(
         crate::api::Program::Tblastx => RequestKind::Tblastx,
         crate::api::Program::Psiblast => RequestKind::Psiblast,
     };
-    let has_db = !dbs.is_empty();
+    let SearchDatabases {
+        dbs,
+        filtering_dbs,
+        strategy,
+    } = databases;
+    let strategy_db = strategy.and_then(|reads| reads.database.as_deref());
+    let strategy_filtering_db = strategy.and_then(|reads| reads.filtering_db.as_deref());
+    let has_db = !dbs.is_empty() || strategy_db.is_some();
     let taxdb_use = outfmt_taxdb_use(outfmt, request_kind, has_db);
-    if !has_db && filtering_dbs.is_empty() && taxdb_use == OutfmtTaxdbUse::None {
+    if !has_db
+        && filtering_dbs.is_empty()
+        && strategy_filtering_db.is_none()
+        && taxdb_use == OutfmtTaxdbUse::None
+    {
         return Vec::new();
     }
     let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
@@ -132,13 +145,20 @@ pub fn search_database_read_files(
     .settings()
     .ok()
     .and_then(|settings| settings.blastdb);
-    let seqtype = match program {
-        crate::api::Program::Blastp
-        | crate::api::Program::Blastx
-        | crate::api::Program::Psiblast => crate::seqdb::SeqType::Protein,
-        crate::api::Program::Blastn
-        | crate::api::Program::Tblastn
-        | crate::api::Program::Tblastx => crate::seqdb::SeqType::Nucleotide,
+    let seqtype = match (strategy, program) {
+        (Some(reads), _) => reads.database_type,
+        (
+            None,
+            crate::api::Program::Blastp
+            | crate::api::Program::Blastx
+            | crate::api::Program::Psiblast,
+        ) => crate::seqdb::SeqType::Protein,
+        (
+            None,
+            crate::api::Program::Blastn
+            | crate::api::Program::Tblastn
+            | crate::api::Program::Tblastx,
+        ) => crate::seqdb::SeqType::Nucleotide,
     };
     let mut out = Vec::new();
     let push_db = |out: &mut Vec<Vec<u8>>, db: &str, db_type: crate::seqdb::SeqType| {
@@ -150,6 +170,9 @@ pub fn search_database_read_files(
         ));
     };
     for db in dbs {
+        push_db(&mut out, db, seqtype);
+    }
+    if let Some(db) = strategy_db {
         push_db(&mut out, db, seqtype);
     }
     let prefetches = has_db && outfmt_prefetches_taxdb(outfmt);
@@ -165,11 +188,53 @@ pub fn search_database_read_files(
             out.push(tax_file.to_vec());
         }
     }
-    for fdb in filtering_dbs {
+    for fdb in filtering_dbs.iter().copied().chain(strategy_filtering_db) {
         push_db(&mut out, fdb, crate::seqdb::SeqType::Nucleotide);
     }
     out
 }
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:606-628
+/// What the strategy file `bytes` of the `-import_search_strategy` of a search of `program`
+/// (NCBI's name) makes the run read (`report::archive::read::import::strategy_reads`, the command
+/// line's reading before it opens `-logfile`), where the argv gives `-db` or `-subject`
+/// (`override_subject`) or not: its database, the repeat filter's database, the window masker's
+/// taxid and its MegaBLAST index. `None` for a program whose command line does not import
+/// strategies (`import::imports_strategies`), where the `-logfile` of `arguments` (the words after
+/// the program's name) names no file (`special_log_target`: none, `-`, empty, `/dev/null`), so
+/// that a run without one reads nothing more, as on the command line
+/// (`report::log_inputs::check_disk_logfile`), and for bytes that do not read as a strategy (the
+/// run's import reports them).
+pub fn strategy_reads(
+    program: &str,
+    arguments: &[&str],
+    bytes: &[u8],
+    override_subject: bool,
+) -> Option<StrategyReads> {
+    if crate::blastinput::ncbi_environment::special_log_target(log_file(arguments)).is_some() {
+        return None;
+    }
+    crate::report::archive::read::import::strategy_reads(
+        program,
+        std::io::Cursor::new(bytes),
+        override_subject,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3800-3837
+/// Whether a search of `program` (NCBI's name) whose argv gives `-import_search_strategy` reads
+/// the input that its option `name` names, where the argv gives `-db` or `-subject`
+/// (`database_given`) or not: `report::archive::read::import::kept_input`, the arguments that the
+/// import keeps of the command line, for a program whose command line imports strategies
+/// (`import::imports_strategies`); every input where it does not (its parser refuses the
+/// option).
+pub fn strategy_run_reads(program: &str, name: &str, database_given: bool) -> bool {
+    use crate::report::archive::read::import::{imports_strategies, kept_input};
+    !imports_strategies(program) || kept_input(name, database_given)
+}
+
+pub use crate::report::archive::read::import::StrategyReads;
 
 // The NCBI application start of a run (`api::start`, line RG item E1w-3a): the words that it reads
 // before the arguments (`preparse`, NCBI's scan of `-logfile`), the registry files that the host
@@ -178,7 +243,7 @@ pub use crate::api::start::{CallerSink, CallerStart, ErrorSource};
 pub use crate::blastinput::ncbi_environment::{
     log_file, preparse, ApplicationSettings, Preparsed, RegistryFiles, TextPlace,
 };
-pub use crate::report::run_files::{FileReceiver, FileStream, RunFiles};
+pub use crate::report::run_files::{FileReceiver, FileStream, RunFileOption, RunFiles};
 /// The names of the command line's programs (`losat <program>`, and the names that run one without
 /// its word): LOSAT Web's tool run tells a program that it does not run from a name that is none.
 pub use crate::utils::entry_names::ENTRY_NAMES as PROGRAMS;
@@ -283,9 +348,14 @@ fn search_files(command: &Commands) -> Option<SearchFiles<'_>> {
 /// where the command line makes it (`strategy::open_strategy_file_in`, as the command line's
 /// `open_strategy_file`): after the settings and a dry run's end, before `-outfmt` is read. `None`
 /// without the option. The error is the command line's (NCBI's `File is not accessible` for a name
-/// that the command line cannot open); the run's other files that the name may be are its `-query`,
-/// `-subject`, `-logfile`, BLASTN's `-window_masker_db`, and the files of the run's working directory
-/// that the search reads (`-db`, the lists of its filters, BLASTN's `-filtering_db`).
+/// that the command line cannot open, also a name in a folder that the run's files do not have);
+/// the file is named as the command line's file (`s.asn` for `./s.asn`). The run's other files that
+/// the name may be, which LOSAT Web refuses under their option, are its `-query`, `-subject`,
+/// the PSSM files (`-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`), `-logfile`, BLASTN's
+/// `-window_masker_db`, and the files of the run's working directory that the search reads (`-db`,
+/// the lists of its filters, BLASTN's `-filtering_db`); any other file of the run's files and a
+/// file that the search reads or checks, present or missing, is LOSAT Web's refusal of a file of
+/// the run's directory (`RunFiles::strategy_target`, `StrategyTarget::Existing`).
 pub fn open_strategy_file(
     command: &Commands,
     words: &[&str],
@@ -496,7 +566,7 @@ fn check_tool_in(
     });
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = check_in(&words, &RunFiles::Receiver(log.clone()), &mut out, &mut err);
+    let status = check_in(&words, &RunFiles::receiver(log.clone()), &mut out, &mut err);
     if status == 0 {
         return Ok(());
     }
@@ -536,6 +606,198 @@ pub fn check_blast_formatter(words: &[&str]) -> Result<(), String> {
     )
 }
 
+/// Runs `dustmasker` with `words` (the command line after `losat dustmasker`) as the command line runs
+/// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
+/// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
+/// run's working directory, `input` is its standard input, `out` and `err` its standard output and
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`dustmasker::run_in`).
+pub fn run_dustmasker(
+    words: &[&str],
+    run_files: &RunFiles,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+    crate::dustmasker::run_in(&words, run_files, input, out, err)
+}
+
+/// Checks `words` (the command line after `dustmasker`) as the command line reads them before
+/// `dustmasker` opens a file (`dustmasker::check_in`; line NP WW4c). `Err` with what the command line
+/// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
+/// the last line end.
+pub fn check_dustmasker(words: &[&str]) -> Result<(), String> {
+    check_tool_in(
+        words,
+        crate::dustmasker::read_files,
+        crate::dustmasker::check_in,
+    )
+}
+
+/// The input file names that a `dustmasker` run with `words` opens for reading
+/// (`dustmasker::read_files`): `(for_logfile, for_out)`.
+pub fn dustmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::dustmasker::read_files(words)
+}
+
+/// Runs `segmasker` with `words` (the command line after `losat segmasker`) as the command line runs
+/// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
+/// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
+/// run's working directory, `input` is its standard input, `out` and `err` its standard output and
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`segmasker::run_in`).
+pub fn run_segmasker(
+    words: &[&str],
+    run_files: &RunFiles,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+    crate::segmasker::run_in(&words, run_files, input, out, err)
+}
+
+/// Checks `words` (the command line after `segmasker`) as the command line reads them before
+/// `segmasker` opens a file (`segmasker::check_in`; line NP WW4c). `Err` with what the command line
+/// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
+/// the last line end.
+pub fn check_segmasker(words: &[&str]) -> Result<(), String> {
+    check_tool_in(
+        words,
+        crate::segmasker::read_files,
+        crate::segmasker::check_in,
+    )
+}
+
+/// The input file names that a `segmasker` run with `words` opens for reading
+/// (`segmasker::read_files`): `(for_logfile, for_out)`.
+pub fn segmasker_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::segmasker::read_files(words)
+}
+
+/// Runs `convert2blastmask` with `words` (the command line after `losat convert2blastmask`) as the command line runs
+/// it in its working directory, and its exit status (the tool runs of ABI v2, `losat_web2_tool`;
+/// line NP WW4c, 2026-11-28): as `run_windowmasker`, its input files are opened by name in the
+/// run's working directory, `input` is its standard input, `out` and `err` its standard output and
+/// error, and its files (`-out FILE`, `-logfile FILE`) go to `run_files` (`convert2blastmask::run_in`).
+pub fn run_convert2blastmask(
+    words: &[&str],
+    run_files: &RunFiles,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+    crate::convert2blastmask::run_in(&words, run_files, input, out, err)
+}
+
+/// Checks `words` (the command line after `convert2blastmask`) as the command line reads them before
+/// `convert2blastmask` opens a file (`convert2blastmask::check_in`; line NP WW4c). `Err` with what the command line
+/// writes for the words that it refuses: its standard error, then the file of `-logfile`, without
+/// the last line end.
+pub fn check_convert2blastmask(words: &[&str]) -> Result<(), String> {
+    check_tool_in(
+        words,
+        crate::convert2blastmask::read_files,
+        crate::convert2blastmask::check_in,
+    )
+}
+
+/// The input file names that a `convert2blastmask` run with `words` opens for reading
+/// (`convert2blastmask::read_files`): `(for_logfile, for_out)`.
+pub fn convert2blastmask_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::convert2blastmask::read_files(words)
+}
+
+/// Runs `makeblastdb` with `words` (the command line after `losat makeblastdb`) as the command
+/// line runs it in its working directory, and its exit status (the tool runs of ABI v2,
+/// `losat_web2_tool`; line NP WW4b1, D-WW4b-1, 2026-11-27): it reads and writes its files by name
+/// in the run's working directory as the command line does (the file system, which LOSAT Web's
+/// host gives the engine for a tool run: docs/web/abi_v2.md §3), reads `input` where the command
+/// line reads its standard input, writes its standard output to `out` and its standard error to
+/// `err`, and its dates are those of the zone of `TZ` (`writedb::time::LocalTime::now`). The
+/// application start is the command line's (its environment and its registry files: the run's
+/// `.ncbirc`, `makeblastdb.ini`, the file of `-conffile`), and `-xmlhelp` prints NCBI's XML, as
+/// there. The file of `-logfile` is the command line's where it is a file of the working
+/// directory, and goes to `files` where it is a file elsewhere (`/tmp/mk.log`), on the run's
+/// standard output for `/dev/stdout` and on its standard error for `/dev/stderr`, a line at a time
+/// as there; `files` is a `Receiver` whose run writes its working directory
+/// (`FileReceiver::writes_working_directory`; docs/web/abi_v2.md §4, line NP WW4b1 R2,
+/// 2026-11-28).
+pub fn run_makeblastdb(
+    words: &[&str],
+    files: &RunFiles,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    crate::api::tools::makeblastdb_call(
+        words,
+        input,
+        out,
+        err,
+        crate::api::tools::MakeblastdbCall::WebRun,
+        files,
+    )
+    .status
+}
+
+/// Checks the words of a `makeblastdb` run as `run_makeblastdb` runs them, up to where the build
+/// begins (`api::run_makeblastdb` before `Run`): the application start (which reads the registry
+/// files of the run's working directory), NCBI's reader, LOSAT's refusals and settings, and
+/// makeblastdb's checks of the environment and the registry (LOSAT Web's validation of a tool's
+/// words, `losat_web2_validate`; line NP WW4b1, D-WW4b-3, 2026-11-27, as D-WW3-7). It opens no
+/// file for writing: the file of `-logfile` is a file of the run's table (in memory) where the
+/// run opens one, and where
+/// the run's messages stay on its standard error (a name in a folder that the working directory
+/// does not have, a folder) they stay there, as the run reads the name (`RunFiles::log_target`;
+/// line NP WW4b1 R2, 2026-11-28). `Err` with what the command line writes for the words that it
+/// refuses: its standard error, then its standard output and the file of `-logfile`, without the
+/// last line end.
+pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
+    /// The files of a checked makeblastdb run (`run_makeblastdb`'s), which writes none: what the
+    /// check wrote to the file of `-logfile` (the run's table gives it when the run's files end).
+    #[derive(Default)]
+    struct WorkingDirectory(std::sync::Mutex<Vec<u8>>);
+    impl FileReceiver for WorkingDirectory {
+        fn receive(&self, _name: &[u8], bytes: &[u8]) -> std::io::Result<()> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
+            Ok(())
+        }
+
+        fn writes_working_directory(&self) -> bool {
+            true
+        }
+    }
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let log = std::sync::Arc::new(WorkingDirectory::default());
+    let files = RunFiles::receiver(log.clone());
+    let end = crate::api::tools::makeblastdb_call(
+        words,
+        &mut std::io::empty(),
+        &mut out,
+        &mut err,
+        crate::api::tools::MakeblastdbCall::WebCheck,
+        &files,
+    );
+    if end.status == 0 {
+        return Ok(());
+    }
+    err.extend_from_slice(&out);
+    err.extend_from_slice(
+        &log.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
+    if err.last() == Some(&b'\n') {
+        err.pop();
+    }
+    Err(String::from_utf8_lossy(&err).into_owned())
+}
+
 // The checks of the options alone, without the inputs (the `validate` of ABI v2), and BLASTN's
 // effective values of the options (the defaults that `describe` shows).
 pub use crate::algorithm::blastn::coordination::{
@@ -570,7 +832,13 @@ pub fn give_pssm_run_files(args: &mut crate::algorithm::blastp::BlastpArgs, run_
 /// Checks `outfmt` against the output formats that LOSAT's `psiblast` supports
 /// (`PsiblastArgs::check_outfmt`).
 pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()> {
-    crate::algorithm::psiblast::PsiblastArgs::check_outfmt(outfmt, None, strategy, false)
+    crate::algorithm::psiblast::PsiblastArgs::check_outfmt(
+        outfmt,
+        None,
+        strategy,
+        crate::algorithm::blastp::args::BlastpApp::Psiblast,
+        false,
+    )
 }
 
 /// Refuses `-phi_pattern` in LOSAT Web's `psiblast` (PHI-BLAST pattern files are not supported in

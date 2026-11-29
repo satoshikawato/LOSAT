@@ -463,9 +463,9 @@ fn a_pssm_query_is_the_pssm_as_read() {
     }
 }
 
-/// `-` is refused at `check_report_stream` / `write_with`; a file (including the same path as
-/// `-out`) is created (emptied) with no refusal; a path that cannot be created is NCBI's argument
-/// error.
+/// `-` is NCBI's `cout` (`StrategyTarget::StandardOutput`, no refusal; LOSAT Web's `-` is refused at
+/// `check_report_stream` / `write_with`); a file (including the same path as `-out`) is created
+/// (emptied) with no refusal; a path that cannot be created is NCBI's argument error.
 #[test]
 fn the_file_is_created_and_its_refusal_kept() {
     let dir = crate::utils::test_dir::temp_dir().join(format!(
@@ -475,27 +475,31 @@ fn the_file_is_created_and_its_refusal_kept() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("s.asn");
     std::fs::write(&path, b"old").unwrap();
-    let made = create_strategy_file(&path, "BLASTP").unwrap();
+    let made = create_strategy_file(&path).unwrap();
     assert!(matches!(made.target, StrategyTarget::Disk(_)) && made.refusal.is_none());
     assert_eq!(std::fs::read(&path).unwrap(), b"");
-    let dash = create_strategy_file(Path::new("-"), "BLASTP").unwrap();
-    assert!(matches!(dash.target, StrategyTarget::None));
-    assert!(dash.refusal.as_deref().unwrap().contains("standard output"));
-    // The refusal comes where the run asks for it, and before any request.
-    let export = StrategyExport::for_run(
-        create_strategy_file(Path::new("-"), "BLASTP").unwrap(),
-        OptionInputs::new(Program::Blastp, "blastp"),
-        Some(6),
-        HitlistArgs::default(),
-        None,
-        &OptionsHandle::default(),
-    );
-    let refusal = check_report_stream(Some(&export)).unwrap_err();
+    let dash = create_strategy_file(Path::new("-")).unwrap();
+    assert!(matches!(dash.target, StrategyTarget::StandardOutput) && dash.refusal.is_none());
+    let export = |file| {
+        StrategyExport::for_run(
+            file,
+            OptionInputs::new(Program::Blastp, "blastp"),
+            Some(6),
+            HitlistArgs::default(),
+            None,
+            &OptionsHandle::default(),
+        )
+    };
+    assert!(check_report_stream(Some(&export(dash))).is_ok());
+    // LOSAT Web's refusal comes where the run asks for it, and before any request.
+    let web = RunFiles::receiver(Arc::new(Received::default()));
+    let refused = export(create_strategy_file_in(&web, Path::new("-"), "BLASTP", &[]).unwrap());
+    let refusal = check_report_stream(Some(&refused)).unwrap_err();
     assert!(refusal.to_string().contains("standard output"), "{refusal}");
-    assert!(export.write_with(0..1, |_| Ok(())).is_err());
+    assert!(refused.write_with(0..1, |_| Ok(())).is_err());
     assert!(check_report_stream(None).is_ok());
     let missing = dir.join("no_such_dir").join("x");
-    let error = create_strategy_file(&missing, "BLASTP").unwrap_err();
+    let error = create_strategy_file(&missing).unwrap_err();
     let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native.exit, 1);
     assert_eq!(
@@ -508,11 +512,11 @@ fn the_file_is_created_and_its_refusal_kept() {
     );
     // The null device as the strategy file: nothing written there is kept.
     #[cfg(unix)]
-    drop(create_strategy_file(Path::new("/dev/null"), "BLASTP").unwrap());
+    drop(create_strategy_file(Path::new("/dev/null")).unwrap());
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
-/// A run refused at NCBI's first request (`-`) that ends before it with an exception of NCBI's
+/// A run refused at NCBI's first request (LOSAT Web's `-`) that ends before it with an exception of NCBI's
 /// that a report's writer carries (the `-html` links' registry, `NcbiException::into_io_error`):
 /// the end takes it for NCBI's error, as the command line's exit does (`cli::NativeError::caught`,
 /// exit status 255), and keeps its text, as it keeps a refusal of LOSAT's (the report stream
@@ -536,9 +540,10 @@ fn an_exception_of_ncbis_from_a_writer_ends_the_run_as_ncbis_error() {
     let error = exception();
     let native = crate::cli::NativeError::caught(&error).expect("NCBI's error");
     assert_eq!(native.exit, 255);
+    let web = RunFiles::receiver(Arc::new(Received::default()));
     for error in [exception(), anyhow::anyhow!("a refusal of LOSAT's")] {
         let export = StrategyExport::for_run(
-            create_strategy_file(Path::new("-"), "BLASTX").unwrap(),
+            create_strategy_file_in(&web, Path::new("-"), "BLASTX", &[]).unwrap(),
             OptionInputs::new(Program::Blastx, "blastx"),
             Some(0),
             HitlistArgs::default(),
@@ -555,7 +560,7 @@ fn an_exception_of_ncbis_from_a_writer_ends_the_run_as_ncbis_error() {
 #[derive(Default)]
 struct Received(Mutex<Vec<(Vec<u8>, Vec<u8>)>>);
 
-impl FileReceiver for Received {
+impl crate::report::run_files::FileReceiver for Received {
     fn receive(&self, name: &[u8], bytes: &[u8]) -> std::io::Result<()> {
         self.0.lock().unwrap().push((name.to_vec(), bytes.to_vec()));
         Ok(())
@@ -568,17 +573,22 @@ impl Received {
     }
 }
 
-/// LOSAT Web's strategy file (`RunFiles::Receiver`, line RG's F1w): the receiver gets it under
-/// the name as typed where the run ends (`end_run`, whatever still holds the export), with the bytes
-/// that the command line writes to the file;
-/// a made file dropped before its export (an error after it is made) is the empty file that the
-/// command line leaves; NCBI's error cuts it back as it cuts the command line's file
-/// (`end_run`).
+/// LOSAT Web's strategy file (`RunFiles::Receiver`, line RG's F1w): the command line's stream of
+/// the file over the run's file in its table (line RG item F1w-r3), which the run closes where it
+/// ends (`end_run`, whatever still holds the export) and the receiver gets when the run's files
+/// end (`RunFiles::end`), under the command line's name, with the bytes that the command line
+/// writes to the file; a made file dropped before its export (an error after it is made) is the
+/// empty file that the command line leaves; NCBI's error cuts it back as it cuts the command line's
+/// file (`end_run`); a file that the receiver refuses is the error of the run's files.
 #[test]
-fn a_receiver_gets_the_file_when_the_export_ends() {
-    let received = Arc::new(Received::default());
-    let files = RunFiles::Receiver(received.clone());
-    let open = |name: &str| create_strategy_file_in(&files, Path::new(name), "BLASTP", &[]);
+fn a_receiver_gets_the_file_when_the_run_s_files_end() {
+    let run = || {
+        let received = Arc::new(Received::default());
+        (received.clone(), RunFiles::receiver(received))
+    };
+    let open = |files: &RunFiles, name: &str| {
+        create_strategy_file_in(files, Path::new(name), "BLASTP", &[])
+    };
     let export = |file| {
         StrategyExport::for_run(
             file,
@@ -590,79 +600,83 @@ fn a_receiver_gets_the_file_when_the_export_ends() {
         )
     };
     let queries = [protein("Query_1", b"MWCHWCMWCHWC")];
-    let made = export(open("out/s.asn").unwrap());
+    // A name in a folder of the run's directory (`src`, of this test's working directory, the
+    // crate's) is a file under the command line's name of it (line RG item F1w-r2: `./src/s.asn`
+    // and `src/../src/s.asn` make `src/s.asn`).
+    let (received, files) = run();
+    let made = export(open(&files, "./src/../src/s.asn").unwrap());
     assert!(!made.refused());
     assert!(made.write_request(0..1, &request(&queries, &[])).unwrap());
-    // The run's end hands the file over, while a clone of the export is still held; the drop
-    // gives it no second time.
+    // The run's end closes the file, while a clone of the export is still held; the receiver gets
+    // it once, when the run's files end.
     let kept = made.clone();
     end_run(Some(&made), Ok(())).unwrap();
+    assert!(
+        received.files().is_empty(),
+        "nothing before the run's files end"
+    );
+    files.end().unwrap();
     assert_eq!(
         received.files(),
-        [(b"out/s.asn".to_vec(), FIRST.as_bytes().to_vec())]
+        [(b"src/s.asn".to_vec(), FIRST.as_bytes().to_vec())]
     );
     drop((made, kept));
+    files.end().unwrap();
     assert_eq!(received.files().len(), 1);
     // An error after the file is made: the file, empty.
-    received.0.lock().unwrap().clear();
-    drop(open("s.asn").unwrap());
+    let (received, files) = run();
+    drop(open(&files, "s.asn").unwrap());
+    files.end().unwrap();
     assert_eq!(received.files(), [(b"s.asn".to_vec(), Vec::new())]);
     // NCBI's error before the batch's start was reached: the request is cut away.
-    received.0.lock().unwrap().clear();
-    let cut = export(open("s.asn").unwrap());
+    let (received, files) = run();
+    let cut = export(open(&files, "s.asn").unwrap());
     assert!(cut.write_request(0..1, &request(&queries, &[])).unwrap());
     let native = crate::cli::inaccessible("query", Path::new("q"));
     assert!(end_run(Some(&cut), Err(native)).is_err());
     drop(cut);
+    files.end().unwrap();
     assert_eq!(received.files(), [(b"s.asn".to_vec(), Vec::new())]);
     // A run that ends with the posts of a request not taken (an error between the request and its
-    // batch's start) still gives the file at its end.
-    received.0.lock().unwrap().clear();
-    let early = export(open("s.asn").unwrap());
+    // batch's start) still gives the file.
+    let (received, files) = run();
+    let early = export(open(&files, "s.asn").unwrap());
     assert!(early.write_request(0..1, &request(&queries, &[])).unwrap());
     let refusal = anyhow::anyhow!("a refusal of LOSAT's");
     assert!(end_run(Some(&early), Err(refusal)).is_err());
     drop(early);
+    files.end().unwrap();
     assert_eq!(
         received.files(),
         [(b"s.asn".to_vec(), FIRST.as_bytes().to_vec())]
     );
-    // A file that does not reach the run's files is the run's internal error, not a run without
-    // it; a refusal of LOSAT's keeps its own text.
+    // A file that does not reach the receiver is the error of the run's files, not a run without
+    // it; the run's own result is its own.
     struct Closed;
-    impl FileReceiver for Closed {
+    impl crate::report::run_files::FileReceiver for Closed {
         fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
             Err(std::io::Error::other("the archive was closed"))
         }
     }
-    let closed = RunFiles::Receiver(Arc::new(Closed));
-    let lost = |result: Result<()>| {
-        let file = create_strategy_file_in(&closed, Path::new("s.asn"), "BLASTP", &[]);
-        end_run(Some(&export(file.unwrap())), result)
-            .unwrap_err()
-            .to_string()
-    };
-    let error = lost(Ok(()));
-    assert!(
-        error.starts_with("LOSAT internal error: the -export_search_strategy file did not reach")
-            && error.contains("the archive was closed"),
-        "{error}"
-    );
+    let closed = RunFiles::receiver(Arc::new(Closed));
+    let file = create_strategy_file_in(&closed, Path::new("s.asn"), "BLASTP", &[]);
+    end_run(Some(&export(file.unwrap())), Ok(())).unwrap();
     assert_eq!(
-        lost(Err(anyhow::anyhow!("a refusal of LOSAT's"))),
-        "a refusal of LOSAT's"
+        closed.end().unwrap_err().to_string(),
+        "the archive was closed"
     );
 }
 
 /// The names that LOSAT Web reads otherwise than as a file of the run (`RunFiles::strategy_target`):
-/// NCBI's error at once where the command line cannot open the name; the command line's refusals of
-/// `-` and of the standard output, raised at NCBI's first request with the report held; no file for
-/// the null device; LOSAT Web's refusal, at the same point, of the standard error and of the file of
-/// another option of the run, which names that option.
+/// NCBI's error at once where the command line cannot open the name; LOSAT Web's refusals of `-` and
+/// of the standard output (which the command line writes; decision F1c-3 of line RG), raised at
+/// NCBI's first request with the report held; no file for the null device; LOSAT Web's refusal, at
+/// the same point, of the standard error and of the file of another option of the run, which names
+/// that option.
 #[test]
-fn a_receiver_refuses_what_the_command_line_refuses_or_has_no_file_for() {
+fn a_receiver_refuses_the_standard_streams_and_what_it_has_no_file_for() {
     let received = Arc::new(Received::default());
-    let files = RunFiles::Receiver(received.clone());
+    let files = RunFiles::receiver(received.clone());
     let query = [RunFileName {
         option: "query",
         name: std::ffi::OsStr::new("q.fa"),
@@ -763,10 +777,11 @@ fn the_panic_hook_does_not_wait_for_a_lock_its_own_thread_holds() {
     assert_eq!(HOOK_LOCKS.get(), 0);
 }
 
-/// `RunFiles::strategy_target` checks `-logfile` against the run's real files (line WQA D19 round
-/// R1): when `out` does not exist, `-logfile out/x.asn` stays on stderr (`Unopened`), so
-/// `-export_search_strategy out/x.asn` is not refused as the file of `-logfile`; when `out` exists
-/// in the run's files, `-logfile out/x.asn` opens that file and the strategy is refused.
+/// `RunFiles::strategy_target` reads `-logfile` and the strategy name against the run's real files
+/// (line WQA D19 round R1, line RG item F1w-r2): when `out` does not exist, `-logfile out/x.asn`
+/// stays on stderr (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, as the
+/// command line opens neither; when `out` exists in the run's files, `-logfile out/x.asn` opens that
+/// file and the strategy is refused as the file of `-logfile`.
 #[test]
 fn strategy_target_reads_logfile_against_runs_files() {
     struct WithRegistered(Vec<Vec<u8>>);
@@ -782,17 +797,17 @@ fn strategy_target_reads_logfile_against_runs_files() {
         option: "logfile",
         name: std::ffi::OsStr::new("out/x.asn"),
     }];
-    let without_out = RunFiles::Receiver(Arc::new(WithRegistered(Vec::new())));
-    let file =
-        create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &others).unwrap();
-    assert!(
-        file.refusal.is_none(),
-        "without folder `out`, -logfile out/x.asn is unopened so strategy is a file: {:?}",
-        file.refusal
+    let without_out = RunFiles::receiver(Arc::new(WithRegistered(Vec::new())));
+    let error = create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &others)
+        .unwrap_err();
+    let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
+    assert_eq!(native.exit, 1);
+    assert_eq!(
+        native.message,
+        b"Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `out/x.asn'\n"
     );
-    assert!(matches!(file.target, StrategyTarget::Received(_)));
 
-    let with_out = RunFiles::Receiver(Arc::new(WithRegistered(vec![b"out/keep".to_vec()])));
+    let with_out = RunFiles::receiver(Arc::new(WithRegistered(vec![b"out/keep".to_vec()])));
     let refused =
         create_strategy_file_in(&with_out, Path::new("out/x.asn"), "TBLASTX", &others).unwrap();
     assert_eq!(
@@ -803,4 +818,22 @@ fn strategy_target_reads_logfile_against_runs_files() {
              the browser; give a file name of the run's own"
         )
     );
+    // Any other file of the run's files is LOSAT Web's refusal, at NCBI's first request; a folder
+    // of them is NCBI's error.
+    let existing =
+        create_strategy_file_in(&with_out, Path::new("out/keep"), "TBLASTX", &others).unwrap();
+    assert_eq!(
+        existing.refusal.as_deref(),
+        Some(
+            "-export_search_strategy out/keep (a file of the run's directory: LOSAT Web reads the \
+             run's files and writes none of them) is not supported in the browser; give a file \
+             name of the run's own"
+        )
+    );
+    assert!(matches!(existing.target, StrategyTarget::None));
+    let folder = create_strategy_file_in(&with_out, Path::new("out"), "TBLASTX", &others);
+    assert!(folder
+        .unwrap_err()
+        .downcast_ref::<crate::cli::NativeError>()
+        .is_some());
 }

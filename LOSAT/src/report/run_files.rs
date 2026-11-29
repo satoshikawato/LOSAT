@@ -2,9 +2,11 @@
 //! and the output files that NCBI's tools open by name (`-out FILE` of windowmasker, line NP WW3a).
 //! The command line and the library write them to the file system (`RunFiles::Disk`); LOSAT Web,
 //! which has none, hands each to its host (`RunFiles::Receiver`), as it hands over the side files
-//! of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`). No NCBI counterpart: NCBI writes
-//! files.
+//! of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`), through the run's one table of files
+//! (`FileTable`: one file per path, opened as the system opens it, line RG item F1w-r3). No NCBI
+//! counterpart: NCBI writes files.
 
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Write};
@@ -20,12 +22,27 @@ pub trait FileReceiver: Send + Sync {
     /// contents.
     fn receive(&self, name: &[u8], bytes: &[u8]) -> io::Result<()>;
 
+    /// One file of a search's run besides its outputs, whole (`receive`), with its option
+    /// (`RunFileOption`): the option whose opening made the file or last emptied it
+    /// (`FileTable::open`), whose bytes the file starts with: the file of `-logfile`, the strategy
+    /// file and the PSSM files, each opened in the run's table where the command line opens it
+    /// (`RunFiles::log_target`, `RunFiles::open_file`). LOSAT Web's host labels the file by it
+    /// (docs/web/abi_v2.md §5, stream 8), as two options' names may name one file (line RG items
+    /// F1w-r2, review 3 S1, and F1w-r3: `-logfile L -out_pssm L` is the PSSM file). The table gives
+    /// each file of the run once, when the run's files end (`RunFiles::end`). Default: `receive`,
+    /// for a receiver that keeps no option.
+    fn receive_run_file(&self, option: RunFileOption, name: &[u8], bytes: &[u8]) -> io::Result<()> {
+        let _ = option;
+        self.receive(name, bytes)
+    }
+
     /// Opens the file `name` of a tool's run (`OpenFiles`: `-out FILE`, `-logfile FILE`) to take
     /// the run's writes as the run makes them (`FileStream`); the file is complete when the stream
     /// is dropped, when the run ends. `None`, the default: the receiver takes each file whole, which
-    /// the run keeps in memory and hands to `receive` when it ends (the files of a search, whose
-    /// bytes and order this keeps). LOSAT Web's run of a tool streams its files, which may be larger
-    /// than the browser's memory (line NP WW3a, D-WW3-6, 2026-11-22).
+    /// the run's table keeps in memory and hands to `receive_run_file` (or `receive`, for a tool's
+    /// `-out`) when the run's files end (`RunFiles::end`: the files of a search). LOSAT Web's run
+    /// of a tool streams its files, which may be larger than the browser's memory (line NP WW3a,
+    /// D-WW3-6, 2026-11-22).
     fn open(&self, _name: &[u8]) -> Option<Box<dyn FileStream>> {
         None
     }
@@ -55,6 +72,64 @@ pub trait FileReceiver: Send + Sync {
     fn output_read_files(&self) -> &[Vec<u8>] {
         &[]
     }
+
+    /// Whether the run writes the files of its working directory through the file system, which
+    /// is then the command line's directory of the run's files (LOSAT Web's `makeblastdb`, whose
+    /// working directory the host makes writable, docs/web/abi_v2.md §3; line NP WW4b1 R2,
+    /// 2026-11-28): a `-logfile` name of a file in that directory (`log_name`, `output_name`:
+    /// a new file there or one of the run's files) opens there, through the file system, as the
+    /// command line opens it in its directory, and the command line's refusal of a `-logfile`
+    /// naming an input (`report::log_inputs::check_disk_logfile`) applies, as on `Disk`; only the
+    /// names outside it and the devices take the model's reading. Default: `false`, the run reads
+    /// the files of its working directory and writes none of them (LOSAT's refusal of a name of
+    /// one of them, `LogName::Existing`, `OutputName::Existing`).
+    fn writes_working_directory(&self) -> bool {
+        false
+    }
+
+    /// An empty folder of the host's that the run may write through the file system, where a tool
+    /// that writes its files through the file system makes those that the model puts outside the
+    /// run's working directory (`OpenFiles::place`: makeblastdb's database and its GI masks,
+    /// `-out ../db`, `-out /tmp/db`); the run hands them back under their names
+    /// (`OpenFiles::hand_back`) and leaves the folder empty (LOSAT Web's `/outside`,
+    /// docs/web/abi_v2.md §3; line NP WW4i, 2026-11-28). Default: `None`, no such folder: the file
+    /// system opens every name as typed.
+    fn outside_directory(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+}
+
+/// The option of a search's argv that names a file of its run besides its outputs
+/// (`FileReceiver::receive_run_file`). No NCBI counterpart: NCBI writes files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunFileOption {
+    Logfile,
+    ExportSearchStrategy,
+    OutPssm,
+    OutAsciiPssm,
+}
+
+impl RunFileOption {
+    /// The option's name without its hyphen, as LOSAT Web's host names it (`logfile`,
+    /// `export_search_strategy`, `out_pssm`, `out_ascii_pssm`).
+    pub fn name(self) -> &'static str {
+        match self {
+            RunFileOption::Logfile => "logfile",
+            RunFileOption::ExportSearchStrategy => "export_search_strategy",
+            RunFileOption::OutPssm => "out_pssm",
+            RunFileOption::OutAsciiPssm => "out_ascii_pssm",
+        }
+    }
+
+    /// The option as the argv writes it (`-out_pssm`).
+    pub fn flag(self) -> &'static str {
+        match self {
+            RunFileOption::Logfile => "-logfile",
+            RunFileOption::ExportSearchStrategy => "-export_search_strategy",
+            RunFileOption::OutPssm => "-out_pssm",
+            RunFileOption::OutAsciiPssm => "-out_ascii_pssm",
+        }
+    }
 }
 
 /// A file of a tool's run that the receiver takes as the run writes it (`FileReceiver::open`): the
@@ -77,9 +152,12 @@ pub enum RunFiles {
     /// The file system, at the names that the arguments give (the command line, the library).
     #[default]
     Disk,
-    /// The caller's receiver, which gets each file whole when it is complete, or as it is written
-    /// (`FileReceiver::open`, a tool's run; LOSAT Web).
-    Receiver(Arc<dyn FileReceiver>),
+    /// The caller's receiver (LOSAT Web), through the run's one table of files (`FileTable`,
+    /// made by `RunFiles::receiver`), in which every file that the run writes by name is opened
+    /// where and as the command line opens it: the file of `-logfile`, a search's strategy and
+    /// PSSM files, a tool's outputs. The receiver gets each file whole when the run's files end
+    /// (`RunFiles::end`), or as it is written (`FileReceiver::open`, a tool's run).
+    Receiver(Arc<FileTable>),
 }
 
 impl std::fmt::Debug for RunFiles {
@@ -92,75 +170,152 @@ impl std::fmt::Debug for RunFiles {
 }
 
 impl RunFiles {
+    /// The files of a run that go to `receiver`, in a table of their own (`FileTable`): one run's.
+    pub fn receiver(receiver: Arc<dyn FileReceiver>) -> Self {
+        RunFiles::Receiver(Arc::new(FileTable::new(receiver)))
+    }
+
+    /// The receiver of a `Receiver`'s files; `None` on `Disk`.
+    pub fn received(&self) -> Option<&dyn FileReceiver> {
+        match self {
+            RunFiles::Disk => None,
+            RunFiles::Receiver(table) => Some(table.receiver.as_ref()),
+        }
+    }
+
+    /// The end of the run's files: a `Receiver` gets every file of the run's table that is the
+    /// file of its path then (a file that a later opening of its path replaced is no file of the
+    /// run: `Opening::Replace`), each once, whole, under its name and option (`FileTable::open`),
+    /// in the order in which the run first closed a file of each path (the order in which the run
+    /// handed its files over before line RG item F1w-r3), or ends the streams of a receiver that
+    /// opens its files, in the order the run opened them (`FileReceiver::open`). A write to a file
+    /// of the run after this fails. `Err`: the first file that the receiver refused (the others
+    /// are given still). Nothing on `Disk`, nor at a second call.
+    pub fn end(&self) -> io::Result<()> {
+        match self {
+            RunFiles::Disk => Ok(()),
+            RunFiles::Receiver(table) => table.end(),
+        }
+    }
+
+    /// Opens `file`, a new file of a `Receiver`'s run (`pssm_target`, `strategy_target`), in the
+    /// run's table for writing by `option`, as the command line opens it (`opening`: an output
+    /// stream that empties the file, `Opening::Create`, or NCBI's `CAutoOutputFileReset` of
+    /// version 0, which removes the file of the name first, `Opening::Replace`). `Err` on `Disk`:
+    /// LOSAT's internal error (such a file is only a `Receiver`'s).
+    pub(crate) fn open_file(
+        &self,
+        file: &RunFile,
+        opening: Opening,
+        option: RunFileOption,
+    ) -> io::Result<SharedOpening> {
+        match self {
+            RunFiles::Receiver(table) => {
+                Ok(table.open(&file.name, file.key.clone(), opening, Some(option)))
+            }
+            RunFiles::Disk => Err(io::Error::other(format!(
+                "LOSAT's internal error: the file {} of LOSAT Web's run on the file system",
+                String::from_utf8_lossy(&file.name)
+            ))),
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:7570-7608 (cited at
     // `ncbi_environment::diag_target`): no file for `""` and `/dev/null`, `cerr` for `-`, else the
     // file, or `cerr` when its directory does not exist or it cannot be opened (a directory).
-    /// The target of the `-logfile` value `name` (`None` without one), and the file's host name
-    /// when a `Receiver` keeps it in memory (`deliver_log`). On `Disk` the file system's
-    /// (`diag_target`, `None`). For a `Receiver`: NCBI's special names as there
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6496-6522 (the file opened to append,
+    // made where it is missing, never emptied)
+    /// The target of the `-logfile` value `name` (`None` without one). On `Disk` the file system's
+    /// (`diag_target`). For a `Receiver`, whose file is an opening of the run's file of that path
+    /// that appends to it (`Opening::Append`, `DiagTarget::Stream`), made first in the run as
+    /// NCBI's application opens the log before its arguments: NCBI's special names as there
     /// (`special_log_target`), and any other name as the command line of a user on Linux reads it
     /// in a working directory holding exactly the run's files (`log_name`, `run_entries`): `cerr`
     /// for a folder of the run's directory or a name whose folder inside the working directory is
     /// missing or is a file, and for a name that a user's command line cannot open (`//run.log`,
     /// `/etc/run.log`, `/data/run.log`, `/dev/kmsg`, a component of 256 bytes); `Err` with LOSAT's
-    /// refusal reason when the name is a file of the run's directory (`LogName::Existing`); the
+    /// refusal reason when the name is a file of the run's directory (`LogName::Existing`), but
+    /// where the run writes that directory (`FileReceiver::writes_working_directory`: makeblastdb's
+    /// check of its words, whose run opens the file through `OpenFiles::log_target`), where a file
+    /// of the directory, new or not, is the run's file of that path under its path there; the
     /// file that is the standard error (`DiagTarget::StderrFile`) for `/dev/stderr`; no output for
     /// another spelling of `/dev/null`, for a device whose writes are lost (`/dev/ptmx`) and for a
     /// name in a file system that reports no free space (`/dev/fd/2`, `/dev/fd/1`,
-    /// `/proc/self/fd/1`); a file in memory named `/dev/stdout` for `/dev/stdout` (a search's
+    /// `/proc/self/fd/1`); a file of the run named `/dev/stdout` for `/dev/stdout` (a search's
     /// reports are split by format); and for any other file name in the working directory, in a
-    /// home or in a directory where every user makes files, a file in memory under the command
-    /// line's file name (`host_file_name`: `run.log` for ` run.log` and `./run.log`, `logs` for
-    /// `logs/`, `/tmp/run.log` outside the working directory). A tool's run opens its files
-    /// through `OpenFiles`, which reads the names the same way (`received_log_target`).
-    pub fn log_target(
-        &self,
-        name: Option<&OsStr>,
-    ) -> Result<(DiagTarget, Option<Vec<u8>>), String> {
+    /// home or in a directory where every user makes files, the run's file of that path under the
+    /// command line's file name (`host_file_name`: `run.log` for ` run.log` and `./run.log`,
+    /// `logs` for `logs/`, `/tmp/run.log` outside the working directory). A tool's run opens its
+    /// files through `OpenFiles`, which reads the names the same way (`received_log_target`).
+    pub fn log_target(&self, name: Option<&OsStr>) -> Result<DiagTarget, String> {
         match self {
-            RunFiles::Disk => Ok((diag_target(name), None)),
-            RunFiles::Receiver(receiver) => received_log_target(
+            RunFiles::Disk => Ok(diag_target(name)),
+            RunFiles::Receiver(table) => received_log_target(
                 name,
-                receiver.as_ref(),
-                |target| (target, None),
-                |host_name, _key| (DiagTarget::Memory(Default::default()), Some(host_name)),
-                || {
-                    (
-                        DiagTarget::Memory(Default::default()),
-                        Some(b"/dev/stdout".to_vec()),
-                    )
-                },
+                table.receiver.as_ref(),
+                |target| target,
+                |host_name, key| table.log_file(&host_name, key),
+                || table.log_file(STANDARD_OUTPUT_LOG, STANDARD_OUTPUT_LOG.to_vec()),
+                // A file of a working directory that the run writes (`writes_working_directory`):
+                // an opening of the run's file too, so that a check of the words
+                // (`losat_web2_validate` of makeblastdb) writes nothing and its receiver gets what
+                // the check wrote there; the run opens it through `OpenFiles::log_target`.
+                |path, key| table.log_file(&path, key),
             ),
         }
     }
 
     /// Like [`RunFiles::log_target`], also enforcing the command-line / library self-reference
-    /// refusal on [`RunFiles::Disk`] before opening or creating `-logfile` (line WQA D23,
-    /// `Q-D23=A`): refuses any `-logfile` pointing to an input file read by `start.program()`
-    /// with `words` and `start` (`report::log_inputs::check_disk_logfile`).
+    /// refusal where the run writes on disk (`writes_on_disk`) before opening or creating
+    /// `-logfile` (line WQA D23, `Q-D23=A`): refuses any `-logfile` pointing to an input file read
+    /// by `start.program()` with `words`, the library call's inputs `supplied` (none on the command
+    /// line) and `start` (`report::log_inputs::check_disk_logfile_with`).
     pub(crate) fn log_target_for<S: AsRef<OsStr>>(
         &self,
         words: &[S],
+        supplied: crate::report::log_inputs::Supplied<'_>,
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
-    ) -> Result<(DiagTarget, Option<Vec<u8>>), String> {
-        if matches!(self, RunFiles::Disk) {
-            crate::report::log_inputs::check_disk_logfile(start.program(), words, start, name)?;
+    ) -> Result<DiagTarget, String> {
+        if self.writes_on_disk() {
+            crate::report::log_inputs::check_disk_logfile_with(
+                start.program(),
+                words,
+                supplied,
+                start,
+                name,
+            )?;
         }
         self.log_target(name)
+    }
+
+    /// Whether the run writes its files through the file system: `Disk`, or a `Receiver` whose run
+    /// writes its working directory (`FileReceiver::writes_working_directory`), where the command
+    /// line's refusal of a `-logfile` that names an input applies as on `Disk`.
+    fn writes_on_disk(&self) -> bool {
+        match self {
+            RunFiles::Disk => true,
+            RunFiles::Receiver(table) => table.receiver.writes_working_directory(),
+        }
     }
 
     /// The host file name of the `-logfile` value `name` (what a `Receiver` names the stream 8
     /// entry if the file is made: `run.log` for `./run.log` and ` run.log`, `logs` for `logs/`,
     /// `/tmp/run.log` outside the working directory, `/dev/stdout` for a search's `/dev/stdout`),
-    /// without checking the run's real directory (`losat_web2_start`, which has no run directory
-    /// yet). `None` for NCBI's special names (`-`, `""`, `/dev/null`) and names that never make a
-    /// stream 8 file (`.`, `..`, `/dev/stderr`, `/dev/fd/2`, `/etc/run.log`).
+    /// without the run's files (`losat_web2_start`, which has no run directory yet): read in the
+    /// run's files that make it a file if any do (`made_file`, as `output_host_name`), so that
+    /// every file that a run of the name makes has this name (`/tmp/run.log` for
+    /// `/data/../tmp/run.log`, which a run makes beside a registered `/data/q.fa`). `None` for
+    /// NCBI's special names (`-`, `""`, `/dev/null`) and names that never make a stream 8 file
+    /// (`.`, `..`, `/dev/stderr`, `/dev/fd/2`, `/etc/run.log`).
     pub fn log_host_name(name: &OsStr) -> Option<Vec<u8>> {
         if special_log_target(Some(name)).is_some() {
             return None;
         }
-        match log_name(name.as_encoded_bytes(), None) {
+        let name = name.as_encoded_bytes();
+        let (cwd, file) = log_file(name);
+        let made = made_file(Walk::resolve(&file.path, &cwd));
+        match log_name(name, Some(&made)) {
             LogName::File { name, .. } => Some(name),
             LogName::Stdout => Some(b"/dev/stdout".to_vec()),
             LogName::Unopened | LogName::StandardError | LogName::Nowhere | LogName::Existing => {
@@ -169,30 +324,15 @@ impl RunFiles {
         }
     }
 
-    /// Hands the file of `-logfile`, named `name` (`log_target`), which `target` holds, to the
-    /// receiver. Nothing on `Disk` (the file is written) and for a target without a file.
-    pub fn deliver_log(&self, name: Option<&[u8]>, target: DiagTarget) -> io::Result<()> {
-        match (self, name, target) {
-            (RunFiles::Receiver(receiver), Some(name), DiagTarget::Memory(bytes)) => receiver
-                .receive(
-                    name,
-                    &bytes.into_inner().unwrap_or_else(PoisonError::into_inner),
-                ),
-            _ => Ok(()),
-        }
-    }
-
     /// What a psiblast PSSM output file (`-out_pssm` or `-out_ascii_pssm`) named `name` resolves
     /// to for a `Receiver` (`PssmTarget`): uses the same working-directory output-name rules as
     /// `OpenFiles::create` (`receiver_output_name`). No NCBI counterpart: NCBI writes files.
     pub(crate) fn pssm_target(&self, option: &str, name: &OsStr) -> PssmTarget {
-        let RunFiles::Receiver(receiver) = self else {
+        let RunFiles::Receiver(table) = self else {
             return PssmTarget::Unopened;
         };
-        match receiver_output_name(receiver.as_ref(), name.as_encoded_bytes()) {
-            OutputName::File {
-                name: host_name, ..
-            } => PssmTarget::File(host_name),
+        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
+            OutputName::File { name, key } => PssmTarget::File(RunFile { name, key }),
             OutputName::Discard => PssmTarget::Discard,
             OutputName::Full => PssmTarget::Full,
             OutputName::Unopened => PssmTarget::Unopened,
@@ -200,7 +340,7 @@ impl RunFiles {
                 "an {option} file that is also the standard output ({}) is not supported by LOSAT's PSIBLAST",
                 name.display()
             )),
-            OutputName::Special => PssmTarget::Refused(format!(
+            OutputName::StandardError | OutputName::Special => PssmTarget::Refused(format!(
                 "an {option} file '{}' that is the standard error, a device or a file of \
                  procfs (LOSAT Web writes no such file)",
                 name.display()
@@ -213,17 +353,27 @@ impl RunFiles {
         }
     }
 
-    /// The host file name of a `-out_pssm` or `-out_ascii_pssm` value `name` (what a `Receiver`
-    /// names the stream 8 entry if the file is made: `pssm.asn` for `./pssm.asn`, `/tmp/pssm.asn`
-    /// outside the working directory), without checking the run's real directory
-    /// (`losat_web2_start`, which has no run directory yet). `None` for names that never make a
-    /// stream 8 file (`/dev/null`, `/dev/stdout`, `/etc/pssm.asn`, `.`, `..`).
-    pub fn pssm_host_name(name: &OsStr) -> Option<Vec<u8>> {
-        let none = |_: &[u8], _: &[u8]| None;
-        match output_name(name.as_encoded_bytes(), &none) {
+    /// The host file name of an output file name `name` that a search writes besides its outputs
+    /// (`-out_pssm`, `-out_ascii_pssm`, `-export_search_strategy`): what a `Receiver` names the
+    /// stream 8 entry if the run makes the file (`output_name`'s `File`: `s.asn` for `./s.asn`,
+    /// `in/../s.asn` and `/proc/self/cwd/s.asn`, `/tmp/s.asn` outside the working directory),
+    /// without the run's files (`losat_web2_start`, which has no run directory yet). The name is
+    /// read in the run's files that make it a file if any do (`made_file`), so that every file
+    /// that a run of the name makes has this name (`/tmp/s.asn` for `/data/../tmp/s.asn`, which a
+    /// run makes beside a registered `/data/q.fa`). `None` for a name that makes no file in any
+    /// run's files (`/dev/null`, `/dev/stdout`, `/etc/s.asn`, `.`, `..`, `s.asn/`).
+    pub fn output_host_name(name: &OsStr) -> Option<Vec<u8>> {
+        let name = name.as_encoded_bytes();
+        if name.is_empty() || !fits(name) {
+            return None;
+        }
+        let cwd = working_directory(name);
+        let made = made_file(Some(Walk::resolve(name, &cwd)?));
+        match output_name(name, &made) {
             OutputName::File { name, .. } => Some(name),
             OutputName::Unopened
             | OutputName::Stdout
+            | OutputName::StandardError
             | OutputName::Discard
             | OutputName::Full
             | OutputName::Special
@@ -236,8 +386,8 @@ impl RunFiles {
 /// `Receiver` (`RunFiles::pssm_target`). No NCBI counterpart: NCBI writes files.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PssmTarget {
-    /// A file of the run under `host_name` (`host_file_name`), which the receiver gets.
-    File(Vec<u8>),
+    /// A file of the run (`RunFile`), which the run opens in its table (`RunFiles::open_file`).
+    File(RunFile),
     /// No file: writes are lost (the null device and discarding devices).
     Discard,
     /// Writes fail (`/dev/full`).
@@ -249,6 +399,29 @@ pub(crate) enum PssmTarget {
     /// the run's directory (refused by LOSAT Web).
     Refused(String),
 }
+
+/// A new file of a `Receiver`'s run that a name opens for writing (`RunFiles::pssm_target`,
+/// `RunFiles::strategy_target`): the command line's name of the file (`host_file_name`) and its
+/// path (`file_key`), at which the run opens it in its table (`RunFiles::open_file`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunFile {
+    name: Vec<u8>,
+    key: Vec<u8>,
+}
+
+impl RunFile {
+    /// The command line's name of the file (`s.asn` for `./s.asn`), under which the receiver gets
+    /// it (`FileReceiver::receive_run_file`).
+    pub fn name(&self) -> &[u8] {
+        &self.name
+    }
+}
+
+/// The name and the path in a run's table (`FileTable`) of a search's `-logfile /dev/stdout`: a
+/// file of the run named `/dev/stdout` (`LogName::Stdout`; a search's reports are split by
+/// format). No name of a file of the system has this path (`output_name` and `log_name` give the
+/// standard output for every name of it).
+const STANDARD_OUTPUT_LOG: &[u8] = b"/dev/stdout";
 
 /// LOSAT's refusal reason for a `-logfile` naming an existing file of the run's directory or a
 /// file the run opens for reading.
@@ -270,39 +443,66 @@ fn existing_output_refusal(name: &OsStr) -> String {
     )
 }
 
+/// LOSAT's refusal reason for a tool's `-out` naming the standard error, a device or a file of
+/// procfs (`OutputName::StandardError`, `OutputName::Special`), whose writes LOSAT Web does not
+/// reproduce.
+fn special_output_refusal(name: &OsStr) -> String {
+    format!(
+        "an output file '{}' that is the standard error, a device or a file of \
+         procfs (LOSAT Web writes no such file)",
+        name.display()
+    )
+}
+
 /// The target of the `-logfile` value `name` for a `Receiver` (`RunFiles::log_target`,
 /// `OpenFiles::log_target`): NCBI's special names, then `log_name`'s reading against the run's
-/// real files (`run_entries`, `run_entry`), plus the case-2 refusal when a new file's `file_key`
-/// matches a name in `FileReceiver::read_files`; `direct` wraps a `DiagTarget` without a new file,
-/// `file` opens a new file given its host name and key (`LogName::File`), and `stdout` handles
-/// `/dev/stdout` (`LogName::Stdout`). `Err` with LOSAT's refusal reason for `LogName::Existing`.
+/// real files (`RunView`), plus the case-2 refusal when a new file's `file_key` matches a name in
+/// `FileReceiver::read_files`; `direct` wraps a `DiagTarget` without a new file,
+/// `file` opens a new file given its host name and key (`LogName::File`), `stdout` handles
+/// `/dev/stdout` (`LogName::Stdout`), and `here` a file of the run's working directory (a new one
+/// or one of the run's files) where the run writes that directory
+/// (`FileReceiver::writes_working_directory`), given its path relative to the directory
+/// (`run_directory_path`) and its key. `Err` with LOSAT's refusal reason for `LogName::Existing`
+/// elsewhere.
 fn received_log_target<T>(
     name: Option<&OsStr>,
     receiver: &dyn FileReceiver,
     direct: impl FnOnce(DiagTarget) -> T,
     file: impl FnOnce(Vec<u8>, Vec<u8>) -> T,
     stdout: impl FnOnce() -> T,
+    here: impl FnOnce(Vec<u8>, Vec<u8>) -> T,
 ) -> Result<T, String> {
     match (special_log_target(name), name) {
         (Some(target), _) => Ok(direct(target)),
         (None, None) => Ok(direct(DiagTarget::Stderr)),
         (None, Some(name)) => {
-            let registered = run_entries(receiver);
-            let entry = |path: &[u8], cwd: &[u8]| run_entry(&registered, path, cwd);
-            match log_name(name.as_encoded_bytes(), Some(&entry)) {
+            let view = RunView::new(receiver, receiver.read_files());
+            let bytes = name.as_encoded_bytes();
+            // The file's path in the run's working directory, where the run writes it.
+            let written_here = |key: &[u8]| {
+                receiver
+                    .writes_working_directory()
+                    .then(|| run_directory_path(key))
+                    .flatten()
+            };
+            match view.log_name(bytes) {
                 LogName::Unopened => Ok(direct(DiagTarget::Stderr)),
                 LogName::StandardError => Ok(direct(DiagTarget::StderrFile)),
                 LogName::Nowhere => Ok(direct(DiagTarget::Discard)),
                 LogName::Stdout => Ok(stdout()),
-                LogName::Existing => Err(existing_log_refusal(name)),
+                LogName::Existing => {
+                    match log_key(bytes).and_then(|key| Some((written_here(&key)?, key))) {
+                        Some((path, key)) => Ok(here(path, key)),
+                        None => Err(existing_log_refusal(name)),
+                    }
+                }
                 LogName::File {
                     name: host_name,
                     key,
                 } => {
-                    if path_keys(receiver.read_files())
-                        .iter()
-                        .any(|read| read.as_slice() == key.as_slice())
-                    {
+                    if let Some(path) = written_here(&key) {
+                        Ok(here(path, key))
+                    } else if view.reads(&key) {
                         Err(existing_log_refusal(name))
                     } else {
                         Ok(file(host_name, key))
@@ -326,13 +526,13 @@ pub(crate) enum ToolLog {
 /// `-logfile` and the outputs, `-out FILE`), as the system opens them (line NP WW3a, D-WW3-9,
 /// 2026-11-23). On `Disk` the file system's: `-logfile` as `diag_target` opens it, an output made
 /// or emptied by `File::create`, as before. For a `Receiver`, each name as the command line of a
-/// user on Linux opens it in the run's working directory (`log_name`, `output_name`), and every
-/// name of one path is one file (`file_key`: `x`, `./x` and `sub/../x` are one), shared as the
-/// system shares a file that a process opens twice (`-out x -logfile x`): each opening writes at
-/// its own position, the output's opening empties the file, the log's appends to its end. A file
-/// goes to the receiver as it is written (`FileReceiver::open`) or whole when the run ends; the
-/// run's files end when the run ends (when the last clone of this and every opening of a file is
-/// dropped), in the order the run opened them.
+/// user on Linux opens it in the run's working directory (`log_name`, `output_name`), in the run's
+/// table of files (`FileTable`, which a search's files share), where every name of one path is
+/// one file (`file_key`: `x`, `./x` and `sub/../x` are one), shared as the system shares a file
+/// that a process opens twice (`-out x -logfile x`): each opening writes at its own position, the
+/// output's opening empties the file, the log's appends to its end. A file goes to the receiver
+/// as it is written (`FileReceiver::open`) or whole when the run's files end, which they do when
+/// the run ends (`ncbi_app::run_app`, `RunFiles::end`).
 ///
 /// The tools' output streams that the run opened (`keep_stream`: NCBI's `-out` and `cout`,
 /// `ncbi_app::files::tool_stream`) are ended after the run and its texts (`finish_streams`), as
@@ -360,32 +560,82 @@ impl std::fmt::Debug for OpenFiles {
     }
 }
 
-/// The files that a `Receiver`'s run opened (`OpenFiles`), in the order it opened them, by their
-/// paths (`file_key`).
-struct FileTable {
+/// The one table of the files that a `Receiver`'s run opens by name for writing (`RunFiles::
+/// Receiver`, line RG item F1w-r3): the file of `-logfile` (`RunFiles::log_target`,
+/// `OpenFiles::log_target`), a search's strategy file and PSSM files (`RunFiles::open_file`) and
+/// a tool's outputs (`OpenFiles::create`), each opened where and as the command line opens it,
+/// in the order it opened them, by their paths (`file_key`), as the system keeps the files of a
+/// directory: one file per path, which every opening of the path shares (`Opening`). The
+/// receiver gets the files when the run's files end (`end`). No NCBI counterpart: NCBI writes
+/// files.
+pub struct FileTable {
     receiver: Arc<dyn FileReceiver>,
     files: Mutex<Vec<(Vec<u8>, Arc<Mutex<SharedFile>>)>>,
+    /// The order of the run's first close of an opening of each path (`SharedFile::closed`).
+    clock: Arc<std::sync::atomic::AtomicU64>,
+    /// The run's files have ended (`end`): an opening made after it writes nowhere and fails.
+    ended: std::sync::atomic::AtomicBool,
+    /// The folders outside the working directory whose files the run makes in the host's folder
+    /// (`OpenFiles::place`), in the order the run placed them.
+    placed: Mutex<Vec<Placed>>,
+    /// Host-prefix to NCBI-opened-path mappings registered by `OpenFiles::place`, used by
+    /// `check_disk_path` and `hand_back` so Linux `NAME_MAX`/`PATH_MAX` limits apply to the exact
+    /// path NCBI opens (`m_OutputDbName` + suffix for a database, typed name + suffix for GI masks)
+    /// rather than the shorter host folder path.
+    placed_prefixes: Mutex<Vec<PlacedPrefix>>,
 }
 
-/// How an opening writes to its file (`FileTable::open`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Opening {
-    /// To its end, for every write: the file of `-logfile`, which NCBI opens to append to it.
+/// A folder outside the run's working directory whose files a tool makes through the file system
+/// in a folder of the host's (`OpenFiles::place`).
+struct Placed {
+    /// The folder's path (`file_key`): every name of it is one folder.
+    key: Vec<u8>,
+    /// The folder as the run first named it, with its final `/` (`../`, `/tmp/x/`): its files'
+    /// names are read from it (`output_name`).
+    typed: Vec<u8>,
+    /// The folder as NCBI opens files in it, with its final `/` (`m_OutputDbName`'s directory for
+    /// a database, or `typed` for a GI mask).
+    opened: Vec<u8>,
+    /// The host's folder that holds its files (in `FileReceiver::outside_directory`).
+    folder: std::path::PathBuf,
+}
+
+/// Maps one placed base path under the host folder back to the path NCBI opens.
+struct PlacedPrefix {
+    host: Vec<u8>,
+    opened: Vec<u8>,
+    gi_mask: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:777-798 (an output argument's stream,
+// `-export_search_strategy`: made or emptied)
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66 (a PSSM
+// file: version 0 removes an existing file of the name and makes it again; a numbered one is made
+// or emptied)
+/// How an opening writes to its file (`FileTable::open`), as the command line opens it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Opening {
+    /// To its end, for every write, the file made where it is missing and never emptied: the file
+    /// of `-logfile`, which NCBI opens to append to it, making it where it is missing.
     Append,
-    /// From its start, at its own position, after it emptied the file: an output (`create`).
+    /// From its start, at its own position, after it emptied the file of the path (`O_TRUNC`),
+    /// which its other openings keep sharing: an output (`create`), the strategy file, a numbered
+    /// PSSM file (`-save_each_pssm`).
     Create,
+    /// From its start, at its own position, in a new file of the path: the file that the path had
+    /// is removed first, so that its other openings write to a file that is no file of the run
+    /// any more (`CAutoOutputFileReset` of version 0: `-out_pssm F`, `-out_ascii_pssm F` without
+    /// `-save_each_pssm`; `psiblast::pssm::PssmFile::open_in`).
+    Replace,
 }
 
 impl OpenFiles {
-    /// The files of a run whose files go to `files`.
+    /// The files of a run whose files go to `files`: a `Receiver`'s run opens them in its table.
     pub(crate) fn new(files: &RunFiles) -> Self {
         OpenFiles {
             table: match files {
                 RunFiles::Disk => None,
-                RunFiles::Receiver(receiver) => Some(Arc::new(FileTable {
-                    receiver: receiver.clone(),
-                    files: Mutex::new(Vec::new()),
-                })),
+                RunFiles::Receiver(table) => Some(table.clone()),
             },
             streams: Arc::default(),
             command_line: false,
@@ -465,14 +715,15 @@ impl OpenFiles {
                 name,
                 table.receiver.as_ref(),
                 ToolLog::Target,
-                |host_name, key| {
-                    ToolLog::Target(DiagTarget::Stream(Mutex::new(Box::new(table.open(
-                        &host_name,
-                        key,
-                        Opening::Append,
-                    )))))
-                },
+                |host_name, key| ToolLog::Target(table.log_file(&host_name, key)),
                 || ToolLog::Stdout,
+                // A file of the working directory that the run writes: the file system's, as
+                // `diag_target` opens it there (`cerr` where it does not open).
+                |path, _key| {
+                    ToolLog::Target(
+                        append_in_run_directory(&path).map_or(DiagTarget::Stderr, DiagTarget::File),
+                    )
+                },
             ),
         }
     }
@@ -485,7 +736,11 @@ impl OpenFiles {
         start: &crate::blastinput::ncbi_environment::ApplicationStart,
         name: Option<&OsStr>,
     ) -> Result<ToolLog, String> {
-        if self.table.is_none() {
+        if self
+            .table
+            .as_ref()
+            .is_none_or(|table| table.receiver.writes_working_directory())
+        {
             crate::report::log_inputs::check_disk_logfile(start.program(), words, start, name)?;
         }
         self.log_target(name)
@@ -519,122 +774,814 @@ impl OpenFiles {
                 &host_name,
                 key,
                 Opening::Create,
+                None,
             )))),
             OutputName::Stdout => Ok(Created::Stdout),
             OutputName::Discard => Ok(Created::File(OpenedFile::Discard)),
             OutputName::Full => Ok(Created::File(OpenedFile::Full)),
-            OutputName::Special => Ok(Created::Refused(format!(
-                "an output file '{}' that is the standard error, a device or a file of \
-                 procfs (LOSAT Web writes no such file)",
-                name.display()
-            ))),
+            OutputName::StandardError | OutputName::Special => {
+                Ok(Created::Refused(special_output_refusal(name)))
+            }
             OutputName::Existing => Ok(Created::Refused(existing_output_refusal(name))),
         }
     }
 
-    /// LOSAT Web's case-2 refusal reason for a tool's `-out` `name` (without opening or creating
-    /// the file, for `windowmasker::app::check` / `validate`): `Some(reason)` when `self` is a
-    /// `Receiver` and `receiver_output_name` resolves `name` to `OutputName::Existing`, else
-    /// `None`. Always `None` on `Disk`.
+    /// LOSAT Web's refusal reason for a tool's `-out` `name` (without opening or creating the
+    /// file, for the checks of `validate` where they know that the run reaches `-out`:
+    /// `windowmasker::app::check`, `seqmasks_io::run::check_output`): `Some(reason)` when `self`
+    /// is a `Receiver` and `create` would refuse `name` (`receiver_output_name` resolves it to
+    /// `OutputName::Existing`, the case-2 refusal, or to `OutputName::StandardError` or
+    /// `OutputName::Special`, the standard error, a device or a file of procfs; line NP WW4c,
+    /// 2026-11-28), with `create`'s reason; else `None`. Always `None` on `Disk`.
     pub(crate) fn refused_output(&self, name: &OsStr) -> Option<String> {
         let table = self.table.as_ref()?;
-        matches!(
-            receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()),
-            OutputName::Existing
-        )
-        .then(|| existing_output_refusal(name))
+        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
+            OutputName::Existing => Some(existing_output_refusal(name)),
+            OutputName::StandardError | OutputName::Special => Some(special_output_refusal(name)),
+            _ => None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (cited at
+    // `writedb::makeblastdb::run_with`)
+    /// The file of the `-logfile` value `name` that a tool opens as an output to append its log to,
+    /// besides its diagnostics' opening (`log_target`): makeblastdb's `AsOutputFile` with
+    /// `fAppend`, which the system opens under the name as written (line WQA's D11 round 2). On
+    /// `Disk` the file of the file system, made where it is missing (`Err` where it does not open,
+    /// as for the empty name and `logs/`). For a `Receiver`, the name as the command line of a user
+    /// on Linux opens it in the run's working directory (`output_name`): a file of a working
+    /// directory that the run writes (`FileReceiver::writes_working_directory`) through the file
+    /// system, appended to, as there; another file, an opening that appends to the run's file of
+    /// that path (`file_key`), which the diagnostics' opening of the same path shares
+    /// (`-logfile /tmp/mk.log`); the run's standard output (`/dev/stdout`) and standard error
+    /// (`/dev/stderr`), where the log's lines go among the run's other bytes as the system writes
+    /// them; lost writes (the null device) and failing ones (`/dev/full`), which makeblastdb does
+    /// not check; `Err` where that command line cannot open it; and LOSAT's refusal of another
+    /// device, a file of procfs and a file of the run's directory where the run writes none
+    /// (`log_output_refusal`).
+    pub(crate) fn log_output(&self, name: &OsStr) -> Result<LogOutput, Unopened> {
+        let bytes = name.as_encoded_bytes();
+        let Some(table) = &self.table else {
+            if bytes.is_empty() {
+                return Err(Unopened);
+            }
+            return std::fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(name)
+                .map(|file| LogOutput::File(OpenedFile::Disk(file)))
+                .map_err(|_| Unopened);
+        };
+        let receiver = table.receiver.as_ref();
+        let here = |key: &[u8]| {
+            receiver
+                .writes_working_directory()
+                .then(|| run_directory_path(key))
+                .flatten()
+        };
+        let in_run_directory = |path: Vec<u8>| {
+            append_in_run_directory(&path)
+                .map(|file| LogOutput::File(OpenedFile::Disk(file)))
+                .ok_or(Unopened)
+        };
+        let named = receiver_output_name(receiver, bytes);
+        if let Some(reason) = log_output_refusal(name, &named) {
+            return Ok(LogOutput::Refused(reason));
+        }
+        match named {
+            OutputName::Unopened => Err(Unopened),
+            OutputName::File {
+                name: host_name,
+                key,
+            } => match here(&key) {
+                Some(path) => in_run_directory(path),
+                None => Ok(LogOutput::File(OpenedFile::Shared(table.open(
+                    &host_name,
+                    key,
+                    Opening::Append,
+                    Some(RunFileOption::Logfile),
+                )))),
+            },
+            OutputName::Existing => match output_key(bytes).as_deref().and_then(here) {
+                Some(path) => in_run_directory(path),
+                None => Ok(LogOutput::Refused(existing_log_refusal(name))),
+            },
+            OutputName::Stdout => Ok(LogOutput::Stdout),
+            OutputName::StandardError => Ok(LogOutput::Stderr),
+            OutputName::Discard => Ok(LogOutput::File(OpenedFile::Discard)),
+            OutputName::Full => Ok(LogOutput::File(OpenedFile::Full)),
+            OutputName::Special => unreachable!("refused above (`log_output_refusal`)"),
+        }
     }
 }
 
-/// Resolves `bytes` as an output file name of `receiver` (`output_name`), turning a new file
-/// whose `file_key` matches `FileReceiver::output_read_files` into `OutputName::Existing`.
+impl RunFiles {
+    /// LOSAT's refusal reason for the opening of the `-logfile` value `name` as an output that a
+    /// tool appends its log to (`OpenFiles::log_output`), without opening anything (the checks of
+    /// a tool's words, which refuse what its run refuses, before the run opens a file): `Some` for
+    /// a `Receiver` where the name is a device that LOSAT Web does not write, a file of procfs
+    /// (`OutputName::Special`) or, where the run writes none of its directory's files, one of
+    /// them. Always `None` on `Disk`.
+    pub(crate) fn refused_log_output(&self, name: &OsStr) -> Option<String> {
+        let RunFiles::Receiver(table) = self else {
+            return None;
+        };
+        let receiver = table.receiver.as_ref();
+        let named = receiver_output_name(receiver, name.as_encoded_bytes());
+        log_output_refusal(name, &named).or_else(|| {
+            (named == OutputName::Existing && !receiver.writes_working_directory())
+                .then(|| existing_log_refusal(name))
+        })
+    }
+}
+
+/// LOSAT's refusal reason of the `-logfile` value `name` as an output that a tool appends its log
+/// to (`OpenFiles::log_output`), which `named` reads: a device whose writes LOSAT Web does not
+/// reproduce or a file of procfs, whose writes change the process (`OutputName::Special`; the
+/// standard error is the run's, `OutputName::StandardError`).
+fn log_output_refusal(name: &OsStr, named: &OutputName) -> Option<String> {
+    (*named == OutputName::Special).then(|| {
+        format!(
+            "a -logfile file '{}' that is a device or a file of procfs (LOSAT Web writes no \
+             such file)",
+            name.display()
+        )
+    })
+}
+
+/// What `OpenFiles::log_output` opened: the file of `-logfile` that a tool appends its log to.
+pub(crate) enum LogOutput {
+    /// A file, appended to (`OpenedFile::Disk` on the file system).
+    File(OpenedFile),
+    /// The run's standard output (`/dev/stdout` of a `Receiver`).
+    Stdout,
+    /// The run's standard error (`/dev/stderr` of a `Receiver`).
+    Stderr,
+    /// LOSAT's refusal of the name, the reason.
+    Refused(String),
+}
+
+/// Resolves `bytes` as an output file name of `receiver` (`output_name` in the run's view,
+/// `RunView`), turning a new file whose `file_key` matches `FileReceiver::output_read_files` into
+/// `OutputName::Existing`.
 fn receiver_output_name(receiver: &dyn FileReceiver, bytes: &[u8]) -> OutputName {
-    let registered = run_entries(receiver);
-    let entry = |path: &[u8], cwd: &[u8]| run_entry(&registered, path, cwd);
-    match output_name(bytes, &entry) {
-        OutputName::File { key, .. }
-            if path_keys(receiver.output_read_files())
-                .iter()
-                .any(|read| read.as_slice() == key.as_slice()) =>
-        {
-            OutputName::Existing
-        }
+    receiver_output_name_with_limit(receiver, bytes, bytes)
+}
+
+/// Same as [`receiver_output_name`], but checks Linux's `NAME_MAX`/`PATH_MAX` limit (`fits`)
+/// against `limit_bytes` (NCBI's opened path) rather than `bytes` (the typed name).
+fn receiver_output_name_with_limit(
+    receiver: &dyn FileReceiver,
+    bytes: &[u8],
+    limit_bytes: &[u8],
+) -> OutputName {
+    let view = RunView::new(receiver, receiver.output_read_files());
+    match view.output_name_with_limit(bytes, limit_bytes) {
+        OutputName::File { key, .. } if view.reads(&key) => OutputName::Existing,
         other => other,
     }
 }
 
-impl FileTable {
-    /// An opening of the run's file at the path `key` (`file_key`), named `name` where the run
-    /// opens it first: the file that the run opened before at that path, which an output's opening
-    /// empties (`O_TRUNC`), or a new file, which the receiver takes as it is written or whole.
-    fn open(&self, name: &[u8], key: Vec<u8>, opening: Opening) -> SharedOpening {
-        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
-        let file = match files.iter().find(|(path, _)| *path == key) {
-            Some((_, file)) => {
-                if opening == Opening::Create {
-                    // A receiver's stream takes every change of length (LOSAT Web's emits it).
-                    let _ = file
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .set_len(0);
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1051-1071 (cited
+// at `writedb::build_db::create_directories_in`)
+// No NCBI counterpart for the reading: LOSAT Web has no file system (line NP WW4i, 2026-11-28).
+// makeblastdb asks three questions of the folder `d` of its database (`CreateDirectories`):
+// whether it is a directory (`CDir::Exists`), else whether `CreatePath` makes it, then whether the
+// user may write in it (`CheckAccess` for write access). A `Receiver`'s run answers them as the command line
+// of a user on Linux answers them in the run's working directory, on the model that reads the
+// names of the other tools' outputs (`output_name`): the folders of the run's directory are the
+// file system's, and those outside it the model's (`directory_at`, `user_makes`), so that the
+// database goes where `-out` of another tool would put a file (`../db`, `/tmp/db`, abi_v2.md §4).
+impl OpenFiles {
+    /// Whether the folder `d` of makeblastdb's database is a directory (`CDir::Exists` of
+    /// `CreateDirectories`), for a `Receiver`: the name walked in the run's working directory as
+    /// the system walks it (`walked_folder`). `None` on `Disk`, where the file system tells.
+    pub(crate) fn folder_is_directory(&self, d: &[u8]) -> Option<bool> {
+        let table = self.table.as_ref()?;
+        Some(walked_folder(&RunView::new(table.receiver.as_ref(), &[]), d).is_some())
+    }
+
+    /// Whether the user may write in the folder `d` (`CheckAccess` for write access in
+    /// `CreateDirectories`), for a `Receiver`: a directory (`walked_folder`) where the user makes
+    /// entries (`user_makes`: the working directory's tree, a home, `USER_DIRECTORIES`; not `/`,
+    /// `/proc`, `/etc`). `None` on `Disk`.
+    pub(crate) fn folder_writable(&self, d: &[u8]) -> Option<bool> {
+        let table = self.table.as_ref()?;
+        Some(
+            walked_folder(&RunView::new(table.receiver.as_ref(), &[]), d)
+                .is_some_and(|(path, _)| user_makes(&path)),
+        )
+    }
+
+    /// `CreatePath` of the folder `d` (`CreateDirectories`, where `d` is no directory), for a
+    /// `Receiver`: `d` made absolute in the working directory and normalized without links, as
+    /// NCBI makes it (`nodir/..` is the working directory, which is there). A folder strictly
+    /// inside the working directory is the file system's to make, under its normalized path
+    /// (`MadeFolder::InRunDirectory`); a folder elsewhere is there, or made where the user makes
+    /// entries in the deepest folder of it that the system has (`MadeFolder::Outside`; the model
+    /// takes the folders of the working directory's tree and of a user's directory as present,
+    /// `directory_at`, so only a folder in root's directories is missing: `/etc/x`, `/work`).
+    /// `None` on `Disk`.
+    pub(crate) fn make_folder(&self, d: &[u8]) -> Option<MadeFolder> {
+        let table = self.table.as_ref()?;
+        let view = RunView::new(table.receiver.as_ref(), &[]);
+        let entry = |path: &[u8], cwd: &[u8]| view.entry(path, cwd);
+        let cwd = working_directory(d);
+        let joined = if d.first() == Some(&b'/') {
+            d.to_vec()
+        } else {
+            [cwd.as_slice(), b"/", d].concat()
+        };
+        let Some(path) =
+            crate::blastinput::ncbi_environment::PathRules::Unix.normalize(&joined, None)
+        else {
+            return Some(MadeFolder::Outside(false));
+        };
+        if let Some(inside) = inside_cwd(&path, &cwd) {
+            return Some(MadeFolder::InRunDirectory(inside.to_vec()));
+        }
+        let mut prefix = path.as_slice();
+        loop {
+            let at = if prefix.is_empty() {
+                b"/".as_slice()
+            } else {
+                prefix
+            };
+            if let Some(found) = Walk::resolve(at, &cwd) {
+                if folder_present(&found, &cwd, Some(&entry), true) {
+                    return Some(MadeFolder::Outside(
+                        prefix.len() == path.len() || user_makes(&found),
+                    ));
                 }
-                file.clone()
             }
+            if prefix.is_empty() {
+                return Some(MadeFolder::Outside(false));
+            }
+            prefix = &prefix[..prefix.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+        }
+    }
+
+    /// Where a tool that writes its files through the file system makes the file `name` and the
+    /// files named `name` and a suffix (makeblastdb's database, `-out`, with its extensions, and
+    /// the files of a GI mask), for a `Receiver` whose host gives a folder for the files outside
+    /// its working directory (`FileReceiver::outside_directory`): a name whose folder, walked as
+    /// `walked_folder` walks it, is a directory outside the working directory where the user makes
+    /// entries (`user_makes`: `../db`, `sub/../../db`, `/tmp/x/db`) is made in a folder of the
+    /// host's, one per folder (`file_key`: `../` and `sub/../../` are one), whose files the run
+    /// hands back under their names when it ends (`hand_back`); the path of `name` there.
+    /// `opened_name` is the path NCBI opens (`m_OutputDbName` for a database, `name` for a GI
+    /// mask), recorded so `check_disk_path` and `hand_back` apply Linux's `NAME_MAX`/`PATH_MAX`
+    /// limits to NCBI's path rather than the shorter host folder path. `None` on `Disk`, where the
+    /// host gives no folder, for a name of the run's directory and for one in a folder that the
+    /// user cannot write: the file system opens the name as typed (a file of the run's directory,
+    /// or none).
+    pub(crate) fn place(
+        &self,
+        name: &[u8],
+        opened_name: &[u8],
+        gi_mask: bool,
+    ) -> io::Result<Option<Vec<u8>>> {
+        let Some(table) = &self.table else {
+            return Ok(None);
+        };
+        let Some(at) = name.iter().rposition(|byte| *byte == b'/') else {
+            return Ok(None);
+        };
+        let (folder, last) = (&name[..=at], &name[at + 1..]);
+        if last.is_empty() {
+            return Ok(None);
+        }
+        let Some(outside) = table.receiver.outside_directory() else {
+            return Ok(None);
+        };
+        let Some((path, cwd)) = walked_folder(&RunView::new(table.receiver.as_ref(), &[]), folder)
+        else {
+            return Ok(None);
+        };
+        if path == cwd || inside_cwd(&path, &cwd).is_some() || !user_makes(&path) {
+            return Ok(None);
+        }
+        let opened_folder = opened_name
+            .iter()
+            .rposition(|byte| *byte == b'/')
+            .map_or(folder, |pos| &opened_name[..=pos]);
+        let key = file_key(&path, &cwd);
+        let mut placed = table.placed.lock().unwrap_or_else(PoisonError::into_inner);
+        let index = match placed.iter().position(|place| place.key == key) {
+            Some(index) => index,
             None => {
-                let held = match self.receiver.open(name) {
-                    Some(stream) => Held::Stream(stream),
-                    None => Held::Memory {
-                        name: name.to_vec(),
-                        bytes: Vec::new(),
-                        receiver: self.receiver.clone(),
-                    },
-                };
-                let file = Arc::new(Mutex::new(SharedFile { length: 0, held }));
-                files.push((key, file.clone()));
-                file
+                let host = outside.join(placed.len().to_string());
+                // Empty: a host that keeps its folder across runs may hold what an earlier run
+                // that ended in a trap left there.
+                let _ = std::fs::remove_dir_all(&host);
+                std::fs::create_dir_all(&host)?;
+                placed.push(Placed {
+                    key,
+                    typed: folder.to_vec(),
+                    opened: opened_folder.to_vec(),
+                    folder: host,
+                });
+                placed.len() - 1
+            }
+        };
+        let mut host_path =
+            crate::utils::os_bytes::os_str_bytes(placed[index].folder.as_os_str()).into_owned();
+        host_path.push(b'/');
+        host_path.extend_from_slice(last);
+        drop(placed);
+        table
+            .placed_prefixes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(PlacedPrefix {
+                host: host_path.clone(),
+                opened: opened_name.to_vec(),
+                gi_mask,
+            });
+        Ok(Some(host_path))
+    }
+
+    /// Activates the `Receiver` disk-path limit check (`check_disk_path`) on the current thread
+    /// for the duration of the returned guard. On `Disk` (`table` is `None`), leaves no active
+    /// table so CLI paths are untouched.
+    pub(crate) fn enter_disk_guard(&self) -> DiskPathGuard {
+        let previous = ACTIVE_DISK_TABLE.with(|slot| slot.replace(self.table.clone()));
+        DiskPathGuard { previous }
+    }
+
+    /// Hands the files that the run made in the host's folders (`place`) to the receiver, as the
+    /// run's files under the names that the command line's files have (`output_name` of the
+    /// folder as the run named it and the file's name: `../db.nhr`, `/tmp/x/db.nal`), each file's
+    /// bytes from the host's file, which then goes, and then the host's folder (No NCBI
+    /// counterpart: NCBI's files are where it made them). The folders in the order the run placed
+    /// them, the files of each by name in byte order, a folder's files before those of its
+    /// folders. Every file is handed back; the first error, if any, is returned. Nothing on `Disk`.
+    pub(crate) fn hand_back(&self) -> io::Result<()> {
+        let Some(table) = &self.table else {
+            return Ok(());
+        };
+        let placed =
+            std::mem::take(&mut *table.placed.lock().unwrap_or_else(PoisonError::into_inner));
+        let prefixes = std::mem::take(
+            &mut *table
+                .placed_prefixes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let mut result = Ok(());
+        for place in &placed {
+            result = result.and(hand_back_folder(
+                table,
+                &placed,
+                &prefixes,
+                &place.typed,
+                &place.folder,
+            ));
+            let _ = std::fs::remove_dir_all(&place.folder);
+        }
+        result
+    }
+}
+
+thread_local! {
+    /// Active `Receiver` file table on this thread for `check_disk_path`, set by
+    /// `OpenFiles::enter_disk_guard` during a `makeblastdb` tool run.
+    static ACTIVE_DISK_TABLE: RefCell<Option<Arc<FileTable>>> = const { RefCell::new(None) };
+}
+
+/// RAII guard restoring the previous thread-local `ACTIVE_DISK_TABLE` on drop.
+pub(crate) struct DiskPathGuard {
+    previous: Option<Arc<FileTable>>,
+}
+
+impl Drop for DiskPathGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        ACTIVE_DISK_TABLE.with(|slot| {
+            *slot.borrow_mut() = previous;
+        });
+    }
+}
+
+/// Whether `path` satisfies Linux's `NAME_MAX` (255 bytes per component) and `PATH_MAX` (< 4096
+/// bytes including NUL) limits (`fits`).
+pub(crate) fn fits_path(path: &[u8]) -> bool {
+    fits(path)
+}
+
+/// Checks Linux's `NAME_MAX`/`PATH_MAX` limits for a file or directory created on disk during a
+/// `Receiver` run (`OpenFiles::enter_disk_guard`). Placed host paths are mapped back to the exact
+/// path NCBI opens (`m_OutputDbName` + extension, or GI-mask typed name + extension); paths inside
+/// the run directory are checked directly. Returns `Ok(())` on `Disk` (CLI) runs.
+pub(crate) fn check_disk_path(path: &std::path::Path) -> io::Result<()> {
+    ACTIVE_DISK_TABLE.with(|slot| {
+        let borrow = slot.borrow();
+        let Some(table) = borrow.as_ref() else {
+            return Ok(());
+        };
+        let raw = crate::utils::os_bytes::path_bytes(path);
+        let mapped = {
+            let placed = table.placed.lock().unwrap_or_else(PoisonError::into_inner);
+            let prefixes = table
+                .placed_prefixes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            ncbi_path_for(&placed, &prefixes, &raw)
+        };
+        let checked = mapped.as_deref().unwrap_or(&raw);
+        if fits(checked) {
+            Ok(())
+        } else {
+            Err(name_too_long())
+        }
+    })
+}
+
+/// `ENAMETOOLONG` (`io::Error` with the platform's raw OS error code: Unix `NAMETOOLONG`, WASI 37
+/// mapped to `"File name too long"` by `ncbi_strerror`).
+fn name_too_long() -> io::Error {
+    #[cfg(unix)]
+    {
+        io::Error::from(rustix::io::Errno::NAMETOOLONG)
+    }
+    #[cfg(target_os = "wasi")]
+    {
+        io::Error::from_raw_os_error(37)
+    }
+    #[cfg(not(any(unix, target_os = "wasi")))]
+    {
+        io::Error::new(io::ErrorKind::InvalidInput, "File name too long")
+    }
+}
+
+fn is_gi_mask_suffix(suffix: &[u8]) -> bool {
+    [b".gmd", b".gnd", b".gmo", b".gno", b".gmi", b".gni"]
+        .iter()
+        .any(|ext| suffix.ends_with(*ext))
+}
+
+/// Maps a placed host path back to the path NCBI opens, or `None` if `host_path` is not inside a
+/// placed folder.
+fn ncbi_path_for(
+    placed: &[Placed],
+    prefixes: &[PlacedPrefix],
+    host_path: &[u8],
+) -> Option<Vec<u8>> {
+    let mut best: Option<(usize, bool, Vec<u8>)> = None;
+    for prefix in prefixes {
+        let Some(rest) = host_path.strip_prefix(prefix.host.as_slice()) else {
+            continue;
+        };
+        if !rest.is_empty() && rest[0] != b'.' && rest[0] != b'/' {
+            continue;
+        }
+        let kind_match = prefix.gi_mask == is_gi_mask_suffix(rest);
+        let better = match &best {
+            None => true,
+            Some((len, matched, _)) => {
+                prefix.host.len() > *len || (prefix.host.len() == *len && kind_match && !*matched)
+            }
+        };
+        if better {
+            best = Some((
+                prefix.host.len(),
+                kind_match,
+                [prefix.opened.as_slice(), rest].concat(),
+            ));
+        }
+    }
+    if let Some((_, _, mapped)) = best {
+        return Some(mapped);
+    }
+    for place in placed {
+        let folder = crate::utils::os_bytes::os_str_bytes(place.folder.as_os_str());
+        if let Some(rest) = host_path
+            .strip_prefix(folder.as_ref())
+            .and_then(|tail| tail.strip_prefix(b"/"))
+        {
+            return Some([place.opened.as_slice(), rest].concat());
+        }
+    }
+    None
+}
+
+/// Hands the files of the host's folder `folder`, named `typed` by the run (`OpenFiles::hand_back`),
+/// to `table`'s receiver.
+fn hand_back_folder(
+    table: &Arc<FileTable>,
+    placed: &[Placed],
+    prefixes: &[PlacedPrefix],
+    typed: &[u8],
+    folder: &std::path::Path,
+) -> io::Result<()> {
+    let mut entries: Vec<(Vec<u8>, std::path::PathBuf, bool)> = std::fs::read_dir(folder)?
+        .map(|entry| {
+            let entry = entry?;
+            let name = crate::utils::os_bytes::os_str_bytes(&entry.file_name()).into_owned();
+            Ok((name, entry.path(), entry.file_type()?.is_dir()))
+        })
+        .collect::<io::Result<_>>()?;
+    entries.sort();
+    let mut result = Ok(());
+    for (name, path, _) in entries.iter().filter(|(_, _, folder)| !folder) {
+        let typed = [typed, name.as_slice()].concat();
+        let host_bytes = crate::utils::os_bytes::path_bytes(path);
+        let ncbi = ncbi_path_for(placed, prefixes, &host_bytes);
+        let limit_path = ncbi.as_deref().unwrap_or(&typed);
+        match receiver_output_name_with_limit(table.receiver.as_ref(), &typed, limit_path) {
+            OutputName::File { name, key } => {
+                let mut opening = table.open(&name, key, Opening::Create, None);
+                result = result.and(copy_file(path, &mut opening));
+            }
+            _ => {
+                result = result.and(Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "cannot hand back file outside the run directory: {}",
+                        String::from_utf8_lossy(&typed)
+                    ),
+                )));
+            }
+        }
+        let _ = std::fs::remove_file(path);
+    }
+    for (name, path, _) in entries.iter().filter(|(_, _, folder)| *folder) {
+        let typed = [typed, name.as_slice(), b"/"].concat();
+        result = result.and(hand_back_folder(table, placed, prefixes, &typed, path));
+    }
+    result
+}
+
+/// Copies the file `path` to `to` in pieces of 1 MiB.
+fn copy_file(path: &std::path::Path, to: &mut dyn Write) -> io::Result<()> {
+    use std::io::Read;
+    let mut file = File::open(path)?;
+    let mut buffer = vec![0u8; 1 << 20];
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(());
+        }
+        to.write_all(&buffer[..read])?;
+    }
+}
+
+/// What `CreatePath` of makeblastdb's folder gives for a `Receiver` (`OpenFiles::make_folder`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MadeFolder {
+    /// A folder strictly inside the run's working directory, at this normalized path relative to
+    /// it: the file system makes it.
+    InRunDirectory(Vec<u8>),
+    /// A folder elsewhere: whether the system has it or makes it.
+    Outside(bool),
+}
+
+/// The folder `d` walked in the run's working directory as the system walks it (`Walk`, in the
+/// name's own `working_directory`): every folder of it present, as `output_name` walks a name's
+/// folders (`folder_present`: inside the working directory the run's directory tells, outside it
+/// the model's `directory_at`), the last a directory. Its path without links and the working
+/// directory; `None` where the system reaches no directory (`nodir/..`, `in.fa/..`, `/etc/x`).
+fn walked_folder(view: &RunView<'_>, d: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    if d.is_empty() || !fits(d) {
+        return None;
+    }
+    let entry = |path: &[u8], cwd: &[u8]| view.entry(path, cwd);
+    let cwd = working_directory(d);
+    let mut walk = Walk::at(d, &cwd);
+    for part in d.split(|byte| *byte == b'/') {
+        walk.step(part);
+        if walk.refused || !folder_present(walk.path(), &cwd, Some(&entry), false) {
+            return None;
+        }
+    }
+    if !folder_present(walk.path(), &cwd, Some(&entry), true) {
+        return None;
+    }
+    let path = walk.path().to_vec();
+    Some((path, cwd))
+}
+
+impl FileTable {
+    /// The table of a run whose files go to `receiver`, without files yet.
+    fn new(receiver: Arc<dyn FileReceiver>) -> Self {
+        FileTable {
+            receiver,
+            files: Mutex::new(Vec::new()),
+            clock: Arc::default(),
+            ended: std::sync::atomic::AtomicBool::new(false),
+            placed: Mutex::new(Vec::new()),
+            placed_prefixes: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// An opening for `option` (`None`: a tool's output) of the run's file at the path `key`
+    /// (`file_key`), named `name` where the run opens it: the file that the run opened before at
+    /// that path, which a `Create` empties (`O_TRUNC`), or a new file, which the receiver takes as
+    /// it is written or whole (`end`); `Replace` makes a new file of the path, whose old file is
+    /// no file of the run any more (its openings write on, as to a removed file). A new or emptied
+    /// file is named and labeled by this opening (`SharedFile::name`, `SharedFile::option`), whose
+    /// bytes it then starts with; an `Append` keeps them. After `end`, the opening writes nowhere
+    /// and fails.
+    fn open(
+        self: &Arc<Self>,
+        name: &[u8],
+        key: Vec<u8>,
+        opening: Opening,
+        option: Option<RunFileOption>,
+    ) -> SharedOpening {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        let file = if self.ended.load(std::sync::atomic::Ordering::SeqCst) {
+            Arc::new(Mutex::new(SharedFile::ended(name, option, &self.clock)))
+        } else {
+            match files.iter().position(|(path, _)| *path == key) {
+                Some(at) => match opening {
+                    Opening::Append => files[at].1.clone(),
+                    Opening::Create => {
+                        let file = files[at].1.clone();
+                        let mut shared = file.lock().unwrap_or_else(PoisonError::into_inner);
+                        // A receiver's stream takes every change of length (LOSAT Web's emits it).
+                        let _ = shared.set_len(0);
+                        shared.name = name.to_vec();
+                        shared.option = option;
+                        drop(shared);
+                        file
+                    }
+                    Opening::Replace => {
+                        // The path keeps its place in the run's order (`closed`).
+                        let closed = files[at]
+                            .1
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .closed;
+                        let mut made = self.made(name, option);
+                        made.closed = closed;
+                        let file = Arc::new(Mutex::new(made));
+                        files[at].1 = file.clone();
+                        file
+                    }
+                },
+                None => {
+                    let file = Arc::new(Mutex::new(self.made(name, option)));
+                    files.push((key, file.clone()));
+                    file
+                }
             }
         };
         SharedOpening {
             file,
             position: 0,
             opening,
+            _table: self.clone(),
         }
+    }
+
+    /// A new file named `name` of `option`, which the receiver takes as it is written
+    /// (`FileReceiver::open`) or whole (`end`).
+    fn made(&self, name: &[u8], option: Option<RunFileOption>) -> SharedFile {
+        SharedFile {
+            length: 0,
+            held: match self.receiver.open(name) {
+                Some(stream) => Held::Stream(stream),
+                None => Held::Memory(Vec::new()),
+            },
+            name: name.to_vec(),
+            option,
+            closed: None,
+            clock: self.clock.clone(),
+        }
+    }
+
+    /// The file of `-logfile` named `name` at the path `key`: an opening of the run's file that
+    /// appends to it (`Opening::Append`), as NCBI's log handler writes (`RunFiles::log_target`,
+    /// `OpenFiles::log_target`).
+    fn log_file(self: &Arc<Self>, name: &[u8], key: Vec<u8>) -> DiagTarget {
+        DiagTarget::Stream(Mutex::new(Box::new(self.open(
+            name,
+            key,
+            Opening::Append,
+            Some(RunFileOption::Logfile),
+        ))))
+    }
+
+    /// `RunFiles::end`: the files of the run's paths, whole to the receiver in the order in which
+    /// the run first closed an opening of each path (those that it never closed after them, in
+    /// the order it opened them), each under its name and option, and a receiver's streams ended
+    /// in the order the run opened them (a later write through a still-open handle fails). Once.
+    fn end(&self) -> io::Result<()> {
+        if self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Ok(());
+        }
+        let files = std::mem::take(&mut *self.files.lock().unwrap_or_else(PoisonError::into_inner));
+        let mut whole = Vec::new();
+        let mut streams = Vec::new();
+        for (opened, (_, file)) in files.iter().enumerate() {
+            let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
+            match std::mem::replace(&mut file.held, Held::Ended) {
+                Held::Memory(bytes) => {
+                    let place = (file.closed.unwrap_or(u64::MAX), opened);
+                    whole.push((place, file.name.clone(), file.option, bytes));
+                }
+                Held::Stream(stream) => streams.push(stream),
+                Held::Ended => {}
+            }
+        }
+        whole.sort_by_key(|(place, ..)| *place);
+        let mut result = Ok(());
+        for (_, name, option, bytes) in whole {
+            let received = match option {
+                Some(option) => self.receiver.receive_run_file(option, &name, &bytes),
+                None => self.receiver.receive(&name, &bytes),
+            };
+            if result.is_ok() {
+                result = received;
+            }
+        }
+        drop(streams);
+        drop(files);
+        result
     }
 }
 
-/// A file of a `Receiver`'s run (`FileTable`): its length and where its bytes go. It ends when its
-/// last holder drops it (the run's table and its openings), at the end of the run: the receiver's
-/// stream is dropped, or the file in memory goes to `receive`.
+impl Drop for FileTable {
+    /// A run whose files did not end (`RunFiles::end`) ends them when no one holds its table any
+    /// more, neither the run (`RunFiles`, `OpenFiles`) nor an opening of its files (a search whose
+    /// files no one keeps, as the other search of a run of two searches, whose strategy file outlives
+    /// the `RunFiles` that made it): the receiver keeps every file it gets.
+    fn drop(&mut self) {
+        let _ = self.end();
+    }
+}
+
+/// A file of a `Receiver`'s run (`FileTable`): its length, where its bytes go, its name and
+/// option, and where the run first closed an opening of it. A receiver's stream ends when the
+/// run's files end (`FileTable::end`), or when a replaced file's last opening drops
+/// (`Opening::Replace`).
 struct SharedFile {
     length: u64,
     held: Held,
+    /// The command line's name of the file, of the opening that made it or last emptied it
+    /// (`FileTable::open`).
+    name: Vec<u8>,
+    /// The option whose opening made the file or last emptied it, whose bytes the file starts
+    /// with (`None`: a tool's output), by which the receiver labels it
+    /// (`FileReceiver::receive_run_file`).
+    option: Option<RunFileOption>,
+    /// The run's first close of an opening of the file's path (`clock`), which orders the files
+    /// that the receiver gets whole (`FileTable::end`): where the run handed each file over before
+    /// line RG item F1w-r3 (a PSSM file when written, the strategy file at the run's end, the file
+    /// of `-logfile` last). A file that replaces another keeps the path's (`Opening::Replace`).
+    closed: Option<u64>,
+    clock: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Where the bytes of a `SharedFile` go.
 enum Held {
     /// To the receiver as they are written (`FileReceiver::open`).
     Stream(Box<dyn FileStream>),
-    /// Into memory, for the receiver's `receive` when the file ends.
-    Memory {
-        name: Vec<u8>,
-        bytes: Vec<u8>,
-        receiver: Arc<dyn FileReceiver>,
-    },
+    /// Into memory, for the receiver when the run's files end (`FileTable::end`).
+    Memory(Vec<u8>),
+    /// Nowhere: the run's files have ended; a write fails.
+    Ended,
 }
 
 impl SharedFile {
+    /// A file of a run whose files have ended (`FileTable::open` after `end`).
+    fn ended(
+        name: &[u8],
+        option: Option<RunFileOption>,
+        clock: &Arc<std::sync::atomic::AtomicU64>,
+    ) -> Self {
+        SharedFile {
+            length: 0,
+            held: Held::Ended,
+            name: name.to_vec(),
+            option,
+            closed: None,
+            clock: clock.clone(),
+        }
+    }
+
+    /// The error of a write to a file of a run whose files have ended: LOSAT's internal error.
+    fn ended_error(&self) -> io::Error {
+        io::Error::other(format!(
+            "LOSAT's internal error: {} was written after the run's files ended",
+            String::from_utf8_lossy(&self.name)
+        ))
+    }
+
     /// Writes `bytes` at `offset`, as the system writes them to the file.
     fn write_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
         let end = offset + bytes.len() as u64;
         match &mut self.held {
             Held::Stream(stream) => stream.write_at(offset, bytes)?,
-            Held::Memory { bytes: kept, .. } => {
+            Held::Memory(kept) => {
                 let (start, end) = (to_index(offset)?, to_index(end)?);
                 if kept.len() < end {
                     kept.resize(end, 0);
                 }
                 kept[start..end].copy_from_slice(bytes);
             }
+            Held::Ended => return Err(self.ended_error()),
         }
         self.length = self.length.max(end);
         Ok(())
@@ -644,7 +1591,8 @@ impl SharedFile {
     fn set_len(&mut self, length: u64) -> io::Result<()> {
         match &mut self.held {
             Held::Stream(stream) => stream.set_len(length)?,
-            Held::Memory { bytes, .. } => bytes.resize(to_index(length)?, 0),
+            Held::Memory(bytes) => bytes.resize(to_index(length)?, 0),
+            Held::Ended => return Err(self.ended_error()),
         }
         self.length = length;
         Ok(())
@@ -656,27 +1604,41 @@ fn to_index(offset: u64) -> io::Result<usize> {
     usize::try_from(offset).map_err(|_| io::Error::from(io::ErrorKind::OutOfMemory))
 }
 
-impl Drop for SharedFile {
-    fn drop(&mut self) {
-        if let Held::Memory {
-            name,
-            bytes,
-            receiver,
-        } = &self.held
-        {
-            // LOSAT Web's receiver keeps every file it gets (it fails for none).
-            let _ = receiver.receive(name, bytes);
-        }
-    }
-}
-
 /// An opening of a `Receiver`'s file by the run (`FileTable::open`), which writes as the system
 /// writes through a descriptor of the file: at the end of the file for an `Opening::Append`, else
-/// at its own position, which each write moves on.
+/// at its own position, which each write moves on. Its close (drop) is the run's close of the
+/// descriptor (`SharedFile::closed`). It holds the run's table, whose files end when the run ends
+/// them (`RunFiles::end`) or else when neither the run nor an opening holds the table any more.
 pub(crate) struct SharedOpening {
     file: Arc<Mutex<SharedFile>>,
     position: u64,
     opening: Opening,
+    /// The run's table, held so that its files end after this close (fields drop after `drop`'s
+    /// body, which stamps the close).
+    _table: Arc<FileTable>,
+}
+
+impl std::fmt::Debug for SharedOpening {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut debug = f.debug_struct("SharedOpening");
+        match self.file.try_lock() {
+            Ok(file) => {
+                debug.field("name", &String::from_utf8_lossy(&file.name));
+            }
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                debug.field(
+                    "name",
+                    &String::from_utf8_lossy(&poisoned.into_inner().name),
+                );
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                debug.field("name", &"<locked>");
+            }
+        }
+        debug
+            .field("opening", &self.opening)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Write for SharedOpening {
@@ -684,7 +1646,7 @@ impl Write for SharedOpening {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         let at = match self.opening {
             Opening::Append => file.length,
-            Opening::Create => self.position,
+            Opening::Create | Opening::Replace => self.position,
         };
         file.write_at(at, buf)?;
         self.position = at + buf.len() as u64;
@@ -693,6 +1655,15 @@ impl Write for SharedOpening {
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
+    }
+}
+
+impl Drop for SharedOpening {
+    fn drop(&mut self) {
+        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        if file.closed.is_none() {
+            file.closed = Some(file.clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
+        }
     }
 }
 
@@ -797,8 +1768,11 @@ fn file_key(path: &[u8], cwd: &[u8]) -> Vec<u8> {
 
 /// The file's name that the host gets (`log_name`, `output_name`): for a file in the working
 /// directory's tree (`in_working_tree`), its path relative to the run's directory (`run.log`,
-/// `logs/run.log`, `logs`, `../x.log`); for a file outside it, `opened` (the path that NCBI or
-/// the tool opens, normalized lexically: `/tmp/run.log`, `/var/lock/run.log`).
+/// `logs/run.log`, `logs`, `../x.log`); for a file outside it, `opened`: for `-logfile` the path
+/// that NCBI opens, which NCBI normalizes lexically (`/tmp/run.log`, `/var/lock/run.log`,
+/// `/var/run/../tmp/run.log` as `/var/tmp/run.log`), and for a file that the system opens as
+/// typed, the name read lexically where it walks to the file, else the file's path
+/// (`output_name`: `/var/lock/s.asn`, `/var/run/../tmp/s.asn` as `/tmp/s.asn`).
 fn host_file_name(path: &[u8], opened: &[u8], cwd: &[u8]) -> Vec<u8> {
     match in_working_tree(path, cwd) {
         Some((up, rest)) => {
@@ -808,6 +1782,15 @@ fn host_file_name(path: &[u8], opened: &[u8], cwd: &[u8]) -> Vec<u8> {
         }
         None => opened.to_vec(),
     }
+}
+
+/// The run's files in which a name whose opened path is `file` makes it a new file, if any run's
+/// files do (`RunFiles::output_host_name`, `RunFiles::log_host_name`): every other path that the
+/// name looks up is a folder of them, and `file` is none (a registered file makes its folders
+/// present outside the working directory too, `run_entry`, as `/data` of `/data/q.fa`). Such a
+/// lookup only makes folders present, and a folder that the walk passes is never the opened path.
+fn made_file(file: Option<Vec<u8>>) -> impl Fn(&[u8], &[u8]) -> Option<Entry> {
+    move |path, _| (Some(path) != file.as_deref()).then_some(Entry::Directory)
 }
 
 /// The relative path of `path` strictly inside the working directory `cwd`.
@@ -835,10 +1818,30 @@ fn output_key(name: &[u8]) -> Option<Vec<u8>> {
 
 /// The path of the file that the `-logfile` name `name` opens (`file_key`), where `log_name` gives
 /// a file: the path that NCBI opens (`log_file_name`); `None` where the system refuses it.
-#[cfg(test)]
 fn log_key(name: &[u8]) -> Option<Vec<u8>> {
     let (cwd, file) = log_file(name);
     Walk::resolve(&file.path, &cwd).map(|path| file_key(&path, &cwd))
+}
+
+/// The path relative to the run's working directory of the file whose path is `key` (`file_key`),
+/// where that file is in the working directory (`file_key`'s `up` 0: `run.log`, `logs/run.log`);
+/// `None` for a file elsewhere (`../x.log`, `/tmp/run.log`) and for the directory itself.
+fn run_directory_path(key: &[u8]) -> Option<Vec<u8>> {
+    key.strip_prefix(b"\x000/")
+        .filter(|rest| !rest.is_empty())
+        .map(<[u8]>::to_vec)
+}
+
+/// Opens the file `path` of the run's working directory (`run_directory_path`) through the file
+/// system, which is the run's working directory, to append to it, made where it is missing, as
+/// NCBI opens the file of `-logfile` (`ncbi_environment::diag_target`) and makeblastdb its log
+/// (`AsOutputFile` with `fAppend`); `None` where the system does not open it.
+fn append_in_run_directory(path: &[u8]) -> Option<File> {
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(crate::utils::os_bytes::path_of_bytes(path))
+        .ok()
 }
 
 /// The working directory of the `-logfile` name `name` (`working_directory`) and the paths that
@@ -902,6 +1905,57 @@ fn path_keys(raw_names: &[Vec<u8>]) -> Vec<Vec<u8>> {
 /// The keys (`file_key`) of `receiver`'s registered files (`path_keys`, `run_entry`).
 fn run_entries(receiver: &dyn FileReceiver) -> Vec<Vec<u8>> {
     path_keys(receiver.registered_files())
+}
+
+/// The one view of a `Receiver`'s run files through which the run reads a name that it writes
+/// (line WQA D19; line RG item F1w-r2): `-logfile` (`received_log_target`), a tool's output
+/// (`receiver_output_name`) and the search strategy file (`RunFiles::strategy_target`). It holds
+/// the keys of the run's registered files (`run_entries`), looked up with the run's directory
+/// (`run_entry`), and the names of the files that the run reads, which a new file of the name may
+/// not be (`read`: `FileReceiver::read_files`, or `FileReceiver::output_read_files` for a tool's
+/// output; keyed by `path_keys` where a name makes a new file).
+#[derive(Default)]
+struct RunView<'a> {
+    registered: Vec<Vec<u8>>,
+    read: &'a [Vec<u8>],
+}
+
+impl<'a> RunView<'a> {
+    /// The view of `receiver`'s files, `read` being the names of the files that its run reads.
+    fn new(receiver: &dyn FileReceiver, read: &'a [Vec<u8>]) -> Self {
+        RunView {
+            registered: run_entries(receiver),
+            read,
+        }
+    }
+
+    /// What the run's files hold at `path` in the working directory `cwd` (`run_entry`).
+    fn entry(&self, path: &[u8], cwd: &[u8]) -> Option<Entry> {
+        run_entry(&self.registered, path, cwd)
+    }
+
+    /// The output file name `name` in the run's files (`output_name`).
+    fn output_name(&self, name: &[u8]) -> OutputName {
+        self.output_name_with_limit(name, name)
+    }
+
+    fn output_name_with_limit(&self, name: &[u8], limit_name: &[u8]) -> OutputName {
+        output_name_with_limit(name, limit_name, &|path: &[u8], cwd: &[u8]| {
+            self.entry(path, cwd)
+        })
+    }
+
+    /// The `-logfile` name `name` in the run's files (`log_name`).
+    fn log_name(&self, name: &[u8]) -> LogName {
+        log_name(name, Some(&|path: &[u8], cwd: &[u8]| self.entry(path, cwd)))
+    }
+
+    /// Whether the run reads the file of the path `key` (`file_key`), present or missing.
+    fn reads(&self, key: &[u8]) -> bool {
+        path_keys(self.read)
+            .iter()
+            .any(|read| read.as_slice() == key)
+    }
 }
 
 /// What the run's files hold at `path` (resolved without links) in working directory `cwd`:
@@ -981,22 +2035,26 @@ enum OutputName {
     File { name: Vec<u8>, key: Vec<u8> },
     /// The process's standard output.
     Stdout,
+    /// The process's standard error (`/dev/stderr`, `/dev/fd/2`, `/proc/self/fd/2`), whose writes
+    /// are among the run's messages: LOSAT Web reproduces only a log written there a line at a
+    /// time (`OpenFiles::log_output`) and refuses an output (`OpenFiles::create`).
+    StandardError,
     /// Writes that are lost: the null device and the devices that take writes, and the standard
     /// input, the null device in LOSAT Web's run.
     Discard,
     /// Writes that fail: `/dev/full`.
     Full,
-    /// The standard error, another device or a file of procfs, whose writes LOSAT Web does not
-    /// reproduce (they are among the run's messages, or change the process).
+    /// Another device or a file of procfs, whose writes LOSAT Web does not reproduce (they change
+    /// the process, or no one reads them).
     Special,
     /// A file of the run's working directory, which the command line empties.
     Existing,
 }
 
 /// The devices of `LOST_DEVICES` whose writes a user's system takes and loses (`output_name`,
-/// `strategy_name`): the null device, `/dev/zero` and the random devices. `/dev/full` fails them;
-/// `/dev/ptmx`, `/dev/fuse` and `/dev/net/tun` give writes to no reader or fail them each in its
-/// own way.
+/// `RunFiles::strategy_target`): the null device, `/dev/zero` and the random devices. `/dev/full`
+/// fails them; `/dev/ptmx`, `/dev/fuse` and `/dev/net/tun` give writes to no reader or fail them
+/// each in its own way.
 const DISCARDING_DEVICES: [&[u8]; 4] =
     [b"/dev/null", b"/dev/zero", b"/dev/random", b"/dev/urandom"];
 
@@ -1014,13 +2072,21 @@ const DISCARDING_DEVICES: [&[u8]; 4] =
 /// working directory or one of their ancestors, are directories, which do not open for writing;
 /// a name in a directory of root's does not open (`opens`). The opened file is then the standard
 /// output (`/dev/stdout`, `/dev/fd/1`, `/proc/self/fd/1`), the standard input (the null device of
-/// the run: writes lost), the standard error, a file of procfs or a device of `LOST_DEVICES`
+/// the run: writes lost), the standard error (`StandardError`: `/dev/stderr`, `/dev/fd/2`,
+/// `/proc/self/fd/2`), a file of procfs or a device of `LOST_DEVICES`
 /// (`Special`, but the null device, `/dev/zero` and the random devices, whose writes are lost, and
 /// `/dev/full`, whose writes fail), a queue of `/dev/mqueue` (`Special`), a file of the run's
 /// directory (`Existing`; a folder of it does not open), or a file of that name in the working
-/// directory, in a home or in a directory where every user makes files (`File`).
+/// directory, in a home or in a directory where every user makes files (`File`), named as the
+/// command line's file (`host_file_name`: outside the working directory, the name read lexically
+/// where it walks to the file, else the file's path, as a `..` after a link steps back from the
+/// link's target: `/var/run/../tmp/s.asn` is `/tmp/s.asn`).
 fn output_name(name: &[u8], entry: EntryLookup<'_>) -> OutputName {
-    if name.is_empty() || !fits(name) {
+    output_name_with_limit(name, name, entry)
+}
+
+fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>) -> OutputName {
+    if name.is_empty() || !fits(limit_name) {
         return OutputName::Unopened;
     }
     let cwd = working_directory(name);
@@ -1061,6 +2127,9 @@ fn output_name(name: &[u8], entry: EntryLookup<'_>) -> OutputName {
     if stream(b"/fd/0".as_slice()) {
         return OutputName::Discard;
     }
+    if stream(b"/fd/2".as_slice()) {
+        return OutputName::StandardError;
+    }
     if within(&path, SELF) {
         return if is_procfs_file(&path) {
             OutputName::Special
@@ -1091,9 +2160,16 @@ fn output_name(name: &[u8], entry: EntryLookup<'_>) -> OutputName {
     if existing {
         return OutputName::Existing;
     }
-    let opened = crate::blastinput::ncbi_environment::PathRules::Unix
+    // The name as typed, read lexically, names the file where it walks to it (`/var/lock/s.asn`);
+    // where a `..` follows a link, the system steps back from the link's target, so the file is
+    // its path (`/var/run/../tmp/s.asn` makes `/tmp/s.asn`, not `/var/tmp/s.asn`).
+    let typed = crate::blastinput::ncbi_environment::PathRules::Unix
         .normalize(name, None)
         .expect("a path normalized without links has no link limit");
+    let opened = match Walk::resolve(&typed, &cwd) {
+        Some(file) if file == path => typed,
+        _ => path.clone(),
+    };
     OutputName::File {
         name: host_file_name(&path, &opened, &cwd),
         key: file_key(&path, &cwd),
@@ -1701,14 +2777,14 @@ fn log_name(name: &[u8], entry: Option<EntryLookup<'_>>) -> LogName {
     }
 }
 
-/// Whether `directory`, a directory of a name in the working directory `cwd` (`log_name`,
-/// `strategy_name`), is one that the system walks to and the model knows: each directory that its
-/// walk passes may be one of root's that the model does not know, but none that is not there nor
-/// one that the user cannot search, and the directory where it ends is known (`directory_at`).
-/// When `entry` is given, every folder looked up inside `cwd` (or named by a registered file)
-/// must be `Entry::Directory`, and an ancestor of a registered file outside `cwd` is present even
-/// where `directory_at` returns `Directory::None`. Each directory passed is added to `directories`
-/// (the opened path is none of them nor an ancestor of one).
+/// Whether `directory`, a directory of a name in the working directory `cwd` (`log_name`), is one
+/// that the system walks to and the model knows: each directory that its walk passes may be one
+/// of root's that the model does not know, but none that is not there nor one that the user
+/// cannot search, and the directory where it ends is known (`directory_at`). When `entry` is
+/// given, every folder looked up inside `cwd` (or named by a registered file) must be
+/// `Entry::Directory`, and an ancestor of a registered file outside `cwd` is present even where
+/// `directory_at` returns `Directory::None`. Each directory passed is added to `directories` (the
+/// opened path is none of them nor an ancestor of one).
 fn walks_to_directory(
     directory: &[u8],
     cwd: &[u8],
@@ -1734,8 +2810,10 @@ fn walks_to_directory(
 /// What an `-export_search_strategy` name gives for a `Receiver` (`RunFiles::strategy_target`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum StrategyTarget {
-    /// A file of the run under the name as given, which the receiver gets when the run ends.
-    File,
+    /// A new file of the run, the command line's file (`output_name`'s `File`: `s.asn` for
+    /// `./s.asn`, `in/../s.asn` and `/proc/self/cwd/s.asn`; the *start*'s name of it,
+    /// `RunFiles::output_host_name`), which the run opens in its table (`RunFiles::open_file`).
+    File(RunFile),
     /// No file: the writes are lost (the null device; the standard input, which is the null
     /// device of a command line run without one).
     Nowhere,
@@ -1750,9 +2828,15 @@ pub enum StrategyTarget {
     /// file of procfs or of a message queue (LOSAT Web's refusal).
     System,
     /// The file of another option of the run, whose bytes the command line's strategy file
-    /// replaces or mixes with its own (LOSAT Web's refusal): `-query`, `-subject`, `-logfile` or
-    /// `-window_masker_db`.
+    /// replaces or mixes with its own (LOSAT Web's refusal): `-query`, `-subject`, a PSSM file
+    /// (`-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`), `-logfile` or `-window_masker_db`.
     OtherFile(&'static str),
+    /// Any other file of the run's files (`RunView`: `run_entries`, `run_directory_entry`), or a
+    /// file that the search reads (`FileReceiver::read_files`), which the command line's strategy
+    /// file empties or makes before the search reads it (LOSAT Web's refusal, as `-logfile`'s
+    /// `LogName::Existing` and a tool's `OutputName::Existing`: LOSAT Web reads the run's files and
+    /// writes none of them).
+    Existing,
 }
 
 /// A file that the run reads or writes besides its strategy file (`RunFiles::strategy_target`):
@@ -1766,33 +2850,47 @@ impl RunFiles {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3532-3535 (cited
     // at `strategy::create_strategy_file`): an output file (`CArgDescriptions::eOutputFile`), which
     // NCBI's arguments open as a stream of that name, truncated.
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:623-630
     /// What the `-export_search_strategy` name `name` gives for a `Receiver`, as the command line
-    /// on Linux opens it for writing (`strategy_name`), in a run whose other files are `others`
-    /// (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. The `-logfile`
-    /// check reads the log name through the same entry view as `received_log_target` (`run_entries`
-    /// and `run_directory_entry`), so a `-logfile` that stays unopened does not match the strategy
-    /// file.
+    /// on Linux opens it for writing in the run's directory, in a run whose other files are
+    /// `others` (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. NCBI opens
+    /// the name as it is written (no reading of NCBI's, unlike `-logfile`), for writing, creating
+    /// it and none of its folders (the option has no `fCreatePath`), as a tool opens its output
+    /// (`output_name`), against the run's files through the one view of the run's directory that
+    /// `-logfile` and a tool's output read (`RunView`; line WQA D19): a folder
+    /// inside the working directory must be one of the run's files (`out/s.asn` without a folder
+    /// `out`, `q.fa/s.asn` and `a/b/../s.asn` without `a/b` are NCBI's error), a folder of the
+    /// run's files is a directory, and a file of them is LOSAT Web's refusal (`Existing`). Then the
+    /// standard output (`/dev/stdout`, `/dev/fd/1`) is the report's stream; the standard input and
+    /// the devices of `DISCARDING_DEVICES` take the bytes and keep none; the standard error, the
+    /// other devices that a user opens, the files of procfs (`/proc/self/comm`) and message queues
+    /// (`/dev/mqueue/q`) are no file of the run; the file of another option of the run is that
+    /// option's (`OtherFile`: compared by path, `file_key`; the `-logfile` name read as
+    /// `received_log_target` reads it, so a `-logfile` that stays unopened does not match), then a
+    /// file that the search reads (`FileReceiver::read_files`) is `Existing`; every other name is a
+    /// file where the user makes files (`/tmp/s.asn`, `out/s.asn` with a folder `out`,
+    /// `/proc/self/cwd/s.asn`), named as the command line's file (`File`).
     pub fn strategy_target(&self, name: &OsStr, others: &[RunFileName<'_>]) -> StrategyTarget {
+        let view = match self {
+            RunFiles::Disk => RunView::default(),
+            RunFiles::Receiver(table) => {
+                RunView::new(table.receiver.as_ref(), table.receiver.read_files())
+            }
+        };
         let name = name.as_encoded_bytes();
-        let cwd = working_directory(name);
-        let (target, path) = strategy_name(name, &cwd);
-        if target != StrategyTarget::File {
-            return target;
-        }
-        let Some(path) = path else {
-            return target;
+        let (made, key) = match view.output_name(name) {
+            OutputName::Unopened => return StrategyTarget::Inaccessible,
+            OutputName::Stdout => return StrategyTarget::StandardOutput,
+            OutputName::Discard => return StrategyTarget::Nowhere,
+            OutputName::Full | OutputName::StandardError | OutputName::Special => {
+                return StrategyTarget::System;
+            }
+            // Each name is read in a working directory of its own depth; their paths compare as
+            // the run's files' (`file_key`). An existing file of the run is at the path of the
+            // same walk (`output_key`).
+            OutputName::Existing => (None, output_key(name).unwrap_or_default()),
+            OutputName::File { name, key } => (Some(name), key),
         };
-        // Each name is read in a working directory of its own depth; their paths compare as the
-        // run's files' (`file_key`).
-        let key = file_key(&path, &cwd);
-        let registered = match self {
-            RunFiles::Disk => None,
-            RunFiles::Receiver(receiver) => Some(run_entries(receiver.as_ref())),
-        };
-        let entry_fn = registered
-            .as_deref()
-            .map(|registered| move |path: &[u8], cwd: &[u8]| run_entry(registered, path, cwd));
-        let entry: Option<EntryLookup<'_>> = entry_fn.as_ref().map(|entry| entry as _);
         for other in others {
             let bytes = other.name.as_encoded_bytes();
             let same = match other.option != "logfile" {
@@ -1802,7 +2900,7 @@ impl RunFiles {
                 false => {
                     special_log_target(Some(other.name)).is_none()
                         && matches!(
-                            log_name(bytes, entry),
+                            view.log_name(bytes),
                             LogName::File { key: other, .. } if other == key
                         )
                 }
@@ -1811,62 +2909,10 @@ impl RunFiles {
                 return StrategyTarget::OtherFile(other.option);
             }
         }
-        StrategyTarget::File
-    }
-}
-
-/// What the `-export_search_strategy` name `name` gives on the command line on Linux, in the
-/// working directory `cwd` of the model's host and user (`log_name`; No NCBI counterpart: LOSAT
-/// Web has no file system), and the path that it opens where it is a file. NCBI opens the name as
-/// it is written (no reading of NCBI's, unlike `-logfile`), for writing, creating it: the system
-/// walks its directory (`walks_to_directory`), which must be there, and opens the path where its
-/// user may write it (`opens`); a directory (`.`, `logs/`, `/tmp`), a name that ends in `/`, an
-/// empty name and a name that the system refuses (`fits`, `Walk`) are not opened. Then the standard
-/// output (`/dev/stdout`, `/dev/fd/1`) is the report's stream; the standard input and the devices
-/// of `DISCARDING_DEVICES` take the bytes and keep none; the standard error, the other devices
-/// that a user opens, the files of procfs (`/proc/self/comm`) and message queues (`/dev/mqueue/q`)
-/// are no file of the run; every other name is a file where the user makes files (`/tmp/s.asn`,
-/// `out/s.asn`, `/proc/self/cwd/s.asn`). A folder of the working directory is one that the user
-/// made where a name gives it, as `log_name` reads `-logfile` (`directory_at`), not only one that
-/// holds a file of the run as for a tool's output (`output_name`).
-fn strategy_name(name: &[u8], cwd: &[u8]) -> (StrategyTarget, Option<Vec<u8>>) {
-    if name.is_empty() || !fits(name) || name.ends_with(b"/") {
-        return (StrategyTarget::Inaccessible, None);
-    }
-    let mut directories: Vec<Vec<u8>> = Vec::new();
-    if let Some(slash) = name.iter().rposition(|byte| *byte == b'/') {
-        let directory = if slash == 0 {
-            b"/".as_slice()
-        } else {
-            &name[..slash]
-        };
-        if !walks_to_directory(directory, cwd, None, &mut directories) {
-            return (StrategyTarget::Inaccessible, None);
+        match made {
+            Some(name) if !view.reads(&key) => StrategyTarget::File(RunFile { name, key }),
+            _ => StrategyTarget::Existing,
         }
-    }
-    directories.push(cwd.to_vec());
-    let Some(path) = Walk::resolve(name, cwd) else {
-        return (StrategyTarget::Inaccessible, None);
-    };
-    if directories.iter().any(|directory| within(directory, &path)) || !opens(&path) {
-        return (StrategyTarget::Inaccessible, None);
-    }
-    let stream = |descriptor: &[u8]| {
-        [SELF, THREAD]
-            .iter()
-            .any(|process| path.strip_prefix(*process) == Some(descriptor))
-    };
-    if stream(b"/fd/1".as_slice()) {
-        (StrategyTarget::StandardOutput, None)
-    } else if stream(b"/fd/0".as_slice()) || DISCARDING_DEVICES.contains(&path.as_slice()) {
-        (StrategyTarget::Nowhere, None)
-    } else if LOST_DEVICES.contains(&path.as_slice())
-        || within(&path, SELF)
-        || NO_FREE_SPACE.iter().any(|system| within(&path, system))
-    {
-        (StrategyTarget::System, None)
-    } else {
-        (StrategyTarget::File, Some(path))
     }
 }
 

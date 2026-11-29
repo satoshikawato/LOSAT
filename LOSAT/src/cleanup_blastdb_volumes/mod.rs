@@ -26,15 +26,25 @@ pub(crate) use work::Env;
 // NCBI reference (598d8ae6): c++/src/app/blast/cleanup-blastdb-volumes.py:104-161
 /// Runs `cleanup-blastdb-volumes.py` with `words` (the command line after
 /// `losat cleanup-blastdb-volumes.py`) on the process's environment and standard streams; returns
-/// the exit status.
+/// the exit status. A standard descriptor that was closed when the process started is Python's
+/// `None` stream ([`PyStdStream::none`]).
 pub(crate) fn run(words: &[OsString]) -> i32 {
     let env = Env::process();
     let mut out = crate::cli::standard_output();
-    let mut err = std::io::stderr();
+    let mut err = crate::cli::standard_error();
     let line_buffered = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let (out_size, err_size) = py_stdio::block_sizes();
-    let mut stdout = PyStdStream::new(&mut out, line_buffered, out_size);
-    let mut stderr = PyStdStream::new(&mut err, true, err_size);
+    let (out_closed, err_closed) = crate::cli::closed_at_start();
+    let mut stdout = if out_closed {
+        PyStdStream::none()
+    } else {
+        PyStdStream::new(&mut out, line_buffered, out_size)
+    };
+    let mut stderr = if err_closed {
+        PyStdStream::none()
+    } else {
+        PyStdStream::new(&mut err, true, err_size)
+    };
     run_on(words, &env, &mut stdout, &mut stderr)
 }
 
@@ -95,20 +105,32 @@ pub(crate) fn run_with_buffering_and_blksize(
 /// ([`py_stdio::end`]). `-h` and `-version` ignore a failed write and end with status `0`, and an
 /// argument error ignores a failed write of the usage and of its error line and ends with status
 /// `2`, as Python's `argparse` does; the end turns either into `120` when the last flush fails.
-fn run_on(
+/// Where `stdout` is `None`, `argparse` writes the help and the version to `stderr`; where
+/// `stderr` is `None`, it writes the usage to `stdout` and the error line nowhere.
+fn run_on<'a>(
     words: &[OsString],
     env: &Env,
-    stdout: &mut PyStdStream<'_>,
-    stderr: &mut PyStdStream<'_>,
+    stdout: &mut PyStdStream<'a>,
+    stderr: &mut PyStdStream<'a>,
 ) -> i32 {
     let columns = args::resolve_columns(env.columns.as_deref(), env.stdout_columns);
     let outcome = match args::parse_with_columns(words, columns) {
         args::ParseOutcome::Help(text) | args::ParseOutcome::Version(text) => {
-            let _ = stdout.write_text(&[text.as_bytes()]);
+            let to = if stdout.is_none() {
+                &mut *stderr
+            } else {
+                &mut *stdout
+            };
+            let _ = to.write_text(&[text.as_bytes()]);
             Ok(0)
         }
         args::ParseOutcome::Error { usage, line } => {
-            let _ = stderr.write_text(&[usage.as_bytes()]);
+            let to = if stderr.is_none() {
+                &mut *stdout
+            } else {
+                &mut *stderr
+            };
+            let _ = to.write_text(&[usage.as_bytes()]);
             let _ = stderr.write_text(&[line.as_bytes()]);
             Ok(2)
         }

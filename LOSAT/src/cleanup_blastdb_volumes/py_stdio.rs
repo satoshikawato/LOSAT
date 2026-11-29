@@ -21,10 +21,17 @@
 //! traceback to standard error if there is one, and flushes both again as it finalizes. There a
 //! failed flush of standard output prints `Exception ignored on flushing sys.stdout:` with the
 //! error to standard error, and a failed flush of either stream makes the exit status `120`. It
-//! then closes standard output and standard error: the text layer's close flushes the buffer and
-//! the buffer's close flushes it once more, both silent (observed from NCBI BLAST+ 2.17.0's
-//! script under Python 3.13.3, item RG-KB 9a-3: two more writes of the held bytes after the
-//! message).
+//! then closes standard error and standard output, in that order: the text layer's close flushes
+//! the buffer and the buffer's close flushes it once more, both silent (observed from NCBI BLAST+
+//! 2.17.0's script under Python 3.13.3, item RG-KB 9a-3: two more writes of the held bytes after
+//! the message).
+//!
+//! Where descriptor 1 or 2 is closed when the interpreter starts, `sys.stdout` or `sys.stderr` is
+//! `None` ([`PyStdStream::none`], `crate::cli::closed_at_start`): `print` to it writes nothing,
+//! and so do a traceback and the report of an ignored exception to a `None` standard error; the
+//! end neither flushes nor closes it. `print` to `sys.stderr` then writes to standard output,
+//! and `argparse` writes each of its messages to the other stream (observed from the script under
+//! Python 3.13.3, item RG-KB 9a-3).
 
 use std::io::Write;
 
@@ -58,9 +65,9 @@ pub(super) fn block_sizes() -> (usize, usize) {
 }
 
 /// Python 3.13's `sys.stdout` or `sys.stderr` over `device` (module documentation): the text
-/// layer's pending bytes and the buffer's bytes.
+/// layer's pending bytes and the buffer's bytes; no device where it is `None`.
 pub(crate) struct PyStdStream<'a> {
-    device: &'a mut dyn Write,
+    device: Option<&'a mut dyn Write>,
     /// The text layer's pending bytes.
     pending: Vec<u8>,
     /// The buffer up to the end of its bytes; the device took those before `held_from`.
@@ -77,13 +84,30 @@ impl<'a> PyStdStream<'a> {
     pub(crate) fn new(device: &'a mut dyn Write, line_buffered: bool, size: usize) -> Self {
         let size = size.max(1);
         Self {
-            device,
+            device: Some(device),
             pending: Vec::with_capacity(TEXT_CHUNK),
             buffer: Vec::with_capacity(size),
             held_from: 0,
             size,
             line_buffered,
         }
+    }
+
+    /// `None` in place of the stream (module documentation): writes go nowhere and succeed.
+    pub(crate) fn none() -> Self {
+        Self {
+            device: None,
+            pending: Vec::new(),
+            buffer: Vec::new(),
+            held_from: 0,
+            size: 1,
+            line_buffered: false,
+        }
+    }
+
+    /// Whether the stream is `None`.
+    pub(crate) fn is_none(&self) -> bool {
+        self.device.is_none()
     }
 
     /// `print` of `prefix` + `text`: the line's text and then its `\n`, as two writes.
@@ -94,6 +118,9 @@ impl<'a> PyStdStream<'a> {
 
     /// One write of the text `parts` to the text layer.
     pub(crate) fn write_text(&mut self, parts: &[&[u8]]) -> std::io::Result<()> {
+        if self.is_none() {
+            return Ok(());
+        }
         let len: usize = parts.iter().map(|part| part.len()).sum();
         let line_end = self.line_buffered
             && parts
@@ -156,8 +183,11 @@ impl<'a> PyStdStream<'a> {
             self.buffer.extend_from_slice(&data[..fits]);
             return if fits == data.len() { Ok(()) } else { Err(e) };
         }
+        let Some(device) = self.device.as_deref_mut() else {
+            return Ok(());
+        };
         let mut landed = 0u64;
-        let written = write_device_down_to(self.device, &mut landed, data, &[], self.size);
+        let written = write_device_down_to(device, &mut landed, data, &[], self.size);
         let rest = &data[usize::try_from(landed)
             .unwrap_or(data.len())
             .min(data.len())..];
@@ -184,13 +214,16 @@ impl<'a> PyStdStream<'a> {
     /// The buffer's flush: writes the bytes it holds; a failure keeps those the device did not
     /// take.
     fn flush_buffer(&mut self) -> std::io::Result<()> {
+        let Some(device) = self.device.as_deref_mut() else {
+            return Ok(());
+        };
         let mut landed = 0u64;
-        let written = write_device(self.device, &mut landed, &self.buffer[self.held_from..]);
+        let written = write_device(device, &mut landed, &self.buffer[self.held_from..]);
         self.held_from += usize::try_from(landed).unwrap_or(0);
         written?;
         self.buffer.clear();
         self.held_from = 0;
-        self.device.flush()
+        device.flush()
     }
 }
 
@@ -228,8 +261,8 @@ pub(crate) fn end(
     if err.flush().is_err() {
         status = 120;
     }
-    out.close();
     err.close();
+    out.close();
     status
 }
 

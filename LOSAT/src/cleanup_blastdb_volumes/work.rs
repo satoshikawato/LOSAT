@@ -508,6 +508,20 @@ pub(crate) fn run(
     let db = match find_blastdb(&args.db, args.dbtype.is_prot(), env) {
         Ok(Some(db)) => db,
         Ok(None) => {
+            // `print` to `sys.stderr`: standard output where standard error is `None`, with
+            // the name's bytes as standard output writes them.
+            if err.is_none() {
+                let line = [
+                    b"Cannot find ".as_slice(),
+                    args.dbtype.label().as_bytes(),
+                    b" ".as_slice(),
+                    args.db.as_slice(),
+                    b" BLAST database".as_slice(),
+                ]
+                .concat();
+                out.print_line(b"", &line).map_err(|e| write_failed(&e))?;
+                return Ok(1);
+            }
             let line = format!(
                 "Cannot find {} {} BLAST database",
                 args.dbtype.label(),

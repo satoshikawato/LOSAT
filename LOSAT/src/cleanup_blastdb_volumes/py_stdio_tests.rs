@@ -326,6 +326,145 @@ fn a_failed_report_of_the_last_flush_is_reported_once_more() {
     assert_eq!(err_device.calls, vec![42, both, both, both, both]);
 }
 
+#[test]
+fn the_interpreter_closes_standard_error_before_standard_output() {
+    // Both streams fail and both hold bytes at the close (NCBI's script with standard output on
+    // /dev/full and standard error open only for reading, item RG-KB 9a-3 review r2 F2): the
+    // closes of standard error come before those of standard output.
+    let log = std::cell::RefCell::new(Vec::new());
+    let mut out_device = Shared {
+        fd: 1,
+        device: Device::new(&[], Step::Fail(ENOSPC)),
+        log: &log,
+    };
+    let mut err_device = Shared {
+        fd: 2,
+        device: Device::new(&[], Step::Fail(9)),
+        log: &log,
+    };
+    let mut stdout = PyStdStream::new(&mut out_device, false, 4096);
+    let mut stderr = PyStdStream::new(&mut err_device, true, 4096);
+    stdout.print_line(b"Removed x", b"").unwrap();
+    assert_eq!(end(Ok(0), &mut stdout, &mut stderr), 120);
+    let both = "Exception ignored on flushing sys.stdout:\n".len()
+        + "Exception ignored in sys.unraisablehook: <built-in function unraisablehook>\n".len();
+    assert_eq!(
+        *log.borrow(),
+        vec![
+            (1, 10),
+            (1, 10),
+            (2, 42),
+            (2, both),
+            (2, both),
+            (2, both),
+            (2, both),
+            (1, 10),
+            (1, 10)
+        ]
+    );
+}
+
+#[test]
+fn a_none_stream_takes_nothing_and_its_flushes_succeed() {
+    // Standard error closed at the start: the report of the failed last flush of standard output
+    // goes nowhere, and the failure still makes the status 120.
+    let mut out_device = Device::new(&[], Step::Fail(ENOSPC));
+    let mut stdout = PyStdStream::new(&mut out_device, false, 4096);
+    let mut stderr = PyStdStream::none();
+    stdout.print_line(b"Removed x", b"").unwrap();
+    assert_eq!(end(Ok(0), &mut stdout, &mut stderr), 120);
+    assert_eq!(out_device.calls, vec![10, 10, 10, 10]);
+    // A failure line where Python prints a traceback goes nowhere; the status is 1.
+    let mut out = Vec::new();
+    let mut stdout = PyStdStream::new(&mut out, false, 4096);
+    let mut stderr = PyStdStream::none();
+    stdout.print_line(b"Removed x", b"").unwrap();
+    assert_eq!(end(Err("Error: x".into()), &mut stdout, &mut stderr), 1);
+    assert_eq!(out, b"Removed x\n");
+    // Standard output closed at the start: its writes go nowhere and the status stays.
+    let mut stdout = PyStdStream::none();
+    let mut err = Vec::new();
+    let mut stderr = PyStdStream::new(&mut err, true, 4096);
+    stdout.print_line(b"Removed x", b"").unwrap();
+    assert_eq!(end(Ok(0), &mut stdout, &mut stderr), 0);
+    assert!(err.is_empty());
+}
+
+/// Runs the program on `words` with standard output and standard error each a recording or
+/// `None`; returns the status and the two streams' bytes.
+fn run_none(words: &[&[u8]], out_none: bool, err_none: bool) -> (i32, Vec<u8>, Vec<u8>) {
+    let words: Vec<std::ffi::OsString> = words
+        .iter()
+        .map(|w| {
+            #[cfg(unix)]
+            {
+                <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(w.to_vec())
+            }
+            #[cfg(not(unix))]
+            {
+                std::ffi::OsString::from(std::str::from_utf8(w).unwrap())
+            }
+        })
+        .collect();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let env = super::super::Env::default();
+    let status = {
+        let mut stdout = if out_none {
+            PyStdStream::none()
+        } else {
+            PyStdStream::new(&mut out, false, 4096)
+        };
+        let mut stderr = if err_none {
+            PyStdStream::none()
+        } else {
+            PyStdStream::new(&mut err, true, 4096)
+        };
+        super::super::run_on(&words, &env, &mut stdout, &mut stderr)
+    };
+    (status, out, err)
+}
+
+#[test]
+fn where_one_stream_is_none_its_messages_go_to_the_other_as_pythons_do() {
+    // NCBI's script under Python 3.13.3 with descriptor 1 or 2 closed (item RG-KB 9a-3 review r2
+    // F3, probe/closed2.py): `argparse` writes the help to standard error where standard output is
+    // `None`, and the usage to standard output (its error line nowhere) where standard error is.
+    let (status, help, _) = run_none(&[b"-h".as_slice()], false, false);
+    assert_eq!(status, 0);
+    assert!(help.starts_with(b"usage: cleanup-blastdb-volumes.py "));
+    assert_eq!(
+        run_none(&[b"-h".as_slice()], true, false),
+        (0, Vec::new(), help)
+    );
+    let (status, _, both) = run_none(&[b"-bogus".as_slice()], false, false);
+    assert_eq!(status, 2);
+    let (status, usage, err) = run_none(&[b"-bogus".as_slice()], false, true);
+    assert_eq!((status, err), (2, Vec::new()));
+    assert!(both.len() > usage.len() && both.starts_with(&usage));
+    assert!(both[usage.len()..].starts_with(b"cleanup-blastdb-volumes.py: error: "));
+    // Both `None`: nothing is written and the statuses stay.
+    assert_eq!(
+        run_none(&[b"-h".as_slice()], true, true),
+        (0, Vec::new(), Vec::new())
+    );
+    assert_eq!(
+        run_none(&[b"-bogus".as_slice()], true, true),
+        (2, Vec::new(), Vec::new())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn where_standard_error_is_none_print_to_it_writes_standard_output() {
+    // `print` to `sys.stderr` writes to `sys.stdout` where `sys.stderr` is `None`, with the
+    // name's bytes as standard output writes them (NCBI's script under `LC_ALL=C` and
+    // `C.UTF-8`: the byte itself, not `\udc80`).
+    let words: [&[u8]; 4] = [b"-db", b"zz\x80", b"-dbtype", b"prot"];
+    let line = b"Cannot find protein zz\x80 BLAST database\n".to_vec();
+    assert_eq!(run_none(&words, false, true), (1, line, Vec::new()));
+    assert_eq!(run_none(&words, true, true), (1, Vec::new(), Vec::new()));
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn errors_print_as_pythons_classes() {

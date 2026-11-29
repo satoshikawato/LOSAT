@@ -17,9 +17,11 @@ use crate::report::archive::read::options::{BuiltOptions, EProgram, Setter};
 /// The values of the options that the reports print (`CBlastFormat::PrintEpilog`,
 /// blast_format.cpp:2249-2292, and the formatters' matrix): those of the factory options of the
 /// program (`CBlastOptionsFactory::Create`: `SetTraditionalBlastnDefaults` for blastn,
-/// megablast's, dc-megablast's, rpsblast's handle, which sets no word threshold, and the protein
-/// handles of blastp, psiblast, deltablast and PHI-BLAST), then the archive's calls on them in
-/// order.
+/// megablast's, dc-megablast's, the RPS handle of rpsblast and rpstblastn, which sets no word
+/// threshold, the protein handles of blastp, psiblast, deltablast and PHI-BLAST, and the
+/// translated handles of blastx, tblastn, tblastx and PSI-TBLASTN, whose hit-saving defaults turn
+/// sum statistics on, as the `N` column of TBLASTX's description table shows), then the
+/// archive's calls on them in order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct FormatterOptions {
     pub(super) reward: i32,
@@ -43,7 +45,7 @@ impl FormatterOptions {
                 EProgram::Blastn => (2, -3, 5, 2, 0, 0),
                 EProgram::Megablast => (1, -2, 0, 0, 0, 0),
                 EProgram::DiscMegablast => (2, -3, 5, 2, 0, 40),
-                EProgram::RpsBlast => (1, -3, 11, 1, 0, 40),
+                EProgram::RpsBlast | EProgram::RpsTblastn => (1, -3, 11, 1, 0, 40),
                 _ => (1, -3, 11, 1, 11, 40),
             };
         let mut values = FormatterOptions {
@@ -54,7 +56,10 @@ impl FormatterOptions {
             word_threshold,
             window_size,
             gapped: options.program != EProgram::Tblastx,
-            sum_statistics: false,
+            sum_statistics: matches!(
+                options.program,
+                EProgram::Blastx | EProgram::Tblastn | EProgram::Tblastx | EProgram::PsiTblastn
+            ),
             matrix_name: matrix_name(options),
         };
         for setter in &options.setters {

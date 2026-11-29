@@ -90,6 +90,33 @@ fn the_values_take_the_archives_calls() {
     assert_eq!((v.reward, v.penalty, v.gapped), (1, -3, true));
 }
 
+// The translated handles' sum statistics (TBLASTX's `N` column) and RPSTBLASTN's RPS handle,
+// which sets no word threshold (no `Neighboring words threshold` line).
+#[test]
+fn translated_handles_sum_statistics_and_rpstblastn_threshold() {
+    for program in [
+        EProgram::Blastx,
+        EProgram::Tblastn,
+        EProgram::Tblastx,
+        EProgram::PsiTblastn,
+    ] {
+        assert!(FormatterOptions::of(&options(program, Vec::new())).sum_statistics);
+    }
+    let v = FormatterOptions::of(&options(EProgram::Tblastx, Vec::new()));
+    assert!(!v.gapped);
+    let v = FormatterOptions::of(&options(
+        EProgram::Tblastx,
+        vec![Setter::SumStatisticsMode(false)],
+    ));
+    assert!(!v.sum_statistics);
+    let v = FormatterOptions::of(&options(EProgram::RpsTblastn, Vec::new()));
+    assert_eq!(
+        (v.word_threshold, v.window_size, v.sum_statistics),
+        (0, 40, false)
+    );
+    assert!(!FormatterOptions::of(&options(EProgram::Blastp, Vec::new())).sum_statistics);
+}
+
 // The matrix name: the last `MatrixName` call, else BLOSUM62 for the protein handles and none
 // (NULL) for the nucleotide handles and RPS-BLAST's.
 #[test]

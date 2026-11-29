@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.134
+- Version: 1.135
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1109,7 +1109,42 @@
   of 2026-11-24; the ranges NCBI completes keep NCBI's bytes, Owner-delegated, standing instruction
   2026-09-29, restated 2026-10-07; numbered after
   dev's 1.133 (line DBID item pf9b); first 1.125 as exception 35; then 1.130, then 1.131, then 1.133,
-  then 1.134)
+  then 1.134);
+  1.135 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
+  NCBI's scope finds as the generated id `lcl|Query_N` of a query of its batch, or the id of a PSSM
+  query, widened from outfmt 1 to 4 of five programs to every format that shows that query in its
+  place in all nine search programs (`deltablast` included), and its display id to outfmt 0: 153 outputs that differed from
+  NCBI's without a refusal and 12 where NCBI throws in the design's 582-cell survey (180 and 16 in
+  the 654-cell probe, plus 67 outputs that differed from NCBI's without a refusal in the 159-cell
+  `deltablast` probe covering `#1664` and `#1745`'s output formats 0 to 12, 18 and 20, expanded
+  from 64 cells / 35 diffs in R2, plus 118 outputs that differed from NCBI's without a refusal in
+  the 385-cell R4 `deltablast` probe covering `#1748`'s `-show_domain_hits` and `-query_loc`), line RG item X7-1, decisions XT-X7-1a to
+  XT-X7-1f, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; in its fix
+  round 2 of 2026-11-28 (review 1) the letters and the length are compared over the HSPs, SAM,
+  psiblast's saved PSSM and a damaged taxonomy database's texts refuse, the organism report only
+  with a taxonomy database found, decisions XT-X7-1n to XT-X7-1t; in its fix round 3 of
+  2026-11-28 (review 2) the found query's id in another letter case and TBLASTN's `sstrand`
+  refuse, a protein `X` counts as a letter, and BLASTN, TBLASTN, TBLASTX and psiblast's next PSSM
+  refuse after the reports before them, decisions XT-X7-1ae to XT-X7-1aj; in R2 of 2026-11-29
+  extended to `deltablast` (including its next/saved PSSMs and multi-query batches) at the merge
+  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); in R3 of 2026-11-29
+  merged dev 1ecbc3958c (line DBID items rf-1 and rf-2's 1.131 and 1.132 and PR #1745's remaining
+  `deltablast` output formats) and dev 7e6c260730 (line DBID item pf9b's 1.133), gating
+  `load_texts` on formats that actually load subjects, holding `posts_as_made` until after X7
+  refusal, keeping TBLASTN's `found_refusal` ahead of `title_stop` and clearing `prefetch_stop`,
+  and adding 26 frozen `db.x7.dl.*` rows (50 total); in R4 of 2026-11-29 merged dev 3ba16f7f6c
+  (PR #1748, psiblast line item PS13b's 1.134 for `deltablast` `-show_domain_hits` and `-query_loc`),
+  wiring `ScopeRecords` through `DomainCall::reports` in `psi_round.rs`, verifying 0 silent
+  differences across 385 `-show_domain_hits` and `-query_loc` probe cells (544 `deltablast` probe
+  cells total), and adding 37 frozen `db.x7.dl.*` rows (87 total: 41 `ncbi`, 46 `losat-rejection`;
+  238 `db.x7.*` rows total); first 1.123, then 1.124 at the merge
+  of dev of 2026-11-27 that brought line RG-KB item 18b's 1.123, then 1.126 at the merge of dev of
+  2026-11-28 that brought line RG-D2's 1.124 and 1.125, then 1.127 at the merge of dev of
+  2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128 at the merge of dev cd27a6ebc7 of
+  2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776
+  of 2026-11-29, then 1.131 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item
+  RG-XTetos8b's 1.130, then 1.133 at the merge of dev 1ecbc3958c, then 1.134 after 1.133, then
+  1.135 after 1.134 at the merge of dev 3ba16f7f6c)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5657,12 +5692,47 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
 - A reported sequence with the id, or the display id of its description line (outfmt 0 to 4 of
   BLASTP, PSIBLAST and RPSBLAST, 1 to 4 of BLASTN and TBLASTN since version 1.28, of BLASTX and
   TBLASTX since version 1.39), of a query read with `-parse_deflines` in the query batch that
-  reports it (with outfmt 5, in any batch), and in outfmt 1 to 4 of BLASTP, BLASTN, BLASTX, TBLASTN
-  and TBLASTX with the id or display id `lcl|Query_N` of a query read without it (TBLASTN's merge
-  then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's and
-  TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
-  `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`): NCBI shows the query's title and letters for the
-  id (its second lookup, by the display id, the query's title in that line).
+  reports it (with outfmt 5, in any batch), and with the id `lcl|Query_N` of a query read without
+  it (any letter case) or the id of a PSSM query (`-in_pssm`) in the formats that show that query
+  in its place (version 1.135, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
+  BLASTX, TBLASTN and TBLASTX to every program with `-db`, `deltablast`, `rpsblast` and `rpstblastn` included):
+  as the Seq-align id in outfmt 0 to 5 and 13 to 16 (with outfmt 5, whose scope NCBI keeps for
+  the run, also the id of a later batch's query, which NCBI then searches as the database
+  sequence, probe `b1.bp.q2x.f5`), in the tables (outfmt 6, 7, 10 and 20) whose fields show what
+  NCBI finds by that id (its ids and titles; its own id, `sseqid`, `sacc` and `saccver`, the
+  default fields among them, where the sequence's id is not the query's byte for byte, as NCBI's
+  scope finds a local id in any letter case: `lcl|query_1` shows as `Query_1`; TBLASTN's
+  `sstrand`, `N/A` for the protein query; its length where the found query's is not the
+  sequence's, and so TBLASTN's and TBLASTX's frames of an HSP on the sequence's minus strand
+  where the alignment block opens, which NCBI takes from that length; its letters, the default fields outside BLASTN among them, where the found query's
+  letters differ from the sequence's over an HSP or an HSP passes its end, a protein's `X` and a
+  gap line's letters counting as letters; `staxid` of a sequence with a taxid and, with a taxonomy
+  database found, its taxonomy names), in the organism report
+  (outfmt 18) of a sequence with a taxid when a taxonomy database is found, in SAM (17) where the
+  found query's length is not the sequence's or, with `SQ` without `SR`, its letters differ over
+  an HSP (rows `db.x7.bn.tail.f17*`), in psiblast's and deltablast's PSSM of the next round or of
+  `-save_pssm_after_last_round` where its letters differ over an HSP, in deltablast's
+  `-show_domain_hits` domain sections (including `-num_iterations` other than `1` with `-outfmt 11`,
+  where NCBI formats domain results as pairwise; one-round `-outfmt 11` skips them; rows
+  `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's
+  scope, rows `db.x7.dl.ql.*`), and where the run's loads of
+  a sequence with a taxid write texts of a damaged taxonomy database (NCBI loads nothing of the
+  sequence, row `db.x7.bp.tax.badmagic.reject`); as the display id in outfmt 0 to 4 (TBLASTN's
+  merge then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's
+  and TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
+  `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`, as BLASTX's and RPSTBLASTN's tables of a field of the
+  alignment): NCBI shows the query's title and letters for the id (its second lookup, by the
+  display id, the query's title in that line). The Seq-annots (outfmt 8, 9, 11 and 12), SAM where
+  the found query has the sequence's length (and with `SQ` without `SR` its letters over the
+  HSPs), the tables of fields that read nothing of the sequence, or only its id, letters and
+  length where the found query has them (a database copy of the query with the query's id, or the
+  query with more letters after it: NCBI reads the same id and letters over the HSPs, rows
+  `db.x7.bp.qid.same.*`, `db.x7.bp.tail.*`, `db.x7.bp.qidx.same.f6`), and the organism report of
+  a sequence without a taxid, or without a taxonomy database, are NCBI's bytes. Every program
+  refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
+  review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
+  after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
+  reports, psiblast's one-round `-save_pssm_after_last_round` at its batch).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with

@@ -86,6 +86,64 @@ pub(super) struct ReportPrep<'a, 'o> {
     pub(super) pssm_reads: &'a database::PssmReads,
 }
 
+impl ReportPrep<'_, '_> {
+    /// The query records that NCBI's scope holds for the batch of the searched queries `span`:
+    /// psiblast's round of a query gives its query's batch (`BlastpReports::scope_records`), else
+    /// the input records that NCBI's reader added for the batch (`RangedBatch::input`: the
+    /// records that `-query_loc` drops included, numbered in the run, `FastaRecord::local_id`);
+    /// in outfmt 5, whose scope the formatter keeps (`ResetScopeHistory`, cited at
+    /// `shared::stop_lookup_unsure`), those of the batches before too, and with `to_end` (the
+    /// reports, where a later batch's query that NCBI's kept scope searches as the sequence is
+    /// found) every record of the run.
+    pub(super) fn scope_records(&self, span: &Range<usize>, to_end: bool) -> &[FastaRecord] {
+        let (records, batch) = match self.reports.scope_records {
+            Some(scope) => (scope.records, scope.start..scope.end),
+            None => (
+                self.ranges.input_records,
+                self.query_batches
+                    .iter()
+                    .find(|batch| batch.searched == *span)
+                    .map_or(0..0, |batch| batch.input.clone()),
+            ),
+        };
+        let xml = crate::blastinput::query_batch::outfmts_have_xml(
+            self.outputs.formats.iter().map(|format| format.outfmt),
+        );
+        match (xml, to_end) {
+            (false, _) => &records[batch],
+            (true, false) => &records[..batch.end],
+            (true, true) => records,
+        }
+    }
+
+    /// The `-in_pssm` query of the run, if any: in `psi_round` calls (`ScopeRecords`), the run's
+    /// input PSSM (`None` for FASTA queries even in later rounds and in every deltablast round,
+    /// where `args.psi_search` is `PsiSearch::from_engine`); elsewhere `args.psi_search`.
+    pub(super) fn in_pssm(&self) -> Option<&crate::algorithm::pssm_search::PsiSearch> {
+        match self.reports.scope_records {
+            Some(scope) => scope.in_pssm,
+            None => self.args.psi_search.as_deref(),
+        }
+    }
+
+    /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
+    /// the prefetch (`shared::PrefetchQueries`) and the check of line RG item X7 (`to_end` as
+    /// `scope_records`; review 1 of X7-1, S1): the PSSM's query of `-in_pssm`
+    /// (`PsiSearch::query_scope`), else the ids of `scope_records`.
+    pub(super) fn batch_scope(
+        &self,
+        span: &Range<usize>,
+        to_end: bool,
+    ) -> crate::blastinput::query_batch::QueryScope {
+        match self.in_pssm() {
+            Some(psi) => psi.query_scope(),
+            None => crate::blastinput::query_batch::QueryScope::of_shown_records(
+                self.scope_records(span, to_end),
+            ),
+        }
+    }
+}
+
 /// The warning lines of each query of the call, which the first format writes once, before the
 /// query's report (`QueryWarnings`): the reader's messages of the query's batch, then, unless the
 /// first format is a Seq-annot (which writes no result warnings), the query's own messages (none
@@ -351,29 +409,9 @@ pub(super) fn prefetch_reported_subjects(
         }
     };
     // The query records that NCBI's scope holds at the prefetch of the batch of the searched
-    // queries `span` (`shared::PrefetchQueries`, made only where the batch stops): psiblast's round
-    // of a query gives its query's batch (`BlastpReports::prefetch_scope`); the PSSM's query of
-    // `-in_pssm` (`PsiSearch::query_scope`); else the input records that NCBI's reader added for
-    // the batch (`RangedBatch::input`: the records that `-query_loc` drops included, numbered in
-    // the run, `FastaRecord::local_id`), and in outfmt 5, whose scope the formatter keeps
-    // (`ResetScopeHistory`, cited at `shared::stop_lookup_unsure`), those of the batches before.
-    let xml_scope = crate::blastinput::query_batch::outfmts_have_xml(
-        outputs.formats.iter().map(|format| format.outfmt),
-    );
-    let batch_scope = |span: &std::ops::Range<usize>| {
-        if let Some(scope) = reports.prefetch_scope {
-            return scope();
-        }
-        if let Some(psi) = args.psi_search.as_deref() {
-            return psi.query_scope();
-        }
-        let input = query_batches
-            .iter()
-            .find(|batch| batch.searched == *span)
-            .map_or(0..0, |batch| batch.input.clone());
-        let input = if xml_scope { 0..input.end } else { input };
-        crate::blastinput::query_batch::QueryScope::of_shown_records(&ranges.input_records[input])
-    };
+    // queries `span` (`shared::PrefetchQueries`, made only where the batch stops):
+    // `ReportPrep::batch_scope`.
+    let batch_scope = |span: &std::ops::Range<usize>| prep.batch_scope(span, false);
     let prefetch_stop = listed_titles
         .as_ref()
         .filter(|_| batches_prefetch)
@@ -1137,127 +1175,157 @@ pub(super) fn refuse_unreportable(
         }
         Ok(described)
     };
-    // Outfmt 1 to 4 of a database search whose queries are read without `-parse_deflines`: a
-    // reported database sequence whose Seq-align id is the generated id (`lcl|Query_N`) of a query
-    // of the batch that reports it is that query's own Bioseq for NCBI's scope, which shows the
-    // query's title and letters in its place and can abort on its merge (review 2 of line RG
-    // T3a, D2), and one whose description line shows such an id as its display id gets the
-    // query's title there (review 3 of T3a, D1): refused here, with the abort above
-    // (`ListedTitles::refuse_generated_query_ids`). Under `-parse_deflines` every query has a
-    // believed id (generated for a record without one) and the refusal of a reported sequence with
-    // a query's id is the scopes' of the batches, by its Seq-align id where the reports resolve
-    // it (`ListedTitles::refuse_ids_of_queries` above, `BlastpReport::resolve_subjects`) and for
-    // outfmt 0 to 4 by its display id
-    // (below). A `-subject` search cannot meet it: without `-parse_deflines` the subjects are
-    // `lcl|Subject_N`, and with it a subject with a query's id is the reader's refusal
-    // (`id_scope`) unless it is the query's own record (the abort above). NCBI's display of such a
-    // sequence in outfmt 0, 6 and 7 (the query's title and letters) is line RG item X7's, the
-    // owner of this behaviour for every format. The refusal runs in the search of all queries,
-    // before any byte of the call's reports (in a psiblast round after the first, after the
-    // earlier rounds' output): such a sequence has parsed Seq-ids, and the block
-    // search never takes a database with them (`database::x_titles_allow_blocks`). Were a block
-    // search to reach it, it would refuse in the call of the query's block as the abort above,
-    // after the reports of the blocks before (NCBI's bytes for their queries).
-    // rpsblast's BLAST XML, XML2 and JSON (outfmt 5, 13 to 16): the same collision of an entry's
-    // generated id with a query of its batch, where NCBI's documents take the query's title for
-    // the entry (the archive, outfmt 11, and the Seq-annots, 8, 9 and 12, are NCBI's bytes with
-    // it): refused here before any byte, for the reported entries only
-    // (`ListedTitles::refuse_generated_ids`; PS15a-1 and PS15a-2, followup
-    // `rps_lcl_query_title.md`). Outfmt 0, 6, 7 and 10 are line RG item X7's.
-    let rps_xml = args.rps_search.is_some()
-        && format_plans
-            .iter()
-            .any(|outfmt| matches!(outfmt, BlastpReport::Xml | BlastpReport::Xml2(_)));
-    // rpsblast's organism report (outfmt 18) and comma-separated values with a header line
-    // (outfmt 20) where NCBI's rows show what its formatter finds by such an id, the query
-    // (`TabularSpec::refuses_generated_id`, PS15a-2): refused as the documents above; a table of
-    // other fields, and the organism report of a profile without a taxid, are NCBI's bytes.
-    // The reports that can refuse (an HSP with identities, a profile with a taxid).
-    let rps_tables: Vec<&crate::report::tabular::TabularSpec> = if args.rps_search.is_some() {
-        format_plans
-            .iter()
-            .filter_map(|outfmt| match outfmt {
-                BlastpReport::CustomTabular(spec)
-                    if spec.refuses_generated_id(
-                        crate::blastinput::app::Program::Blastp,
-                        1,
-                        true,
-                    ) =>
-                {
-                    Some(*spec)
+    // A database search whose queries are read without `-parse_deflines` (line RG item X7,
+    // decision XT-X7-1b; T3a review 2 D2 and D1, PS15a-1, PS15a-2): a reported database sequence
+    // whose Seq-align id is the generated id (`lcl|Query_N`, or the local id of a PSSM's query) of
+    // a query of the batch that reports it (in outfmt 5, whose scope NCBI's formatter keeps, of
+    // the run) is that query's own Bioseq for NCBI's scope, which shows the query's title and
+    // letters in its place where a report reads them, can abort on its query-anchored merge, and
+    // in psiblast makes the next round's PSSM, or the one it saves, from its letters: the batch's
+    // check (`report::query_bioseq::check`, HSP by HSP, against `ReportPrep::batch_scope`, the
+    // prefetch's scope) refuses where a report differs for it (`FoundWriters::generated_effect`;
+    // the Seq-annots, the archive, tables of fields that read nothing of it, or only an id,
+    // letters and a length that are its own where the found query's record has them, and the
+    // organism report of a sequence without a taxid are NCBI's bytes), and one whose description
+    // line shows such an id as its display id (outfmt 0 to 4: NCBI shows the query's title there,
+    // `ListedTitles::refuse_display_ids`). Under `-parse_deflines` (or a PSSM query shown with its
+    // ids) the scopes of the batches refuse (`ListedTitles::refuse_ids_of_queries`, and below by
+    // the display id). A `-subject` search cannot meet it: without `-parse_deflines` the subjects
+    // are `lcl|Subject_N`, and with it a subject with a query's id is the reader's refusal
+    // (`id_scope`) unless it is the query's own record (the abort above). Both refusals of a
+    // generated id fail its batch (`ErrorAfterBatchReports` of the batch's first query): the
+    // reports of the batches before are written first, as NCBI formats batch by batch (review 1
+    // of X7-1, S5; review 2, S4); in a psiblast round after the first, after the earlier rounds'
+    // output. Such a sequence has parsed Seq-ids, and the block search never takes a database
+    // with them (`database::x_titles_allow_blocks`).
+    if let (None, Some(titles)) = (reports.query_scopes, listed_titles.as_ref()) {
+        let writers = BlastpReport::found_writers(args, format_plans, reports.psi_round);
+        let taxdb = database.is_some_and(database::BlastpDatabase::taxdb_found);
+        // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:284-288
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496
+        // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:283-308
+        // Only a run that actually loads database sequences (through a report that reads subjects,
+        // through a next or saved PSSM whose reads load blobs, or through a prefetch that is not
+        // turned off) can write taxonomy database texts on a subject load; Seq-annots and archives
+        // without prefetch or PSSM reads load nothing.
+        let runs_loads = format_plans.iter().any(|format| format.reads_subjects())
+            || writers.search_reads.effect().is_some()
+            || (prep.batches_prefetch
+                && !crate::algorithm::common::database::prefetch_always_off(prep.prefetch_format));
+        let load_texts =
+            runs_loads && database.is_some_and(database::BlastpDatabase::loads_write_texts);
+        // The found query's record is compared with the sequence where it is a FASTA query's (not
+        // the PSSM's of `-in_pssm`): the scope's records are the input records, whole under
+        // `-query_loc` too, as NCBI's reader adds the whole record to its scope and searches its
+        // range (`blast_fasta_input.cpp:395, 458-460`).
+        let compares = prep.in_pssm().is_none();
+        let no_record = |_: usize| None;
+        // The letters of the sequence compared last: the check runs HSP by HSP (review 2 of
+        // X7-1, N2), and a sequence's HSPs are checked one after another.
+        let letters: std::cell::RefCell<Option<(u32, Option<Vec<u8>>)>> =
+            std::cell::RefCell::new(None);
+        for batch in query_batches {
+            let records = prep.scope_records(&batch.searched, true);
+            let found = |subject: &crate::report::db_subject::ParsedSubject,
+                         ordinal: u32,
+                         ranges: &[Range<usize>],
+                         need_letters: bool| {
+                let (Some(database), Some(record)) = (
+                    database.filter(|_| compares),
+                    crate::report::query_bioseq::found_record(subject, records),
+                ) else {
+                    return crate::report::query_bioseq::FoundMatch::default();
+                };
+                if !need_letters {
+                    return crate::report::query_bioseq::compare_found_length(
+                        record.sequence.len(),
+                        crate::report::query_bioseq::found_length(database.seqdb(), ordinal),
+                        ranges,
+                    );
                 }
-                _ => None,
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    if let (true, false, Some(titles)) = (
-        anchored_view.is_some() || rps_xml || !rps_tables.is_empty(),
-        args.parse_deflines,
-        listed_titles.as_ref(),
-    ) {
-        let scopes: Vec<(usize, crate::blastinput::query_batch::QueryScope)> = query_batches
-            .iter()
-            .map(|batch| {
-                (
-                    batch.searched.end,
-                    crate::blastinput::query_batch::QueryScope::of_generated_ids(
-                        ranges.input_records[batch.input.clone()]
-                            .iter()
-                            .map(|record| record.local_id.as_str()),
-                    ),
+                let mut last = letters.borrow_mut();
+                if last
+                    .as_ref()
+                    .is_none_or(|(compared, _)| *compared != ordinal)
+                {
+                    *last = Some((
+                        ordinal,
+                        crate::report::query_bioseq::found_letters(database.seqdb(), ordinal),
+                    ));
+                }
+                crate::report::query_bioseq::compare_found_letters(
+                    &record.sequence,
+                    record.sequence.len(),
+                    last.as_ref().and_then(|(_, letters)| letters.as_deref()),
+                    ranges,
                 )
-            })
-            .collect();
-        let none = crate::blastinput::query_batch::QueryScope::default();
-        let scope_of = |query: usize| {
-            scopes
-                .get(scopes.partition_point(|&(end, _)| end <= query))
-                .map_or(&none, |(_, scope)| scope)
-        };
-        if rps_xml {
-            titles.refuse_generated_ids(
-                hit_lists,
-                &scope_of,
-                |_, _, _| true,
-                crate::algorithm::common::database::XML_EFFECT,
-            )?;
-        }
-        if !rps_tables.is_empty() {
-            titles.refuse_generated_ids(
-                hit_lists,
-                &scope_of,
-                |query, list_index, subject| {
-                    let taxid = subject.first_source_taxid().is_some();
-                    let Some(Some(hit_list)) = hit_lists.get(query) else {
-                        return false;
-                    };
-                    hit_list.hsplist_array[list_index]
-                        .hsps
-                        .iter()
-                        .enumerate()
-                        .any(|(index_in_list, hsp)| {
-                            // The Seq-align's `num_ident` (`EngineCounts`).
-                            let num_ident = engine_counts.num_ident(
-                                (query as u32, list_index as u32, index_in_list as u32),
-                                hsp.num_ident,
-                            );
-                            rps_tables.iter().any(|spec| {
-                                spec.refuses_generated_id(
-                                    crate::blastinput::app::Program::Blastp,
-                                    num_ident,
-                                    taxid,
-                                )
-                            })
-                        })
-                },
-                crate::algorithm::common::database::TABLE_EFFECT,
-            )?;
-        }
-        if anchored_view.is_some() {
-            titles
-                .refuse_generated_query_ids(hit_lists, scope_of, |q_idx| described(q_idx, true))?;
+            };
+            let run = crate::report::query_bioseq::SeenRun {
+                shows: false,
+                known: 0..0,
+                record: &no_record,
+                protein: true,
+                writers: Some(&writers),
+                taxdb,
+                load_texts,
+                found: &found,
+            };
+            // One scope of the batch for both checks (review 2 of X7-1, N3).
+            let scope = || prep.batch_scope(&batch.searched, true);
+            let queries = crate::blastinput::query_batch::BatchQueries::Generated(
+                crate::blastinput::query_batch::GeneratedQueries::new(&scope, None),
+            );
+            let fail = |error| {
+                anyhow::Error::new(crate::blastinput::app::ErrorAfterBatchReports::of_batch(
+                    batch.searched.start,
+                    error,
+                ))
+            };
+            let after_report = titles
+                .refuse_generated_ids(
+                    hit_lists,
+                    batch.searched.clone(),
+                    &queries,
+                    &run,
+                    |key, hsp| engine_counts.num_ident(key, hsp.num_ident),
+                )
+                .map_err(fail)?;
+            if !pairwise_views.is_empty() {
+                // The scope is made where the check first asks for it (a sequence with a local
+                // display id), as the Seq-align check makes it, not for every batch (XT-X7-1y).
+                let none = crate::blastinput::query_batch::QueryScope::default();
+                let batch_scope = |_: usize| match &queries {
+                    crate::blastinput::query_batch::BatchQueries::Generated(generated) => {
+                        generated.scope()
+                    }
+                    crate::blastinput::query_batch::BatchQueries::Shown(_) => &none,
+                };
+                titles
+                    .refuse_display_ids(
+                        hit_lists,
+                        batch.searched.clone(),
+                        batch_scope,
+                        true,
+                        |q_idx| described(q_idx, false),
+                    )
+                    .map_err(fail)?;
+            }
+            // A refusal of psiblast's next PSSM alone comes where the round makes that PSSM, after
+            // its report (`rounds::RoundOutcome::next`; none where it makes none); in the one
+            // round of `-save_pssm_after_last_round` without rounds, at its batch, as before.
+            if let Some(refusal) = after_report {
+                match reports.psi_round {
+                    Some(io) => {
+                        let mut outcome = io.outcome.lock().expect("the round's outcome");
+                        if let Some(next) =
+                            outcome.as_mut().and_then(|outcome| outcome.next.as_mut())
+                        {
+                            *next = Err(refusal);
+                        }
+                    }
+                    None => return Err(fail(refusal)),
+                }
+            }
         }
     }
     // Outfmt 0 to 4 of a database search with queries whose ids the reports show

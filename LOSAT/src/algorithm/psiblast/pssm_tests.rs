@@ -1477,6 +1477,13 @@ fn a_receiver_names_the_system_error_of_an_unopenable_pssm_file() {
             "{name}: {error}"
         );
     }
+    // A deltablast run's rounds name deltablast, with the words of its native refusal
+    // (`rounds::unwritable`, one text for both).
+    let mut rounds = RoundFiles::new(&request("sub/x.asn"), None, "deltablast");
+    assert_eq!(
+        rounds.write(Some(b"asn"), None).unwrap_err().to_string(),
+        "a -out_pssm file that cannot be written (sub/x.asn: No such file or directory (os error 2)) is not supported by LOSAT's DELTABLAST"
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602

@@ -371,20 +371,7 @@ impl RoundFiles {
                 let path = &file.path;
                 let flag = option.flag();
                 let app = self.check.app();
-                let cannot_write = |error: std::io::Error| {
-                    if app != "psiblast" {
-                        anyhow::anyhow!(
-                            "a {flag} file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-                            path.display(),
-                            app.to_ascii_uppercase()
-                        )
-                    } else {
-                        anyhow::anyhow!(
-                            "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                            path.display()
-                        )
-                    }
-                };
+                let cannot_write = |error: std::io::Error| unwritable(flag, path, &error, app);
                 match self.run_files.pssm_target(flag, path.as_os_str()) {
                     PssmTarget::File(target) => {
                         let written = file
@@ -429,17 +416,12 @@ impl RoundFiles {
                 if is_regular_file(&file.path) {
                     let _ = std::fs::remove_file(&file.path);
                 }
-                if self.check.app() != "psiblast" {
-                    anyhow::bail!(
-                        "a -out_pssm file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
-                        file.path.display(),
-                        self.check.app().to_ascii_uppercase()
-                    );
-                }
-                anyhow::bail!(
-                    "a -out_pssm file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
-                    file.path.display()
-                );
+                return Err(unwritable(
+                    "-out_pssm",
+                    &file.path,
+                    &error,
+                    self.check.app(),
+                ));
             }
         }
         if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
@@ -451,6 +433,28 @@ impl RoundFiles {
         }
         Ok(())
     }
+}
+
+/// LOSAT's refusal of a `flag` file of the rounds (`-out_pssm`) at `path` that cannot be written
+/// (`error`) in a run of `app` (psiblast or deltablast): one text for the native CLI and LOSAT Web
+/// (`RoundFiles::write`).
+fn unwritable(
+    flag: &str,
+    path: &std::path::Path,
+    error: &std::io::Error,
+    app: &str,
+) -> anyhow::Error {
+    if app != "psiblast" {
+        return anyhow::anyhow!(
+            "a {flag} file that cannot be written ({}: {error}) is not supported by LOSAT's {}",
+            path.display(),
+            app.to_ascii_uppercase()
+        );
+    }
+    anyhow::anyhow!(
+        "a {flag} file that cannot be written ({}: {error}), where NCBI BLAST+'s psiblast stops with a serial-stream write error (after the report of the round before; with -in_pssm or -in_msa before round 1), is not supported by LOSAT's PSIBLAST",
+        path.display()
+    )
 }
 
 #[cfg(test)]

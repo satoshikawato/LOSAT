@@ -124,6 +124,16 @@ pub(crate) fn reads_subject_sequences(outfmt: &[u8]) -> bool {
     })
 }
 
+/// Whether a run of the `-outfmt` value `outfmt` opens the archive's databases (no NCBI
+/// counterpart: line WQA D26, `seqdb::DbUse`; traced): blast_formatter reads the formatting
+/// (`extract_formatting`) before it opens them, so a value that reads as no format or that the
+/// formatter refuses (`formatting_handler_check_with`: the formats of other programs, a
+/// delimiter that conflicts) ends the run first.
+pub(crate) fn formats_before_database(outfmt: &[u8]) -> bool {
+    parse_formatting_string(outfmt)
+        .is_ok_and(|choice| formatting_handler_check_with(&choice, true).is_ok())
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:350-355
 /// blast_formatter's check of SAM (17) for an archive object of a program that is blastn
 /// (`blastn`, its tasks megablast and dc-megablast included) or not (`is_blastn`), after

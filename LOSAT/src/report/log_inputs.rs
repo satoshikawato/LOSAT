@@ -570,6 +570,10 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     let mut reads_formatter_rc = false;
     let mut saw_rpsdb = false;
     let mut kept_dbs: Vec<OsString> = Vec::new();
+    // `blastdb_aliastool -seqid_db`: opened as `-seqid_dbtype` says, as both types without it
+    // (`convert_seqid_file`), once the scan has read it.
+    let mut seqid_dbs: Vec<OsString> = Vec::new();
+    let mut seqid_dbtype: Option<SeqType> = None;
     let mut visit = |name: &'static str, kind: Kind, value: Option<&OsStr>| {
         if name == "html" {
             reads_formatter_rc = true;
@@ -636,8 +640,16 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             "dbtype" => {
                 inputs.set_dbtype(value);
             }
-            "db" | "dblist" | "seqid_db" => {
+            "db" | "dblist" => {
                 inputs.add_db(value);
+            }
+            "seqid_db" => push_db_list(&mut seqid_dbs, value),
+            "seqid_dbtype" => {
+                seqid_dbtype = Some(if value.as_encoded_bytes().starts_with(b"p") {
+                    SeqType::Protein
+                } else {
+                    SeqType::Nucleotide
+                });
             }
             "rpsdb" if is_deltablast => {
                 saw_rpsdb = true;
@@ -665,6 +677,18 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     }
     if let Some((option, path)) = supplied.query_file {
         visit(option, Kind::InputFile, Some(path.as_os_str()));
+    }
+    let seqid_db_types: &'static [SeqType] = match seqid_dbtype {
+        Some(seqtype) => seqtype_slice(seqtype),
+        None => &[SeqType::Protein, SeqType::Nucleotide],
+    };
+    for db in &seqid_dbs {
+        push_named_database(
+            &mut inputs.named_databases,
+            db,
+            seqid_db_types,
+            inputs.db_use,
+        );
     }
     if is_deltablast && !saw_rpsdb {
         push_named_database(
@@ -942,6 +966,8 @@ fn db_seqtypes(program: &str, dbtype: Option<SeqType>) -> &'static [SeqType] {
         }
         "blastp" | "blastx" | "psiblast" | "deltablast" | "rpsblast" | "rpstblastn"
         | "segmasker" => &[SeqType::Protein],
+        // `-dbtype`'s default is `prot` (`seq_type`).
+        "blastdb_aliastool" if dbtype != Some(SeqType::Nucleotide) => &[SeqType::Protein],
         _ => match dbtype {
             Some(SeqType::Protein) => &[SeqType::Protein],
             Some(SeqType::Nucleotide) => &[SeqType::Nucleotide],

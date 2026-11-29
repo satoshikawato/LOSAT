@@ -611,17 +611,35 @@ fn database_files_follow_what_the_run_asks_for() {
     let has = |files: &[String], name: &str| files.iter().any(|file| file == name);
     // The plain search.
     let plain = files(b"m", SeqType::Nucleotide, DbUse::of_program("blastn"));
-    for name in [
-        "m.nal", "v.nin", "v.nhr", "v.nsq", "v.nsd", "v.nsi", "v.ndb", "v.nni", "v.nnd", "v.nti",
-        "v.ntd",
-    ] {
+    for name in ["m.nal", "v.nin", "v.nhr", "v.nsq", "v.ndb"] {
         assert!(has(&plain, name), "{name} in {plain:?}");
     }
     for name in [
         "mk.gni", "mk.gno", "v.nog", "v.naa", "v.nba", "v.npi", "v.nos", "v.nto", "v.njs", "v.nhd",
-        "v.pin", "v.rps", "m.njs", "m.ndb",
+        "v.pin", "v.rps", "m.njs", "m.ndb", "v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nti", "v.ntd",
     ] {
         assert!(!has(&plain, name), "{name} in {plain:?}");
+    }
+    // The lookups of a search's hits open the id indexes that a volume has (traced): its string
+    // index and its GI index, and the trace-id index where the volume has a string index too,
+    // since a trace id of the string index is looked up in the trace-id index first.
+    for (base, exts) in [("x", ["nsi", "nsd"]), ("y", ["nni", "nnd"])] {
+        for ext in ["nin", "nhr", "nsq"].into_iter().chain(exts) {
+            std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
+        }
+    }
+    let strings = files(b"x", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    for name in ["x.nsi", "x.nsd", "x.nti", "x.ntd"] {
+        assert!(has(&strings, name), "{name} in {strings:?}");
+    }
+    assert!(
+        !has(&strings, "x.nni") && !has(&strings, "x.nnd"),
+        "{strings:?}"
+    );
+    let gis = files(b"y", SeqType::Nucleotide, DbUse::of_program("blastn"));
+    assert!(has(&gis, "y.nni") && has(&gis, "y.nnd"), "{gis:?}");
+    for name in ["y.nsi", "y.nsd", "y.nti", "y.ntd"] {
+        assert!(!has(&gis, name), "{name} in {gis:?}");
     }
     // A mask option (R-D26r3 M1, traced): the masks of a database whose alias files name GI
     // masks are those GI-mask files and the GI of each OID (`.nog`), never its volumes' columns;
@@ -787,13 +805,72 @@ fn database_files_follow_what_the_run_asks_for() {
     }
 }
 
+// A version 5 volume keeps its string ids, its trace ids among them, in its LMDB file (traced):
+// a run opens no string index of it, except a tool that opens every file, and the lookups of
+// its own ids no trace-id index; a list of trace ids still opens the trace-id index.
+#[test]
+fn version_5_volumes_look_string_ids_up_in_lmdb() {
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-v5-ids");
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in/db");
+    for ext in ["nin", "nhr", "nsq", "ndb", "nos", "not", "ntf", "nto"] {
+        std::fs::copy(
+            fixture.join(format!("s3gb.{ext}")),
+            dir.join(format!("s3gb.{ext}")),
+        )
+        .unwrap();
+    }
+    for ext in ["nsi", "nsd", "nti", "ntd"] {
+        std::fs::write(dir.join(format!("s3gb.{ext}")), b"x").unwrap();
+    }
+    let files = |db_use: DbUse| -> Vec<String> {
+        let base = dir.as_os_str().as_encoded_bytes();
+        let name = [base, b"/s3gb"].concat();
+        database_lookup_files(&name, SeqType::Nucleotide, Some(base), db_use)
+            .iter()
+            .map(|file| String::from_utf8_lossy(file).into_owned())
+            .filter_map(|file| {
+                file.strip_prefix(&format!("{}/", dir.display()))
+                    .map(str::to_string)
+            })
+            .collect()
+    };
+    let with = |option: &str| {
+        let mut db_use = DbUse::of_program("blastn");
+        db_use.note_option(option, Some(std::ffi::OsStr::new("list.txt")));
+        db_use
+    };
+    let has = |files: &[String], name: &str| files.iter().any(|file| file == name);
+    let plain = files(DbUse::of_program("blastn"));
+    assert!(
+        has(&plain, "s3gb.nin") && has(&plain, "s3gb.ndb"),
+        "{plain:?}"
+    );
+    for name in ["s3gb.nsi", "s3gb.nsd", "s3gb.nti", "s3gb.ntd"] {
+        assert!(!has(&plain, name), "{name} in {plain:?}");
+    }
+    let seqids = files(with("seqidlist"));
+    assert!(has(&seqids, "s3gb.nos"), "{seqids:?}");
+    assert!(!has(&seqids, "s3gb.nsi"), "{seqids:?}");
+    let mut trace_ids = DbUse::of_program("blastn");
+    trace_ids.note_list(crate::seqdb::id_list::IdListKind::Ti);
+    let trace_ids = files(trace_ids);
+    assert!(has(&trace_ids, "s3gb.nti"), "{trace_ids:?}");
+    assert!(!has(&trace_ids, "s3gb.nsi"), "{trace_ids:?}");
+    let tool = files(DbUse::TOOL);
+    assert!(has(&tool, "s3gb.nsi") && has(&tool, "s3gb.nti"), "{tool:?}");
+}
+
 #[test]
 fn each_tool_reads_what_its_options_ask_for() {
     // R-D26r3 M1 (line WQA D26): the tools that look a database up by their options open what
     // their options ask for, as traced (fix-d26/i26g/t1-t4), read by `log_inputs::db_use`.
     use super::database_lookup_files;
     let dir = crate::utils::test_dir::TempDir::unique("losat-d26-tools");
-    for ext in ["nin", "nhr", "nsq", "naa"] {
+    // `v` has a string index and a GI index: the lookups of the ids that its sequences hold
+    // (blastdbcheck, blast_formatter) open the id indexes that a volume has.
+    for ext in ["nin", "nhr", "nsq", "naa", "nsi", "nsd", "nni", "nnd"] {
         std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
     }
     for ext in ["pin", "phr", "psq"] {
@@ -1061,12 +1138,15 @@ fn each_tool_reads_what_its_options_ask_for() {
         "{filtered:?}"
     );
     assert!(columned.iter().any(|f| f == "v.naa"), "{columned:?}");
-    for file in taxids {
+    // The archive's taxid list reads the taxids of the database and the OIDs of each, not the
+    // taxids of each OID (traced).
+    for file in ["v.ntf", "v.nto"] {
         assert!(
             restricted.iter().any(|f| f == file),
             "{file} not in {restricted:?}"
         );
     }
+    assert!(!restricted.iter().any(|f| f == "v.not"), "{restricted:?}");
 }
 
 #[test]

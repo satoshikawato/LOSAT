@@ -491,10 +491,12 @@ fn lookup_candidates_of_a_resolved_database_are_refused() {
     write_volume_files(&dir, "x", &["nin", "nhr", "nsq"]);
     let words = db_words(&dir.join("x"), &[]);
     assert_blastn_refused(&words, &dir, &["index.alx", "x.nal", "x.nsq"]);
-    // The GI index is opened with a mask option only (round 1).
-    assert!(!refused("blastn", &words, &dir.join("x.nog")));
+    // The mask columns are opened with a mask option only (round 1); a database without a
+    // MASKLIST keeps its masks in its columns and opens no GI of each OID (`MaskUse::files`).
+    assert!(!refused("blastn", &words, &dir.join("x.naa")));
     let masked = db_words(&dir.join("x"), &["-db_hard_mask", "0"]);
-    assert!(refused("blastn", &masked, &dir.join("x.nog")));
+    assert!(refused("blastn", &masked, &dir.join("x.naa")));
+    assert!(!refused("blastn", &masked, &dir.join("x.nog")));
     assert!(!refused("blastn", &words, &dir.join("x.log")));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -716,7 +718,8 @@ fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
 // read the sequences in OID order (the alias, index, header, sequence and LMDB files);
 // makeblastdb's copy of a database and makembindex's `-db_mask` also read its masks; the string
 // index, the GI index, the id-lookup files and the masks that such a run never opens are its log.
-// A tool that looks the database up by its options (blastdbcmd) refuses them all.
+// blastdbcmd refuses what its mode reads: `-entry all` the sequences, `-info` the alias files,
+// the index files and the GI masks' descriptions.
 #[test]
 fn tools_refuse_the_database_files_that_they_read() {
     let dir = fresh_dir("d26-tools");
@@ -810,12 +813,52 @@ fn tools_refuse_the_database_files_that_they_read() {
     assert_refused("segmasker", &segmasker, &prot_core);
     assert_allowed("segmasker", &segmasker, &prot_unread);
     let blastdbcmd = words(&nucl, &["-db"], &["-entry", "all"]);
-    for name in sequences.iter().chain(&masks).chain(&unread) {
-        assert!(
-            refused("blastdbcmd", &blastdbcmd, &dir.join(name)),
-            "{name}"
-        );
+    assert_refused("blastdbcmd", &blastdbcmd, &sequences);
+    assert_allowed("blastdbcmd", &blastdbcmd, &non_sequences);
+    let info = words(&nucl, &["-db"], &["-info"]);
+    assert_refused("blastdbcmd", &info, &["m.nal", "v.nin", "mk.gni"]);
+    assert_allowed("blastdbcmd", &info, &["v.nhr", "v.nsq", "v.naa", "v.nog"]);
+    // The discovery options answer before a database is opened (with `-db`, a usage error).
+    let dir_name = dir.to_str().unwrap();
+    for discovery in [
+        &["-show_blastdb_search_path"][..],
+        &["-list", dir_name],
+        &["-list", dir_name, "-recursive"],
+        &["-list", dir_name, "-list_outfmt", "%f"],
+    ] {
+        let argv = words(&nucl, &["-db"], discovery);
+        assert_allowed("blastdbcmd", &argv, &sequences);
     }
+    // blastdb_aliastool opens `-db` and `-dblist` as `-dbtype` says, a protein database without
+    // it, and `-seqid_db` as `-seqid_dbtype` says, a protein then a nucleotide one without it.
+    let aliastool = |db_option: &str, db: &std::path::Path, after: &[&str]| -> Vec<OsString> {
+        let mut argv: Vec<OsString> = vec![db_option.into(), db.as_os_str().to_os_string()];
+        argv.extend(after.iter().map(OsString::from));
+        argv
+    };
+    let out = ["-out", "made", "-title", "t"];
+    let untyped = aliastool("-dblist", &nucl, &out);
+    assert_allowed("blastdb_aliastool", &untyped, &["m.nal", "v.nin"]);
+    assert_refused(
+        "blastdb_aliastool",
+        &aliastool("-dblist", &prot, &out),
+        &["w.pin"],
+    );
+    let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
+    assert_refused("blastdb_aliastool", &typed, &["m.nal", "v.nin"]);
+    let seqid = |db: &std::path::Path, dbtype: &[&str]| {
+        aliastool(
+            "-seqid_db",
+            db,
+            &[&["-seqid_file_in", "ids.txt"][..], dbtype].concat(),
+        )
+    };
+    assert_refused("blastdb_aliastool", &seqid(&nucl, &[]), &["m.nal", "v.nin"]);
+    assert_refused("blastdb_aliastool", &seqid(&prot, &[]), &["w.pin"]);
+    let nucl_seqid = seqid(&nucl, &["-seqid_dbtype", "nucl"]);
+    assert_refused("blastdb_aliastool", &nucl_seqid, &["m.nal", "v.nin"]);
+    let prot_seqid = seqid(&nucl, &["-seqid_dbtype", "prot"]);
+    assert_allowed("blastdb_aliastool", &prot_seqid, &["m.nal", "v.nin"]);
     // LOSAT Web's tool runs read the same files (`FileReceiver::read_files`); dustmasker opens
     // `-out` before its database, which then counts the files that the resolution looks up only.
     let has = |files: &[Vec<u8>], name: &str| {
@@ -993,6 +1036,8 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
     for base in ["v", "f"] {
         write_volume_files(&dir, base, &["nin", "nhr", "nsq", "naa"]);
     }
+    // The repeat search looks the ids of its hits up in the id indexes that `f` has (traced).
+    write_volume_files(&dir, "f", &["nni", "nsi"]);
     let check = |extra: &[&str]| -> Vec<OsString> {
         let mut args = vec!["-dbtype", "prot"];
         args.extend_from_slice(extra);
@@ -1061,7 +1106,7 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
 fn strategy_and_archive_databases_are_refused() {
     let dir = fresh_dir("d26-strategy-archive");
     for base in ["s", "o", "bn"] {
-        write_volume_files(&dir, base, &["nin", "nhr", "nsq"]);
+        write_volume_files(&dir, base, &["nin", "nhr", "nsq", "nni"]);
     }
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let strategy =
@@ -1099,28 +1144,59 @@ fn strategy_and_archive_databases_are_refused() {
             .replace("\"db/bn\"", &format!("\"{}\"", dir.join("bn").display()));
     let archive_path = dir.join("a.asn");
     std::fs::write(&archive_path, archive).unwrap();
-    let formatter: Vec<OsString> = vec![
-        "-archive".into(),
-        archive_path.into_os_string(),
-        "-outfmt".into(),
-        "8".into(),
-    ];
+    let formatter = |outfmt: &str| -> Vec<OsString> {
+        vec![
+            "-archive".into(),
+            archive_path.clone().into_os_string(),
+            "-outfmt".into(),
+            outfmt.into(),
+        ]
+    };
+    // LOSAT Web's blast_formatter run reads the same files.
+    let web_reads = |argv: &[OsString], name: &str| {
+        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        for_log
+            .iter()
+            .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes())
+    };
+    // The pairwise report shows the subjects and looks the ids of its alignments up in the id
+    // indexes that the volume has.
+    let pairwise = formatter("0");
     for name in ["bn.nin", "bn.nsq", "bn.nhr", "bn.nni"] {
         assert!(
-            refused("blast_formatter", &formatter, &dir.join(name)),
+            refused("blast_formatter", &pairwise, &dir.join(name)),
             "{name}"
         );
     }
-    assert!(!refused("blast_formatter", &formatter, &dir.join("bn.pin")));
-    // LOSAT Web's blast_formatter run reads the same files.
-    let (for_log, _) = crate::blast_formatter::read_files(&formatter);
-    for name in ["a.asn", "bn.nin", "bn.nsq"] {
+    for name in ["bn.pin", "bn.nsi", "bn.nti"] {
         assert!(
-            for_log
-                .iter()
-                .any(|file| file.as_slice() == dir.join(name).as_os_str().as_encoded_bytes()),
-            "Web {name} in {for_log:?}"
+            !refused("blast_formatter", &pairwise, &dir.join(name)),
+            "{name}"
         );
+    }
+    for name in ["a.asn", "bn.nin", "bn.nsq", "bn.nni"] {
+        assert!(web_reads(&pairwise, name), "Web {name}");
+    }
+    // The Seq-align report opens the database without its sequences.
+    let seqalign = formatter("8");
+    assert!(refused("blast_formatter", &seqalign, &dir.join("bn.nin")));
+    for name in ["bn.nsq", "bn.nhr", "bn.nni"] {
+        assert!(
+            !refused("blast_formatter", &seqalign, &dir.join(name)),
+            "{name}"
+        );
+        assert!(!web_reads(&seqalign, name), "Web {name}");
+    }
+    assert!(web_reads(&seqalign, "bn.nin"));
+    // A format that the formatter refuses ends the run before it opens the database.
+    for outfmt in ["19", "21"] {
+        let refused_format = formatter(outfmt);
+        assert!(
+            !refused("blast_formatter", &refused_format, &dir.join("bn.nin")),
+            "{outfmt}"
+        );
+        assert!(!web_reads(&refused_format, "bn.nin"), "Web {outfmt}");
+        assert!(web_reads(&refused_format, "a.asn"), "Web {outfmt}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -1192,6 +1268,8 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
             &["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"],
         );
     }
+    // The search looks the ids of its hits up in the id indexes that `prot_db` has.
+    write_volume_files(&dir, "prot_db", &["pni"]);
     let words: Vec<OsString> = vec![
         "-db".into(),
         dir.join("prot_db").into_os_string(),

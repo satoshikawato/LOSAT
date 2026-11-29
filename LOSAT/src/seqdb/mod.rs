@@ -1833,6 +1833,9 @@ impl SeqDb {
         path: &SearchPath,
         db_use: DbUse,
     ) -> DbReadPaths {
+        if !db_use.opens_database() {
+            return DbReadPaths::default();
+        }
         let mut recorded = Vec::new();
         let mut tree = match alias::resolve_in_recording(name, seqtype, path, Some(&mut recorded)) {
             Ok(tree) => tree,
@@ -1865,7 +1868,8 @@ impl SeqDb {
     /// resolution recorded and that a run of `db_use` can open ([`DbUse::resolved`]): the alias
     /// files' metadata, the masks ([`db_use::MaskUse::files`]: the `MASKLIST` GI-mask files and
     /// each volume's `.nog`, or each volume's columns), and the component files of each of
-    /// `volumes`. The id lists of
+    /// `volumes`, its id indexes as [`DbUse::reads_id_index`] tells from the files it has. A run
+    /// that opens no database ([`DbUse::opens_database`]) reads none of them. The id lists of
     /// the alias files (`GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look
     /// their ids up ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a
     /// version 5 volume is the one that its index file names ([`SeqDb::volume_lmdb_file`]), with
@@ -1913,7 +1917,18 @@ impl SeqDb {
         let (volume_read, lmdb_read) = (read(&VOLUME_EXTENSIONS), read(&LMDB_EXTENSIONS));
         for volume in volumes {
             push_mol_extensions(&mut files, volume, mol, &volume_read);
-            match Self::volume_lmdb_file(volume, seqtype) {
+            let lmdb_file = Self::volume_lmdb_file(volume, seqtype);
+            let version5 = matches!(lmdb_file, Ok(Some(_)));
+            let has = |ext: &str| {
+                let file = [volume.as_slice(), b".", mol, ext.as_bytes()].concat();
+                std::fs::metadata(path_of_bytes(&file)).is_ok_and(|meta| meta.is_file())
+            };
+            let id_indexes: Vec<&str> = ["si", "sd", "ni", "nd", "ti", "td"]
+                .into_iter()
+                .filter(|ext| db_use.reads_id_index(ext, version5, &has))
+                .collect();
+            push_mol_extensions(&mut files, volume, mol, &id_indexes);
+            match lmdb_file {
                 Ok(Some(lmdb)) => {
                     for ext in &lmdb_read {
                         files.insert(filter::lmdb_file_beside(&lmdb, ext));

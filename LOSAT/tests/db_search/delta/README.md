@@ -28,3 +28,7 @@ exception 37).
 PS13b R2 (2026-11-29) adds `deltatest_utf8` (a copy of `deltatest` whose OID 0 `.phr` title tag byte at offset 6 is
 re-encoded from ASN.1 `VisibleString` `0x1a` to `UTF8String` `0x0c`, like `../t5/phd_utf8`, to check NCBI's
 `Warning: (803.10) [deltablast]` post on domain databases).
+
+PSP1 (line PS, 2026-11-29) adds `q_psp1.faa` and `subj_psp1.faa` (random proteins, case c1628 of the item's corpus) for
+`db.dl.psp1.6.reject`: with `-window_size 0 -word_size 3 -threshold 2`, the PSSM search meets a one-hit alignment of
+negative length whose window passes the PSSM's last row.

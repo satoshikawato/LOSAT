@@ -650,15 +650,32 @@ impl ArchiveHandle {
         severity: i32,
         text: &[u8],
     ) -> std::io::Result<()> {
+        let (written, muted) = self.write_unsaved(diagnostics, text);
+        if !muted {
+            self.with_state(|state| state.log.post(severity, text));
+        }
+        written
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1172
+    /// Writes `text`, which NCBI inserts into `cerr` itself, outside its diagnostics handler, to
+    /// `diagnostics` without saving it: the handler saves only its posts as the archive's messages
+    /// (`RunDiagnostics::cerr`).
+    pub fn write_cerr(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
+        self.write_unsaved(diagnostics, text).0
+    }
+
+    /// Writes `text` to `diagnostics` with the handle muted: the write and whether the handle was
+    /// muted before it.
+    fn write_unsaved(
+        &self,
+        diagnostics: &mut dyn Write,
+        text: &[u8],
+    ) -> (std::io::Result<()>, bool) {
         let muted = self.with_state(|state| std::mem::replace(&mut state.muted, true));
         let written = diagnostics.write_all(text);
-        self.with_state(|state| {
-            state.muted = muted;
-            if !muted {
-                state.log.post(severity, text);
-            }
-        });
-        written
+        self.with_state(|state| state.muted = muted);
+        (written, muted)
     }
 
     /// Whether messages are saved since the last archive.
@@ -1100,6 +1117,37 @@ impl Write for DiagTee<'_> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+/// A search program's diagnostics stream (standard error; with the BLAST archive, its `DiagTee`)
+/// with the archive whose messages the stream saves, typed by how NCBI writes each text: a post of
+/// its diagnostics handler (`post`), which the archive saves, or a text it inserts into `cerr`
+/// itself (`cerr`), which the archive never has. Both reach the stream in the order written.
+pub struct RunDiagnostics<'a> {
+    stream: &'a mut dyn Write,
+    archive: Option<&'a ArchiveHandle>,
+}
+
+impl<'a> RunDiagnostics<'a> {
+    /// `stream` of a run whose archive (`-outfmt 11`) is `archive` (`None`: no archive).
+    pub fn new(stream: &'a mut dyn Write, archive: Option<&'a ArchiveHandle>) -> Self {
+        Self { stream, archive }
+    }
+
+    /// A post of NCBI's diagnostics handler (`ERR_POST`, `LOG_POST`): each of its lines is a
+    /// message of the archive (`DiagTee`).
+    pub fn post(&mut self, text: &[u8]) -> std::io::Result<()> {
+        self.stream.write_all(text)
+    }
+
+    /// A text that NCBI writes with `cerr <<`: on the stream, not among the archive's messages
+    /// (`ArchiveHandle::write_cerr`).
+    pub fn cerr(&mut self, text: &[u8]) -> std::io::Result<()> {
+        match self.archive {
+            Some(handle) => handle.write_cerr(self.stream, text),
+            None => self.stream.write_all(text),
+        }
     }
 }
 

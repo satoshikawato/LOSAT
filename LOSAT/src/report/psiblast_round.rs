@@ -181,7 +181,7 @@ impl<'a> RoundSections<'a> {
             super::stored_source(self.subject_sources, s_idx),
             self.parsed(s_idx),
             true,
-            self.thrown(s_idx).is_some(),
+            self.loads.describes_thrown(s_idx as usize),
         )
     }
 
@@ -543,7 +543,7 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                self.parsed_subjects,
+                (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })

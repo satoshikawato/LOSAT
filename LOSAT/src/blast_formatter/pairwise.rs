@@ -1409,7 +1409,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, &[], is_query),
+            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query),
         )
         .map_err(io_error)?
     } else {

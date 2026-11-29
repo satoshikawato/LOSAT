@@ -7313,11 +7313,13 @@ impl HitLoads {
         let state = std::cell::RefCell::new(vec![None::<Read>; reads.hits.len()]);
         // The hits whose read threw before a later one gave a sequence: the description line
         // wrote the line of NCBI's `catch`, the alignment the other sequence's record
-        // (`Described::Thrown`).
-        let threw = std::cell::RefCell::new(vec![false; reads.hits.len()]);
+        // (`Described::Thrown`). Few hits throw or show another sequence: sets, not a slot per hit.
+        let threw = std::cell::RefCell::new(std::collections::HashSet::new());
         let walk = std::cell::RefCell::new(walk);
-        // The Bioseq of each hit's load: its sequence and line (`ScopeWalk::load_place`).
-        let places = std::cell::RefCell::new(vec![None; reads.hits.len()]);
+        // The Bioseq of each hit's load: its sequence and line (`ScopeWalk::load_place`), kept
+        // only where the report notes its rows (`EndsAtAlignment`, `note_rows` below).
+        let rows = matches!(run.after, AfterThrow::EndsAtAlignment { .. });
+        let places = std::cell::RefCell::new(vec![None; if rows { reads.hits.len() } else { 0 }]);
         // A read of the hit `hit` where the report reaches it, in the report's order: a hit that
         // threw at a read before is looked up again (a holder may have been loaded since).
         let read = |hit: usize| {
@@ -7328,7 +7330,9 @@ impl HitLoads {
             let now = match first(hit) {
                 Some(subject) => {
                     let (load, place) = walk.borrow_mut().load_place(subject);
-                    places.borrow_mut()[hit] = place;
+                    if let Some(slot) = places.borrow_mut().get_mut(hit) {
+                        *slot = place;
+                    }
                     match load {
                         HitLoad::Shown(shown) => Read::Shown(shown),
                         HitLoad::Throws if subject.lookup_throws().is_some() => Read::Throws,
@@ -7338,7 +7342,7 @@ impl HitLoads {
                 None => Read::Loads,
             };
             if matches!(now, Read::Throws) {
-                threw.borrow_mut()[hit] = true;
+                threw.borrow_mut().insert(hit);
             }
             state[hit] = Some(now);
             now
@@ -7347,14 +7351,17 @@ impl HitLoads {
         // where the load gave the subject itself `ScopeWalk::display`, where it gave another
         // sequence `ScopeWalk::display_held` (`titles`: the line whose title it writes).
         let displayed = std::cell::RefCell::new(vec![false; reads.hits.len()]);
-        let titles = std::cell::RefCell::new(vec![None::<Option<u32>>; reads.hits.len()]);
+        let titles =
+            std::cell::RefCell::new(std::collections::HashMap::<usize, Option<u32>>::new());
         let describe = |hit: usize| {
             let now = read(hit);
             if let (Read::Shown(shown), Some(subject)) = (now, first(hit)) {
-                if titles.borrow()[hit].is_none() {
+                if !titles.borrow().contains_key(&hit) {
                     let line =
                         described_line(&mut walk.borrow_mut(), subject, shown, holder_record);
-                    titles.borrow_mut()[hit] = line;
+                    if let Some(line) = line {
+                        titles.borrow_mut().insert(hit, line);
+                    }
                 }
                 return now;
             }
@@ -7404,7 +7411,7 @@ impl HitLoads {
                 ended.set(end.is_some());
             }
         }
-        if matches!(run.after, AfterThrow::EndsAtAlignment { .. }) {
+        if rows {
             let state = state.borrow();
             let places = places.borrow();
             self.note_rows(
@@ -7438,10 +7445,10 @@ impl HitLoads {
                 (Some(Read::Shown(shown)), Some((&first, copies))) => {
                     self.shown.insert(first, shown);
                     self.note_shown(first, shown, loaded);
-                    if let Some(line) = titles.borrow()[hit] {
+                    if let Some(&line) = titles.borrow().get(&hit) {
                         self.note_described(first, line.map(Described::Line));
                     }
-                    if threw.borrow()[hit] {
+                    if threw.borrow().contains(&hit) {
                         self.note_described(first, Some(Described::Thrown));
                     }
                     loaded.insert(first);
@@ -7715,9 +7722,11 @@ impl HitLoads {
         aligned: impl Iterator<Item = (usize, Option<HandleKey>, AnchoredRow)>,
         bulk: bool,
     ) {
-        type Rows = Vec<(usize, Option<HandleKey>, AnchoredRow)>;
-        let mut bioseqs: std::collections::HashMap<(u32, u32, HandleKey), Rows> =
-            Default::default();
+        // The rows of each Bioseq: one flat list sorted by Bioseq, not a list per Bioseq (a section
+        // of 200,000 subjects has as many Bioseqs, nearly all of one row, which only a held
+        // subject or a copy makes count).
+        type Row = (usize, Option<HandleKey>, AnchoredRow);
+        let mut bioseqs: Vec<((u32, u32, HandleKey), Row)> = Vec::new();
         // The sequences of own loads whose line LOSAT does not know, and whether one by one an own
         // load's sequence is not known (its Bioseq may be any held subject's).
         let mut unsure = std::collections::HashSet::new();
@@ -7737,7 +7746,7 @@ impl HitLoads {
                 }
             };
             match bioseq {
-                Some(bioseq) => bioseqs.entry(bioseq).or_default().push((key, handle, row)),
+                Some(bioseq) => bioseqs.push((bioseq, (key, handle, row))),
                 None if matches!(row, AnchoredRow::Shown(_)) => {
                     // No handle in the prefetch: a blob of its own; one by one: LOSAT does not
                     // know the Bioseq.
@@ -7746,24 +7755,26 @@ impl HitLoads {
                 None => {}
             }
         }
-        // One by one, the sequences that some own load of the query gives: a subject held by
-        // another of their Bioseqs keeps a row of its own where they are in the section too.
-        let owned: std::collections::HashSet<u32> = bioseqs
-            .iter()
-            .filter(|(_, rows)| {
-                rows.iter()
-                    .any(|(_, _, row)| matches!(row, AnchoredRow::Own { .. }))
-            })
-            .map(|(&(sequence, _, _), _)| sequence)
-            .collect();
-        for ((sequence, _, _), mut rows) in bioseqs {
-            let held = rows
+        bioseqs.sort_unstable_by_key(|&(bioseq, (key, ..))| (bioseq, key));
+        // One by one, whether some own load of the query gives the sequence `sequence`: a subject
+        // held by another of its Bioseqs keeps a row of its own where it is in the section too
+        // (the Bioseqs of one sequence are next to each other in `bioseqs`).
+        let owned = |sequence: u32| {
+            let from = bioseqs.partition_point(|&((at, ..), _)| at < sequence);
+            bioseqs[from..]
                 .iter()
-                .any(|(_, _, row)| matches!(row, AnchoredRow::Shown(_)));
-            if !held && rows.len() < 2 {
+                .take_while(|&&((at, ..), _)| at == sequence)
+                .any(|(_, (_, _, row))| matches!(row, AnchoredRow::Own { .. }))
+        };
+        for group in bioseqs.chunk_by(|one, other| one.0 == other.0) {
+            let sequence = group[0].0 .0;
+            let held = group
+                .iter()
+                .any(|(_, (_, _, row))| matches!(row, AnchoredRow::Shown(_)));
+            if !held && group.len() < 2 {
                 continue;
             }
-            rows.sort_unstable_by_key(|&(key, ..)| key);
+            let rows: Vec<Row> = group.iter().map(|&(_, row)| row).collect();
             let unknown = held && !bulk && (unknown_own || unsure.contains(&sequence));
             let joined = Self::bioseq_row(&rows, bulk, unknown);
             // The row's own subject keeps its row; one by one, a held subject that no other
@@ -7772,7 +7783,7 @@ impl HitLoads {
             // is there the row of the first subject of that Bioseq that the section shows,
             // its own where it is the only one, `pairwise::anchored_section_row`). The copies
             // of the row's own subject join it where it is known.
-            let noted = bulk || joined.is_none() || rows.len() > 1 || owned.contains(&sequence);
+            let noted = bulk || joined.is_none() || rows.len() > 1 || owned(sequence);
             for (key, _, row) in rows {
                 match (row, joined) {
                     (AnchoredRow::Shown(_), _) if noted => self.note_row(key, joined),

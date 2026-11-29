@@ -62,6 +62,31 @@ pub struct PairwiseConfig {
     /// (`query_anchored::write_unreadable_section`).
     /// `None` for every other report.
     pub unreadable_query: Option<UnreadableQuery>,
+    /// The line that starts each query's report (`SectionHeading`): deltablast's domain search
+    /// section (`-show_domain_hits`); `None` otherwise (psiblast's first round then writes its
+    /// round's heading, `BlastpSections::head`).
+    pub section: Option<SectionHeading>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
+/// The line before a result set's outfmt 0 report (`PrintOneResultSet`): `Results from domain
+/// search` for deltablast's report of a query's domain search (`-show_domain_hits`), `Results
+/// from round N` for a round of psiblast's or deltablast's rounds. The tabular formats write
+/// neither.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SectionHeading {
+    Round(u32),
+    DomainSearch,
+}
+
+impl SectionHeading {
+    /// Writes the heading's line.
+    pub fn write<W: Write + ?Sized>(self, writer: &mut W) -> io::Result<()> {
+        match self {
+            SectionHeading::Round(number) => writeln!(writer, "Results from round {number}"),
+            SectionHeading::DomainSearch => writeln!(writer, "Results from domain search"),
+        }
+    }
 }
 
 impl Default for PairwiseConfig {
@@ -75,6 +100,7 @@ impl Default for PairwiseConfig {
             view: PairwiseView::Pairwise,
             html: None,
             unreadable_query: None,
+            section: None,
         }
     }
 }
@@ -275,24 +301,6 @@ impl PairwiseConfig {
     }
 }
 
-/// `write_prolog`'s `html` of a report of `-html` links `links` (`None`: the plain report): the
-/// links and the sink of the report's posts (`QueryWarnings::html_posts_sink`: the run's
-/// diagnostics), which a `-html` report of outfmt 0 to 4 gets at any place among the run's
-/// formats (`query_warnings::report_posts`, `ReportFormat::writes_html_links`). One without them
-/// is LOSAT's internal error (its posts would be lost).
-pub(crate) fn html_with_diagnostics<'w>(
-    links: Option<&'w super::html_ids::HtmlLinks>,
-    warnings: Option<&'w mut super::query_warnings::QueryWarnings<'_>>,
-) -> io::Result<Option<(&'w super::html_ids::HtmlLinks, &'w mut dyn Write)>> {
-    match (links, warnings) {
-        (None, _) => Ok(None),
-        (Some(links), Some(warnings)) => Ok(Some((links, warnings.html_posts_sink()))),
-        (Some(_), None) => Err(io::Error::other(
-            super::query_warnings::HTML_POSTS_WITHOUT_WARNINGS,
-        )),
-    }
-}
-
 impl PairwiseConfig {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1525-1528
     /// Whether the report is TBLASTX's (`m_Program` is "tblastx"): the sorts and the description
@@ -374,9 +382,10 @@ pub struct PairwiseHit {
     /// description table's "Max ident" (`hit_sort::HspScores`). It can differ from `hit.num_ident`,
     /// the identities of the displayed rows: TBLASTN's engine counts a SEG-masked query letter
     /// as a mismatch; BLASTP's display recount (pyrrolysine, stored gap characters), BLASTX's and
-    /// TBLASTX's rows translated by the display's tables count others. Every count is at least
-    /// 0, so every Seq-align carries it.
-    pub(crate) seqalign_num_ident: usize,
+    /// TBLASTX's rows translated by the display's tables count others. When an archive's Seq-align
+    /// carries no `num_ident` score, `blast_formatter` stores `-1` (`seqalign_read::Scores` default);
+    /// `hit_sort::HspScores` and Max ident read it as signed.
+    pub(crate) seqalign_num_ident: i64,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
     /// Program-specific report edge marker packed into one byte so `PairwiseHit` stays at 376
@@ -473,7 +482,10 @@ impl PairwiseHit {
             gaps: self.gaps.unwrap_or_else(|| self.hit.gap_letters()),
             gap_opens: self.hit.gapopen,
         }
-        .within_query_range(self.hit.gap_info.as_deref().unwrap_or_default())
+        .within_query_range_for_score(
+            self.hit.gap_info.as_deref().unwrap_or_default(),
+            self.hit.raw_score,
+        )
     }
 }
 
@@ -698,7 +710,7 @@ impl From<Hit> for PairwiseHit {
             subject_stored_gaps: Vec::new(),
             query_stored_gaps: Vec::new(),
             query_case: Default::default(),
-            seqalign_num_ident,
+            seqalign_num_ident: seqalign_num_ident as i64,
             edge: PairwiseEdge::Normal,
         }
     }
@@ -719,6 +731,29 @@ pub struct BlastpPairwiseQuery {
     /// Whether every query of the query's batch is invalid, so NCBI did not search the
     /// batch (local_blast.cpp:177-207: -1 parameters and no Seq-align set).
     pub batch_skipped: bool,
+}
+
+impl BlastpPairwiseQuery {
+    /// The footer's values of the query: `report_ancillary` where the caller has the object's
+    /// footer whole (blast_formatter's of an archive, `Ancillary::of_archive`), else the search's
+    /// of its blocks, the report's gapped block `gapped_karlin` and Gumbel block `gumbel`, in a
+    /// gapped search where `gapped`.
+    fn footer(
+        &self,
+        report_ancillary: Option<&Ancillary>,
+        gapped_karlin: KarlinParams,
+        gumbel: Option<BlastGumbelBlk>,
+        gapped: bool,
+    ) -> Ancillary {
+        report_ancillary.copied().unwrap_or_else(|| {
+            Ancillary::of_search(
+                Some((self.ungapped_karlin, gapped_karlin)),
+                gumbel,
+                gapped,
+                self.effective_search_space,
+            )
+        })
+    }
 }
 
 /// NCBI BLASTP pairwise run-level footer/header data.
@@ -754,6 +789,11 @@ pub struct BlastpPairwiseReport {
     /// `m_NumDescriptions` and `m_NumAlignments`).
     pub num_descriptions: usize,
     pub num_alignments: usize,
+    /// The footer's values where the caller has them whole for the report (`blast_formatter`'s of
+    /// an archive, `Ancillary::of_archive`); `None` for the search programs, which compute each
+    /// query's footer from its own Karlin-Altschul fields (`BlastpPairwiseQuery::footer`). Kept on
+    /// the run-level report (boxed) rather than per query so search query vectors pay zero bytes.
+    pub ancillary: Option<Box<Ancillary>>,
 }
 
 /// One database of a `-db` list as the reports show it (NCBI's `SDbInfo` of a BLAST
@@ -800,6 +840,10 @@ pub struct PairwiseDatabase {
     /// The databases in the order of the list, a name given twice twice: the blocks of the
     /// epilog.
     pub databases: Vec<DatabaseInfo>,
+    /// deltablast `-show_domain_hits`: the domain database (`-rpsdb`, NCBI's `m_DomainDbInfo`),
+    /// whose report the prolog and the epilog show before this one's
+    /// (`write_blast_database_header`, `write_final_database_block`); `None` elsewhere.
+    pub domain: Option<Arc<PairwiseDatabase>>,
 }
 
 impl PairwiseDatabase {
@@ -829,6 +873,7 @@ impl PairwiseDatabase {
                 })
                 .is_none(),
             databases,
+            domain: None,
         }
     }
 }
@@ -1827,14 +1872,15 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
     }
 }
 
-/// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP of a
-/// linked set of n > 1 HSPs
-/// (`sum_n`, `BlastHSP::num`), else `Expect` (showalign.cpp:3593-3598, cited at
+/// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP whose
+/// Seq-align has the "sum_n" score n above 0 (`PairwiseHit::sum_n`: the searches give it for a
+/// linked set of n > 1 HSPs, as their Seq-aligns hold it, blast_seqalign.cpp:1180-1182; an
+/// archive's Seq-align may hold any value), else `Expect` (showalign.cpp:3593-3598, cited at
 /// `write_hsp_info`).
 #[inline]
 fn expect_label(sum_n: Option<i32>) -> String {
     sum_n
-        .filter(|&count| count > 1)
+        .filter(|&count| count > 0)
         .map_or_else(|| "Expect".to_string(), |count| format!("Expect({count})"))
 }
 
@@ -1862,26 +1908,20 @@ pub fn write_hsp_info<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3598
     // An HSP of a linked set (psiblast's `-sum_stats true`) has its "sum_n" score, the set's size.
     let expect = expect_label(hit.sum_n);
-    // psiblast's first round has blastp's methods; rpsblast's redo marks its HSPs likewise.
-    if matches!(config.program.as_str(), "blastp" | "psiblast" | "rpsblast") {
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
-        let method = match hit.comp_adjust_method {
-            Some(1) => ", Method: Composition-based stats.",
-            Some(2) => ", Method: Compositional matrix adjust.",
-            _ => "",
-        };
-        writeln!(
-            writer,
-            " Score = {} bits ({}),  {} = {}{}",
-            bit_score_str, h.raw_score, expect, evalue_str, method
-        )?;
-    } else {
-        writeln!(
-            writer,
-            " Score = {} bits ({}),  {} = {}",
-            bit_score_str, h.raw_score, expect, evalue_str
-        )?;
-    }
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3600-3603
+    // The method of the HSP's "comp_adjustment_method" score, whatever the program: the searches
+    // give one only where their Seq-aligns hold it (blastp's, psiblast's first round, deltablast's,
+    // rpsblast's redo; BLASTN gives none), blast_formatter where the archive's Seq-align holds it.
+    let method = match hit.comp_adjust_method {
+        Some(1) => ", Method: Composition-based stats.",
+        Some(2) => ", Method: Compositional matrix adjust.",
+        _ => "",
+    };
+    writeln!(
+        writer,
+        " Score = {} bits ({}),  {} = {}{}",
+        bit_score_str, h.raw_score, expect, evalue_str, method
+    )?;
     write_hsp_identities(writer, hit, config)
 }
 
@@ -2104,12 +2144,27 @@ fn write_alignment_with_sequences<W: Write, D: RowDecoration>(
     let [query_span, subject_span] = row_spans(ops, [q_chars.len(), s_chars.len()]);
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
     // The rows may carry lowercase masking, which NCBI applies only when it prints a
     // row (showalign.cpp:2495-2521), so they are compared without case, and the protein
     // middle line shows the uppercase residue; a PSSM query's Bioseq letters compare as they are
-    // (`row_letters::QueryCase`).
+    // (`row_letters::QueryCase`), and a row's end gaps are spaces (`query_span`, `subject_span`).
     let compared = query_case.compared_letters();
+    let has_end_gaps = query_span != (0, q_chars.len()) || subject_span != (0, s_chars.len());
     let write_middle = |writer: &mut W, columns: std::ops::Range<usize>| {
+        if has_end_gaps {
+            return write_middle_end_gaps(
+                writer,
+                &q_chars,
+                &s_chars,
+                columns,
+                query_span,
+                subject_span,
+                compared,
+                nucleotide,
+                config.protein_matrix,
+            );
+        }
         let middle = q_chars[columns.clone()]
             .iter()
             .zip(s_chars[columns].iter())
@@ -2617,11 +2672,73 @@ fn ascii_row_strings<'a>(
 /// remaining-gaps X1b-p). Only a Smith-Waterman alignment has end gaps (`-use_sw_tback`:
 /// `ALIGN_EX` runs from the Smith-Waterman start over a rectangle whose best path may start with
 /// a gap); an X-drop alignment starts and ends with a substitution.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2131-2155
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+/// Cold path of `write_alignment_with_sequences`'s middle line when either row has end gaps
+/// (rendered as spaces rather than `-` before comparison).
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn write_middle_end_gaps<W: Write>(
+    writer: &mut W,
+    q_chars: &[char],
+    s_chars: &[char],
+    columns: std::ops::Range<usize>,
+    query_span: (usize, usize),
+    subject_span: (usize, usize),
+    compared: &[u8; 256],
+    nucleotide: bool,
+    protein_matrix: ScoringMatrix,
+) -> io::Result<()> {
+    let start = columns.start;
+    let middle = q_chars[columns.clone()]
+        .iter()
+        .zip(s_chars[columns].iter())
+        .enumerate()
+        .map(|(offset, (&q, &s))| {
+            let col = start + offset;
+            let q = if col < query_span.0 || col >= query_span.1 {
+                ' '
+            } else {
+                char::from(compared[usize::from(q as u8)])
+            };
+            let s = if col < subject_span.0 || col >= subject_span.1 {
+                ' '
+            } else {
+                s.to_ascii_uppercase()
+            };
+            if nucleotide {
+                if q == s {
+                    '|'
+                } else {
+                    ' '
+                }
+            } else if q == s {
+                q
+            } else if is_positive_match(q, s, protein_matrix) {
+                '+'
+            } else {
+                ' '
+            }
+        });
+    write_buffered(writer, middle)
+}
+
+#[inline]
 fn row_spans(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
-    use super::serial::seqalign::row_end_gaps;
+    if !super::serial::seqalign::has_any_end_gaps(ops) {
+        return [(0, lens[0]), (0, lens[1])];
+    }
+    row_spans_end_gaps(ops, lens)
+}
+
+#[cold]
+#[inline(never)]
+fn row_spans_end_gaps(ops: &[GapEditOp], lens: [usize; 2]) -> [(usize, usize); 2] {
+    use super::serial::seqalign::{ops_span_len, row_end_gaps};
     [
-        row_end_gaps(ops, AlignRow::Query).span(lens[0]),
-        row_end_gaps(ops, AlignRow::Subject).span(lens[1]),
+        row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, lens[0])),
+        row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, lens[1])),
     ]
 }
 
@@ -2832,16 +2949,12 @@ fn write_prolog_endl(writer: &mut (impl ReportWrite + ?Sized)) -> io::Result<()>
 /// NCBI's `m_DisableKAStats` (blastn's matrix-only scoring, `BlastnIntro::matrix_only`): a
 /// blastn search then names `rmblastn` in the version line and writes RMBlast's reference, three
 /// lines with no line end after the last, in NCBI's four insertions, before the `NcbiEndl` pair;
-/// the references after it are blastn's. `NcbiEndl` is `std::endl`, which flushes in every NCBI
-/// program: each is a flush of NCBI's here, in every program and also in an `-html` prolog (line
-/// RG item T6a: the flush is where these bytes reach the device and where a failed write shows;
-/// line RG T4a2 review B4: blastp's `-html -out /dev/full` with `GETURL_DEBUG` wrote
-/// `REGISTRY: .ncbirc` before NCBI's write error). The references and the database lines after
-/// the pair stay in NCBI's buffer (`ReportStream`) until a post on `cerr` (tied to `cout`) or its
-/// buffer writes them, so `GETURL_DEBUG`'s `REGISTRY:` line, which is not a post
-/// (`QueryWarnings::html_stderr_line`), comes before them where both streams go to one pipe
-/// (line RG T4a2 fix round 2, review c C4: NCBI BLAST+ 2.17.0 after the version line's 159 bytes
-/// in every program, probes `T/t4/fix2/out/c4.*`).
+/// the references after it are blastn's. Every program (including blastp's driver and tblastn)
+/// writes its prolog before its search, for every sink. `NcbiEndl` is `std::endl`, which flushes
+/// in every NCBI program: each is a flush of NCBI's here, in every program and also in an `-html`
+/// prolog (line RG item T6a: the flush is where these bytes reach the device and where a failed
+/// write shows). The references and the database lines after the pair stay in NCBI's buffer
+/// (`ReportStream`) until a post on `cerr` (tied to `cout`) or its buffer writes them.
 /// `html`: the run's `-html` data (`html_ids::HtmlLinks`; `None`: the plain report) and the run's
 /// diagnostics: the HTML head and `<PRE>` (`HTML_PREFIX`) first, the version line in bold, and the
 /// references with their links, each with its own read of `./.ncbirc`, whose posts go to the
@@ -2897,14 +3010,14 @@ const HTML_PREFIX: &[u8] = b"<HTML>\n<HEAD><TITLE>BLAST Search Results</TITLE></
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2290-2292
 const HTML_SUFFIX: &[u8] = b"</PRE>\n</BODY>\n</HTML>\n";
 
-/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `rpsblast`, `phiblastp`
-/// (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or `blastp` for any
-/// other name (its tasks).
+/// NCBI's `m_Program` of a report of blastp's driver: `psiblast`, `deltablast`, `rpsblast`,
+/// `phiblastp` (PHI-BLAST's formatter: its version line and the Gapped BLAST reference), or
+/// `blastp` for any other name (its tasks).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:94
 pub(crate) fn blastp_family_program(program: &str) -> &str {
     match program {
-        "psiblast" | "rpsblast" | "phiblastp" => program,
+        "psiblast" | "deltablast" | "rpsblast" | "phiblastp" => program,
         _ => "blastp",
     }
 }
@@ -3109,13 +3222,20 @@ pub fn write_blastp_pairwise_prolog<W: ReportWrite>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:511-538
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:428-436
 /// The `Database:` lines of the prolog for the database of a `-db` search: the titles of the
 /// databases of its list joined with `; ` (`PairwiseDatabase::new`), wrapped at 68, then the
-/// summed counts and one blank line.
+/// summed counts and one blank line. Before them, the domain database's lines of deltablast's
+/// `-show_domain_hits` (`PairwiseDatabase::domain`), after two more blank lines and
+/// `Conserved Domain `.
 fn write_blast_database_header<W: ReportWrite>(
     writer: &mut W,
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
+    if let Some(domain) = database.domain.as_deref() {
+        write!(writer, "\n\nConserved Domain ")?;
+        write_blast_database_header(writer, domain)?;
+    }
     write!(writer, "Database: ")?;
     write_flatfile_wrapped(writer, &database.definition, 68)?;
     if let Some(first) = database.databases.first() {
@@ -3154,10 +3274,27 @@ fn write_masked_using<W: ReportWrite>(
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:541-574
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2255-2267
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2250-2267
 /// The database blocks of the epilog, one per database of the list, and the blank lines
-/// before the matrix line (as `write_final_database_report`).
+/// before the matrix line (as `write_final_database_report`). Before them, `Conserved Domain`
+/// and the blocks of the domain database of deltablast's `-show_domain_hits`
+/// (`PairwiseDatabase::domain`).
 fn write_final_database_block<W: ReportWrite>(
+    writer: &mut W,
+    database: &PairwiseDatabase,
+) -> io::Result<()> {
+    if let Some(domain) = database.domain.as_deref() {
+        write!(writer, "Conserved Domain")?;
+        write_epilog_databases(writer, domain)?;
+    }
+    write_epilog_databases(writer, database)?;
+    writeln!(writer)?;
+    writeln!(writer)
+}
+
+/// The epilog's block of each database of the list of `database`, each with a blank line after
+/// it (`write_final_database_block`).
+fn write_epilog_databases<W: ReportWrite>(
     writer: &mut W,
     database: &PairwiseDatabase,
 ) -> io::Result<()> {
@@ -3178,8 +3315,7 @@ fn write_final_database_block<W: ReportWrite>(
         )?;
         writeln!(writer)?;
     }
-    writeln!(writer)?;
-    writeln!(writer)
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:533-538
@@ -3232,6 +3368,26 @@ pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
     crate::cli::insert(writer, b"\nLength=")?;
     crate::cli::insert(writer, query_length.to_string().as_bytes())?;
     crate::cli::insert(writer, b"\n")
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1494
+/// The start of a query's report in outfmt 0 to 4 (`PrintOneResultSet`), the one writer of it:
+/// the result set's heading line (`section`: psiblast's and deltablast's `Results from round N`,
+/// deltablast's `Results from domain search`), two line feeds and the query's `Query=` block
+/// (`write_blastp_query_header`).
+pub(crate) fn write_query_preamble<W: Write + ?Sized>(
+    writer: &mut W,
+    section: Option<SectionHeading>,
+    query_title: &[u8],
+    query_length: usize,
+    html: bool,
+) -> io::Result<()> {
+    if let Some(section) = section {
+        section.write(writer)?;
+    }
+    writer.write_all(b"\n\n")?;
+    write_blastp_query_header(writer, query_title, query_length, html)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
@@ -3292,57 +3448,16 @@ fn write_blastp_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
     effective_search_space: i64,
     trailing: bool,
 ) -> io::Result<()> {
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478 (cited
-    // above): `kbp_gap` (the `Gapped` block) is printed only where the search made it; an
-    // ungapped search has neither it nor a Gumbel block.
-    let Some(gumbel) = gumbel.filter(|_| gapped) else {
-        return write_nucleotide_query_footer_spacing(
-            writer,
+    write_query_footer(
+        writer,
+        &Ancillary::of_search(
             Some((ungapped_karlin, gapped_karlin)),
+            gumbel,
             gapped,
             effective_search_space,
-            trailing,
-        );
-    };
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-    crate::report::ostream::ncbi_endl(writer)?;
-    // A block that the query's results do not keep (`stats::tables::ancillary_kept`) has no
-    // part in the footer.
-    if crate::stats::tables::ancillary_kept(ungapped_karlin.lambda) {
-        writeln!(writer, "Lambda      K        H        a         alpha")?;
-        write_ncbi_ka_field(writer, ungapped_karlin.lambda)?;
-        write_ncbi_ka_field(writer, ungapped_karlin.k)?;
-        write_ncbi_ka_field(writer, ungapped_karlin.h)?;
-        write_ncbi_ka_field(writer, gumbel.a_un)?;
-        write_ncbi_ka_field(writer, gumbel.alpha_un)?;
-        writeln!(writer)?;
-    }
-    writeln!(writer)?;
-    if crate::stats::tables::ancillary_kept(gapped_karlin.lambda) {
-        writeln!(writer, "Gapped")?;
-        writeln!(
-            writer,
-            "Lambda      K        H        a         alpha    sigma"
-        )?;
-        write_ncbi_ka_field(writer, gapped_karlin.lambda)?;
-        write_ncbi_ka_field(writer, gapped_karlin.k)?;
-        write_ncbi_ka_field(writer, gapped_karlin.h)?;
-        write_ncbi_ka_field(writer, gumbel.a)?;
-        write_ncbi_ka_field(writer, gumbel.alpha)?;
-        write_ncbi_ka_field(writer, gumbel.sigma)?;
-        writeln!(writer)?;
-    }
-    writeln!(writer)?;
-    writeln!(
-        writer,
-        "Effective search space used: {}",
-        effective_search_space
-    )?;
-    if trailing {
-        writeln!(writer)?;
-        writeln!(writer)?;
-    }
-    Ok(())
+        ),
+        trailing,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2266-2268
@@ -3463,9 +3578,9 @@ fn write_final_database_report<W: Write>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:387-441
 //
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1520-1589
-/// The report of `queries`: the prolog when `prolog` is set (EXPERIMENT (LOSAT_X_BPQBLOCK):
-/// false for the query blocks after the first of blastp's block search, whose first block wrote
-/// it), each query's section, and the epilog when `epilog` is set. `query_gapped_k` is
+/// The report of `queries`: each query's section and the epilog when `epilog` is set. The prolog
+/// is not part of it: the search writes it before the first query batch, as NCBI does
+/// (`write_blastp_pairwise_prolog`, the driver's `write_pairwise_prologs`). `query_gapped_k` is
 /// rpsblast's gapped K of each query's footer (`rps_search::engine::batch_gapped_k`), `None` for
 /// blastp and psiblast (the report's `gapped_karlin`).
 pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
@@ -3482,7 +3597,6 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
     warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
-    prolog: bool,
     epilog: bool,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
     loads: &crate::report::db_subject::HitLoads,
@@ -3502,7 +3616,6 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
         database,
         probe,
         warnings,
-        prolog,
         epilog,
         x_pool,
         None,
@@ -3513,9 +3626,9 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
 
 /// The queries `query_range` of a BLASTP pairwise report, whose `hits` are those queries' (the
 /// rows of a caller that makes them a window of queries at a time, as BLASTN's and TBLASTX's
-/// do, `x_pairwise_par::query_windows`): the prolog with the report's first query, the epilog
-/// with its last. `anchored`: the sequences of the query-anchored sections (`config.view` of
-/// outfmt 1 to 4; `None` for outfmt 0).
+/// do, `x_pairwise_par::query_windows`): the epilog with its last query (the prolog is the
+/// search's, `write_blastp_pairwise_report`). `anchored`: the sequences of the query-anchored
+/// sections (`config.view` of outfmt 1 to 4; `None` for outfmt 0).
 #[allow(clippy::too_many_arguments)]
 pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     hits: &[PairwiseHit],
@@ -3532,7 +3645,6 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
     mut warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
-    prolog: bool,
     epilog: bool,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
     anchored: Option<&dyn super::query_anchored::ReportSequences>,
@@ -3542,30 +3654,6 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
 ) -> io::Result<()> {
     let mut buffered = io::BufWriter::new(writer);
     let writer = &mut buffered;
-
-    if prolog && query_range.start == 0 {
-        write_prolog(
-            writer,
-            blastp_family_program(&config.program),
-            &report.version,
-            false,
-            false,
-            false,
-            html_with_diagnostics(config.html_links(), warnings.as_deref_mut())?,
-        )?;
-        // The prolog ends with one blank line; each query's preamble starts with two
-        // (blast_format.cpp:1491), after the query's warnings.
-        match database {
-            Some(database) => write_blast_database_header(writer, database)?,
-            None => write_blastp_database_header_spacing(
-                writer,
-                &report.database_name,
-                report.database_num_sequences,
-                report.database_total_letters,
-                1,
-            )?,
-        }
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -4153,24 +4241,23 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         place: super::query_warnings::ReportHook<'_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1476
         // psiblast's results carry their round (`PrintOneResultSet` with
         // `itr.GetIterationNumber()`, psiblast_app.cpp:283-285); LOSAT's psiblast runs its
-        // first round only.
-        if self.config.program == "psiblast" {
-            writeln!(writer, "Results from round 1")?;
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491
-        // Emit two blank lines before the query header.
-        writeln!(writer)?;
-        writeln!(writer)?;
+        // first round only here. deltablast's domain search section carries its own heading
+        // (`PairwiseConfig::section`).
+        let section = self
+            .config
+            .section
+            .or_else(|| (self.config.program == "psiblast").then_some(SectionHeading::Round(1)));
         // The title's bytes by query index (`query_name` is BLASTX's).
         let query_title = self
             .query_titles
             .get(q_idx)
             .map_or(&b""[..], |title| title.as_ref());
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            section,
             query_title,
             query.query_length,
             self.config.html.is_some(),
@@ -4191,13 +4278,14 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 writeln!(writer)?;
                 writeln!(writer, "Effective search space used: 0")?;
             } else {
-                write_blastp_query_footer_spacing(
+                write_query_footer(
                     writer,
-                    query.ungapped_karlin,
-                    self.gapped_karlin(q_idx),
-                    report.gumbel,
-                    report.gapped,
-                    query.effective_search_space,
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        self.gapped_karlin(q_idx),
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -4306,13 +4394,14 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         q_idx: usize,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
-        write_blastp_query_footer_spacing(
+        write_query_footer(
             writer,
-            query.ungapped_karlin,
-            self.gapped_karlin(q_idx),
-            self.report.gumbel,
-            self.report.gapped,
-            query.effective_search_space,
+            &query.footer(
+                self.report.ancillary.as_deref(),
+                self.gapped_karlin(q_idx),
+                self.report.gumbel,
+                self.report.gapped,
+            ),
             false,
         )
     }
@@ -4351,11 +4440,21 @@ pub struct BlastnPairwiseQuery {
     pub effective_search_space: i64,
 }
 
+impl BlastnPairwiseQuery {
+    /// The footer's values of the query (`report_ancillary`, else the search's of `karlin` in a
+    /// gapped search where `gapped`).
+    fn footer(&self, report_ancillary: Option<&Ancillary>, gapped: bool) -> Ancillary {
+        report_ancillary.copied().unwrap_or_else(|| {
+            Ancillary::of_search(self.karlin, None, gapped, self.effective_search_space)
+        })
+    }
+}
+
 /// Run-level data of the BLASTN pairwise report.
 #[derive(Debug, Clone)]
 pub struct BlastnPairwiseReport {
-    pub version: String,
-    /// The program line and references of the prolog (`-task megablast`, matrix-only scoring).
+    /// The task and its scoring (`BlastnIntro`), of which the report follows matrix-only scoring
+    /// (the prolog, which follows the rest too, is the search's: `write_blastn_pairwise_prolog`).
     pub intro: BlastnIntro,
     pub database_name: Vec<u8>,
     /// NCBI's `Int8` (`BlastpPairwiseReport::database_num_sequences`).
@@ -4385,9 +4484,6 @@ pub struct BlastnPairwiseReport {
     /// Whether NCBI's epilog (the database and statistics footer, `PrintEpilog`) ends the
     /// report.
     pub epilog: bool,
-    /// Whether the report starts with NCBI's prolog (`PrintProlog`); false when the caller
-    /// wrote it before the search, as NCBI does.
-    pub prolog: bool,
     /// The database sequences with parsed Seq-ids by subject index (empty without them): their
     /// descriptions and headings come from their definition lines (`db_subject::ParsedSubject`).
     pub parsed_subjects: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
@@ -4397,6 +4493,8 @@ pub struct BlastnPairwiseReport {
     /// The OIDs of a database search's listed subjects by subject index (`BL_ORD_ID:<oid>` for
     /// outfmt 0 `...alignment skipped` lines on unparsed database subjects); `None` for `-subject`.
     pub subject_oids: Option<Arc<[u32]>>,
+    /// The footer's values where the caller has them whole (`BlastpPairwiseReport::ancillary`).
+    pub ancillary: Option<Box<Ancillary>>,
 }
 
 /// The HSP of a subject's HSPs `hits` whose values the description table shows
@@ -5043,54 +5141,134 @@ fn write_blastn_description_table<W: Write>(
     )
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:451-478
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:472-480
-// Without a Gumbel block, PrintKAParameters (align_format_util.cpp:585-619) prints only
-// the Lambda, K and H columns. An invalid query has neither Karlin block (`karlin` is
-// `None`) and a search space of 0.
-/// The footer of a nucleotide query, with the two blank lines that follow it (the next
-/// query's preamble or the epilog) when `trailing`.
-fn write_nucleotide_query_footer_spacing<W: crate::report::ostream::ReportWrite>(
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_results.hpp:58-160
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:60-148
+/// NCBI's `CBlastAncillaryData` of one query as the footer prints it
+/// (`CBlastFormat::x_PrintOneQueryFooter`): the Karlin blocks that the results keep in the
+/// slots the footer reads, the Gumbel block, and the search space. The one value of every
+/// footer of the pairwise reports (`write_query_footer`); the search programs make it from
+/// their statistics (`of_search`), blast_formatter from the archive (`of_archive`).
+#[derive(Debug, Clone, Copy)]
+pub struct Ancillary {
+    /// The ungapped block (`GetUngappedKarlinBlock`), `None` where the results have none.
+    pub ungapped: Option<KarlinParams>,
+    /// The gapped block (`GetGappedKarlinBlock`), `None` where the results have none.
+    pub gapped: Option<KarlinParams>,
+    /// The Gumbel block (`GetGumbelBlock`): its columns follow each block's.
+    pub gumbel: Option<BlastGumbelBlk>,
+    /// `GetSearchSpace`.
+    pub search_space: i64,
+}
+
+impl Ancillary {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:72-115
+    /// The search's constructor of the query whose Karlin blocks are `karlin` (ungapped,
+    /// gapped; `None` for an invalid query, which has neither) in a gapped search (`gapped`):
+    /// a block whose Lambda is below 0 is left out (`stats::tables::ancillary_kept`), an
+    /// ungapped search has no gapped block and no Gumbel block, a gapped one the Gumbel block
+    /// `gumbel` where the program makes it.
+    pub fn of_search(
+        karlin: Option<(KarlinParams, KarlinParams)>,
+        gumbel: Option<BlastGumbelBlk>,
+        gapped: bool,
+        search_space: i64,
+    ) -> Self {
+        let kept = |block: KarlinParams| {
+            crate::stats::tables::ancillary_kept(block.lambda).then_some(block)
+        };
+        Ancillary {
+            ungapped: karlin.and_then(|(ungapped, _)| kept(ungapped)),
+            gapped: karlin
+                .filter(|_| gapped)
+                .and_then(|(_, gapped_block)| kept(gapped_block)),
+            gumbel: gumbel.filter(|_| gapped && karlin.is_some()),
+            search_space,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-148
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2238-2250
+    /// The formatter's constructor (`GetResultSet` of an archive): both blocks as the archive
+    /// gives them (`(lambda, K, H)`, 0 where it has none of the kind), whatever their values,
+    /// and no Gumbel block. In the Psi slots where the run's task is psiblast; a footer that
+    /// reads the other slots (`psi_slots_read` differs from `psi_task`: a deltablast archive
+    /// without the psiblast parameters) finds none.
+    pub fn of_archive(
+        ungapped: (f64, f64, f64),
+        gapped: (f64, f64, f64),
+        search_space: i64,
+        psi_task: bool,
+        psi_slots_read: bool,
+    ) -> Self {
+        let block = |(lambda, k, h): (f64, f64, f64)| KarlinParams {
+            lambda,
+            k,
+            h,
+            alpha: 0.0,
+            beta: 0.0,
+        };
+        let found = psi_task == psi_slots_read;
+        Ancillary {
+            ungapped: found.then(|| block(ungapped)),
+            gapped: found.then(|| block(gapped)),
+            gumbel: None,
+            search_space,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:444-478
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:585-619
+/// `x_PrintOneQueryFooter` of `ancillary`: the first `NcbiEndl` (a flush), each block present
+/// (`PrintKAParameters`, with the Gumbel block's columns where it has one), the search space,
+/// and the two blank lines that follow it (the next query's preamble or the epilog) when
+/// `trailing`.
+fn write_query_footer<W: crate::report::ostream::ReportWrite>(
     writer: &mut W,
-    karlin: Option<(KarlinParams, KarlinParams)>,
-    gapped: bool,
-    effective_search_space: i64,
+    ancillary: &Ancillary,
     trailing: bool,
 ) -> io::Result<()> {
-    // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
     crate::report::ostream::ncbi_endl(writer)?;
-    // (A block that the results do not keep is not written, `stats::tables::ancillary_kept`.)
-    if let Some((ungapped, _)) =
-        karlin.filter(|(ungapped, _)| crate::stats::tables::ancillary_kept(ungapped.lambda))
-    {
-        writeln!(writer, "Lambda      K        H")?;
+    if let Some(ungapped) = ancillary.ungapped {
+        match ancillary.gumbel {
+            Some(_) => writeln!(writer, "Lambda      K        H        a         alpha")?,
+            None => writeln!(writer, "Lambda      K        H")?,
+        }
         write_ncbi_ka_field(writer, ungapped.lambda)?;
         write_ncbi_ka_field(writer, ungapped.k)?;
         write_ncbi_ka_field(writer, ungapped.h)?;
+        if let Some(gumbel) = ancillary.gumbel {
+            write_ncbi_ka_field(writer, gumbel.a_un)?;
+            write_ncbi_ka_field(writer, gumbel.alpha_un)?;
+        }
         writeln!(writer)?;
     }
     writeln!(writer)?;
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1130-1159
-    // An ungapped search has no gapped Karlin block (`kbp_gap` is not made).
-    if let Some((_, gapped_block)) = karlin
-        .filter(|_| gapped)
-        .filter(|(_, gapped_block)| crate::stats::tables::ancillary_kept(gapped_block.lambda))
-    {
+    if let Some(gapped_block) = ancillary.gapped {
         writeln!(writer, "Gapped")?;
-        writeln!(writer, "Lambda      K        H")?;
+        match ancillary.gumbel {
+            Some(_) => writeln!(
+                writer,
+                "Lambda      K        H        a         alpha    sigma"
+            )?,
+            None => writeln!(writer, "Lambda      K        H")?,
+        }
         write_ncbi_ka_field(writer, gapped_block.lambda)?;
         write_ncbi_ka_field(writer, gapped_block.k)?;
         write_ncbi_ka_field(writer, gapped_block.h)?;
+        if let Some(gumbel) = ancillary.gumbel {
+            write_ncbi_ka_field(writer, gumbel.a)?;
+            write_ncbi_ka_field(writer, gumbel.alpha)?;
+            write_ncbi_ka_field(writer, gumbel.sigma)?;
+        }
         writeln!(writer)?;
     }
     writeln!(writer)?;
     writeln!(
         writer,
         "Effective search space used: {}",
-        effective_search_space
+        ancillary.search_space
     )?;
-    // The two blank lines of the next query's preamble or of the epilog
-    // (blast_format.cpp:1491, 2249).
     if trailing {
         writeln!(writer)?;
         writeln!(writer)?;
@@ -5191,8 +5369,9 @@ pub fn write_blastn_pairwise_prolog<W: ReportWrite>(
 ///
 /// `hits` is the final hit list of those queries in its order (queries in input order, then
 /// subjects and HSPs in result order); each hit's index in it identifies it to the probe. The
-/// prolog comes with the first query of `queries`, the epilog with the last: the reports of
-/// consecutive ranges written in turn are the report of all of them.
+/// epilog comes with the last query of `queries`: the reports of consecutive ranges written in
+/// turn are the report of all of them. The prolog is not part of it: the search writes it before
+/// the first query batch, as NCBI does (`write_blastn_pairwise_prolog`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
 // Kept out of line: this runs only for outfmt 0 or hit records, and inlining it into the
@@ -5208,7 +5387,7 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     subject_titles: &[Arc<[u8]>],
     report: &BlastnPairwiseReport,
     probe: Option<&mut FormatProbe<'_>>,
-    mut warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
+    warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
     anchored: Option<&dyn super::query_anchored::ReportSequences>,
     // The rows' masks of `hits` under `-html` (`HtmlRowMasks`; `None` without).
@@ -5218,21 +5397,8 @@ pub fn write_blastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     let mut buffered = io::BufWriter::new(writer);
     let writer = &mut buffered;
 
-    // The prolog with the report's first query, the epilog with its last (`query_range` is all of
-    // `queries`, or one window of a caller that makes the rows a window at a time,
-    // `x_pairwise_par::query_windows`).
-    if report.prolog && query_range.start == 0 {
-        write_blastn_pairwise_prolog(
-            writer,
-            &report.version,
-            report.intro,
-            &report.database_name,
-            report.database_num_sequences,
-            report.database_total_letters,
-            report.database.as_ref(),
-            html_with_diagnostics(config.html_links(), warnings.as_deref_mut())?,
-        )?;
-    }
+    // The epilog with the report's last query (`query_range` is all of `queries`, or one window
+    // of a caller that makes the rows a window at a time, `x_pairwise_par::query_windows`).
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
         if let Some(bucket) = (hit.hit.q_idx as usize)
@@ -5316,10 +5482,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         place: super::query_warnings::ReportHook<'_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1491
-        writer.write_all(b"\n\n")?;
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            None,
             &query.query_name,
             query.query_length,
             self.config.html.is_some(),
@@ -5333,11 +5498,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else {
-                write_nucleotide_query_footer_spacing(
+                write_query_footer(
                     writer,
-                    query.karlin,
-                    report.gapped,
-                    query.effective_search_space,
+                    &query.footer(report.ancillary.as_deref(), report.gapped),
                     false,
                 )?;
             }
@@ -5518,11 +5681,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             return Ok(());
         }
         let query = &self.queries[q_idx];
-        write_nucleotide_query_footer_spacing(
+        write_query_footer(
             writer,
-            query.karlin,
-            self.report.gapped,
-            query.effective_search_space,
+            &query.footer(self.report.ancillary.as_deref(), self.report.gapped),
             false,
         )
     }
@@ -5593,7 +5754,6 @@ pub struct TblastxPairwiseQuery {
 /// Run-level data of the TBLASTX pairwise report.
 #[derive(Debug, Clone)]
 pub struct TblastxPairwiseReport {
-    pub version: String,
     pub database_name: Vec<u8>,
     /// NCBI's `Int8` (`BlastpPairwiseReport::database_num_sequences`).
     pub database_num_sequences: i64,
@@ -5611,9 +5771,6 @@ pub struct TblastxPairwiseReport {
     pub unsearched: Vec<bool>,
     /// Whether NCBI's epilog (`PrintEpilog`) ends the report.
     pub epilog: bool,
-    /// Whether the report starts with NCBI's prolog (`PrintProlog`); false when the caller
-    /// wrote it before the search, as NCBI does.
-    pub prolog: bool,
     /// The database sequences with parsed Seq-ids by subject index (empty without them), as
     /// BLASTN's (`BlastnPairwiseReport::parsed_subjects`).
     pub parsed_subjects: Vec<Option<Arc<crate::report::db_subject::ParsedSubject>>>,
@@ -5814,13 +5971,6 @@ fn write_tblastx_epilog<W: crate::report::ostream::ReportWrite>(
 /// A `double` written to a C++ stream with the default flags: `%g` with precision 6
 /// (`1e+06` for 1000000, `1.23457e+06` for 1234567).
 pub(crate) fn cpp_default_double(value: f64) -> String {
-    fn trim(text: &str) -> &str {
-        if text.contains('.') {
-            text.trim_end_matches('0').trim_end_matches('.')
-        } else {
-            text
-        }
-    }
     // glibc's `%g` keeps the sign of a zero (segmasker's `-locut -0` in `algo-options`).
     if value == 0.0 {
         return if value.is_sign_negative() { "-0" } else { "0" }.to_string();
@@ -5837,6 +5987,141 @@ pub(crate) fn cpp_default_double(value: f64) -> String {
         }
         .to_string();
     }
+    match g_of_shortest(value) {
+        Some(text) => text,
+        None => g_exact(value),
+    }
+}
+
+/// `%g` with precision 6 of a normal `value`, from the shortest decimal `S` that reads back as
+/// `value` (`{:e}`), where `S` decides it; `None` where it may not (`g_exact` decides). `S` and
+/// `value` lie in an interval of the decimals that read back as `value`, a few units of
+/// `value`'s 16th significant digit wide, in which no decimal has fewer digits than `S`. With at
+/// most 6 significant digits, `S` is the 6-digit decimal nearest `value`: `%g`'s. With 8 or more,
+/// no decimal of 7 digits or fewer lies between `value` and `S` (it would lie in the interval), so
+/// rounding either at its 6th digit gives the same digits, and neither is a midpoint of 6-digit
+/// decimals (a midpoint has 7 digits). With 7, `S` may be such a midpoint, which `value` itself
+/// lies above, on or below.
+fn g_of_shortest(value: f64) -> Option<String> {
+    if !value.is_normal() {
+        return None;
+    }
+    let mut shortest = Bytes32::default();
+    std::fmt::Write::write_fmt(&mut shortest, format_args!("{:e}", value.abs())).ok()?;
+    let text = shortest.bytes();
+    let e = text.iter().position(|&c| c == b'e')?;
+    let mut exponent: i32 = std::str::from_utf8(&text[e + 1..]).ok()?.parse().ok()?;
+    // The first 6 significant digits (0 past the last), the 7th, and how many there are.
+    let mut kept = [0u8; 6];
+    let mut seventh = 0;
+    let mut count = 0;
+    for &c in text[..e].iter().filter(|&&c| c != b'.') {
+        match count {
+            0..=5 => kept[count] = c - b'0',
+            6 => seventh = c - b'0',
+            _ => {}
+        }
+        count += 1;
+    }
+    if count == 7 {
+        return None;
+    }
+    // 8 digits or more: up from a 7th digit of 5 or more (one of 5 has nonzero digits after it).
+    if count > 7 && seventh >= 5 {
+        let mut i = 5;
+        loop {
+            if kept[i] < 9 {
+                kept[i] += 1;
+                break;
+            }
+            kept[i] = 0;
+            if i == 0 {
+                kept[0] = 1;
+                exponent += 1;
+                break;
+            }
+            i -= 1;
+        }
+    }
+    let digits = 6 - kept.iter().rev().take_while(|&&d| d == 0).count();
+    let mut out = Bytes32::default();
+    let digit = |i: usize| b'0' + kept[i];
+    if value < 0.0 {
+        out.push(b'-');
+    }
+    if !(-4..6).contains(&exponent) {
+        out.push(digit(0));
+        if digits > 1 {
+            out.push(b'.');
+            (1..digits).for_each(|i| out.push(digit(i)));
+        }
+        out.push(b'e');
+        out.push(if exponent < 0 { b'-' } else { b'+' });
+        // At least two digits (at most 308).
+        let magnitude = exponent.unsigned_abs();
+        let decimal = |d: u32| b'0' + (d % 10) as u8;
+        if magnitude >= 100 {
+            out.push(decimal(magnitude / 100));
+        }
+        out.push(decimal(magnitude / 10));
+        out.push(decimal(magnitude));
+    } else if exponent >= 0 {
+        let whole = exponent as usize + 1;
+        (0..whole).for_each(|i| out.push(digit(i)));
+        if digits > whole {
+            out.push(b'.');
+            (whole..digits).for_each(|i| out.push(digit(i)));
+        }
+    } else {
+        out.push(b'0');
+        out.push(b'.');
+        (1..-exponent).for_each(|_| out.push(b'0'));
+        (0..digits).for_each(|i| out.push(digit(i)));
+    }
+    std::str::from_utf8(out.bytes()).ok().map(String::from)
+}
+
+/// Up to 32 bytes of text kept on the stack (`g_of_shortest`): a double in `{:e}` or in `%g`.
+#[derive(Default)]
+struct Bytes32 {
+    bytes: [u8; 32],
+    len: usize,
+}
+
+impl Bytes32 {
+    fn bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    /// Appends `byte` (`%g` of a double has at most 13 bytes).
+    fn push(&mut self, byte: u8) {
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+}
+
+impl std::fmt::Write for Bytes32 {
+    fn write_str(&mut self, text: &str) -> std::fmt::Result {
+        let end = self.len + text.len();
+        self.bytes
+            .get_mut(self.len..end)
+            .ok_or(std::fmt::Error)?
+            .copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// `%g` with precision 6 of a finite `value` other than 0, by the exact conversions of `{:.5e}`
+/// and `{:.N}`.
+fn g_exact(value: f64) -> String {
+    fn trim(text: &str) -> &str {
+        if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            text
+        }
+    }
     let scientific = format!("{value:.5e}");
     let (mantissa, exponent) = scientific.split_once('e').expect("exponent");
     let exponent: i32 = exponent.parse().expect("exponent digits");
@@ -5852,9 +6137,10 @@ pub(crate) fn cpp_default_double(value: f64) -> String {
 ///
 /// `hits` is the final hit list of those queries in its order (queries in input order, then
 /// subjects and HSPs in result order); each hit's index in it identifies it to the probe. The
-/// prolog comes with the first query of `queries`, the epilog with the last: the reports of
-/// consecutive ranges written in turn are the report of all of them. The probe numbers the HSPs
-/// over the whole report, so a caller with a probe passes every query (`0..queries.len()`).
+/// epilog comes with the last query of `queries`: the reports of consecutive ranges written in
+/// turn are the report of all of them. The prolog is not part of it: the search writes it before
+/// the first query batch, as NCBI does (`write_tblastx_pairwise_prolog`). The probe numbers the
+/// HSPs over the whole report, so a caller with a probe passes every query (`0..queries.len()`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1589
 // Kept out of line: this runs only for outfmt 0.
@@ -5870,7 +6156,7 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     report: &TblastxPairwiseReport,
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
-    mut warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
+    warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
     x_pool: Option<&crate::utils::threading::SearchPool<'_>>,
     // The sequences of the query-anchored sections (outfmt 1 to 4, `config.view`; `None` for
     // outfmt 0).
@@ -5882,19 +6168,8 @@ pub fn write_tblastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     let mut buffered = io::BufWriter::new(writer);
     let writer = &mut buffered;
 
-    // The prolog with the report's first query, the epilog with its last (`query_range` is all of
-    // `queries`, or one window of a caller that makes the rows a window at a time).
-    if report.prolog && query_range.start == 0 {
-        write_tblastx_pairwise_prolog(
-            writer,
-            &report.version,
-            &report.database_name,
-            report.database_num_sequences,
-            report.database_total_letters,
-            database,
-            html_with_diagnostics(config.html_links(), warnings.as_deref_mut())?,
-        )?;
-    }
+    // The epilog with the report's last query (`query_range` is all of `queries`, or one window
+    // of a caller that makes the rows a window at a time).
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
         if let Some(bucket) = (hit.hit.q_idx as usize)
@@ -5978,10 +6253,9 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         place: super::query_warnings::ReportHook<'_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1491
-        writer.write_all(b"\n\n")?;
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            None,
             &query.query_name,
             query.query_length,
             self.config.html.is_some(),
@@ -6164,10 +6438,10 @@ pub fn write_tblastn_pairwise_prolog<W: ReportWrite>(
 /// `query_titles` and `subject_titles` are the title bytes of the records by query and
 /// subject index (`Query=`, the description table and the alignment headings; `subject_sources`
 /// the sources from which NCBI makes an empty stored title, `stored_source`); the
-/// `query_name` of `queries` is not read. `program` is the program line's name (`TBLASTN`, or
-/// `PSITBLASTN` with `-in_pssm`).
+/// `query_name` of `queries` is not read. The prolog is not part of it: the search writes it
+/// before the first query batch, as NCBI does (`write_tblastn_pairwise_prolog`,
+/// `tblastn_app::search`).
 pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
-    program: &str,
     hits: &[PairwiseHit],
     writer: &mut W,
     config: &PairwiseConfig,
@@ -6181,7 +6455,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
-    mut warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
+    warnings: Option<&mut super::query_warnings::QueryWarnings<'_>>,
     epilog: bool,
     anchored: Option<&dyn super::query_anchored::ReportSequences>,
     // The rows' masks of `hits` under `-html` (`HtmlRowMasks`; `None` without).
@@ -6202,28 +6476,6 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
         ));
     }
     let mut writer = io::BufWriter::new(writer);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:372-424:
-    write_prolog(
-        &mut writer,
-        program,
-        &report.version,
-        false,
-        false,
-        false,
-        html_with_diagnostics(config.html_links(), warnings.as_deref_mut())?,
-    )?;
-    // The prolog ends with one blank line; each query's preamble starts with two
-    // (blast_format.cpp:1491), after the query's warnings.
-    match database {
-        Some(database) => write_blast_database_header(&mut writer, database)?,
-        None => write_blastp_database_header_spacing(
-            &mut writer,
-            &report.database_name,
-            report.database_num_sequences,
-            report.database_total_letters,
-            1,
-        )?,
-    }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
     // Each hit keeps its index in `hits` (the final result order), which identifies it
@@ -6342,12 +6594,9 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         place: super::query_warnings::ReportHook<'_, W>,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491
-        // Emit two blank lines before the query header.
-        writeln!(writer)?;
-        writeln!(writer)?;
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            None,
             &self.query_titles[q_idx],
             query.query_length,
             self.config.html.is_some(),
@@ -6625,7 +6874,9 @@ fn write_tblastn_hsp_info<W: Write>(writer: &mut W, hit: &PairwiseHit) -> io::Re
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1180-1182:
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3595-3598:
-    let expect = expect_label(hit.sum_n);
+    // TBLASTN's and BLASTX's rows carry the HSP's `BlastHSP::num` (1 for an HSP of no linked
+    // set), whose Seq-align has a "sum_n" score only above 1.
+    let expect = expect_label(hit.sum_n.filter(|&num| num > 1));
     writeln!(
         writer,
         " Score = {} bits ({}),  {} = {}{}",
@@ -6978,11 +7229,9 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         place: super::query_warnings::ReportHook<'_, W>,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
-        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1491-1492
-        writeln!(writer)?;
-        writeln!(writer)?;
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            None,
             &query.query_name,
             query.query_length,
             self.config.html.is_some(),

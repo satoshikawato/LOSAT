@@ -52,8 +52,7 @@ fn subject_set_database_lines_print_totals_of_2_to_the_32_letters_or_more() {
 // (`ReportWrite::ncbi_flush`, line RG item T6a; line RG T4a1's review note N3 had kept each
 // program's flushes of dev): blastp's driver (blastp, psiblast, rpsblast), megablast and the
 // other blastn tasks, blastx, rpstblastn, tblastn (also with `-in_pssm`) and tblastx, the plain
-// prolog and the `-html` one (line RG T4a2 review B4: blastp's `-html -out /dev/full` with
-// `GETURL_DEBUG` wrote `REGISTRY: .ncbirc` before NCBI's write error).
+// prolog and the `-html` one.
 #[test]
 fn every_prolog_flushes_after_its_two_newlines() {
     /// Keeps what is written and the number of bytes written at each flush of NCBI's, and at
@@ -95,6 +94,7 @@ fn every_prolog_flushes_after_its_two_newlines() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let blastp = |program: &'static str| -> Prolog<'_> {
         Box::new(move |out: &mut Flushes, html: Html<'_>| {
@@ -1249,7 +1249,6 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         })
         .collect();
     let report = BlastnPairwiseReport {
-        version: "2.17.0+".to_string(),
         intro: BlastnIntro {
             megablast: true,
             indexed_megablast: false,
@@ -1270,11 +1269,25 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
         num_alignments: 250,
         unsearched: vec![false; queries.len()],
         epilog: true,
-        prolog: true,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
         subject_oids: None,
+        ancillary: None,
     };
+    // The prolog, which the search writes before the first query batch (`run`'s
+    // `write_pairwise_prologs`), then the reports.
+    let mut prolog = Vec::new();
+    write_blastn_pairwise_prolog(
+        &mut prolog,
+        "2.17.0+",
+        report.intro,
+        &report.database_name,
+        report.database_num_sequences,
+        report.database_total_letters,
+        None,
+        None,
+    )
+    .unwrap();
     // Query 0: subjects 1 (2 HSPs) and 2; query 1: no hits; queries 2 and 3: subject 1.
     let hits: Vec<PairwiseHit> = [(0, 1), (0, 1), (0, 2), (2, 1), (3, 1)]
         .into_iter()
@@ -1322,12 +1335,12 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
                 written
             };
             let whole = write(0..queries.len());
-            let text = String::from_utf8(whole.clone()).unwrap();
+            let text = String::from_utf8([prolog.as_slice(), &whole].concat()).unwrap();
             assert!(text.starts_with("BLASTN 2.17.0+"), "{text}");
             assert_eq!(text.matches("Query= ").count(), queries.len(), "{text}");
             assert!(text.contains("No hits found"), "{text}");
             for cuts in [vec![1], vec![2], vec![3], vec![1, 2, 3], vec![1, 3]] {
-                let mut joined = Vec::new();
+                let mut joined = prolog.clone();
                 let mut start = 0;
                 for end in cuts.into_iter().chain([queries.len()]) {
                     joined.extend(write(start..end));
@@ -1345,7 +1358,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
 /// no file for the id links.
 fn html_links_with(ncbirc: Option<&[u8]>) -> crate::report::html_ids::HtmlLinks {
     crate::report::html_ids::HtmlLinks {
-        registry: crate::report::formatter_registry::InitConfig::of("blastp", None, false).unwrap(),
+        registry: crate::report::formatter_registry::InitConfig::of("blastp", None).unwrap(),
         db_name: Vec::new(),
         nucleotide: false,
         ncbirc: crate::report::formatter_registry::FormatterNcbirc::of(
@@ -1894,6 +1907,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             show_linked_set_size: false,
             num_descriptions: 0,
             num_alignments: 1,
+            ancillary: None,
         };
         let config = PairwiseConfig {
             view,
@@ -1997,4 +2011,20 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
         [Some(0), Some(0), None]
     );
     assert_eq!(anchored_section_row(&group, aligned, 6, None), None);
+}
+
+#[test]
+fn pairwise_query_structs_stay_compact_without_archive_ancillary() {
+    // Archive-wide ancillary footer data lives boxed on the run-level report structs so search
+    // query vectors pay zero bytes per query (PR #1747 R2).
+    assert!(
+        std::mem::size_of::<BlastpPairwiseQuery>() <= 88,
+        "BlastpPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastpPairwiseQuery>()
+    );
+    assert!(
+        std::mem::size_of::<BlastnPairwiseQuery>() <= 128,
+        "BlastnPairwiseQuery grew to {} bytes",
+        std::mem::size_of::<BlastnPairwiseQuery>()
+    );
 }

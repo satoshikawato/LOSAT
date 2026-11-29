@@ -1,19 +1,21 @@
-//! `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` outside rpsbproc (line RG D3c-3d). A
-//! value that turns NCBI's check off (`NO`, `NEVER`, `DEFVALUE`, `DEFVALUE_ALWAYS`, in any case)
-//! makes NCBI BLAST+ 2.17.0 post the member as missing and go on where an input fails that check;
-//! LOSAT refuses the run there, after the output NCBI writes before its default error. Every other
-//! value, the other variable, and every input that passes the check run as without the variable
-//! (probes D3c-3d A, B and C: each input under each value, NCBI and LOSAT).
+//! `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` are ignored
+//! at any value (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 16): every program keeps
+//! NCBI BLAST+ 2.17.0's default ASN.1/XML data checks, producing the same exit status, stdout and
+//! stderr as when those variables are unset.
 
 use std::ffi::OsStr;
 use std::fmt::Debug;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const READ: &str = "SERIAL_VERIFY_DATA_READ";
 const GET: &str = "SERIAL_VERIFY_DATA_GET";
-const OFF_VALUES: [&str; 3] = ["NO", "never", "DefValue_Always"];
-const OFF_PAIRS: [(&str, &str); 2] = [(READ, "NO"), (GET, "NEVER")];
+const WRITE: &str = "SERIAL_VERIFY_DATA_WRITE";
+
+/// Representative values that change NCBI BLAST+'s checks (`NO`, `never`, `DefValue_Always`,
+/// `ALWAYS`) alongside keeping/unknown values (`YES`, `""`).
+const IGNORED_VALUES: [&str; 6] = ["NO", "never", "DefValue_Always", "ALWAYS", "YES", ""];
 
 /// A directory of its own for one test.
 fn temp_dir(tag: &str) -> PathBuf {
@@ -88,77 +90,34 @@ fn assert_same_as_unset<S: AsRef<OsStr> + Debug>(
     }
 }
 
-/// Checks `OFF_VALUES` of `variable`: each exits 1 with LOSAT's refusal suffix and either the
-/// exact stdout of `unset` (`!prefix_only`) or a non-empty prefix of it (`prefix_only`).
-fn assert_refused_values<S: AsRef<OsStr> + Debug>(
+/// Asserts that `variable` set to every value in [`IGNORED_VALUES`] produces the exact same
+/// `(status, stdout, stderr)` as when unset, without any refusal.
+fn assert_ignored<S: AsRef<OsStr> + Debug>(
     dir: &Path,
     args: &[S],
-    unset: &Output,
     variable: &str,
-    refused: &str,
-    prefix_only: bool,
+    expect_ok: bool,
+    reset: &dyn Fn(),
 ) {
-    for value in OFF_VALUES {
-        let run = losat(dir, args, Some((variable, value)));
-        let err = String::from_utf8_lossy(&run.stderr);
-        assert_eq!(run.status.code(), Some(1), "{args:?} {value}: {err}");
-        if prefix_only {
-            assert!(!run.stdout.is_empty(), "{args:?} {value}: empty stdout");
-            assert!(
-                unset.stdout.starts_with(&run.stdout),
-                "{args:?} {value}: stdout not a prefix of unset"
-            );
-        } else {
-            assert_eq!(
-                clocked(&run.stdout),
-                clocked(&unset.stdout),
-                "{args:?} {value}"
-            );
-        }
-        let text = format!("the environment variable {variable}={value} with {refused}\n");
-        assert!(err.ends_with(&text), "{args:?} {value}: {err}");
-    }
-}
-
-/// `args` on an input that fails the check of `variable`: each value that keeps the checks, and
-/// an off value of the other variable, give what the run without them gives; each value that
-/// turns `variable`'s check off gives the same output and LOSAT's refusal, "the environment
-/// variable <variable>=<value> with <refused>", with exit status 1.
-fn refused<S: AsRef<OsStr> + Debug>(dir: &Path, args: &[S], variable: &str, refused: &str) {
-    let unset = losat(dir, args, None);
-    assert_ne!(unset.status.code(), Some(0), "{args:?}");
-    let other = if variable == READ { GET } else { READ };
-    let keeping = [
-        (variable, "YES"),
-        (variable, "ALWAYS"),
-        (variable, "maybe"),
-        (variable, ""),
-        (other, "NO"),
-    ];
-    assert_same_as_unset(dir, args, &unset, &keeping, &|| {});
-    assert_refused_values(dir, args, &unset, variable, refused, false);
-}
-
-/// `args` on an input that passes the checks: the values that turn them off change nothing.
-fn unchanged<S: AsRef<OsStr> + Debug>(dir: &Path, args: &[S]) {
-    unchanged_from(dir, args, &|| {});
-}
-
-/// `unchanged`, with `reset` before each run: a build that replaces its database of an earlier
-/// run says so (makeblastdb's "Deleted existing ... BLAST database"), so each run starts from
-/// the same files.
-fn unchanged_from<S: AsRef<OsStr> + Debug>(dir: &Path, args: &[S], reset: &dyn Fn()) {
     reset();
     let unset = losat(dir, args, None);
-    assert_eq!(unset.status.code(), Some(0), "{args:?}");
-    assert_same_as_unset(dir, args, &unset, &OFF_PAIRS, reset);
+    if expect_ok {
+        assert_eq!(unset.status.code(), Some(0), "{args:?}");
+    } else {
+        assert_ne!(unset.status.code(), Some(0), "{args:?}");
+    }
+    let pairs: Vec<(&str, &str)> = IGNORED_VALUES
+        .iter()
+        .map(|&value| (variable, value))
+        .collect();
+    assert_same_as_unset(dir, args, &unset, &pairs, reset);
 }
 
-/// A PSSM whose read lacks a mandatory member (`c20`: a User-object without its type; `norows`:
-/// the matrix without numRows, in ASN.1 text and in XML), and one whose query's feature table has
-/// a column without the field-name that NCBI gets (`get`), for psiblast and tblastn `-in_pssm`.
+/// PSSM inputs that fail NCBI's default read/get checks or write checks (`-outfmt 5`, `-outfmt 11`)
+/// run identically whether `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET`, or
+/// `SERIAL_VERIFY_DATA_WRITE` is set or unset.
 #[test]
-fn a_pssm_that_fails_a_check_is_refused_with_the_check_off() {
+fn pssm_runs_ignore_serial_verify_data_variables() {
     let dir = temp_dir("pssm");
     let valid = std::fs::read_to_string("tests/fixtures/db_search/db.ps.asn.rnd.6.asn").unwrap();
     assert_eq!(valid.matches("    numRows 28,\n").count(), 1);
@@ -203,34 +162,47 @@ fn a_pssm_that_fails_a_check_is_refused_with_the_check_off() {
         ]
         .map(String::from)
     };
-    let lacks = "a PSSM (-in_pssm) that lacks a mandatory member is not supported by LOSAT's";
-    refused(
+    assert_ignored(
         &dir,
         &psiblast("tests/fixtures/pssm/d3a_c20_missing.asn", "6"),
         READ,
-        &format!("{lacks} PSIBLAST"),
+        false,
+        &|| {},
     );
-    refused(
+    assert_ignored(&dir, &psiblast(norows, "6"), READ, false, &|| {});
+    assert_ignored(&dir, &psiblast(norows_xml, "6"), READ, false, &|| {});
+    assert_ignored(&dir, &psiblast(get, "0"), GET, false, &|| {});
+    // `SERIAL_VERIFY_DATA_WRITE` is also ignored on `-outfmt 5` and `-outfmt 11` (no refusal),
+    // including a PSSM with a list element stated as `NULL` (produces NCBI's default exit-255
+    // error identically to when the variable is unset).
+    assert_ignored(
         &dir,
-        &psiblast(norows, "6"),
-        READ,
-        &format!("{lacks} PSIBLAST"),
+        &psiblast("tests/fixtures/db_search/db.ps.asn.rnd.6.asn", "5"),
+        WRITE,
+        true,
+        &|| {},
     );
-    refused(
+    assert_ignored(
         &dir,
-        &psiblast(norows_xml, "6"),
-        READ,
-        &format!("{lacks} PSIBLAST"),
+        &psiblast("tests/fixtures/db_search/db.ps.asn.rnd.6.asn", "11"),
+        WRITE,
+        true,
+        &|| {},
     );
-    let not_set =
-        "a feature table of a PSSM's query (-in_pssm) of which NCBI BLAST+ gets a member \
-         that is not set is not supported by LOSAT's";
-    // NCBI writes the report's prolog before its exception (outfmt 0), and LOSAT the same bytes.
-    refused(
+    let hist_ids = dir.join("d3b_hist_ids.asn");
+    let mut hist_ids_bytes = Vec::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open("tests/fixtures/pssm/d3b_hist_ids.asn.gz").unwrap(),
+    )
+    .read_to_end(&mut hist_ids_bytes)
+    .unwrap();
+    std::fs::write(&hist_ids, &hist_ids_bytes).unwrap();
+    assert_ignored(
         &dir,
-        &psiblast(get, "0"),
-        GET,
-        &format!("{not_set} PSIBLAST"),
+        &psiblast(hist_ids.to_str().unwrap(), "11"),
+        WRITE,
+        false,
+        &|| {},
     );
     let tblastn = |pssm: &str| {
         [
@@ -246,31 +218,29 @@ fn a_pssm_that_fails_a_check_is_refused_with_the_check_off() {
         ]
         .map(String::from)
     };
-    refused(
+    assert_ignored(
         &dir,
         &tblastn("tests/fixtures/pssm/d3a_c20_missing.asn"),
         READ,
-        &format!("{lacks} TBLASTN"),
+        false,
+        &|| {},
     );
-    refused(
+    assert_ignored(&dir, &tblastn(norows_xml), READ, false, &|| {});
+    assert_ignored(&dir, &tblastn(get), GET, false, &|| {});
+    assert_ignored(
         &dir,
-        &tblastn(norows_xml),
-        READ,
-        &format!("{lacks} TBLASTN"),
+        &tblastn("tests/fixtures/pssm/ps9_one.xml"),
+        WRITE,
+        true,
+        &|| {},
     );
-    refused(&dir, &tblastn(get), GET, &format!("{not_set} TBLASTN"));
-    unchanged(
-        &dir,
-        &psiblast("tests/fixtures/db_search/db.ps.asn.rnd.6.asn", "6"),
-    );
-    unchanged(&dir, &tblastn("tests/fixtures/pssm/ps9_one.xml"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A profile without numRows for makeprofiledb, and mask data without algo-options for
-/// makeblastdb `-mask_data` (NCBI writes its first lines before the error; LOSAT the same).
+/// Profile (`makeprofiledb`) and mask data (`makeblastdb -mask_data`) runs ignore
+/// `SERIAL_VERIFY_DATA_READ` at any value.
 #[test]
-fn profiles_and_mask_data_that_lack_a_member_are_refused_with_the_check_off() {
+fn profiles_and_mask_data_ignore_serial_verify_data_read() {
     let dir = temp_dir("profiles");
     let profile = std::fs::read_to_string("tests/fixtures/makeprofiledb/in/pc.smp").unwrap();
     assert_eq!(profile.matches("    numRows 28,\n").count(), 1);
@@ -279,11 +249,12 @@ fn profiles_and_mask_data_that_lack_a_member_are_refused_with_the_check_off() {
     let list = dir.join("norows.lst");
     std::fs::write(&list, format!("{}\n", smp.display())).unwrap();
     let out = dir.join("p").display().to_string();
-    refused(
+    assert_ignored(
         &dir,
         &["makeprofiledb", "-in", list.to_str().unwrap(), "-out", &out],
         READ,
-        "a profile (-in) that lacks a mandatory member is not supported by LOSAT's MAKEPROFILEDB",
+        false,
+        &|| {},
     );
     let built = dir.join("built");
     let reset_built = || {
@@ -306,15 +277,18 @@ fn profiles_and_mask_data_that_lack_a_member_are_refused_with_the_check_off() {
         ]
         .map(String::from)
     };
-    refused(
+    assert_ignored(
         &dir,
         &mask("tests/seqdb/mask_parse/h_member_missing_options.asnt"),
         READ,
-        "mask data (-mask_data) that lacks a mandatory member is not supported by LOSAT's makeblastdb",
+        false,
+        &|| {},
     );
-    unchanged_from(
+    assert_ignored(
         &dir,
         &mask("tests/seqdb/mask_parse/dust.asnt"),
+        READ,
+        true,
         &reset_built,
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -336,7 +310,8 @@ TGAGTTAAGGTTGCATACTAGGTCTGATACTAAAAGCGGGGTCAGGAGTCCGTCCAGAATATAATATTCAAAAATGAGAT
 
 /// A version 4 database of `fasta` (`dbtype` prot or nucl) at `dir/name`, built by LOSAT's
 /// makeblastdb; with `cut`, the header record of OID 0 is rewritten at its length without its
-/// Seq-ids (a longer title in their place), which NCBI's read fails with "member seqid expected".
+/// Seq-ids (a longer title in their place), which NCBI's default read fails with "member seqid
+/// expected".
 fn database(dir: &Path, name: &str, fasta: &str, dbtype: &str, cut: bool) -> String {
     let input = dir.join(format!("{name}.fa"));
     std::fs::write(&input, fasta).unwrap();
@@ -361,8 +336,6 @@ fn database(dir: &Path, name: &str, fasta: &str, dbtype: &str, cut: bool) -> Str
         let letter = &dbtype[..1];
         let index = std::fs::read(format!("{out}.{letter}in")).unwrap();
         let word = |at: usize| u32::from_be_bytes(index[at..at + 4].try_into().unwrap()) as usize;
-        // Version, type, the title and the date (each a length and its bytes), the count, the
-        // total length (8 bytes) and the longest (4), then the header offsets.
         let mut at = 8;
         at += 4 + word(at);
         at += 4 + word(at);
@@ -380,11 +353,11 @@ fn database(dir: &Path, name: &str, fasta: &str, dbtype: &str, cut: bool) -> Str
     out
 }
 
-/// A database whose first header record lacks its seqid, read by each kind of reader of the
-/// definition lines: a search (blastp, after NCBI's outfmt 0 prolog, and blastn), blastdbcmd,
-/// makeblastdb `-input_type blastdb` and a masker.
+/// A database whose first header record lacks its seqid produces NCBI's default error across
+/// searches, blastdbcmd, makeblastdb, maskers, and blastdbcheck regardless of
+/// `SERIAL_VERIFY_DATA_READ`.
 #[test]
-fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
+fn header_records_ignore_serial_verify_data_read() {
     let dir = temp_dir("headers");
     let cut = database(&dir, "pc", PROTEINS, "prot", true);
     let whole = database(&dir, "pw", PROTEINS, "prot", false);
@@ -402,8 +375,6 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
     )
     .unwrap();
     let (query, nquery) = (query.to_str().unwrap(), nquery.to_str().unwrap());
-    let record =
-        "a database header record that lacks a mandatory member is not supported by LOSAT's";
     for outfmt in ["0", "6"] {
         let blastp = [
             "blastp",
@@ -416,15 +387,12 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
             "-num_threads",
             "1",
         ];
-        refused(&dir, &blastp, READ, &format!("{record} BLASTP"));
-        if outfmt == "0" {
-            assert!(!losat(&dir, &blastp, None).stdout.is_empty());
-        }
+        assert_ignored(&dir, &blastp, READ, false, &|| {});
         let mut whole_args = blastp;
         whole_args[2] = &whole;
-        unchanged(&dir, &whole_args);
+        assert_ignored(&dir, &whole_args, READ, true, &|| {});
     }
-    refused(
+    assert_ignored(
         &dir,
         &[
             "blastn",
@@ -438,9 +406,10 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
             "1",
         ],
         READ,
-        &format!("{record} BLASTN"),
+        false,
+        &|| {},
     );
-    refused(
+    assert_ignored(
         &dir,
         &[
             "blastdbcmd",
@@ -454,10 +423,11 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
             "%t",
         ],
         READ,
-        &format!("{record} BLASTDBCMD"),
+        false,
+        &|| {},
     );
     let copy = dir.join("copy").display().to_string();
-    refused(
+    assert_ignored(
         &dir,
         &[
             "makeblastdb",
@@ -471,15 +441,17 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
             &copy,
         ],
         READ,
-        &format!("{record} makeblastdb"),
+        false,
+        &|| {},
     );
-    refused(
+    assert_ignored(
         &dir,
         &["segmasker", "-in", &cut, "-infmt", "blastdb"],
         READ,
-        &format!("{record} SEGMASKER"),
+        false,
+        &|| {},
     );
-    refused(
+    assert_ignored(
         &dir,
         &[
             "dustmasker",
@@ -491,31 +463,24 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
             "interval",
         ],
         READ,
-        &format!("{record} DUSTMASKER"),
+        false,
+        &|| {},
     );
-    // blastdbcheck catches the header exception and continues to its summary on an unset run;
-    // with READ off it refuses at that OID after the exact prefix written before it.
-    let check_cut = [
-        "blastdbcheck",
-        "-db",
-        &cut,
-        "-dbtype",
-        "prot",
-        "-full",
-        "-verbosity",
-        "4",
-    ];
-    let unset_chk = losat(&dir, &check_cut, None);
-    assert_eq!(unset_chk.status.code(), Some(1), "{check_cut:?}");
-    let keeping = [(READ, "YES"), (READ, "ALWAYS"), (READ, ""), (GET, "NO")];
-    assert_same_as_unset(&dir, &check_cut, &unset_chk, &keeping, &|| {});
-    assert_refused_values(
+    assert_ignored(
         &dir,
-        &check_cut,
-        &unset_chk,
+        &[
+            "blastdbcheck",
+            "-db",
+            &cut,
+            "-dbtype",
+            "prot",
+            "-full",
+            "-verbosity",
+            "4",
+        ],
         READ,
-        &format!("{record} BLASTDBCHECK"),
-        true,
+        false,
+        &|| {},
     );
     let check_whole = [
         "blastdbcheck",
@@ -528,15 +493,15 @@ fn a_header_record_that_lacks_its_seqid_is_refused_with_the_check_off() {
         "4",
     ];
     let unset_whole = losat(&dir, &check_whole, None);
-    assert_same_as_unset(&dir, &check_whole, &unset_whole, &OFF_PAIRS, &|| {});
+    let pairs: Vec<(&str, &str)> = IGNORED_VALUES.iter().map(|&value| (READ, value)).collect();
+    assert_same_as_unset(&dir, &check_whole, &unset_whole, &pairs, &|| {});
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// ASN.1 text and binary inputs for `makeblastdb -input_type asn1_txt|asn1_bin`: a missing
-/// mandatory member (`Seq-inst.repr`) under `SERIAL_VERIFY_DATA_READ`, an unset `Seq-inst.length`
-/// under `SERIAL_VERIFY_DATA_GET`, and valid inputs unchanged under both.
+/// ASN.1 text and binary inputs for `makeblastdb -input_type asn1_txt|asn1_bin` ignore
+/// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` and produce NCBI's default error.
 #[test]
-fn asn1_inputs_that_fail_a_check_are_refused_with_the_check_off() {
+fn asn1_inputs_ignore_serial_verify_data_read_and_get() {
     let dir = temp_dir("asn1");
     let txt = std::fs::read_to_string("tests/fixtures/asn1/e1.asn").unwrap();
     let bin = std::fs::read("tests/fixtures/asn1/e1.asnb").unwrap();
@@ -600,49 +565,34 @@ fn asn1_inputs_that_fail_a_check_are_refused_with_the_check_off() {
         .map(String::from)
     };
 
-    let read_refused = "ASN.1 input (-input_type asn1_txt|asn1_bin) that lacks a mandatory member \
-                        is not supported by LOSAT's makeblastdb";
-    let get_refused = "ASN.1 input (-input_type asn1_txt|asn1_bin) of which NCBI BLAST+ gets a \
-                       member that is not set is not supported by LOSAT's makeblastdb";
     let unset_len_err =
         "CSeq_inst::GetLength(): Attempt to get unassigned member NCBI-Sequence::Seq-inst.length";
 
-    for (path, itype, variable, ncbi_substr, refusal) in [
-        (
-            &txt_no_repr,
-            "asn1_txt",
-            READ,
-            "member repr expected",
-            read_refused,
-        ),
-        (
-            &bin_no_repr,
-            "asn1_bin",
-            READ,
-            "member repr expected",
-            read_refused,
-        ),
-        (&txt_no_len, "asn1_txt", GET, unset_len_err, get_refused),
-        (&bin_no_len, "asn1_bin", GET, unset_len_err, get_refused),
+    for (path, itype, variable, ncbi_substr) in [
+        (&txt_no_repr, "asn1_txt", READ, "member repr expected"),
+        (&bin_no_repr, "asn1_bin", READ, "member repr expected"),
+        (&txt_no_len, "asn1_txt", GET, unset_len_err),
+        (&bin_no_len, "asn1_bin", GET, unset_len_err),
     ] {
         let args = cmd(path.to_str().unwrap(), itype);
-        // Unset produces NCBI's exact error; `refused` then asserts that keeping values and the
-        // other variable match it unchanged (status, stdout, stderr) and off values refuse with
-        // the exact same stdout.
         let unset = losat(&dir, &args, None);
         let err = String::from_utf8_lossy(&unset.stderr);
         assert_eq!(unset.status.code(), Some(255), "{args:?}: {err}");
         assert!(err.contains(ncbi_substr), "{args:?}: {err}");
-        refused(&dir, &args, variable, refusal);
+        assert_ignored(&dir, &args, variable, false, &|| {});
     }
-    unchanged_from(
+    assert_ignored(
         &dir,
         &cmd("tests/fixtures/asn1/e1.asn", "asn1_txt"),
+        READ,
+        true,
         &reset_built,
     );
-    unchanged_from(
+    assert_ignored(
         &dir,
         &cmd("tests/fixtures/asn1/e1.asnb", "asn1_bin"),
+        GET,
+        true,
         &reset_built,
     );
     let _ = std::fs::remove_dir_all(&dir);

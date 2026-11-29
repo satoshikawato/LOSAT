@@ -304,11 +304,14 @@ impl<S: AsnSource> XmlReader<S> {
         self.pos -= count;
     }
 
+    // NCBI reference (598d8ae6): c++/src/serial/objistrxml.cpp:84-101
     /// `ResetState` of an object stream at its root frame: no tag open, none given back.
     pub(super) fn reset_state(&mut self) {
         self.state = TagState::Outside;
         self.rejected = None;
         self.last_tag.clear();
+        self.attlist = false;
+        self.ns_prefix.clear();
         self.utf8.clear();
         self.utf8_at = 0;
     }
@@ -1234,9 +1237,8 @@ impl<S: AsnSource> XmlReader<S> {
     // NCBI reference (598d8ae6): c++/include/serial/impl/objistrimpl.hpp:85-111
     // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
     // NCBI reference (598d8ae6): c++/src/serial/objistrxml.cpp:2069-2103,2369-2377
-    // (The verification of the read is `eSerialVerifyData_Yes` unless `SERIAL_VERIFY_DATA_READ`
-    // turns it off, which LOSAT's rpsbproc rejects; `FindNextMandatory` of a member with a tag is
-    // the member when it is not OPTIONAL. Members come in the module's order only
+    // (NCBI's default read check is `eSerialVerifyData_Yes`; `FindNextMandatory` of a member with
+    // a tag is the member when it is not OPTIONAL. Members come in the module's order only
     // (`begin_class_member`), so `prevIndex` is never at or above `index`.)
     pub(crate) fn class(
         &mut self,

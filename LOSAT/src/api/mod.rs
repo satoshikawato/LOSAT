@@ -95,8 +95,8 @@
 //!   call's diagnostics stand for its standard error), `-logfile`'s file gets what the command line
 //!   writes there (with tblastx, the messages and the errors of its run too), and a start that ends
 //!   the command line's program is an [`Error::Search`] with its text. The registry and environment
-//!   settings that the command line refuses after its start (a usage report setting that NCBI
-//!   aborts on, an entry or a variable that LOSAT does not take) are the call's [`Error::Search`]
+//!   settings that the command line refuses after its start (an entry or a variable that LOSAT does
+//!   not take) are the call's [`Error::Search`]
 //!   then, with the command line's text after `Error: `, whatever the call's inputs. With `-dryrun`
 //!   ([`Search::dry_run`]) a call ends after the start, the settings and the parse of the argv with
 //!   the call's kind of subject (`-subject_loc` with a database fails as without `-dryrun`): no
@@ -107,7 +107,7 @@
 //!   parser's error), and one whose start ends the command line's program before its arguments are
 //!   read (a missing `-conffile` file) and that the parser refuses too (two `-conffile`) gets the
 //!   parser's error there. As any error of [`run_collect`] and [`run_batches`], one of the start
-//!   carries its message alone: the start's messages before it (a usage report's) were in the
+//!   carries its message alone: any start messages before it were in the
 //!   call's diagnostics, which an error does not return; [`run()`] has written them to its writer.
 //! - [`run_batches`] searches one of NCBI's query batches at a time: the host reports progress
 //!   between batches and stops the search by not asking for the next one. Inside a batch only
@@ -186,7 +186,7 @@ mod run;
 mod search;
 pub(crate) mod start;
 pub(crate) mod strategy;
-mod tools;
+pub(crate) mod tools;
 mod view;
 
 pub use crate::record::FastaRecord;

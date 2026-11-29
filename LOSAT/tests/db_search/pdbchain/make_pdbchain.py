@@ -60,6 +60,27 @@ per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
 (`q_pdb1ab1.faa` in TBLASTN, `q_pdb1ab1.fna` in BLASTN and TBLASTX) for `1AB1`.
 
+`pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1) holds the three records of
+`../ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and `pdbdual`'s `dual`
+and `first`; `pdbntagdual` is its back-translation, and `q_tagdual.faa` / `q_tagdual.fna` the queries `qd` (the
+duplicated record's letters) and `qa`, `qb` of `../ids/nordtag_q.faa`. NCBI's prefetch fails at the text tag before it
+looks `dual` up, and the reports read `dual` one by one, as with the prefetch off.
+
+`pdbtagdualx` (line DBID pf9b, review pf9br, M1) holds `pdbtagdual`'s three records of `../ids/pordtagc.faa`, the dual
+record, `pdbdualx`'s X and `first`; `pdbntagdualx` is its back-translation, and `q_tagdualx.faa` / `q_tagdualx.fna` the
+queries `qad` (the letters of `qa` of `../ids/nordtag_q.faa`, then the dual record's) and `qx` (X's letters). With
+BATCH_SIZE=1 the first batch's prefetch fails at the text tag and its reports load the dual record, whose throwing load
+registers the handle of `pdb|1AB1|A` with it in NCBI's data loader; the second batch's prefetch stops at X, whose
+lookup gives the dual record, which the data loader now gives without the lookup: the same throw, exit 2.
+
+`pdbnthrow` (line DBID item rf-2, review 1 L1) is a nucleotide database of two records: `lcl|nohit0` (letters
+without a hit, NOHIT_SEED), then `pdbn`'s first record with one definition line of the Seq-ids `pdb|1AB1|B`,
+rewritten to chain 321 without a chain-id (the Seq-align id, whose handle looks up chain 65 = `A`), and
+`pdb|1AB1|A`, titled `t1`: NCBI's load of it throws (no definition line holds the handle's id as the load reads
+the ids), but `q_pdb1ab1.faa` read with `-parse_deflines` holds that id, so NCBI's scope finds the query and
+nothing is loaded. The record that the query hits is the second (rank 0 among the reported, ordinal 1). Its keys
+are not patched, as `pdbtwo`'s.
+
 The sequence index files (`.psd`, `.psi`) keep the ids as makeblastdb wrote them except that the letter
 that ends a pdb key is the low byte of the stored chain (`GetChain()` cast to `char`, as
 `CPDB_seq_id` forms the chain of a Seq-id without a chain-id), lower case, the keys the search looks
@@ -70,6 +91,7 @@ Python 3 standard library only; makeblastdb and blastdbcmd are NCBI's (the compa
 inputs, under the caller's `flock` on the oracle lock).
 """
 import os
+import random
 import struct
 import subprocess
 import sys
@@ -163,6 +185,43 @@ TAXIDS = [9606, 10090, 9606, 10090, 9606, 10090]
 # The records of `pdbtwo`: (molecule, the title of the first definition line or None).
 TWO_LINES = [("1AB1", None), ("1AB2", "t0")]
 
+# The records of `pdbdual` (protein) and `pdbndual` (its back-translation): (FASTA line, the k of
+# `record_letters`, None for ALT's letters, and the shapes `(mol, chain)` that each pdb Seq-id of the line is
+# rewritten to in its order, without a chain-id).
+DUAL = [
+    ("gb|AB600001.1| first", 0, []),
+    ("pdb|1AB1|A|pdb|1AB1|B dual", 1, [("1AB1", 321), ("1AB1", 65)]),
+    ("gb|AB600003.1| after", 2, []),
+    ("gb|AB600004.1| alt", None, []),
+]
+
+# The records of `pdbdualx` (protein) and `pdbndualx` (its back-translation), line DBID pf9b (review 2 of item
+# pfoff-9, M1): `first` and `dual` of DUAL, then X, whose one pdb Seq-id `pdb|1AB1|C` is rewritten to 1AB1 chain 65
+# without a chain-id (the Seq-align id `pdb|1AB1|A`, whose lookup gives `dual` first) and whose letters are ALT_X
+# letters of `alt_letters`, so that X's length differs from `dual`'s.
+DUALX = [
+    ("gb|AB600001.1| first", 0, []),
+    ("pdb|1AB1|A|pdb|1AB1|B dual", 1, [("1AB1", 321), ("1AB1", 65)]),
+    ("pdb|1AB1|C other", None, [("1AB1", 65)]),
+]
+ALT_X = 200
+
+# The records of `pdbtagdual` (protein) and `pdbntagdual` (its back-translation), line DBID pf9b (review of the merge
+# of item pfoff-9, M1): the three records of TAGC (an accession, `gnl|BL_ORD_ID|x051`, a packed text tag whose lookup
+# throws on its id, and another accession), then `dual` and `first` of DUAL. NCBI's prefetch looks the packed handles
+# up first: its lookup of the text tag fails before that of `dual`'s Seq-align id `pdb|1AB1|A`, which it never makes.
+# The FASTA lines of the first three are TAGC's; their Seq-ids are not rewritten.
+TAGC = os.path.join("tests", "db_search", "ids", "pordtagc.faa")
+TAGDUAL = [(None, None, [])] * 3 + [DUAL[1], DUAL[0]]
+
+# The records of `pdbtagdualx` (protein) and `pdbntagdualx` (its back-translation), line DBID pf9b (review pf9br, M1):
+# TAGC's three records, then `dual` of DUAL, X of DUALX (ALT_X letters) and `first`.
+TAGDUALX = [(None, None, [])] * 3 + [DUAL[1], DUALX[2], DUAL[0]]
+
+# The databases whose records are rewritten by `with_pdbs` (their rows' shapes).
+DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
+                  "pdbntagdualx")
+
 # The databases: name -> whether each record has the gb Seq-id before the pdb one.
 DATABASES = {
     "pdbchain": True,
@@ -171,7 +230,19 @@ DATABASES = {
     "pdbtwo": False,
     "pdbn": False,
     "pdbnonly": False,
+    "pdbnthrow": False,
+    "pdbdual": False,
+    "pdbndual": False,
+    "pdbdualx": False,
+    "pdbndualx": False,
+    "pdbtagdual": False,
+    "pdbntagdual": False,
+    "pdbtagdualx": False,
+    "pdbntagdualx": False,
 }
+
+# The seed of the letters of `pdbnthrow`'s first record (`random.Random`, A C G T, three per query letter).
+NOHIT_SEED = 20261128
 
 # One codon per letter: the back-translation of `pdbn` and `q_pdb1ab1.fna`.
 BACK = {"A": "GCT", "R": "CGT", "N": "AAC", "D": "GAC", "C": "TGC", "Q": "CAG", "E": "GAA", "G": "GGC", "H": "CAC",
@@ -248,11 +319,39 @@ def with_first_pdb(record, mol, chain):
     return record[:at] + b"\xae\x80\x30\x80" + new + b"\x00\x00\x00\x00" + record[end:]
 
 
+def with_pdbs(record, shapes):
+    """`record` (a `Blast-def-line-set`) with its pdb Seq-ids, in their order, `{ mol, chain }` of `shapes`
+    (no chain-id)."""
+    at = 0
+    for mol, chain in shapes:
+        at = record.index(b"\xae\x80\x30\x80", at)
+        end = tlv_end(record, at)
+        new = b"\xae\x80\x30\x80" + ctx(0, visible(mol)) + ctx(1, integer(chain)) + b"\x00\x00\x00\x00"
+        record = record[:at] + new + record[end:]
+        at += len(new)
+    return record
+
+
+def alt_letters(n=220):
+    """Letters unrelated to `pdup.faa` (a linear congruential walk over the 20 amino acids), which hit no
+    other record of `pdbdual`."""
+    x, out = 12345, []
+    for _ in range(n):
+        x = (1103515245 * x + 12345) % (1 << 31)
+        out.append("ACDEFGHIKLMNPQRSTVWY"[(x >> 16) % 20])
+    return "".join(out)
+
+
 def patch(base, db, nucl=False):
     """Rewrites the stored deflines of the version 4 database `base` (one record each of CHAINS, or
-    of NORMALIZED for `pdbnorm`, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`) and the
-    header offsets of its index file."""
-    rows = {"pdbnorm": NORMALIZED, "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1]}.get(db, CHAINS)
+    of NORMALIZED for `pdbnorm`, of TWO_LINES for `pdbtwo`, of CHAINS[:1] for `pdbnonly`, the second
+    record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
+    `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
+    `pdbntagdualx`) and the header offsets of its index file."""
+    rows = {"pdbnorm": NORMALIZED, "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
+            "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
+            "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
+            "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -271,6 +370,10 @@ def patch(base, db, nucl=False):
                    for record, (mol, _, chain, rel, chain_id) in zip(records, rows)]
     elif db == "pdbtwo":
         records = [with_first_pdb(record, mol, 321) for record, (mol, _) in zip(records, rows)]
+    elif db == "pdbnthrow":
+        records = [records[0], with_first_pdb(records[1], "1AB1", 321)]
+    elif db in DUAL_DATABASES:
+        records = [with_pdbs(record, shapes) for record, (_, _, shapes) in zip(records, rows)]
     else:
         records = [with_chain(record, chain) for record, (_, _, chain) in zip(records, rows)]
     offsets = [0]
@@ -308,6 +411,22 @@ def patch_keys(base, db, nucl=False):
     open(f"{base}.{sd_ext}", "wb").write(b"\n".join(out) + b"\n")
 
 
+# `q_tagdual.faa`'s queries after `qd` (qa hits the record with the text tag, qb the accessions).
+TAG_QUERIES = os.path.join("tests", "db_search", "ids", "nordtag_q.faa")
+
+
+def fasta_records(path):
+    """The (FASTA line, letters) of each record of the FASTA file `path`."""
+    records = []
+    for line in open(path):
+        line = line.rstrip("\n")
+        if line.startswith(">"):
+            records.append((line[1:], ""))
+        else:
+            records[-1] = (records[-1][0], records[-1][1] + line.strip())
+    return records
+
+
 def record_letters(seq, k):
     """The letters of the database records' k-th record: `seq` with one letter changed."""
     changed = list(seq)
@@ -333,8 +452,50 @@ def main(ncbi_bin, names):
         f.write(">pdb|1AB1|A short tail query\n" + back(seq)[360:660] + "\n")
     with open(os.path.join(HERE, "q_pdb1ab1_straddle.fna"), "w") as f:
         f.write(">pdb|1AB1|A straddle query\n" + back(seq)[150:451] + "\n")
+    alt = alt_letters()
+    with open(os.path.join(HERE, "q_dual2.faa"), "w") as f:
+        f.write(">qalt the letters of pdbdual's alt record\n" + alt + "\n>qdual the duplicated record's letters\n"
+                + seq + "\n")
+    with open(os.path.join(HERE, "q_dual.fna"), "w") as f:
+        f.write(">qndual the duplicated record's letters back-translated\n" + back(seq) + "\n")
+    with open(os.path.join(HERE, "q_dual2.fna"), "w") as f:
+        f.write(">qnalt pdbndual's alt record\n" + back(alt) + "\n>qndual the duplicated record's letters "
+                "back-translated\n" + back(seq) + "\n")
+    alt_x = alt_letters(ALT_X)
+    with open(os.path.join(HERE, "q_dualx.faa"), "w") as f:
+        f.write(">qx the letters of pdbdualx's X record\n" + alt_x + "\n")
+    with open(os.path.join(HERE, "q_dualx.fna"), "w") as f:
+        f.write(">qnx the letters of pdbdualx's X record back-translated\n" + back(alt_x) + "\n")
+    tags = fasta_records(TAGC)
+    queries = [("qd the duplicated record's letters", seq)] + fasta_records(TAG_QUERIES)
+    for name, translate in (("q_tagdual.faa", str), ("q_tagdual.fna", back)):
+        with open(os.path.join(HERE, name), "w") as f:
+            f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in queries))
+    stop_queries = [("qad tag letters then the dual record's", queries[1][1] + record_letters(seq, DUAL[1][1])),
+                    ("qx X letters", alt_x)]
+    for name, translate in (("q_tagdualx.faa", str), ("q_tagdualx.fna", back)):
+        with open(os.path.join(HERE, name), "w") as f:
+            f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in stop_queries))
     for db in names:
         fasta = os.path.join(work, f"{db}.faa")
+        if db in DUAL_DATABASES:
+            nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
+            rows, other = (DUALX, alt_x) if db in ("pdbdualx", "pdbndualx") else (DUAL, alt)
+            records = [(line, other if k is None else record_letters(seq, k)) for line, k, _ in rows]
+            if db in ("pdbtagdual", "pdbntagdual"):
+                records = tags + [(line, record_letters(seq, k)) for line, k, _ in TAGDUAL[3:]]
+            if db in ("pdbtagdualx", "pdbntagdualx"):
+                records = tags + [(line, alt_x if k is None else record_letters(seq, k))
+                                  for line, k, _ in TAGDUALX[3:]]
+            with open(fasta, "w") as f:
+                for line, letters_k in records:
+                    f.write(f">{line}\n" + (back(letters_k) if nucl else letters_k) + "\n")
+            base = os.path.join(HERE, db)
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype",
+                            "nucl" if nucl else "prot", "-parse_seqids", "-blastdb_version", "4", "-title", db,
+                            "-out", base], check=True, env=env, stdout=subprocess.DEVNULL)
+            patch(base, db, nucl=nucl)
+            continue
         if db == "pdbn":
             with open(fasta, "w") as f:
                 for k, (name, _, _) in enumerate(CHAINS[:2]):
@@ -342,6 +503,17 @@ def main(ncbi_bin, names):
             subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "nucl", "-parse_seqids",
                             "-blastdb_version", "4", "-title", db, "-out", os.path.join(HERE, db)],
                            check=True, env=env, stdout=subprocess.DEVNULL)
+            continue
+        if db == "pdbnthrow":
+            rng = random.Random(NOHIT_SEED)
+            with open(fasta, "w") as f:
+                f.write(">lcl|nohit0 no hit\n" + "".join(rng.choice("ACGT") for _ in range(3 * len(seq))) + "\n")
+                f.write(">pdb|1AB1|B|pdb|1AB1|A t1\n" + back(record_letters(seq, 0)) + "\n")
+            base = os.path.join(HERE, db)
+            subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", fasta, "-dbtype", "nucl", "-parse_seqids",
+                            "-blastdb_version", "4", "-title", db, "-out", base],
+                           check=True, env=env, stdout=subprocess.DEVNULL)
+            patch(base, db, nucl=True)
             continue
         if db == "pdbnonly":
             name, letter, _ = CHAINS[0]

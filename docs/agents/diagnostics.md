@@ -2670,8 +2670,10 @@ Rebuilding less:
   builder prints its phases)) builds the next query block's query frames, lookup
   table and contexts during the block before it, as one task on the search's pool, instead of at the start
   of the next block's own search (`blastp/blast_engine/x_lookup_ahead.rs`, exactness argument in its
-  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's own
-  table is ready (at once when it was itself built ahead) the next block's build is spawned there; the next
+  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's table
+  is ready (at once when it was itself built ahead; for blastp-fast where a batch of the block is split, the
+  block's last table: that of the batch's last query chunk, built after the block's scan and the other
+  chunks', the call's own table freed before the chunks) the next block's build is spawned there; the next
   block's search then takes the values instead of computing them. They are the values of the same calls
   (`blastp_query_frames`, `blastp_compressed_lookup`; exact blastp: `blastp_aa_lookup`, a leaf task without
   rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would need the reference builder (`TooLarge`) or lacks
@@ -2680,12 +2682,15 @@ Rebuilding less:
   `panic = "abort"`, the release profile, it ends the process when it happens). Memory: one more table
   (`starts`, `hits`, PV array) and one block's frames and contexts are alive while the next block's table
   is built; every vector of that table is allocated by the block search's thread, never by a pool task:
-  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the largest
-  table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is not
-  resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
+  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the next block's
+  table: the most hits its words can add (`x_block_appends`, counted by the block plan), and at least the
+  largest table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is
+  not resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
   (backbone 0.44 MiB, overflow 6-8.5 MiB at 50,000-letter blocks, PV 3.5 KiB), on vectors the block search's
-  thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow;
-  each block's table is given back at the end of its search), with that thread's neighbour lists moved to the
+  thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow,
+  with the block's words of the standard table and the 24 zero hits a table of 16-bit hits keeps after its
+  overflow; each block's table is given back at the end of its search, unless a searched batch of the block is
+  split: then it is freed before the chunks), with that thread's neighbour lists moved to the
   builds ahead (one set; given back to it before a block that builds its own table and at the last block). At
   one thread nothing changes.
   Measured 2026-10-16 on the workstation (node 0, 16 physical cores, siblings idle; Species4 hsap x Species6 scer
@@ -2794,7 +2799,8 @@ Rebuilding less:
   `LOSAT_X_BXDIAGMIN`'s measure. With `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=avx2-defer-masked`
   (the counts of every table), and a second line `[TIMING] x_bpmasked: min_hits_per_cell=<n>
   tables_masked=<a> tables_deferred=<b> hits_per_cell=<least>-<most>` gives the rule's (thread, table)
-  choices. Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
+  choices (a table without hits, that of a call whose query batches are all split into chunks, has no cell
+  to test and is not counted). Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
   per-round ratios, every output identical in every arm), against `dev` before the switch: stage7 Blast6_6 and
   Blast0_6 (`-subject`, about 100 hits per used cell) x0.954 and x0.941 (the cell test 7.28 -> 6.32 cycles per
   hit), 300 yeast proteins x the fly proteome (`-db`) x0.955, 567 human proteins x Species4 x0.957, WSSV x
@@ -5380,23 +5386,22 @@ Scheduling (each value computed by one thread with the original function; order 
   loop writes them (without the switch after none). Any other input that LOSAT does not refuse gives the
   same bytes either way; outfmt 17 writes its document only at the end, so a refused run writes none in
   both. ABI v1 callers, which are streamed, get the reports of the batches before a refusal, then the
-  error. With two or more batches the switch still keeps the
-  reports after the loop where a refusal of the options or the query lengths could come after the first
-  batch, and a subject set's tabular ids (where LOSAT refuses none), outfmt 0 titles and `-lcase_masking`
-  masks are made once; with one batch (the first batch takes every query record) nothing is checked or made
+  error. With two or more batches a subject set's tabular ids (where LOSAT refuses none), outfmt 0 titles
+  and `-lcase_masking` masks are made once; with one batch (the first batch takes every query record) nothing is checked or made
   ahead. Otherwise the reports stay after the loop, and `off=` names why: `outputs` (hit records, a format
   observer, a file sink, or two or more formats, which the library API allows on one stream and the batch
   writes would interleave: the Web adapter; the command line and ABI v1 are streamed), `debug` (`-verbose`,
   `BLEMIR_DEBUG`, `LOSAT_DEBUG_BLASTN`, `LOSAT_DEBUG_COORDS[_START]`, the blastn trace,
-  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`), `xml` (outfmt 5, 15 and 16), `scoring`
-  (no Karlin-Altschul values, or greedy gap costs LOSAT refuses) and
-  `ungapped_cutoff` (`-ungapped` with a query of 2^30 letters or more);
-  the reasons `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`
-  and `chunk_size` (a negative `CHUNK_SIZE`, whose refusals come after the reports of the batches before
-  in both paths since line RG item X-short-bat-2) are gone. The tabular reports with a field list or a delimiter and outfmt 10 and 20 are
+  `LOSAT_WASI_THREADS_DEBUG`: `run.rs` `x_debug_output`), `xml` (outfmt 5, 15 and 16);
+  the reasons `subject_ids`, `titles`, `joined`, `large_parsed`, `ambiguity`, `taxonomy`, `search_space`,
+  `chunk_size` (a negative `CHUNK_SIZE`, whose refusals come after the reports of the batches before
+  in both paths since line RG item X-short-bat-2), `scoring` and `ungapped_cutoff` (no Karlin-Altschul
+  values, matrix-only scoring with the greedy extension, and `-ungapped` or matrix-only scoring with a
+  query of 2^30 letters or more, whose refusals come after the reports of the batches before in both
+  paths since line RG series D's follow-up of D1c-1c-b PR 2b) are gone. The tabular reports with a field list or a delimiter and outfmt 10 and 20 are
   streamed too (since 2026-11-03, NCMEM1; before, `off=custom_tabular`). Outfmt 20's line of the field names
-  comes with the first batch's
-  report (or, where an error of NCBI's stops the first batch, from the call of the off path). With `LOSAT_TIMING` the `[TIMING]` blocks are printed
+  comes before the search with outfmt 0's prolog, flushed (`write_pairwise_prologs`,
+  `report::tabular::write_field_names`; since line RG F1c-2 fix 3, before which it came with the first batch's report). With `LOSAT_TIMING` the `[TIMING]` blocks are printed
   when the loop takes a batch, as before, so with the switch a block comes after the query warnings of the
   batches before it (the same lines in another order). Memory: a batch's lists, flags, masks, blocks,
   search spaces and its queries' warnings are dropped after its write; kept for the whole search, as without
@@ -7336,7 +7341,14 @@ Scheduling (each value computed by one thread with the original function; order 
 - BXPAR, BXPOOL, BXBATCH, BXCHUNK (graduated 2026-10-22; no variables; class conditional, the names stay in
   `GRADUATED` for the reach table; they were in the strict set) BLASTX scheduling. Their rules stay:
   - BXPAR: query-chunk, redo and per-context SEG parallelism on the search pool of 2+ threads (each stage with its
-    own condition: several chunks, several matches, a large batch); 1 thread runs the serial reference stages;
+    own condition: several chunks, several matches, for SEG a batch searched with the pool inside); 1 thread runs
+    the serial reference stages. The contexts' SEG, the contexts' statistical blocks of a batch searched whole and
+    the chunks' setup of a split query are item sets (`utils/xitems.rs` `x_map`, shared with the TBLASTX work
+    board): the batch's thread takes the items in order, the pool's idle threads the next ones, and the batch's
+    thread runs no other job of the pool while it waits for them, so these steps never wait for another batch's
+    search (since 2026-11-27, line M4b item 5; SEG ran in
+    parallel only from 60,000 letters, as a `par_iter` whose waiting thread ran other batches' searches and
+    redo helpers: 19.6-52.8 s of SEG for 5 batches of q200k `-use_sw_tback` at `BATCH_SIZE` 40000, 16 threads);
   - BXPOOL: one pool for all query batches of the run at 2+ threads (1 thread: the per-batch path);
   - BXBATCH: with that pool, several small query batches searched together, output in input order (2+ threads and
     several query batches);

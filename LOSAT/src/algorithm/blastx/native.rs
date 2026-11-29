@@ -41,11 +41,7 @@ use run_parts::{read_subjects, ArchiveBatch, RunSetup, SubjectRead};
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
 pub(crate) fn engine(message: impl fmt::Display) -> anyhow::Error {
-    NativeError {
-        exit: 3,
-        message: format!("{ENGINE_ERROR} {message}\n").into(),
-    }
-    .into()
+    crate::blastinput::app::engine_error(message.to_string())
 }
 
 /// The error of the database's sequences (`BlastxDatabase::x_check_stores`, or a read of
@@ -87,7 +83,7 @@ pub(super) fn report_error(error: anyhow::Error) -> anyhow::Error {
         // would print where NCBI's sums overflow (`ReportSumRefusal`), of a `-sorthits` table whose
         // last total NCBI pads without end (`TotalScoreRefusal`, an `io::Error` of the report's
         // writes), of an organism report (outfmt 18, made before its first byte), of a tabular
-        // row at which NCBI stops (`report::tabular::check_failed_lookups`), of a database
+        // row at which NCBI stops (`report::tabular::row_stop_end`), of a database
         // sequence that a query-anchored report (outfmt 1 to 4) would show as a query
         // (`ParsedRefusal`, `report::write_pairwise`), or of a report of an ungapped HSP of
         // length 0 in a form LOSAT does not write (`report::pairwise::EmptyRowsRefusal`): not an error
@@ -154,6 +150,7 @@ fn run_inner(
     output: &mut Option<crate::cli::NcbiOstream<'static>>,
     archive_slot: &mut Option<crate::report::archive::ArchiveHandle>,
     strategy_slot: &mut Option<crate::report::archive::strategy::StrategyExport>,
+    held_slot: &mut Option<super::blast_xml::HeldOutput>,
 ) -> Result<()> {
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:1031-1044
     // NCBI's application layer reads its environment and registry files before blastx's own
@@ -334,6 +331,8 @@ fn run_inner(
         debug_assert!(archive.is_none());
         stderr = Box::new(held.stderr(Box::new(crate::cli::CliStderr::process())));
     }
+    // The caller writes it when the run ends with an error (`HeldOutput::end_with_error`).
+    held_slot.clone_from(&held);
     // The run keeps its output in the caller's slot: an error of NCBI's own is followed by the
     // error archive in the same output (`run`).
     let writer = output.insert(stream);
@@ -409,6 +408,18 @@ fn run_inner(
             // own (`BatchResults::request_space`), and its units read `-dbsize` themselves
             // (`rps_search::volumes::RpsUnits`): no program of RPS-BLAST takes a list.
             let rps = options.rpstblastn.is_some();
+            // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:99-174
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+            let mt_stop = !rps
+                && crate::algorithm::common::database::ncbi_mt_splits_db(
+                    options.num_threads.max(1) as usize,
+                    args.mt_mode,
+                    database.x_seqdb().total_length(),
+                    Some(args.query.as_path()),
+                    900_000_000,
+                    1_250_000,
+                );
+            let database = database.with_mt_stop_at_negative(mt_stop);
             crate::algorithm::common::database::note_archive_database_filter(
                 archive.as_ref(),
                 strategy.as_ref(),
@@ -512,6 +523,11 @@ fn run_inner(
             choice.number == 5,
             program.upper,
         )
+        .map(|scopes| {
+            scopes.with_query_range(query_range).with_strand(
+                crate::algorithm::blastn::args::QueryStrand::from_option(&options.strand),
+            )
+        })
     };
     let mut read_ahead_scopes = None;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (cited at
@@ -765,19 +781,22 @@ fn run_inner(
     // valid context (`Subjects::Unreadable`, `search_error`). No NCBI counterpart for the blocks:
     // NCBI maps the volume files.
     let allow_long = options.db_mask.as_ref().is_some_and(|mask| mask.is_hard());
-    let (x_longest, unreadable) = match &database {
+    let (x_opened, unreadable) = match &database {
         None => (None, None),
         Some(database) => match database.x_open_stream_with_long(allow_long) {
-            Ok(longest) => (Some(longest), None),
+            Ok(opened) => (Some(opened), None),
             Err(error) => (None, Some(error)),
         },
     };
-    let x_stream = match (&database, x_longest) {
-        (Some(database), Some(longest)) => Some(super::x_db_stream::XStreamDb::new_with_long(
-            database.x_seqdb(),
-            longest,
-            allow_long,
-        )),
+    let x_stream = match (&database, x_opened) {
+        (Some(database), Some((longest, scan_count))) => {
+            Some(super::x_db_stream::XStreamDb::with_scan_count_long(
+                database.x_seqdb(),
+                longest,
+                scan_count,
+                allow_long,
+            ))
+        }
         _ => None,
     };
     super::x_timing::run(XRun::ReadStores, x_t);
@@ -1525,6 +1544,7 @@ pub(super) fn reported_batch(
     let unfetched = prefetch.off || prefetch.fails;
     let read = prefetch.report_read(&titles, queries_before);
     let x_t = super::x_timing::lap();
+    let prefetch_scope = || prefetch_queries.query_scope();
     let reported = ReportedSubjects::for_batch(
         database,
         search_subjects,
@@ -1547,14 +1567,11 @@ pub(super) fn reported_batch(
             // The pairwise report reads the subjects that it shows as its writer reads them.
             options.pairwise_reading(),
         ),
-        (
-            matches!(options.outfmt, 6 | 7 | 10 | 20)
-                && crate::report::tabular::prints_identities(options.tabular),
-            matches!(options.outfmt, 6 | 7 | 10 | 20)
-                && options
-                    .tabular
-                    .is_some_and(crate::report::tabular::TabularSpec::light_length),
+        crate::algorithm::common::database::HolderTables::of(
+            crate::blastinput::app::Program::Blastx,
+            matches!(options.outfmt, 6 | 7 | 10 | 20).then_some(options.tabular),
         ),
+        &prefetch_scope,
     );
     super::x_timing::run(XRun::Titles, x_t);
     let mut reported = reported.map_err(reported_error)?;
@@ -1587,7 +1604,6 @@ pub(super) fn reported_batch(
         };
         reported.refuse_ids_of_queries(results, options.gapped, scopes, &run)?;
     }
-    reported.check_handle_loads(database, results, options.gapped)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch
     // reports, and with `taxdb.bti` on the search path the taxonomy database
@@ -1662,13 +1678,7 @@ pub(super) fn reported_batch(
             // reads them.
             let pairwise = options.pairwise_reading();
             let joins_copies = first_report.is_some_and(ReportFormat::joins_adjacent_copies);
-            let ends_on_throw = asks.throw.run().is_some_and(|run| {
-                matches!(
-                    run.after,
-                    crate::report::db_subject::AfterThrow::EndsReport
-                        | crate::report::db_subject::AfterThrow::EndsRun
-                )
-            });
+            let ends_on_throw = asks.throw.ends_on_throw();
             reported.fetch_by_query(
                 database,
                 results,
@@ -1934,7 +1944,13 @@ pub(super) fn add_batch_scope(
                 .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
                 .map(|place| queries[place].clone())
                 .collect();
-            match super::reader_batch::set_up_error(&records, options, subjects) {
+            match super::reader_batch::set_up_error(
+                &records,
+                queries.len(),
+                queries.first().map_or(0, |record| record.sequence.len()),
+                options,
+                subjects,
+            ) {
                 BatchSetUp::Fails(error) => BatchSetUp::Fails(search_error(error)),
                 other => other,
             }
@@ -2517,7 +2533,22 @@ pub fn run(
     let mut output: Option<crate::cli::NcbiOstream<'static>> = None;
     let mut archive: Option<crate::report::archive::ArchiveHandle> = None;
     let mut strategy = None;
-    let result = run_inner(args, settings, &mut output, &mut archive, &mut strategy);
+    let mut held = None;
+    let result = run_inner(
+        args,
+        settings,
+        &mut output,
+        &mut archive,
+        &mut strategy,
+        &mut held,
+    );
+    // A held document that the error does not drop is written with the posts queued in it, whose
+    // marks release the search strategy requests that NCBI wrote before the error (a batch's
+    // search error after its request: rpstblastn's composition-based statistics with outfmt 5,
+    // 15 and 16).
+    if let (Err(_), Some(held)) = (&result, held.take()) {
+        held.end_with_error();
+    }
     // A post of the search strategy left unwritten is LOSAT's internal error (`end_run`).
     let result = crate::report::archive::strategy::end_run(strategy.as_ref(), result);
     // `~CBlastFormat` and `CATCH_ALL`: a failed report ends the run as NCBI's does.

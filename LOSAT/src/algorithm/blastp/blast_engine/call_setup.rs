@@ -22,6 +22,7 @@
 //! modules `database`, `psi_round`, `pssm_hooks`, `rps_hooks`, `x_ih_pool`,
 //! `x_lookup_ahead`, `x_soft_subject` and `x_subject_meta`.
 
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -43,8 +44,8 @@ use super::{
     database, prepare_blastp_subjects_preserving_order, psi_round, pssm_hooks, rps_hooks,
     split_option_space, x_blocks_contexts, x_ih_pool, x_lookup_ahead, x_prelim_block_plan,
     x_soft_subject, BlastpContextLookupBounds, BlastpPrelimCutoffs, BlastpRanges, BlastpReport,
-    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, PrelimFilter,
-    PrelimOnly,
+    BlastpReports, BlastpRuntimeLookup, BlastpSubjectParameters, BlastpSumStats, CallTableWords,
+    PrelimFilter, PrelimOnly,
 };
 use crate::algorithm::blastp::args::{
     BlastpCompositionMode, BlastpLookupTableType, ResolvedBlastpArgs,
@@ -70,12 +71,13 @@ use crate::stats::{
 };
 use crate::utils::threading::SearchPool;
 
-/// What `query_frames_of`, `call_subjects` and `call_lookup` read of `run_call`: each field is
-/// `run_call`'s value of the same name, by reference where it is not `Copy` (`subject_records`
+/// What `query_frames_of`, `call_subjects` and `call_lookup` read of `search_call`: each field is
+/// `search_call`'s value of the same name, by reference where it is not `Copy` (`subject_records`
 /// are those of a FASTA subject set, none for a database; `x_block_inputs` are a query block's
 /// subjects, query frames and subject scan ranges, LOSAT_X_BPQBLOCK). `'a` is the lifetime of
-/// what the query frames and the subjects borrow; `'s` that of `run_call`'s own values (`args`,
-/// `prelim`), whose borrow ends with the last call.
+/// what the query frames and the subjects borrow, which the search hands on (`SearchedCall`); `'s`
+/// that of what the search reads only (`args`, `prelim`, `ranges`, `reports`), whose borrow ends
+/// with the last call.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:132-134
 pub(super) struct CallSetup<'s, 'a> {
@@ -96,8 +98,8 @@ pub(super) struct CallSetup<'s, 'a> {
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
     ))]
     pub(super) blastp_num_threads: usize,
-    pub(super) ranges: &'s BlastpRanges<'a>,
-    pub(super) reports: &'s BlastpReports<'a>,
+    pub(super) ranges: &'s BlastpRanges<'s>,
+    pub(super) reports: &'s BlastpReports<'s>,
 }
 
 /// The reports that the call's output formats ask for, in the formats' order (`BlastpReport`:
@@ -126,6 +128,20 @@ pub(super) fn requested_reports(
                 return Ok(BlastpReport::Xml);
             }
             if blastp_is_archive(format.outfmt) {
+                // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1432-1472
+                // With `-num_iterations` other than 1, deltablast formats `-show_domain_hits`
+                // through `PrintOneResultSet` even for `-outfmt 11`, where `eArchiveFormat`
+                // falls through to pairwise formatting (without prolog or epilog).
+                if args
+                    .domain_formatter
+                    .as_deref()
+                    .is_some_and(|formatter| !formatter.skip_archive)
+                {
+                    return Ok(BlastpReport::Pairwise(
+                        crate::report::pairwise::PairwiseView::Pairwise,
+                    ));
+                }
                 return Ok(BlastpReport::Archive);
             }
             if let Some(kind) = blastp_xml2_kind(format.outfmt) {
@@ -202,10 +218,11 @@ pub(super) fn query_meta(query_records: &[FastaRecord]) -> BlastpQueryMeta {
     }
 }
 
-/// The call's query frames (encoded, with SEG where it applies), in `x_owned_frames` where the
-/// call makes them: a query block's from the search of all queries (LOSAT_X_BPQBLOCK), those
-/// built ahead of the block (LOSAT_X_BPLKPAHEAD, taken from `x_prebuilt`), psiblast's later
-/// rounds' (`psi_round`), or the queries' own.
+/// The call's query frames (encoded, with SEG where it applies), owned where the call makes them
+/// (so that a call held between its search and its reports keeps them, `SearchedCall`): a query
+/// block's from the search of all queries (LOSAT_X_BPQBLOCK, borrowed), those built ahead of the
+/// block (LOSAT_X_BPLKPAHEAD, taken from `x_prebuilt`), psiblast's later rounds' (`psi_round`), or
+/// the queries' own.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:149-152
 ///
@@ -215,8 +232,7 @@ pub(super) fn query_meta(query_records: &[FastaRecord]) -> BlastpQueryMeta {
 pub(super) fn query_frames_of<'a>(
     setup: &CallSetup<'_, 'a>,
     x_prebuilt: &mut Option<XAheadLookup>,
-    x_owned_frames: &'a mut Vec<Vec<QueryFrame>>,
-) -> &'a [Vec<QueryFrame>] {
+) -> Cow<'a, [Vec<QueryFrame>]> {
     let CallSetup {
         args,
         query_records,
@@ -226,24 +242,17 @@ pub(super) fn query_frames_of<'a>(
     match (x_block_inputs, x_prebuilt.as_mut()) {
         // EXPERIMENT (LOSAT_X_BPQBLOCK): a block of the preliminary stage takes its frames from the
         // search of all queries (its records, encoded with the same parameters).
-        (Some((_, frames, _)), _) => frames,
-        (None, Some(prebuilt)) => {
-            *x_owned_frames = prebuilt.take_query_frames();
-            x_owned_frames
-        }
+        (Some((_, frames, _)), _) => Cow::Borrowed(frames),
+        (None, Some(prebuilt)) => Cow::Owned(prebuilt.take_query_frames()),
         // psiblast's later rounds: the query as the rounds before left it
         // (`psi_round::RoundQuery`).
         (None, None) if psi_round::searched_other_letters(args) => {
-            *x_owned_frames = psi_round::round_query_frames(args);
-            x_owned_frames
+            Cow::Owned(psi_round::round_query_frames(args))
         }
         // Diagnostic (LOSAT_TIMING): this call's encoding and SEG go to the common line
         // (utils/xtiming.rs); frames built ahead (LOSAT_X_BPLKPAHEAD) are not marked. No NCBI
         // counterpart.
-        (None, None) => {
-            *x_owned_frames = blastp_query_frames_marked(args, query_records, true);
-            x_owned_frames
-        }
+        (None, None) => Cow::Owned(blastp_query_frames_marked(args, query_records, true)),
     }
 }
 
@@ -253,21 +262,18 @@ pub(super) fn query_frames_of<'a>(
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/setup_factory.hpp:337-338
 pub(super) struct BlastpCallSubjects<'a> {
-    pub(super) subjects: &'a [EncodedProtein],
+    pub(super) subjects: Cow<'a, [EncodedProtein]>,
     pub(super) x_meta: Option<&'a XSubjectMeta>,
     pub(super) subject_titles: std::borrow::Cow<'a, [Arc<[u8]>]>,
 }
 
-/// The subjects of a FASTA subject set encoded once, in `x_owned_subjects` where the call encodes
-/// them (none for a database, whose sequences are read in blocks; the block search's encoded
-/// once for all blocks, LOSAT_X_BPQBLOCK), the block search's subject IDs and titles, and the
-/// subjects' titles (none for a call of the preliminary stage only).
+/// The subjects of a FASTA subject set encoded once, owned where the call encodes them (none for a
+/// database, whose sequences are read in blocks; the block search's encoded once for all blocks,
+/// LOSAT_X_BPQBLOCK, borrowed), the block search's subject IDs and titles, and the subjects'
+/// titles (none for a call of the preliminary stage only).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_query_factory.cpp:101-102
-pub(super) fn call_subjects<'a>(
-    setup: &CallSetup<'_, 'a>,
-    x_owned_subjects: &'a mut Vec<EncodedProtein>,
-) -> Result<BlastpCallSubjects<'a>> {
+pub(super) fn call_subjects<'a>(setup: &CallSetup<'_, 'a>) -> Result<BlastpCallSubjects<'a>> {
     let CallSetup {
         args,
         subject_records,
@@ -285,11 +291,11 @@ pub(super) fn call_subjects<'a>(
     // EXPERIMENT (LOSAT_X_BPQBLOCK): the block search encodes the subjects once
     // (`x_query_blocks::XBlockSubjects`), and so does the search of all queries whose preliminary
     // stage runs in blocks (`PrelimOnly::Block`); the same values.
-    let subjects: &[EncodedProtein] = if let Some(encoded) = x_block_inputs
+    let subjects: Cow<'a, [EncodedProtein]> = if let Some(encoded) = x_block_inputs
         .map(|(subjects, _, _)| subjects)
         .or_else(|| x_query_blocks::x_block_subjects(blastp_parallel_pool, subject_records))
     {
-        encoded
+        Cow::Borrowed(encoded)
     } else {
         #[cfg(all(
             feature = "parallel",
@@ -307,11 +313,12 @@ pub(super) fn call_subjects<'a>(
         ))]
         let prepared_subjects =
             prepare_blastp_subjects_preserving_order(subject_records, args.num_threads)?;
-        *x_owned_subjects = prepared_subjects
-            .into_iter()
-            .map(|prepared_subject| prepared_subject.encoded)
-            .collect();
-        x_owned_subjects
+        Cow::Owned(
+            prepared_subjects
+                .into_iter()
+                .map(|prepared_subject| prepared_subject.encoded)
+                .collect(),
+        )
     };
     // The subjects' titles by subject index, as the reports write them. EXPERIMENT
     // (LOSAT_X_BPQBLOCK): the block search's titles and tabular IDs, made once for all blocks
@@ -440,7 +447,7 @@ pub(super) fn call_scoring(args: &ResolvedBlastpArgs) -> Result<BlastpScoring> {
     // (`pssm_hooks::pssm_prelim`).
     if !args.ungapped && args.psi_search.is_none() {
         crate::core::x_drop::check_gapped_x_dropoffs(
-            args.app.name(),
+            args.program_name(),
             x_drop_bits,
             (x_drop_gapped, x_drop_gapped_final),
             (args.scoring.gap_open, args.scoring.gap_extend),
@@ -498,7 +505,15 @@ pub(super) fn call_lookup(
         reports,
         ..
     } = *setup;
-    let batch_size = args.query_batch_size()?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:86-93
+    // deltablast's domain search (`PrelimOnly::Domain`) searches the queries of its call as one
+    // batch: `CLocalBlast` of the deltablast batch's query factory, which no reader cuts and
+    // RPS-BLAST never splits.
+    let batch_size = match prelim {
+        Some(PrelimOnly::Domain { .. }) => u32::MAX,
+        _ => args.query_batch_size()?,
+    };
     // The batches count whole records (`seq_range::QueryInput::batches`); the batches
     // here are those that NCBI searches (`read_query_batches`).
     let query_batches = ranges.query_input.batches(batch_size);
@@ -538,18 +553,33 @@ pub(super) fn call_lookup(
         // (`blast_engine/x_lookup_ahead.rs`). EXPERIMENT (LOSAT_X_BPLKREUSE): or, where nothing is
         // built ahead, built here on the vectors of the block before
         // (`x_query_blocks::x_bp_aa_block_spare`).
+        // The table holds the words of the queries of the batches that NCBI does not split
+        // (`CallTableWords`).
         BlastpLookupTableType::AaLookupTable => match x_prebuilt.take() {
             Some(prebuilt) => x_lookup_ahead::x_use_prebuilt(prebuilt),
-            None => match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
-                Some(spare) => blastp_aa_lookup_on_block_spare(
-                    args,
-                    query_frames,
-                    spare,
-                    query_chunk,
-                    blastp_parallel_pool,
-                ),
-                None => blastp_aa_lookup(args, query_frames, query_chunk, blastp_parallel_pool),
-            },
+            None => {
+                // An unreadable CHUNK_SIZE or OVERLAP_CHUNK_SIZE: the table of every query, and
+                // the error where the search meets it (`split_steps::first_batch_setup`).
+                let words = CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
+                    .unwrap_or_default();
+                match x_query_blocks::x_bp_aa_block_spare(blastp_parallel_pool) {
+                    Some(spare) => blastp_aa_lookup_on_block_spare(
+                        args,
+                        query_frames,
+                        words.words(),
+                        spare,
+                        query_chunk,
+                        blastp_parallel_pool,
+                    ),
+                    None => blastp_aa_lookup(
+                        args,
+                        query_frames,
+                        words.words(),
+                        query_chunk,
+                        blastp_parallel_pool,
+                    ),
+                }
+            }
         },
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1349-1354
         // `blastp_compressed_lookup`. EXPERIMENT (LOSAT_X_BPLKPAHEAD): or the table and contexts built
@@ -576,8 +606,15 @@ pub(super) fn call_lookup(
         },
     };
     // EXPERIMENT (LOSAT_X_BPLKPAHEAD): this block's table is ready; the build of the next block's
-    // starts now, on the pool, beside this block's search (`blast_engine/x_lookup_ahead.rs`).
-    x_ahead.lookup_ready(&lookup);
+    // starts now, on the pool, beside this block's search (`blast_engine/x_lookup_ahead.rs`). Where a
+    // searched batch is split, blastp-fast's starts at the block's last table, its last chunk's
+    // (`XAheadBlock::x_last_table`).
+    if x_ahead.x_starts_at_own_table(
+        CallTableWords::of(args, &query_batches, query_lengths, query_chunk)
+            .is_ok_and(|words| words.splits()),
+    ) {
+        x_ahead.lookup_ready(&lookup);
+    }
     let context_lookup_bounds = blastp_context_lookup_bounds(&contexts);
     // EXPERIMENT (LOSAT_X_BPQBLOCK): with the preliminary stage in blocks (`x_blocks`) this call
     // scans no subject (each block's call makes its own query and table), so it makes neither
@@ -692,12 +729,13 @@ pub(super) fn db_extent<'a>(
     // The total length of a database is the one of its index files, not a sum over
     // sequences read; NCBI's `Int8` on every target (an alias file's `LENGTH` is not bounded by
     // the letters LOSAT holds). A subject set's lengths are in memory (at most `isize::MAX`).
-    let total_db_len = match database {
-        None => subjects
+    let total_db_len = match (database, args.whole_subject_set) {
+        (None, Some((letters, _))) => letters,
+        (None, None) => subjects
             .iter()
             .map(|subject| subject.aa_len as i64)
             .sum::<i64>(),
-        Some(database) => database.total_letters(),
+        (Some(database), _) => database.total_letters(),
     };
     // rpsblast: the search units of the database (`rps_hooks::with_units`, line RG D1a-4), whose
     // first unit's numbers the set-up reads in place of the database's (`rps_hooks::RpsSetup`).
@@ -743,6 +781,9 @@ pub(super) fn db_extent<'a>(
     // NCBI's `Int4`: negative for an alias file's negative `NSEQ` or one of 2^31 or more.
     let num_subjects: i32 = match database {
         None if total_db_len == 0 => 1,
+        None if args.whole_subject_set.is_some() => {
+            args.whole_subject_set.map_or(1, |(_, count)| count)
+        }
         None => i32::try_from(subjects.len().max(1)).unwrap_or(i32::MAX),
         Some(database) => rps_setup.map_or_else(
             || database.statistics_num_sequences(),
@@ -772,7 +813,7 @@ pub(super) fn db_extent<'a>(
     // NCBI's `min_subject_length` (c++/src/algo/blast/core/blast_setup.c:969-976, cited at its check in `run_call`),
     // which the hit-saving parameters read: the shortest length with the Gumbel block, else
     // (`-searchsp`, `OLD_FSC`) the statistics' average, which only psiblast's `-sum_stats true`
-    // reads (its cutoff, `sum_stats_hit_cutoff`; the cutoffs without the block read the search
+    // reads (its cutoff, `sum_stats_hit_cutoffs`; the cutoffs without the block read the search
     // space).
     let cutoff_subject_length = match (database, gapped_gumbel.is_some()) {
         // `setup_subject_length` without the block: the average as NCBI's `Int4` (0 where it is
@@ -816,9 +857,10 @@ pub(super) fn db_extent<'a>(
 /// count 0 of no letters has no OID 0 to read, NCBI's failed read, which `run_call` reports before
 /// this test (`SeqDb::first_oid_read_fails`); a FASTA subject set counts at least 1 (`db_extent`),
 /// so only a database search reaches 0 (review E of D1a-4, N2). The one test of the refusal:
-/// `check_setup_count` makes it in the call, and the block search (`x_query_block_plan`) leaves a
-/// search it would refuse to the call of all queries, which refuses before any output (review D of
-/// D1a-4, SF1).
+/// `check_setup_count` makes it in the call, after the reports of the batches before the call's
+/// first searched batch, where NCBI crashes (`split_steps::first_batch_setup`, line RG item
+/// bp-SF1), and the block search (`x_query_block_plan`) leaves a search it would refuse to the call
+/// of all queries, the one place of the refusal (review D of D1a-4, SF1).
 pub(super) fn setup_count_refused(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> bool {
     let (setup_total, setup_count) = setup_numbers;
     crate::algorithm::common::database::setup_count_refused(
@@ -841,7 +883,7 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
         setup_total,
         setup_count,
         args.has_gumbel(),
-        args.app.name(),
+        args.program_name(),
     )
 }
 
@@ -850,14 +892,15 @@ fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Re
 /// `stats::setup::SUBJECT_LENGTH_TOO_SHORT` (`setup_subject_length` of the extent's setup
 /// numbers; rpsblast: every unit's, `RpsUnit::setup_subject_length`, one owner with rpstblastn's,
 /// the first unit's numbers being the set-up's), after LOSAT's refusal of its division by a count
-/// of 0 (`check_setup_count`): both only where a query of the call is valid (`contexts`), as NCBI
-/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`).
+/// of 0 (`check_setup_count`): both only where a query of the call is valid (`any_valid`), as NCBI
+/// meets them in a batch (`CLocalBlast::Run`, cited at `setup_count_refused`). The checks read
+/// the subjects alone.
 pub(super) fn setup_fails(
     args: &ResolvedBlastpArgs,
     extent: &BlastpDbExtent<'_>,
-    contexts: &[QueryContext],
+    any_valid: bool,
 ) -> Result<bool> {
-    if !contexts.iter().any(|ctx| ctx.is_valid) {
+    if !any_valid {
         return Ok(false);
     }
     let (setup_total, setup_count) = extent.setup_numbers;
@@ -911,11 +954,14 @@ pub(super) struct BlastpSearchSpaces<F> {
 }
 
 /// The call's `BlastpSearchSpaces`: the setup's spaces, then the database's statistics, the
-/// options' spaces and the preliminary stage's own spaces.
+/// options' spaces and the preliminary stage's own spaces. A space that overflows NCBI's `Int8`
+/// (`SearchSpaceOverflow`) is LOSAT's refusal of the first of the call's query batches
+/// (`query_batches`) whose setup computes it (`overflow_failure`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:946-947
 pub(super) fn call_search_spaces<'s>(
     statistics: &CallStatistics<'s>,
+    query_batches: &[RangedBatch],
 ) -> Result<BlastpSearchSpaces<impl Fn(&QueryContext) -> Result<i64, SearchSpaceOverflow> + 's>> {
     let CallStatistics {
         args,
@@ -935,62 +981,6 @@ pub(super) fn call_search_spaces<'s>(
     // hit cutoffs read each context's search space, which the exact computation hands them
     // (`exact_search_spaces`; `blastp_cutoff_score_max`).
     let options_searchsp = args.searchsp.unwrap_or(0);
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-732
-    // When every subject is empty, NCBI leaves each query's effective search space and
-    // length adjustment at 0 (the outfmt 0 footers print 0).
-    let mut exact_search_spaces: Vec<Option<i64>> = Vec::new();
-    let search_spaces: Vec<SearchSpace> = contexts
-        .iter()
-        .enumerate()
-        .map(|(context_index, ctx)| -> Result<SearchSpace> {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:676-697
-            // A query chunk's search takes its batch's search spaces as options
-            // (`search_split_query_batches`), by the context's index in the chunk, unless the
-            // user's `-searchsp` is set (`SplitQuery_SetEffectiveSearchSpace` leaves it).
-            let given_searchsp = match ranges.split_search_spaces {
-                Some(batch) => split_option_space(batch, context_index, options_searchsp),
-                None => options_searchsp,
-            };
-            if given_searchsp != 0 {
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:826-846
-                exact_search_spaces.push(Some(given_searchsp));
-                return Ok(SearchSpace {
-                    effective_space: given_searchsp as f64,
-                    length_adjustment: if ctx.aa_len > 0 {
-                        i64::from(
-                            crate::stats::setup::calc_eff_lengths(
-                                ctx.aa_len as i64,
-                                eff_db_length,
-                                num_subjects,
-                                context_block(args, gapped_params, ctx),
-                                options_searchsp,
-                                args.app.name(),
-                            )?
-                            .length_adjustment,
-                        )
-                    } else {
-                        0
-                    },
-                });
-            }
-            if eff_db_length == 0 {
-                exact_search_spaces.push(None);
-                return Ok(SearchSpace {
-                    effective_space: 0.0,
-                    length_adjustment: 0,
-                });
-            }
-            let (space, exact) = database::blastp_database_search_space(
-                ctx.aa_len,
-                eff_db_length,
-                num_subjects,
-                context_block(args, gapped_params, ctx),
-                args.app.name(),
-            )?;
-            exact_search_spaces.push(Some(exact));
-            Ok(space)
-        })
-        .collect::<Result<Vec<_>>>()?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:219-220 (cited at
     // `stats::setup::preliminary_option_space`): the preliminary stage's setup reads the options'
     // search spaces of the statistics before their fallback to OID 0, which differ from the
@@ -1015,9 +1005,135 @@ pub(super) fn call_search_spaces<'s>(
             options_searchsp,
             false,
             context_block(args, gapped_params, ctx),
-            args.app.name(),
+            args.program_name(),
         )
     };
+    // The option spaces of the call's own contexts where the preliminary stage reads them (a
+    // query chunk's search reads its batch's, `BlastpRanges::split_search_spaces`).
+    let options_read: Option<&dyn Fn(&QueryContext) -> Result<i64, SearchSpaceOverflow>> =
+        if (option_total <= 0 && statistics.is_some() || per_subject)
+            && ranges.split_search_spaces.is_none()
+        {
+            Some(&option_space_of)
+        } else {
+            None
+        };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-732
+    // When every subject is empty, NCBI leaves each query's effective search space and
+    // length adjustment at 0 (the outfmt 0 footers print 0).
+    let setup_space =
+        |context_index: usize, ctx: &QueryContext| -> Result<(SearchSpace, Option<i64>)> {
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:676-697
+            // A query chunk's search takes its batch's search spaces as options
+            // (`search_split_query_batches`), by the context's index in the chunk, unless the
+            // user's `-searchsp` is set (`SplitQuery_SetEffectiveSearchSpace` leaves it).
+            let given_searchsp = match ranges.split_search_spaces {
+                Some(batch) => split_option_space(batch, context_index, options_searchsp),
+                None => options_searchsp,
+            };
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:729-732
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:752-761
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:1112-1115
+            // PHI-BLAST (psiblast `-phi_pattern`): the setup's own branch gives each context the
+            // database length less the count times its length adjustment, which is the pattern's
+            // minimum match length in a batch's first context and 0 in the others; no product of
+            // lengths, so no space of a PHI search overflows `Int8` (NCBI 2.17.0 reports a query of
+            // 4,970 letters over a length of 2^55, review M4 of line RG item bp-SF1). The pattern's
+            // search reads the same value (`phi_search::stats::search_space`).
+            if let Some(Ok(pattern)) = args.phi.as_deref() {
+                if eff_db_length == 0 && given_searchsp == 0 {
+                    let space = SearchSpace {
+                        effective_space: 0.0,
+                        length_adjustment: 0,
+                    };
+                    return Ok((space, None));
+                }
+                let first_of_batch = query_batches
+                    .binary_search_by_key(&(ctx.q_idx as usize), |batch| batch.searched.start)
+                    .is_ok();
+                let length_adjustment = if first_of_batch {
+                    pattern.min_match_length
+                } else {
+                    0
+                };
+                let space = crate::algorithm::phi_search::stats::search_space(
+                    eff_db_length,
+                    i64::from(num_subjects),
+                    length_adjustment,
+                );
+                let space_of = SearchSpace {
+                    effective_space: space as f64,
+                    length_adjustment,
+                };
+                return Ok((space_of, Some(space)));
+            }
+            if given_searchsp != 0 {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:826-846
+                // The given space is the context's: only its length adjustment is computed.
+                let length_adjustment = if ctx.aa_len > 0 {
+                    i64::from(crate::stats::setup::length_adjustment(
+                        ctx.aa_len as i64,
+                        eff_db_length,
+                        num_subjects,
+                        context_block(args, gapped_params, ctx),
+                    ))
+                } else {
+                    0
+                };
+                let space = SearchSpace {
+                    effective_space: given_searchsp as f64,
+                    length_adjustment,
+                };
+                return Ok((space, Some(given_searchsp)));
+            }
+            if eff_db_length == 0 {
+                let space = SearchSpace {
+                    effective_space: 0.0,
+                    length_adjustment: 0,
+                };
+                return Ok((space, None));
+            }
+            let (space, exact) = database::blastp_database_search_space(
+                ctx.aa_len,
+                eff_db_length,
+                num_subjects,
+                context_block(args, gapped_params, ctx),
+                args.program_name(),
+            )?;
+            Ok((space, Some(exact)))
+        };
+    let mut search_spaces: Vec<SearchSpace> = Vec::with_capacity(contexts.len());
+    let mut exact_search_spaces: Vec<Option<i64>> = Vec::with_capacity(contexts.len());
+    for (context_index, ctx) in contexts.iter().enumerate() {
+        let (space, exact) = match setup_space(context_index, ctx) {
+            Ok(space) => space,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:778-848
+            // NCBI computes no space for a context that is not valid: its space stays the
+            // options' (here 0) and its length adjustment 0, which no report of it reads (its
+            // footer prints 0). LOSAT computes it as a valid context's; where that overflows
+            // `Int8`, the context has NCBI's values and the search goes on (NCBI 2.17.0 blastp
+            // of X-only queries over an alias file's `LENGTH` of 2^55: exit 0, line RG item
+            // bp-SF1).
+            Err(_) if !ctx.is_valid => (
+                SearchSpace {
+                    effective_space: 0.0,
+                    length_adjustment: 0,
+                },
+                Some(0),
+            ),
+            Err(overflow) => {
+                return Err(overflow_failure(
+                    args,
+                    query_batches,
+                    &contexts[..context_index],
+                    options_read,
+                    (ctx, overflow),
+                ));
+            }
+        };
+        search_spaces.push(space);
+        exact_search_spaces.push(exact);
+    }
     // A query chunk's search reads the whole batch's option spaces by its own context index
     // (`BlastpRanges::split_search_spaces`, made by `search_split_query_batches`), as its setup's
     // spaces above do.
@@ -1027,10 +1143,26 @@ pub(super) fn call_search_spaces<'s>(
                 Some(batch) => (0..contexts.len())
                     .map(|ctx_idx| split_option_space(batch, ctx_idx, options_searchsp))
                     .collect(),
-                None => contexts
-                    .iter()
-                    .map(option_space_of)
-                    .collect::<Result<_, _>>()?,
+                None => {
+                    let mut spaces = Vec::with_capacity(contexts.len());
+                    for ctx in contexts {
+                        match option_space_of(ctx) {
+                            Ok(space) => spaces.push(space),
+                            Err(overflow) => {
+                                // The setup's spaces of every context fit: the first
+                                // overflowing option space is the first failure.
+                                return Err(overflow_failure(
+                                    args,
+                                    query_batches,
+                                    &[],
+                                    None,
+                                    (ctx, overflow.into()),
+                                ));
+                            }
+                        }
+                    }
+                    spaces
+                }
             })
         } else {
             None
@@ -1058,7 +1190,7 @@ pub(super) fn call_search_spaces<'s>(
                         num_subjects,
                         context_block(args, gapped_params, ctx),
                         option_spaces[ctx_idx],
-                        args.app.name(),
+                        args.program_name(),
                     )?;
                     spaces[ctx_idx] = SearchSpace {
                         effective_space: lengths.eff_searchsp as f64,
@@ -1078,6 +1210,44 @@ pub(super) fn call_search_spaces<'s>(
         preliminary_option_spaces,
         preliminary_spaces,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-276
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/split_query_aux_priv.cpp:178-180
+/// LOSAT's refusal of a search space that overflows NCBI's `Int8` (`SearchSpaceOverflow`, the
+/// error of `failed`'s context; NCBI's arithmetic wraps, probe p5_big of line RG D1a-3) as the
+/// failure of NCBI's query batch whose setup computes it (`split_steps::batch_failure`): NCBI's
+/// batch loop has printed the reports of the batches before, whose queries may have hits (line
+/// RG item bp-SF1, NCBI 2.17.0 probes of a query batch before one of 4,970 letters over an alias
+/// file's `LENGTH` of 2^55). Each batch computes the option spaces of its contexts
+/// (`option_space_of`, where the preliminary stage reads them) before its setup's spaces, so the
+/// batch is the first that holds a context of `before` (the contexts before `failed`, whose setup
+/// spaces fit) with an overflowing option space, or else `failed`'s. On this error path only.
+#[cold]
+pub(super) fn overflow_failure(
+    args: &ResolvedBlastpArgs,
+    query_batches: &[RangedBatch],
+    before: &[QueryContext],
+    option_space_of: Option<&dyn Fn(&QueryContext) -> Result<i64, SearchSpaceOverflow>>,
+    failed: (&QueryContext, anyhow::Error),
+) -> anyhow::Error {
+    let (ctx, error) = option_space_of
+        .and_then(|option_space_of| {
+            before.iter().find_map(|ctx| {
+                option_space_of(ctx)
+                    .err()
+                    .map(|overflow| (ctx, anyhow::Error::from(overflow)))
+            })
+        })
+        .unwrap_or(failed);
+    let query = ctx.q_idx as usize;
+    match query_batches
+        .iter()
+        .find(|batch| batch.searched.contains(&query))
+    {
+        Some(batch) => super::split_steps::batch_failure(args, batch.searched.start, error),
+        None => error,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:203-209
@@ -1271,7 +1441,7 @@ fn one_subject<const UNGAPPED: bool>(
             option_spaces[ctx_idx],
             false,
             block_of::<UNGAPPED>(gapped_params, ctx),
-            args.app.name(),
+            args.program_name(),
         )?;
         search_spaces[ctx_idx] = SearchSpace {
             effective_space: lengths.eff_searchsp as f64,

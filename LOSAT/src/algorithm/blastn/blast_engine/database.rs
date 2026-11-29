@@ -156,9 +156,9 @@ fn x_read_block(
     kept: &mut Vec<u8>,
 ) -> Result<SequenceBlock, SeqDbError> {
     if super::x_bn_mapped() {
-        db.x_read_block_into(range, kept)
+        db.x_read_nucleotide_search_block_into(range, kept)
     } else {
-        db.read_block(range)
+        db.read_nucleotide_search_block(range)
     }
 }
 
@@ -196,12 +196,12 @@ impl<T> XWorker<T> {
     }
 }
 
-/// `SeqDb::read_sequence`, mapped with LOSAT_X_BNMAPPED.
+/// `SeqDb::read_nucleotide_search_sequence`, mapped with LOSAT_X_BNMAPPED.
 fn x_read_sequence(db: &SeqDb, ordinal: u32) -> Result<SequenceBlock, SeqDbError> {
     if super::x_bn_mapped() {
-        db.x_read_sequence_mapped(ordinal)
+        db.x_read_nucleotide_search_sequence_mapped(ordinal)
     } else {
-        db.read_sequence(ordinal)
+        db.read_nucleotide_search_sequence(ordinal)
     }
 }
 
@@ -260,6 +260,9 @@ pub(super) struct BlastnDatabase {
     /// Whether the database has parsed Seq-ids (`shared::check_seqids`), whose subjects NCBI's
     /// prefetch can fail at (`batch_prefetch`).
     parsed_seqids: bool,
+    /// Requested `-num_threads` of this search (used to refuse `amb > next` traceback reads at
+    /// 2+ threads where NCBI BLAST+ aborts).
+    mt_threads: usize,
 }
 
 /// The length and the ambiguity runs of the database sequences that one report call wrote
@@ -431,6 +434,36 @@ impl BlastnDatabase {
         self
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:96-173
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+    /// Configures multithreaded DB-split scan stop and records the requested thread count (capped
+    /// at the host CPU count as in NCBI's `CMTArgs::x_ExtractAlgorithmOptions`).
+    pub(super) fn with_mt_mode(
+        mut self,
+        num_threads: usize,
+        mt_mode: Option<u8>,
+        word_size: usize,
+        query_file: Option<&std::path::Path>,
+    ) -> Self {
+        self.mt_threads = shared::ncbi_effective_threads(num_threads);
+        let (max_db, min_q) = if word_size < 10 {
+            (150_000_000, 1_500_000)
+        } else {
+            (6_000_000_000, 10_000_000)
+        };
+        let stop = shared::ncbi_mt_splits_db(
+            num_threads,
+            mt_mode,
+            self.db.total_length(),
+            query_file,
+            max_db,
+            min_q,
+        );
+        self.db.set_mt_stop_at_negative(stop);
+        self
+    }
+
     /// The database of a call of the run after other calls whose loads its record does not hold
     /// where `unrecorded` (`shared::TaxdbRun::note_calls_before`: the call's first query is not the
     /// run's first, `first_query_ordinal` above 0).
@@ -518,6 +551,7 @@ impl BlastnDatabase {
             taxdb: shared::TaxdbRun::running(app),
             loaded_before_batch: Default::default(),
             parsed_seqids,
+            mt_threads: 1,
         })
     }
 
@@ -776,19 +810,20 @@ impl BlastnDatabase {
                     },
                     gapped,
                 )
+                .map(|(_, subject)| subject)
             });
         }
     }
 
-    /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`
-    /// (`shared::LoadedBefore::subjects`: the subjects of each batch's Seq-aligns where its
-    /// prefetch is on, else those that the rows of the reports NCBI writes read,
-    /// `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
+    /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
+    /// with its batch's number (`shared::LoadedBefore::subjects`: the subjects of each batch's
+    /// Seq-aligns where its prefetch is on, else those that the rows of the reports NCBI writes
+    /// read, `shared::BatchLoads::reported_rows`; review 3 of line DBID loadord, H2; review 6, H2).
     fn loaded_subjects<'s>(
         titles: &'s DatabaseTitles,
         before: LoadedBefore<'s>,
         gapped: bool,
-    ) -> impl Iterator<Item = shared::PrefetchSubject<'s>> + 's {
+    ) -> impl Iterator<Item = (usize, shared::PrefetchSubject<'s>)> + 's {
         before.subjects(
             |hit_lists, span| hit_lists.get(span),
             move |_, hit_lists| seq_aligns_of(hit_lists, gapped),
@@ -1158,6 +1193,13 @@ where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>) -> Option<R> + Sync + Send,
     M: FnMut(u32, R) + Send,
 {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+    // A list that includes no OID leaves no block, but NCBI's multithreaded DB-split scan still
+    // reads the raw OIDs of the iteration range (`SeqDb::mt_check_scan_without_blocks`).
+    database
+        .db
+        .mt_check_scan_without_blocks()
+        .map_err(search_read_error)?;
     #[cfg(all(
         feature = "parallel",
         any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -1236,27 +1278,30 @@ where
         if round.is_empty() {
             break;
         }
-        let found: Vec<Result<Vec<(u32, R)>>> = pool.install(|| {
+        let found: Vec<Result<(Vec<(u32, R)>, bool)>> = pool.install(|| {
             round
                 .par_iter()
                 .map_init(
                     || XWorker::new(new_scratch()),
-                    |worker, &range| -> Result<Vec<(u32, R)>> {
+                    |worker, &range| -> Result<(Vec<(u32, R)>, bool)> {
                         let block = x_read_block(db, range, &mut worker.bytes)
                             .map_err(search_read_error)?;
+                        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+                        let stopped = block.stopped_at_negative();
                         let mut kept = Vec::new();
                         for i in 0..block.len() {
                             let ordinal = range.first_ordinal + i as u32;
-                            if let Some(result) = search(
-                                &mut worker.scratch,
-                                ordinal,
-                                block_subject(&block, &range, i)?,
-                            ) {
+                            let subject = block_subject(&block, &range, i)?;
+                            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+                            if subject.length == 0 {
+                                continue;
+                            }
+                            if let Some(result) = search(&mut worker.scratch, ordinal, subject) {
                                 kept.push((ordinal, result));
                             }
                         }
                         x_done_kept_block(block, &mut worker.bytes);
-                        Ok(kept)
+                        Ok((kept, stopped))
                     },
                 )
                 .collect()
@@ -1264,8 +1309,13 @@ where
         // The sequences that keep nothing change no hit list, so the order of the
         // merges is the one-thread order.
         for block_results in found {
-            for (ordinal, result) in block_results? {
+            let (kept, stopped) = block_results?;
+            for (ordinal, result) in kept {
                 merge(ordinal, result);
+            }
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+            if stopped {
+                return Ok(());
             }
         }
     }
@@ -1340,13 +1390,23 @@ where
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, block_bytes) {
         let block = x_read_block(db, range, &mut bytes).map_err(search_read_error)?;
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:339-344,699-707
+        let stopped = block.stopped_at_negative();
         for i in 0..block.len() {
             let ordinal = range.first_ordinal + i as u32;
-            if let Some(result) = search(&mut scratch, ordinal, block_subject(&block, &range, i)?) {
+            let subject = block_subject(&block, &range, i)?;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
+            if subject.length == 0 {
+                continue;
+            }
+            if let Some(result) = search(&mut scratch, ordinal, subject) {
                 merge(ordinal, result);
             }
         }
         x_done_kept_block(block, &mut bytes);
+        if stopped {
+            break;
+        }
         next_ordinal = range.end_ordinal();
     }
     Ok(())
@@ -1407,6 +1467,7 @@ where
     S: Fn(&P) -> Vec<(usize, usize)> + Sync + Send,
 {
     let db = &database.db;
+    let mt_threads = database.mt_threads;
     let x_ranged = super::x_bn_tb_range();
     let x_min = super::x_tb_range_min();
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:318-353
@@ -1433,7 +1494,7 @@ where
             let ranges = x_partial_ranges(spans(kept), length);
             let mut blastna = stored
                 .x_nucleotide_blastna_ranges(0, &ranges)
-                .map_err(database_error)?;
+                .map_err(|error| traceback_read_error(error, db.oid(ordinal), mt_threads))?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, &ranges);
             }
@@ -1462,6 +1523,8 @@ where
             masks.as_deref(),
             scratch,
             ordinal,
+            db.oid(ordinal),
+            mt_threads,
             kept,
             traceback,
         )?;
@@ -1513,21 +1576,47 @@ where
     Ok(results)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2358-2363
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
+/// Maps a traceback read error: at 2+ threads, `amb > next` (`AMBIGUITY_DATA_ERROR`) causes NCBI
+/// BLAST+ `blastn` to abort (`SIGABRT`), which LOSAT refuses; at 1 thread, NCBI reports the
+/// `BLAST Database error` with exit status 2.
+fn traceback_read_error(
+    error: SeqDbError,
+    oid: crate::seqdb::Oid,
+    mt_threads: usize,
+) -> anyhow::Error {
+    if mt_threads > 1 && error.is_ambiguity_data_error() {
+        return shared::refusal(
+            &format!(
+                "database sequence {oid} has an out-of-order ambiguity offset (amb > next), on \
+                 which NCBI BLAST+ aborts with multiple threads"
+            ),
+            PROGRAM,
+        );
+    }
+    database_error(error)
+}
+
 /// The traceback of `traceback_listed` on the whole sequence of `stored`.
 /// `hard_masks`: the masks of a search with `-db_hard_mask` (`mask_hard_letters`).
+#[allow(clippy::too_many_arguments)]
 fn x_traceback_whole<T, P, R, K>(
     stored: &SequenceBlock,
     length: usize,
     hard_masks: Option<&[(u32, u32)]>,
     scratch: &mut T,
     ordinal: u32,
+    oid: crate::seqdb::Oid,
+    mt_threads: usize,
     kept: &P,
     traceback: &K,
 ) -> Result<Option<R>>
 where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R>,
 {
-    let mut blastna = x_blastna(stored).map_err(database_error)?;
+    let mut blastna =
+        x_blastna(stored).map_err(|error| traceback_read_error(error, oid, mt_threads))?;
     if let Some(masks) = hard_masks {
         mask_hard_letters(&mut blastna, masks, &[(0, length)]);
     }
@@ -1777,28 +1866,16 @@ pub(super) fn read_titles(
 pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown {
     let pairwise = output_formats.iter().any(|format| format.is_pairwise());
     ParsedShown {
-        // BLASTN's tables count the identities on the rows where NCBI does.
-        table_identities: false,
-        light_length: output_formats.iter().any(|format| {
-            format.is_tabular()
-                && format
-                    .tabular_spec()
-                    .is_some_and(crate::report::tabular::TabularSpec::light_length)
-        }),
+        holder_tables: shared::HolderTables::of(
+            crate::blastinput::app::Program::Blastn,
+            output_formats
+                .iter()
+                .filter(|format| format.is_tabular())
+                .map(|format| format.tabular_spec()),
+        ),
         tabular: output_formats
             .iter()
             .any(|format| format.tabular_reads_subject()),
-        stops_at_failed_lookup: output_formats.iter().any(|format| {
-            format.is_tabular()
-                && crate::report::tabular::stops_at_lookup_failure_for(
-                    format.tabular_spec(),
-                    crate::blastinput::app::Program::Blastn,
-                )
-        }),
-        stops_at_lineless: output_formats.iter().any(|format| {
-            format.is_tabular()
-                && crate::report::tabular::stops_at_lineless_accession(format.tabular_spec())
-        }),
         pairwise,
         structured: output_formats
             .iter()
@@ -1843,10 +1920,7 @@ pub(super) fn parsed_shown(output_formats: &[BlastnOutputFormat]) -> ParsedShown
 /// least one format, outfmt 0 stands for none.
 pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::PrefetchFormat {
     output_formats.first().map_or(
-        shared::PrefetchFormat::of(
-            crate::blastinput::app::output_format::PAIRWISE,
-            crate::report::archive::options::RequestKind::Blastn,
-        ),
+        shared::PrefetchFormat::of(crate::blastinput::app::output_format::PAIRWISE, false),
         |format| format.prefetch_format(),
     )
 }
@@ -1918,6 +1992,10 @@ pub(super) struct ReportedSubjects {
     /// 2-bit data and ambiguity runs, from which a report makes the letters of the ranges it
     /// shows (`SubjectLetters`), not the letters of the whole sequence.
     pub(super) stores: Option<Vec<PackedNucleotide>>,
+    /// The ranks, ascending, whose record and letters are those of another sequence that the
+    /// writers write for them (`shared::ShownHolders`, line DBID hr-2): `stores` holds that
+    /// sequence's letters.
+    pub(super) held: Vec<u32>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
     /// titles come from their definition lines (`report::db_subject`).
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
@@ -1935,29 +2013,6 @@ fn shown_lists(hit_list: &Option<BlastnHitList>) -> &[BlastnHspList] {
     hit_list.as_ref().map_or(&[][..], |hit_list| {
         &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
     })
-}
-
-/// The end (exclusive, 0-based) of the subject range of the HSPs of each rank of `hit_lists`
-/// (subjects named by rank, `ranks` of them), which the holder of a subject whose record the
-/// writers write must reach (`shared::ShownHolders::shown`); empty where `loads` (by ordinal id)
-/// write no such record.
-fn shown_subject_ends(
-    hit_lists: &[Option<BlastnHitList>],
-    ranks: usize,
-    loads: &HitLoads,
-) -> Vec<usize> {
-    if !loads.writes_any_shown() {
-        return Vec::new();
-    }
-    let mut ends = vec![0; ranks];
-    for hsp_list in hit_lists.iter().flat_map(shown_lists) {
-        if let Some(end) = ends.get_mut(hsp_list.oid as usize) {
-            for hsp in &hsp_list.hsps {
-                *end = (*end).max(hsp.s_start.max(hsp.s_end));
-            }
-        }
-    }
-    ends
 }
 
 /// The most identities of an HSP of `hsp_list` (the Seq-align's `num_ident`), which tells whether
@@ -2451,15 +2506,14 @@ pub(super) fn reported_subjects(
     // Seq-ids that outfmt 0 shows.
     let taxdb_found = std::sync::OnceLock::new();
     let db = &database.db;
-    // The holders whose records the writers write for subjects (`shared::ShownHolders`), and the
-    // end of each rank's aligned subject range (`shown_subject_ends`).
-    let holders = shared::ShownHolders::new(db, false, PROGRAM);
-    let subject_ends = shown_subject_ends(hit_lists, ordinals.len(), &loads);
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`); the rows
+    // read a shorter holder's letters to its end (`pairwise::context_rows_into`).
+    let holders = shared::ShownHolders::new(db, crate::blastinput::app::Program::Blastn, PROGRAM);
     let record = |&ordinal: &u32| -> Result<Reported> {
         let header = titles
             .get(&ordinal)
             .with_context(|| format!("database sequence {} has no title read", db.oid(ordinal)))?;
-        let (title, subject, source) = match header {
+        let (title, subject, source, read) = match header {
             ReportedHeader::Stored(stored) => {
                 shared::check_reported_title(
                     db,
@@ -2471,70 +2525,45 @@ pub(super) fn reported_subjects(
                 if shown.pairwise {
                     stored.check_shown_source(|| db.oid(ordinal), PROGRAM)?;
                 }
-                (stored.title.clone(), None, stored.source.clone())
+                (stored.title.clone(), None, stored.source.clone(), ordinal)
             }
             ReportedHeader::Parsed(subject) => {
                 let taxdb = shown.pairwise && *taxdb_found.get_or_init(|| db.taxdb_found());
                 let shown = reads.shown(shown, ordinal);
-                if let Some(bioseq) = holders.shown(
+                let shown_bioseq = holders.shown(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    |holder| titled_parsed(titles, holder as usize),
-                    (
-                        subject_ends
-                            .get(ordinals.binary_search(&ordinal).unwrap_or(usize::MAX))
-                            .copied()
-                            .unwrap_or(0),
-                        false,
-                    ),
-                    (shown.light_length, seen_all.contains(&ordinal)),
-                )? {
-                    shared::check_reported_parsed(
-                        db,
-                        &bioseq.record,
-                        shown,
-                        crate::report::db_subject::HitLoad::Loaded,
-                        false,
-                        taxdb,
-                        bioseq.ordinal(),
-                        false,
-                        PROGRAM,
-                    )?;
-                    let store = if letters {
-                        Some(reported_store(db, bioseq.ordinal())?)
-                    } else {
-                        None
-                    };
-                    let record = FastaRecord {
-                        local_id: db.oid(ordinal).fasta_id(),
-                        title: bioseq.record.first_title().to_vec(),
-                        sequence: Vec::new(),
-                        warnings: Vec::new(),
-                        source: Default::default(),
-                    };
-                    return Ok((record, store, Some(bioseq.record), Default::default()));
-                }
+                    0,
+                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    seen,
+                )?;
+                let written = crate::report::shown_bioseq::Written::of(
+                    shown_bioseq.as_ref(),
+                    (ordinal, subject),
+                    || loads.load(ordinal as usize),
+                );
                 shared::check_reported_parsed(
                     db,
-                    subject,
+                    written.record,
                     shown,
-                    loads.load(ordinal as usize),
+                    written.load,
                     false,
                     taxdb,
-                    ordinal,
-                    seen_all.contains(&ordinal),
+                    written.ordinal,
+                    written.seen_by_scope(seen_all.contains(&ordinal)),
                     PROGRAM,
                 )?;
                 (
-                    subject.first_title().to_vec(),
-                    Some(Arc::clone(subject)),
+                    written.record.first_title().to_vec(),
+                    Some(Arc::clone(written.record)),
                     Default::default(),
+                    written.ordinal,
                 )
             }
         };
         let store = if letters {
-            Some(reported_store(db, ordinal)?)
+            Some(reported_store(db, read)?)
         } else {
             None
         };
@@ -2554,7 +2583,15 @@ pub(super) fn reported_subjects(
     let mut stores = letters.then(|| Vec::with_capacity(ordinals.len()));
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources: Vec<crate::report::defline::SourceTaxname> = Vec::new();
+    let mut held = Vec::new();
     for (rank, (record, store, subject, source)) in made.into_iter().enumerate() {
+        if subject
+            .as_deref()
+            .and_then(ParsedSubject::database_sequence)
+            .is_some_and(|sequence| sequence.ordinal() != ordinals[rank])
+        {
+            held.push(rank as u32);
+        }
         records.push(record);
         if let (Some(stores), Some(store)) = (stores.as_mut(), store) {
             stores.push(store);
@@ -2595,6 +2632,7 @@ pub(super) fn reported_subjects(
         ordinals,
         records,
         stores,
+        held,
         parsed,
         sources,
         loads,
@@ -2694,16 +2732,14 @@ impl ReportedSubjects {
         &self,
         database: &BlastnDatabase,
     ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
-        let lengths = database.sam_lengths(&self.ordinals)?;
-        Ok(shared::library_subjects(
+        shared::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,
             &self.parsed,
             &self.sources,
-            |rank| lengths[rank],
             PROGRAM,
-        ))
+        )
     }
 }
 

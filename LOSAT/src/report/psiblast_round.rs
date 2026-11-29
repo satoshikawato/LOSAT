@@ -13,13 +13,12 @@
 //! of a round serially (no `LOSAT_X_PAIRWISEPAR` pieces).
 
 use super::{
-    alignment_id_local, blastp_family_program, database_description_label, shown_hsp, table_scores,
-    write_blast_database_header, write_blastp_database_header_spacing,
-    write_blastp_query_footer_spacing, write_blastp_query_header, write_blastp_subject_part,
-    write_description_row_start, write_description_table, write_no_hits_found, write_prolog,
-    write_spaces, write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery,
-    BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit,
-    PairwiseView, RowDecoration,
+    alignment_id_local, database_description_label, shown_hsp, table_scores,
+    write_blastp_subject_part, write_description_row_start, write_description_table,
+    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
+    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
+    HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
+    RowDecoration,
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
@@ -71,10 +70,10 @@ pub(crate) struct ReportRound<'a> {
 
 /// The outfmt 0 report of the queries `query_range` of one round of `queries` (the one query of a
 /// round), whose `hits` are those queries' (the rows of a window of queries,
-/// `pairwise::write_blastp_pairwise_window`): the prolog when `prolog` is set (the run's first
-/// round) and the window starts the report, each query's warnings, then its section. No epilog.
-/// `anchored`: the sequences of the query-anchored section of outfmt 1 to 4 (`config.view`;
-/// `None` for outfmt 0).
+/// `pairwise::write_blastp_pairwise_window`): each query's warnings, then its section. No prolog
+/// (the search writes it before the first query batch, `pairwise::write_blastp_pairwise_prolog`)
+/// and no epilog. `anchored`: the sequences of the query-anchored section of outfmt 1 to 4
+/// (`config.view`; `None` for outfmt 0).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:278-286
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_psiblast_round_report(
@@ -91,38 +90,12 @@ pub(crate) fn write_psiblast_round_report(
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
     probe: Option<&mut FormatProbe<'_>>,
-    mut warnings: Option<&mut super::super::query_warnings::QueryWarnings<'_>>,
-    prolog: bool,
+    warnings: Option<&mut super::super::query_warnings::QueryWarnings<'_>>,
     round: ReportRound<'_>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
 ) -> io::Result<()> {
     let mut buffered = io::BufWriter::new(RoundWriter(writer));
     let writer = &mut buffered;
-    if prolog && query_range.start == 0 {
-        let prolog_result = write_prolog(
-            writer,
-            blastp_family_program(&config.program),
-            &report.version,
-            false,
-            false,
-            false,
-            super::html_with_diagnostics(config.html_links(), warnings.as_deref_mut())?,
-        );
-        if let Err(error) = prolog_result {
-            let _ = writer.flush();
-            return Err(error);
-        }
-        match database {
-            Some(database) => write_blast_database_header(writer, database)?,
-            None => write_blastp_database_header_spacing(
-                writer,
-                &report.database_name,
-                report.database_num_sequences,
-                report.database_total_letters,
-                1,
-            )?,
-        }
-    }
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
         if let Some(bucket) = (hit.hit.q_idx as usize)
@@ -415,15 +388,13 @@ impl QuerySections for RoundSections<'_> {
         place: ReportHook<'_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
-        writeln!(writer, "Results from round {}", self.round.number)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
         let query_title = self
             .query_titles
             .get(q_idx)
             .map_or(&b""[..], |title| title.as_ref());
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            Some(super::SectionHeading::Round(self.round.number)),
             query_title,
             query.query_length,
             self.config.html.is_some(),
@@ -435,13 +406,14 @@ impl QuerySections for RoundSections<'_> {
             } else if !query.valid {
                 Self::invalid_foot(writer)?;
             } else {
-                write_blastp_query_footer_spacing(
+                write_query_footer(
                     writer,
-                    query.ungapped_karlin,
-                    report.gapped_karlin,
-                    report.gumbel,
-                    report.gapped,
-                    query.effective_search_space,
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        report.gapped_karlin,
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -455,8 +427,10 @@ impl QuerySections for RoundSections<'_> {
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
                 false,
-                // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
-                None,
+                // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
+                // its `config.sort` sorts nothing; blast_formatter hands its own
+                // (blast_formatter.cpp:423-424).
+                self.config.sort_columns(query.query_length),
                 |s_idx| self.label(group, s_idx),
                 place,
                 self.html_rows(),
@@ -541,13 +515,14 @@ impl QuerySections for RoundSections<'_> {
         q_idx: usize,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
-        write_blastp_query_footer_spacing(
+        write_query_footer(
             writer,
-            query.ungapped_karlin,
-            self.report.gapped_karlin,
-            self.report.gumbel,
-            self.report.gapped,
-            query.effective_search_space,
+            &query.footer(
+                self.report.ancillary.as_deref(),
+                self.report.gapped_karlin,
+                self.report.gumbel,
+                self.report.gapped,
+            ),
             false,
         )
     }

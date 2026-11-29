@@ -194,8 +194,18 @@ fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
         .args(["-evalue", "1.7976931348623157e308"])
         .output()
         .expect("run unsupported blastp");
+    // The same run without `-use_sw_tback`, whose report starts with the same prolog.
+    let searched = clean_losat_command()
+        .args(["blastp", "-query"])
+        .arg(&query)
+        .arg("-subject")
+        .arg(&subject)
+        .args(["-comp_based_stats", "0"])
+        .output()
+        .expect("run blastp without -use_sw_tback");
     let _ = std::fs::remove_file(&query);
     let _ = std::fs::remove_file(&subject);
+    assert!(searched.status.success(), "blastp without -use_sw_tback");
     assert!(!output.status.success(), "unsupported blastp should fail");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -203,7 +213,30 @@ fn unsupported_blastp_option_fails_after_ncbis_file_checks() {
             && stderr.contains("not supported by LOSAT's BLASTP"),
         "unsupported error should name program, option, and reason: {stderr}"
     );
-    assert!(output.stdout.is_empty(), "nothing is written: {stderr}");
+    // The refusal comes where NCBI starts the search, after the outfmt 0 prolog that BLASTP writes
+    // before its first batch (line RG item T4b-f): exactly the prolog of the run without the
+    // option (its bytes before the first query's report), and no report.
+    let prolog = prolog_of(&searched.stdout);
+    assert!(
+        prolog.starts_with(concat!("BLASTP (LOSAT ", env!("CARGO_PKG_VERSION"), ")\n").as_bytes()),
+        "the run without the option starts with the prolog: {}",
+        String::from_utf8_lossy(&searched.stdout)
+    );
+    assert!(
+        output.stdout == prolog,
+        "only the prolog is written: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+}
+
+/// The outfmt 0 prolog of a report: its bytes before the line feeds that open the first query's
+/// report (`\n\nQuery=`).
+fn prolog_of(report: &[u8]) -> &[u8] {
+    let start = report
+        .windows(b"\n\nQuery=".len())
+        .position(|window| window == b"\n\nQuery=")
+        .expect("a report with a query");
+    &report[..start]
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:2073-2074 (cited at
@@ -843,6 +876,142 @@ fn a_failed_write_of_a_blastp_pairwise_format_exits_as_ncbi() {
                 (Some(6), "BLAST failed to write output\n".to_string()),
                 "outfmt {outfmt}, -out {to_out}"
             );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
+// A search whose standard output is on `/dev/full`, after a warning (`-max_target_seqs 1`):
+// with standard error on `/dev/full` too, `cerr` is bad before the report fails, and a bad
+// `cerr`'s post flushes no tie, so the failure ends as on a file (NCBI BLAST+ 2.17.0 blastn,
+// line RG item T8b, `T/t8b/tools/search_cerr.py`: exit status 0 for outfmt 8, 9, 11 and 12, 6
+// for outfmt 15 and 16); with a standard error that takes the warning the post's tie throws
+// (`std::terminate`, SIGABRT) in each of them.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_standard_output_after_a_failed_standard_error_ends_as_ncbi() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full")
+    };
+    for (outfmt, status) in [
+        ("8", 0),
+        ("9", 0),
+        ("11", 0),
+        ("12", 0),
+        ("15", 6),
+        ("16", 6),
+    ] {
+        for bad_stderr in [true, false] {
+            let mut command = clean_losat_command();
+            command.args([
+                "blastn",
+                "-outfmt",
+                outfmt,
+                "-max_target_seqs",
+                "1",
+                "-query",
+            ]);
+            command
+                .arg(dir.join("q.fa"))
+                .arg("-subject")
+                .arg(dir.join("s.fa"));
+            command
+                .current_dir(env!("CARGO_TARGET_TMPDIR"))
+                .stdout(full());
+            if bad_stderr {
+                command.stderr(full());
+            }
+            let output = command.output().expect("run blastn");
+            let got = (output.status.code(), output.status.signal());
+            let want = if bad_stderr {
+                (Some(status), None)
+            } else {
+                (None, Some(6))
+            };
+            assert_eq!(
+                got, want,
+                "outfmt {outfmt}, standard error failed {bad_stderr}"
+            );
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1931
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-324
+// The alignments of outfmt 0 and 3 on a standard output that fails at the flush at their end (a
+// file at its size limit, 600 bytes, SIGXFSZ ignored), after a warning (`-max_target_seqs 1`):
+// `out2`'s destructor posts 802.4. With standard error on `/dev/full`, `cerr` failed at the warning
+// and its post flushes no tie: the post is dropped and the next insertion ends the run at
+// `CATCH_ALL`, exit status 6; with a standard error that takes the warning, the post's tie throws
+// (`std::terminate`, SIGABRT). NCBI BLAST+ 2.17.0 blastn on these inputs, limits 101 to 1,201 bytes
+// (outfmt 0) and 101 to 901 (outfmt 3), line RG item T8b fix round 1 (review S1,
+// `T/t8b/tools/s1_sweep.py`).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_alignments_last_flush_after_a_failed_standard_error_ends_as_ncbi() {
+    use std::os::unix::process::ExitStatusExt;
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/blast_formatter/in");
+    let full = || {
+        fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full")
+    };
+    for outfmt in ["0", "3"] {
+        for bad_stderr in [true, false] {
+            let out = temp_path(&format!("alignments_flush_{outfmt}"), "out");
+            let err = temp_path(&format!("alignments_flush_{outfmt}"), "err");
+            let plain = clean_losat_command();
+            let mut command = Command::new("sh");
+            command
+                .arg("-c")
+                .arg(r#"trap '' XFSZ; exec prlimit --fsize=600 -- "$@""#)
+                .arg("sh")
+                .arg(plain.get_program())
+                .args([
+                    "blastn",
+                    "-outfmt",
+                    outfmt,
+                    "-max_target_seqs",
+                    "1",
+                    "-query",
+                ])
+                .arg(dir.join("q.fa"))
+                .arg("-subject")
+                .arg(dir.join("s.fa"))
+                .stdin(std::process::Stdio::null())
+                .stdout(fs::File::create(&out).expect("create the standard output file"));
+            for (variable, value) in plain.get_envs() {
+                match value {
+                    Some(value) => command.env(variable, value),
+                    None => command.env_remove(variable),
+                };
+            }
+            if bad_stderr {
+                command.stderr(full());
+            } else {
+                command.stderr(fs::File::create(&err).expect("create the standard error file"));
+            }
+            let status = command.status().expect("run blastn");
+            let written = fs::metadata(&out).map(|meta| meta.len());
+            let _ = fs::remove_file(&out);
+            let _ = fs::remove_file(&err);
+            let got = (status.code(), status.signal());
+            let want = if bad_stderr {
+                (Some(6), None)
+            } else {
+                (None, Some(6))
+            };
+            assert_eq!(
+                got, want,
+                "outfmt {outfmt}, standard error failed {bad_stderr}"
+            );
+            assert_eq!(written.ok(), Some(600), "outfmt {outfmt}");
         }
     }
 }

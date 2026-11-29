@@ -79,9 +79,7 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     let from = seen.numbered_from(1);
     assert!(from.any());
     assert_eq!(from.of(0, 7).map(QueryBioseq::length), Some(179));
-    assert_eq!(from.row(0, Some(7), 3), SEEN_ROW);
-    assert_eq!(from.row(0, Some(8), 3), 3);
-    assert_eq!(from.row(0, None, 3), 3);
+    assert!(from.of(0, 8).is_none());
 }
 
 #[test]
@@ -286,6 +284,29 @@ fn hides_ordinal_requires_every_reporting_query() {
     assert!(!seen.hides_ordinal(std::iter::empty(), 3));
     assert!(seen.numbered_from(0).hides_ordinal([0], 3));
     assert!(!seen.numbered_from(1).hides_ordinal([0], 3));
+}
+
+#[test]
+fn finds_any_query_that_the_scope_gives_for_a_sequence() {
+    let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
+    let mut seen = QueryBioseqs::default();
+    assert!(!seen.finds(3));
+    assert!(!seen.numbered_from(0).finds(3));
+    seen.note(
+        0,
+        3,
+        &keys("pdb|1AB1|A"),
+        0..1,
+        0..1,
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    assert!(seen.finds(3));
+    assert!(!seen.finds(4));
+    // Any query of the run: the view's numbering does not matter.
+    assert!(seen.numbered_from(1).finds(3));
+    assert!(!SeenFrom::default().finds(3));
 }
 
 #[test]

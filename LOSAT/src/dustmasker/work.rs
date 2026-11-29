@@ -1,15 +1,15 @@
 //! `CDustMaskApplication::Run`: the writer of `-outfmt`, the reader of `-infmt`, and the masks of
 //! each nucleotide sequence.
 
-use std::io::Write;
-
-use crate::ncbi_app::files::{open_input_file, Cin, Ostream};
+use crate::ncbi_app::files::{open_input_file, Cin, OutputFile};
 use crate::ncbi_app::Diag;
-use crate::ncbi_exception::{err_post_x, NcbiException, ThrowSite};
+use crate::ncbi_exception::{err_post_x, NcbiException};
 use crate::seqdb::mask::FilterProgram;
 use crate::seqdb::SeqType;
 use crate::seqid::ParsedSeqId;
-use crate::seqmasks_io::bdb_reader::{prints_title, BdbError, MaskBdbReader};
+use crate::seqmasks_io::bdb_reader::{
+    prints_title, unset_seq_entry, BdbError, MaskBdbReader, SeqEntryAsked,
+};
 use crate::seqmasks_io::run::{
     finish, post_read_texts, serial_write_failure, write_failure, RunFailure,
 };
@@ -31,8 +31,7 @@ pub(super) struct Options<'a> {
     pub parse_seqids: bool,
     pub hard_masking: bool,
     /// The settings of the database reader (`ApplicationSettings::database`): the `BLASTDB` of
-    /// the configuration (`[BLAST] BLASTDB`) for `CSeqDB`'s search path, and the checks of its
-    /// reads.
+    /// the configuration (`[BLAST] BLASTDB`) for `CSeqDB`'s search path.
     pub database: crate::blastinput::ncbi_environment::DatabaseSettings<'a>,
 }
 
@@ -63,7 +62,7 @@ pub(super) enum Failure {
     Refused(String),
     /// A `CArgException` of `AsInputFile` in `Run` (the reader's report of it).
     Arg(crate::ncbi_app::args::ArgException),
-    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`Ostream::closed`): the
+    /// A write found the pipe closed where SIGPIPE ends NCBI's process (`OutputFile::closed`): the
     /// run ends at once, exit status 0, no message.
     ClosedPipe,
 }
@@ -161,9 +160,7 @@ fn writer(options: &Options<'_>) -> Result<MaskWriter, Failure> {
     Ok(match options.outfmt {
         "interval" => MaskWriter::Interval,
         "acclist" => MaskWriter::Tabular,
-        "fasta" => MaskWriter::Fasta {
-            hard_masking: options.hard_masking,
-        },
+        "fasta" => MaskWriter::fasta(options.hard_masking),
         "seqloc_asn1_bin" => MaskWriter::SeqLoc(Serial::AsnBinary),
         "seqloc_asn1_text" => MaskWriter::SeqLoc(Serial::AsnText),
         "seqloc_xml" => MaskWriter::SeqLoc(Serial::Xml),
@@ -182,29 +179,21 @@ fn writer(options: &Options<'_>) -> Result<MaskWriter, Failure> {
 pub(super) fn run(
     options: &Options<'_>,
     stdin: &mut Cin<'_>,
-    out: &mut dyn Write,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let mut writer = writer(options)?;
     // A failed write leaves NCBI's stream bad, and the text writers go on silently (exit 0):
     // `out` drops the bytes after the first failed write.
-    let mut out = Ostream::new(out);
-    let result = masks_of_input(options, stdin, &mut writer, &mut out, diag);
-    finish(
-        writer,
-        &mut out,
-        diag,
-        result,
-        options.outfmt,
-        super::PROGRAM,
-    )
+    let result = masks_of_input(options, stdin, &mut writer, out, diag);
+    finish(writer, out, diag, result, options.outfmt, super::PROGRAM)
 }
 
 fn masks_of_input(
     options: &Options<'_>,
     stdin: &mut Cin<'_>,
     writer: &mut MaskWriter,
-    out: &mut Ostream<'_>,
+    out: &mut OutputFile<'_>,
     diag: &mut Diag,
 ) -> Result<(), Failure> {
     let mut source = reader(options, stdin)?;
@@ -212,7 +201,7 @@ fn masks_of_input(
     let window = options.window as u32;
     let linker = options.linker as u32;
     while let Some(record) = source.next_record()? {
-        post_read_texts::<Failure>(&record.texts, out, diag)?;
+        post_read_texts::<Failure>(&record.texts, diag)?;
         if record.iupac.is_empty() {
             continue;
         }
@@ -290,31 +279,19 @@ fn database_failure(error: BdbError) -> Failure {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:292-296
-// NCBI reference (598d8ae6): c++/src/objmgr/seq_entry_info.cpp:112-123
-// `CMaskBDBReader` gives an empty Seq-entry for an OID whose `GetBioseq` gives no Bioseq (no
-// letters, or every definition line erased by the alias files' `OID_MASK_TYPE`), and the object
-// manager's check of its choice throws on it: the run ends there, after the output of the earlier
-// sequences (probes dust_omnx_int and dust_ntall_fasta of line RG D1b-2, exit status 3).
-// windowmasker's masking skips such an entry (`windowmasker::work`); segmasker's too.
-const UNSET_SEQ_ENTRY: ThrowSite = ThrowSite {
-    file: "src/objmgr/seq_entry_info.cpp",
-    line: 119,
-    kind: "CUnassignedMember::eGet",
-    function: None,
-};
-
 impl SequenceSource for DatabaseSource {
     fn next_record(&mut self) -> Result<Option<Record>, Failure> {
         let record = self.reader.next_record().map_err(database_failure)?;
+        // NCBI reference (598d8ae6): c++/src/app/dustmasker/dust_mask_app.cpp:292-296
+        // dustmasker asks each Seq-entry for its Bioseq set: the empty one of an OID without a
+        // Bioseq ends the run there, after the output of the earlier sequences (probes
+        // dust_omnx_int and dust_ntall_fasta of line RG D1b-2, exit status 3).
+        // windowmasker's masking skips such an entry (`windowmasker::work`); segmasker's too.
         if record
             .as_ref()
             .is_some_and(|record| record.residues.is_empty())
         {
-            return Err(Failure::Ncbi(NcbiException::new(
-                UNSET_SEQ_ENTRY,
-                "Seq_entry.set",
-            )));
+            return Err(Failure::Ncbi(unset_seq_entry(SeqEntryAsked::Set)));
         }
         Ok(record.map(|record| Record {
             ids: record.ids,

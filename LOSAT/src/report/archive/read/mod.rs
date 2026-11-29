@@ -32,10 +32,12 @@ mod strategy_tests;
 use std::io::Read;
 
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::serial::asn_types::stream::TextStream;
-use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_input::Input;
+use crate::report::serial::asn_types::read::ObjectStream;
+use crate::report::serial::asn_types::stream::{BinaryStream, TextStream, XmlStream};
+use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
-use crate::report::serial::asn_types::{member_index, Post, ReadError, Value};
+use crate::report::serial::asn_types::{Post, ReadError, Value};
 use crate::seqid::ParsedSeqId;
 
 use request::Request;
@@ -120,28 +122,70 @@ pub(crate) struct Search {
     pub(crate) results: Results,
 }
 
+/// The underlying object stream of an archive, by its encoding (`CRemoteBlast::x_Init`,
+/// c++/src/algo/blast/api/remote_blast.cpp:796-818).
+enum ArchiveStream<R: Read> {
+    Text(TextStream<R>),
+    Binary(BinaryStream<R>),
+    Xml(XmlStream<R>),
+}
+
 /// The objects of an archive stream (the `CRemoteBlast` made of a stream, with its object
-/// stream), one at a time.
+/// stream in ASN.1 text, ASN.1 binary or XML), one at a time.
 pub(crate) struct ArchiveReader<R: Read> {
-    objects: TextStream<R>,
+    objects: ArchiveStream<R>,
 }
 
 impl<R: Read> ArchiveReader<R> {
-    /// The archive objects of a text stream.
+    /// The archive objects of an ASN.1 text stream.
     pub(crate) fn new(objects: TextStream<R>) -> Self {
-        ArchiveReader { objects }
+        ArchiveReader {
+            objects: ArchiveStream::Text(objects),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:802-804
+    /// The archive objects of an ASN.1 binary stream.
+    pub(crate) fn binary(objects: BinaryStream<R>) -> Self {
+        ArchiveReader {
+            objects: ArchiveStream::Binary(objects),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:810-812
+    /// The archive objects of an XML stream.
+    pub(crate) fn xml(objects: XmlStream<R>) -> Self {
+        ArchiveReader {
+            objects: ArchiveStream::Xml(objects),
+        }
     }
 
     /// `LoadFromArchive()`: `None` at the end of the data (`EndOfData`), else the next object
     /// read (or the reader's error, after which the stream ends) and the messages the reader
     /// posted while it read.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1657-1665
     pub(crate) fn next_archive(&mut self) -> Option<(Result<Archive, ReadError>, Vec<Post>)> {
-        if self.objects.end_of_data() {
-            return None;
+        match &mut self.objects {
+            ArchiveStream::Text(objects) => next_from(objects),
+            ArchiveStream::Binary(objects) => next_from(objects),
+            ArchiveStream::Xml(objects) => next_from(objects),
         }
-        let (value, posts) = self.objects.read_object(named::BLAST4_ARCHIVE);
-        Some((value.map(Archive::from_value), posts))
     }
+}
+
+/// Reads the next `Blast4-archive` from `objects`, or returns `None` at `EndOfData`.
+fn next_from<I: Input>(
+    objects: &mut ObjectStream<I>,
+) -> Option<(Result<Archive, ReadError>, Vec<Post>)> {
+    if objects.end_of_data() {
+        return None;
+    }
+    let (value, posts) = objects.read_object(named::BLAST4_ARCHIVE);
+    let null_element = objects.null_element_read();
+    Some((
+        value.map(|value| Archive::from_value(value, null_element)),
+        posts,
+    ))
 }
 
 impl Archive {
@@ -150,14 +194,16 @@ impl Archive {
     /// reads of the results. An element stated as `NULL` in a list of the messages, of the
     /// search or of the results of a search is refused where LOSAT would first read that list
     /// (`Stop::NullElement`): the messages before any is posted, the search after the checks of
-    /// its body and `ident`, the results after the request.
+    /// its body and `ident`, the results after the request. The messages and the results are
+    /// walked for such an element only when the reader kept one in the object (`null_element`,
+    /// `ObjectStream::null_element_read`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1700-1705
-    pub(crate) fn from_value(mut value: Value) -> Archive {
-        let ty = named::BLAST4_ARCHIVE;
+    pub(crate) fn from_value(mut value: Value, null_element: bool) -> Archive {
+        use member::blast4_archive::{MESSAGES, REQUEST, RESULTS};
         let messages = value
-            .member(member_index(ty, "messages"))
-            .map(|list| V::new(member_type(ty, "messages"), list));
-        if messages.is_some_and(|list| list.holds_null_element()) {
+            .member(MESSAGES.index())
+            .map(|list| V::new(MESSAGES.ty, list));
+        if null_element && messages.is_some_and(|list| list.holds_null_element()) {
             return Archive {
                 messages: Vec::new(),
                 search: Err(Stop::NullElement),
@@ -165,13 +211,13 @@ impl Archive {
         }
         let messages = messages.map(messages_of).unwrap_or_default();
         let request = value
-            .take_member(member_index(ty, "request"))
+            .take_member(REQUEST.index())
             .expect("the mandatory request");
         let results = value
-            .take_member(member_index(ty, "results"))
+            .take_member(RESULTS.index())
             .expect("the mandatory results");
         let search = Request::from_value(request).and_then(|request| match request {
-            Some(_) if V::new(member_type(ty, "results"), &results).holds_null_element() => {
+            Some(_) if null_element && V::new(RESULTS.ty, &results).holds_null_element() => {
                 Err(Stop::NullElement)
             }
             request => Ok(request.map(|request| Search {
@@ -183,11 +229,6 @@ impl Archive {
     }
 }
 
-/// The type of the member `name` of `ty`.
-pub(crate) fn member_type(ty: u16, name: &str) -> u16 {
-    crate::report::serial::asn_types::members(ty)[member_index(ty, name)].ty
-}
-
 /// The stored messages as `LoadFromArchive` posts them: each with a `message`, its `code` taken
 /// as the severity.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:1667-1698
@@ -196,16 +237,17 @@ pub(crate) fn member_type(ty: u16, name: &str) -> u16 {
 fn messages_of(list: V<'_>) -> Vec<Message> {
     list.items()
         .filter_map(|error| {
-            let text = error.get("message")?.str();
-            let (severity, prefix): (Severity, &[u8]) = match error.field("code").int() {
-                0 => (Severity::Info, b""),
-                1 => (Severity::Warning, b""),
-                2 => (Severity::Error, b""),
-                3 => (Severity::Critical, b""),
-                4 => (Severity::Fatal, b""),
-                5 => (Severity::Trace, b""),
-                _ => (Severity::Error, b"Unknown Error Code: "),
-            };
+            let text = error.get(member::blast4_error::MESSAGE)?.str();
+            let (severity, prefix): (Severity, &[u8]) =
+                match error.field(member::blast4_error::CODE).int() {
+                    0 => (Severity::Info, b""),
+                    1 => (Severity::Warning, b""),
+                    2 => (Severity::Error, b""),
+                    3 => (Severity::Critical, b""),
+                    4 => (Severity::Fatal, b""),
+                    5 => (Severity::Trace, b""),
+                    _ => (Severity::Error, b"Unknown Error Code: "),
+                };
             Some(Message {
                 severity,
                 text: [prefix, text].concat(),
@@ -230,15 +272,25 @@ pub(crate) fn seq_loc_id(loc: V<'_>) -> Option<&ParsedSeqId> {
         let same = match variant {
             "null" => true,
             "empty" | "whole" => update_id(&mut total, value.seq_id()),
-            "int" | "pnt" | "packed-pnt" => update_id(&mut total, value.field("id").seq_id()),
-            "packed-int" => value
-                .items()
-                .all(|interval| update_id(&mut total, interval.field("id").seq_id())),
+            "int" => update_id(&mut total, value.field(member::seq_interval::ID).seq_id()),
+            "pnt" => update_id(&mut total, value.field(member::seq_point::ID).seq_id()),
+            "packed-pnt" => update_id(&mut total, value.field(member::packed_seqpnt::ID).seq_id()),
+            "packed-int" => value.items().all(|interval| {
+                update_id(
+                    &mut total,
+                    interval.field(member::seq_interval::ID).seq_id(),
+                )
+            }),
             "bond" => {
-                update_id(&mut total, value.field("a").field("id").seq_id())
-                    && value
-                        .get("b")
-                        .is_none_or(|b| update_id(&mut total, b.field("id").seq_id()))
+                update_id(
+                    &mut total,
+                    value
+                        .field(member::seq_bond::A)
+                        .field(member::seq_point::ID)
+                        .seq_id(),
+                ) && value
+                    .get(member::seq_bond::B)
+                    .is_none_or(|b| update_id(&mut total, b.field(member::seq_point::ID).seq_id()))
             }
             "mix" | "equiv" => {
                 // The parts in order, the first on top.
@@ -298,20 +350,17 @@ fn seqalign_exception(file: &'static str, line: u32, kind: &'static str, text: &
 pub(crate) fn seq_align_id(align: V<'_>, row: usize) -> Result<&ParsedSeqId, Stop> {
     // The alignments of `disc` segments still to search, the next on top; the first search is
     // the one whose exception leaves (`disc` catches those of its sub-alignments).
-    let mut todo = vec![align];
-    let mut outer = Ok(());
-    let mut first = true;
+    // (A `Vec` takes memory at its first push: an alignment of one segment kind takes none.)
+    let mut todo = Vec::new();
+    let outer = match align_row_id(align, row, &mut todo) {
+        Ok(Some(id)) => return Ok(id),
+        Ok(None) => Ok(()),
+        Err(stop) => Err(stop),
+    };
     while let Some(align) = todo.pop() {
-        match align_row_id(align, row, &mut todo) {
-            Ok(Some(id)) => return Ok(id),
-            Ok(None) => {}
-            Err(stop) => {
-                if first {
-                    outer = Err(stop);
-                }
-            }
+        if let Ok(Some(id)) = align_row_id(align, row, &mut todo) {
+            return Ok(id);
         }
-        first = false;
     }
     match outer {
         Err(stop) => Err(stop),
@@ -320,7 +369,7 @@ pub(crate) fn seq_align_id(align: V<'_>, row: usize) -> Result<&ParsedSeqId, Sto
 }
 
 /// `CSeq_align::GetSeq_id(): can not get seq-id for the row requested.` (Seq_align.cpp:396).
-fn invalid_row() -> Stop {
+pub(crate) fn invalid_row() -> Stop {
     seqalign_exception(
         SEQ_ALIGN_CPP,
         396,
@@ -337,9 +386,9 @@ fn align_row_id<'a>(
     row: usize,
     todo: &mut Vec<V<'a>>,
 ) -> Result<Option<&'a ParsedSeqId>, Stop> {
-    let (variant, segs) = align.field("segs").choice();
+    let (variant, segs) = align.field(member::seq_align::SEGS).choice();
     match variant {
-        "denseg" => match segs.field("ids").item(row) {
+        "denseg" => match segs.field(member::dense_seg::IDS).item(row) {
             Some(id) => Ok(Some(id.seq_id())),
             None => Err(seqalign_exception(
                 DENSE_SEG_CPP,
@@ -349,10 +398,14 @@ fn align_row_id<'a>(
             )),
         },
         "sparse" => {
-            let rows = segs.field("rows");
+            let rows = segs.field(member::sparse_seg::ROWS);
             let id = match row {
-                0 => rows.item(0).map(|first| first.field("first-id")),
-                _ => rows.item(row - 1).map(|align| align.field("second-id")),
+                0 => rows
+                    .item(0)
+                    .map(|first| first.field(member::sparse_align::FIRST_ID)),
+                _ => rows
+                    .item(row - 1)
+                    .map(|align| align.field(member::sparse_align::SECOND_ID)),
             };
             match id {
                 Some(id) => Ok(Some(id.seq_id())),
@@ -366,16 +419,17 @@ fn align_row_id<'a>(
         }
         "dendiag" => Ok(segs
             .items()
-            .find_map(|seg| seg.field("ids").item(row))
+            .find_map(|seg| seg.field(member::dense_diag::IDS).item(row))
             .map(|id| id.seq_id())),
-        "std" => {
-            Ok(segs
-                .items()
-                .find_map(|seg| match seg.get("ids").and_then(|ids| ids.item(row)) {
-                    Some(id) => Some(id.seq_id()),
-                    None => seg.field("loc").item(row).and_then(seq_loc_id),
-                }))
-        }
+        "std" => Ok(segs.items().find_map(|seg| {
+            match seg.get(member::std_seg::IDS).and_then(|ids| ids.item(row)) {
+                Some(id) => Some(id.seq_id()),
+                None => seg
+                    .field(member::std_seg::LOC)
+                    .item(row)
+                    .and_then(seq_loc_id),
+            }
+        })),
         "disc" => {
             let at = todo.len();
             todo.extend(segs.items());
@@ -383,8 +437,12 @@ fn align_row_id<'a>(
             Ok(None)
         }
         "spliced" => Ok(match row {
-            0 => segs.get("product-id").map(|id| id.seq_id()),
-            1 => segs.get("genomic-id").map(|id| id.seq_id()),
+            0 => segs
+                .get(member::spliced_seg::PRODUCT_ID)
+                .map(|id| id.seq_id()),
+            1 => segs
+                .get(member::spliced_seg::GENOMIC_ID)
+                .map(|id| id.seq_id()),
             _ => None,
         }),
         _ => Err(seqalign_exception(

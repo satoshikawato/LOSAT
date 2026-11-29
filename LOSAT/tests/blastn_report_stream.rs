@@ -17,7 +17,8 @@
 //! values; the debug output) the `[X_STATS]` line names why and the bytes
 //! are the same too. The tabular reports with a field list or a delimiter and outfmt 10 and 20 are
 //! streamed alike. Where LOSAT refuses a tabular row whose lookup fails (a subject's id or a
-//! failed lookup), both paths write the reports of the batches before and then the refusal, as
+//! failed lookup) or a lookup of an empty `taxdb.btd` (where NCBI dies at the batch's load, line
+//! DBID item rf-1), both paths write the reports of the batches before and then the refusal, as
 //! NCBI does; where LOSAT refuses another sequence that a later batch reports (a stored title,
 //! ambiguity data, a parsed Seq-id, a taxonomy record), the switch writes the reports of the
 //! batches before and then the same refusal (drop-in DECISIONS 44): those reports begin the
@@ -308,8 +309,8 @@ fn same_two(
 
 /// A search that LOSAT refuses in a batch after the first (drop-in DECISIONS 44: stored title,
 /// ambiguity data, prefetch, parsed Seq-id, taxonomy record; tabular-id and failed-lookup refusals
-/// write the reports of the batches before in both paths): without the switch the refusal comes
-/// before every report; with it (and with `LOSAT_X_STATS`, the counters' line taken out) after the
+/// and a lookup of an empty `taxdb.btd`, line DBID item rf-1, write the reports of the batches
+/// before in both paths): without the switch the refusal comes before every report; with it (and with `LOSAT_X_STATS`, the counters' line taken out) after the
 /// reports of the batches before, with the same exit status and standard error ending as without
 /// it (the batches' query warnings may come first). Returns the off run, the run with the switch
 /// and its counters (the switch acts: `none`).
@@ -1190,9 +1191,10 @@ fn subjects_late(dir: &TempDir, name: &str, title: &[u8]) -> PathBuf {
 }
 
 /// A subject whose tabular id LOSAT refuses (`Subject_` and a byte in no encoding NCBI
-/// recognises), which a later batch reaches: both paths (without the switch and with it) write the
-/// rows of the batches before and then the refusal, as NCBI does, the rows of the same search with
-/// the subject titled otherwise. `outfmt` names the format.
+/// recognises), which a later batch reaches: with the switch and without it the refusal comes
+/// after NCBI's bytes before the row's stop (line RG-KB item 18b): the rows of the batches before
+/// and the stopped row's fields before its `saccver` or `sacc`, the beginning of the same
+/// search's report with the subject titled otherwise. `outfmt` names the format.
 fn a_refused_subject_id_comes_after_the_batches_before(dir: &TempDir, query: &Path, outfmt: &str) {
     let refused = subjects_late(dir, "refused.fa", b"Subject_\x81 undecodable");
     let titled = subjects_late(dir, "titled.fa", b"LC738874part second");
@@ -1338,7 +1340,39 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
     ]);
     let (off, (batches, reason)) = same_two("scoring", &scoring, 4, &[], None);
     assert_eq!(off.status, Some(3), "NCBI's Karlin-Altschul error");
-    assert_eq!((batches, reason.as_str()), (0, "scoring"));
+    assert_eq!((batches, reason.as_str()), (0, "none"));
+    // The same scoring with a first batch of an invalid query (all N, which NCBI searches
+    // without an error) and a second batch that holds an invalid query and a valid one: LOSAT
+    // refuses the second batch (NCBI goes on without the gapped values and crashes) after the
+    // first batch's report, in both paths.
+    let mut invalid_then_mixed = Vec::new();
+    record(&mut invalid_then_mixed, b"n_first", &[b'N'; 5000]);
+    record(&mut invalid_then_mixed, b"n_second", &[b'N'; 200]);
+    record(&mut invalid_then_mixed, b"q_valid", &subj_seq[..900]);
+    let invalid_then_mixed_q = dir.path("invalid_then_mixed.fa");
+    std::fs::write(&invalid_then_mixed_q, &invalid_then_mixed).expect("write invalid_then_mixed");
+    let mut mixed = scoring.clone();
+    mixed[3] = invalid_then_mixed_q.to_str().unwrap();
+    mixed[7] = "7";
+    let (off, (batches, reason)) = same_two(
+        "scoring, invalid then mixed",
+        &mixed,
+        4,
+        &[("BATCH_SIZE", "1000")],
+        None,
+    );
+    let report = String::from_utf8_lossy(&off.report);
+    assert_eq!(off.status, Some(1), "LOSAT's refusal: {off:?}");
+    assert!(
+        report.contains("# Query: n_first") && !report.contains("# Query: n_second"),
+        "the first batch's report only: {report}"
+    );
+    assert!(
+        String::from_utf8_lossy(&off.stderr).contains("have no Karlin-Altschul values"),
+        "{}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+    assert_eq!((batches, reason.as_str()), (1, "none"));
     let chunks = [("CHUNK_SIZE", "-5"), ("OVERLAP_CHUNK_SIZE", "-10")];
     let (off, (_, reason)) = same_two("CHUNK_SIZE", &plain, 4, &chunks, None);
     assert_ne!(off.status, Some(0), "LOSAT's refusal");
@@ -1354,7 +1388,7 @@ fn where_the_switch_must_not_act_the_counters_name_why() {
 /// database, whose formatter warns for each query without `taxdb.bti`), with `-parse_deflines`,
 /// with `-db` (`stitle`, `sseq`, `staxids`, `sall*` and the names: the definition lines as the
 /// report decodes them, the taxonomy database's lookups and their texts), and on NCBI's errors in
-/// the first batch, where outfmt 20's line of the field names comes as without the switch. A
+/// the first batch, where outfmt 20's line of the field names comes before the search in both. A
 /// subject's tabular-id refusal in a later batch comes after the rows of the batches before in
 /// both paths; where a later batch's report is refused otherwise (a stored title, a header or
 /// taxonomy record of a database with parsed Seq-ids) the refusal comes after the rows of the
@@ -1483,7 +1517,14 @@ fn custom_tabular_reports_give_the_off_bytes() {
         args[5] = &title;
         let what = format!("-db {title} outfmt {outfmt}");
         let (off, on, _) = refused_late(&what, &args, threads, &[]);
-        assert!(off.report.is_empty(), "{what}: off, no row");
+        // No row without the switch; outfmt 20's line of the field names came before the search
+        // (NCBI's `PrintProlog`), as in the reference.
+        let names = if outfmt.starts_with("20 ") {
+            &reference.as_bytes()[..=reference.find('\n').expect("the field names")]
+        } else {
+            &b""[..]
+        };
+        assert_eq!(off.report.as_slice(), names, "{what}: off, no row");
         reports_before(
             &what,
             &off,
@@ -1499,7 +1540,10 @@ fn custom_tabular_reports_give_the_off_bytes() {
     // offsets do not increase: the record of taxid 9606 begins past the end of `taxdb.btd`, so its
     // names are not found and no lookup is refused), the queries that hit only from the third
     // batch on, 25 sequences each (the sequences with taxids among them). A refusal comes after
-    // the comment lines of the eight queries without hits (outfmt 7), the report of those alone.
+    // the comment lines of the eight queries without hits (outfmt 7), the report of those alone:
+    // with the switch (`Some(false)`: LOSAT's refusal of a parsed Seq-id), or with and without it
+    // (`Some(true)`: a lookup of the empty `taxdb.btd`, where NCBI dies at the batch's load, at the
+    // place of line DBID item rf-1).
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
     let ids = |name: &str| {
         tests
@@ -1525,38 +1569,40 @@ fn custom_tabular_reports_give_the_off_bytes() {
             "6 qseqid sseqid sallseqid sallacc staxids",
             None,
             4,
-            false,
+            None,
         ),
         (
             "nucl_v5",
             "7 qseqid sseqid staxids sscinames scomnames sblastnames sskingdoms",
             Some("good"),
             1,
-            false,
+            None,
         ),
         (
             "nucl_v5",
             "6 qseqid ssciname sscinames",
             Some("bad_magic"),
             4,
-            false,
+            None,
         ),
-        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, false),
+        ("nucl_v4", "20 qseqid sseqid staxid", Some("good"), 1, None),
         (
             "nucl_v5",
             "10 qseqid ssciname",
             Some("offset_mid_past_end"),
             1,
-            false,
+            None,
         ),
+        // NCBI BLAST+ 2.17.0 on these arguments writes the comment lines of the eight queries
+        // without hits (its version's words aside) and dies at the lookup (SIGSEGV).
         (
             "nucl_v5",
             "7 qseqid sseqid sscinames",
             Some("btd_empty"),
             4,
-            true,
+            Some(true),
         ),
-        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, true),
+        ("nrefuse_v5", "7 qseqid sallseqid", None, 4, Some(false)),
     ] {
         let path = ids(db);
         let mut args = [
@@ -1577,9 +1623,13 @@ fn custom_tabular_reports_give_the_off_bytes() {
             extra.push(("BLASTDB", dir.as_str()));
         }
         let what = format!("{db} outfmt {outfmt} {blastdb:?}");
-        if refused {
+        if let Some(both) = refused {
             let (off, on, (batches, _)) = refused_late(&what, &args, threads, &extra);
-            assert!(off.report.is_empty(), "{what}: off, no row");
+            if both {
+                assert!(off.report == on.report, "{what}: off, the reports before");
+            } else {
+                assert!(off.report.is_empty(), "{what}: off, no row");
+            }
             args[3] = nohit.to_str().unwrap();
             let (eight, _) = same_two(&what, &args, threads, &extra, None);
             assert_eq!(eight.status, Some(0), "{what}: {eight:?}");
@@ -1609,9 +1659,8 @@ fn custom_tabular_reports_give_the_off_bytes() {
 /// `common::database::prefetch_slot_plan`; the manifest's `db.nz.cq.bn.c150.b1.x2.*` rows) or
 /// where `PRE_FETCH_SEQS_LIMIT=0` has its report read them one by one (line NP item O4b2-5: the
 /// reads follow the slot in their order, `db.nz.cq.bn.c150.off0.b1.x2.6`; refused at the first
-/// read until then), also with an environment variable of NCBI's object manager
-/// (`OBJMGR_BLOB_CACHE`, which leaves the reads of that slot to LOSAT's refusal,
-/// `common::database::default_object_manager`: none here).
+/// read until then), also with `OBJMGR_BLOB_CACHE` set (ignored under
+/// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` approved exception 15).
 #[test]
 fn a_taxonomy_cache_collision_ends_as_ncbis_where_no_read_takes_its_slot() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");

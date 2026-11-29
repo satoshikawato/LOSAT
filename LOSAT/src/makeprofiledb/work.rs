@@ -5,9 +5,9 @@
 use std::io::{Read, Write};
 use std::path::Path;
 
-use crate::blastinput::ncbi_environment::{ApplicationSettings, ReadVerification};
+use crate::blastinput::ncbi_environment::ApplicationSettings;
 use crate::ncbi_app::args::Args;
-use crate::ncbi_app::files::{self, Cin, OutputFile};
+use crate::ncbi_app::files::{self, Cin, OutputDevice};
 use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
@@ -159,17 +159,22 @@ impl From<WriteDbError> for RunError {
             }
             WriteDbError::Exception(exception) => RunError::Exception(exception.get_msg().to_vec()),
             WriteDbError::Database(message) => RunError::SeqDb(message.into_bytes()),
-            WriteDbError::OutOfMemory
-            | WriteDbError::InvalidArgument(_)
-            | WriteDbError::LengthError(_) => RunError::Unknown,
+            // `Native` is the end of makeblastdb's object manager on its ASN.1 input, which
+            // makeprofiledb does not read.
+            WriteDbError::OutOfMemory | WriteDbError::Std(_) | WriteDbError::Native(_) => {
+                RunError::Unknown
+            }
             WriteDbError::OrdinalIdWithoutIds => RunError::Refused(
                 "a query whose first definition line has no Seq-id, with -index false (NCBI's \
                  makeprofiledb writes its gnl|BL_ORD_ID id past the end of an empty list)"
                     .to_string(),
             ),
-            WriteDbError::Other(message) | WriteDbError::Unsupported(message) => {
+            WriteDbError::Other(message)
+            | WriteDbError::Lmdb(message)
+            | WriteDbError::Unsupported(message) => {
                 RunError::Refused(format!("the database error '{message}'"))
             }
+            WriteDbError::CloseRefusal(error) => (*error).into(),
             WriteDbError::Io { path, source } => {
                 RunError::Failed(format!("{}: {source}", path.display()))
             }
@@ -210,10 +215,6 @@ struct Params<'a> {
     db_ver: DbVersion,
     taxids: TaxIdSet,
     user_taxids: bool,
-    /// The run's `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET`
-    /// (`ApplicationSettings::read_verification`), which the read of each profile checks
-    /// (`read_profile`).
-    read_verification: ReadVerification,
 }
 
 impl Params<'_> {
@@ -292,12 +293,12 @@ fn init<'a>(
     diag: &mut Diag,
 ) -> Result<Params<'a>, InitEnd> {
     let log_file = if args.given("logfile") {
-        match args.output_file("logfile", &mut *out) {
-            Ok(OutputFile::File(file)) => Some(OfStream::of_file(file)),
-            Ok(OutputFile::Stdout(_)) => None,
+        match args.output_device("logfile", &mut *out) {
+            Ok(OutputDevice::File(file)) => Some(OfStream::of_file(file)),
+            Ok(OutputDevice::Stdout(_)) => None,
             // LOSAT Web's refusal of a name that it does not write (`OpenFiles::create`), which
             // the files of the command line and the library never give.
-            Ok(OutputFile::Refused(reason)) => return Err(diag.refuse(&unsupported(&reason))),
+            Ok(OutputDevice::Refused(reason)) => return Err(diag.refuse(&unsupported(&reason))),
             Err(error) => return Err(diag.init_arg_exception(error)),
         }
     } else {
@@ -410,7 +411,6 @@ fn init<'a>(
         db_ver,
         taxids,
         user_taxids,
-        read_verification: ReadVerification::default(),
     })
 }
 
@@ -467,7 +467,6 @@ pub(super) fn run(
         Ok(params) => params,
         Err(status) => return status,
     };
-    params.read_verification = settings.read_verification.clone();
     if let Some(refusal) = refusal(args) {
         return diag.refuse(&refusal);
     }
@@ -806,23 +805,17 @@ fn post_asn_posts(stdout: &mut Cout<'_>, diag: &mut Diag, posts: &[Post]) -> Res
 
 /// Maps an ASN.1 [`ReadError`] of root type `root_type` to makeprofiledb's `Run` error: a
 /// `CSerialException` or `CException`'s newest `GetMsg()`, the root object's `Frame type=` for
-/// `CEofException`, `Unknown` for `std::exception`, and `Refused` for LOSAT's reader limits or
-/// a check turned off by `read_verification` (`ReadVerification::refused`).
+/// `CEofException`, `Unknown` for `std::exception`, and `Refused` for LOSAT's reader limits.
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1878-1904
-// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
 fn read_error_to_run_error(
     error: ReadError,
     root_type: &str,
-    input: &str,
-    read_verification: &ReadVerification,
     refuse: impl FnOnce(String) -> String,
 ) -> RunError {
     match error {
-        ReadError::Serial(exception) => match read_verification.refused(&exception, input) {
-            Some(refused) => RunError::Refused(refused),
-            None => RunError::Exception(exception.get_msg().to_vec()),
-        },
-        ReadError::Exception(exception) => RunError::Exception(exception.get_msg().to_vec()),
+        ReadError::Serial(exception) | ReadError::Exception(exception) => {
+            RunError::Exception(exception.get_msg().to_vec())
+        }
         ReadError::Eof => RunError::Exception(
             format!(" Frame type= eFrameNamed, Object type= {root_type}").into_bytes(),
         ),
@@ -839,9 +832,6 @@ fn read_error_to_run_error(
 // `byte N: ...`), the frame of the root object for an input that ends in it (`CEofException`),
 // the message of the newest exception of the reader's stack; a `std::exception` is the handler's
 // unknown one.
-// NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
-// A mandatory member that the profile skips is NCBI's read error unless `SERIAL_VERIFY_DATA_READ`
-// turns the check off, which LOSAT refuses there (`read_verification`, `ReadVerification::refused`).
 fn read_profile(
     path: &Path,
     filename: &[u8],
@@ -863,13 +853,9 @@ fn read_profile(
     };
     match read.result {
         Ok(pssm) => Ok((pssm, read.posts)),
-        Err(PssmReadError::Ncbi(error)) => Err(read_error_to_run_error(
-            error,
-            "PssmWithParameters",
-            "a profile (-in)",
-            &params.read_verification,
-            refuse,
-        )),
+        Err(PssmReadError::Ncbi(error)) => {
+            Err(read_error_to_run_error(error, "PssmWithParameters", refuse))
+        }
         Err(PssmReadError::Refused(what)) => Err(RunError::Refused(refuse(what))),
     }
 }
@@ -966,11 +952,13 @@ fn make_vol(
     }
     // `output_db->Close()` after the loop, or the writer's destructor in the unwinding of an
     // error (`~CWriteDB_Impl` closes it), then the destructors of the writer's members.
+    // The error of an LMDB writer's destructor as it is (`WriteDbError::destructor_error`).
     let closed = if matches!(result, Err(RunError::Refused(_))) {
         output_db.close()
     } else {
         output_db.close_with_cout(&mut params.stdout)
-    };
+    }
+    .map_err(WriteDbError::destructor_error);
     if let Err(RunError::Refused(_)) = result {
         // LOSAT's refusal: NCBI's run has no defined result there, and nothing after it is
         // reported.
@@ -1176,18 +1164,14 @@ fn add_to_database(
                 BioseqDeflinesError::NoDeflines => {
                     RunError::Exception(b"Error: No deflines provided.".to_vec())
                 }
-                BioseqDeflinesError::BinaryHeader(error) => read_error_to_run_error(
-                    error,
-                    "Blast-def-line-set",
-                    "binary definition lines (ASN1_BlastDefLine)",
-                    &params.read_verification,
-                    |what| {
+                BioseqDeflinesError::BinaryHeader(error) => {
+                    read_error_to_run_error(error, "Blast-def-line-set", |what| {
                         format!(
                             "binary definition lines (a user object ASN1_BlastDefLine) that \
                              LOSAT's reader does not read ({what})"
                         )
-                    },
-                ),
+                    })
+                }
                 BioseqDeflinesError::NullDescriptor => null_descriptor(),
             })?;
             // The binary definition lines are not encoded again here (`bin_hdr` is kept).

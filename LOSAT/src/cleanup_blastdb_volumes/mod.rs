@@ -5,7 +5,7 @@
 //!
 //! Because NCBI's utility is a standalone Python script (matched to Python 3.13) rather than an
 //! NCBI C++ Toolkit `CNcbiApplication`, it does not read `-logfile`, `-conffile`, `-dryrun`,
-//! `-xmlhelp`, or `BLAST_USAGE_REPORT`. Its `-version` prints LOSAT's version
+//! or `-xmlhelp`. Its `-version` prints LOSAT's version
 //! (`crate::wording::LOSAT_VERSION`) in place of NCBI's script version
 //! (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 14).
 

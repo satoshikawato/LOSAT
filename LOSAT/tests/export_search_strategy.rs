@@ -20,14 +20,17 @@
 //! batch: the file and the standard output are NCBI's of a near input whose reader stops at that
 //! batch (`near:` rows, line WQA D10 round 5, 2026-11-20).
 //! The first batch's request alone when NCBI fails to format that batch in BLAST XML (a matrix
-//! name its XML data does not know). Under `-parse_deflines` with such a name and without
-//! `-export_search_strategy`, two queries with one id end with NCBI's failure where it comes
-//! before NCBI shows anything that the repeated record's letters decide (the `.pd.xmlmatrix.`
-//! rows, line RG-KB item 7: a repeat in the first query's batch, and with held reports a repeat in
-//! any batch up to that of the first query of another id, a later batch's too where NCBI's set-up
-//! of it, in the first record's letters, passes); a batch whose every searched record is a repeat
-//! longer than its first record stays refused (NCBI's set-up stops at the first record's end:
-//! `CSeqVector_CI: cannot locate segment`). psiblast's request of each query (before its rounds, with the
+//! name its XML data does not know). Under `-parse_deflines` without `-export_search_strategy`,
+//! two queries with one id end with NCBI's `SetupQueries_OMF` error (`CSeqVector_CI: cannot locate
+//! segment at <pos>` / `Sequence contains no data`, exit 3) in every output format when every
+//! searched record of the batch lacks a valid initial context and at least one posts a warning
+//! (line RG-KB item 7b; in `blastn` with DUST, its default, or WindowMasker also when any searched
+//! record of the batch passes its earlier record's end: the masks of the batch stop at that record,
+//! and every searched record posts that record's message), and with NCBI's XML matrix failure when the failure comes before NCBI
+//! shows anything that the repeated record's letters decide (the `.pd.xmlmatrix.` rows, line
+//! RG-KB items 7 and 7b: a repeat in the first query's batch, and with held reports a repeat in
+//! any batch up to that of the first query of another id, including when a non-split batch's
+//! records have no valid Karlin-Altschul context and the subjects pass set-up). psiblast's request of each query (before its rounds, with the
 //! search space of the query before; `Web_StepNumber`), rpsblast's and rpstblastn's (the profile
 //! database's length and `.aux` costs in the requests after the first; `-mt_mode 1` at 4 and 8
 //! threads writes NCBI's `-num_threads 1` file, DECISIONS F1b-2). A PSSM query's request with
@@ -737,19 +740,29 @@ fn out_is_created_only_where_ncbi_reaches_it() {
 
 /// A run of `-html` whose `./.ncbirc` is malformed (`tests/db_search/html/rc/bad`) ends in NCBI's
 /// prolog: `BlastPrintReference`'s registry exception, exit status 255, after the start of the HTML
-/// prolog and before NCBI's first request. With `-export_search_strategy -`, which LOSAT refuses at
-/// that request, BLASTX, BLASTN and TBLASTX write NCBI's standard output (NCBI's prolog, in
-/// LOSAT's words) with exit status 255, as the run without the option does: the exception is NCBI's
-/// error (`cli::native_error_of`), not LOSAT's refusal (line RG F1w review 2, S-b: the held prolog
+/// prolog and before NCBI's first request. With `-export_search_strategy -` (NCBI's `cout`, whose
+/// first request would come after that point) the five programs write NCBI's standard output
+/// (NCBI's prolog, in LOSAT's words) with exit status 255, as the run without the option does: the
+/// exception is NCBI's error (`cli::native_error_of`; line RG F1w review 2, S-b: the held prolog
 /// was dropped and stdout was empty). NCBI's bytes are `html_rcbad/<program>.out`: NCBI BLAST+
 /// 2.17.0's run of the same argv with `-export_search_strategy -` in a folder with that `.ncbirc`
-/// (the same bytes without the option). BLASTP and TBLASTN write their prolog after the request
-/// point, so their refusal still comes first (line T4's `-html` prolog; the handoff
-/// `F/f1w/handoff_T4_html_order.md` of line RG's records).
+/// (the same bytes without the option). BLASTP and TBLASTN write it there too, before their first
+/// batch, as NCBI does (line RG item T4b-f: they wrote it with the first report, after LOSAT's
+/// refusal; the handoff `F/f1w/handoff_T4_html_order.md` of line RG's records).
 #[test]
 fn a_malformed_ncbirc_ends_an_html_run_with_ncbis_prolog() {
     let folder = engine().join("tests/db_search/html/rc/bad");
     for (program, query, subject) in [
+        (
+            "blastp",
+            "tests/fasta/html/pq_spec.faa",
+            "tests/fasta/html/ps_spec.faa",
+        ),
+        (
+            "tblastn",
+            "tests/fasta/outfmt11/arch_tbn_q.faa",
+            "tests/fasta/outfmt11/arch_tbn_s.fna",
+        ),
         (
             "blastx",
             "tests/fasta/outfmt11/arch_bx_q.fna",

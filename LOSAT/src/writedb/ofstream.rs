@@ -1,6 +1,5 @@
 //! makeblastdb's output file stream: an output-only `std::ofstream` as makeblastdb 2.17.0 (the
-//! official Linux x64 release) has it; blast_formatter's `-out` file of the same release is one
-//! too (`blast_formatter::archive`), whose formatter makes it throw on `badbit` (`exceptions`).
+//! official Linux x64 release) has it.
 //!
 //! makeblastdb writes every database file (`.phr`, `.psq`, `.pin`, the ISAM files, `.pos`,
 //! `.pot`, `.pto`, the alias file, the metadata file ...) through an `ofstream` whose state it
@@ -65,12 +64,9 @@
 //!   `failbit` set (both as the standard says); with `badbit` set it also sets `failbit`
 //!   (observed behaviour, not in the standard's text).
 //! * `endl` is `put('\n')` and then `flush`, each with its own sentry.
-//! * `exceptions(mask)` sets the mask and then calls `clear(rdstate())`; `clear` and `setstate`
-//!   throw `ios_base::failure` when the new state has a bit of the mask (the standard's text). The
-//!   model records the throw ([`BasicStream::take_thrown`]); an operation that throws ends there,
-//!   as each operation here ends with its state change. makeblastdb and blastdbcmd set no mask:
-//!   only a stream whose buffer says so ([`StreamBuf::MASKABLE`], blast_formatter's `-out`) has
-//!   `exceptions`; the others' state changes test none.
+//! * makeblastdb and blastdbcmd set no `exceptions` mask: no state change throws. (A stream that
+//!   throws is the report stream's, `crate::report::ostream::ReportStream`: blast_formatter's
+//!   `-out` and the search programs' reports.)
 //!
 //! `close(2)` is reported on Unix (rustix's `try_close`); other targets close by dropping the
 //! file and never see a close error.
@@ -80,19 +76,13 @@ use std::io::{self, IoSlice, Seek, SeekFrom, Write};
 use std::ops::BitOr;
 use std::path::Path;
 
+use crate::cli::{NcbiBuffer, NcbiStdio};
 use crate::report::run_files::OpenedFile;
 
-/// `BUFSIZ` of the Linux x64 build: the file buffer's size. Its put area is one byte shorter.
-pub(crate) const BUFSIZ: usize = 8192;
-
-/// The bytes the put area holds: `BUFSIZ` less one.
-const PUT_AREA: usize = BUFSIZ - 1;
-
-/// `what()` of the `ios_base::failure` that `clear` throws, as the release's runtime words it
-/// (observed: NCBI BLAST+ 2.17.0 blast_formatter, the official Linux x64 release, with `-out
-/// /dev/full` and with its standard output on `/dev/full`; line RG item F3, agent C6, 2026-11-23,
-/// `remaining-gaps-20261112/F/f3/tmp/c6/pb`).
-pub(crate) const IOS_FAILURE_WHAT: &str = "basic_ios::clear: iostream error";
+/// `BUFSIZ` of the Linux x64 build: the file buffer's size. Its put area is one byte shorter,
+/// and when its bytes are written is the rule of NCBI's file buffer (`NcbiBuffer`,
+/// `NcbiStdio::File`), the one rule of the report stream too (line RG item T8a).
+pub(crate) const BUFSIZ: usize = crate::cli::NCBI_BUFSIZ;
 
 /// The stream state (`std::ios_base::iostate`): `goodbit`, `badbit` and `failbit`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +141,7 @@ fn close_disk_file(file: File) -> io::Result<()> {
 /// fails), has no position to seek to, and closes without an error (its drop delivers the file).
 impl RawFile for OpenedFile {
     fn open(path: &Path) -> io::Result<Self> {
+        crate::report::run_files::check_disk_path(path)?;
         OpenOptions::new()
             .write(true)
             .create(true)
@@ -206,10 +197,6 @@ pub(crate) trait StreamBuf {
     /// Whether a write found a pipe closed where that ends NCBI's process by SIGPIPE
     /// (`crate::ncbi_app::files::ends_like_sigpipe`).
     fn closed_pipe(&self) -> bool;
-    /// Whether a stream over this buffer can be set to throw (`exceptions`: blast_formatter's
-    /// `-out`). makeblastdb's and blastdbcmd's streams never are (they set no mask), so their
-    /// state changes test none.
-    const MASKABLE: bool = false;
 }
 
 /// The file buffer: the held bytes and the file.
@@ -229,14 +216,6 @@ impl<F: RawFile> FileBuf<F> {
             held: Vec::with_capacity(BUFSIZ),
             closed_pipe: false,
         }
-    }
-
-    /// The buffer of `file`, open already (blast_formatter's `-out` file, which an `eOutputFile`
-    /// argument opened: `crate::ncbi_app::files::open_output_file`).
-    pub(crate) fn of_file(file: F) -> Self {
-        let mut buf = FileBuf::closed();
-        buf.file = Some(file);
-        buf
     }
 
     /// Writes all of `segments` (the first call as given, the calls after a short count with
@@ -271,12 +250,21 @@ impl<F: RawFile> FileBuf<F> {
         }
     }
 
+    /// The file buffer's rule (`NcbiBuffer`) holding the bytes held here.
+    fn rule(&self) -> NcbiBuffer {
+        let mut rule = NcbiBuffer::new(NcbiStdio::File);
+        rule.set_held(self.held.len());
+        rule
+    }
+
     /// `sputn`: whether all `data` was taken (held or written).
     fn put_bytes(&mut self, data: &[u8]) -> bool {
+        let mut rule = self.rule();
         let Some(file) = self.file.as_mut() else {
             return data.is_empty();
         };
-        if data.len() < PUT_AREA - self.held.len().min(PUT_AREA) {
+        rule.sputn(data.len(), data);
+        if rule.held() == self.held.len() + data.len() {
             self.held.extend_from_slice(data);
             return true;
         }
@@ -291,12 +279,13 @@ impl<F: RawFile> FileBuf<F> {
 
     /// `sputc`.
     fn put_byte(&mut self, byte: u8) -> bool {
+        let mut rule = self.rule();
         let Some(file) = self.file.as_mut() else {
             return false;
         };
-        let overflow = self.held.len() >= PUT_AREA;
+        rule.sputc(&[byte]);
         self.held.push(byte);
-        if !overflow {
+        if rule.held() == self.held.len() {
             return true;
         }
         if FileBuf::write_all(file, &mut [&self.held], &mut self.closed_pipe) {
@@ -361,9 +350,33 @@ impl<F: RawFile> StreamBuf for FileBuf<F> {
 }
 
 impl<F: RawFile> Drop for FileBuf<F> {
-    /// The destructor of the stream closes its file.
+    /// The destructor of the stream closes its file. After the end at a closed pipe
+    /// ([`end_at_closed_pipe`]) the bytes it holds are dropped first, as NCBI's process, ended by
+    /// SIGPIPE, runs no destructor that would write them.
     fn drop(&mut self) {
+        if ENDED_AT_CLOSED_PIPE.load(std::sync::atomic::Ordering::Relaxed) {
+            self.held.clear();
+        }
         self.close();
+    }
+}
+
+/// Whether the command line's run has met a closed pipe where SIGPIPE ends NCBI's process
+/// ([`end_at_closed_pipe`]).
+static ENDED_AT_CLOSED_PIPE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The end of the command line's run at a write that met a closed pipe, where SIGPIPE ends
+/// NCBI's process (makeblastdb's log, `super::build_db::endl`; the writer's `cout` line,
+/// `super::writer::WriteDb::add_sequence_with_cout`): LOSAT's run goes on only to its end with
+/// exit status 0 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES exception 10), and the file buffers dropped
+/// after this point drop the bytes they hold, as NCBI's file streams lose theirs (NCBI
+/// makeblastdb 2.17.0, a reader closed before "Adding sequences from FASTA": the volume's files
+/// hold the blocks its buffers wrote, empty for a small input; line RG item T8b). A library run
+/// is no process that the signal ends: its streams close as they do.
+pub(crate) fn end_at_closed_pipe() {
+    if crate::cli::is_command_line_run() {
+        ENDED_AT_CLOSED_PIPE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -373,10 +386,6 @@ impl<F: RawFile> Drop for FileBuf<F> {
 /// (`super::cout`).
 pub(crate) struct BasicStream<B> {
     state: IoState,
-    /// `exceptions()`.
-    exceptions: IoState,
-    /// Whether a state change met `exceptions` since [`BasicStream::take_thrown`] was last asked.
-    thrown: bool,
     buf: B,
 }
 
@@ -402,8 +411,6 @@ impl<B> BasicStream<B> {
     pub(crate) fn with_buf(buf: B) -> Self {
         BasicStream {
             state: IoState::GOOD,
-            exceptions: IoState::GOOD,
-            thrown: false,
             buf,
         }
     }
@@ -457,36 +464,11 @@ impl<B: StreamBuf> BasicStream<B> {
     /// `clear(state)`.
     pub(crate) fn clear(&mut self, state: IoState) {
         self.state = state;
-        self.check_exceptions();
     }
 
     /// `setstate(state)`.
     pub(crate) fn setstate(&mut self, state: IoState) {
         self.state = self.state | state;
-        self.check_exceptions();
-    }
-
-    /// `exceptions(mask)`: the mask set, then `clear(rdstate())`, which throws when the state
-    /// already has a bit of `mask`. Only a stream whose buffer can throw has it
-    /// ([`StreamBuf::MASKABLE`]).
-    pub(crate) fn set_exceptions(&mut self, mask: IoState) {
-        const { assert!(B::MASKABLE, "this stream sets no exceptions mask") };
-        self.exceptions = mask;
-        self.clear(self.state);
-    }
-
-    /// Whether the stream threw `ios_base::failure` since the last call (a state change that met
-    /// `exceptions`), which is then forgotten.
-    pub(crate) fn take_thrown(&mut self) -> bool {
-        std::mem::take(&mut self.thrown)
-    }
-
-    /// The throw of `clear`: the state has a bit of `exceptions` (a stream whose buffer can throw,
-    /// [`StreamBuf::MASKABLE`]).
-    fn check_exceptions(&mut self) {
-        if B::MASKABLE && self.state.0 & self.exceptions.0 != 0 {
-            self.thrown = true;
-        }
     }
 
     /// `fail()`: `failbit` or `badbit`.

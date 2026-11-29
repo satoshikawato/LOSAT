@@ -592,7 +592,14 @@ fn the_taxdb_rows_match_the_frozen_ncbi_bytes_at_1_4_8_and_16_threads() {
 /// no other: a `taxdb.bti` of the search path whose record of the database's taxid (9606) NCBI
 /// reads from unmapped memory (`btd_empty`, NCBI BLAST+ crashes) changes no byte of outfmt 8 and
 /// adds no line to standard error, while the other formats refuse it (rc 1, DBID DECISIONS 13 (3))
-/// at 1, 4, 8 and 16 threads. TBLASTN writes nothing to standard output then.
+/// at 1, 4, 8 and 16 threads. TBLASTN writes nothing to standard output then but outfmt 0's prolog,
+/// which it writes before its first batch, as NCBI does (line RG item T4b-f).
+/// Outfmt 15 and 16 keep their prologs (the first 20 or 275 bytes without the taxonomy database, up
+/// to the first report), which NCBI's `PrintProlog` writes before its first batch: the refusal
+/// comes at the batch whose loads make the lookup, after the prologs (line DBID item rf-1,
+/// PD-LOSAT-NCBI-DEFECTS 1.131). NCBI BLAST+ 2.17.0 on these arguments dies at that load (SIGSEGV)
+/// with the prolog still in its buffer; with `BLASTDB=tests/seqdb/taxdb/good` its output begins
+/// with the same 20 (outfmt 15) or 275 (outfmt 16) bytes.
 #[test]
 fn the_taxdb_is_read_by_the_prefetching_formats_only() {
     let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -629,16 +636,34 @@ fn the_taxdb_is_read_by_the_prefetching_formats_only() {
             assert_eq!(with.status.code(), Some(1), "{case}");
             let stderr = String::from_utf8_lossy(&with.stderr);
             assert!(stderr.contains(refusal), "{case}: {stderr}");
-            assert!(with.stdout.is_empty(), "{case}");
+            if format == "0" {
+                assert!(
+                    !with.stdout.is_empty()
+                        && without.stdout.starts_with(&with.stdout)
+                        && !String::from_utf8_lossy(&with.stdout).contains("Query="),
+                    "{case}: the prolog"
+                );
+            } else {
+                assert!(with.stdout.is_empty(), "{case}");
+            }
         }
     }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:361-368
     for format in ["15", "16"] {
-        let output = run_in(
-            engine,
-            &["tblastn", "-db", db, "-query", query, "-outfmt", format],
-            &[("BLASTDB", damaged)],
-        );
+        let args = &["tblastn", "-db", db, "-query", query, "-outfmt", format];
+        let without = run_in(engine, args, &[]);
+        let output = run_in(engine, args, &[("BLASTDB", damaged)]);
+        assert_eq!(without.status.code(), Some(0), "outfmt {format}");
         assert_eq!(output.status.code(), Some(1), "outfmt {format}");
-        assert!(output.stdout.is_empty(), "outfmt {format}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(refusal),
+            "outfmt {format}"
+        );
+        let prolog = if format == "15" { 20 } else { 275 };
+        assert_eq!(
+            output.stdout,
+            without.stdout[..prolog],
+            "outfmt {format}: the prolog"
+        );
     }
 }

@@ -1137,3 +1137,9 @@ of15_slen_short	-archive in/slen_short.asn -outfmt 15
 of16_slen_short	-archive in/slen_short.asn -outfmt 16
 of13_slen_short	-archive in/slen_short.asn -outfmt 13 -out @OUT@/o
 of14_slen_short	-archive in/slen_short.asn -outfmt 14 -out @OUT@/o
+# Rows from of5_bl2_1_3 on (line RG item F3 PR 5a, agent 5A8, 2026-11-29; probes of agent 5A4, same day): NCBI BLAST+ 2.17.0 blast_formatter (official local release build under unshare -rn), outfmt 5, 13, 14, 15 and 16 of in/bl2_1_3.asn, whose Seq-aligns name -subject ids that no Bioseq of the request holds (NCBI writes the catch's Hit: the id's FASTA form, Unknown, length 0 in outfmt 5 and -1 in XML2 and JSON, HSPs without coordinates or letters).
+of5_bl2_1_3	-archive in/bl2_1_3.asn -outfmt 5
+of13_bl2_1_3	-archive in/bl2_1_3.asn -outfmt 13 -out @OUT@/o
+of14_bl2_1_3	-archive in/bl2_1_3.asn -outfmt 14 -out @OUT@/o
+of15_bl2_1_3	-archive in/bl2_1_3.asn -outfmt 15
+of16_bl2_1_3	-archive in/bl2_1_3.asn -outfmt 16

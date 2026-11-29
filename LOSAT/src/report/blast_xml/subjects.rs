@@ -163,6 +163,21 @@ impl SubjectNames {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-417
+    /// The names of a subject whose Bioseq NCBI's scope does not get (an empty Bioseq handle,
+    /// whose first read throws), of the Seq-align id's FASTA form `fasta_id`: those of the
+    /// `catch` of each document (`of_unknown`; outfmt 5's `Unknown` and `Hit_len` 0, XML2's and
+    /// JSON's `HitDescr` of the id alone) and the `catch`'s HSPs (`unloaded`). A database
+    /// sequence that the scope finds otherwise (`of_parsed`), one whose Bioseq's load throws
+    /// (`of_thrown`), and a `-subject` archive's Seq-align id that no Bioseq of the request holds.
+    pub fn of_unloaded(fasta_id: Vec<u8>) -> Self {
+        SubjectNames {
+            unloaded: true,
+            ..Self::of_unknown(fasta_id)
+        }
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:376-407
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
@@ -182,9 +197,8 @@ impl SubjectNames {
     ) -> Self {
         if subject.bioseq_load_throws() {
             return SubjectNames {
-                unloaded: true,
                 given_length: subject.given_length(),
-                ..Self::of_unknown(subject.alignment_fasta())
+                ..Self::of_unloaded(subject.alignment_fasta())
             };
         }
         SubjectNames {
@@ -282,10 +296,7 @@ impl SubjectNames {
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
         // An empty Bioseq handle throws at the first read of the `Hit`: the `catch`'s names.
         if subject.scope_finds_none() {
-            return SubjectNames {
-                unloaded: true,
-                ..Self::of_unknown(subject.alignment_fasta())
-            };
+            return Self::of_unloaded(subject.alignment_fasta());
         }
         let mut descriptions = subject.hit_descriptions();
         let lineless = subject

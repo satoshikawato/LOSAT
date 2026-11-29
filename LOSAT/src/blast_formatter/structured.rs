@@ -660,6 +660,9 @@ impl Document {
             for set in sets {
                 for &align in &alignments[set.clone()] {
                     let id = seq_align_id(align, 1).map_err(stop_error)?;
+                    if inputs.database.is_none() && scope.holds_none(id) {
+                        continue;
+                    }
                     subjects.index_of(&inputs, &scope, id)?;
                 }
             }
@@ -667,13 +670,17 @@ impl Document {
         let prefetched_subjects = subjects.sources.len();
 
         // Build pruned & grouped hits per query and collect all referenced subjects.
+        // The Seq-align subject ids that NCBI's scope of an object without a database gets no
+        // Bioseq for (`ScopeBioseqs::holds_none`), in FASTA form: the `Hit` of each is the
+        // `catch`'s (`SubjectNames::of_unloaded`), named after the object's subjects.
         let ungapped = !self.head.formatter.gapped;
-        let mut query_groups: Vec<Vec<(usize, Vec<ReadAlign<'_>>)>> =
+        let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut query_groups: Vec<Vec<(HitSubject, Vec<ReadAlign<'_>>)>> =
             Vec::with_capacity(sets.len());
         for set in sets {
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
             let pruned = prune_seqalign(&all, self.head.hitlist).map_err(stop_error)?;
-            let mut groups: Vec<(usize, Vec<ReadAlign<'_>>)> = Vec::new();
+            let mut groups: Vec<(HitSubject, Vec<ReadAlign<'_>>)> = Vec::new();
             let mut prev_id: Option<&ParsedSeqId> = None;
             for align in pruned {
                 if align.variant() == "disc" {
@@ -686,13 +693,33 @@ impl Document {
                         list.push(align);
                     }
                 } else {
-                    let src_idx = subjects.index_of(&inputs, &scope, sid)?;
-                    groups.push((src_idx, vec![align]));
+                    let subject = if inputs.database.is_none() && scope.holds_none(sid) {
+                        let mut fasta_id = Vec::new();
+                        crate::seqid::label::fasta(sid, &mut fasta_id);
+                        let at = unscoped.iter().position(|seen| *seen == fasta_id);
+                        HitSubject::Unscoped(at.unwrap_or_else(|| {
+                            unscoped.push(fasta_id);
+                            unscoped.len() - 1
+                        }))
+                    } else {
+                        HitSubject::Source(subjects.index_of(&inputs, &scope, sid)?)
+                    };
+                    groups.push((subject, vec![align]));
                     prev_id = Some(sid);
                 }
             }
             query_groups.push(groups);
         }
+        let sources = subjects.sources.len();
+        let query_groups: Vec<Vec<(usize, Vec<ReadAlign<'_>>)>> = query_groups
+            .into_iter()
+            .map(|groups| {
+                groups
+                    .into_iter()
+                    .map(|(subject, aligns)| (subject.index(sources), aligns))
+                    .collect()
+            })
+            .collect();
 
         // Prefetch messages & taxonomy lookup (XML2/JSON).
         let load_texts = if let Some((_, db)) = inputs.database {
@@ -724,7 +751,7 @@ impl Document {
         psi_round(args.iteration, sets.len())?;
 
         // Build `SubjectNames` (and XML2 taxonomy notes if needed) for every referenced subject.
-        let (subject_names, subject_lengths, taxdb_notes) = build_subject_names(
+        let (mut subject_names, mut subject_lengths, taxdb_notes) = build_subject_names(
             &subjects.sources,
             &scope,
             inputs.database.map(|(_, db)| db),
@@ -732,6 +759,14 @@ impl Document {
             self.head.protein_subjects,
             is_xml2,
         )?;
+        // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+        // The ids that no Bioseq holds: XML2's and JSON's `len` is `sequence::GetLength` of the
+        // id, `kInvalidSeqPos` as NCBI's `int`.
+        for fasta_id in unscoped {
+            subject_names.push(SubjectNames::of_unloaded(fasta_id));
+            subject_lengths.push(-1);
+        }
 
         // Prepare query identities (and save stale queries for any following Error object, D3).
         let query_protein = !self.head.nucleotide;
@@ -801,11 +836,10 @@ impl Document {
                     let (hsps, thrown) = collect_group_hsps(
                         aligns,
                         q_idx,
-                        &subjects.sources[*src_idx],
+                        subjects.sources.get(*src_idx).filter(|_| !names.unloaded),
                         &scope,
                         &inputs,
                         nucleotide,
-                        names.unloaded,
                         &mut letters,
                         &mut map_bufs,
                     )?;
@@ -886,7 +920,7 @@ impl Document {
                             hsp_sink,
                             aligns,
                             q_idx,
-                            &subjects.sources[*src_idx],
+                            subjects.sources.get(*src_idx),
                             &scope,
                             &inputs,
                             nucleotide,
@@ -1091,6 +1125,25 @@ fn is_query_conflicted(
     added_counts
         .iter()
         .any(|(existing, count)| *count >= 2 && compare(existing, id) == Sic::Yes)
+}
+
+/// The subject of a `Hit` while an object's Seq-aligns are grouped: one of the object's
+/// subjects (`Subjects::sources`, by index), or a Seq-align id that no Bioseq of the request
+/// holds (by index of the object's such ids, named after the subjects).
+#[derive(Clone, Copy)]
+enum HitSubject {
+    Source(usize),
+    Unscoped(usize),
+}
+
+impl HitSubject {
+    /// The index of the subject's names, of `sources` subjects first.
+    fn index(self, sources: usize) -> usize {
+        match self {
+            HitSubject::Source(at) => at,
+            HitSubject::Unscoped(at) => sources + at,
+        }
+    }
 }
 
 /// Clones `SubjectNames` for a buffered held hit.
@@ -1317,16 +1370,16 @@ fn bioseq_subject_names(bioseq: Bioseq<'_>, protein: bool) -> Result<(SubjectNam
 
 /// Collects owned HSPs of one subject group for a held XML2/JSON query, up to the one whose
 /// letters raise NCBI's exception that the report catches (`CaughtException`), returned with
-/// them.
+/// them; of the subject `source`, or with `None` (a Bioseq that NCBI's scope does not get,
+/// `SubjectNames::unloaded`) the `catch`'s HSPs.
 #[allow(clippy::too_many_arguments)]
 fn collect_group_hsps<'r>(
     aligns: &[ReadAlign<'r>],
     q_idx: usize,
-    source: &SubjectSource,
+    source: Option<&SubjectSource>,
     scope: &ScopeBioseqs<'_, 'r>,
     inputs: &ObjectInputs<'_>,
     nucleotide: bool,
-    unloaded: bool,
     letters: &mut LetterCache<'r>,
     map_bufs: &mut MapBuffers,
 ) -> Result<(
@@ -1335,7 +1388,7 @@ fn collect_group_hsps<'r>(
 )> {
     let codes = GeneticCodes::new(1, 0);
     let mut out = Vec::with_capacity(aligns.len());
-    if unloaded {
+    let Some(source) = source else {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
             let raw_score =
@@ -1361,7 +1414,7 @@ fn collect_group_hsps<'r>(
             ));
         }
         return Ok((out, None));
-    }
+    };
     for align in aligns {
         let mut ops = Vec::new();
         let hsp = group_hsp(
@@ -1378,7 +1431,9 @@ fn collect_group_hsps<'r>(
     Ok((out, None))
 }
 
-/// Writes all HSPs of one subject group to `hsp_sink`.
+/// Writes all HSPs of one subject group to `hsp_sink`: of the subject `source`, or where the sink
+/// reads no alignment or the subject is a Seq-align id that no Bioseq holds (`None`) the
+/// `catch`'s.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:107-339
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:95-339
 #[allow(clippy::too_many_arguments)]
@@ -1386,7 +1441,7 @@ fn write_group_hsps<'r>(
     hsp_sink: &mut crate::report::blast_xml::writer::HspSink<'_>,
     aligns: &[ReadAlign<'r>],
     q_idx: usize,
-    source: &SubjectSource,
+    source: Option<&SubjectSource>,
     scope: &ScopeBioseqs<'_, 'r>,
     inputs: &ObjectInputs<'_>,
     nucleotide: bool,
@@ -1394,7 +1449,7 @@ fn write_group_hsps<'r>(
     map_bufs: &mut MapBuffers,
 ) -> Result<()> {
     let codes = GeneticCodes::new(1, 0);
-    if !hsp_sink.reads_alignment() {
+    let Some(source) = source.filter(|_| hsp_sink.reads_alignment()) else {
         for align in aligns {
             let scores = align.scores().map_err(read_stop)?;
             let raw_score =
@@ -1408,7 +1463,7 @@ fn write_group_hsps<'r>(
             hsp_sink.hsp(&hsp)?;
         }
         return Ok(());
-    }
+    };
     let mut ops = Vec::new();
     for align in aligns {
         let hsp = group_hsp(

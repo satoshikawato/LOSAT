@@ -414,6 +414,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     fn subjects_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
         self.subject_ids.finds(id)
     }
+
+    /// Whether NCBI's scope of an object without a database gets no Bioseq for the Seq-align
+    /// subject id `id`: no query and no `-subject` Bioseq of the request holds it.
+    pub(super) fn holds_none(&self, id: &ParsedSeqId) -> bool {
+        self.queries_holding(id).is_empty() && self.subjects_holding(id).is_empty()
+    }
 }
 
 /// Where a subject of the object's rows comes from.

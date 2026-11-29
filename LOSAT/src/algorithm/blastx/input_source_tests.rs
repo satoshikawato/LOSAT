@@ -108,7 +108,7 @@ fn read_all(
 /// data` follows).
 #[test]
 fn the_wait_before_each_read_ends_the_input_where_it_fails() {
-    let data = b">a\nMKV\n>b\nMKVL\n>c\nMK\n";
+    let data = b">a\nACG\n>b\nACGT\n>c\nAC\n";
     let run = |fail_at: usize| {
         let mut source =
             FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));

@@ -262,6 +262,9 @@ fn blastx_failed_cin_tie_ends_as_ncbi() {
             .args(["blastx", "-query", if from_cin { "-" } else { QUERY }])
             .args(["-db", DB, "-outfmt", outfmt, "-num_threads", "1"]);
         let _run_files = temp_support::home_and_worker_log(&mut command, id);
+        // The size limit is the process's: the worker log of a `blastx-worker-probe` build goes to
+        // the null device, which the limit does not reach (it limits regular files).
+        command.env("LOSAT_BLASTX_WORKER_LOG", "/dev/null");
         let input = match from_cin {
             true => Stdio::from(std::fs::File::open(QUERY).expect("query")),
             false => Stdio::null(),

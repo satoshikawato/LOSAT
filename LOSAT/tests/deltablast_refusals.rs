@@ -117,9 +117,61 @@ fn query_loc_is_refused() {
 }
 
 #[test]
-fn outfmts_other_than_0_6_7_are_refused() {
-    for format in ["5", "8", "11", "15"] {
+fn outfmts_13_to_16_are_refused_and_17_19_21_are_ncbi_errors() {
+    let temp = TempDir(
+        std::env::temp_dir().join(format!("losat-deltablast-of1316-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&temp.0).unwrap();
+    let out_file = temp.0.join("out.json");
+    let out_str = out_file.to_str().unwrap();
+
+    for format in ["13", "14"] {
+        refused(
+            &["-outfmt", format, "-out", out_str],
+            &format!("output format {format}"),
+        );
+        let mut args = RPS.to_vec();
+        args.extend_from_slice(&["-outfmt", format]);
+        let run = run_query("q_serpin.faa", &args);
+        assert_eq!(run.rc, 1, "outfmt {format} without -out: {}", run.stderr);
+        assert!(
+            run.stderr
+                .contains(&format!("Please provide a file name for outfmt {format}.")),
+            "outfmt {format} without -out: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr
+                .contains("is not supported by LOSAT's DELTABLAST"),
+            "outfmt {format} without -out must use NCBI error: {}",
+            run.stderr
+        );
+    }
+
+    for format in ["15", "16"] {
         refused(&["-outfmt", format], &format!("output format {format}"));
+    }
+
+    for (format, needle) in [
+        ("17", "SAM format is only applicable to blastn"),
+        ("19", "only applicable to igblastn"),
+        ("21", "only applicable to magicblast"),
+    ] {
+        let mut args = RPS.to_vec();
+        args.extend_from_slice(&["-outfmt", format]);
+        let run = run_query("q_serpin.faa", &args);
+        assert_eq!(run.rc, 1, "outfmt {format}: {}", run.stderr);
+        assert!(
+            run.stderr.contains(needle),
+            "outfmt {format}: {}",
+            run.stderr
+        );
+        assert!(
+            !run.stderr
+                .contains("is not supported by LOSAT's DELTABLAST"),
+            "outfmt {format} must use NCBI error: {}",
+            run.stderr
+        );
     }
 }
 

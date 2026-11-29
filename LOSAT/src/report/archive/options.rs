@@ -135,6 +135,7 @@ pub fn seg_filter(value: impl AsRef<[u8]>) -> Option<Filter> {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_handle.cpp:73-88
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/psiblast_options.hpp:82-84
+// NCBI reference (598d8ae6): c++/include/algo/blast/api/deltablast_options.hpp:90-96
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_rps_options.hpp:122-124
 // NCBI reference (598d8ae6): c++/include/algo/blast/api/rpstblastn_options.hpp:74-76
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/tblastn_args.cpp:138-146
@@ -144,8 +145,9 @@ pub fn seg_filter(value: impl AsRef<[u8]>) -> Option<Filter> {
 /// FASTA or a PSSM query (`CPSIBlastOptionsHandle`), tblastn with a PSSM query (PSI-TBLASTN:
 /// `CPSIBlastOptionsHandle` with `SetPSITblastnDefaults`, whatever `-task`: the test names
 /// `blastx-fast`, which is no tblastn task), psiblast with `-phi_pattern`
-/// (`CPHIBlastProtOptionsHandle`, `Phiblastp`), rpsblast (`CBlastRPSOptionsHandle`) and rpstblastn
-/// (`CRPSTBlastnOptionsHandle`). `Program` stays the reports' name of the search.
+/// (`CPHIBlastProtOptionsHandle`, `Phiblastp`), deltablast (`CDeltaBlastOptionsHandle`),
+/// rpsblast (`CBlastRPSOptionsHandle`) and rpstblastn (`CRPSTBlastnOptionsHandle`). `Program`
+/// stays the reports' name of the search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RequestKind {
     Blastn,
@@ -157,6 +159,8 @@ pub enum RequestKind {
     PsiTblastn,
     /// psiblast with `-phi_pattern` (PHI-BLAST, item PS8a).
     Phiblastp,
+    /// deltablast (`CDeltaBlastOptionsHandle`, items PS13a / PS15b-3).
+    Deltablast,
     Rpsblast,
     Rpstblastn,
 }
@@ -199,27 +203,28 @@ impl RequestKind {
             RequestKind::Psiblast => EProgram::PsiBlast,
             RequestKind::PsiTblastn => EProgram::PsiTblastn,
             RequestKind::Phiblastp => EProgram::PhiBlastp,
+            RequestKind::Deltablast => EProgram::DeltaBlast,
             RequestKind::Rpsblast => EProgram::RpsBlast,
             RequestKind::Rpstblastn => EProgram::RpsTblastn,
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:418-421
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:204
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:120-122
     /// The application's name, which NCBI's diagnostics write as the prefix of its posts
-    /// (`[psiblast]`; rpsblast_app.cpp:119, rpstblastn_app.cpp:119, and the program of the five
-    /// search programs). rpstblastn's `-mt_mode 1` with several threads posts as `rpstblastn_mt`
-    /// (rpstblastn_app.cpp:254), a run whose output LOSAT writes as `-num_threads 1`'s
-    /// (DECISIONS F1b-2 of line RG). tblastn's `-in_pssm` (PSI-TBLASTN), whose request names
-    /// `blastp`, posts as `tblastn` (NCBI 2.17.0, `tblastn -in_pssm` with a `-db` name holding
-    /// `é`: `Error: (803.7) [tblastn] Blast4-request.body.queue-search.subject.database`, probe RG
-    /// K/k4b/agent7/probe4 `tbn_dbe_f6`). deltablast, whose options handle is psiblast's
-    /// (`BlastpApp::request_kind`), has its name in `BlastpApp::ncbi_name`: no request of
-    /// deltablast is written (LOSAT refuses its archive and search strategy).
+    /// (`[psiblast]`; deltablast_app.cpp:204, rpsblast_app.cpp:119, rpstblastn_app.cpp:119, and
+    /// the program of the five search programs). rpstblastn's `-mt_mode 1` with several threads
+    /// posts as `rpstblastn_mt` (rpstblastn_app.cpp:254), a run whose output LOSAT writes as
+    /// `-num_threads 1`'s (DECISIONS F1b-2 of line RG). tblastn's `-in_pssm` (PSI-TBLASTN), whose
+    /// request names `blastp`, posts as `tblastn` (NCBI 2.17.0, `tblastn -in_pssm` with a `-db`
+    /// name holding `é`: `Error: (803.7) [tblastn] Blast4-request.body.queue-search.subject.database`,
+    /// probe RG K/k4b/agent7/probe4 `tbn_dbe_f6`).
     pub fn application(self) -> &'static str {
         match self {
             RequestKind::Psiblast | RequestKind::Phiblastp => "psiblast",
             RequestKind::PsiTblastn => "tblastn",
+            RequestKind::Deltablast => "deltablast",
             RequestKind::Rpsblast => "rpsblast",
             RequestKind::Rpstblastn => "rpstblastn",
             kind => kind.program(),
@@ -314,6 +319,9 @@ pub struct OptionInputs {
     pub use_sw_tback: bool,
     /// psiblast's `-inclusion_ethresh` (`CPssmEngineArgs`: recorded in place of the constructor's).
     pub inclusion_ethresh: f64,
+    // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_options.h:165
+    /// deltablast's `-domain_inclusion_ethresh` (`CPssmEngineArgs`: `DomainInclusionThreshold`).
+    pub domain_inclusion_ethresh: f64,
     /// psiblast's `-pseudocount` (`CPssmEngineArgs`).
     pub pseudocount: i32,
     /// psiblast's `-gap_trigger` (`CGapTriggerArgs`, always recorded).
@@ -382,6 +390,7 @@ impl OptionInputs {
             unified_p: false,
             use_sw_tback: false,
             inclusion_ethresh: 0.002,
+            domain_inclusion_ethresh: 0.05,
             pseudocount: 0,
             gap_trigger: 22.0,
             num_iterations: None,
@@ -530,6 +539,15 @@ fn class_order(kind: RequestKind) -> &'static [Class] {
             Db, Generic, Filtering, Matrix, Threshold, Hsp, Window, Formatting, GapTrigger,
             PsiBlast, PssmEngine, Phi,
         ],
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/deltablast_args.cpp:44-120
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1329-1331
+        // deltablast's `CPsiBlastArgs` is built in DELTA-BLAST mode, so `ExtractAlgorithmOptions`
+        // skips `SetIgnoreMsaMaster`, and `CPssmEngineArgs` also records
+        // `DomainInclusionThreshold`.
+        RequestKind::Deltablast => &[
+            Db, Generic, Filtering, Matrix, Threshold, Hsp, Window, Formatting, Cbs, GapTrigger,
+            PssmEngine,
+        ],
         RequestKind::Rpsblast => &[Db, Generic, Filtering, Window, Formatting, Cbs],
         RequestKind::Rpstblastn => &[
             Db,
@@ -663,6 +681,7 @@ pub fn algorithm_options(inputs: &OptionInputs) -> Vec<Param> {
             | RequestKind::Blastx
             | RequestKind::Psiblast
             | RequestKind::Phiblastp
+            | RequestKind::Deltablast
             | RequestKind::PsiTblastn
     );
     let mut threshold_set_by_word_size = false;
@@ -757,6 +776,7 @@ pub fn algorithm_options(inputs: &OptionInputs) -> Vec<Param> {
                             RequestKind::Blastp
                                 | RequestKind::Psiblast
                                 | RequestKind::Phiblastp
+                                | RequestKind::Deltablast
                                 | RequestKind::Rpsblast
                                 | RequestKind::Rpstblastn
                         ) {
@@ -933,11 +953,18 @@ pub fn algorithm_options(inputs: &OptionInputs) -> Vec<Param> {
             Class::PsiBlast => {
                 list.set(fields::IGNORE_MSA_MASTER, Boolean(inputs.ignore_msa_master))
             }
-            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1113-1119
-            // Both have defaults: set in the places of the constructor's.
+            // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1110-1127
+            // Both have defaults: set in the places of the constructor's; deltablast also sets
+            // `DomainInclusionThreshold` after them.
             Class::PssmEngine => {
                 list.set(fields::PSEUDO_COUNT, Integer(inputs.pseudocount));
                 list.set(fields::INCLUSION_THRESHOLD, Real(inputs.inclusion_ethresh));
+                if kind == RequestKind::Deltablast {
+                    list.set(
+                        fields::DOMAIN_INCLUSION_THRESHOLD,
+                        Real(inputs.domain_inclusion_ethresh),
+                    );
+                }
             }
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1382-1411
             // The pattern as read (`SetPHIPattern`).

@@ -619,9 +619,8 @@ pub(super) fn write_xml(
             app: args.app.ncbi_name(),
             version: &version,
             reference: match args.app {
-                BlastpApp::Psiblast | BlastpApp::Deltablast => {
-                    crate::report::blast_xml::REFERENCE_COMP_BASED_STATS
-                }
+                BlastpApp::Psiblast => crate::report::blast_xml::REFERENCE_COMP_BASED_STATS,
+                BlastpApp::Deltablast => crate::report::blast_xml::REFERENCE_DELTA_BLAST,
                 _ => crate::report::blast_xml::REFERENCE_GAPPED_BLAST,
             },
             db_name: db_name.as_deref().unwrap_or(b""),
@@ -662,6 +661,10 @@ pub(super) fn write_xml(
             .psi_search
             .as_ref()
             .and_then(|search| search.query_other_coding),
+        warning_title: args
+            .psi_search
+            .as_deref()
+            .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
     };
     // The rows of the queries' HSPs (`query_rows`), one query at a time: the document
@@ -910,7 +913,7 @@ pub(super) fn write_pairwise(
         sort: view.report_sort(args.sort),
         view,
         html: args.html.as_ref().map(|links| {
-            crate::report::html_ids::HtmlReport::new(
+            let report = crate::report::html_ids::HtmlReport::new(
                 links,
                 listed_subjects.as_ref().zip(database).into_iter().flat_map(
                     |(listed, database)| {
@@ -920,7 +923,16 @@ pub(super) fn write_pairwise(
                             .map(move |&o| database.oid_map().oid(o))
                     },
                 ),
-            )
+            );
+            if database.is_none() {
+                report.with_subject_ids(
+                    subject_records
+                        .iter()
+                        .map(|record| record.local_id.as_bytes().to_vec()),
+                )
+            } else {
+                report
+            }
         }),
         // psiblast's PSSM query of the molecule `other` (`PsiSearch::query_other_coding`).
         unreadable_query: args

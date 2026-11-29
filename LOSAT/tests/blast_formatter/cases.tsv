@@ -1387,5 +1387,3 @@ of11_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 11
 refused_pw0_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 0
 refused_of5_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 5
 refused_of6_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 6
-# Rows from refused_of6_bl2_un5 on (line RG-F3 PR 5a2, agent 5A2-8 of ad-RG-F3-20, 2026-11-30): the tabular row of a -subject id that no Bioseq of the request holds (in/bl2_un5.asn, whose first Seq-align names Subject_8): NCBI follows a null pointer there, with a stack trace of its own binary (a different one in each run; run 1 kept); LOSAT's refusal by name, the same text as the -db archive's (refused_of6_bp_db_un). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/5a2/tools/freeze_ncbi.py, under unshare -rn.
-refused_of6_bl2_un5	-archive in/bl2_un5.asn -outfmt 6

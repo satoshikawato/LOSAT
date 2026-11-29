@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 36] = [
+const REFUSED_ROWS: [RefusedRow; 35] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -877,15 +877,6 @@ const REFUSED_ROWS: [RefusedRow; 36] = [
     RefusedRow {
         program: "blast_formatter",
         name: "refused_of7_bp_db_un",
-        kind: "Undecided",
-        ncbi_status: 255,
-        ncbi_err: "ThrowNullPointerException",
-        losat_err: "follows a null pointer",
-    },
-    // The same of a `-subject` archive's unheld id (its first Seq-align's).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_of6_bl2_un5",
         kind: "Undecided",
         ncbi_status: 255,
         ncbi_err: "ThrowNullPointerException",

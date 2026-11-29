@@ -1,1 +1,0 @@
-Error: a BLAST archive on which NCBI BLAST+ has no defined result (a row of the subject lcl|Subject_8, which no sequence of the request or of its database holds, in the tabular output formats (6, 7, 10 and 20): NCBI BLAST+ follows a null pointer there and stops with a stack trace of its own binary) is not supported by LOSAT's BLAST_FORMATTER

@@ -4896,6 +4896,29 @@ fn an_unsure_own_registrant_names_another_holder_in_the_words_alone() {
     assert_eq!(walk.load(&a), shown_named(1));
 }
 
+// The sequence that a refusal's words name rides in the holder's field (a `HitLoad` of 16 bytes,
+// line DBID's report of 2026-11-29: the prefetch's answers hold one per subject): only where the
+// load names no holder, and a named holder is the sequence that the words name.
+#[test]
+fn the_sequence_that_the_words_name_is_kept_only_beside_no_holder() {
+    let one = DbSequence::of_unrestricted(1);
+    let two = DbSequence::of_unrestricted(2);
+    let unnamed = ShownInstead::unlined(None, ShownBy::Order).naming(Some(one));
+    assert_eq!(
+        (unnamed.holder(), unnamed.named(), unnamed.by()),
+        (None, Some(one), ShownBy::Order)
+    );
+    assert_eq!(
+        unnamed.naming(None),
+        ShownInstead::unlined(None, ShownBy::Order)
+    );
+    assert_eq!(unnamed.naming(Some(two)).named(), Some(two));
+    let held = ShownInstead::new(Some(two), ShownBy::Holder, 3).naming(Some(one));
+    assert_eq!(held, ShownInstead::new(Some(two), ShownBy::Holder, 3));
+    assert_eq!((held.holder(), held.named()), (Some(two), None));
+    assert_eq!(std::mem::size_of::<HitLoad>(), 16);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297

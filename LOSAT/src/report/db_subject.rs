@@ -902,17 +902,13 @@ pub const NO_LINE: u32 = u32::MAX;
 /// ([`ShownInstead::written`], `report::shown_bioseq`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShownInstead {
-    /// The sequence with how the load came to it, in one field so that a [`HitLoad`] keeps 16
-    /// bytes: the answers of a batch's prefetch hold one for each subject (`HitLoads::prefetched`;
-    /// review 3 of line DBID hr-2a, M3).
+    /// The sequence with how the load came to it, and the sequence that the words of LOSAT's
+    /// refusal name where LOSAT names none, in one field so that a [`HitLoad`] keeps 16 bytes: the
+    /// answers of a batch's prefetch hold one for each subject (`HitLoads::prefetched`; review 3
+    /// of line DBID hr-2a, M3; a field of its own for the named sequence made it 28 bytes and the
+    /// max RSS of a 200,000-subject BLASTP run 2.3 % higher, line DBID's report of 2026-11-29).
     holder: ShownHolder,
     line: u32,
-    /// Where `holder` is `None` because the sequence that may have registered the id's handle
-    /// last is the subject's own, though one note of a batch registered it with others
-    /// ([`ScopeRecord::note_with`]): one of those others, which the words of LOSAT's refusal name
-    /// ([`ParsedSubject::shown_reason`]). The checks that decide by the holder never read it
-    /// (review of line RG D-SO-5, L6; re-review M1, D-SO-10).
-    named: Option<DbSequence>,
 }
 
 /// The sequence of a [`ShownInstead`] (`Unnamed` where LOSAT does not name it) and how the load
@@ -921,13 +917,18 @@ pub struct ShownInstead {
 enum ShownHolder {
     Named(DbSequence, ShownBy),
     Unnamed(ShownBy),
+    /// `Unnamed`, where the sequence that may have registered the id's handle last is the
+    /// subject's own, though one note of a batch registered it with others
+    /// ([`ScopeRecord::note_with`]): one of those others, which the words of LOSAT's refusal name
+    /// ([`ParsedSubject::shown_reason`], [`ShownInstead::named`]). The checks that decide by the
+    /// holder never read it (review of line RG D-SO-5, L6; re-review M1, D-SO-10).
+    UnnamedNaming(DbSequence, ShownBy),
 }
 
-// The B-line adds no byte to a `HitLoad`: the size of the answer without it.
-const _: () = assert!(
-    std::mem::size_of::<HitLoad>()
-        <= std::mem::size_of::<(Option<DbSequence>, ShownBy, Option<DbSequence>)>()
-);
+// Neither the B-line nor the sequence that the words of a refusal name adds a byte to a
+// `HitLoad`: the size of a holder with how the load came to it.
+const _: () =
+    assert!(std::mem::size_of::<HitLoad>() <= std::mem::size_of::<(Option<DbSequence>, ShownBy)>());
 
 impl ShownInstead {
     /// The sequence `holder` (or none) given by `by`, whose Bioseq was loaded by its definition
@@ -937,11 +938,7 @@ impl ShownInstead {
             Some(sequence) => ShownHolder::Named(sequence, by),
             None => ShownHolder::Unnamed(by),
         };
-        ShownInstead {
-            holder,
-            line,
-            named: None,
-        }
+        ShownInstead { holder, line }
     }
 
     /// A sequence (or none) given by `by`, of a line that LOSAT does not know.
@@ -953,26 +950,40 @@ impl ShownInstead {
     pub fn holder(self) -> Option<DbSequence> {
         match self.holder {
             ShownHolder::Named(sequence, _) => Some(sequence),
-            ShownHolder::Unnamed(_) => None,
+            ShownHolder::Unnamed(_) | ShownHolder::UnnamedNaming(..) => None,
         }
     }
 
     /// With `named`, the sequence that the words of LOSAT's refusal name where the holder is
-    /// unnamed (`named`).
+    /// unnamed (`named`); a named holder is the sequence that they name.
     pub fn naming(self, named: Option<DbSequence>) -> Self {
-        ShownInstead { named, ..self }
+        let holder = match (self.holder, named) {
+            (ShownHolder::Named(..), _) => self.holder,
+            (ShownHolder::Unnamed(by) | ShownHolder::UnnamedNaming(_, by), Some(named)) => {
+                ShownHolder::UnnamedNaming(named, by)
+            }
+            (ShownHolder::Unnamed(by) | ShownHolder::UnnamedNaming(_, by), None) => {
+                ShownHolder::Unnamed(by)
+            }
+        };
+        ShownInstead { holder, ..self }
     }
 
     /// The sequence that the words of LOSAT's refusal name where the holder is unnamed: one of
     /// the others that one note of a batch registered with the subject's own sequence.
     pub fn named(self) -> Option<DbSequence> {
-        self.named
+        match self.holder {
+            ShownHolder::UnnamedNaming(sequence, _) => Some(sequence),
+            ShownHolder::Named(..) | ShownHolder::Unnamed(_) => None,
+        }
     }
 
     /// How the load came to it.
     pub fn by(self) -> ShownBy {
         match self.holder {
-            ShownHolder::Named(_, by) | ShownHolder::Unnamed(by) => by,
+            ShownHolder::Named(_, by)
+            | ShownHolder::Unnamed(by)
+            | ShownHolder::UnnamedNaming(_, by) => by,
         }
     }
 

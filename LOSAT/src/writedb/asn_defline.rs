@@ -684,6 +684,11 @@ struct Progress {
     /// entry's start or of the titles so far resolved: `CSeqMap` keeps it, so later walks of
     /// the map do not look it up again.
     kept: HashMap<(u32, u32), Made>,
+    /// For a segment of `kept` whose Seq-id is a `DynamicName`, the length it was kept with
+    /// (`None`: titles or passes kept different ones): what the scope finds for that Seq-id
+    /// changes with the titles, the kept length does not. Any other Seq-id finds the same
+    /// Bioseq every time, so its length is looked up again.
+    kept_lens: HashMap<(u32, u32), Option<u64>>,
 }
 
 /// Whether the scope has resolved a `DynamicName` and keeps what it found.
@@ -731,10 +736,12 @@ struct TieState {
     /// of the title each was made.
     made: Vec<IdRef>,
     made_passes: HashMap<IdRef, u32>,
-    /// The `whole` segments whose length the pass being made resolved (`Progress::kept`), and in
-    /// how many passes of the title each was.
-    kept: Vec<(u32, u32)>,
+    /// The `whole` segments whose length the pass being made resolved (`Progress::kept`), with
+    /// the length for a `DynamicName`'s Seq-id, and in how many passes of the title each was,
+    /// with the length those passes kept (`Progress::kept_lens`).
+    kept: Vec<((u32, u32), Option<u64>)>,
     kept_passes: HashMap<(u32, u32), u32>,
+    kept_lens: HashMap<(u32, u32), Option<u64>>,
 }
 
 impl TieState {
@@ -760,12 +767,18 @@ impl TieState {
         for r in made {
             *self.made_passes.entry(r).or_insert(0) += 1;
         }
-        let mut kept = std::mem::take(&mut self.kept);
-        kept.sort_unstable();
-        kept.dedup();
-        for k in kept {
+        for (k, len) in std::mem::take(&mut self.kept) {
             *self.kept_passes.entry(k).or_insert(0) += 1;
+            merge_kept_len(&mut self.kept_lens, k, len);
         }
+    }
+}
+
+/// Adds a length piece `k` was kept with to `lens` (`Progress::kept_lens`): `None` once two differ.
+fn merge_kept_len(lens: &mut HashMap<(u32, u32), Option<u64>>, k: (u32, u32), len: Option<u64>) {
+    let held = lens.entry(k).or_insert(len);
+    if *held != len {
+        *held = None;
     }
 }
 
@@ -1685,6 +1698,7 @@ impl TseFeatureIndex {
             made_passes: HashMap::new(),
             kept: Vec::new(),
             kept_passes: HashMap::new(),
+            kept_lens: HashMap::new(),
         });
     }
 
@@ -1926,6 +1940,7 @@ impl TseFeatureIndex {
         state.made_passes.clear();
         state.kept.clear();
         state.kept_passes.clear();
+        state.kept_lens.clear();
         for (d, name) in self.dynamic.iter().enumerate() {
             if progress.fixed[d] == Fixed::Yes {
                 continue;
@@ -1995,6 +2010,9 @@ impl TseFeatureIndex {
                 *held = Made::Yes;
             }
         }
+        for (&k, &len) in &state.kept_lens {
+            merge_kept_len(&mut progress.kept_lens, k, len);
+        }
         for (d, &read) in state.dynamic_passes.iter().enumerate() {
             if read == 0 || progress.fixed[d] == Fixed::Yes {
                 continue;
@@ -2015,13 +2033,13 @@ impl TseFeatureIndex {
         self.tie_state.borrow_mut().made.push(r);
     }
 
-    /// Notes that the pass being made resolved the length of `whole` piece `k` (Bioseq, index)
-    /// (`Progress::kept`).
-    fn note_kept(&self, k: (u32, u32)) {
+    /// Notes that the pass being made resolved the length of `whole` piece `k` (Bioseq, index),
+    /// `len` for a `DynamicName`'s Seq-id (`Progress::kept`, `Progress::kept_lens`).
+    fn note_kept(&self, k: (u32, u32), len: Option<u64>) {
         if self.dynamic.is_empty() {
             return;
         }
-        self.tie_state.borrow_mut().kept.push(k);
+        self.tie_state.borrow_mut().kept.push((k, len));
     }
 
     /// Whether the length of `whole` piece `i` of Bioseq `bio` is kept: by every pass of the
@@ -2029,11 +2047,22 @@ impl TseFeatureIndex {
     fn length_kept(&self, bio: u32, i: usize) -> bool {
         let k = (bio, i as u32);
         self.progress.borrow().kept.get(&k) == Some(&Made::Yes)
-            || self.tie_state.borrow().kept.contains(&k)
+            || self.tie_state.borrow().kept.iter().any(|&(x, _)| x == k)
+    }
+
+    /// The length piece `k` with a `DynamicName`'s Seq-id was kept with: by the pass being
+    /// made, else by the titles before (`Progress::kept_lens`); `None` when they kept
+    /// different ones or none.
+    fn kept_len(&self, k: (u32, u32)) -> Option<u64> {
+        if let Some(&(_, len)) = self.tie_state.borrow().kept.iter().find(|&&(x, _)| x == k) {
+            return len;
+        }
+        self.progress.borrow().kept_lens.get(&k).copied().flatten()
     }
 
     /// Whether Bioseq `b`'s sequence map has a reference with a range
-    /// (`HasSegmentOfType(eSeqRef)`; a map with only references of length zero walks alike).
+    /// (NCBI's `HasSegmentOfType` asked for a reference segment; a map with only references of
+    /// length zero walks alike).
     fn has_ref_map(&self, b: u32) -> bool {
         self.map_pieces
             .get(&(b as usize))
@@ -2632,20 +2661,27 @@ impl TseFeatureIndex {
     }
 
     /// Best overlapping `Biosrc` feature under `eOverlap_SubsetRev` with reverse-strand fallback
-    /// (`GetBestOverlappingFeat`, `x_GetSourceFeatViaCDS`).
+    /// (`GetBestOverlappingFeat`, `x_GetSourceFeatViaCDS`); none when the walk of the lookups
+    /// threw (`walked` false), which `GetBestOverlappingFeat` catches.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
     /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:908-943,964-974,1092,1158-1205
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1054-1183,1375-1386,2700-2735
-    fn best_biosrc_for_cds(&self, cds: &CdsFeature) -> Result<Option<&BiosrcFeature>, Thrown> {
-        if let Some(found) = self.biosrc_overlapping(cds, false) {
-            return Ok(Some(found));
+    fn best_biosrc_for_cds(
+        &self,
+        cds: &CdsFeature,
+        walked: bool,
+    ) -> Result<Option<&BiosrcFeature>, Thrown> {
+        if walked {
+            if let Some(found) = self.biosrc_overlapping(cds, false) {
+                return Ok(Some(found));
+            }
         }
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2073-2077
         if cds.loc.revcomp_unsupported {
             return Err(Thrown::RevComp);
         }
-        Ok(self.biosrc_overlapping(cds, true))
+        Ok(walked.then(|| self.biosrc_overlapping(cds, true)).flatten())
     }
 
     /// The `Biosrc` that `GetBestOverlappingFeat` finds for the CDS's location, or (`rev`) its
@@ -3216,6 +3252,12 @@ impl Scope<'_> {
                 state.picks(self.ties, t)[state.pick[t]]
             }
         }
+    }
+
+    /// Whether `r` is a `DynamicName`'s Seq-id, for which what the scope finds changes with the
+    /// titles.
+    fn is_dynamic(&self, r: IdRef) -> bool {
+        self.tie(r).is_some_and(|t| self.ties[t].dynamic.is_some())
     }
 
     /// A lookup with the scope whose Bioseq the title does not use: the scope keeps what it finds
@@ -4329,9 +4371,11 @@ impl BioseqFeatureView<'_> {
     }
 
     /// The length of piece `i` (`p`) of Bioseq `bio`'s map as `CSeqMap` resolves it: a `whole`
-    /// piece's length once kept (`Progress::kept`) is not looked up again; else it is looked up
-    /// in the TSE (kept, no handle) and then with the scope, which keeps the handle and throws
-    /// `eFail`. A length that an earlier title may or may not have kept is not modeled.
+    /// piece's length once kept (`Progress::kept`) is not looked up again (for a `DynamicName`'s
+    /// Seq-id, the kept length, `Progress::kept_lens`); else it is looked up in the TSE (kept,
+    /// no handle) and then with the scope, which keeps the handle and throws `eFail`. A length
+    /// that an earlier title may or may not have kept is not modeled, unless a `DynamicName`'s
+    /// kept length is the one the TSE finds now.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:319-372
     fn segment_length(&self, bio: u32, i: usize, p: MapPiece) -> Result<u64, Thrown> {
@@ -4340,17 +4384,27 @@ impl BioseqFeatureView<'_> {
         }
         let index = self.index;
         let scope = index.scope();
+        let k = (bio, i as u32);
         let kept = index.length_kept(bio, i);
+        let dynamic = scope.is_dynamic(p.id);
+        if kept && dynamic {
+            return index.kept_len(k).ok_or(Thrown::Unmodeled(WALK_MAYBE_KEPT));
+        }
+        let maybe_kept = index.progress.borrow().kept.get(&k) == Some(&Made::Maybe);
         if kept || scope.tse_found(p.id) {
-            if !kept {
-                index.note_kept((bio, i as u32));
-            }
-            return scope
+            let len = scope
                 .tse_bio(p.id)
                 .and_then(|b| index.bioseq_lengths.get(b as usize).copied().flatten())
-                .ok_or(Thrown::Unmodeled(WALK_UNSET_LENGTH));
+                .ok_or(Thrown::Unmodeled(WALK_UNSET_LENGTH))?;
+            if !kept {
+                if dynamic && maybe_kept && index.kept_len(k) != Some(len) {
+                    return Err(Thrown::Unmodeled(WALK_MAYBE_KEPT));
+                }
+                index.note_kept(k, dynamic.then_some(len));
+            }
+            return Ok(len);
         }
-        if index.progress.borrow().kept.get(&(bio, i as u32)) == Some(&Made::Maybe) {
+        if maybe_kept {
             return Err(Thrown::Unmodeled(WALK_MAYBE_KEPT));
         }
         index.note_made(p.id);
@@ -4365,11 +4419,13 @@ impl BioseqFeatureView<'_> {
     /// Bioseq of the location over its range): each Seq-id is looked up with the scope (when
     /// `note`), then the walk (`walk`) starts from the Bioseq of each Seq-id whose map has a
     /// reference, over the range of its pieces. More than one such Bioseq is walked in the
-    /// order of the Seq-id handles in memory, which LOSAT does not model.
+    /// order of the Seq-id handles in memory, which LOSAT does not model. Gives `None` once a
+    /// throw the title does not catch ended it, else whether the walk ended without a throw:
+    /// `GetBestOverlappingFeat` catches its iterator's throw (`caught`) and finds nothing then.
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/annot_collector.cpp:1975-2015,2378-2400
-    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098
-    fn loc_walk(&self, pieces: &[LocPiece], note: bool) -> Option<()> {
+    /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1060-1098,1198-1201
+    fn loc_walk(&self, pieces: &[LocPiece], note: bool, caught: bool) -> Option<bool> {
         if self.thrown.borrow().is_some() {
             return None;
         }
@@ -4404,12 +4460,24 @@ impl BioseqFeatureView<'_> {
             self.throw(Thrown::Unmodeled(WALK_HANDLE_ORDER));
             return None;
         }
-        self.walk(&starts, false).map(|_| ())
+        match self.walk(&starts, caught) {
+            Some(_) => Some(true),
+            None => self.thrown.borrow().is_none().then_some(false),
+        }
     }
 
     /// Whether a walk that reached `reached` found features (`has`) on a Bioseq the title's
     /// reads do not cover (`target_bioseqs`), which NCBI maps onto the Bioseq and LOSAT does
     /// not: such a title is not modeled.
+    ///
+    /// The walk of a feature iterator on the title's Bioseq reaches another Bioseq only when
+    /// the title's Bioseq has a map with a reference, so no Seq-data: makeblastdb makes its
+    /// title, then never stores the Bioseq. Where the features found there
+    /// change only the title's text (the clone check, an NR title's gene), they are not read;
+    /// where they lead to more lookups (an NM title's CDS label, the longest protein's length),
+    /// this refusal stays.
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:290-295,469-486,871-875
     fn reached_unmapped(&self, reached: &[u32], has: impl Fn(usize) -> bool) -> bool {
         let targets = self.index.target_bioseqs(self.bio_idx);
         let unmapped = reached
@@ -4485,22 +4553,18 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
 
     fn has_biosrc_clone_feature(&self) -> bool {
         // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1407-1433
-        let Some(reached) = self.walk(&self.whole_self(), true) else {
+        if self.walk(&self.whole_self(), true).is_none() {
             return false;
-        };
+        }
         let index = self.index;
-        let has_clone = |b: usize| {
+        // The features NCBI maps from the Bioseqs the walk reached change only the title's
+        // text (`reached_unmapped`).
+        index.target_bioseqs(self.bio_idx).into_iter().any(|b| {
             index
                 .biosrcs_by_bioseq
                 .get(&b)
                 .is_some_and(|ids| ids.iter_ids().any(|si| index.biosrcs[si].has_clone))
-        };
-        // Only a source feature with a clone sub-source changes the answer, so the source
-        // features NCBI maps from the Bioseqs the walk reached matter only when one has one.
-        if self.reached_unmapped(&reached, has_clone) {
-            return false;
-        }
-        index.target_bioseqs(self.bio_idx).into_iter().any(has_clone)
+        })
     }
 
     fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -4551,11 +4615,9 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
     }
 
     fn nr_first_gene_label(&self) -> Option<Vec<u8>> {
-        let reached = self.walk(&self.whole_self(), false)?;
-        let index = self.index;
-        if self.reached_unmapped(&reached, |b| index.genes_by_bioseq.contains_key(&b)) {
-            return None;
-        }
+        // The genes NCBI maps from the Bioseqs the walk reached change only the title's text
+        // (`reached_unmapped`).
+        self.walk(&self.whole_self(), false)?;
         let targets = self.index.target_bioseqs(self.bio_idx);
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
@@ -4668,8 +4730,8 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         }
         let &ci = self.index.cds_by_product.get(&self.bio_idx)?.first()?;
         let cds = &self.index.cds[ci];
-        self.loc_walk(&cds.loc.pieces, true)?;
-        match self.index.best_biosrc_for_cds(cds) {
+        let walked = self.loc_walk(&cds.loc.pieces, true, true)?;
+        match self.index.best_biosrc_for_cds(cds, walked) {
             Ok(src) => src?.taxname.clone(),
             Err(t) => {
                 self.throw(t);
@@ -4705,7 +4767,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             }
         }
         let seg_loc = self.index.bioseq_seg_locs.get(&self.bio_idx)?;
-        self.loc_walk(&seg_loc.pieces, false)?;
+        self.loc_walk(&seg_loc.pieces, false, false)?;
         let mut candidates: Vec<(u64, std::cmp::Reverse<u64>, usize, usize)> = Vec::new();
         let mut seen = Vec::new();
         for p in &seg_loc.pieces {
@@ -4737,8 +4799,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         } else {
             Vec::new()
         };
-        if locus.is_empty() {
-            self.loc_walk(&cds.loc.pieces, true)?;
+        if locus.is_empty() && self.loc_walk(&cds.loc.pieces, true, true)? {
             if let Some(gene) = self.index.best_contained_gene(cds) {
                 locus = gene.content_label();
             }

@@ -1,5 +1,6 @@
 //! Unit tests of the TSE feature index of `asn_defline`: the Seq-id interner's chains of entries
-//! with one hash, and the picks NCBI's scope may take among candidate Bioseqs.
+//! with one hash, the picks NCBI's scope may take among candidate Bioseqs, and titles whose
+//! feature lookups walk sequence maps.
 
 use super::*;
 
@@ -136,4 +137,160 @@ fn packed_points_make_one_reference_each() {
     };
     // Every Seq-id but that of points without any point.
     assert_eq!(ids.len(), 2);
+}
+
+/// The titles of every Bioseq of ASN.1 text `input` in the order makeblastdb's reader gives them
+/// (stored or not), or the error that ended the reading.
+fn titles_of(input: &str) -> Result<Vec<String>, WriteDbError> {
+    use crate::report::serial::asn_input::Utf8TagOnce;
+    use crate::writedb::asn_source::{AsnFormat, AsnStream};
+    let mut cursor = std::io::Cursor::new(input.as_bytes());
+    let mut stream = AsnStream::new(&mut cursor, AsnFormat::Text);
+    let mut utf8_once = Utf8TagOnce::default();
+    let mut warn = |_: &[u8]| {};
+    let mut titles = Vec::new();
+    while let Some(mut src) = stream.next_source(false, &mut warn, &mut utf8_once)? {
+        while let Some(bio) = src.next_bioseq(&mut warn)? {
+            titles.push(String::from_utf8_lossy(&bio.title).into_owned());
+        }
+    }
+    Ok(titles)
+}
+
+/// A protein whose CDS lies on a seg Bioseq with a `whole` piece no Bioseq resolves: the source
+/// lookup through the CDS walks the map, the walk throws, and the lookup catches it and finds no
+/// source feature, so the title takes the descriptor's taxname and the run goes on (NCBI
+/// BLAST+ 2.17.0: rc 0, `lcl|P|hypothetical protein [Homo sapiens]`, then `lcl|D`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:1063-1201
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2096
+#[test]
+fn a_source_lookup_through_a_cds_catches_the_walk_that_throws() {
+    let input = r#"Bioseq-set ::= {
+  seq-set {
+    seq {
+      id { local str "C" },
+      descr { title "control protein" },
+      inst { repr raw, mol aa, length 8, seq-data iupacaa "MKVLAAGG" }
+    },
+    set {
+      class nuc-prot,
+      descr { source { org { taxname "Homo sapiens" } } },
+      seq-set {
+        seq {
+          id { local str "N" },
+          descr { title "nuc N", molinfo { biomol genomic } },
+          inst { repr seg, mol dna, length 30, ext seg { whole local str "X" } },
+          annot { { data ftable {
+            { data cdregion { frame one }, product whole local str "P", location int { from 0, to 17, id local str "N" } }
+          } } }
+        },
+        seq {
+          id { local str "P" },
+          descr { molinfo { biomol peptide } },
+          inst { repr raw, mol aa, length 6, seq-data iupacaa "MHASEH" },
+          annot { { data ftable {
+            { data prot { name { "hypothetical protein" } }, location whole local str "P" }
+          } } }
+        }
+      }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after protein" },
+      inst { repr raw, mol aa, length 6, seq-data iupacaa "MKVLAA" }
+    }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 4, "{titles:?}");
+    assert_eq!(titles[0], "control protein");
+    assert_eq!(titles[2], "hypothetical protein [Homo sapiens]");
+    assert_eq!(titles[3], "after protein");
+}
+
+/// A delta Bioseq's `whole` piece names a PRF Seq-id by accession: the first title (the PRF
+/// Bioseq's own) resolves and keeps the piece's length, and a later Bioseq (`Z`) then stops the
+/// scope from finding that Seq-id. The NM title's CDS label walks the delta's map again and
+/// uses the length kept in the map, with no new lookup (NCBI BLAST+ 2.17.0: rc 0,
+/// `ref|NM_000500.1||Homo sapiens CDS (GENE500), mRNA`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:343-369
+#[test]
+fn a_kept_dynamic_name_length_is_used_after_the_scope_loses_it() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq {
+      id { prf { name "PRF1119" } },
+      descr { title "prf dna", molinfo { biomol genomic } },
+      inst { repr raw, mol dna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" }
+    },
+    seq {
+      id { genbank { accession "AB009400", version 1 } },
+      descr { title "unordered delta", molinfo { biomol genomic, tech standard }, genbank { keywords { "UNORDERED" } } },
+      inst { repr delta, mol dna, length 50, ext delta { loc whole prf { accession "PRF1119" }, literal { length 10 }, literal { length 10, seq-data iupacna "ACGTACGTAC" } } }
+    },
+    seq {
+      id { local str "Z" },
+      descr { title "z", molinfo { biomol genomic } },
+      inst { repr ref, mol dna, length 10, ext ref int { from 0, to 9, id prf { name "OTHERPRF", accession "PRF2000" } } }
+    },
+    seq {
+      id { other { accession "NM_000500", version 1 } },
+      descr { molinfo { biomol mRNA }, source { org { taxname "Homo sapiens" } } },
+      inst { repr raw, mol rna, length 30, seq-data iupacna "CGCACGCTTCAGAGCATGCCTCATGAGCGG" },
+      annot { { data ftable {
+        { data gene { locus "GENE500" }, location int { from 0, to 29, id other { accession "NM_000500", version 1 } } },
+        { data cdregion { frame one }, product whole genbank { accession "AB009400", version 1 }, location int { from 0, to 29, id other { accession "NM_000500", version 1 } } }
+      } } }
+    },
+    seq {
+      id { local str "D" },
+      descr { title "after dna" },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" }
+    }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 5, "{titles:?}");
+    assert_eq!(titles[0], "prf dna");
+    assert_eq!(titles[3], "Homo sapiens CDS (GENE500), mRNA");
+    assert_eq!(titles[4], "after dna");
+}
+
+/// An HTGS pooled-multiclone delta Bioseq whose `whole` piece is a Bioseq with a clone source
+/// feature: the clone check of its title walks onto that Bioseq. The delta Bioseq has no
+/// Seq-data, so makeblastdb never stores it and that title is never written; the title is made
+/// with no refusal and the run stores the other Bioseq (NCBI BLAST+ 2.17.0: rc 0,
+/// `gb|AB009300.1||raw dna`).
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:1407-1433
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:871-875
+#[test]
+fn a_clone_check_through_a_map_of_an_unstored_bioseq_is_not_refused() {
+    let input = r#"Bioseq-set ::= {
+  class genbank,
+  seq-set {
+    seq {
+      id { genbank { accession "AB009300", version 1 } },
+      descr { title "raw dna", molinfo { biomol genomic } },
+      inst { repr raw, mol dna, length 10, seq-data iupacna "ACGTACGTAC" },
+      annot { { data ftable {
+        { data biosrc { org { taxname "Homo sapiens" }, subtype { { subtype clone, name "CL1" } } }, location whole genbank { accession "AB009300", version 1 } }
+      } } }
+    },
+    seq {
+      id { genbank { accession "AB009400", version 1 } },
+      descr { molinfo { biomol genomic, tech htgs-1 }, source { org { taxname "Homo sapiens" } }, genbank { keywords { "HTGS_POOLED_MULTICLONE" } } },
+      inst { repr delta, mol dna, length 30, ext delta { loc whole genbank { accession "AB009300", version 1 }, literal { length 10 }, literal { length 10, seq-data iupacna "ACGTACGTAC" } } }
+    }
+  }
+}
+"#;
+    let titles = titles_of(input).unwrap_or_else(|e| panic!("{e:?}"));
+    assert_eq!(titles.len(), 2, "{titles:?}");
+    assert_eq!(titles[0], "raw dna");
 }

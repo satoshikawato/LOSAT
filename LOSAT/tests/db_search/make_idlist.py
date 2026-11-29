@@ -288,6 +288,7 @@ ALIASES = {
     "g_sqff.pal": "TITLE sq ff v5\nDBLIST g\nSEQIDLIST sq_ff.txt\n",
     "g_sqffn.pal": "TITLE sq ff v5 n\nDBLIST g\nSEQIDLIST sq_ff.txt\nNSEQ 4\nLENGTH 1500\n",
     "n4_sqff.nal": "TITLE sq n ff v4\nDBLIST n4\nSEQIDLIST sq_nff.txt\n",
+    "n4_sqffn.nal": "TITLE sq n ff v4 n\nDBLIST n4\nSEQIDLIST sq_nff.txt\nNSEQ 4\nLENGTH 3000\n",
     "g4_sqe.pal": "TITLE sq empty\nDBLIST g4\nSEQIDLIST sq_empty.txt\n",
     "g4_sqm.pal": f"TITLE sq missing\nDBLIST g4\nSEQIDLIST {MISSING}\n",
     "g4_gs.pal": "TITLE gi b and sq a\nDBLIST g4\nGILIST gi_b.txt\nSEQIDLIST sq_a.txt\n",

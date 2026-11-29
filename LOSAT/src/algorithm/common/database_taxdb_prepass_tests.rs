@@ -4972,9 +4972,10 @@ fn one_by_one_query_reads_stops_at_throw_and_collapses_joined_copies() {
 // every such volume (`taxonomy_cache_collisions`), not only the first.
 #[test]
 fn a_volume_where_another_taxid_takes_the_offset_taxids_slot_never_keeps_it() {
-    // The volumes tc_h3 (99990 and 100246, one slot), tc_h1 (99990: a clean title, then one that
-    // posts) and a copy of tc_h3, with the taxonomy database whose last entry, 99990, begins past
-    // the end of taxdb.btd (its lookup writes the offset error).
+    // The volumes tc_h1 (99990: a clean title, then one that posts), tc_h3 (99990 and 100246, one
+    // slot) and its copy tc_h3b, in the order of their names (as NCBI opens an alias's volumes),
+    // with the taxonomy database whose last entry, 99990, begins past the end of taxdb.btd (its
+    // lookup writes the offset error).
     let dir = TempDir::unique("collision-volumes");
     let tchar = root().join("db_search/tchar");
     for (from, to) in [
@@ -5002,15 +5003,21 @@ fn a_volume_where_another_taxid_takes_the_offset_taxids_slot_never_keeps_it() {
     let db = SeqDb::open_in(path.to_str().unwrap().as_bytes(), SeqType::Protein, &search).unwrap();
     assert_eq!(db.num_seqs(), 6);
     let run = TaxdbRun::default();
-    assert!(run.collision_volume(&db, 0));
-    assert!(!run.collision_volume(&db, 1));
+    assert_eq!(
+        (0..3)
+            .map(|volume| db.volume_index(2 * volume).unwrap())
+            .collect::<Vec<_>>(),
+        [0, 1, 2]
+    );
+    assert!(!run.collision_volume(&db, 0));
+    assert!(run.collision_volume(&db, 1));
     assert!(run.collision_volume(&db, 2));
     // No load looked 99990 up in tc_h1 yet: the load of its title that posts writes the error.
-    assert!(run.title_loads_write_texts(&db, [3]));
+    assert!(run.title_loads_write_texts(&db, [1]));
     // A batch's prefetch loads every subject, each volume's 99990 among them.
     run.note_title_loads(&db, 0..6);
     // tc_h1's slot holds 99990 from then on; in either copy of tc_h3, 100246 takes it.
-    assert!(!run.title_loads_write_texts(&db, [2, 3]));
-    assert!(run.title_loads_write_texts(&db, [0]));
+    assert!(!run.title_loads_write_texts(&db, [0, 1]));
+    assert!(run.title_loads_write_texts(&db, [2]));
     assert!(run.title_loads_write_texts(&db, [4]));
 }

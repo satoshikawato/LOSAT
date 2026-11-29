@@ -49,6 +49,7 @@ pub struct QueryWarnings<'a> {
 /// report written before it (the post flushes it). Boxed, made at the first subject whose read
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
 pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, Vec<u8>>>>);
 
 impl TitleDecodes {

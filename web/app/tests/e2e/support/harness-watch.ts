@@ -128,7 +128,7 @@ export function whereRun(run: RunProgress): string {
   if (run.via === 'engine') {
     const { stage, stageMs, phases } = run;
     const where = ((): string => {
-      if (stage === 'tool') return 'makeblastdb running (WasmEngine.runTool), or the harness reading the files that it made';
+      if (stage === 'tool') return 'the harness fetching the input files of makeblastdb, makeblastdb running (WasmEngine.runTool), or the harness reading the files that it made';
       if (stage === 'inputs') return 'its inputs: the harness fetching them, or the Data worker storing them (addSource, indexSource, buildRunInput)';
       if (stage === 'outputs') return 'the Data worker opening its outputs (openRun)';
       if (stage === 'commit') return 'the run ended; the Data worker committing its outputs (commitRun)';
@@ -136,7 +136,7 @@ export function whereRun(run: RunProgress): string {
       if (phases.finalizing !== undefined) return `the engine's search ended${at(phases.finalizing)}, and the Engine worker had not ended the run (its outputs' end, done)`;
       if (phases.running !== undefined) return `inside the engine's search since${plus(phases.running)}`;
       if (phases.preparing !== undefined) return `the Engine worker took it${at(phases.preparing)} and had not started the engine's search (module, instance, inputs)`;
-      return 'posted to the EngineGateway, not yet taken by the Engine worker (a worker starting, or the message to it)';
+      return 'posted to the EngineGateway, not yet taken by the Engine worker (the EngineGateway loading the modules, a worker starting, or the message to it)';
     })();
     return `through the package's WasmEngine: ${where} (this step for ${seconds(stageMs)}; times from its post to the EngineGateway)`;
   }
@@ -156,5 +156,5 @@ export function whereRun(run: RunProgress): string {
   if (steps.engine !== undefined) {
     return `${status}: the Engine worker took it${at(steps.engine)} and had not started the engine's search (module, instance, inputs)${started}`;
   }
-  return `${status}: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway starting the worker or posting the run)${started}`;
+  return `${status}: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway loading the modules, starting the worker or posting the run)${started}`;
 }

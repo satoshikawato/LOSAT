@@ -29,7 +29,7 @@ describe('whereRun: the step of a run', () => {
     [
       'started, not yet taken by the Engine worker',
       application({ status: 'preparing', sinceStartMs: 120_500, fetchedMs: 12 }),
-      'preparing: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway starting the worker or posting the run) (it started 120.5 s ago)',
+      'preparing: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway loading the modules, starting the worker or posting the run) (it started 120.5 s ago)',
     ],
     [
       'taken by the Engine worker',
@@ -59,7 +59,7 @@ describe('whereRun: the step of a run', () => {
     [
       'makeblastdb',
       engine('tool'),
-      "through the package's WasmEngine: makeblastdb running (WasmEngine.runTool), or the harness reading the files that it made (this step for 121.0 s; times from its post to the EngineGateway)",
+      "through the package's WasmEngine: the harness fetching the input files of makeblastdb, makeblastdb running (WasmEngine.runTool), or the harness reading the files that it made (this step for 121.0 s; times from its post to the EngineGateway)",
     ],
     [
       'inputs',
@@ -74,7 +74,7 @@ describe('whereRun: the step of a run', () => {
     [
       'posted',
       engine('engine'),
-      "through the package's WasmEngine: posted to the EngineGateway, not yet taken by the Engine worker (a worker starting, or the message to it) (this step for 121.0 s; times from its post to the EngineGateway)",
+      "through the package's WasmEngine: posted to the EngineGateway, not yet taken by the Engine worker (the EngineGateway loading the modules, a worker starting, or the message to it) (this step for 121.0 s; times from its post to the EngineGateway)",
     ],
     [
       'taken',
@@ -123,7 +123,7 @@ describe('stalled: the failure of a call', () => {
     expect(stalled({ total: 32, before: 5, progress: progress(running), silent: false, waitedMs: 121_000, threads })).toBe(
       [
         'Search 2 of 32, width.blastp n=1, did not end in 121.0 s',
-        'Its run: preparing: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway starting the worker or posting the run) (it started 120.5 s ago).',
+        'Its run: preparing: started, not yet taken by the Engine worker (the Data worker opening its outputs, or the EngineGateway loading the modules, starting the worker or posting the run) (it started 120.5 s ago).',
         "The page's workers:",
         `  ${workers[0]}`,
         `  ${workers[1]}`,

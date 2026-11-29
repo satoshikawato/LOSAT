@@ -204,6 +204,22 @@ describe('windowmasker domain helpers', () => {
     expect(changedToolOptionsCount('mk_counts', { '-unit': '9' }, '-logfile run.log', WM_DESC)).toBe(2);
   });
 
+  it("writes the empty name of -in and -ustat as given, and leaves out a name that is not given (line NP WW4f R2, D-WW4f-R2-1)", () => {
+    const argv = (input: Omit<Parameters<typeof buildWindowMaskerArgv>[0], 'values' | 'description' | 'outName'>) =>
+      buildWindowMaskerArgv({ ...input, outName: '', values: {}, description: WM_DESC });
+    // Not given: no -in, no -ustat.
+    expect(argv({ stage: 'mask' })).toEqual(['windowmasker']);
+    expect(argv({ stage: 'mk_counts' })).toEqual(['windowmasker', '-mk_counts']);
+    expect(argv({ stage: 'convert' })).toEqual(['windowmasker', '-convert']);
+    // The empty name (the check's name of counts not chosen yet) is written.
+    expect(argv({ stage: 'mask', ustatName: '' })).toEqual(['windowmasker', '-ustat', '']);
+    expect(argv({ stage: 'convert', inputName: '' })).toEqual(['windowmasker', '-convert', '-in', '']);
+    expect(argv({ stage: 'mk_counts', inputName: '' })).toEqual(['windowmasker', '-mk_counts', '-in', '']);
+    // Mask leaves out -in -, its default; the other stages write it.
+    expect(argv({ stage: 'mask', ustatName: 'c', inputName: '-' })).toEqual(['windowmasker', '-ustat', 'c']);
+    expect(argv({ stage: 'mk_counts', inputName: '-' })).toEqual(['windowmasker', '-mk_counts', '-in', '-']);
+  });
+
   it('labels output files by option and recognizes counts outputs', () => {
     const argv = ['windowmasker', '-mk_counts', '-in', 'a.fa', '-out', 'x.txt', '-logfile', './x.txt'];
     expect(toolFileOptionLabel(argv, 'x.txt')).toBe('-out, -logfile');

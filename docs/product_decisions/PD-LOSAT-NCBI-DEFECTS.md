@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.139
+- Version: 1.140
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1160,11 +1160,14 @@
   are no longer refused; LOSAT writes NCBI's bytes, the file up to where NCBI stops, then NCBI's
   exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
   instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
-  1.139 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
+  1.139 2026-11-29 / 2026-11-30 (approved exception 40, a nucleotide length of 2^31 bases or more counted in
+  64 bits, line RG-D2 item i64: the Owner's answer of 2026-11-28 21:46 JST 「Q-D2T-APPROX:B」; numbered
+  after dev's 1.138 at the merge of dev 0ebd126480; first 1.138);
+  1.140 2026-11-29 (the rule-3 rejection of version 1.18's TBLASTN `-in_pssm` item, a one-hit
   gapped start whose window passes the PSSM's last row, also in PSIBLAST's and DELTABLAST's PSSM
   searches, where NCBI 2.17.0 reads past its matrix in the same function and crashes; one check,
   `pssm_search::gapalign::pssm_gapped_start`, for the three programs; line PS item PSP1,
-  Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.138 (line RG item O-2) at the merge of dev 97fa0271e0; first 1.138)
+  Owner-delegated, line PS DECISIONS 119; numbered after dev's 1.139 (line RG-D2) at the merge of dev 9d5b0bacdd; first 1.138, then 1.139)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -1310,7 +1313,7 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    subject side), and BLASTP's `db.j2a.bp.past.6` (the round-2 audit's case R2A2-2, on which NCBI
    crashed natively in the audit), frozen from NCBI under valgrind (except `db.x2f.bx.page.6`) where NCBI reads past its
    buffers. Not covered, and still refused: with TBLASTN `-in_pssm` (and in PSIBLAST's and
-   DELTABLAST's PSSM searches, version 1.139), a window past the PSSM's last
+   DELTABLAST's PSSM searches, version 1.140), a window past the PSSM's last
    position (`pssm->data` holds one row per position and no sentinel row: the read is past a
    matrix, not past a sequence), and a gapped start that a PSSM whose '-' column scores above
    `BLAST_SCORE_MIN` puts past the NULLB after frame -3, the last byte the translation buffer sets,
@@ -3418,7 +3421,7 @@ file would differ, and NCBI's programs still could not open the database).
 
   PSIBLAST (every search of a PSSM: rounds 2 and later of a FASTA query, `-in_pssm`, `-in_msa`,
   with `-subject` and `-db`) and DELTABLAST (every round) refuse the first of these starts too, with
-  the same check and words (version 1.139, line PS item PSP1, Owner-delegated): their one-hit HSP
+  the same check and words (version 1.140, line PS item PSP1, Owner-delegated): their one-hit HSP
   of negative length reaches the same `BlastGetStartForGappedAlignment` with the query's PSSM,
   whose matrix holds one row per query position (`blast_stat.c:805-814`,
   `blast_psi_priv.c:65-85`). In the item's corpus of 1,800 random searches NCBI crashed in 425 of
@@ -5798,6 +5801,79 @@ every output format).
     (`LOSAT/src/report/db_subject_tests.rs`),
     `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
     (`LOSAT/src/report/tax_report_tests.rs`).
+
+## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, version 1.139)
+
+Version 1.139, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
+(`qbatch-20261128/ANSWERS.md`, `remaining-gaps-20261112/D/d2/Q-D2T-APPROX.md`;
+`remaining-gaps-20261112/DECISIONS.md` OQ-1128-2), with the words 「Q-D2T-APPROX:B」, whose option
+text read 「64 bit で本当の長さを数える（PD-LOSAT-NCBI-DEFECTS の新しい承認済み例外）」 ("count the true
+length in 64 bits; a new approved exception of PD-LOSAT-NCBI-DEFECTS"), for the approximate and the
+exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). Not taken: option A
+(writing NCBI's wrapped values, byte-identical to NCBI).
+
+40. **A nucleotide length of 2^31 bases or more, counted in 64 bits.** NCBI BLAST+ 2.17.0 takes a
+    nucleotide's length from its index offsets in `GetSeqLengthApprox`, `GetSeqLengthExact` and
+    `x_GetSequence` (NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-344
+    and 1805-1841): the whole bytes, the offsets' difference less one narrowed to `int` (a defined
+    conversion), times four, plus the bases of the last byte (`oid & 3` for the approximate length,
+    the last byte's two low bits for the others). The product is computed in the 32-bit `int` and
+    overflows (undefined in C++; NCBI's build wraps) from `2^29` whole bytes on, the sequences of
+    `2^31` bases or more, so NCBI's length there is negative or short. LOSAT computes the product
+    in 64 bits (`seqdb::ncbi_nucleotide_length`, of `seqdb::ncbi_whole_bytes`), the one owner of
+    every nucleotide length its database readers take from an index. On such an index:
+    - `blastdbcmd -info` of a database with a GI, taxid or Seq-id list (NCBI's scan of the
+      approximate lengths), with or without `-exact_length`, prints the true total and longest
+      length (NCBI: the totals of its wrapped lengths, for example near 2^64 with its lost digit,
+      or 454 bases for a true 4,294,967,750); `-outfmt %l` prints the true length;
+      `blastdbcmd -metadata` prints the true `number-of-letters` of such a list (NCBI's row
+      `aps_pos29_meta`: 18446744071562068422 where LOSAT prints 2147484102).
+    - A search with such a list computes its E-values with the true database length and prints
+      that length as the database total of its report (the `-outfmt 0` header
+      `N sequences; T total letters` and the footer `Number of letters in database`, the XML
+      `Statistics_db-len`, the JSON `db_len`), also at one thread with the sequence left out by
+      the list (NCBI's row `aps_pos29_bn_neg_f0`: -2,147,483,194 where LOSAT prints
+      2,147,484,102; every other line of that run is NCBI's).
+    - At `-num_threads` 2 or more, NCBI's multithreaded scan stops at a sequence whose wrapped
+      length is negative and writes only the sequences before it; LOSAT's scan stops only at a
+      length that is negative without the overflow, so a search whose list leaves such a sequence
+      out writes the `-num_threads 1` result at every thread count.
+    - The letters of a sequence longer than 2,147,483,647 bases stay refused where they are read
+      (`the sequence is longer than a signed 32-bit length`, as before this exception): LOSAT's
+      readers of the letters and its search engines hold a subject position in 32 bits, as NCBI's
+      do (`docs/manual/src/refusals.md`).
+    The approval covers exactly this overflow, also where the whole bytes are negative (the
+    question's conditions named a damaged index, `Q-D2T-APPROX.md`). On such a damaged index
+    LOSAT's length is the 64-bit product, a negative length, where NCBI's 32-bit product wraps:
+    - offsets more than `2^31` and at most `2^32 - 2^29` bytes apart, whose whole bytes NCBI's
+      defined narrowing (kept) makes negative. NCBI's rows `aps_neg30_*` and `aps_neg31_*`:
+      `-outfmt %l` -4 and 20, where LOSAT prints -4294967300 and -8589934572, and `-info` totals
+      (with and without `-exact_length`) of 430 and 454 bases, where LOSAT's are near 2^64.
+      Before this exception, LOSAT printed NCBI's `-info` lines and refused the others;
+    - an ambiguity offset `2^29` bytes or more before the sequence's start: for `2^29 + 6`
+      bytes, NCBI's length is 2,147,483,622 and LOSAT's -2,147,483,674 (`-outfmt %l` and the
+      `-info` totals; before this exception LOSAT printed NCBI's). At 2 or more threads
+      LOSAT's scan stops at the sequence, as it did before this exception, where NCBI's goes on
+      past a positive wrapped length (with the sequence left out by a list, NCBI writes its
+      1-thread result).
+    A negative length that NCBI computes without the overflow keeps NCBI's value and rules (an
+    ambiguity offset at the start or less than `2^29` bytes before it, and offsets more than
+    `2^32 - 2^29` bytes apart), and an index file's stored longest length keeps NCBI's `int` of it
+    (`Longest sequence: 0 bases` for one of `2^31` or more). LOSAT's `makeblastdb` refuses a
+    sequence longer than 2,147,483,647 residues with NCBI's message (`PD-LOSAT-DATABASE-SEARCH`); a
+    hand-made or damaged index gives one. Fixtures: NCBI's rows `aps_*`, `xs_pos29_*`, `ev_*`,
+    `ev_dbsize_t*`, `hm*_info` and `ap_*` in `LOSAT/tests/fixtures/blastdbcheck/nonasc_xprog/` (README), tested in
+    `nonasc_long_nucleotide_lengths_in_64_bits` and `nonasc_approx_length_info_parity`
+    (`LOSAT/tests/blastdbcheck_fixtures.rs`); unit test
+    `ncbi_nucleotide_length_keeps_the_narrowed_whole_bytes_and_widens_the_product`
+    (`LOSAT/src/seqdb/volume_tests.rs`). Owner-delegated (standing instruction 2026-09-29, restated
+    2026-10-07): the narrowing of the whole bytes kept (a defined conversion, not the overflow
+    approved; rejected: widening it too), the stored longest length as NCBI's `int` (NCBI's
+    defined result; rejected: the negative value LOSAT printed before), the shortest length of a
+    list's scan held in `int` (the engines' `GetMinLength`), and the refusal of the letters kept
+    (rejected: holding a subject position in 64 bits in every engine, about 330 to 430 places in
+    60 to 65 files, with larger hot alignment records and buffers of 2 GiB or more per worker, for
+    a sequence no `makeblastdb` writes).
 
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 

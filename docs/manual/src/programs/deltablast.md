@@ -14,7 +14,7 @@ With the NCBI names installed (see [Coming from NCBI BLAST+](../from-ncbi-blast.
 ## Input
 
 - **Query.** A protein FASTA file with `-query` (`-query -` reads the standard input). It can hold several queries.
-- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject.
+- **Database or subject.** `-db` names a protein BLAST database (see [BLAST databases](../databases.md)). `-subject` searches a protein FASTA file instead, and `-subject_loc START-STOP` searches part of the subject. With several subject records, round 1 searches them together, as NCBI does, and reports each subject in a report of its own.
 - **Domain database.** `-rpsdb NAME` names the database of conserved domains (default `cdd_delta`). LOSAT finds it as it finds `-db`: in the current folder, then in the folders of `BLASTDB`. It must be a DELTA-BLAST domain database: NCBI's `cdd_delta`, which you can download from NCBI's FTP site (`blast/db/cdd_delta.tar.gz`), or one built by `losat makeprofiledb -dbtype delta` or NCBI's `makeprofiledb -dbtype delta`. Besides the files of an RPS database it needs the `.freq`, `.wcounts` and `.obsr` files; where one is missing you get NCBI's error. See [BLAST databases](../databases.md).
 - **Database filters.** `-taxids`, `-taxidlist`, `-negative_taxids`, `-negative_taxidlist`, `-no_taxid_expansion`, `-seqidlist` and `-negative_seqidlist` keep every round to the sequences they select.
 
@@ -92,7 +92,6 @@ Also refused:
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
 - `-use_sw_tback`.
 - A domain database of several volumes.
-- A `-subject` file with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`).
 - Some runs of several queries, where NCBI crashes.
 
 See [What LOSAT refuses](../refusals.md#deltablast) for the full list.

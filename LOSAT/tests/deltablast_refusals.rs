@@ -183,38 +183,6 @@ fn a_domain_database_of_several_volumes_is_refused() {
     assert_refused_after(&run, "delta2", "several volumes", &prolog(&[]));
 }
 
-#[test]
-fn a_subject_set_larger_than_max_target_seqs_is_refused_before_the_search() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(root)
-        .env_remove("BLASTDB")
-        .args([
-            "deltablast",
-            "-query",
-            "tests/db_search/delta/q_serpin.faa",
-            "-subject",
-            "tests/db_search/delta/subj_mix.faa",
-            "-rpsdb",
-            "tests/db_search/delta/deltatest",
-            "-max_target_seqs",
-            "2",
-        ])
-        .output()
-        .expect("runs losat");
-    let run = Run {
-        rc: output.status.code().unwrap_or(-1),
-        stdout: output.stdout,
-        stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
-    };
-    assert_refused_after(
-        &run,
-        "subject set",
-        "-max_target_seqs",
-        &prolog(&["-subject", "tests/db_search/delta/subj_mix.faa"]),
-    );
-}
-
 // --- PS13a fix round 1: NCBI 2.17.0 probes of `PR/ps13/fix1_probe` (x2, xs, none1) ---
 
 #[test]

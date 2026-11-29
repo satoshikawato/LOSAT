@@ -9521,13 +9521,11 @@ fn run_in_pool(
             // EXPERIMENT (LOSAT_X_RPTSTREAM): the loop writes the batch's reports below and drops
             // its lists, so a later batch's stop does not find them among those it holds (the
             // prefetches' `before`): the run's record of what NCBI's data loader loaded for the
-            // batch (`BlastnDatabase::note_loaded`; nothing for a database that cannot stop).
+            // batch, made by the walk of its reports (`BlastnDatabase::note_loaded`; nothing for a
+            // database that cannot stop).
             if stream.acting() {
                 database.note_loaded(
-                    &titles,
-                    &batch_hit_lists,
                     start,
-                    !args.ungapped,
                     (database::prefetch_format(&output_formats), first_rows),
                 );
             }

@@ -2541,7 +2541,7 @@ impl ListedTitles<'_> {
         database: &BlastpDatabase,
         batch: usize,
         ranks: impl FnOnce() -> I,
-        held: &[&crate::report::db_subject::HeldLoad],
+        walked: &crate::report::db_subject::WalkedLoads<'_>,
     ) {
         if self.parsed.is_empty() {
             return;
@@ -2549,7 +2549,7 @@ impl ListedTitles<'_> {
         database.taxdb.note_loaded_with(
             batch,
             || ranks().into_iter().map(|rank| self.prefetch_subject(rank)),
-            held,
+            walked,
         );
     }
 

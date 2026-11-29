@@ -439,7 +439,7 @@ impl IdKeys {
 
 /// A sequence that registered a handle in the data loader's `m_Ids` last, and whether LOSAT knows
 /// that it was the last (`sure`: not where several sequences of one record of loads registered
-/// it, whose order the record does not keep, `ScopeRecord::note_with`).
+/// it, whose order the record does not keep, `ScopeRecord::note_walk`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Registrant {
     sequence: DbSequence,
@@ -570,7 +570,7 @@ impl LoaderIds {
     /// (`!registrant.sure`): that registrant, in an order LOSAT does not know, as every check of
     /// the holder takes it; where it is the subject's own sequence, with another sequence that may
     /// have registered the handle last (`ambiguous`; one note of a batch registers its loads as a
-    /// set, `ScopeRecord::note_with`) for the words of LOSAT's refusal alone (review of line RG
+    /// set, `ScopeRecord::note_walk`) for the words of LOSAT's refusal alone (review of line RG
     /// D-SO-5, L6; re-review M1, D-SO-10).
     fn unsure(
         &self,
@@ -905,7 +905,7 @@ pub struct ShownInstead {
     line: u32,
     /// Where `holder` is `None` because the sequence that may have registered the id's handle
     /// last is the subject's own, though one note of a batch registered it with others
-    /// ([`ScopeRecord::note_with`]): one of those others, which the words of LOSAT's refusal name
+    /// ([`ScopeRecord::note_walk`]): one of those others, which the words of LOSAT's refusal name
     /// ([`ParsedSubject::shown_reason`]). The checks that decide by the holder never read it
     /// (review of line RG D-SO-5, L6; re-review M1, D-SO-10).
     named: Option<DbSequence>,
@@ -1000,7 +1000,7 @@ impl ShownInstead {
 /// gives none of it): the requested handle (the subject's Seq-align id's), the sequence, and, where
 /// it came from the loader's `m_Ids` (step 3), the keys of the blob that the load made and the line
 /// by which its Bioseq entered the scope; `None` where the scope gave it (steps 1 and 2: no new
-/// blob, the scope's cache keeps the answer). The run's record ([`ScopeRecord::note_with`]) takes
+/// blob, the scope's cache keeps the answer). The run's record ([`ScopeRecord::note_walk`]) takes
 /// these loads instead of the subjects' own (review 1 of line DBID hr-3, H1: a held read's new blob
 /// registers the holder's lines again for the later calls of the run). `ordered`: the walk made it
 /// one at a time, after the held loads before it (not a tie of the prefetch's pass,
@@ -1011,6 +1011,22 @@ pub struct HeldLoad {
     sequence: DbSequence,
     blob: Option<(std::sync::Arc<BlobKeys>, usize)>,
     ordered: bool,
+}
+
+/// The loads of one call's walk that the run's record takes for a batch ([`HitLoads::walked`],
+/// [`ScopeRecord::note_walk`]): the held loads ([`HeldLoad`]), and the loader's `m_Ids` after the
+/// walk (`None` where no one walk made the loads, and [`WalkedLoads::default`]: none).
+#[derive(Default)]
+pub struct WalkedLoads<'a> {
+    held: Vec<&'a HeldLoad>,
+    ids: Option<&'a LoaderIds>,
+}
+
+impl WalkedLoads<'_> {
+    /// Whether the walk gives the record no held load.
+    pub fn no_held(&self) -> bool {
+        self.held.is_empty()
+    }
 }
 
 /// Inverted index built lazily for [`ScopePlaces`] only when `holders()` is actually queried
@@ -1285,7 +1301,7 @@ struct RecordedBatchScope {
 }
 
 impl RecordedBatchScope {
-    /// Adds the note's own loads `loads` ([`ScopeRecord::note_with`]): each blob's Bioseq enters
+    /// Adds the note's own loads `loads` ([`ScopeRecord::note_walk`]): each blob's Bioseq enters
     /// the scope by its line, and the subject's Seq-align id resolves to its sequence.
     fn add_loads(&mut self, loads: &[(&ParsedSubject, LoadedBlobRef)]) {
         for (subject, blob) in loads {
@@ -1371,7 +1387,7 @@ impl RecordedBatchScope {
     }
 }
 
-/// How a load of one note of [`ScopeRecord::note_with`] uses the loader's `m_Ids`
+/// How a load of one note of [`ScopeRecord::note_walk`] uses the loader's `m_Ids`
 /// ([`NoteUses`]): in an order that LOSAT does not know (the note's own loads, a tie of the
 /// prefetch's pass), in the walk's order (a held load that the walk made one at a time), or
 /// perhaps not at all (a load that one of a run's two possible scope lifetimes makes and the
@@ -1383,7 +1399,7 @@ enum NoteUse {
     Maybe,
 }
 
-/// The uses of the loader's `m_Ids` that one note of [`ScopeRecord::note_with`] makes, before they
+/// The uses of the loader's `m_Ids` that one note of [`ScopeRecord::note_walk`] makes, before they
 /// enter [`LoaderIds`]: those whose order LOSAT does not know (`merged`, where a handle that two
 /// sequences register is not sure and `extra_ambiguous` lists them), those of the held loads in the
 /// walk's order (`ordered`, the last registrant of each handle), and those that may not have
@@ -1448,11 +1464,27 @@ impl NoteUses {
 
     /// Enters the uses into `ids`: the held loads' in the walk's order join the unordered ones as
     /// one use each (sure where nothing else of the note registered the handle), then the uses
-    /// that may not have happened.
-    fn apply(mut self, ids: &mut LoaderIds) {
+    /// that may not have happened. A handle that the note's loads registered for two sequences
+    /// takes the last registrant that the walk of the batch's loads gave it (`walk`, its `m_Ids`
+    /// after them: [`WalkedLoads`]), where that walk knows it and it is one of them: NCBI's
+    /// `RegisterIds` overwrites, and the walk made the batch's loads in NCBI's order (review 2 of
+    /// line DBID hr2b, M-2; the one-by-one loads of review 2 of line DBID hr-3, M-A).
+    fn apply(mut self, ids: &mut LoaderIds, walk: Option<&LoaderIds>) {
         self.total += self.ordered_uses - self.ordered.len() as u64;
         for (handle, registrant) in std::mem::take(&mut self.ordered) {
             self.unordered(handle, registrant);
+        }
+        if let Some(walk) = walk {
+            self.extra_ambiguous.retain(|&handle, sequences| {
+                let Held::Present(last) = walk.held(handle) else {
+                    return true;
+                };
+                if !last.sure || !sequences.contains(&last.sequence) {
+                    return true;
+                }
+                self.merged.insert(handle, last);
+                false
+            });
         }
         ids.use_unordered_map(self.merged, self.extra_ambiguous, self.total);
         for (handle, registrant) in self.maybe {
@@ -1514,6 +1546,17 @@ impl ScopeRecord {
         self.note_with(batch, subjects, &[]);
     }
 
+    /// [`ScopeRecord::note_walk`] with the held loads `held` and no walk, for unit tests.
+    #[cfg(test)]
+    pub fn note_with<'p>(
+        &mut self,
+        batch: usize,
+        subjects: impl IntoIterator<Item = &'p ParsedSubject>,
+        held: &[&HeldLoad],
+    ) {
+        self.note_walked(batch, subjects, held, None);
+    }
+
     /// Records the loads `subjects` of the query batch `batch`, each by the subject's own
     /// Seq-align id: its lookup in `m_Ids` (the sequence that the notes before registered for it,
     /// [`ScopeRecord::held_instead`]), else the blob that its lookup gives
@@ -1524,8 +1567,8 @@ impl ScopeRecord {
     /// where no blob of the run may have registered its handle (where one may have, the order of
     /// the note's loads decides, which LOSAT does not know: a later read asks the loader).
     ///
-    /// With them the loads `held`, the loads of the same batch that NCBI's places answered before
-    /// the lookup with another sequence than its ([`HeldLoad`], [`HitLoads::held_loads`]): a
+    /// With them the loads of the batch's walk (`walked`, [`HitLoads::walked`]): those that NCBI's
+    /// places answered before the lookup with another sequence than its ([`HeldLoad`]): a
     /// subject whose Seq-align id's handle such a load requested loaded that load's sequence, not
     /// its own (review 1 of line DBID hr-3, H1). A held load
     /// from the loader's `m_Ids` is a load of its blob by the requested handle (its lines register
@@ -1533,12 +1576,27 @@ impl ScopeRecord {
     /// (steps 1 and 2) loads nothing, and the scope's cache keeps its answer. So does a subject
     /// whose Seq-align id the batch's scope resolved at an earlier note (psiblast's round before:
     /// [`ScopeRecord::scope_resolved`]): its load asks the loader nothing, and `m_Ids` keeps what
-    /// it held (review 1 of line DBID hr-3, M3: the prefetch of a query's second round).
-    pub fn note_with<'p>(
+    /// it held (review 1 of line DBID hr-3, M3: the prefetch of a query's second round). And the
+    /// walk's `m_Ids` after the batch's loads: a handle that the batch's loads registered for two
+    /// sequences takes the last registrant that the walk gave it (`NoteUses::apply`; review 2 of
+    /// line DBID hr2b, M-2).
+    pub fn note_walk<'p>(
+        &mut self,
+        batch: usize,
+        subjects: impl IntoIterator<Item = &'p ParsedSubject>,
+        walked: &WalkedLoads<'_>,
+    ) {
+        self.note_walked(batch, subjects, &walked.held, walked.ids);
+    }
+
+    /// [`ScopeRecord::note_walk`] with the walk's `m_Ids` after the batch's loads, where a walk
+    /// made them (`walk`).
+    fn note_walked<'p>(
         &mut self,
         batch: usize,
         subjects: impl IntoIterator<Item = &'p ParsedSubject>,
         held: &[&HeldLoad],
+        walk: Option<&LoaderIds>,
     ) {
         let held_handles: rustc_hash::FxHashSet<HandleKey> =
             held.iter().map(|load| load.requested).collect();
@@ -1620,7 +1678,7 @@ impl ScopeRecord {
         for (handle, sequence) in unsure {
             uses.unsure(handle, sequence);
         }
-        uses.apply(ids);
+        uses.apply(ids, walk);
         ids.gc(true);
         let keeps_all = self.keeps_scope != Some(false);
         // Retain compact `BlobKeys` for sequences that `ids` may still hold (and, where the run
@@ -1729,7 +1787,7 @@ impl ScopeRecord {
         }
     }
 
-    /// The uses of `m_Ids` of the note `note`'s loads `held` ([`ScopeRecord::note_with`]): each
+    /// The uses of `m_Ids` of the note `note`'s loads `held` ([`ScopeRecord::note_walk`]): each
     /// held load from the loader's `m_Ids` is a find of its requested handle and, where its blob
     /// id is new, its blob's registration of its lines. Those that the walk made one at a time
     /// (`HeldLoad::ordered`) follow its order (review 2 of line DBID hr-3, M-A), a tie of the
@@ -6805,6 +6863,10 @@ pub struct HitLoads {
     /// The loads that NCBI's places answered before the lookup with another sequence than its, by
     /// report ([`HitLoads::held_loads`]).
     held: Vec<(usize, HeldLoad)>,
+    /// The loader's `m_Ids` after the walk of the reports and their reads (before a stopping
+    /// prefetch, whose loads the run's record does not keep), where one walk made them
+    /// ([`HitLoads::walked`]).
+    walked_ids: Option<LoaderIds>,
     /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch)
     /// give for a subject where that is another sequence ([`ShownInstead::written`]), by key:
     /// `None` where two loads give other ones, or one names no line ([`HitLoads::written_holder`]).
@@ -7164,6 +7226,7 @@ impl HitLoads {
         if let Some(last) = given.checked_sub(1) {
             loads.load_after(last, call, (ended, &mut *walk), &parsed);
             loads.keep_held(last, walk);
+            loads.walked_ids = walk.other.is_none().then(|| walk.ids.clone());
         }
         if ended.get() {
             loads.reached.get_or_insert(given);
@@ -7321,13 +7384,24 @@ impl HitLoads {
     /// The loads of the reports `reports` (and their reads after them, [`CallReads::after`]) that
     /// NCBI's places answered before the lookup with another sequence than its ([`HeldLoad`]), in
     /// the walk's order: the run's record takes them instead of the subjects' own
-    /// ([`ScopeRecord::note_with`]).
+    /// ([`ScopeRecord::note_walk`]).
     pub fn held_loads(&self, reports: std::ops::Range<usize>) -> Vec<&HeldLoad> {
         self.held
             .iter()
             .filter(|(report, _)| reports.contains(report))
             .map(|(_, load)| load)
             .collect()
+    }
+
+    /// The loads of the reports `reports` that the run's record takes from this walk
+    /// ([`ScopeRecord::note_walk`]): the held loads ([`HitLoads::held_loads`]) and the loader's
+    /// `m_Ids` after the walk, where one walk made the loads (not where LOSAT does not know whether
+    /// the run keeps one scope, nor a run whose loads' order is unknown, `HitLoads::unordered`).
+    pub fn walked(&self, reports: std::ops::Range<usize>) -> WalkedLoads<'_> {
+        WalkedLoads {
+            held: self.held_loads(reports),
+            ids: self.walked_ids.as_ref(),
+        }
     }
 
     /// The loads of a run whose formats refuse a lookup that throws (`FormatThrow::Refused`):
@@ -7614,6 +7688,7 @@ impl HitLoads {
                 .collect(),
             // By report and Seq-align id: no key to rename.
             held: self.held,
+            walked_ids: self.walked_ids,
             written: self
                 .written
                 .into_iter()

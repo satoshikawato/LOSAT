@@ -4986,3 +4986,41 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
         .unwrap_err()
         .contains("whose Bioseq load in the database throws"));
 }
+
+#[test]
+fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
+    // Review 2 of line DBID hr2b, M-2 (finding A): B, whose Seq-align id is H, then A, whose
+    // lines hold A's id and H, are loaded by the reports of one batch, one by one: A's blob
+    // registers H last, so `m_Ids` gives A for H in the next batch. The run's record notes the
+    // batch's loads without their order; the batch's walk knows it, and the record takes its last
+    // registrant of H (`ScopeRecord::note_walk`). Without the walk, LOSAT does not know it.
+    let seq = DbSequence::of_unrestricted;
+    let a = lines(vec![vec![gb("AAA00001", 1)], vec![gb("HHH00001", 1)]]).in_database(seq(0));
+    let b = sequence(vec![gb("HHH00001", 1)], 1);
+    for walked in [true, false] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(0), false), Some(false));
+        walk.enter(Some(0));
+        assert_eq!(walk.load(&b), HitLoad::Loaded);
+        assert_eq!(walk.load(&a), HitLoad::Loaded);
+        let loads = WalkedLoads {
+            held: Vec::new(),
+            ids: walked.then_some(&walk.ids),
+        };
+        shared.write().unwrap().note_walk(0, [&a, &b], &loads);
+        let mut later = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+        later.enter(Some(1));
+        let HitLoad::Shown(answer) = later.load(&b) else {
+            panic!("H is A's or B's in the record");
+        };
+        match walked {
+            true => {
+                assert_eq!(answer.holder(), Some(seq(0)));
+                assert_eq!(answer.by(), ShownBy::Holder);
+            }
+            false => assert_eq!(answer.by(), ShownBy::Order),
+        }
+    }
+}

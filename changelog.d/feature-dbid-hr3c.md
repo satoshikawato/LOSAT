@@ -7,3 +7,8 @@
   load that only one of the two would make no longer counts as sure for the reads after it, so a
   later read of a Seq-id that the load registers is refused where the two could give different
   sequences; LOSAT took one of them.
+- TBLASTX and BLASTN `-db` with parsed Seq-ids and more than one query batch (`BATCH_SIZE`): where
+  two database sequences that one batch loads both hold a Seq-id, a later batch's tables (outfmt
+  6, 7 and the like) now read the sequence that NCBI BLAST+ 2.17.0 registered last for that Seq-id
+  in the batch before, with the prefetch on or off. LOSAT refused such a run (TBLASTX since it
+  writes each batch's reports before it searches the next; BLASTN always).

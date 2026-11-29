@@ -5559,20 +5559,20 @@ pub(crate) struct TaxdbRun {
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
 /// run's, [`TaxdbRun::note_loaded`], or a stop's copy, [`TaxdbRun::loads_at_stop`]): its sequences
 /// with parsed Seq-ids, with the batch's loads `held` that NCBI's places answered with another
-/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_with`), none where it has neither;
+/// sequence ([`TaxdbRun::note_loaded_with`]; `ScopeRecord::note_walk`), none where it has neither;
 /// the one producer of a record's notes of batches.
 fn note_batch<'s>(
     record: &mut crate::report::db_subject::ScopeRecord,
     batch: usize,
     subjects: impl IntoIterator<Item = PrefetchSubject<'s>>,
-    held: &[&crate::report::db_subject::HeldLoad],
+    walked: &crate::report::db_subject::WalkedLoads<'_>,
 ) {
     let parsed: Vec<&crate::report::db_subject::ParsedSubject> = subjects
         .into_iter()
         .filter_map(|subject| subject.parsed)
         .collect();
-    if !parsed.is_empty() || !held.is_empty() {
-        record.note_with(batch, parsed, held);
+    if !parsed.is_empty() || !walked.no_held() {
+        record.note_walk(batch, parsed, walked);
     }
 }
 
@@ -6980,7 +6980,7 @@ impl TaxdbRun {
     /// that hold a call's batches give the loads of the batches before to the stop itself
     /// ([`batch_prefetch`]'s `before`, [`TaxdbRun::loads_at_stop`]). Only the sequences with
     /// parsed Seq-ids are kept (one without them holds no id that a load can find), each as
-    /// `ScopeRecord::note_with` keeps it; the callers ask it only of a database with parsed Seq-ids.
+    /// `ScopeRecord::note_walk` keeps it; the callers ask it only of a database with parsed Seq-ids.
     /// `batch`: the query batch of these loads, as the program numbers its batches for its walks
     /// of the reports' loads (`BatchPrefetch::report_read`; psiblast's rounds of a query, its
     /// batch, share the number), whose scope holds them until a record of another batch
@@ -6993,19 +6993,21 @@ impl TaxdbRun {
             &mut self.loaded.write().expect("the run's record"),
             batch,
             subjects(),
-            &[],
+            &Default::default(),
         );
     }
 
-    /// [`TaxdbRun::note_loaded`] with the loads of the batch that NCBI's places answered before
-    /// the lookup with another sequence than its (`held`, the walk's
-    /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
-    /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1).
+    /// [`TaxdbRun::note_loaded`] with the loads of the batch's walk (`walked`,
+    /// `report::db_subject::HitLoads::walked`): those that NCBI's places answered before the
+    /// lookup with another sequence than its, which the record takes instead of those subjects'
+    /// own (review 1 of line DBID hr-3, H1), and the walk's `m_Ids` after them, whose last
+    /// registrant of a handle that two sequences registered in the batch is NCBI's
+    /// (`ScopeRecord::note_walk`; review 2 of line DBID hr2b, M-2).
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
         batch: usize,
         subjects: impl FnOnce() -> I,
-        held: &[&crate::report::db_subject::HeldLoad],
+        walked: &crate::report::db_subject::WalkedLoads<'_>,
     ) where
         I: IntoIterator<Item = PrefetchSubject<'s>>,
     {
@@ -7013,7 +7015,7 @@ impl TaxdbRun {
             &mut self.loaded.write().expect("the run's record"),
             batch,
             subjects(),
-            held,
+            walked,
         );
     }
 
@@ -7039,7 +7041,7 @@ impl TaxdbRun {
             while let Some((_, subject)) = before.next_if(|(next, _)| *next == batch) {
                 subjects.push(subject);
             }
-            note_batch(&mut copy, batch, subjects, &[]);
+            note_batch(&mut copy, batch, subjects, &Default::default());
         }
         self.loads_of(&std::sync::Arc::new(std::sync::RwLock::new(copy)), None)
     }

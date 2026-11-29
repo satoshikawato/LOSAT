@@ -141,6 +141,49 @@ fn the_run_waits_before_each_read_of_the_input() {
     assert_eq!(events.into_inner(), expected);
 }
 
+/// A batch size of 0 (`read_source_batches`): the run waits before its first read, as with any
+/// batch size, then an input that has not ended gives one batch without a query (NCBI BLAST+
+/// 2.17.0's query factory refuses it, `Empty CBlastQueryVector`); an input without a line, or one
+/// the wait finds unreadable, gives no batch.
+#[test]
+fn a_batch_size_of_0_reads_no_record_after_the_wait() {
+    let run = |data: &[u8], readable: bool| {
+        let mut source =
+            FastaInputSource::from_bytes(data, ReaderConfig::query("BLASTX", false, false));
+        // The events in order: a wait, or a batch's number of records.
+        let events = std::cell::RefCell::new(Vec::new());
+        read_source_batches(
+            &mut source,
+            false,
+            CutSettings {
+                range: None,
+                keep_whole: false,
+                around: 0,
+                keep_skipped: false,
+                batch_size: 0,
+                count: None,
+                blank_batch: true,
+            },
+            &mut |records| {
+                events.borrow_mut().push(format!("batch {}", records.len()));
+                Ok(())
+            },
+            &mut |_| Ok(()),
+            &mut || {
+                events.borrow_mut().push("wait".to_string());
+                Ok(readable)
+            },
+            ReadError::into_app_error,
+        )
+        .unwrap();
+        events.into_inner()
+    };
+    assert_eq!(run(b">a\nACG\n>b\nAC\n", true), ["wait", "batch 0"]);
+    assert_eq!(run(b"\n\n", true), ["wait", "batch 0"]);
+    assert_eq!(run(b"", true), ["wait"]);
+    assert_eq!(run(b">a\nACG\n", false), ["wait"]);
+}
+
 /// The run's wait before each read of the query input (`read_source_batches`): before the first
 /// read, then after each batch delivered while the input has not ended. Where it finds the input
 /// unreadable (`cin`'s tie failed), the input ends: before the first read no batch, after a batch

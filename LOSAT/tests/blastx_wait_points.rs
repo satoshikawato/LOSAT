@@ -493,6 +493,72 @@ fn blastx_failed_cin_tie_ends_as_ncbi() {
     );
 }
 
+/// `BATCH_SIZE=0` (review 2 of line RG item F1c-4, N2): NCBI's loop tests the end of `cin` before
+/// its first batch, a read whose tie writes `cout` whole first (the prolog), then reads a batch of
+/// no record, which its query factory refuses (`Empty CBlastQueryVector`, exit status 3). With
+/// `-query -` from a pipe that the test writes only once the run is blocked in its read, standard
+/// output (a file) holds the prolog at that point and at the end, as NCBI BLAST+ 2.17.0's
+/// (`bx.f0.so.s0.so`: its run with `BATCH_SIZE=0` wrote the same bytes at both points), standard
+/// error is empty at that point, and at the end it and the exit status equal NCBI's
+/// (`bx.f0.so.bs0.final.err`).
+#[test]
+fn blastx_batch_size_0_waits_before_its_first_read() {
+    let id = "bx.f0.so.bs0";
+    let dir = temp_support::unique_dir(id);
+    let (so, stderr) = (dir.path().join("so"), dir.path().join("err"));
+    let mut command = Command::new(BIN);
+    command.args([
+        "blastx",
+        "-query",
+        "-",
+        "-db",
+        DB,
+        "-outfmt",
+        "0",
+        "-num_threads",
+        "1",
+    ]);
+    let _run_files = temp_support::home_and_worker_log(&mut command, id);
+    let mut child = command
+        .env("BATCH_SIZE", "0")
+        .stdin(Stdio::piped())
+        .stdout(std::fs::File::create(&so).expect("standard output"))
+        .stderr(std::fs::File::create(&stderr).expect("standard error"))
+        .spawn()
+        .expect("spawn losat");
+    let mut input = child.stdin.take().expect("standard input");
+    let frozen = |name: &str| {
+        let fixture = Path::new(FIXTURES).join(name);
+        let bytes = std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        temp_support::expected_losat_bytes(bytes)
+    };
+    let prolog = frozen("bx.f0.so.s0.so");
+    let check = |state: &str, expected_err: &[u8]| {
+        let (actual, err) = (
+            std::fs::read(&so).expect("so"),
+            std::fs::read(&stderr).expect("err"),
+        );
+        assert!(
+            actual == prolog && err == expected_err,
+            "{id}: {state}: standard output {} B, NCBI {} B; standard error {:?}, NCBI {:?}",
+            actual.len(),
+            prolog.len(),
+            String::from_utf8_lossy(&err),
+            String::from_utf8_lossy(expected_err)
+        );
+    };
+    wait_blocked(&mut child, id, 0);
+    check("s0", b"");
+    match input.write_all(&std::fs::read(QUERY).expect("query")) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => panic!("{id}: {error}"),
+        _ => {}
+    }
+    drop(input);
+    let status = child.wait().expect("wait");
+    assert_eq!(status.code(), Some(3), "{id}: {status}");
+    check("final", &frozen("bx.f0.so.bs0.final.err"));
+}
+
 #[test]
 fn blastx_pipe_wait_points_equal_ncbi() {
     for case in &CASES {

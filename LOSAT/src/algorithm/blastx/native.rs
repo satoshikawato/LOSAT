@@ -985,10 +985,6 @@ fn run_inner(
             .map_err(refused),
         }
     };
-    // NCBI: a batch size of 0 makes the first batch empty, and its query factory refuses it.
-    if batch_size == 0 && !query_stream.at_eof() {
-        return Err(engine("Empty CBlastQueryVector"));
-    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
     // The run waits where it reads its queries (`ostream::before_read`): before the first batch
     // (after the prolog) and after each batch is delivered (searched and reported, or queued with

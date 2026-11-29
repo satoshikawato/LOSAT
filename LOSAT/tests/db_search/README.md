@@ -3153,3 +3153,32 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+## `x7w/`: found-query keys of a name-only id (line RG item X7-1w)
+
+Rows `db.x7.{bp,ps,dl}.w.*` (`../db_search_manifest/blastp.x7.tsv`, `psiblast.x7.tsv` and `deltablast.x7.tsv`: 4, 6 and 5
+rows, all kind `ncbi`, frozen from NCBI BLAST+ 2.17.0). The folder holds 14 KB of inputs: four queries and eight protein
+databases. The rows run with `-parse_deflines -max_target_seqs 1` (the deltablast rows also with
+`-rpsdb tests/db_search/delta/deltatest`) and `BLASTDB=tests/seqdb/taxdb/good` or `bad_magic`.
+
+- `q_r3gb.fa`, `q_r3rel.fa`, `q_r4ngb.fa` and `q_r4nrel.fa`: one query each, `NAMEA_HUMAN query serpin` with the id
+  `gb||NAMEA_HUMAN` (`r3gb`, `r4ngb`) or `tr||NAMEA_HUMAN` (`r3rel`, `r4nrel`). They are the probe's `fx/q_*.fa`
+  (`remaining-gaps-20261112/X/x2/x71w/fx`) copied under lower-case names.
+- `r3gb_hi_t`, `r3rel_hi_t`, `r3rel_lo_t`, `r4ngb_hi_n`, `r4ngb_hi_t`, `r4ngb_lo_t`, `r4nrel_hi_n`, `r4nrel_lo_t` (each
+  with `.phr .pin .pjs .pog .psd .psi .psq`): databases of two subjects, subject A (`ref|YP_555555.1|`) and subject W
+  (`sp|P01001.1|NAMEA_HUMAN` in the `r3*` databases, `sp||NAMEA_HUMAN` in the `r4*` ones). `hi` and `lo` name the two
+  orders of the sequences in the database (A and W exchange their sequences). `_t` databases carry the taxid 9606 for
+  W (`makeblastdb -taxid_map`, `W -> 9606`); `_n` databases carry none.
+- Rows: the six `*.w.{nrel,ngb}.hi.fc` rows (`6 qseqid sseqid sallseqid evalue bitscore`, `taxdb/good`, W without a
+  taxid; databases `r4nrel_hi_n` and `r4ngb_hi_n`) are the cells where LOSAT wrote a wrong byte: NCBI prints W's own
+  `sp||NAMEA_HUMAN`. The nine other rows (taxid 9606 for W, `taxdb/bad_magic`) are former over-refusals: `bp.w.rel.hi.f6`
+  (`r3rel_hi_t`), `bp.w.ngb.hi.f0` (`r4ngb_hi_t`), `ps.w.rel.hi.f0` (`r3rel_hi_t`), `ps.w.gb.hi.f6` (`r3gb_hi_t`),
+  `ps.w.nrel.lo.f6` (`r4nrel_lo_t`, W past the cut), `ps.w.ngb.lo.it2.f6` (`r4ngb_lo_t`, `-num_iterations 2`: round 2
+  reads W), `dl.w.ngb.hi.f6` (`r4ngb_hi_t`), `dl.w.rel.lo.f0` (`r3rel_lo_t`, W past the cut) and
+  `dl.w.nrel.lo.it2.f6` (`r4nrel_lo_t`, `-num_iterations 2`). The suffix is the output format (`fc`: the custom
+  `6 ...` columns above; `f0`, `f6`: `-outfmt 0`, `-outfmt 6`). The frozen bytes are the probe's NCBI cells (outfmt 0
+  differs only in the database title's case and the posted date); all 15 rows fail on the probe's arm h binary (a build of
+  26e6877ed9, without the key change: wrong ids, or a refusal with rc 1).
+- How they were made: `x2/x71w/impl1/x7w_build/build.sh` copies the probe's `fx/q_*.fa` and `fx/d_*.fa` and builds each
+  database with the official NCBI 2.17.0 `makeblastdb -dbtype prot -parse_seqids -blastdb_version 4` (one run per oracle
+  lock; `-taxid_map` for the `_t` databases from `fx/tax_*.txt`); logs `x2/x71w/impl1/x7w_build/*.mklog`.

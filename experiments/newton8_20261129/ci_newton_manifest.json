@@ -1,0 +1,68 @@
+{
+  "baseline_sha": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "branch": "experiment/ncbi-newton8-20261129",
+  "files": [
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton_common.py",
+      "remote_path": "experiments/newton8_20261129/ci_newton_common.py",
+      "bytes": 30151,
+      "sha256": "a17fca5aaf58138e370251b4580a96d1eb9cd9ff1bb2cfb053d3747829aa1cd4"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton_gates.py",
+      "remote_path": "experiments/newton8_20261129/ci_newton_gates.py",
+      "bytes": 15379,
+      "sha256": "6bbd15bbbc9744f94097952487efe2ff87fa873192b1da67976f3f5ff6893485"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton_formal.py",
+      "remote_path": "experiments/newton8_20261129/ci_newton_formal.py",
+      "bytes": 14144,
+      "sha256": "89f551d3bfb7595d772c6f9200846124737440234c0c6e0ddf80e2285c0e8c74"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton_selfcheck.py",
+      "remote_path": "experiments/newton8_20261129/ci_newton_selfcheck.py",
+      "bytes": 8419,
+      "sha256": "d7aa01ff78941de081cd0caf067c5297de7c224ebab9af0cf090eb7dc4a5a6ec"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton.yml",
+      "remote_path": ".github/workflows/experimental-newton8.yml",
+      "bytes": 7361,
+      "sha256": "5e3e4bc8e8422299e394da4e1134b67a660f37990fdc36d0980d67d68dfbd032"
+    }
+  ],
+  "runtime_owned_by": "prepared_cbs agent; two Rust files and README supplied separately",
+  "measurement_contract": {
+    "states": [
+      "baseline LEVEL1",
+      "baseline LEVEL2",
+      "candidate LEVEL1",
+      "candidate LEVEL2"
+    ],
+    "baseline_labels_use_fixed_baseline_executable": true,
+    "candidate_labels_use_same_ordinary_release_executable": true,
+    "unrelated_experiments": {
+      "LOSAT_X_PAIR_JOIN": "0",
+      "LOSAT_X_PREPARED_COMPO": "0"
+    },
+    "warmup": 1,
+    "retained_per_case_state": 3,
+    "formal_primary_cases": 5,
+    "formal_primary_searches": 93,
+    "formal_retained_searches": 66,
+    "diamond": "same-runner default/sensitive Ecoli throughput context only; differing outputs",
+    "normal_build_features": "ordinary release; diagnostic environment only in separate processes",
+    "unit_test_runs": "native7 and WASI6 active tests, each at LEVEL1 and LEVEL2; total26 passes if successful",
+    "semantic_scope": "scoped unit+CLI gates, not full release certification",
+    "hardware": "native AVX2 plus AVX512F checked on gate and formal runner; positive Ecoli BATCHES512/BATCHES8 plus zmm FP arithmetic in wrapper required",
+    "fma": "counted for independent review; no blanket absence claim because unchanged log may use explicit FMA",
+    "attribution": "new eight lanes plus pooled small-batch/tail workspace combined, with old scalar LEVEL2 as a control",
+    "workspace_payload_cap_bytes": 393216
+  },
+  "local_selfcheck": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/next_newton_stage/ci_newton_selfcheck.json",
+  "rust_executed_locally": false,
+  "search_executed_locally": false,
+  "remote_mutations_performed": false
+}

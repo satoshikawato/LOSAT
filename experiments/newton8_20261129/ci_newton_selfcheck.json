@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "scope": "harness-only; no Rust build, NCBI search or performance measurement",
+  "checks": [
+    "Python AST",
+    "workflow YAML identities and bash syntax",
+    "exact unit-name presence",
+    "four-state baseline/candidate executable selection",
+    "exactly twelve retained eligible rows for four states",
+    "warmup/diagnostic/oracle exclusion",
+    "phase mismatch cannot produce a summary",
+    "AVX-512 reach and duplicate/wrong-state counter rejection",
+    "prepared/pair isolation",
+    "real stderr preserved"
+  ]
+}

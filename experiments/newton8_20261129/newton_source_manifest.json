@@ -1,0 +1,75 @@
+{
+  "status": "staged; independently reviewed; not Rust-built or performance-measured locally",
+  "baseline_commit": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "remote_before_blob_verified": {
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs": "a50c4817f9c1269b47c08db4d7d2bf4ecc878378",
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs": "024f1deb61c0ac0693f27e0be9f3826e2ce18023"
+  },
+  "files": [
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "baseline_sha256": "59f0d011f0f135bdaecea82dff1c71d4385179ccb8a1ad28e30370697d89af7b",
+      "candidate_sha256": "670711a8fe99a9f150787d38f54ba26eb2e313b722b91d0bc3a570a2575d3da2",
+      "candidate_bytes": 63284
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "baseline_sha256": "a524645b69cfa41d1d86617a9c769aca3475ec94f5a0059956a69a2b51db7863",
+      "candidate_sha256": "d23cf1be4615d60b3c101789374cab2aea00f210267789f4fedff1fffe60f82e",
+      "candidate_bytes": 27174
+    }
+  ],
+  "patch": "newton_avx512_workspace.patch",
+  "patch_sha256": "ac099da8d2510d5513045bc7346ab04fc01b05f41890302c088a7fa89f43d871",
+  "arithmetic_region_unchanged": {
+    "start": "trait LaneVec",
+    "end": "before solve_lanes_avx2 target-feature wrapper",
+    "bytes": 33125,
+    "sha256": "7dbbd5a35f547aee4977f0feb37029e98ac64b9fe18bac37b1ebc3ade162d3d8"
+  },
+  "old_tests_unchanged_prefix": true,
+  "new_tests": [
+    "core::composition_adjustment::x_newton_lanes::tests::x_newton_workspace_reuse_matches_fresh_and_reference_bitwise",
+    "core::composition_adjustment::x_newton_lanes::tests::x_newton_avx512_matches_four_lanes_and_reference_bitwise"
+  ],
+  "native_active_module_tests": 7,
+  "wasm_active_module_tests": 6,
+  "new_dispatch": "existing LOSAT_X_NEWTONEXACT_LEVEL=2 plus explicit runtime avx2 and avx512f",
+  "default_level1": "fresh F4 allocation and unchanged arithmetic; explicit AVX2 safety guard added",
+  "workspace": "one retained F4 plus at most one F8 per worker, shared F4 tail; test enforces <=384KiB payload; allocator metadata, inputs/results and stack are additional",
+  "disassembly_requirement": "actual solve_lanes8_avx512 wrapper with ZMM floating arithmetic, not only wide loads",
+  "runtime_requirement": "NEWTONLANES512 batches > 0 and executed native unit marker",
+  "source_reference_caveat": "Rust retains the existing 598d8ae6 pin citations; available official C files inspected at af393bc; whole-tree equivalence to the unavailable pin is not certified.",
+  "independent_review": {
+    "reviewer": "/root/seed_engine",
+    "result": "PASS for opt-in experimental CI admission after the explicit-AVX2 fallback guard",
+    "scope": "Read-only source review; unchanged arithmetic and complete runtime guards. Build, emitted-code, parity and speed gates remain required."
+  },
+  "formal_comparison": {
+    "states": [
+      {
+        "revision": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+        "level": 1
+      },
+      {
+        "revision": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+        "level": 2
+      },
+      {
+        "revision": "candidate",
+        "level": 1
+      },
+      {
+        "revision": "candidate",
+        "level": 2
+      }
+    ],
+    "switch": "LOSAT_X_NEWTONEXACT_LEVEL",
+    "controls": "Pair-join and prepared-composition reuse disabled; one ordinary release executable per revision, shared across its two levels.",
+    "baseline_level2_purpose": "Controls for the pre-existing scalar AVX-512 dispatch.",
+    "sampling": "One warmup and exactly three retained repetitions per case/state; median and full min-max wall time and RSS.",
+    "diagnostics": "Separate from formal timings."
+  },
+  "readme": "README.md",
+  "readme_sha256": "8a7effe48fdddccd54b56a16145f425155af0e2fd422102f54ae35e31e25b48b"
+}

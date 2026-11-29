@@ -3879,7 +3879,7 @@ file would differ, and NCBI's programs still could not open the database).
   gi/seq_id." (exit status 2) after what each format wrote before (the prolog of outfmt 0 to 4,
   the start of outfmt 15 and 16, nothing of outfmt 5; the reports of the batches before), as does
   a batch that loads another sequence whose Seq-align id's lookup gives that sequence
-  (`ScopeResolution::gives_throws`); outfmt 8, 9 and 12 prefetch nothing (exit 0) but with
+  (`GivenBuild::Throws`); outfmt 8, 9 and 12 prefetch nothing (exit 0) but with
   `PRE_FETCH_SEQS_LIMIT=2147483647`, outfmt 11 never (version 1.133, review 2 of item pfoff-9,
   L2). With the prefetch off, each format writes NCBI's catch of the throw as for a lookup that
   fails on a file (line DBID item pfoff-7), but where NCBI's `GetSequenceLength` reads the length

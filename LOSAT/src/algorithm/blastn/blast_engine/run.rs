@@ -10171,6 +10171,7 @@ fn write_reports_untimed(
                 (
                     database::parsed_shown(output_formats),
                     database::prefetch_format(output_formats),
+                    &found_writers(output_formats),
                 ),
                 (
                     database::after_throw(

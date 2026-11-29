@@ -89,6 +89,53 @@ pub(super) struct ReportPrep<'a, 'o> {
 }
 
 impl ReportPrep<'_, '_> {
+    /// What the scopes of the call's batches are made of (`BatchScopes`).
+    pub(super) fn batch_scopes(&self) -> BatchScopes<'_> {
+        BatchScopes {
+            args: self.args,
+            reports: self.reports,
+            ranges: self.ranges,
+            query_batches: self.query_batches,
+            xml: crate::blastinput::query_batch::outfmts_have_xml(
+                self.outputs.formats.iter().map(|format| format.outfmt),
+            ),
+        }
+    }
+
+    /// `BatchScopes::scope_records`.
+    pub(super) fn scope_records(&self, span: &Range<usize>, to_end: bool) -> &[FastaRecord] {
+        self.batch_scopes().scope_records(span, to_end)
+    }
+
+    /// `BatchScopes::in_pssm`.
+    pub(super) fn in_pssm(&self) -> Option<&crate::algorithm::pssm_search::PsiSearch> {
+        self.batch_scopes().in_pssm()
+    }
+
+    /// `BatchScopes::batch_scope`.
+    pub(super) fn batch_scope(
+        &self,
+        span: &Range<usize>,
+        to_end: bool,
+    ) -> crate::blastinput::query_batch::QueryScope {
+        self.batch_scopes().batch_scope(span, to_end)
+    }
+}
+
+/// What NCBI's scopes of queries of a call's batches are made of: `run_call`'s values of the same
+/// names, and whether a format is BLAST XML (`xml`, outfmt 5, whose scope the formatter keeps).
+/// The one producer of a batch's scope before the call's prefetch (`note_generated_ids`) and
+/// after it (`ReportPrep`).
+#[derive(Clone, Copy)]
+pub(super) struct BatchScopes<'a> {
+    pub(super) args: &'a ResolvedBlastpArgs,
+    pub(super) reports: &'a BlastpReports<'a>,
+    pub(super) ranges: &'a BlastpRanges<'a>,
+    pub(super) query_batches: &'a [RangedBatch],
+    pub(super) xml: bool,
+}
+
+impl<'a> BatchScopes<'a> {
     /// The query records that NCBI's scope holds for the batch of the searched queries `span`:
     /// psiblast's round of a query gives its query's batch (`BlastpReports::scope_records`), else
     /// the input records that NCBI's reader added for the batch (`RangedBatch::input`: the
@@ -97,7 +144,7 @@ impl ReportPrep<'_, '_> {
     /// `shared::stop_lookup_unsure`), those of the batches before too, and with `to_end` (the
     /// reports, where a later batch's query that NCBI's kept scope searches as the sequence is
     /// found) every record of the run.
-    pub(super) fn scope_records(&self, span: &Range<usize>, to_end: bool) -> &[FastaRecord] {
+    pub(super) fn scope_records(self, span: &Range<usize>, to_end: bool) -> &'a [FastaRecord] {
         let (records, batch) = match self.reports.scope_records {
             Some(scope) => (scope.records, scope.start..scope.end),
             None => (
@@ -108,10 +155,7 @@ impl ReportPrep<'_, '_> {
                     .map_or(0..0, |batch| batch.input.clone()),
             ),
         };
-        let xml = crate::blastinput::query_batch::outfmts_have_xml(
-            self.outputs.formats.iter().map(|format| format.outfmt),
-        );
-        match (xml, to_end) {
+        match (self.xml, to_end) {
             (false, _) => &records[batch],
             (true, false) => &records[..batch.end],
             (true, true) => records,
@@ -121,7 +165,7 @@ impl ReportPrep<'_, '_> {
     /// The `-in_pssm` query of the run, if any: in `psi_round` calls (`ScopeRecords`), the run's
     /// input PSSM (`None` for FASTA queries even in later rounds and in every deltablast round,
     /// where `args.psi_search` is `PsiSearch::from_engine`); elsewhere `args.psi_search`.
-    pub(super) fn in_pssm(&self) -> Option<&crate::algorithm::pssm_search::PsiSearch> {
+    pub(super) fn in_pssm(self) -> Option<&'a crate::algorithm::pssm_search::PsiSearch> {
         match self.reports.scope_records {
             Some(scope) => scope.in_pssm,
             None => self.args.psi_search.as_deref(),
@@ -129,11 +173,12 @@ impl ReportPrep<'_, '_> {
     }
 
     /// NCBI's scope of queries of the batch of the searched queries `span`, the one producer for
-    /// the prefetch (`shared::PrefetchQueries`) and the check of line RG item X7 (`to_end` as
-    /// `scope_records`; review 1 of X7-1, S1): the PSSM's query of `-in_pssm`
-    /// (`PsiSearch::query_scope`), else the ids of `scope_records`.
+    /// the prefetch (`shared::PrefetchQueries`), the check of line RG item X7 (`to_end` as
+    /// `scope_records`; review 1 of X7-1, S1) and its notes before the holders are decided
+    /// (`note_generated_ids`): the PSSM's query of `-in_pssm` (`PsiSearch::query_scope`), else
+    /// the ids of `scope_records`.
     pub(super) fn batch_scope(
-        &self,
+        self,
         span: &Range<usize>,
         to_end: bool,
     ) -> crate::blastinput::query_batch::QueryScope {
@@ -143,6 +188,29 @@ impl ReportPrep<'_, '_> {
                 self.scope_records(span, to_end),
             ),
         }
+    }
+}
+
+/// Queries read without `-parse_deflines`: notes, in each batch, the subjects with parsed Seq-ids
+/// of the final hit lists `hit_lists` whose Seq-align id the batch's scope finds as a generated id
+/// (`ListedTitles::note_generated_ids`, the batch's scope of `scopes` as the check of line RG item
+/// X7 makes it, `refuse_unreportable`), before the holders of the reported subjects are decided
+/// (`ListedTitles::check_parsed_reports`; line DBID hr-2a, review 2 of phase B, H1): NCBI's scope
+/// answers such an id with the query, never with another sequence's Bioseq.
+pub(super) fn note_generated_ids(
+    titles: Option<&mut database::ListedTitles<'_>>,
+    hit_lists: &[Option<BlastpHitList>],
+    scopes: BatchScopes<'_>,
+) {
+    let (Some(titles), None) = (titles, scopes.reports.query_scopes) else {
+        return;
+    };
+    for batch in scopes.query_batches {
+        let scope = || scopes.batch_scope(&batch.searched, true);
+        let queries = crate::blastinput::query_batch::BatchQueries::Generated(
+            crate::blastinput::query_batch::GeneratedQueries::new(&scope, None),
+        );
+        titles.note_generated_ids(hit_lists, batch.searched.clone(), &queries);
     }
 }
 
@@ -567,6 +635,7 @@ pub(super) fn prefetch_reported_subjects(
                         _ => None,
                     }),
                 ),
+                &BlastpReport::found_writers(args, format_plans, reports.psi_round),
             ),
         )?;
         // The holders' titles are read as the subjects' own (`check_reported_titles`).

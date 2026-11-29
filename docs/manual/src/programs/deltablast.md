@@ -53,6 +53,8 @@ The PSSM files are written as in `psiblast`; the PSSM of round 1 is the PSSM of 
 | `-matrix NAME` | BLOSUM62 | Scoring matrix |
 | `-gapopen N`, `-gapextend N` | 11, 1 | Gap costs (the matrix's own values for other matrices) |
 | `-max_target_seqs N` | 500 | Number of subject sequences to keep |
+| `-query_loc START-STOP` | | Search this part of each query |
+| `-show_domain_hits` | off | Also print the domain search's hits of each query, before its results |
 | `-seg yes\|no\|"W L H"` | no | Filter low-complexity regions of the query |
 | `-lcase_masking`, `-soft_masking` | off | Use lower-case letters of the query and subjects as masks; apply filters as soft masks |
 | `-num_threads N` | 1 | Number of threads; the output is the same at every value |
@@ -67,18 +69,22 @@ The other options of NCBI's `deltablast` that `psiblast` also has work as they d
 
 `losat deltablast` writes `-outfmt` `0` to `12`, `18` and `20`, and `-html` (with `-outfmt` `0` to `4` and `18`). Formats `6`, `7`, `10` and `20` take a custom field list, for example `-outfmt "6 qseqid sseqid evalue"`. With `-outfmt 0` to `4`, the report shows each round. With `-outfmt 5`, the BLAST XML holds one `Iteration` per round. With `-outfmt 7`, the comment lines count rounds. With `-outfmt 8`, `9`, `11`, `12` and `18`, each round writes its Seq-annot, BLAST archive (ASN.1 text, ASN.1 binary or XML via `ARCHIVE_FORMAT`), JSON Seq-align set or organism report; `-outfmt 11` archives round-trip through [`blast_formatter`](blast_formatter.md). `-export_search_strategy` writes one `Blast4-request` per query batch. See [Output formats](../output-formats.md).
 
+With `-show_domain_hits`, each query's results start with the hits of its domain search, as `rpsblast` reports them against the domain database (under the heading `Results from domain search` in `-outfmt 0` to `4`, as an earlier `Iteration` in `-outfmt 5`, and before the protein rows in tabular and Seq-annot outputs; with `-num_iterations 1` and `-outfmt 11` the archive holds no domain hits, while with `-num_iterations` other than `1` the pairwise domain section precedes the archives, as in NCBI BLAST+), and the report's first and last lines name the domain database too (`Conserved Domain Database:`). With `-num_iterations 0` and several queries read together, the domain hits of all of them come first.
+
+With `-query_loc START-STOP`, each query is searched over that part, as in `psiblast`: the reports give the part's coordinates and the record's length (the range's length in `-outfmt 5`), the archive and search strategy store the whole record with `RequiredStart` and `RequiredEnd`, and the domain hits are shown in the record's coordinates.
+
 The output is the same as NCBI BLAST+ 2.17.0's `deltablast -num_threads 1` (standard output, error messages, exit status, search strategy and PSSM files), at every thread count, apart from the tied-domain-hit order noted below. The program line says `DELTABLAST (LOSAT 0.2.0)`, `ident` in `-outfmt 11` and `-export_search_strategy` reads `LOSAT 0.2.0`, and error messages start with `LOSAT ...`, as in the other programs.
 
 ## Differences from NCBI BLAST+
 
 - **Domain hits that tie in E-value.** Before building a query's round-1 PSSM, LOSAT sorts the domain hits with a stable sort, so two hits of the same domain with equal E-value keep their order from the domain search. NCBI's `deltablast` sorts them with its C++ library's unstable sort, which can trim overlapping hits of that domain differently and change the query's PSSM and search results. See [Differences from NCBI BLAST+](../differences.md#deltablast-domain-hits-that-tie).
+- **A `-query_loc` part that NCBI crashes on.** Where a query's domain hits reach past the end of the part in the record, NCBI BLAST+ writes outside its memory and usually crashes; LOSAT completes the search of the part. See [Differences from NCBI BLAST+](../differences.md#deltablast-a--query_loc-part-that-ncbi-crashes-on).
 - `deltablast` is not in LOSAT Web (the browser refuses it), and not in the library API or `pylosat`.
 
 ## What LOSAT refuses
 
 Not yet supported:
 
-- `-show_domain_hits` and `-query_loc`.
 - `-outfmt` `13` to `16`. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors.
 
 Also refused:

@@ -394,7 +394,7 @@ impl QuerySections for RoundSections<'_> {
             .map_or(&b""[..], |title| title.as_ref());
         write_query_preamble(
             writer,
-            Some(self.round.number),
+            Some(super::SectionHeading::Round(self.round.number)),
             query_title,
             query.query_length,
             self.config.html.is_some(),

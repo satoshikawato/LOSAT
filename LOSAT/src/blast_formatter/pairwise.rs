@@ -444,6 +444,9 @@ pub(super) fn print_object(
             .as_ref()
             .map(|links| crate::report::html_ids::HtmlReport::new(links, std::iter::empty())),
         unreadable_query: None,
+        // The round's heading is the formatter's own (`write_query_preamble` of psiblast's
+        // and deltablast's archives); it writes no domain search section.
+        section: None,
     };
     let query_titles: Vec<Arc<[u8]>> = queries
         .iter()
@@ -785,7 +788,7 @@ pub(super) fn print_object(
     // The queries before, then the start of the report of the query whose Seq-align throws.
     crate::report::pairwise::write_query_preamble(
         &mut out,
-        psi_task.then_some(round_number),
+        psi_task.then_some(crate::report::pairwise::SectionHeading::Round(round_number)),
         &queries[q].title,
         usize::try_from(queries[q].length).unwrap_or(0),
         config.html.is_some(),

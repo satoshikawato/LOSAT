@@ -55,7 +55,7 @@ There is one section for each program, and one for the five search programs toge
 | `-ungapped` | `rpstblastn` (without CBS), `tblastn -in_pssm` | Refused (`rpstblastn` with CBS gives NCBI error) |
 | `-use_index true` | `blastn` | Index searches run, with indexes of only some volumes, two-hit (`-window_size` above 0) and `-db_hard_mask` too; refused for damaged or mismatched index volumes |
 | `-phi_pattern` with more than one round, non-listed `-outfmt` | `psiblast` | Not yet supported (listed: `0` to `12`, `18` and `20`, with a FASTA query, `-in_pssm` or `-in_msa`; with `-phi_pattern`: `0`, `6`, `7`, `10` and `20`) |
-| `-show_domain_hits`, `-query_loc`, non-listed `-outfmt` | `deltablast` | Not yet supported (listed: `0` to `12`, `18` and `20`) |
+| Non-listed `-outfmt` | `deltablast` | Not yet supported (listed: `0` to `12`, `18` and `20`) |
 | `-mk_counts -infmt seqids` | `windowmasker` | Out of scope (needs NCBI servers) |
 
 ## All five search programs
@@ -272,12 +272,10 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 
 | Option or value | What happens |
 | :--- | :--- |
-| `-show_domain_hits` | Refused: not yet supported. |
-| `-query_loc` | Refused: not yet supported. |
 | `-outfmt` 13 to 16 | Refused: not yet supported. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors, as in `psiblast`. |
-| `-use_sw_tback` | Refused, as in `psiblast` (NCBI runs it). |
-| A domain database (`-rpsdb`) of several volumes | Refused before the search. NCBI searches it. |
-| `-subject` with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`) | Refused before the search. NCBI's first search keeps only the best subjects of the whole set, which LOSAT does not do yet. |
+| `-use_sw_tback` | Refused before round 1's search, after the domain search, as in `psiblast` (NCBI runs it). |
+| A domain database (`-rpsdb`) of several volumes | Refused at the domain search, after NCBI's errors of the domain database and `-domain_inclusion_ethresh`. NCBI searches it. |
+| `-subject` with more records than the hit-list limit (`-max_target_seqs`, `-num_descriptions`, or `-num_alignments`) | Refused before round 1's search, after the domain search. NCBI's first search keeps only the best subjects of the whole set, which LOSAT does not do yet. |
 | A query whose letters give no Karlin-Altschul parameters (a query of `X` alone, for example) read together with other queries (with one round, and with `-num_iterations 0`, NCBI reads queries together up to 10,000 letters; with 2 or more rounds, one query at a time) | Refused. NCBI crashes. Such a query alone, or with 2 or more rounds, gets NCBI's error (`LOSAT engine error: NULL alignments`, exit status 3), as in NCBI. |
 | `-save_pssm_after_last_round` with one round, when the first of the queries read together has no alignments | Refused, after the PSSM files that NCBI writes before it. NCBI stops with a null pointer exception. |
 | A damaged `.wcounts` or `.obsr` file in `-rpsdb` (an empty 0-byte file at open; or, when a domain hit reads it, shorter than its header or profile data, missing the hit profile's offsets, holding fewer columns than the hit covers, or having a zero-count `.wcounts` column aligned to a non-`X` query residue) | Refused. NCBI crashes on an empty file, reads past a short file or profile, or converts NaN to an integer with undefined behaviour. Missing files and wrong magic numbers (including 1-to-3-byte files zero-padded to 4 bytes, as POSIX memory mapping does) give NCBI's own errors. |
@@ -550,7 +548,7 @@ For the inputs below, NCBI BLAST+ 2.17.0's Python script exits with a Python tra
 - `blast_formatter`: the output formats other than `0` to `4`, `6` to `12` and `20`, the pairwise and query-anchored formats of the translated programs' archives, and the values of an archive that it does not yet write (in the request or results of `11`, the results of `12`).
 - `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast` and `rpstblastn`, and strategy files in binary or XML form.
 
-Not yet supported in `deltablast` (see [`deltablast`](#deltablast) above): `-show_domain_hits`, `-query_loc`, and output formats `13` to `16`.
+Not yet supported in `deltablast` (see [`deltablast`](#deltablast) above): output formats `13` to `16`.
 
 ## Out of scope: they need NCBI's servers
 

@@ -165,6 +165,11 @@ pub(super) fn write_seqalign(
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-698
     // The Seq-annot of each query with alignments (`seqalign`).
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
+    let domain_db_title = args
+        .domain_formatter
+        .as_deref()
+        .and_then(|formatter| formatter.database.as_ref())
+        .map(|db| db.definition.as_slice());
     let subjects = match (
         listed_subjects.as_ref(),
         pairwise_database.as_ref(),
@@ -174,7 +179,9 @@ pub(super) fn write_seqalign(
             crate::report::record::SubjectNames::Database {
                 ordinals: &listed.ordinals,
                 oids: database.oid_map(),
-                title: &pairwise.definition,
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:680-687
+                // For `-show_domain_hits`, `m_DbInfo` is deltablast's `-db`, not `-rpsdb`.
+                title: domain_db_title.unwrap_or(&pairwise.definition),
                 parsed: listed_parsed,
             }
         }
@@ -182,8 +189,9 @@ pub(super) fn write_seqalign(
     };
     seqalign::write_blastp_seqalign(
         serial,
-        // psiblast's own "Blast Type" in every round, and rpsblast's.
-        args.app.program_type(),
+        // psiblast's own "Blast Type" in every round, deltablast's (including domain sections of
+        // `-show_domain_hits`, `formatter_app`), and rpsblast's.
+        args.formatter_app().program_type(),
         !args.ungapped,
         hit_lists,
         &crate::report::record::QueryNames {
@@ -440,70 +448,70 @@ pub(super) fn write_xml(
     // spelled as one of its own.
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
-    let positives = match crate::report::blast_xml::matrix::FormattingMatrix::new(&args.matrix_name)
-    {
-        Some(matrix) => matrix,
-        None if query_records.is_empty() => {
-            let mut writer = format.sink.open()?;
-            if let Some(kind) = xml2_kind {
-                // No report data is made without a query: the prolog and
-                // the epilog alone.
-                let mut bytes = Vec::new();
-                crate::report::blast_xml2::Xml2Document::for_run(
-                    kind,
-                    false,
-                    args.out.as_deref(),
-                    side_sink.as_ref(),
-                )
-                .epilog(&mut bytes)?;
-                writer.write_all(&bytes)?;
-            }
-            writer.flush()?;
-            return Ok(());
-        }
-        None => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
-            // (cited at `blast_xml::matrix::XmlMatrixFailure`: the XML2 and JSON
-            // report of a `-subject` or psiblast run is made when the next query's
-            // results arrive, or in `PrintEpilog`)
-            // The report data's constructor throws for the run's first searched query,
-            // or where the report is held for its first of another Seq-id
-            // (`blastp_xml_matrix_failure`, `QueryScopes::xml_failing_query`):
-            // in the call of that query, after the reader's messages of the batches up
-            // to its own and NCBI's posts of the bytes replaced in their search strategy
-            // requests (`query_posts`); a call of the queries before it writes those
-            // and no report. A run whose held report has no such query fails at
-            // its end (the last call, with the epilog), unless the run's stop
-            // (`QueryBatches::stop`, written by `search`) ends it first. The XML2 and
-            // JSON prolog is written before the search (`PrintProlog`), once: with the
-            // run's first call.
-            let failure = xml_matrix_failure
-                .expect("an XML format of a matrix name that NCBI's XML does not know");
-            if let (Some(kind), true) = (xml2_kind, reports.x_prolog) {
+    let positives =
+        match crate::report::blast_xml::matrix::FormattingMatrix::new(args.shown_matrix_name()) {
+            Some(matrix) => matrix,
+            None if query_records.is_empty() => {
                 let mut writer = format.sink.open()?;
-                writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
-                writer.flush()?;
-            }
-            let first = ranges.searched_base;
-            let failing = failure
-                .query()
-                .and_then(|query| query.checked_sub(first))
-                .filter(|&query| query < query_records.len());
-            if let Some(warnings) = warnings.as_mut() {
-                for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
-                    warnings.before_query(query, &mut std::io::sink())?;
+                if let Some(kind) = xml2_kind {
+                    // No report data is made without a query: the prolog and
+                    // the epilog alone.
+                    let mut bytes = Vec::new();
+                    crate::report::blast_xml2::Xml2Document::for_run(
+                        kind,
+                        false,
+                        args.out.as_deref(),
+                        side_sink.as_ref(),
+                    )
+                    .epilog(&mut bytes)?;
+                    writer.write_all(&bytes)?;
                 }
+                writer.flush()?;
+                return Ok(());
             }
-            if failing.is_some()
-                || (reports.last_call
-                    && reports.epilog
-                    && failure.fails_at_end(first + query_records.len()))
-            {
-                return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
+            None => {
+                // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2362-2389
+                // (cited at `blast_xml::matrix::XmlMatrixFailure`: the XML2 and JSON
+                // report of a `-subject` or psiblast run is made when the next query's
+                // results arrive, or in `PrintEpilog`)
+                // The report data's constructor throws for the run's first searched query,
+                // or where the report is held for its first of another Seq-id
+                // (`blastp_xml_matrix_failure`, `QueryScopes::xml_failing_query`):
+                // in the call of that query, after the reader's messages of the batches up
+                // to its own and NCBI's posts of the bytes replaced in their search strategy
+                // requests (`query_posts`); a call of the queries before it writes those
+                // and no report. A run whose held report has no such query fails at
+                // its end (the last call, with the epilog), unless the run's stop
+                // (`QueryBatches::stop`, written by `search`) ends it first. The XML2 and
+                // JSON prolog is written before the search (`PrintProlog`), once: with the
+                // run's first call.
+                let failure = xml_matrix_failure
+                    .expect("an XML format of a matrix name that NCBI's XML does not know");
+                if let (Some(kind), true) = (xml2_kind, reports.x_prolog) {
+                    let mut writer = format.sink.open()?;
+                    writer.write_all(&crate::report::blast_xml2::framing::prolog_bytes(kind))?;
+                    writer.flush()?;
+                }
+                let first = ranges.searched_base;
+                let failing = failure
+                    .query()
+                    .and_then(|query| query.checked_sub(first))
+                    .filter(|&query| query < query_records.len());
+                if let Some(warnings) = warnings.as_mut() {
+                    for query in 0..failing.map_or(query_records.len(), |query| query + 1) {
+                        warnings.before_query(query, &mut std::io::sink())?;
+                    }
+                }
+                if failing.is_some()
+                    || (reports.last_call
+                        && reports.epilog
+                        && failure.fails_at_end(first + query_records.len()))
+                {
+                    return Err(crate::report::blast_xml::matrix::unsupported_score_matrix());
+                }
+                return Ok(());
             }
-            return Ok(());
-        }
-    };
+        };
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     let xml_stats = query_stats();
     // The messages of each query's result: the same ones the warnings of the other
@@ -596,9 +604,17 @@ pub(super) fn write_xml(
         searched_lengths: query_lengths,
         placements: &ranges.query_input.placements,
     };
-    let db_name = database.map(|database| database.name().to_vec());
-    // `BlastOutput_program` and `_version` name the application: `blastp`, `rpsblast`
-    // (`Blast_ProgramNameFromType` of its search's program, `RPSBLAST 2.17.0+`).
+    let domain_fmt = args.domain_formatter.as_deref();
+    let db_name = match domain_fmt {
+        Some(formatter) => Some(formatter.database_name.as_slice()),
+        None => database.map(|database| database.name()),
+    };
+    let xml_database = domain_fmt
+        .and_then(|formatter| formatter.database.as_ref())
+        .or(shown_database.as_ref());
+    let formatter_app = args.formatter_app();
+    // `BlastOutput_program` and `_version` name the application: `blastp`, `rpsblast`,
+    // `deltablast` (`Blast_ProgramNameFromType` of its search's program, `RPSBLAST 2.17.0+`).
     let version = format!(
         "{} {}",
         args.report_program().to_ascii_uppercase(),
@@ -606,39 +622,41 @@ pub(super) fn write_xml(
     );
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_filter.c:414-417
     // `-soft_masking true` (`mask_at_hash`) ends the filter string with `m;`.
-    let filter = crate::report::blast_xml::filter::filter_string(
-        None,
-        args.seg.filter_options(),
-        None,
-        None,
-        args.soft_masking,
-    );
+    let filter_owned;
+    let filter: &[u8] = match domain_fmt {
+        Some(formatter) => &formatter.filter,
+        None => {
+            filter_owned = crate::report::blast_xml::filter::filter_string(
+                None,
+                args.seg.filter_options(),
+                None,
+                None,
+                args.soft_masking,
+            );
+            &filter_owned
+        }
+    };
     let xml = blast_xml::BlastpXml {
         run: crate::report::blast_xml::XmlRun {
             program: args.report_program(),
-            app: args.app.ncbi_name(),
+            app: formatter_app.ncbi_name(),
             version: &version,
-            reference: match args.app {
+            reference: match formatter_app {
                 BlastpApp::Psiblast => crate::report::blast_xml::REFERENCE_COMP_BASED_STATS,
                 BlastpApp::Deltablast => crate::report::blast_xml::REFERENCE_DELTA_BLAST,
                 _ => crate::report::blast_xml::REFERENCE_GAPPED_BLAST,
             },
-            db_name: db_name.as_deref().unwrap_or(b""),
-            matrix: Some(&args.matrix_name),
-            expect: args.evalue,
-            gap_open: args.scoring.gap_open,
-            gap_extend: args.scoring.gap_extend,
+            db_name: db_name.unwrap_or(b""),
+            matrix: Some(args.shown_matrix_name()),
+            expect: domain_fmt.map_or(args.evalue, |formatter| formatter.evalue),
+            gap_open: domain_fmt.map_or(args.scoring.gap_open, |formatter| formatter.gap_open),
+            gap_extend: domain_fmt
+                .map_or(args.scoring.gap_extend, |formatter| formatter.gap_extend),
             reward_penalty: None,
-            filter: &filter,
-            db_num: shown_database
-                .as_ref()
-                .map_or(0, |shown| shown.num_sequences),
-            db_len: shown_database
-                .as_ref()
-                .map_or(0, |shown| shown.total_letters),
-            db_len_overflow: shown_database
-                .as_ref()
-                .is_some_and(|shown| shown.total_letters_overflow),
+            filter,
+            db_num: xml_database.map_or(0, |shown| shown.num_sequences),
+            db_len: xml_database.map_or(0, |shown| shown.total_letters),
+            db_len_overflow: xml_database.is_some_and(|shown| shown.total_letters_overflow),
             positives: Some(&positives),
             mask_char: b'X',
         },
@@ -652,8 +670,8 @@ pub(super) fn write_xml(
         // skipped, every query in it invalid, but for the merge of several volumes): XML2 and
         // JSON write no `hits` and add to its message.
         searched: no_alignment_set.iter().map(|&none| !none).collect(),
-        program: args.app.name(),
-        program_type: args.app.program_type(),
+        program: formatter_app.name(),
+        program_type: formatter_app.program_type(),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,
@@ -712,7 +730,7 @@ pub(super) fn write_xml(
                 db_gencode: None,
                 // psiblast is an iterative search (`ProgramType::is_iterative`; its XML2 and
                 // JSON documents are refused, `psiblast::args::writes_outfmt`).
-                program_type: args.app.program_type(),
+                program_type: formatter_app.program_type(),
             };
             let mut document = crate::report::blast_xml2::Xml2Writer::for_run(
                 kind,
@@ -909,7 +927,10 @@ pub(super) fn write_pairwise(
         line_length: args.line_length,
         show_frame: false,
         program: args.report_program().to_string(),
-        protein_matrix: args.scoring.matrix,
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+        // The formatter's matrix (deltablast's `-matrix` in a domain section of
+        // `-show_domain_hits`, `ResolvedBlastpArgs::shown_matrix`).
+        protein_matrix: args.shown_matrix(),
         sort: view.report_sort(args.sort),
         view,
         html: args.html.as_ref().map(|links| {
@@ -952,6 +973,12 @@ pub(super) fn write_pairwise(
                             .collect()
                     }),
             }),
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:369-373
+        // deltablast's report of a query's domain search (`-show_domain_hits`).
+        section: args
+            .domain_formatter
+            .as_ref()
+            .map(|_| crate::report::pairwise::SectionHeading::DomainSearch),
     };
     // psiblast `-in_pssm`: the footer prints the PSSM's `kbp_psi` and `kbp_gap_psi`
     // (the file's values).
@@ -988,7 +1015,7 @@ pub(super) fn write_pairwise(
         database_total_letters: shown_total_letters,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2267
         // Matrix name from `GetMatrixName`, as typed.
-        matrix_name: Some(args.matrix_name.clone()),
+        matrix_name: Some(args.shown_matrix_name().to_string()),
         gap_open: args.scoring.gap_open,
         gap_extend: args.scoring.gap_extend,
         word_threshold: args.threshold,
@@ -1140,7 +1167,7 @@ pub(super) fn write_pairwise(
                     &rows,
                     database.seqdb(),
                     mask.id,
-                    args.app.name(),
+                    args.formatter_app().name(),
                     ordinal,
                 )?;
                 Some(db_mask::shown_db_subject_masks(
@@ -1249,8 +1276,15 @@ pub(super) fn write_pairwise(
             listed_parsed,
             listed_sources,
             &pairwise_report,
-            // rpsblast: the gapped K of the RPS traceback (`rps_hooks::rps_search`).
-            rps_gapped_k.as_deref(),
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:115-120
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:462-470
+            // rpsblast: the gapped K of the RPS traceback (`rps_hooks::rps_search`). A deltablast
+            // `-show_domain_hits` section prints `kbp_gap_psi` in its outfmt 0 footer (the table's
+            // block, copied by `BlastSetup_ScoreBlkInit`), not the RPS traceback's `kbp_gap_std`.
+            args.domain_formatter
+                .is_none()
+                .then_some(rps_gapped_k.as_deref())
+                .flatten(),
             pairwise_database.as_ref(),
             probe.as_mut(),
             warnings.as_mut(),
@@ -1352,11 +1386,11 @@ pub(super) fn write_custom_tabular(
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &taxonomy, args.app.name())?,
+        Some(database) => database.tabular_names(spec, &taxonomy, args.formatter_app().name())?,
         None => args
             .subject_taxdb
             .as_ref()
-            .map(|taxdb| taxdb.report_names(args.app.name())),
+            .map(|taxdb| taxdb.report_names(args.formatter_app().name())),
     };
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
@@ -1390,11 +1424,12 @@ pub(super) fn write_custom_tabular(
     let tab = tabular::BlastpTabular {
         spec,
         app: args.app,
+        formatter_app: args.formatter_app(),
         program_version: &program_version,
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1458
         // psiblast's round (`psi_round`), 1 outside the rounds.
         iteration: report_iteration(args, reports),
-        matrix: args.scoring.matrix,
+        matrix: args.shown_matrix(),
         query_ids,
         query_records,
         query_titles,
@@ -1740,7 +1775,7 @@ pub(super) fn write_text(
         args.psi_search
             .as_ref()
             .and_then(|search| search.query_other_coding),
-        (&stopped, args.app.name()),
+        (&stopped, args.formatter_app().name()),
     )?;
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:4086
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-146

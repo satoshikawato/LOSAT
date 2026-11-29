@@ -128,7 +128,7 @@ mod phi_hooks;
 mod rps_hooks;
 // deltablast's domain search and conserved-domain PSSM (series PR, item PS13a).
 mod delta_hooks;
-pub(crate) use delta_hooks::DeltaRun;
+pub(crate) use delta_hooks::{DeltaRun, DomainFormatter};
 // psiblast's rounds of FASTA queries (series PS, item PS5a): the round driver, reached from
 // `search`, and the round's outcome hook of `run_call`.
 mod psi_round;
@@ -6479,9 +6479,9 @@ fn blastp_xml_matrix_failure(
 ) -> Option<crate::report::blast_xml::matrix::XmlMatrixFailure> {
     crate::report::blast_xml::matrix::xml_formatting_failure(
         outputs.formats.iter().map(|format| format.outfmt),
-        &args.matrix_name,
+        args.shown_matrix_name(),
         !database,
-        args.app
+        args.formatter_app()
             .program_type()
             .is_some_and(crate::report::record::ProgramType::is_iterative),
     )
@@ -6550,6 +6550,16 @@ fn search(
     // The batch size is read before the formatter is made and before the queries, which
     // NCBI reads one batch at a time after the outfmt 0 prolog (`read_query_batches`).
     let batch_size = args.query_batch_size()?;
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:244-259
+    // deltablast's `-show_domain_hits` opens the domain database after the batch size, before the
+    // formatter, whose outfmt 0 prolog shows it (`DeltaRun::open_shown_database`).
+    if let Some(delta) = args
+        .delta
+        .as_deref()
+        .filter(|delta| delta.show_domain_hits())
+    {
+        delta.open_shown_database()?;
+    }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `blastinput::db_mask::DbMaskOption::resolve`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
@@ -6756,7 +6766,9 @@ fn search(
     // (NCBI BLAST+ 2.17.0 with `-evalue 1e999`, `-use_sw_tback`, `-gapopen 9 -gapextend 2` and
     // `-matrix BLOSUM45`: line RG D3-1 fix 4 `r4/probe`). NCBI crashes with IDENTITY's compressed
     // lookup table once it searches a query batch, so that refusal follows the same rule.
-    if !batches.starts.is_empty() {
+    // deltablast's search starts after its domain stage, where its round 1 checks them
+    // (`psi_round::refuse_at_round_one`).
+    if !batches.starts.is_empty() && args.delta.is_none() {
         validate_requested_blastp_support(&args)?;
         check_identity_compressed_lookup_of(&args)?;
     }
@@ -6851,6 +6863,7 @@ fn search(
             strategy_next: next,
             call_requests: None,
             x_plan_blocks: true,
+            domain_results: None,
         };
         run_resolved_in_pool(
             args,
@@ -7268,6 +7281,7 @@ fn search(
                                 strategy_next: None,
                                 call_requests: None,
                                 x_plan_blocks: false,
+                                domain_results: None,
                             },
                             x_block,
                         )
@@ -8283,9 +8297,12 @@ fn write_pairwise_prologs(
     before_search: bool,
 ) -> Result<()> {
     let (num_sequences, total_letters) = subject_source.shown_totals();
-    let pairwise_database = subject_source
-        .database()
-        .map(|database| database.pairwise_database_masked(args.db_mask_resolved.as_ref()));
+    let pairwise_database = subject_source.database().map(|database| {
+        with_domain_database(
+            args,
+            database.pairwise_database_masked(args.db_mask_resolved.as_ref()),
+        )
+    });
     for format in outputs.formats.iter_mut() {
         let number = crate::blastinput::app::parse_formatting_string(format.outfmt)?.number;
         if blastp_pairwise_view_of(number).is_some() {
@@ -8334,6 +8351,17 @@ fn write_pairwise_prologs(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:185-193
+/// `database`, the `-db` database of the outfmt 0 prolog and epilog, with the domain database of
+/// deltablast's `-show_domain_hits` that they show before it (`DeltaRun::shown_database`).
+fn with_domain_database(
+    args: &ResolvedBlastpArgs,
+    mut database: crate::report::pairwise::PairwiseDatabase,
+) -> crate::report::pairwise::PairwiseDatabase {
+    database.domain = args.delta.as_deref().and_then(DeltaRun::shown_database);
+    database
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253-259,294-295
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1322-1325
 /// The reports of a run without a query batch: the outfmt 0 epilog (after the prolog that the
@@ -8346,9 +8374,12 @@ fn write_reports_without_queries(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     let (num_sequences, total_db_len) = subject_source.shown_totals();
-    let pairwise_database = subject_source
-        .database()
-        .map(|database| database.pairwise_database_masked(args.db_mask_resolved.as_ref()));
+    let pairwise_database = subject_source.database().map(|database| {
+        with_domain_database(
+            args,
+            database.pairwise_database_masked(args.db_mask_resolved.as_ref()),
+        )
+    });
     for format in outputs.formats.iter_mut() {
         // A Seq-annot format writes nothing without a query. BLAST XML writes the epilog's end
         // of line alone: `m_Outfile` gets `m_BlastXMLIncremental->m_SerialXmlEnd` and `endl`, with the
@@ -8457,6 +8488,7 @@ fn write_reports_without_queries(
                         .as_ref()
                         .map(|links| crate::report::html_ids::HtmlReport::new(links, [])),
                     unreadable_query: None,
+                    section: None,
                 };
                 // No query writes warnings, and the search wrote the prolog before
                 // (`write_pairwise_prologs`): the epilog alone.
@@ -9110,6 +9142,7 @@ fn reports_then_batch_error(
         strategy_next: None,
         call_requests: None,
         x_plan_blocks: false,
+        domain_results: None,
     };
     if let Err(error) = run_resolved_in_pool(
         args.clone(),
@@ -9135,6 +9168,15 @@ fn reports_then_batch_error(
         return error;
     }
     error
+}
+
+/// The domain search's results handed to a `-show_domain_hits` formatting call
+/// (`BlastpReports::domain_results`): each query's hit list and its RPS gapped K
+/// (`CCmdLineBlastXMLReportData::GetKappa`).
+#[derive(Clone, Copy)]
+struct DomainResults<'a> {
+    lists: &'a [Option<BlastpHitList>],
+    gapped_k: Option<&'a [f64]>,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's
@@ -9200,6 +9242,11 @@ struct BlastpReports<'a> {
     /// block of the block search (whose plan was made for all queries), a query chunk, a block of
     /// the preliminary stage, a psiblast round or the batches before a failing one.
     x_plan_blocks: bool,
+    /// deltablast `-show_domain_hits`: the domain search's final hit list and gapped K of each
+    /// query of a domain section's call (`delta_hooks::DomainReports`), which the call's RPS step
+    /// takes in place of a search of its own (`prelim_run::run_preliminary`; NCBI formats the
+    /// domain search's results, `CDeltaBlast::GetDomainResults`). `None` for every other call.
+    domain_results: Option<DomainResults<'a>>,
 }
 
 impl<'a> BlastpReports<'a> {
@@ -9223,6 +9270,7 @@ impl<'a> BlastpReports<'a> {
             strategy_next: None,
             call_requests: None,
             x_plan_blocks: false,
+            domain_results: None,
         }
     }
 }
@@ -9960,8 +10008,12 @@ fn x_lookup_after_prelim(
 enum PrelimOnly<'a> {
     Chunk(&'a mut Vec<Option<BlastpHitList>>),
     /// deltablast's domain search (`delta_hooks`): the RPS engine's whole search is its
-    /// preliminary stage, so the lists it hands over are the search's final ones.
-    Domain(&'a mut Vec<Option<BlastpHitList>>),
+    /// preliminary stage, so the lists and per-query gapped K it hands over are the search's final
+    /// ones.
+    Domain {
+        lists: &'a mut Vec<Option<BlastpHitList>>,
+        gapped_k: &'a mut Vec<f64>,
+    },
     /// The block's lists, and what the call of all queries made once for all its blocks: its
     /// subjects, encoded, with `-lcase_masking` their scan ranges (`x_soft_subject`), and the
     /// block's query frames (SEG made once); `first_query`: the index among the call's queries of
@@ -9987,9 +10039,13 @@ impl PrelimOnly<'_> {
         self,
         mut preliminary_hit_lists: Vec<Option<BlastpHitList>>,
         mut x_compact_hit_lists: Vec<Option<BlastpHitList<XPrelimHsp>>>,
+        rps_gapped_k: Option<Vec<f64>>,
     ) {
         match self {
-            PrelimOnly::Domain(domain_lists) => *domain_lists = preliminary_hit_lists,
+            PrelimOnly::Domain { lists, gapped_k } => {
+                *lists = preliminary_hit_lists;
+                *gapped_k = rps_gapped_k.unwrap_or_default();
+            }
             PrelimOnly::Chunk(chunk_lists) => {
                 // A chunk's lists leave as `BlastpHitList`s of full HSPs, so the chunk merge
                 // (`query_split.rs`) reads what it reads from a search without chunks.
@@ -10190,7 +10246,7 @@ fn query_xml_stats(
 /// the batch's domain search (`psi_round::run_queries`), so that no message of the batch comes
 /// after them.
 fn posts_as_made(args: &ResolvedBlastpArgs) -> bool {
-    args.delta.is_some()
+    args.delta.is_some() || args.domain_formatter.is_some()
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -10824,7 +10880,7 @@ fn search_call<'a>(
     // A query chunk's preliminary stage ends here, before its stream is closed: its hit
     // lists merge into the batch's (`search_split_query_batches`).
     if let Some(prelim) = prelim {
-        prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists);
+        prelim.hand_off(preliminary_hit_lists, x_compact_hit_lists, rps_gapped_k);
         // EXPERIMENT (LOSAT_X_BPLKPAHEAD), item SC2d: the last query chunk of its block's split batch
         // (`XAheadBlock::x_last_table`): no scan of the block runs any more; the pool's arrays of
         // initial hits are freed and the chunk's flat table's vectors go to the next block's build,
@@ -11187,7 +11243,7 @@ fn search_call<'a>(
     // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
     // with the reader messages of the batch, before its first query's report (`report_call`).
     if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.app.ncbi_name()) {
+        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -11435,7 +11491,7 @@ fn prefetch_call<'a>(
         ranges,
         report_contexts: &report_contexts,
         subjects,
-        matrix: args.scoring.matrix,
+        matrix: args.shown_matrix(),
         is_phi: phi_call.is_some(),
         shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
         shown_subjects,
@@ -11821,7 +11877,7 @@ fn report_call(
         ranges,
         report_contexts,
         subjects,
-        matrix: args.scoring.matrix,
+        matrix: args.shown_matrix(),
         is_phi: phi_call.is_some(),
         shown_queries: ShownQueries::of(query_records, &args, phi_call.as_ref()),
         shown_subjects,
@@ -11985,7 +12041,7 @@ fn report_call(
             .map_or_else(Vec::new, CallRequests::take_posts),
         prefetched.posts,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        reads.header_read(args.app.ncbi_name()),
+        reads.header_read(args.formatter_app().ncbi_name()),
     );
     for (query, mut posts) in pssm_posts_before.into_iter().enumerate() {
         if let Some(after) = query_posts.get_mut(query).filter(|_| !posts.is_empty()) {
@@ -12064,10 +12120,12 @@ fn report_call(
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
         // deltablast's round 1 writes one archive for the whole query batch in
-        // `psi_round::search_delta_batch`, not one per query or subject call.
+        // `psi_round::search_delta_batch`, not one per query or subject call; with one round,
+        // `-show_domain_hits` skips domain results for `-outfmt 11` (`skip_archive`).
         if outfmt == BlastpReport::Archive
-            && args.app == BlastpApp::Deltablast
-            && reports.psi_round.is_some_and(|io| io.state.number() == 1)
+            && (args.domain_formatter.is_some()
+                || (args.app == BlastpApp::Deltablast
+                    && reports.psi_round.is_some_and(|io| io.state.number() == 1)))
         {
             continue;
         }

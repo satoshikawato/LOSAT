@@ -1952,6 +1952,11 @@ impl ListedTitles<'_> {
 }
 
 impl HeldTitles {
+    /// The reported subjects with parsed Seq-ids by rank.
+    pub(super) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
+        &self.parsed
+    }
+
     /// The titles of the subjects `listed` of `database`, which they were read of.
     pub(super) fn listed<'a>(
         self,

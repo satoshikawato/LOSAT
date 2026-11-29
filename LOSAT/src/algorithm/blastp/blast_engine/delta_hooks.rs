@@ -100,6 +100,27 @@ pub(super) struct CddPssm {
     pub(super) query: FastaRecord,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297,326
+/// What deltablast's first PSSM search resets in the shared options handle when composition-based
+/// statistics 2 or 3 were given (`PsiBlastSetupScoreBlock` resets mode to 1): batch 1's search
+/// strategy request keeps the given mode, while batch 1's archive and every later batch's search
+/// strategy request hold 1.
+#[cold]
+#[inline(never)]
+pub(super) fn note_handle_sets(handle: &crate::report::archive::OptionsHandle) -> Result<()> {
+    use crate::report::archive::fields;
+    use crate::report::archive::options::{Param, ParamValue};
+    handle.set_search_sets(
+        Vec::new(),
+        Vec::new(),
+        vec![Param::new(
+            fields::COMPOSITION_BASED_STATS,
+            ParamValue::Integer(1),
+        )],
+    )
+}
+
 impl DeltaRun {
     pub(crate) fn new(options: DeltaOptions, lcase_masking: bool, old_fsc: bool) -> Self {
         Self {

@@ -34,7 +34,7 @@ use super::{
     blastp_pairwise_view_of, blastp_seq_aligns, database, psi_round, pssm_hooks, BlastpRanges,
     BlastpReport, BlastpReports,
 };
-use crate::algorithm::blastp::args::{BlastpApp, ResolvedBlastpArgs};
+use crate::algorithm::blastp::args::ResolvedBlastpArgs;
 use crate::algorithm::blastp::hsp::{collect_hits_and_methods_from_hit_lists, BlastpHitList};
 use crate::algorithm::blastp::seqalign::EngineCounts;
 use crate::algorithm::common::database::BatchPrefetch;
@@ -1239,6 +1239,43 @@ pub(super) fn refuse_unreportable(
     Ok(())
 }
 
+/// `recount_shown_identities` of a call (`letters`: its queries' and subjects' letters that the
+/// reports read, and the matrix; `counted`: whether its search read other letters, and the
+/// holders' letters): PHI-BLAST's (`phi`), whose rows show the gap character past the end of a
+/// sequence's letters, or another program's. The one place that picks the recount's form, for the
+/// call's recount and the holders' (`HeldLetters::recounted`).
+fn recount_of_call(
+    phi: bool,
+    hit_lists: &mut [Option<BlastpHitList>],
+    (queries, subjects, matrix): (
+        ShownQueries<'_>,
+        ShownSubjects<'_>,
+        crate::config::ScoringMatrix,
+    ),
+    counted: (bool, Option<&HeldLetters>),
+    engine_counts: &mut EngineCounts,
+) {
+    if phi {
+        recount_shown_identities::<true>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        );
+    } else {
+        recount_shown_identities::<false>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        );
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
 // `restore_displayed_o`; the rows read the Bioseq that the scope gives for the Seq-align id)
 /// The letters and lengths of the holders whose records the reports write for subjects
@@ -1259,7 +1296,8 @@ impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
     /// with the HSPs of those subjects in `hit_lists` counted again on them
     /// (`recount_shown_identities`; `letters`: the queries' and subjects' letters that the reports
-    /// read, and the matrix), after the checks of the reports and before any of their rows.
+    /// read, and the matrix; `phi`: the call is PHI-BLAST's), after the checks of the reports and
+    /// before any of their rows.
     pub(super) fn recounted(
         shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         database: Option<&database::BlastpDatabase>,
@@ -1269,7 +1307,7 @@ impl HeldLetters {
             ShownSubjects<'_>,
             crate::config::ScoringMatrix,
         ),
-        program: &str,
+        (program, phi): (&str, bool),
     ) -> Result<Self> {
         let Some(database) = database.filter(|_| !shown_records.is_empty()) else {
             return Ok(Self::default());
@@ -1321,15 +1359,7 @@ impl HeldLetters {
             holder.aa_seq = aa_seq;
         }
         let held = Self { held };
-        let (queries, subjects, matrix) = letters;
-        recount_shown_identities(
-            hit_lists,
-            queries,
-            subjects,
-            matrix,
-            (false, Some(&held)),
-            engine_counts,
-        );
+        recount_of_call(phi, hit_lists, letters, (false, Some(&held)), engine_counts);
         Ok(held)
     }
 
@@ -1564,9 +1594,11 @@ pub(super) fn refuse_prefetch_environment(
     // and the read of its definition lines (in `run_call`): a value that NCBI cannot convert stops the
     // first batch here, after the outfmt 0 prolog and the messages of its records, before any of
     // its reports (`app::check_prefetch_environment`; the first call of a run that writes reports
-    // meets it: not a chunk's search, which returned earlier in `run_call`). psiblast's iterations fetch ahead
-    // before they choose the archive, rpsblast's and blastp's write the archive without it.
-    let archive_alone = outputs.only_archive() && !args.app.is_psi();
+    // meets it: not a chunk's search, which returned earlier in `run_call`). psiblast's and
+    // multi-round deltablast's iterations fetch ahead before they choose the archive; blastp's,
+    // rpsblast's, and one-round deltablast's write the archive without it
+    // (`ResolvedBlastpArgs::archive_after_prefetch`).
+    let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     if let Err(error) = crate::blastinput::app::check_prefetch_environment(archive_alone) {
         // The prologs of the first report, then the first batch's search strategy request, which
         // NCBI wrote before its search (`CallRequests`).
@@ -1672,20 +1704,20 @@ pub(super) struct ReportValues {
     pub(super) engine_counts: EngineCounts,
 }
 
-/// The first format of a call of `app` (of `requested_formats`, its reports) as NCBI's prefetch of
+/// The first format of a call (of `requested_formats`, its reports) as NCBI's prefetch of
 /// each query batch asks it (`shared::PrefetchFormat`, the one owner of whether a batch prefetches):
 /// the one producer of it for the call's batches (`report_values`) and its reads of the headers
 /// (`database::CallTitles::new`). A call writes at least one format; outfmt 0 stands for none.
 pub(super) fn prefetch_format(
-    app: BlastpApp,
+    archive_after_prefetch: bool,
     requested_formats: &[BlastpReport],
 ) -> crate::algorithm::common::database::PrefetchFormat {
     requested_formats.first().map_or(
         crate::algorithm::common::database::PrefetchFormat::of(
             crate::blastinput::app::output_format::PAIRWISE,
-            app.request_kind(),
+            archive_after_prefetch,
         ),
-        |outfmt| outfmt.prefetch_format(app),
+        |outfmt| outfmt.prefetch_format(archive_after_prefetch),
     )
 }
 
@@ -1745,13 +1777,14 @@ pub(super) fn report_values(
         }
         _ => None,
     };
-    let prefetch_format = prefetch_format(args.app, requested_formats);
+    let archive_after_prefetch = args.archive_after_prefetch();
+    let prefetch_format = prefetch_format(archive_after_prefetch, requested_formats);
     // Whether the batches prefetch the subjects of a database, and whether that looks their
     // taxids up (`prefetch_reported_subjects`'s `prefetch_messages`).
     let batches_prefetch = listed_titles.is_some()
         && requested_formats
             .first()
-            .is_some_and(|outfmt| outfmt.prefetches_subjects(args.app));
+            .is_some_and(|outfmt| outfmt.prefetches_subjects(archive_after_prefetch));
     let prefetch_taxids =
         batches_prefetch && database.is_some_and(|database| database.taxdb_found());
     // Whether that prefetch reads the subjects though the first format reads nothing of them
@@ -1954,21 +1987,22 @@ pub(super) fn report_values(
         cut_lists(hit_lists);
     }
     let mut engine_counts = EngineCounts::default();
-    recount_shown_identities(
+    // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
+    // reports count their stored letters (series NP, M4b).
+    let searched_other_letters = psi_round::searched_other_letters(args)
+        || args
+            .db_mask_resolved
+            .as_ref()
+            .is_some_and(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard);
+    recount_of_call(
+        setup.phi.is_some(),
         hit_lists,
-        ShownQueries::of(query_records, args, setup.phi),
-        shown_subjects,
-        args.scoring.matrix,
-        // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
-        // reports count their stored letters (series NP, M4b).
         (
-            psi_round::searched_other_letters(args)
-                || args
-                    .db_mask_resolved
-                    .as_ref()
-                    .is_some_and(|mask| mask.kind == crate::blastinput::db_mask::MaskKind::Hard),
-            None,
+            ShownQueries::of(query_records, args, setup.phi),
+            shown_subjects,
+            args.scoring.matrix,
         ),
+        (searched_other_letters, None),
         &mut engine_counts,
     );
     Ok(ReportValues {

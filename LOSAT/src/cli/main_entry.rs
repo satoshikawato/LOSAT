@@ -299,30 +299,6 @@ fn run_main_entry() -> Result<()> {
         }
         return Ok(());
     }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:784-793 (cited at
-    // `ncbi_environment::WriteVerification`)
-    // The BLAST XML report (outfmt 5) of every search program changes under a
-    // `SERIAL_VERIFY_DATA_WRITE` of `ALWAYS` or `DEFVALUE_ALWAYS`: LOSAT refuses such a run here,
-    // before any output, with its other refusals of the settings (the settings that each program
-    // refuses come first, in its own arm below).
-    if let Ok(settings) = start.settings() {
-        let number = search_outfmt(&cli.command)
-            .and_then(|outfmt| {
-                crate::blastinput::app::parse_formatting_string(
-                    crate::utils::os_bytes::os_str_bytes(outfmt),
-                )
-                .ok()
-            })
-            .map(|choice| choice.number);
-        if let Some(refusal) =
-            crate::blastinput::ncbi_environment::WriteVerification::blast_xml_refusal(
-                settings.write_verification.as_ref(),
-                number.into_iter(),
-            )
-        {
-            return Err(anyhow::Error::msg(refusal));
-        }
-    }
     // The messages of tblastx's, rpsblast's and rpstblastn's runs go where the diagnostics go
     // (`ncbi_environment::run_messages_follow_log`): the standard error becomes the `-logfile`
     // target from here, where NCBI's `Run` makes its handler. LOSAT's refusals above stay on the
@@ -535,22 +511,6 @@ fn import_strategy(
         return Err(if blastx { end(error) } else { error });
     }
     crate::report::archive::read::import::apply(command, None, &mut std::io::stderr()).map_err(end)
-}
-
-/// The `-outfmt` value of a search program's command line; `None` for the other programs.
-fn search_outfmt(command: &Commands) -> Option<&std::ffi::OsStr> {
-    match command {
-        Commands::Blastx(args) => Some(&args.outfmt),
-        Commands::Blastn(args) => Some(&args.outfmt),
-        Commands::Blastp(args) => Some(&args.outfmt),
-        Commands::Tblastx(args) => Some(&args.outfmt),
-        Commands::Tblastn(args) => Some(&args.outfmt),
-        Commands::Psiblast(args) => Some(&args.outfmt),
-        Commands::Deltablast(args) => Some(&args.outfmt),
-        Commands::Rpsblast(args) => Some(&args.outfmt),
-        Commands::Rpstblastn(args) => Some(&args.outfmt),
-        Commands::Makedb(_) | Commands::Rpsbproc(_) => None,
-    }
 }
 
 /// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s

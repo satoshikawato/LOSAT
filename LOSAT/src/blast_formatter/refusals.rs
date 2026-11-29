@@ -62,9 +62,12 @@ pub(crate) enum Refusal {
     /// a delay buffer). The bytes of the Seq-annot that went to the output before it stay
     /// written.
     Unwritable(&'static str, i32),
-    /// A form of a BLAST archive that the tabular formats (6, 7, 10 and 20) do not write yet: the
-    /// translated programs, queries given as locations, and the forms whose subjects or rows
-    /// NCBI's scope may find otherwise than LOSAT (decision F3-13 of line RG). What it is.
+    /// A form of a BLAST archive that the tabular formats (6, 7, 10 and 20) refuse by name
+    /// (decision F3-13 of line RG): queries given as locations that the database does not hold
+    /// (or whose database sequence has a definition line that NCBI repairs, or taxids where the
+    /// taxonomy database's lookups throw), Std-seg rows without query letters when no query field
+    /// is asked, and sequences or rows whose ids NCBI's scope may find otherwise than LOSAT. What
+    /// it is.
     Tabular(String),
     /// A subject sequence of an archive of `-subject` sequences (`BL2SEQ_LEGACY` unset) whose
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce

@@ -472,7 +472,7 @@ impl ResolvedOptions {
                 10 | 18 | 20 => 6,
                 outfmt => i32::from(outfmt),
             },
-            self.request_kind(),
+            false,
         )
     }
 }

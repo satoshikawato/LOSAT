@@ -234,6 +234,12 @@ fn the_applications_lists_are_their_handles_and_classes() {
     // The request's program and service, and the application's prefix of its posts.
     for (kind, program, named, application) in [
         (RequestKind::Psiblast, "blastp", "psi", "psiblast"),
+        (
+            RequestKind::Deltablast,
+            "blastp",
+            "delta_blast",
+            "deltablast",
+        ),
         (RequestKind::PsiTblastn, "blastp", "psi", "tblastn"),
         (RequestKind::Rpsblast, "blastp", "rpsblast", "rpsblast"),
         (RequestKind::Rpstblastn, "tblastn", "rpsblast", "rpstblastn"),
@@ -256,6 +262,7 @@ fn subject_is_nucleotide_follows_ncbi_program_types() {
         (RequestKind::Tblastn, true),
         (RequestKind::Tblastx, true),
         (RequestKind::Psiblast, false),
+        (RequestKind::Deltablast, false),
         (RequestKind::PsiTblastn, true),
         (RequestKind::Rpsblast, false),
         (RequestKind::Rpstblastn, false),
@@ -308,7 +315,18 @@ fn the_applications_options_take_their_places() {
     };
     assert!(unified(RequestKind::Blastp));
     assert!(!unified(RequestKind::Psiblast));
+    assert!(!unified(RequestKind::Deltablast));
     assert!(!unified(RequestKind::Rpsblast));
+    // deltablast records DomainInclusionThreshold and omits IgnoreMsaMaster
+    // (deltablast_args.cpp:44-120, blast_args.cpp:1110-1127).
+    let mut delta = OptionInputs::new(RequestKind::Deltablast, "deltablast");
+    delta.comp_based_stats = 1;
+    delta.domain_inclusion_ethresh = 0.01;
+    let delta_params = algorithm_options(&delta);
+    let delta_names: Vec<&str> = delta_params.iter().map(|p| p.name()).collect();
+    assert!(!delta_names.contains(&"IgnoreMsaMaster"), "{delta_names:?}");
+    assert_eq!(delta_names.last(), Some(&"DomainInclusionThreshold"));
+    assert_eq!(delta_params.last().unwrap().value, ParamValue::Real(0.01));
     let mut rps = OptionInputs::new(RequestKind::Rpsblast, "blastp");
     rps.window_size = Some(30);
     let listed = names(&rps);

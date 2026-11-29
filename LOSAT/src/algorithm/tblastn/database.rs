@@ -1128,10 +1128,7 @@ pub(super) fn prefetch_format(
                     number => number,
                 }
             });
-    shared::PrefetchFormat::of(
-        number,
-        crate::report::archive::options::RequestKind::Tblastn,
-    )
+    shared::PrefetchFormat::of(number, false)
 }
 
 /// What the formats `formats` do after a subject whose lookup throws where its batch's prefetch is

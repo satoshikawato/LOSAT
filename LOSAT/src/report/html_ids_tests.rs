@@ -184,6 +184,12 @@ fn description_links_of_the_row_ids() {
         row(&records, None, 0, 1),
         (String::new(), "<a href=#Subject_1>".into())
     );
+    let sliced =
+        HtmlReport::new(&Arc::new(links(None, b"")), []).with_subject_ids([b"Subject_3".to_vec()]);
+    assert_eq!(
+        row(&sliced, None, 0, 1),
+        (String::new(), "<a href=#Subject_3>".into())
+    );
     let records = HtmlReport::new(&Arc::new(links(Some(file), b"")), []);
     assert_eq!(
         row(&records, None, 2, 2),

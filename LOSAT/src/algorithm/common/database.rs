@@ -168,8 +168,6 @@ pub(crate) fn open_search_database(
     // after them (`restrict_database`).
     let mut db = SeqDb::open_search_in(name, seqtype, &path)?;
     db.fail_search_reads_with_oid_list();
-    // The checks of NCBI's reads of the definition lines (`SERIAL_VERIFY_DATA_READ`).
-    db.refuse_unchecked_reads(&settings.read_verification);
     Ok(db)
 }
 
@@ -556,17 +554,13 @@ pub(crate) fn refusal(reason: &str, program: &str) -> anyhow::Error {
 /// The text of a reader error that is not NCBI's (`SeqDbError::ncbi_message` `None`), as LOSAT
 /// reports it: a file whose bytes the system does not give is LOSAT's error as it is
 /// (`SeqDbError::is_unreadable`: "cannot be read", where NCBI ends by SIGBUS; review M1 of line
-/// WQA D18, 2026-11-21), and so is a LOSAT internal error ([`SeqDbError::Internal`]); a setting
-/// of the run that LOSAT refuses ([`SeqDbError::Setting`]) is refused in `program`'s name; any
+/// WQA D18, 2026-11-21), and so is a LOSAT internal error ([`SeqDbError::Internal`]); any
 /// other is LOSAT's refusal of the database in `program`'s name ([`refusal`]). The one place of that choice
 /// for the search programs, blastdbcmd and the maskers' database reader; each ends with LOSAT's
 /// exit status of its own errors.
 pub(crate) fn losat_reader_error(error: &SeqDbError, program: &str) -> String {
     if error.is_unreadable() || matches!(error, SeqDbError::Internal(_)) {
         error.to_string()
-    } else if let SeqDbError::Setting(refused) = error {
-        // A setting of the run, not the database, is refused (`SeqDb::refuse_unchecked_reads`).
-        format!("{refused} is not supported by LOSAT's {program}")
     } else {
         refusal(&error.to_string(), program).to_string()
     }
@@ -1380,9 +1374,7 @@ pub(crate) fn keep_source(
 /// of NCBI's that LOSAT reports as NCBI's, `reported_exception`: the `CSerialException` of its
 /// read of the record, or the conversion of a `ti` tag under an id list, line RG D1c-1) is a
 /// `ErrorAfterBatchReports` that names the query, so the batch fails after the outfmt 0 prolog as NCBI's
-/// does; so is LOSAT's refusal of a setting of the run that NCBI's read of that record would
-/// meet ([`SeqDbError::Setting`], `SeqDb::refuse_unchecked_reads`), which stops where NCBI's
-/// default error does, after the same output; LOSAT's other refusals are errors of their own.
+/// does; LOSAT's other refusals are errors of their own.
 /// `read`: the sequence whose read failed where NCBI makes the batch's Seq-aligns
 /// (`ErrorAfterBatchReports::title_reads`).
 fn header_read_error(
@@ -1391,10 +1383,7 @@ fn header_read_error(
     program: &str,
     (utf8, read): (Option<&Utf8Read>, Option<u32>),
 ) -> anyhow::Error {
-    if error.ncbi_message().is_some()
-        || reported_exception(&error).is_some()
-        || matches!(error, SeqDbError::Setting(_))
-    {
+    if error.ncbi_message().is_some() || reported_exception(&error).is_some() {
         anyhow::Error::new(ErrorAfterBatchReports {
             query: Some(query),
             error: database_error(error, program),
@@ -1800,10 +1789,9 @@ impl<'a> FetchExcluded<'a> {
 
     /// LOSAT's refusal (in `program`'s name) of a search whose fetch of `ordinal` cannot read
     /// its header (`error`), where NCBI's search fails (`FetchRefusal`); a header file whose
-    /// bytes the system does not give, and a setting of the run that LOSAT refuses, keep their
-    /// own words (`losat_reader_error`).
+    /// bytes the system does not give keeps its own words (`losat_reader_error`).
     pub(crate) fn refusal((ordinal, error): (u32, SeqDbError), program: &str) -> anyhow::Error {
-        if error.is_unreadable() || matches!(error, SeqDbError::Setting(_)) {
+        if error.is_unreadable() {
             return FetchRefusal(losat_reader_error(&error, program)).into();
         }
         // A header that LOSAT refuses where it is read (`seqdb::Volume::filtered_mask`) keeps
@@ -2179,11 +2167,15 @@ pub(crate) struct PrefetchFormat {
 }
 
 impl PrefetchFormat {
-    /// The first format `outfmt` of a run of the application `app`.
-    pub(crate) fn of(outfmt: i32, app: crate::report::archive::options::RequestKind) -> Self {
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-365,490-496,538-544
+    /// The first format `outfmt` of a run (`archive_after_prefetch`: whether the application calls
+    /// `BlastFormatter_PreFetchSequenceData` before `WriteArchive`, true for `psiblast` and for
+    /// `deltablast` when `-num_iterations != 1`; `ResolvedBlastpArgs::archive_after_prefetch`).
+    pub(crate) fn of(outfmt: i32, archive_after_prefetch: bool) -> Self {
         Self {
             outfmt,
-            archive_after_prefetch: app == crate::report::archive::options::RequestKind::Psiblast,
+            archive_after_prefetch,
         }
     }
 
@@ -3627,18 +3619,36 @@ pub(crate) fn read_header(
         headers,
         headers.db.read_header(ordinal),
         ordinal,
-        query,
+        (query, None),
+        program,
+    )
+}
+
+/// [`read_header`] of a sequence that NCBI's data loader loads by the Seq-id `id`, which can be
+/// another definition line's than the Seq-align id of NCBI's search programs
+/// (`ParsedSubject::of_seq_align_id`: blast_formatter's loads by the ids of an archive).
+pub(crate) fn read_header_of_id(
+    headers: &HeaderReader<'_>,
+    ordinal: u32,
+    id: &crate::seqid::ParsedSeqId,
+    program: &str,
+) -> Result<ReportedHeader> {
+    reported_header(
+        headers,
+        headers.db.read_header(ordinal),
+        ordinal,
+        (0, Some(id)),
         program,
     )
 }
 
 /// The `read_header` of the header `header` of the sequence `ordinal` of the database of
-/// `headers`.
+/// `headers`, for the query `query` and the Seq-id of the load (`None`: the Seq-align id).
 fn reported_header(
     headers: &HeaderReader<'_>,
     header: std::result::Result<crate::seqdb::SequenceHeader, SeqDbError>,
     ordinal: u32,
-    query: usize,
+    (query, id): (usize, Option<&crate::seqid::ParsedSeqId>),
     program: &str,
 ) -> Result<ReportedHeader> {
     let db = headers.db;
@@ -3655,7 +3665,7 @@ fn reported_header(
     }
     match header {
         Ok(crate::seqdb::SequenceHeader::Parsed(set)) => {
-            crate::report::db_subject::ParsedSubject::new(set)
+            crate::report::db_subject::ParsedSubject::of_seq_align_id(set, id)
                 .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))
                 .map(|subject| {
                     let resolution = headers.resolution(&subject, ordinal);
@@ -5019,8 +5029,8 @@ impl TitleReads {
     /// What the reports of the formats `outfmts` (NCBI's numbers, the first format first) of a
     /// run of the application `app` read.
     ///
-    /// `RequestKind::Psiblast`, `RequestKind::Rpsblast`, and `RequestKind::Rpstblastn` always
-    /// return [`TitleReads::Reports`]:
+    /// `RequestKind::Psiblast`, `RequestKind::Deltablast`, `RequestKind::Rpsblast`, and
+    /// `RequestKind::Rpstblastn` always return [`TitleReads::Reports`]:
     /// - `psiblast` reads subject definition lines when `CPsiBlastInputData` loads each included
     ///   subject through `CScope` to compute a PSSM (`-num_iterations` != 1, including 0, or
     ///   `-save_pssm_after_last_round` with `-out_pssm` or `-out_ascii_pssm`), and its traceback
@@ -5039,6 +5049,7 @@ impl TitleReads {
         if matches!(
             app,
             crate::report::archive::options::RequestKind::Psiblast
+                | crate::report::archive::options::RequestKind::Deltablast
                 | crate::report::archive::options::RequestKind::Rpsblast
                 | crate::report::archive::options::RequestKind::Rpstblastn
         ) {
@@ -5052,7 +5063,10 @@ impl TitleReads {
                     .is_some_and(crate::blastinput::app::ReportFormat::writes_seqaligns)
             });
         // The Seq-annots and the archive are formats that the prefetch takes as they are.
-        if seq_aligns && !prefetches_subjects(first.map(|outfmt| PrefetchFormat::of(outfmt, app))) {
+        // Only non-iterative apps reach here (Psiblast/Deltablast returned `TitleReads::Reports`
+        // above), so none of them prefetch before writing an archive.
+        if seq_aligns && !prefetches_subjects(first.map(|outfmt| PrefetchFormat::of(outfmt, false)))
+        {
             TitleReads::SeqAligns
         } else {
             TitleReads::Reports

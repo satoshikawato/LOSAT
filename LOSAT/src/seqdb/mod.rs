@@ -3076,25 +3076,25 @@ impl SeqDb {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1838
     // In a multithreaded DB-split scan of a list-filtered database, NCBI hands out chunks of raw
     // OIDs until the iteration range's end and reads every OID of a chunk, so it also reads the
-    // excluded OIDs after the last included one, up to the first negative length. Its loop reads
-    // the OID after a chunk's last before it compares that OID with the range's end, so it also
-    // reads the OID at the end when that OID is in the same volume (past a volume's last OID the
-    // read returns -1 without reading). A negative length there changes nothing (no included OID
-    // is left), so only the reads' errors matter. The first read of an OID of a volume opens the
-    // volume's sequence file, so a later volume whose file cannot be opened (missing) is NCBI's
-    // error where no negative length stops the scan before it. A nucleotide's read also reads its
-    // last byte (`file[start + whole_bytes]`), which LOSAT checks against the readable length
-    // (`Volume::x_first_negative_nucleotide_in`); a protein's read reads no byte of the file (its
-    // length comes from the index), so for a protein database LOSAT opens the files of the
-    // volumes the scan reaches first, and walks the index for the stop only before a volume whose
-    // file does not open (no walk of the index of a big list database, such as `nr` with a taxid
-    // list, whose files open). In a volume after the first, NCBI's loop compares the
-    // volume-relative OID with the range's end, so it reads on past the end as far as the chunk's
-    // byte budget goes; LOSAT does not model those reads.
-    /// The errors of NCBI's reads of the excluded OIDs from `from_oid` to the end of the
-    /// iteration range of a list-filtered database (and the OID at the end, when it is inside a
-    /// volume), up to the first negative length, when [`Self::mt_stop_at_negative`] is enabled;
-    /// `Ok` in every other case.
+    // excluded OIDs after the last included one, up to the first negative length. A negative
+    // length there changes nothing (no included OID is left), so only the reads' errors matter.
+    // The first read of an OID of a volume opens the volume's sequence file, so a later volume
+    // whose file cannot be opened (missing) is NCBI's error where no negative length stops the
+    // scan before it. A nucleotide's read also reads its last byte (`file[start + whole_bytes]`),
+    // which LOSAT checks against the readable length (`Volume::x_first_negative_nucleotide_in`);
+    // a protein's read reads no byte of the file (its length comes from the index), so for a
+    // protein database LOSAT opens the files of the volumes the scan reaches first, and walks the
+    // index for the stop only before a volume whose file does not open (no walk of the index of a
+    // big list database, such as `nr` with a taxid list, whose files open).
+    // NCBI's loop also reads the OID at the iteration range's end (before comparing it with the
+    // end) and, in a volume after the first, compares the volume-relative OID with the DB-wide
+    // range end and reads on past it as far as the chunk's byte budget goes. Under
+    // PD-LOSAT-NCBI-DEFECTS approved exception 38 (Owner 2026-11-28, Q-D2-PASTEND=A), LOSAT never
+    // reads the OID at or past the iteration range's end, so alias `FIRST_OID`/`LAST_OID` ranges
+    // produce the range's valid result (NCBI's `-num_threads 1` bytes) at every thread count.
+    /// The errors of NCBI's reads of the excluded OIDs in `from_oid..end` (where `end` is the
+    /// exclusive end of the iteration range of a list-filtered database), up to the first
+    /// negative length, when [`Self::mt_stop_at_negative`] is enabled; `Ok` in every other case.
     fn mt_check_trailing_excluded(&self, from_oid: u32) -> Result<(), SeqDbError> {
         if !self.mt_stop_at_negative {
             return Ok(());
@@ -3103,17 +3103,13 @@ impl SeqDb {
             return Ok(());
         };
         let (begin, end) = filter.range();
-        if begin >= end {
+        if begin >= end || from_oid >= end {
             return Ok(());
         }
-        let inside_volume =
-            end < self.num_oids() && self.volume_starts.binary_search(&end).is_err();
-        let scan_end = if inside_volume { end + 1 } else { end };
         if self.seqtype == SeqType::Protein {
-            return self.x_open_reached_protein_volumes(from_oid, scan_end);
+            return self.x_open_reached_protein_volumes(from_oid, end);
         }
-        self.x_has_negative_in_oid_range(from_oid, scan_end)
-            .map(|_| ())
+        self.x_has_negative_in_oid_range(from_oid, end).map(|_| ())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
@@ -3127,6 +3123,9 @@ impl SeqDb {
         from_oid: u32,
         scan_end: u32,
     ) -> Result<(), SeqDbError> {
+        if from_oid >= scan_end {
+            return Ok(());
+        }
         for (at, volume) in self.volumes.iter().enumerate() {
             let vol_start = self.volume_starts[at];
             if vol_start >= scan_end {
@@ -3484,6 +3483,15 @@ impl SeqDb {
     /// readers of the letters (`Volume::nucleotide_sequence_len_i32`).
     pub fn nucleotide_sequence_len_i32_at(&self, at: SeqLocation) -> Result<i32, SeqDbError> {
         self.volumes[at.volume].nucleotide_sequence_len_i32(at.vol_oid, self.location_oid(&at))
+    }
+
+    /// NCBI's `x_GetSequence` of the nucleotide at `at`: `None` for its null pointer, else the
+    /// signed 32-bit length (`Volume::nucleotide_sequence_or_null_i32`).
+    pub fn nucleotide_sequence_or_null_i32_at(
+        &self,
+        at: SeqLocation,
+    ) -> Result<Option<i32>, SeqDbError> {
+        self.volumes[at.volume].nucleotide_sequence_or_null_i32(at.vol_oid, self.location_oid(&at))
     }
 
     /// [`SeqDb::nucleotide_iupac_range_at`] of nucleotide `ordinal`.

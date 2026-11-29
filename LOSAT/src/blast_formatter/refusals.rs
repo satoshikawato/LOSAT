@@ -12,13 +12,19 @@ use crate::ncbi_app::Diag;
 
 /// The output formats that blast_formatter writes; it refuses the others by name
 /// (`Refusal::OutputFormat`).
-pub(crate) const WRITTEN_FORMATS: [i32; 13] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 20];
+pub(crate) const WRITTEN_FORMATS: [i32; 15] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 17, 18, 20];
 
 /// The tabular formats' name in `Refusal::NotCovered`.
 pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 20)";
 
 /// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
 pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
+
+/// The SAM output format's name in `Refusal::NotCovered`.
+pub(crate) const SAM_FORMAT: &str = "SAM output format (17)";
+
+/// The organism report's name in `Refusal::NotCovered`.
+pub(crate) const ORGANISM_FORMAT: &str = "organism report (18)";
 
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
@@ -143,7 +149,13 @@ impl Refusal {
                 super::PROGRAM
             ),
             Refusal::NotCovered { format, what } => format!(
-                "the {format} of a BLAST archive with {what} are not supported by LOSAT's {}",
+                "the {format} of a BLAST archive with {what} {} not supported by LOSAT's {}",
+                // One format (`SAM output format (17)`) is, several formats are.
+                if format.split(" (").next().unwrap_or(format).ends_with('s') {
+                    "are"
+                } else {
+                    "is"
+                },
                 super::PROGRAM
             ),
             Refusal::SubjectSetup(what) => format!(
@@ -232,6 +244,14 @@ pub(crate) fn documented() -> Vec<Refusal> {
         },
         Refusal::NotCovered {
             format: PAIRWISE_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: SAM_FORMAT,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: ORGANISM_FORMAT,
             what: String::new(),
         },
         Refusal::SubjectSetup(String::new()),

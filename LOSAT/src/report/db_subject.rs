@@ -7659,11 +7659,6 @@ impl HitLoads {
                     || range.clone().any(|entry| {
                         subjects[entry].is_some() && row_fetch.reads(identities(report, entry))
                     });
-                if std::env::var_os("LOSAT_HR2C3_DBG").is_some() {
-                    eprintln!(
-                        "hr2c3dbg hit key={first} loads_it={loads_it} bioseq_only={bioseq_only}"
-                    );
-                }
                 if !loads_it {
                     // No row reads the subject: no load, so nothing is held or thrown; a subject
                     // whose lookup throws is passed, another counts as loaded (its rows read
@@ -7690,27 +7685,30 @@ impl HitLoads {
                             && run.bioseq_rows.reads(identities(report, entry))
                     });
                 let range_keys = subjects[range.clone()].iter().flatten().copied();
-                if std::env::var_os("LOSAT_HR2C3_DBG").is_some() {
-                    eprintln!(
-                        "hr2c3dbg key={first} light={light} bioseq_rows={:?} answer={:?} found={:?} gives={:?} build={:?} keys={}",
-                        run.bioseq_rows,
-                        walk.light(subject),
-                        subject.resolution.found,
-                        subject.resolution.gives,
-                        subject.resolution.gives_build,
-                        subject.resolution.gives_keys.is_some()
-                    );
-                }
-                if let Some(answer) = light.then(|| walk.light(subject)).flatten() {
-                    match answer {
-                        HitLoad::Shown(shown) => {
-                            loads.shown.insert(first, shown);
-                            loads.note_shown(first, shown, &loaded);
+                // Each subject of the `Hit` is read by its own Seq-align id (a light read changes
+                // no walk state): the copies joined in it share their Seq-ids, so their lookups
+                // give one sequence, the subject itself for one and another sequence for the
+                // others (`db.id.join.blastn.light.slen.6`). Where one of them has no light answer,
+                // the `Hit` loads its first subject as before.
+                let answers = light
+                    .then(|| {
+                        range_keys
+                            .clone()
+                            .map(|key| Some((key, walk.light(parsed(key)?)?)))
+                            .collect::<Option<Vec<_>>>()
+                    })
+                    .flatten();
+                if let Some(answers) = answers {
+                    for (key, answer) in answers {
+                        match answer {
+                            HitLoad::Shown(shown) => {
+                                loads.shown.insert(key, shown);
+                                loads.note_shown(key, shown, &loaded);
+                            }
+                            _ => loads.note_own(key),
                         }
-                        _ => loads.note_own(first),
+                        loaded.insert(key);
                     }
-                    loaded.insert(first);
-                    counted.extend(keys.filter(|&key| key != first));
                     light_reads.extend(range_keys);
                     continue;
                 }

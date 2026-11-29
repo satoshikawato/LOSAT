@@ -5520,3 +5520,42 @@ fn a_read_of_the_length_alone_finds_the_lookups_sequence_where_nothing_was_loade
     assert_eq!(loaded.light(&s), None);
     assert_eq!(loaded.light(&t), None);
 }
+
+// Line DBID hr2c3 (row `db.id.join.blastn.light.slen.6`): a table that reads the subject's length
+// alone joins copies of one record in a `Hit` (`joins_as_copy`); each copy's light read looks its
+// own Seq-align id up, so the copy whose lookup gives the first finds that sequence, not itself.
+#[test]
+fn a_read_of_the_length_alone_answers_each_copy_of_a_hit_by_its_own_lookup() {
+    let seq = DbSequence::of_unrestricted;
+    let o = lines(vec![vec![gb("OOO00001", 1)]]).in_database(seq(0));
+    // C is a copy of O (the same definition line): its lookup gives O.
+    let c_lines = lines(vec![vec![gb("OOO00001", 1)]]);
+    let o_keys = c_lines.shown_keys(&o.set, seq(0));
+    let c = c_lines.in_database(seq(1)).resolved(ScopeResolution {
+        found: Some(FoundInstead::Sequence(seq(0))),
+        gives: Some(seq(0)),
+        gives_build: GivenBuild::Bioseq,
+        gives_keys: Some(o_keys),
+        ..Default::default()
+    });
+    assert!(joins_as_copy(&o, &c));
+    let parsed = [o, c];
+    // `6 qseqid slen evalue`: the run ends at a throw, no row loads the subject's Bioseq.
+    let slen = Some(RunThrow {
+        bioseq_rows: super::super::tabular::SubjectFetch::Never,
+        ..RunThrow::every_row(AfterThrow::EndsRun)
+    });
+    let loads = HitLoads::of(
+        LoadsBefore::none(),
+        slen,
+        [(true, vec![Some(0), Some(1)])],
+        |key: usize| parsed.get(key),
+        |_, _| 0,
+    );
+    assert_eq!(loads.load(0), HitLoad::Loaded);
+    let copy = loads.load(1);
+    assert!(
+        matches!(copy, HitLoad::Shown(shown) if shown.holder() == Some(seq(0))),
+        "{copy:?}"
+    );
+}

@@ -2632,14 +2632,6 @@ pub(super) fn reported_subjects(
                     (ordinal, subject),
                     || loads.load_seen(ordinal as usize, finds.every),
                 );
-                if std::env::var_os("LOSAT_HR2C3_DBG").is_some() {
-                    eprintln!(
-                        "hr2c3dbg check ordinal={ordinal} load={:?} held={} hload={:?}",
-                        written.load,
-                        written.held,
-                        loads.load(ordinal as usize)
-                    );
-                }
                 shared::check_reported_parsed(
                     db,
                     written.record,

@@ -1135,3 +1135,25 @@ of6_loc_db_uv2_s	-archive in/loc_db_uv2.asn -outfmt "6 qseqid qaccver sseqid qle
 of7_loc_db_uv2_b	-archive in/loc_db_uv2_b.asn -outfmt 7
 of6_loc_db_v2u_t_tx_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_v2u_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
 of6_loc_db_uv2_t_tx_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_uv2_t.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+# Rows from of11_loc_db_v2u on (line RG item F3 PR 6c, agents 6D11 and 6D12 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on. of11_loc_db_v2u*: the inputs of of6_loc_db_v2u_s on at -outfmt 11 (the location gb AB000011 finds the AB000011.2 that the first location loaded; the locations are written as read, the texts of one load). of6_loc_subjl_ids_all*: the inputs of of6_loc_subjl_ids_s (the -subject Bioseq s1 of the ids lcl s1 and gb AB000011.1) by remaining-gaps-20261112/F/f3/tmp/6d11/tools/probe6d11.py: the sall ids with and without -parse_deflines. of*_bsq_*: by remaining-gaps-20261112/F/f3/tmp/6d12/tools/probe6d12.py, archives of NCBI blastn 2.17.0 (-query q1, -subject s1 and s2, -parse_deflines -outfmt 11): in/bsq_ids.asn of s1 ">lcl|s1|gb|AB000011.1| subject one" (its Seq-align names s1 by gb AB000011.1; in/bsq_ids_l.asn the same named by lcl s1), in/bsq_ll.asn of s1 ">lcl|s1|lcl|t1| subject one"; the pairwise formats and the sall ids.
+of11_loc_db_v2u	-archive in/loc_db_v2u.asn -outfmt 11
+of11_loc_db_v2u_b	-archive in/loc_db_v2u_b.asn -outfmt 11
+of11_loc_db_v2u_c	-archive in/loc_db_v2u_c.asn -outfmt 11
+of11_loc_db_v2u_t	-archive in/loc_db_v2u_t.asn -outfmt 11
+of6_loc_subjl_ids_all	-archive in/loc_subjl_ids.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_loc_subjl_ids_all_p	-archive in/loc_subjl_ids.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ids	-archive in/bsq_ids.asn -outfmt 0
+of0_bsq_ids_p	-archive in/bsq_ids.asn -parse_deflines -outfmt 0
+of0_bsq_ids_h	-archive in/bsq_ids.asn -html -outfmt 0
+of1_bsq_ids	-archive in/bsq_ids.asn -outfmt 1
+of2_bsq_ids	-archive in/bsq_ids.asn -outfmt 2
+of4_bsq_ids	-archive in/bsq_ids.asn -outfmt 4
+of6_bsq_ids_all	-archive in/bsq_ids.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_bsq_ids_all_p	-archive in/bsq_ids.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ids_l	-archive in/bsq_ids_l.asn -outfmt 0
+of6_bsq_ids_l_all_p	-archive in/bsq_ids_l.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of0_bsq_ll	-archive in/bsq_ll.asn -outfmt 0
+of3_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 3
+of6_bsq_ll_all	-archive in/bsq_ll.asn -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of6_bsq_ll_all_p	-archive in/bsq_ll.asn -parse_deflines -outfmt "6 qseqid sseqid sallseqid sacc sallacc saccver sgi sallgi stitle salltitles"
+of7_bsq_ll_p	-archive in/bsq_ll.asn -parse_deflines -outfmt 7

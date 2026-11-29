@@ -1395,6 +1395,7 @@ in_msa = None
 msa_master_idx = None
 ignore_msa_master = false
 phi_pattern = None
+phi_pattern_bytes = None
 first_query_ordinal = 0
 scope_refusal = None
 pssm_versions.asn = 1

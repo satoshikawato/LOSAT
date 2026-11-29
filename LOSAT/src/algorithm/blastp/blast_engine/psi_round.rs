@@ -47,7 +47,7 @@ use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::app::CompositionMode;
 use crate::blastinput::app::ErrorAfterBatchReports;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::query_batch::QueryBatches;
+use crate::blastinput::query_batch::{QueryBatches, QueryScopes};
 use crate::blastinput::seq_range;
 use crate::core::psi::KarlinBlk;
 use crate::report::db_subject::ParsedSubject;
@@ -544,16 +544,16 @@ impl<'s> RoundResults<'s> {
 
 /// What the round driver hands a round's call (`PsiRoundIo`), whose state before the round is
 /// `state`: `group_first` whether its query is its batch's first, `extra_result` whether the call
-/// is not the round's first result of the batch (`PsiRoundIo::extra_result`), `cdd_query`
-/// deltablast's query of its PSSM's Bioseq, `first_round_ancillary` round 1's ancillary data from
-/// round 2 on.
+/// is not the round's first result of the batch (`PsiRoundIo::extra_result`), `pssm_query` the
+/// record of the next PSSM's query where it is not the round's record (`PsiRoundIo::pssm_letters`),
+/// `first_round_ancillary` round 1's ancillary data from round 2 on.
 fn round_io(
     args: &ResolvedBlastpArgs,
     plan: &PsiRoundPlan,
     state: &IterationState,
     group_first: bool,
     extra_result: bool,
-    cdd_query: Option<&FastaRecord>,
+    pssm_query: Option<&FastaRecord>,
     first_round_ancillary: Option<PssmAncillary>,
 ) -> PsiRoundIo {
     PsiRoundIo {
@@ -566,7 +566,7 @@ fn round_io(
             .and_then(|psi| psi.query_seq_loc_id().cloned()),
         silent: args.delta.is_some() && plan.num_iterations == 1,
         extra_result,
-        pssm_letters: cdd_query.map(|query| query.seq().to_vec()),
+        pssm_letters: pssm_query.map(|query| query.seq().to_vec()),
         first_round_ancillary,
         outcome: std::sync::Mutex::new(None),
     }
@@ -1750,6 +1750,16 @@ fn run_queries(
             let mut first_round_ancillary = None;
             let mut first_round_alignments = false;
             let mut last_candidate = None;
+            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-165
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:126-142
+            // A query that repeats an earlier record's ids (`RepeatQuery`; psiblast searches one
+            // read within that record's letters) makes its next PSSMs of that record's whole
+            // letters, the Bioseq that the scope finds for the id, whose columns past the query's
+            // interval its search does not read (NCBI BLAST+ 2.17.0, probe 5 of line RG-KB item
+            // 7d: `-num_iterations 2 -outfmt 5`, round 2's kappa is that of the earlier record's
+            // PSSM).
+            let scope_first = QueryScopes::repeat(batches.query_scopes.as_ref(), query)
+                .map(|repeat| &query_records[repeat.first_input]);
             while state.go() {
                 let round = state.number();
                 let outcome = match round_one.take() {
@@ -1820,7 +1830,7 @@ fn run_queries(
                                 &state,
                                 group_first,
                                 result_index > 0,
-                                cdd_query.as_ref(),
+                                cdd_query.as_ref().or(scope_first),
                                 first_round_ancillary.filter(|_| round >= 2),
                             );
                             // The library's records of the round (`FormatObserver::round_begin`):

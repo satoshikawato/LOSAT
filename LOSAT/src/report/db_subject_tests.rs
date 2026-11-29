@@ -5541,6 +5541,7 @@ fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_
             found: Some(FoundInstead::Sequence(seq(5))),
             gives: Some(seq(5)),
             gives_keys: Some(h_keys),
+            gives_build: GivenBuild::Bioseq,
             ..Default::default()
         });
     let parsed = |key: usize| match key {

@@ -573,6 +573,9 @@ pub(crate) fn post_line_in(
     let length = |part: Option<&str>| part.map_or(0, |part| part.len() + 3);
     let mut header = Vec::with_capacity(severity.len() + length(id) + length(prefix));
     header.extend_from_slice(severity);
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:5751-5752
+    // An empty prefix is none (an application that sets none, as blast_formatter).
+    let prefix = prefix.filter(|prefix| !prefix.is_empty());
     for (part, open, close) in [(id, b'(', b')'), (prefix, b'[', b']')] {
         if let Some(part) = part {
             header.push(open);

@@ -103,7 +103,9 @@ pub(crate) fn format_archive(
         opened: None,
         formatter_options: None,
         psi_step: Ok(0),
-        taxdb: TaxdbRun::default(),
+        // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:499-506
+        // blast_formatter sets no diagnostic prefix: its posts of the taxonomy database have none.
+        taxdb: TaxdbRun::running(""),
         subject_index: std::cell::Cell::new(0),
         buf: Vec::new(),
     };

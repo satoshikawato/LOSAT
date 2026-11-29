@@ -6931,7 +6931,8 @@ fn unordered_boundary_misses(held_last: bool, loads: UnorderedLoads) -> (usize, 
 
 impl TaxdbRun {
     /// The run of the application `app` (NCBI's lower-case name), whose posts all carry its
-    /// prefix, also where the search it runs is another program's.
+    /// prefix, also where the search it runs is another program's; an empty `app`, one that sets
+    /// no prefix (blast_formatter), whose posts carry none (`ncbi_exception::post_line`).
     pub(crate) fn running(app: &'static str) -> Self {
         TaxdbRun {
             app: Some(app),

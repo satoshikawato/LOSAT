@@ -699,6 +699,8 @@ fn lookup_matrix_score(matrix: ScoringMatrix, query: usize, subject: usize) -> i
 /// zero hits after its overflow (the AVX2 tail of the fused loop reads 16 bytes from a hit list's
 /// start); the padding is in no count, `longest_chain` or presence bit.
 pub struct BlastAaLookupTable<C: XCell = BackboneCell> {
+    // No NCBI counterpart: optional shared index of the experimental event representation.
+    pub(crate) x_pair: Option<std::sync::Arc<super::x_pair_seed::PairLookup>>,
     pub backbone: Vec<C>,
     pub overflow: Vec<C::Hit>,
     // Presence vector: PV_ARRAY_TYPE = Uint4
@@ -2607,6 +2609,7 @@ fn build_lookup_from_prepared(
 
     (
         BlastAaLookupTable {
+            x_pair: super::x_pair_seed::build(&concat_query, &lookup_locations, threshold, matrix, word_length),
             backbone,
             overflow,
             pv,

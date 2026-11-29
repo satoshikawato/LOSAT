@@ -8487,3 +8487,96 @@ X-drop DP capture and replay (diagnostics, not part of the strict set):
   `w128_replay_captured_problems` does the same for the 128-bit and the DPW128 kernels
   only and also runs in the wasm32-wasip1 test build (the libtest `.wasm` under a WASI host such
   as Node's `wasi` module with a root preopen), which times the simd128 kernels.
+
+
+### Prepared BLASTP composition experiment (2026-11-29; disabled by default)
+
+`LOSAT_X_PREPARED_COMPO=1` enables a bounded handoff of the existing BLASTP
+Newton prefetch's exact preparation and Newton output to `Blast_AdjustScores`.
+Unset or `=0` runs the previous preparation and exact lookup. This is an
+unaccepted experiment; no speed or general parity claim is made by its presence.
+It is not added to `STRICT_SET` and does not replace the current default.
+
+The producer is BLASTP's first composition adjustment per prefetched match.
+The handoff compares both full amino-acid probability arrays by `f64::to_bits`,
+true-AA counts, both range lengths, adjustment mode, matrix kind,
+position-based flag, workspace joint probabilities and both standard-frequency
+arrays. It caches no p-value or final score matrix: p-value, error propagation,
+current matrix conversion/rounding, failed-Newton scaling, HSP containment,
+heap admission, and final matrix state stay at their original calls. A mismatch
+consumes nothing and executes the previous calculation. There is no runtime
+shadow comparison.
+
+Each worker retains at most 64 inputs/results in one group; construction and
+retention have a conservative accounted bound of 512 KiB, excluding the already
+existing Newton solver scratch and allocator metadata. A new group discards the
+old group's leftovers before allocation. The retained state contains no sequences,
+HSP lists, or database-sized material. Unsupported/over-limit preparations are
+computed by the original path at the normal call. This bound is not process RSS.
+
+`LOSAT_PREPARED_TIMING=1` is set by the experiment's separate diagnostic runs
+and is read directly once. It works in the ordinary release binary. It prints
+one `[PREPARED_COMPO]` line at command completion with the enable flag and
+integer counters `built`, `hits`, `misses`, `declined`, `dropped`, `max_entries`,
+`max_bytes`. These counters are zero when the experiment is OFF; phase timings
+remain active on both sides. `max_bytes` is the conservative worst-case allocation
+account, not measured live allocator bytes or RSS. Positive `hits` is the live
+reuse proof. `declined` counts preparations skipped for size, changed context or
+no constrained-Newton problem, not search candidates removed. `dropped` counts
+unconsumed ready results discarded at the next producer batch; tail leftovers at
+process exit are not counted there.
+
+Every phase has integer `<phase>_ns` and `<phase>_calls` fields. They sum worker
+wall-clock intervals, not an elapsed critical path. These intervals are restricted
+to BLASTP redo/prefetch scopes, are inclusive, and must not be summed blindly:
+
+- `prefetch_prepare`: building matches/ranges/compositions and Newton inputs;
+  includes its `range` and `input` children.
+- `redo_prepare`: incoming alignment list and callback setup in real postprocessing.
+- `range`: range copying, near-identical work and SEG/cache access on both paths.
+- `adjust`: the real adjustment call; includes `lookup`, `prefix`, and its
+  original input preparation, scalar Newton fallback and matrix conversion.
+- `lookup`: full exact-key lookup on both sides (original Newton-result lookup
+  with OFF, prepared-key lookup with ON, and original lookup after an ON miss).
+- `prefix`: gathered probabilities, pair p-value and adjustment-rule selection
+  at the real call; a prepared hit uses the stored arrays and rule.
+- `input`: `x_newton_input` during prefetch, and original pseudocount/q/x
+  preparation at a real call. The former includes rule selection.
+- `newton`: complete batched solves, including tails, plus exact scalar misses.
+  This includes work omitted by the older `COMPO_NS` diagnostic.
+- `matrix`: final target-frequency conversion and rounding, or scaling matrix
+  materialization, with the current matrix information.
+- `redo_dp`: the complete gapped redo alignment, including traceback recovery.
+- `trace_walk`: the SIMD DP kernel's edit-script walk, a child of `redo_dp`.
+  Scalar fallback trace walks remain in `redo_dp` and have no separate child timer.
+- `edit_copy`: conversion of the SIMD script to `GapEditOp`, a `redo_dp` child.
+- `handoff`: bounded prepared-batch vector allocation and ownership transfer,
+  excluding the Newton solve; empty-group bookkeeping can also appear.
+
+Formal timing runs leave `LOSAT_PREPARED_TIMING` unset. The narrow unit filter is
+`prepared_compo_` (four tests); the exact live-output gate also checks positive
+ON reuse and byte-identical OFF/ON output. Native and serial WASI run the same
+four tests. The existing Newton lane/reference tests remain applicable.
+
+
+### Occupied-pair seed experiment (2026-11-29)
+
+`LOSAT_X_PAIR_JOIN=1` opts ordinary BLOSUM62 word-3/window-40 scans into the shared
+occupied-pair representation. It is OFF by default on this experimental branch.
+Hard/lead-mask walks, unsupported domains, and bounded uncommitted-block failures
+keep the existing Rust scanner. The original lookup remains allocated for fallback.
+
+With `LOSAT_TIMING=1`, `[PAIR_BUILD]` records index build time/payload/reservations,
+and `[PAIR_JOIN]` records per-mode successful/fallback blocks, original-hit counts
+for each category, unique retained endpoints, trie work, scan time and scratch payload.
+These are separate diagnostic runs, never formal performance timings.
+
+`LOSAT_PAIR_PROFILE=1` additionally enumerates the unchanged original hit stream
+without changing search state. `[PAIR_PROFILE]` reports raw/nonisolated counts;
+it declines census scratch above 2^20 ring cells. A missing census is unavailable
+data, not zero work. It must be absent in formal runs.
+
+Index reservation caps describe additional payload, not process RSS. Successful
+block reach is required to attribute any performance to this engine. Stale diagonal
+cells need not match at subject end; observable extension calls, HSPs and the next
+subject must match. See `experiments/pair_join_20261129/README.md` for scope.

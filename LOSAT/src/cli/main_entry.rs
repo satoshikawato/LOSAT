@@ -519,6 +519,8 @@ fn run_main_entry() -> Result<()> {
     crate::utils::xstats::print();
     crate::core::composition_adjustment::adjust_scores::x_adjmemo_print_stats();
     crate::core::composition_adjustment::adjust_scores::x_newtonexact_print_stats();
+    // No NCBI counterpart: the shared pair-seed experiment prints one diagnostic record here.
+    crate::algorithm::tblastx::lookup::x_pair_seed::print_summary();
     crate::algorithm::tblastx::x_seed_bucket::print_summary();
     crate::algorithm::tblastx::blast_engine::x_pair_par_print_summary();
     crate::algorithm::tblastx::blast_engine::x_seed_release_print_summary();

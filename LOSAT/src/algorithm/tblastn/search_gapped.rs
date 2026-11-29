@@ -1397,7 +1397,7 @@ fn x_preliminary_protein_hsps_by_unit<
             })
         } else {
             match (score.x_walks(), two_hit.x_ungap_matrix()) {
-                (Some(walks), _) => x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
+                (Some(walks), _) => x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
                     two_hit.x_pairs_bf_walks(
@@ -1409,7 +1409,7 @@ fn x_preliminary_protein_hsps_by_unit<
                         hits,
                     )
                 }),
-                (None, None) => x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
+                (None, None) => x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
                     // The two-hit loop of the units without a branch on the common outcomes
@@ -1419,7 +1419,7 @@ fn x_preliminary_protein_hsps_by_unit<
                 // Another matrix's byte-table walks (`XTwoHit::x_pairs_bf_of`), in a scan of its own
                 // so that BLOSUM62's keeps its code.
                 (None, Some(table)) => {
-                    x_scan_unit(&plan, unit, x_residues, x_lead, pairs, |filled| {
+                    x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
                         #[cfg(test)]
                         probe_seeds(unit, frame.frame, chunk_offset, filled);
                         two_hit.x_pairs_bf_of(
@@ -3549,3 +3549,4 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
 #[cfg(test)]
 #[path = "search_gapped_tests.rs"]
 mod tests;
+

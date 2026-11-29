@@ -1323,6 +1323,7 @@ impl XPairLutQuery {
                     q_max,
                     rank,
                     table: BlastAaLookupTable {
+                        x_pair: None,
                         backbone: table.backbone,
                         overflow: table.overflow,
                         pv: table.pv,
@@ -1346,3 +1347,4 @@ impl XPairLutQuery {
 #[cfg(test)]
 #[path = "x_pair_lut_wide_tests.rs"]
 mod tests;
+

@@ -1,0 +1,200 @@
+name: Experimental NCBI-exact pair join and prepared composition
+
+on:
+  push:
+    branches: [experiment/ncbi-pair-join-20261129]
+    paths:
+      - .github/workflows/experimental-pair-join.yml
+      - experiments/pair_join_20261129/**
+      - LOSAT/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: losat-pair-join-experiment-20261129
+  cancel-in-progress: false
+
+env:
+  BASELINE_SHA: 991cde25ce07dae44f038ca0ea3836558962dcfe
+  CARGO_INCREMENTAL: "0"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  LC_ALL: C
+  LANG: C
+  TZ: UTC
+  NODE_NO_WARNINGS: "1"
+
+jobs:
+  native_gate:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-pair-join-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      seed_eligible: ${{ steps.gate.outputs.seed_eligible }}
+      redo_eligible: ${{ steps.gate.outputs.redo_eligible }}
+      candidate_binary_sha256: ${{ steps.gate.outputs.candidate_binary_sha256 }}
+    steps:
+      - name: Exact reviewed candidate and fixed-baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Repository Rust version and formatter
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Native unit dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-pair-join-20261129-v1
+          shared-key: native-unit
+          workspaces: LOSAT -> ../targets/pair-native-unit
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Ordinary release and exact executable cache for dependent job
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-pair-join-20261129-v1
+          shared-key: candidate-release
+          key: ${{ github.sha }}
+          workspaces: LOSAT -> ../targets/pair-native-command
+          cache-directories: binaries/candidate
+          cache-workspace-crates: true
+          cache-bin: false
+      - name: Unit event/state gates and normal plus diagnostic CLI parity
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/native-gate
+          flock "$RUNNER_TEMP/losat-pair-oracle.lock" \
+            python3 experiments/pair_join_20261129/ci_pair_gates.py \
+            --target native --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/native-gate"
+      - name: Preserve native text evidence even after failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-pair-native-${{ github.sha }}
+          path: evidence/native-gate/
+          if-no-files-found: error
+          retention-days: 1
+
+  wasm_gate:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-pair-join-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      seed_eligible: ${{ steps.gate.outputs.seed_eligible }}
+      redo_eligible: ${{ steps.gate.outputs.redo_eligible }}
+    steps:
+      - name: Same committed source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Serial WASI with repository SIMD flags
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+      - name: Existing command-WASI Node runner
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.21.0
+      - name: Serial WASI test and command dependency caches
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-pair-join-20261129-v1
+          shared-key: wasm-gates
+          workspaces: |
+            LOSAT -> ../targets/pair-wasm-unit
+            LOSAT -> ../targets/pair-wasm-command
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Shared-core units and four-mode live NCBI comparisons
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/wasm-gate
+          flock "$RUNNER_TEMP/losat-pair-oracle.lock" \
+            python3 experiments/pair_join_20261129/ci_pair_gates.py \
+            --target wasm --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/wasm-gate"
+      - name: Preserve serial WASI text evidence even after failure
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-pair-wasm-${{ github.sha }}
+          path: evidence/wasm-gate/
+          if-no-files-found: error
+          retention-days: 1
+
+  formal:
+    needs: [native_gate, wasm_gate]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      github.ref == 'refs/heads/experiment/ncbi-pair-join-20261129' &&
+      needs.native_gate.result == 'success' && needs.wasm_gate.result == 'success' &&
+      ((needs.native_gate.outputs.seed_eligible == 'true' && needs.wasm_gate.outputs.seed_eligible == 'true') ||
+       (needs.native_gate.outputs.redo_eligible == 'true' && needs.wasm_gate.outputs.redo_eligible == 'true'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Same committed candidate and baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Same Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Read the native hard gate and admission evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-pair-native-${{ github.sha }}
+          path: prior-gates/native
+      - name: Read the WASI hard gate and admission evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-pair-wasm-${{ github.sha }}
+          path: prior-gates/wasm
+      - name: Restore exact native executable and compiled dependencies without overwriting cache
+        id: candidate-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-pair-join-20261129-v1
+          shared-key: candidate-release
+          key: ${{ github.sha }}
+          workspaces: LOSAT -> ../targets/pair-native-command
+          cache-directories: binaries/candidate
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: false
+      - name: Fixed baseline build and quiet full-CLI ablation after all hard gates
+        env:
+          BUILD_CACHE_HIT: ${{ steps.candidate-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/formal
+          flock "$RUNNER_TEMP/losat-pair-oracle.lock" \
+            python3 experiments/pair_join_20261129/ci_pair_formal.py \
+            --repo "$GITHUB_WORKSPACE" --evidence "$GITHUB_WORKSPACE/evidence/formal" \
+            --native-gate "$GITHUB_WORKSPACE/prior-gates/native" \
+            --wasm-gate "$GITHUB_WORKSPACE/prior-gates/wasm"
+      - name: Preserve raw timings, preparation costs, memory and exact comparisons
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-pair-formal-${{ github.sha }}
+          path: evidence/formal/
+          if-no-files-found: error
+          retention-days: 1

@@ -472,6 +472,7 @@ impl XPairLutQuery {
                 q_max,
                 rank,
                 table: BlastAaLookupTable {
+                    x_pair: crate::algorithm::tblastx::lookup::x_pair_seed::build(concat_query, locations, threshold, matrix, word_length),
                     backbone,
                     overflow,
                     pv,
@@ -527,6 +528,7 @@ impl XPairLutQuery {
         } = self.prepared;
         (
             BlastAaLookupTable {
+                x_pair: None,
                 backbone: Vec::new(),
                 overflow: Vec::new(),
                 pv: vec![0u32; (backbone_size >> PV_ARRAY_BTS) + 1],
@@ -737,3 +739,4 @@ pub(crate) fn x_assert_same_contexts_as(
 #[cfg(test)]
 #[path = "x_pair_lut_tests.rs"]
 mod tests;
+

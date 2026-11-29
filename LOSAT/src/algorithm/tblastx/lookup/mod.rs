@@ -181,3 +181,7 @@ pub(crate) use backbone::x_reference_table_from_prepared;
 
 #[cfg(test)]
 mod lookup_tests;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-606
+// Shared occupied-pair scanner adapter, explicitly opt-in.
+pub(crate) mod x_pair_seed;

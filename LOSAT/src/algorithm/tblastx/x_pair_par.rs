@@ -2717,7 +2717,8 @@ impl<M: TbxScore> XPairPar<M> {
         // EXPERIMENT (LOSAT_X_TBXEXTBATCH): the batched extensions (x_tbx_extbatch.rs), without
         // the probes, for the subjects of its rule (`x_tbx_extbatch::active`: the window leaves
         // room for its pending marks and a unit's query-group span reaches the switch's value).
-        if x_unit_probe::mode() == 0
+        if !self.groups.iter().any(|group| group.lookup.x_pair.is_some())
+            && x_unit_probe::mode() == 0
             && x_tbx_extbatch::active(
                 inp.window,
                 inp.wordsize,
@@ -3186,6 +3187,26 @@ impl<M: TbxScore> XPairPar<M> {
             sc: self.sc,
             query_batch: inp.query_batch(),
         };
+
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-607
+        // A unit has a fresh table and a monotone complete chunk. Replay the retained
+        // endpoints through its existing consumer; the compact LUT keeps its rank map.
+        crate::algorithm::tblastx::lookup::x_pair_seed::profile(
+            3, sub, &group.rank, subject, chunk.length, window,
+        );
+        if crate::algorithm::tblastx::lookup::x_pair_seed::scan(
+            3, sub, &group.rank, subject, chunk.length, window, |q, s| {
+                let cell = cells.cell(q, s);
+                probe.at(cell, s);
+                let outcome = x_hit::<S, P, _, SENT>(
+                    &mut scratch.diag[cell], q, s, &h, init_hsps, probe,
+                );
+                probe.hit(outcome, window);
+            },
+        ) {
+            probe.unit_end();
+            return;
+        }
 
         let base_seq_ranges: [(i32, i32); 1] = [(0, chunk.length as i32)];
         let scan_interiors = tblastx_scan_interiors(chunk.length, None);
@@ -3660,6 +3681,7 @@ fn build_tables(lookup: &BlastAaLookupTable, bounds: &[i32]) -> Vec<XGroup> {
         .into_iter()
         .map(|b| {
             let lookup = BlastAaLookupTable {
+                x_pair: None,
                 backbone: b.backbone,
                 overflow: b.overflow,
                 pv: b.pv,

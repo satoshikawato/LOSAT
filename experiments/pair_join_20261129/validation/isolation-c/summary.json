@@ -1,0 +1,49 @@
+{
+  "candidate_scope": "finite isolated-hit-removal theorem; does not execute new Rust index or certify full BLAST output",
+  "cases": 42752,
+  "context_boundary_cases": 16,
+  "domain": "w3; monotone unique hits; same original within-subject order; ring>=query span+window; complete subject; no chunks or wrapping",
+  "extended_barriers_observed": 21806,
+  "extracted_function_sha256": {
+    "Blast_ExtendWordExit": "f485d24990ae6f2f73e59b8bd4c7d8953ffa683730faf234b362fdd743e10d59",
+    "s_BlastAaExtendLeft": "87f87dc3622fb0f68e73136570d4dfcd783f1db94a8411e10a11b771366af98d",
+    "s_BlastAaExtendRight": "643a436fc19dfc1648e4485580c3875d1f623e865a29d9ed2f9f0c8ab9457310",
+    "s_BlastAaExtendTwoHit": "2aa30d48b50db80d9aba3bea3a4ad19330890ca08cb6a1ce19a28a20c8970f2c",
+    "s_BlastAaWordFinder_TwoHit": "09fab364fc0b159c1cdcb7f7920b063bcf163c2971cbeb5a29626b36d949bbff",
+    "s_BlastDiagClear": "8bdb2a3a267f024d49136ab57dd0ada078ce567ed1f64a26e5891a76c1304988",
+    "s_BlastPSSMExtendLeft": "6af80060bfde4af99306561d4bf2f022581ebb8893ba6f412d65dbfbe89fc9f3",
+    "s_BlastPSSMExtendRight": "e30bf6e1fa57613e4a3fcf95767313ae77666be713c5f869920e247a8b184670"
+  },
+  "fixtures": "all 2048 subsets of eleven boundary positions x five windows x three sequences; 12000 random streams; context/alias/offset-clear fixtures; every case followed by an unfiltered next subject",
+  "formal_performance_measurement": false,
+  "full_ncbi_parity": false,
+  "generated_c_sha256": "7cf8648e2ff5c27d5ccc2dfe77acb5ea20945ac7cc9befe3780223a00f940a75",
+  "harness_sha256": "f89796fbb7755490ea768b74ea8074c0e120af3e265914429725801fab6b4e6a",
+  "input_hits": 3303046,
+  "next_subject_comparisons": 42752,
+  "offset_clear_cases": 925,
+  "ordered_candidate_arguments": 877409,
+  "ordered_hsps": 60117,
+  "overlap_negative_control": "detected",
+  "reference_files": [
+    {
+      "path": "/workspace/scratch/f29384e14cff/tile_join_prototype/reference/ncbi_af393bc_aa_ungapped.c",
+      "sha256": "9eb8d6f3e2894e574705c1b56ff3955137fcdee7cb41fc7978325ff378610737"
+    },
+    {
+      "path": "/workspace/scratch/f29384e14cff/tile_join_prototype/reference/ncbi_af393bc_blast_extend.c",
+      "sha256": "896c5952074c81faacb5aa1b1707f0108298fa46c8537aad8951c018641c1992"
+    },
+    {
+      "path": "/workspace/scratch/f29384e14cff/tile_join_prototype/matrix28.h",
+      "sha256": "3c91b6f664472ccd1e9463004c9c0887f4e99e293123f626829a64c2d421555c"
+    }
+  ],
+  "removed_isolated_hits": 2866482,
+  "ring_alias_cases": 16,
+  "rust_candidate_executed": false,
+  "source_revision": "af393bc9ff24bdd0ac77a8d88a8adf66c887cacb",
+  "source_scope": "unchanged original official C consumer/extension/subject-exit functions, test-only feed and trace mocks",
+  "stale_cell_differences_allowed": 1637293,
+  "status": "pass"
+}

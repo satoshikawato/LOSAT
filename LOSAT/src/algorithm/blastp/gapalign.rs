@@ -1581,6 +1581,10 @@ fn align_ex_protein(
         // the script; `XTrace`)
         scratch.fast.x_trace_release();
         if let Some(r) = fast {
+            // No NCBI counterpart: the edit-script representation copy, nested in redo DP timing.
+            let edit_timer = crate::core::composition_adjustment::adjust_scores::x_prepared_compo::Timer::start(
+                crate::core::composition_adjustment::adjust_scores::x_prepared_compo::Phase::EditCopy,
+            );
             let ops: Vec<GapEditOp> = scratch
                 .fast
                 .ops
@@ -1591,6 +1595,7 @@ fn align_ex_protein(
                     _ => GapEditOp::Sub(n),
                 })
                 .collect();
+            drop(edit_timer);
             if r.fence_hit {
                 *fence_hit = true;
             }

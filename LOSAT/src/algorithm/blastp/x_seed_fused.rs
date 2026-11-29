@@ -1130,6 +1130,20 @@ pub fn x_bp_hit_bf_print_summary() {
 // hard chunk shorter than the word).
 pub(super) use crate::algorithm::common::diag_entry::x_test_hit;
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:42-65,162-173
+// No wrapping or nearby ring aliases are admitted by the experimental representation.
+fn x_pair_domain<K: XCell>(
+    lookup: &BlastAaLookupTable<K>, length: usize, mask: i32, offset: i32,
+    window: i32, word_size: i32,
+) -> bool {
+    use crate::algorithm::tblastx::lookup::x_pair_seed as pair;
+    (pair::enabled() || pair::profile_enabled())
+        && pair::fits(lookup.query_length, length, window, word_size)
+        && offset >= window
+        && i64::from(offset) + length as i64 + i64::from(window) < (1i64 << 29)
+        && i64::from(mask) + 1 >= i64::from(lookup.query_length) + i64::from(window)
+}
+
 /// Scans `subject` with `lookup` (two-hit mode) and applies the diagonal test to every word hit
 /// in scan order; `candidate(query_offset, subject_offset, last_hit, diff, entry)` receives each
 /// hit that needs the rest of the test, with its diagonal entry.
@@ -1147,10 +1161,48 @@ pub(crate) fn x_scan_two_hit<K: XCell, F>(
     diag_offset: i32,
     window: i32,
     word_size: i32,
+    candidate: F,
+) where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    x_scan_two_hit_for_subject(true, lookup, subject, subject_length, diag_array,
+        diag_mask, diag_offset, window, word_size, candidate);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+// No NCBI counterpart: an explicit caller guard excludes hard-mask walks, whose
+// later negative chunk lengths can bring stale raw cells back into reach.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn x_scan_two_hit_for_subject<K: XCell, F>(
+    allow_pair: bool,
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    diag_array: &mut [DiagStruct],
+    diag_mask: i32,
+    diag_offset: i32,
+    window: i32,
+    word_size: i32,
     mut candidate: F,
 ) where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-607
+    // The pair representation drops only isolated hits; the ordinary state machine below
+    // still decides every observable extension. The arithmetic guard excludes offset wrap.
+    if allow_pair && x_pair_domain(lookup, subject_length, diag_mask, diag_offset, window, word_size) {
+        crate::algorithm::tblastx::lookup::x_pair_seed::profile(
+            0, lookup, &[], subject, subject_length, window,
+        );
+        if crate::algorithm::tblastx::lookup::x_pair_seed::scan(
+            0, lookup, &[], subject, subject_length, window, |q, s| {
+                let entry = &mut diag_array[((q as i32 - s as i32) & diag_mask) as usize];
+                if let Some((last, diff)) = x_test_hit(entry, s as i32, diag_offset, window, word_size) {
+                    candidate(q as i32, s as i32, last, diff, entry);
+                }
+            },
+        ) { return; }
+    }
     let test = XDiagTest {
         diag_offset,
         window,
@@ -1292,11 +1344,50 @@ pub(crate) fn x_scan_two_hit_with<K: XCell, F>(
     diag_offset: i32,
     window: i32,
     word_size: i32,
+    candidate: F,
+) -> [u64; 4]
+where
+    F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
+{
+    x_scan_two_hit_with_for_subject(true, mode, branch_free, lookup, subject,
+        subject_length, diag_array, diag_mask, diag_offset, window, word_size, candidate)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:162-173
+// No NCBI counterpart: the caller excludes hard-mask walks and diagnostic modes
+// that require literal equality of the otherwise unobservable stale raw cells.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn x_scan_two_hit_with_for_subject<K: XCell, F>(
+    allow_pair: bool,
+    mode: XCellTest,
+    branch_free: bool,
+    lookup: &BlastAaLookupTable<K>,
+    subject: &[u8],
+    subject_length: usize,
+    diag_array: &mut [DiagStruct],
+    diag_mask: i32,
+    diag_offset: i32,
+    window: i32,
+    word_size: i32,
     mut candidate: F,
 ) -> [u64; 4]
 where
     F: FnMut(i32, i32, i32, i32, &mut DiagStruct),
 {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-607
+    if allow_pair && x_pair_domain(lookup, subject_length, diag_mask, diag_offset, window, word_size) {
+        crate::algorithm::tblastx::lookup::x_pair_seed::profile(
+            1, lookup, &[], subject, subject_length, window,
+        );
+        if crate::algorithm::tblastx::lookup::x_pair_seed::scan(
+            1, lookup, &[], subject, subject_length, window, |q, s| {
+                let entry = &mut diag_array[((q as i32 - s as i32) & diag_mask) as usize];
+                if let Some((last, diff)) = x_test_hit(entry, s as i32, diag_offset, window, word_size) {
+                    candidate(q as i32, s as i32, last, diff, entry);
+                }
+            },
+        ) { return [0; 4]; }
+    }
     let test = XDiagTest {
         diag_offset,
         window,

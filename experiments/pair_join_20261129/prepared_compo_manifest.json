@@ -1,0 +1,125 @@
+{
+  "status": "read-only-reviewed; frozen for CI; not yet Rust-compiled or rustfmt-checked",
+  "base_commit": "991cde25 (parent supplied mirror; full SHA in root source manifest)",
+  "unchanged_cbs_source_commit": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+  "files": [
+    {
+      "path": "LOSAT/src/algorithm/blastp/kappa.rs",
+      "baseline_sha256": "43d3b18e6ca1fdcbfcc9e02c31b53605ef0ddd1345287417f293b3ef9ce7278a",
+      "candidate_sha256": "7ad84192cd3d064d4164c09468c9ba9ac9518db38a72020c556a499cfb36897b",
+      "baseline_bytes": 78510,
+      "candidate_bytes": 80183
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/adjust_scores.rs",
+      "baseline_sha256": "c72f659c5c35bb60105c2a0a87cbfa930ba5df51dc8f170e45c81b1516b1462b",
+      "candidate_sha256": "2201036fe54ad6e38f9fa61f66dfbf77dd984dc7e645fdb0c94546279ce2bf87",
+      "baseline_bytes": 90955,
+      "candidate_bytes": 95130
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "baseline_sha256": "e3f7de42f06c4528ff15724effdb11f5eb780cdc039cc1d3580a4481e22a2e3f",
+      "candidate_sha256": "59f0d011f0f135bdaecea82dff1c71d4385179ccb8a1ad28e30370697d89af7b",
+      "baseline_bytes": 57077,
+      "candidate_bytes": 57313
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_prepared_compo.rs",
+      "baseline_sha256": null,
+      "candidate_sha256": "c0528502148a495af337956cf451fea36107717744900bd4978ed7c5aba447d3",
+      "baseline_bytes": 0,
+      "candidate_bytes": 15393
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_prepared_compo_tests.rs",
+      "baseline_sha256": null,
+      "candidate_sha256": "b2ffb39f3069318fd814b288dc9827a91752103e363dc31ce74d15c71cc37934",
+      "baseline_bytes": 0,
+      "candidate_bytes": 11145
+    },
+    {
+      "path": "LOSAT/src/algorithm/blastp/gapalign.rs",
+      "baseline_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+      "candidate_sha256": "c476fd0c89fdc8811a50bea0740937cee073c90ff41c47e7420adbbd7a2f2107",
+      "baseline_bytes": 94436,
+      "candidate_bytes": 94796
+    },
+    {
+      "path": "LOSAT/src/utils/xdrop_simd.rs",
+      "baseline_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+      "candidate_sha256": "f75eaec355680a87fe7c28153347cb2ab200ff5f98e2d711b2cad3360ff8e206",
+      "baseline_bytes": 199478,
+      "candidate_bytes": 199789
+    },
+    {
+      "path": "LOSAT/src/cli/main_entry.rs",
+      "baseline_sha256": "64d544bee761434cbf8a633b715d405f28cbe6d0f837f6064b78d4465452f060",
+      "candidate_sha256": "3135aeec9d0e844baff19bfc01330cf910497334b9aab65c9f035f1cf17a5f2e",
+      "baseline_bytes": 33722,
+      "candidate_bytes": 33886
+    },
+    {
+      "path": "docs/agents/diagnostics.md",
+      "baseline_sha256": "ab3bb6f5eb26d847f3e9a3a51df62faae9576f0c7b713b243aea99bab31e76b3",
+      "candidate_sha256": "c285633fd6dc0d1d49cf3688b073b9b97e70c7214461bac9492f8057e873c5e7",
+      "baseline_bytes": 870232,
+      "candidate_bytes": 874835
+    }
+  ],
+  "patch_sha256": "6d02f92483a718471d4bec25dd8e2f81d339798a9851befe3bdfac04717b47ce",
+  "reference_sources": [
+    {
+      "path": "reference/composition_adjustment.af393bc.c",
+      "repository": "ncbi/ncbi-cxx-toolkit-public",
+      "commit": "af393bc9ff24bdd0ac77a8d88a8adf66c887cacb",
+      "source_path": "src/algo/blast/composition_adjustment/composition_adjustment.c",
+      "github_blob_sha1": "26e9fe55aa4c6dff08d2e72612fc3c3b5dc3ede5",
+      "local_git_blob_sha1": "26e9fe55aa4c6dff08d2e72612fc3c3b5dc3ede5",
+      "sha256": "75fb51d8e0acb1c119f3b1c761a74799b55056fd139b31411e4c438b84177106",
+      "bytes": 58890
+    },
+    {
+      "path": "reference/optimize_target_freq.af393bc.c",
+      "repository": "ncbi/ncbi-cxx-toolkit-public",
+      "commit": "af393bc9ff24bdd0ac77a8d88a8adf66c887cacb",
+      "source_path": "src/algo/blast/composition_adjustment/optimize_target_freq.c",
+      "github_blob_sha1": "e271ecb42c7ab80106db018611e10fb7145505ed",
+      "local_git_blob_sha1": "e271ecb42c7ab80106db018611e10fb7145505ed",
+      "sha256": "6be208912b32ebdebf83bb9eb040220cca8919f313a993a0fa6adce48c23e918",
+      "bytes": 29870
+    },
+    {
+      "path": "reference/redo_alignment.af393bc.c",
+      "repository": "ncbi/ncbi-cxx-toolkit-public",
+      "commit": "af393bc9ff24bdd0ac77a8d88a8adf66c887cacb",
+      "source_path": "src/algo/blast/composition_adjustment/redo_alignment.c",
+      "github_blob_sha1": "4d09c3441c83ba142103440a1e940b1a30238d64",
+      "local_git_blob_sha1": "4d09c3441c83ba142103440a1e940b1a30238d64",
+      "sha256": "11c4592d703a9b241ac687659e1f587ade9742ff3a8491626b9520c03862b37c",
+      "bytes": 64064
+    }
+  ],
+  "pinned_reference_status": "598d8ae6a72b923127ba2fbfaffd48e4c83bfbf4 inaccessible via connector (404); official af393bc owner read; no full-tree identity assertion",
+  "runtime_switch": "LOSAT_X_PREPARED_COMPO=1 (default off)",
+  "diagnostic_switch": "LOSAT_PREPARED_TIMING=1",
+  "unit_filter": "prepared_compo_",
+  "expected_unit_tests": 4,
+  "max_group_entries": 64,
+  "max_accounted_group_bytes": 524288,
+  "local_validation": "No Rust toolchain available; exact tests require native and WASI CI",
+  "independent_review": {
+    "reviewer": "seed_architecture_audit",
+    "result": "no concrete false-key, ownership, fallback or bounded-lifetime defect found; source review only, tests pending",
+    "limitations": [
+      "exact key lookup compares full 400-double mat_b plus a bounded linear entry search; performance unproven",
+      "512 KiB is new group payload bound, not total RSS or solver scratch"
+    ]
+  },
+  "unit_exact_names": [
+    "core::composition_adjustment::adjust_scores::x_prepared_compo::tests::prepared_compo_matches_full_adjustment",
+    "core::composition_adjustment::adjust_scores::x_prepared_compo::tests::prepared_compo_rejects_changed_inputs_before_consumption",
+    "core::composition_adjustment::adjust_scores::x_prepared_compo::tests::prepared_compo_is_bounded_and_consumes_once",
+    "core::composition_adjustment::adjust_scores::x_prepared_compo::tests::prepared_compo_preserves_failed_newton_fallback"
+  ]
+}

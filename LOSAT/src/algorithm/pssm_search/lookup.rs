@@ -314,6 +314,7 @@ fn finalize(
         }
     }
     BlastAaLookupTable {
+        x_pair: None,
         backbone,
         overflow,
         pv,
@@ -335,3 +336,4 @@ fn finalize(
 #[cfg(test)]
 #[path = "lookup_tests.rs"]
 mod tests;
+

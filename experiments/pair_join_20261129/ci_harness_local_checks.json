@@ -1,0 +1,14 @@
+{
+  "status": "pass",
+  "checks": [
+    "Python AST",
+    "fixed native/WASI test names (10 seed + 2 adapter + 4 prepared)",
+    "OFF and both diagnostic records",
+    "duplicate summary rejected",
+    "OFF-path use rejected",
+    "endpoint count overflow rejected",
+    "unrecognized stderr retained"
+  ],
+  "rust_executed": false,
+  "search_executed": false
+}

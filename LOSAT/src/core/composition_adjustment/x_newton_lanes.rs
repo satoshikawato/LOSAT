@@ -1094,6 +1094,10 @@ fn solve_lanes8_plain<O: BorrowMut<NewtonOutput>>(
 // aarch64, batches of `MIN_LANE8_BATCH` or more use eight lanes.
 /// Solves `inputs[i]` into `outputs[i]`.
 pub(crate) fn solve_batch<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outputs: &mut [O]) {
+    // No NCBI counterpart: time the whole batch, including scalar tails, in BLASTP redo only.
+    let _timer = super::adjust_scores::x_prepared_compo::Timer::start(
+        super::adjust_scores::x_prepared_compo::Phase::Newton,
+    );
     let lanes8 = if eight_lanes() {
         Some(HAND_OVER_LANES)
     } else {

@@ -1,0 +1,16 @@
+{
+  "status": "pass",
+  "scope": "Python algorithm transcription; Rust execution still required",
+  "cases": 48,
+  "ordered_endpoint_comparisons": 192,
+  "raw_hits_in_test_oracle": 2336,
+  "retained_hits": 2229,
+  "model_trie_nodes": 184833,
+  "model_key_reads": 1141253,
+  "model_matched_pair_visits": 46189,
+  "source_sha256": {
+    "validation/pair_index_model_check.py": "2ac73a40a7b4f2509cc15a6be703aba81f298623b615780b28605bfcf2e491b4",
+    "candidate/LOSAT/src/algorithm/common/x_pair_join.rs": "c93313ca57f2a51942df0ce1f585cf543bba61da983c1314a1a8e8673aaeb143",
+    "candidate/LOSAT/src/algorithm/common/x_pair_join_tests.rs": "1e041584cd0d21193a866eb2194e70f8da4a983bfdd581226ddc2eabf5fab83a"
+  }
+}

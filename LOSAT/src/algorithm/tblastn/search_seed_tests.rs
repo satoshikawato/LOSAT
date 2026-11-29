@@ -1516,7 +1516,7 @@ fn x_compressed_unit_pairs(plan: &XScanPlan) -> (Vec<(u32, u32)>, Vec<(u32, u32)
     let mut pairs = Vec::new();
     for (unit, (frame_index, chunk, ranges)) in plan.subject.units.iter().enumerate() {
         let residues = &plan.subject.frames[*frame_index].aa_seq[1 + chunk.offset..];
-        x_scan_unit(plan, unit, residues, 0, &mut pairs, |filled| {
+        x_scan_unit(plan, unit, residues, 0, None, &mut pairs, |filled| {
             scanned.extend(filled.iter().map(|pair| (pair.q_off, pair.s_off)));
         });
         for (range_index, &(left, right)) in ranges.iter().enumerate() {
@@ -1797,7 +1797,7 @@ fn x_scan_unit_does_not_scan_a_raised_word_past_the_frame() {
     let calls: Vec<Vec<Vec<(u32, u32)>>> = (0..3)
         .map(|unit| {
             let mut calls = Vec::new();
-            x_scan_unit(&plan, unit, residues, 0, &mut pairs, |filled| {
+            x_scan_unit(&plan, unit, residues, 0, None, &mut pairs, |filled| {
                 calls.push(filled.iter().map(|p| (p.q_off, p.s_off)).collect());
             });
             calls
@@ -1879,7 +1879,7 @@ fn x_scan_unit_of_one_hit_does_not_scan_a_unit_whose_first_range_is_short() {
         if one_hit {
             x_scan_unit_of::<false>(&plan, unit, residues, 0, &mut pairs, &mut on_pairs);
         } else {
-            x_scan_unit(&plan, unit, residues, 0, &mut pairs, &mut on_pairs);
+            x_scan_unit(&plan, unit, residues, 0, None, &mut pairs, &mut on_pairs);
         }
         words
     };
@@ -1975,6 +1975,7 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
             unit,
             &aa_seq[1 + offset - lead..],
             lead,
+            None,
             &mut pairs,
             |filled| {
                 words.extend(filled.iter().map(|p| (p.q_off, p.s_off)));
@@ -2002,3 +2003,4 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     // frame); (19, -6): none; (-8, 20): frame 2 to 27.
     assert_eq!(scan(2, 8), at_chunk(2..=27));
 }
+

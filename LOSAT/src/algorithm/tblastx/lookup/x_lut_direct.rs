@@ -1380,6 +1380,7 @@ fn x_build_direct_in<C: XVec>(
 /// No NCBI counterpart: what a table has besides its backbone, overflow and pv (the fields
 /// `build_lookup_from_prepared` sets from the prepared query).
 struct XTableMeta {
+    x_pair: Option<std::sync::Arc<super::super::x_pair_seed::PairLookup>>,
     frame_bases: Vec<i32>,
     num_contexts: usize,
     query_length: i32,
@@ -1408,6 +1409,7 @@ enum XBuilt {
 impl XTableMeta {
     fn table<C: XCell>(self, vectors: XVectors<C>) -> BlastAaLookupTable<C> {
         BlastAaLookupTable {
+            x_pair: self.x_pair,
             backbone: vectors.backbone,
             overflow: vectors.overflow,
             pv: vectors.pv,
@@ -1504,6 +1506,7 @@ fn x_build_direct_sel(
         })
         .collect();
     let meta = XTableMeta {
+        x_pair: super::super::x_pair_seed::build(&concat_query, &lookup_locations, threshold, matrix, word_length),
         frame_bases,
         num_contexts: contexts.len(),
         query_length,
@@ -2022,6 +2025,7 @@ pub(super) fn x_build_lean_in(
     }
 
     Ok(BlastAaLookupTable {
+        x_pair: super::super::x_pair_seed::build(&concat_query, &lookup_locations, threshold, matrix, word_length),
         backbone,
         overflow,
         pv,
@@ -3011,3 +3015,4 @@ pub(crate) fn x_assert_same_table_as(
 #[cfg(test)]
 #[path = "x_lut_direct_tests.rs"]
 mod tests;
+

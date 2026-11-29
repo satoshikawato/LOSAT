@@ -1,0 +1,25 @@
+[
+  {
+    "command": [
+      "gcc",
+      "-O2",
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/validation/isolation-c/isolation_reference.c",
+      "-o",
+      "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/validation/isolation-c/isolation_reference"
+    ],
+    "returncode": 0,
+    "stdout": "",
+    "stderr": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/validation/isolation-c/isolation_reference.c: In function \u2018s_BlastAaWordFinder_TwoHit\u2019:\n/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/validation/isolation-c/isolation_reference.c:450:41: warning: comparison of integer expressions of different signedness: \u2018Uint4\u2019 {aka \u2018unsigned int\u2019} and \u2018Int4\u2019 {aka \u2018int\u2019} [-Wsign-compare]\n  450 |                 if (query_offset - diff <\n      |                                         ^\n"
+  },
+  {
+    "command": [
+      "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/validation/isolation-c/isolation_reference"
+    ],
+    "returncode": 0,
+    "stdout": "{\"status\":\"pass\",\"cases\":42752,\"input_hits\":3303046,\"removed_isolated_hits\":2866482,\"ordered_candidate_arguments\":877409,\"ordered_hsps\":60117,\"next_subject_comparisons\":42752,\"stale_cell_differences_allowed\":1637293,\"extended_barriers_observed\":21806,\"context_boundary_cases\":16,\"ring_alias_cases\":16,\"offset_clear_cases\":925,\"overlap_negative_control\":\"detected\"}\n",
+    "stderr": ""
+  }
+]

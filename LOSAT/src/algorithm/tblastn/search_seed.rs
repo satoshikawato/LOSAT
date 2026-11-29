@@ -855,9 +855,31 @@ pub(super) fn x_scan_unit(
     unit: usize,
     subject: &[u8],
     lead: usize,
+    pair_window: Option<i32>,
     pairs: &mut Vec<BlastOffsetPair>,
-    on_pairs: impl FnMut(&[BlastOffsetPair]),
+    mut on_pairs: impl FnMut(&[BlastOffsetPair]),
 ) {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-607
+    // Only a monotone complete unit with the ordinary nonwrapping diagonal lifetime is
+    // eligible. Hard/lead-mask walks pass None and keep the original scanner.
+    if let (Some(window), XPlanLookup::Aa(lookup)) = (pair_window, &plan.lookup) {
+        let (_, chunk, ranges) = &plan.subject.units[unit];
+        if lead == 0 && chunk.ncbi_length >= 3 && ranges.as_slice() == [(0, chunk.ncbi_length)] {
+            crate::algorithm::tblastx::lookup::x_pair_seed::profile(
+                2, lookup, &[], subject, chunk.length, window,
+            );
+            pairs.clear();
+            if crate::algorithm::tblastx::lookup::x_pair_seed::scan(
+                2, lookup, &[], subject, chunk.length, window, |q, s| {
+                    pairs.push(BlastOffsetPair { q_off: q, s_off: s });
+                    if pairs.len() >= 4096 { on_pairs(pairs); pairs.clear(); }
+                },
+            ) {
+                if !pairs.is_empty() { on_pairs(pairs); }
+                return;
+            }
+        }
+    }
     x_scan_unit_of::<true>(plan, unit, subject, lead, pairs, on_pairs)
 }
 

@@ -226,6 +226,7 @@ fn the_release_adds_one_to_the_counter_of_its_state() {
 /// A lookup table without entries (every field of the type is public).
 fn empty_lookup() -> BlastAaLookupTable {
     BlastAaLookupTable {
+        x_pair: None,
         backbone: Vec::new(),
         overflow: Vec::new(),
         pv: Vec::new(),
@@ -284,3 +285,4 @@ fn the_holders_are_shared_between_the_threads_of_a_search() {
     fn shared<S: Send + Sync>() {}
     shared::<XSeedBatch>();
 }
+

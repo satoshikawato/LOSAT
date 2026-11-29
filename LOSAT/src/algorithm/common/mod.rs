@@ -32,3 +32,8 @@ pub(crate) mod unknown_matrix;
 pub(crate) mod x_context_table;
 pub(crate) mod x_db_stream;
 pub(crate) mod x_key_walk;
+
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:510-607
+// Experimental event representation; disabled unless explicitly selected.
+pub(crate) mod x_pair_join;

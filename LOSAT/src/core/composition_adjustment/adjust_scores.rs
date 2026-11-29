@@ -16,6 +16,10 @@ use crate::utils::matrix::{protein_score_direct, BLASTAA_SIZE};
 use super::matrix_tables::{self, CompoMatrixData, COMPO_MATRIX_DATA};
 use super::redo_alignment::{BlastCompoAdjustMode, EMatrixAdjustRule};
 
+// No NCBI counterpart: one opt-in group of exact prepared inputs and its separate diagnostics.
+#[path = "x_prepared_compo.rs"]
+pub(crate) mod x_prepared_compo;
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/composition_adjustment/composition_constants.h:39-51
 const COMPO_SCORE_MIN: i32 = i16::MIN as i32;
 pub(crate) const COMPO_NUM_TRUE_AA: usize = 20;
@@ -1456,6 +1460,8 @@ fn scores_std_alphabet(
     row_prob: &[f64; COMPO_NUM_TRUE_AA],
     col_prob: &[f64; COMPO_NUM_TRUE_AA],
 ) -> AdjustedProteinMatrix {
+    // No NCBI counterpart: complete score materialization, including log and rounding.
+    let _timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Matrix);
     let scores = scores_std_alphabet_unrounded(target_freq, matrix_info, row_prob, col_prob);
     scores_std_alphabet_round(&scores, matrix_info)
 }
@@ -1567,6 +1573,8 @@ fn x_adjmemo_record(
 /// Counter summary of the Newton lanes (printed by `main` at exit).
 pub fn x_newtonexact_print_stats() {
     super::x_newton_lanes::print_stats();
+    // No NCBI counterpart: new counters have their own prefix and are not search inputs.
+    x_prepared_compo::print();
 }
 
 // No NCBI counterpart: prints the LOSAT_X_ADJMEMO_STATS counters; it does not change any value NCBI computes.
@@ -1978,14 +1986,19 @@ fn optimize_target_frequencies(
         // No NCBI counterpart: the stored result was computed by the operations of this function on an
         // input with the same bits (q, row and column sums, relative entropy). It does not change any
         // value NCBI computes.
-        if let Some(status) =
-            super::x_newton_lanes::take(x, q, row_sums, col_sums, relative_entropy)
-        {
+        // No NCBI counterpart: measure the existing exact lookup as well as the experiment's
+        // prepared lookup, so OFF/ON comparison includes both forms' key checking cost.
+        let lookup_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Lookup);
+        let stored_status = super::x_newton_lanes::take(x, q, row_sums, col_sums, relative_entropy);
+        drop(lookup_timer);
+        if let Some(status) = stored_status {
             return status;
         }
         // No NCBI counterpart: call counter and timer of the xstats report; it does not change any value NCBI computes.
         let x_t0 = crate::utils::xstats::now();
         crate::utils::xstats::add(&crate::utils::xstats::COMPO_ADJ_CALLS, 1);
+        // No NCBI counterpart: scalar misses are timed as well as the batched solves.
+        let newton_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Newton);
         let status = super::x_newton_exact::optimize_target_frequencies_exact(
             x,
             q,
@@ -1994,6 +2007,7 @@ fn optimize_target_frequencies(
             relative_entropy,
         );
         // No NCBI counterpart: timer of the xstats report; it does not change any value NCBI computes.
+        drop(newton_timer);
         crate::utils::xstats::add_ns(&crate::utils::xstats::COMPO_NS, x_t0);
         return status;
     }
@@ -2141,6 +2155,8 @@ fn composition_matrix_adjust(
     specified_re: f64,
     workspace: &mut BlastCompositionWorkspace,
 ) -> Result<Option<AdjustedProteinMatrix>> {
+    // No NCBI counterpart: one interval per original input preparation, never per matrix cell.
+    let input_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Input);
     let mut row_probs = [0.0; COMPO_NUM_TRUE_AA];
     let mut col_probs = [0.0; COMPO_NUM_TRUE_AA];
     gather_letter_probs(&mut row_probs, query_prob_std);
@@ -2174,6 +2190,7 @@ fn composition_matrix_adjust(
             q[i * COMPO_NUM_TRUE_AA + j] = workspace.mat_b[i][j];
         }
     }
+    drop(input_timer);
     let status = optimize_target_frequencies(
         &mut x,
         COMPO_NUM_TRUE_AA,
@@ -2237,16 +2254,50 @@ pub(crate) fn blast_adjust_scores(
     workspace: &mut BlastCompositionWorkspace,
     calc_lambda: fn(&[f64], i32, i32, f64) -> Result<f64>,
 ) -> Result<Option<BlastAdjustScoresResult>> {
+    // No NCBI counterpart: the original call owns p-value, errors, scaling fallback and matrix
+    // finalization. Only its pure preparation and Newton output may have been computed ahead.
+    let _total = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Adjust);
+    let prepared = x_prepared_compo::take(matrix_info, query_composition, query_length,
+        subject_composition, subject_length, composition_adjust_mode, workspace);
+    blast_adjust_scores_prepared(matrix_info, query_composition, query_length, subject_composition,
+        subject_length, composition_adjust_mode, composition_test_index, workspace, calc_lambda, prepared)
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1439-1530
+// No NCBI counterpart: the optional input was checked in full before this function; None is
+// the unchanged calculation. This entry point also lets unit tests compare both forms directly.
+#[allow(clippy::too_many_arguments)]
+fn blast_adjust_scores_prepared(
+    matrix_info: &BlastMatrixInfo,
+    query_composition: &BlastAminoAcidComposition,
+    query_length: i32,
+    subject_composition: &BlastAminoAcidComposition,
+    subject_length: i32,
+    composition_adjust_mode: BlastCompoAdjustMode,
+    composition_test_index: i32,
+    workspace: &mut BlastCompositionWorkspace,
+    calc_lambda: fn(&[f64], i32, i32, f64) -> Result<f64>,
+    prepared: Option<x_prepared_compo::PreparedCompoAdjust>,
+) -> Result<Option<BlastAdjustScoresResult>> {
+    let _prefix = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Prefix);
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1433-1444
     if query_composition.num_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0
     {
         return Ok(None);
     }
 
-    let mut permuted_query_probs = [0.0; COMPO_NUM_TRUE_AA];
-    let mut permuted_match_probs = [0.0; COMPO_NUM_TRUE_AA];
-    gather_letter_probs(&mut permuted_query_probs, &query_composition.prob);
-    gather_letter_probs(&mut permuted_match_probs, &subject_composition.prob);
+    // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1450-1453
+    // No NCBI counterpart: these are the exact, unmodified gathered probabilities, not the
+    // pseudocounted Newton marginals. The p-value is still calculated here in its original order.
+    let (permuted_query_probs, permuted_match_probs) = if let Some(prepared) = prepared.as_ref() {
+        prepared.probabilities()
+    } else {
+        let mut query = [0.0; COMPO_NUM_TRUE_AA];
+        let mut subject = [0.0; COMPO_NUM_TRUE_AA];
+        gather_letter_probs(&mut query, &query_composition.prob);
+        gather_letter_probs(&mut subject, &subject_composition.prob);
+        (query, subject)
+    };
 
     let pvalue_for_this_pair = if composition_test_index > 0 {
         Some(compute_pair_composition_pvalue(
@@ -2257,7 +2308,9 @@ pub(crate) fn blast_adjust_scores(
         None
     };
 
-    let mut matrix_adjust_rule = if matrix_info.position_based
+    let mut matrix_adjust_rule = if let Some(prepared) = prepared.as_ref() {
+        prepared.rule()
+    } else if matrix_info.position_based
         || composition_adjust_mode == BlastCompoAdjustMode::CompositionBasedStats
     {
         EMatrixAdjustRule::CompoScaleOldMatrix
@@ -2271,6 +2324,7 @@ pub(crate) fn blast_adjust_scores(
             composition_adjust_mode,
         )?
     };
+    drop(_prefix);
     if matrix_adjust_rule != EMatrixAdjustRule::CompoScaleOldMatrix {
         // EXPERIMENT (LOSAT_X_ADJMEMO_STATS): how often the same inputs recur
         // (a memo of the adjusted matrix would be exact: the function is pure).
@@ -2278,17 +2332,25 @@ pub(crate) fn blast_adjust_scores(
         // No NCBI counterpart: LOSAT_X_ADJMEMO_STATS counts how many times the call that follows (the port of
         // `Blast_CompositionMatrixAdj`) is made and with how many distinct inputs; it does not change any value NCBI computes.
         x_adjmemo_record(query_composition, subject_composition, matrix_adjust_rule);
-        if let Some(adjusted_matrix) = composition_matrix_adjust(
-            matrix_info,
-            matrix_adjust_rule,
-            query_composition.num_true_amino_acids,
-            subject_composition.num_true_amino_acids,
-            &query_composition.prob,
-            &subject_composition.prob,
-            20,
-            K_FIXED_RE_BLOSUM62,
-            workspace,
-        )? {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1390-1408,1501-1525
+        // No NCBI counterpart: success installs the stored final iterate and uses the original
+        // score converter; a failed Newton solve reaches the same scaling fallback below.
+        let adjusted_matrix = if let Some(prepared) = prepared {
+            prepared.finish(matrix_info, workspace)
+        } else {
+            composition_matrix_adjust(
+                matrix_info,
+                matrix_adjust_rule,
+                query_composition.num_true_amino_acids,
+                subject_composition.num_true_amino_acids,
+                &query_composition.prob,
+                &subject_composition.prob,
+                20,
+                K_FIXED_RE_BLOSUM62,
+                workspace,
+            )?
+        };
+        if let Some(adjusted_matrix) = adjusted_matrix {
             // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1519-1521
             return Ok(Some(BlastAdjustScoresResult {
                 matrix_adjust_rule,
@@ -2347,6 +2409,8 @@ pub(crate) fn x_newton_input(
     workspace: &BlastCompositionWorkspace,
     shared_q: &mut Option<super::x_newton_lanes::NewtonQ>,
 ) -> Option<super::x_newton_lanes::NewtonInput> {
+    // No NCBI counterpart: input construction during prefetch, including rule selection.
+    let _input_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Input);
     if query_composition.num_true_amino_acids == 0 || subject_composition.num_true_amino_acids == 0
     {
         return None;
@@ -2469,6 +2533,8 @@ fn build_scaled_square_matrix(
     col_prob: &[f64; COMPO_LARGEST_ALPHABET],
     lambda_ratio: f64,
 ) -> AdjustedProteinMatrix {
+    // No NCBI counterpart: the scaling fallback's matrix materialization.
+    let _timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Matrix);
     let scaled_lambda = matrix_info.ungapped_lambda / lambda_ratio;
     let mut scores = matrix_info.start_freq_ratios;
     freq_ratio_to_score_square(

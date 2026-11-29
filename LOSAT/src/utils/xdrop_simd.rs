@@ -4206,6 +4206,10 @@ mod kernel {
     /// its own: one call per traceback, so the vector kernels do not hold its state.
     #[inline(never)]
     unsafe fn walk<const NIB: bool>(sc: &mut XdropScratch, a_off: usize, b_off: usize) {
+        // No NCBI counterpart: time the existing script walk only inside BLASTP redo's scope.
+        let _timer = crate::core::composition_adjustment::adjust_scores::x_prepared_compo::Timer::start(
+            crate::core::composition_adjustment::adjust_scores::x_prepared_compo::Phase::TraceWalk,
+        );
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-726
         // the script bits of the rows: NCBI bytes, or four-bit codes (`NIB`, `LOSAT_X_DPNIBBLE`); the
         // walk below runs on the codes themselves, so a step reads its cell with no table between

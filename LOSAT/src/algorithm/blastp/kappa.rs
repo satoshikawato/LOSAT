@@ -16,6 +16,7 @@ use crate::algorithm::tblastx::lookup::QueryContext;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
 use crate::core::blast_seg::{SegMasker, SegParams};
+use crate::core::composition_adjustment::adjust_scores::x_prepared_compo;
 use crate::core::composition_adjustment::adjust_scores::{
     blast_overall_p_value, read_aa_composition, x_newton_input, AdjustedProteinMatrix,
     BlastCompositionWorkspace,
@@ -599,6 +600,8 @@ fn redo_preliminary_blastp_hit(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1914-1944
+    // No NCBI counterpart: the whole redo alignment, including trace recovery; trace has a child interval.
+    let redo_dp_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::RedoDp);
     let aligned = blast_gapped_alignment_with_traceback_with_scratch(
         query_data.data(),
         subject_data.data(),
@@ -615,6 +618,7 @@ fn redo_preliminary_blastp_hit(
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1760-1764,1943-1946
     // Neither an empty edit script nor fence=true overrides successful status.
+    drop(redo_dp_timer);
     let query_start = aligned.query_start + query_range.begin;
     let query_end = aligned.query_stop + query_range.begin;
     let subject_start = aligned.subject_start + subject_range.begin;
@@ -908,6 +912,8 @@ fn build_subject_range_data(
     params: &BlastRedoAlignParams,
     mut subject_range_cache: Option<&mut BlastpKappaSubjectRangeCache>,
 ) -> BlastRedoRangeResult {
+    // No NCBI counterpart: includes query copy, near-identical test and subject range/SEG lookup.
+    let _range_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Range);
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1677-1709
     let query = build_query_range_data(orig_query, query_range);
     let mut subject_for_near_identical: Option<BlastCompoSequenceData> = None;
@@ -1629,6 +1635,9 @@ where
         });
     }
 
+    // No NCBI counterpart: restricts these new counters to BLASTP redo, including its shared DP calls.
+    let _scope = x_prepared_compo::Scope::enter();
+    let prepare_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::RedoPrepare);
     let incoming_aligns =
         build_incoming_alignment_list(preliminary_hits, redo_align_params.score_divisor);
     let matching_seq = BlastCompoMatchingSequence::new(preliminary_hits[0].s_idx as i32, subject);
@@ -1674,6 +1683,7 @@ where
     // which `Blast_AdjustScores` overwrites), read by `recount_engine_positives`; the call is
     // that of `blast_redo_one_match_with_workspace`, which starts every match with none.
     let mut matrix_state: Option<AdjustedProteinMatrix> = None;
+    drop(prepare_timer);
     let distinct_alignments = redo(
         &incoming_aligns,
         &matching_seq,
@@ -1837,6 +1847,13 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
     {
         return;
     }
+    // No NCBI counterpart: the bounded opt-in batch retains the same pure preparation and
+    // solver result for the actual call; the original HSP, heap and error order stay below.
+    let _scope = x_prepared_compo::Scope::enter();
+    let prepare_timer = x_prepared_compo::Timer::start(x_prepared_compo::Phase::PrefetchPrepare);
+    let mut prepared = x_prepared_compo::enabled().then(|| {
+        x_prepared_compo::BatchBuilder::begin(&redo_align_params.matrix_info, composition_workspace)
+    });
     let query_info = &query_workspace.redo_query_info;
     let mut inputs = Vec::new();
     let mut shared_q = None;
@@ -1897,7 +1914,11 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
         {
             continue;
         }
-        if let Some(input) = x_newton_input(
+        if let Some(prepared) = prepared.as_mut() {
+            prepared.push(&redo_align_params.matrix_info, &query_info.composition, range.query.length,
+                &subject_composition, range.subject.length, redo_align_params.compo_adjust_mode,
+                composition_workspace);
+        } else if let Some(input) = x_newton_input(
             &redo_align_params.matrix_info,
             &query_info.composition,
             range.query.length,
@@ -1910,7 +1931,12 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
             inputs.push(input);
         }
     }
-    crate::core::composition_adjustment::x_newton_lanes::prefetch(inputs);
+    drop(prepare_timer);
+    if let Some(prepared) = prepared {
+        prepared.install();
+    } else {
+        crate::core::composition_adjustment::x_newton_lanes::prefetch(inputs);
+    }
 }
 
 #[cfg(test)]

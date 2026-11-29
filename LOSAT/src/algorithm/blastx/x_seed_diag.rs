@@ -135,7 +135,7 @@ use super::x_seed_scan::XKeptPresence;
 use super::x_ungap_sent::{by_word_size, XSent};
 use super::*;
 use crate::algorithm::blastp::x_seed_fused::{
-    x_cell_test, x_scan_two_hit_with, XCellTest, XContextTable,
+    x_cell_test, x_scan_two_hit_with_for_subject, XCellTest, XContextTable,
 };
 use crate::algorithm::tblastx::lookup::{x_hits_per_cell_hundredths, XCell};
 use std::cell::RefCell;
@@ -710,7 +710,8 @@ fn x_word_finder_fused<K: XCell, S: BxScoring>(
     let length = subject.len().saturating_sub(1);
     let mut hits = Vec::new();
     let counts = x_with_context_table(batch, kept, |contexts| {
-        x_scan_two_hit_with(
+        x_scan_two_hit_with_for_subject(
+                    options.db_mask.is_none() && x_bxdiag_mode() != 2,
             mode,
             true,
             table,
@@ -817,7 +818,8 @@ fn x_word_finder_fused_sent<K: XCell, S: BxScoring, const W: usize>(
         // The candidate closure with the extension `two_hit::<$shadow>`.
         macro_rules! scan {
             ($shadow:literal) => {
-                x_scan_two_hit_with(
+                x_scan_two_hit_with_for_subject(
+                    options.db_mask.is_none() && x_bxdiag_mode() != 2,
                     mode,
                     true,
                     table,

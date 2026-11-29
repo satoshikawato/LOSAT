@@ -6,14 +6,10 @@
 //! (`archive::Run::print`).
 
 use crate::report::archive::read::options::{BuiltOptions, EProgram, Setter};
-use crate::report::blast_xml::filter::{filter_string, WindowMasker};
+use crate::report::blast_xml::filter::{filter_string, WindowMasker, DUST_DEFAULTS, SEG_DEFAULTS};
 
 /// `BLAST_EXPECT_VALUE` (`c++/include/algo/blast/core/blast_options.h:113`).
 const DEFAULT_EXPECT: f64 = 10.0;
-/// `kDustLevel`, `kDustWindow`, `kDustLinker` (`c++/src/algo/blast/core/blast_options.c:46-48`).
-const DUST_DEFAULTS: (i32, i32, i32) = (20, 64, 1);
-/// `kSegWindow`, `kSegLocut`, `kSegHicut` (`c++/src/algo/blast/core/blast_seg.c:45-47`).
-const SEG_DEFAULTS: (i32, f64, f64) = (12, 2.2, 2.5);
 /// `kDefaultRepeatFilterDb` (`c++/src/algo/blast/core/blast_options.c:55`).
 const DEFAULT_REPEAT_DB: &[u8] = b"repeat/repeat_9606";
 

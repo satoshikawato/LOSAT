@@ -1,0 +1,309 @@
+# Diagnostic-only run of the existing release. No search implementation is changed.
+# Keep later candidate CI on this experiment branch to reuse its isolated build cache.
+name: Experimental integrated LOSAT profile
+on:
+  push:
+    branches: [experiment/ncbi-compatible-integrated-20261129]
+    paths:
+      - .github/workflows/experimental-integrated-profile.yml
+permissions:
+  contents: read
+concurrency:
+  group: losat-integrated-experiment-20261129
+  cancel-in-progress: false
+env:
+  BASELINE_SHA: f58753e096b9f7e2d7021c7cec650f79d821eca6
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  LC_ALL: C
+  LANG: C
+  TZ: UTC
+  CARGO_INCREMENTAL: "0"
+jobs:
+  profile:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Checkout experiment workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Checkout exact baseline source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.BASELINE_SHA }}
+          path: baseline
+          persist-credentials: false
+      - name: Repository Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Isolated cache for this experiment and its later candidate comparison
+        id: rust-cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-integrated-20261129-v1
+          shared-key: release-baseline
+          workspaces: baseline/LOSAT -> ../../targets/baseline
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129' }}
+      - name: Build exact release before installing the comparison-only database tool
+        working-directory: baseline/LOSAT
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/targets/baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/evidence"
+          test "$(git rev-parse HEAD)" = "$BASELINE_SHA"
+          git diff --exit-code
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/evidence/baseline-sha.txt"
+          git -C "$GITHUB_WORKSPACE" rev-parse HEAD > "$GITHUB_WORKSPACE/evidence/experiment-sha.txt"
+          rustc -vV > "$GITHUB_WORKSPACE/evidence/rustc.txt"
+          cargo -V > "$GITHUB_WORKSPACE/evidence/cargo.txt"
+          /usr/bin/time -f '%e\t%U\t%S\t%M' -o "$GITHUB_WORKSPACE/evidence/build-time.tsv" \
+            cargo build --release --locked --bin losat
+          sha256sum "$CARGO_TARGET_DIR/release/losat" > "$GITHUB_WORKSPACE/evidence/losat.sha256"
+      - name: Install only official makeblastdb and obtain the genuine Ecoli fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p comparison-tools comparison-inputs evidence
+          curl --fail --location --retry 3 \
+            --output comparison-tools/ncbi.tar.gz \
+            'https://ftp.ncbi.nlm.nih.gov/blast/executables/blast%2B/2.17.0/ncbi-blast-2.17.0%2B-x64-linux.tar.gz'
+          tar -xzf comparison-tools/ncbi.tar.gz -C comparison-tools \
+            'ncbi-blast-2.17.0+/bin/makeblastdb'
+          echo 'c1ffdcf6f15d1d8d75377cc9f37afa42bc9fa06678903bad77c2641e60778fce  comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb' | sha256sum --check
+          curl --fail --location --retry 3 \
+            --output comparison-inputs/Ecoli_K12_MG1655.faa \
+            'https://raw.githubusercontent.com/cdanielmachado/carveme/5b25ce504de41060fb5dbaf4c87e13627c650632/carveme/data/benchmark/fasta/Ecoli_K12_MG1655.faa'
+          echo '295d1df9c925468db10e67919b20e36ac6217b539785b0284544bb83c6c8978f  comparison-inputs/Ecoli_K12_MG1655.faa' | sha256sum --check
+          comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb -version > evidence/makeblastdb-version.txt
+          targets/baseline/release/losat blastp -version > evidence/losat-version.txt
+          sha256sum comparison-tools/ncbi.tar.gz comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb \
+            targets/baseline/release/losat > evidence/executables.sha256
+          uname -a > evidence/platform.txt
+          lscpu > evidence/cpu.txt
+          cat /proc/meminfo > evidence/meminfo.txt
+      - name: One diagnostic run per case, CPU 0 and one thread
+        env:
+          BUILD_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, platform, re, signal, subprocess, time
+          R = pathlib.Path.cwd()
+          E = R / "evidence"
+          L = R / "targets/baseline/release/losat"
+          M = R / "comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb"
+          F = R / "baseline/LOSAT/tests/fasta"
+          EC = R / "comparison-inputs/Ecoli_K12_MG1655.faa"
+          assert 0 in os.sched_getaffinity(0), "CPU 0 is not permitted on this runner"
+          CPU = 0
+          TIMEOUT = 180
+          DEADLINE = time.monotonic() + 600
+          rows, prep, dbs = [], [], {}
+          def save(name, data):
+              (E / name).write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+          def sha(path):
+              h = hashlib.sha256()
+              with pathlib.Path(path).open("rb") as handle:
+                  for block in iter(lambda: handle.read(1024 * 1024), b""):
+                      h.update(block)
+              return h.hexdigest()
+          def file_info(path):
+              result = {"path": str(path.relative_to(R)), "bytes": path.stat().st_size, "sha256": sha(path)}
+              return result
+          def run_group(command, *, env, limit):
+              process = subprocess.Popen([str(x) for x in command], stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, env=env, start_new_session=True)
+              timed_out = False
+              try:
+                  stdout, stderr = process.communicate(timeout=limit)
+              except subprocess.TimeoutExpired:
+                  timed_out = True
+                  os.killpg(process.pid, signal.SIGKILL)
+                  stdout, stderr = process.communicate()
+              return process.returncode, stdout, stderr, timed_out
+          # These output hashes are from the unchanged baseline AND official NCBI outfmt6.
+          # They verify diagnostic output stability; this job does not rerun a live NCBI oracle.
+          cases = [
+              ("ecoli-self-blastp", "blastp", EC, EC, "prot", "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0", 46139332841),
+              ("viral-blastp", "blastp", F/"MjeNMV.faa", F/"MeenMJNV.faa", "prot", "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03", 46137335653),
+              ("viral-blastx", "blastx", F/"MjeNMV.fasta", F/"MeenMJNV.faa", "prot", "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446", 46137335653),
+              ("viral-tblastn", "tblastn", F/"MjeNMV.faa", F/"MeenMJNV.fasta", "nucl", "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007", 46137335653),
+              ("viral-tblastx", "tblastx", F/"MjeNMV.fasta", F/"MeenMJNV.fasta", "nucl", "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea", 46137335653),
+          ]
+          expected_inputs = {
+              "MjeNMV.faa": "28978f3829521be1ea03f5e5cf94d4a5401010f4186b7f6fb81d317ab5bc50fd",
+              "MjeNMV.fasta": "46789440577a4a874e148dec44a2b65ca57655b8254c10c2537f3c44fee4ddd1",
+              "MeenMJNV.faa": "4d686e0cdd0c4bd386507cb60838d34014205f9b1e8dae1cbc5f9528b56e9f54",
+              "MeenMJNV.fasta": "0cea593f509539b0ca6cc7782fa1a1c79b24ba081f2e8cf2495f2bed17357f54",
+              "Ecoli_K12_MG1655.faa": "295d1df9c925468db10e67919b20e36ac6217b539785b0284544bb83c6c8978f",
+          }
+          inputs = sorted({p for _, _, q, s, *_ in cases for p in (q, s)})
+          input_info = [file_info(p) for p in inputs]
+          save("inputs.json", input_info)
+          for path in inputs:
+              assert sha(path) == expected_inputs[path.name], "input checksum mismatch: " + str(path)
+          source_paths = [
+              "AGENTS.md", ".agents/skills/verify-ncbi-parity-and-speed/SKILL.md",
+              ".agents/skills/verify-ncbi-parity-and-speed/references/exceptions.md",
+              ".agents/skills/verify-ncbi-parity-and-speed/references/evidence.md",
+              ".agents/skills/verify-ncbi-parity-and-speed/references/commands.md",
+              "docs/agents/diagnostics.md", "LOSAT/src/utils/xtiming.rs",
+              "LOSAT/src/algorithm/blastp/blast_engine.rs", "LOSAT/Cargo.toml", "LOSAT/Cargo.lock",
+              "rust-toolchain.toml",
+          ]
+          save("source-files.json", [file_info(R/"baseline"/p) for p in source_paths])
+          clean_env = dict(os.environ)
+          for key in list(clean_env):
+              if key.startswith("LOSAT_"):
+                  del clean_env[key]
+          profile_env = dict(clean_env, LOSAT_TIMING="1")
+          save("environment.json", {
+              "baseline_sha": os.environ["BASELINE_SHA"], "experiment_sha": os.environ.get("GITHUB_SHA"),
+              "profile_kind": "diagnostic_only", "formal_speed_comparison": False,
+              "warmups": 0, "diagnostic_runs_per_case": 1, "case_count": len(cases),
+              "threads": 1, "pinned_cpu": CPU, "allowed_cpus": sorted(os.sched_getaffinity(0)),
+              "platform": platform.platform(), "python": platform.python_version(),
+              "release_build_command": "cargo build --release --locked --bin losat",
+              "cargo_target_dir": "targets/baseline", "rustflags": os.environ.get("RUSTFLAGS"),
+              "rust_encoded_flags": os.environ.get("CARGO_ENCODED_RUSTFLAGS"),
+              "build_cache_hit": os.environ.get("BUILD_CACHE_HIT"),
+              "cache_scope": "this experiment branch; reuse the same branch/workspace/key for later candidate CI",
+              "cache_key": "losat-integrated-20261129-v1 / release-baseline",
+              "binaries": [file_info(L), file_info(M)], "losat_environment": {"LOSAT_TIMING": "1"},
+              "max_target_seqs": 500, "evalue": 10, "matrix": "BLOSUM62", "word_size": 3,
+              "genetic_code": 1, "outfmt": 6, "database_version": 4,
+              "database_build_time": "separate database-preparation.json",
+              "rss_method": "GNU time per-process maximum resident set size, KiB",
+              "timing_scope": "complete diagnostic CLI; LOSAT_TIMING overhead is present; not formal speed evidence",
+              "timing_interpretation": [
+                  "common.search is the union of search intervals; common.search_sum adds them.",
+                  "Program-specific lines may contain nested or overlapping stages; do not sum all lines into a runtime.",
+                  "TBLASTX x_unit uses an overhead-corrected per-extension clock estimate.",
+                  "A zero common field may mean an unmarked stage, not absent work.",
+                  "LOSAT_DIAGNOSTICS and LOSAT_X_STATS are unset: they can change execution path or repeat work.",
+              ],
+              "output_gate": "SHA256 equality to prior same-input/options baseline and official NCBI outfmt6; no live NCBI rerun or stderr parity claim",
+          })
+          # Database construction is comparison setup outside each diagnostic search.
+          for _, _, _, subject, kind, *_ in cases:
+              if subject in dbs:
+                  continue
+              db = E / ("db-" + str(len(dbs)))
+              command = [M, "-in", subject, "-dbtype", kind, "-parse_seqids", "-blastdb_version", "4", "-out", db]
+              before = time.perf_counter()
+              code, stdout, stderr, timeout = run_group(command, env=clean_env, limit=TIMEOUT)
+              item = {"command": list(map(str, command)), "seconds": time.perf_counter()-before,
+                      "returncode": code, "timeout": timeout, "input_sha256": sha(subject),
+                      "stdout_sha256": hashlib.sha256(stdout).hexdigest(), "stderr_sha256": hashlib.sha256(stderr).hexdigest()}
+              prep.append(item)
+              save("database-preparation.json", prep)
+              if code or timeout:
+                  save("failure.json", dict(item, failure="database_preparation", stderr=stderr.decode("utf-8", "replace")))
+                  raise RuntimeError("database preparation failed")
+              dbs[subject] = db
+          save("database-files.json", [file_info(p) for p in sorted(E.glob("db-*")) if p.is_file()])
+          output = E / "search.out"
+          number = r"[-+]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][-+]?[0-9]+)?"
+          def parse_timing(text):
+              parsed = []
+              for line in text.splitlines():
+                  match = re.match(r"\[TIMING\]\s+([^:]+):\s*(.*)", line)
+                  if not match:
+                      continue
+                  name, body = match.groups()
+                  # Preserve every original line and the occurrence order. Metrics are aids,
+                  # not a promise that these nested intervals are mutually exclusive.
+                  seconds = {k: float(v) for k, v in re.findall(r"\b([A-Za-z][A-Za-z0-9_]*)\s+("+number+r")s\b", body)}
+                  leading = re.match(r"("+number+r")s\b", body)
+                  if leading:
+                      seconds["value"] = float(leading.group(1))
+                  assignments = {k: v for k, v in re.findall(r"\b([A-Za-z][A-Za-z0-9_]*)=([^\s,)]+)", body)}
+                  item = {"name": name, "raw": line, "seconds": seconds, "assignments": assignments}
+                  count = re.match(r"([0-9]+)(?=\s|$|\()", body)
+                  if count and not leading:
+                      item["leading_count"] = int(count.group(1))
+                  parsed.append(item)
+              return parsed
+          for name, mode, query, subject, _, expected_output, reference_run in cases:
+              remaining = DEADLINE-time.monotonic()
+              if remaining <= 0:
+                  save("failure.json", {"failure": "diagnostic_budget_exceeded", "case": name})
+                  raise RuntimeError("diagnostic budget exceeded")
+              command = [L, mode, "-query", query, "-db", dbs[subject], "-outfmt", "6",
+                         "-num_threads", "1", "-evalue", "10", "-max_target_seqs", "500",
+                         "-matrix", "BLOSUM62", "-word_size", "3", "-out", output]
+              if mode in ("blastx", "tblastx"):
+                  command += ["-query_gencode", "1"]
+              if mode in ("tblastn", "tblastx"):
+                  command += ["-db_gencode", "1"]
+              timer = E / (name + ".time.tsv")
+              wrapped = ["/usr/bin/time", "-f", "%U\t%S\t%M\t%F\t%R\t%I\t%O\t%w\t%c", "-o", timer,
+                         "taskset", "-c", str(CPU)] + command
+              output.unlink(missing_ok=True)
+              before = time.perf_counter()
+              code, stdout, stderr, timeout = run_group(wrapped, env=profile_env, limit=min(TIMEOUT, remaining))
+              wall = time.perf_counter()-before
+              (E / (name + ".stderr")).write_bytes(stderr)
+              timings = parse_timing(stderr.decode("utf-8", "replace"))
+              save(name + ".timing.json", timings)
+              actual_output = sha(output) if output.exists() else None
+              record = {"case": name, "mode": mode, "phase": "diagnostic", "trial": 0,
+                        "command": list(map(str, command)), "wrapped_command": list(map(str, wrapped)),
+                        "environment": {"LOSAT_TIMING": "1"}, "returncode": code, "timeout": timeout,
+                        "wall_seconds": wall, "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+                        "stderr_sha256": hashlib.sha256(stderr).hexdigest(), "output_sha256": actual_output,
+                        "expected_output_sha256": expected_output, "output_hash_matches": actual_output == expected_output,
+                        "output_bytes": output.stat().st_size if output.exists() else 0,
+                        "reference_run_url": "https://github.com/satoshikawato/LOSAT/actions/runs/"+str(reference_run),
+                        "query_sha256": sha(query), "subject_sha256": sha(subject), "timing_lines": len(timings)}
+              if output.exists():
+                  with output.open("rb") as handle:
+                      record["output_lines"] = sum(block.count(b"\n") for block in iter(lambda: handle.read(1024*1024), b""))
+              if not code and not timeout:
+                  values = timer.read_text().strip().split("\t")
+                  assert len(values) == 9
+                  record.update(user_seconds=float(values[0]), system_seconds=float(values[1]),
+                                max_rss_kib=int(values[2]), major_page_faults=int(values[3]),
+                                minor_page_faults=int(values[4]), filesystem_inputs=int(values[5]),
+                                filesystem_outputs=int(values[6]), voluntary_context_switches=int(values[7]),
+                                involuntary_context_switches=int(values[8]))
+              with (E / "raw.jsonl").open("a") as handle:
+                  handle.write(json.dumps(record, sort_keys=True) + "\n")
+              rows.append(record)
+              save("summary.json", {"status": "in_progress", "formal_speed_comparison": False, "rows": rows})
+              print("PROFILE_RAW_JSON " + json.dumps(record, sort_keys=True), flush=True)
+              for timing in timings:
+                  print("PROFILE_TIMING_JSON " + json.dumps({"case": name, **timing}, sort_keys=True), flush=True)
+              if code or timeout or actual_output != expected_output or not any(t["name"] == "common" for t in timings):
+                  save("failure.json", {"failure": "diagnostic_or_output_gate", "record": record,
+                                        "has_common_timing": any(t["name"] == "common" for t in timings)})
+                  raise RuntimeError("diagnostic or output-hash gate failed: " + name)
+          summary = {"status": "pass", "formal_speed_comparison": False, "diagnostic_runs": len(rows),
+                     "all_output_hashes_match_prior_oracle": True, "rows": rows,
+                     "interpretation": "Existing LOSAT_TIMING diagnostic evidence only; final candidate needs timing-off warmup+3 and live parity verification."}
+          save("summary.json", summary)
+          print("PROFILE_SUMMARY_JSON " + json.dumps(summary, sort_keys=True), flush=True)
+          PY
+      - name: Preserve small diagnostic evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-profile-${{ github.sha }}
+          path: |
+            evidence/*.json
+            evidence/raw.jsonl
+            evidence/*.stderr
+            evidence/*.tsv
+            evidence/*.txt
+            evidence/*.sha256
+          if-no-files-found: error
+          retention-days: 1

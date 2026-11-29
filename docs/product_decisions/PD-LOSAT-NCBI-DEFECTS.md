@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.138
+- Version: 1.139
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1154,12 +1154,23 @@
   with a definition line without a Seq-id, line RG item `d18once`: the Owner's answer of 2026-11-28
   14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.136 at the
   merge of dev 002e12d8ea that brought line RG-D2 item PE's 1.136; first 1.136 as exception 38; then
-  1.137 as exception 39)
+  1.137 as exception 39);
   1.138 2026-11-28 / 2026-11-29 (psiblast and TBLASTN `-in_pssm`, line RG item O-2: author names of a binary or
   XML PSSM whose second read fails, in `-out_pssm`, `-export_search_strategy` and `-outfmt 11`,
   are no longer refused; LOSAT writes NCBI's bytes, the file up to where NCBI stops, then NCBI's
   exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
-  instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137)
+  instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
+  1.139 2026-11-27 (PSIBLAST `-use_sw_tback`, line PS-SW (row PS12c): the explicit rejections of
+  1.53 and 1.73, a Smith-Waterman redo that NCBI repeats without end and a failed round whose
+  query holds a redone match, on which NCBI's clean-up crashes, extended to PSIBLAST's first round
+  and PSSM rounds, rule 3, within the class of 1.30, after the reports of the queries and rounds
+  before; a failed last match, the status that a subject excluded at the redo's fetch clears, and
+  the OID order of the redo at `-comp_based_stats 0` reproduced, rule 2; Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered 1.139 on 2026-11-29 at the merge of
+  dev 029d0d0489 that brought 1.137 and 1.138; first 1.123, then 1.124 at the
+  merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
+  74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
+  T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3765,6 +3776,47 @@ file would differ, and NCBI's programs still could not open the database).
   `-strand minus` inputs on which NCBI ends, `db.rpstbn.sw.tksm.minus.6`,
   `db.rpstbn.sw.tksw.minus.6` and `db.rpstbn.sw.s5e.minus.*`).
 
+- PSIBLAST `-use_sw_tback` (version 1.139, 2026-11-27, line PS-SW, row PS12c, Owner-delegated,
+  standing instruction 2026-09-29, restated 2026-10-07, within the class of 1.30 and the rules of
+  1.53; P2, P3: the same match body and round loop as BLASTP's,
+  `core::composition_adjustment::smith_waterman_match`, and one redo loop for PSIBLAST's X-drop and
+  Smith-Waterman redos, `pssm_search::redo1`): NCBI's redo of PSIBLAST's matches runs when
+  composition-based statistics or the Smith-Waterman traceback is on, in the first round with the
+  rows of the square matrix and in a PSSM round (`-in_pssm`, `-in_msa` and the later rounds of a
+  FASTA query) with the PSSM's rows, scaled by 32 with composition-based statistics and by 1 at
+  `-comp_based_stats 0`, where the redo takes the matches in OID order (`blast_kappa.c:3100-3109`,
+  `blast_hspstream.c:678-686`). A match with two or more preliminary HSPs in which a score of 0 is
+  significant (the query's effective search space times K below `-evalue`: a large `-evalue` or a
+  small `-searchsp`; with `-sum_stats true`, a cutoff score of 0 or below) makes NCBI's round loop
+  reach the score of 0. Where the query's first letter (in a PSSM round, the PSSM's first row)
+  scores the subject's first letter above 0, NCBI never ends (NCBI BLAST+ 2.17.0's psiblast still
+  running at 120 seconds on the inputs of rows `db.sw.rej.endless.r1`,
+  `db.sw.rej.endless.inpssm.c0` and `db.sw.rej.endless.inpssm.c1`, whose searches without
+  `-use_sw_tback` took 0.04 to 0.06 seconds), and LOSAT refuses (exit 1, "a match whose
+  Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 ... is not supported by
+  LOSAT's PSIBLAST"). Otherwise the match's redo fails: a failed match that is not the round's last
+  redone one is dropped, and a failed last one fails the round's traceback (`BLAST engine error:
+  Traceback failed`, exit status 3, after the reports of the queries and rounds before, without the
+  epilog), which LOSAT reproduces (rule 2; rows `db.sw.fail.*`); a failed last match after the
+  query kept a redone match crashes NCBI's clean-up as in 1.53 (SIGSEGV), and LOSAT refuses that
+  round (exit 1, "... with which NCBI BLAST+ 2.17.0's psiblast crashes, is not supported by LOSAT's
+  PSIBLAST"; rows `db.sw.rej.crash.*`). Both refusals come after the reports of the queries and
+  rounds before: NCBI's application writes each round's report, and saves the next round's PSSM,
+  before it searches the next round (`psiblast_app.cpp:246-262`), as in the form of 1.40 and in
+  1.53; a later round's PSSM can put a failing match last where round 1 did not (row
+  `db.sw.rej.crash.r2.c1`: NCBI crashes in round 2 after round 1's report). A match whose
+  subject NCBI's fetch excludes (a subject that a `-negative_seqidlist` keeps without a line) sets
+  the status back to 0, in OID order at `-comp_based_stats 0` and in the
+  order of the preliminary e-values at 1 to 3, so the same database fails, crashes or ends with
+  exit 0 by the mode (rows `db.sw.excl.*`, databases `LOSAT/tests/db_search/pssw`,
+  `make_pssw.py`). Under the list the redo reads the header of each subject it fetches in the same
+  order, so the mode decides which unreadable header ends NCBI's search and whether a redo that
+  never ends comes before it (rows `db.sw.rej.hdr2.*`, `db.sw.rej.endless.hdr.*` and
+  `db.sw.rej.hdr.endless.*`). The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1`
+  at every thread count. Unlike TBLASTN's redo of a PSSM (1.73), PSIBLAST's takes the PSSM's rows
+  by the query's own positions, so `-in_pssm -use_sw_tback` gives NCBI's results (rows
+  `db.sw.inpssm.*`).
+
 - The tabular `sacc` or `saccver` of a row whose subject lookup fails as in rule 2 above (version
   1.37, 2026-11-16, line RG item T7, Owner-delegated): outfmt 6, 7 and 10 (and 20) with them in the
   field list, which the default fields of 6, 7 and 10 have (`saccver`). NCBI BLAST+ 2.17.0 takes the
@@ -4007,7 +4059,7 @@ file would differ, and NCBI's programs still could not open the database).
   names (`Auth-list` `names`) of a binary or XML PSSM, which NCBI keeps in a delay buffer and reads
   again only while it writes them in another format (with `-out_pssm`, `-export_search_strategy`
   with `-db`, also of `tblastn -in_pssm`, and `-outfmt 11`), were refused there where that read
-  fails; since line RG item O-2 (version 1.137) LOSAT writes NCBI's bytes instead: where the read
+  fails; since line RG item O-2 (version 1.138) LOSAT writes NCBI's bytes instead: where the read
   fails (a number too large for its type, such as a Dbtag tag id 99999999999), the file up to
   where NCBI stops, then NCBI's exception, exit status 255 (rows `db.xml.ps.*dl_ovf*`,
   `db.xml.tbn.*dl_ovf.strat` and `db.ps15b.dlread.*`). Where the read posts a byte outside the

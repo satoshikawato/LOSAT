@@ -1279,17 +1279,27 @@ pub(super) fn refuse_unreportable(
             // round of `-save_pssm_after_last_round` the maker of the saved PSSMs gives it, after
             // the query's report (`psiblast_pssms`, `GeneratedIdCheck::pssm_refusal`): the first
             // search stops there before these checks (`psiblast::pssm::PssmStop`), and the search
-            // again of the queries up to that query makes no PSSM, whose refusal it is.
-            debug_assert!(
-                after_report.is_none()
-                    || reports.psi_round.is_some()
-                    || prep.pssm_making.files.is_none(),
-                "the saved PSSMs' maker stops at a query whose PSSM the check refuses"
-            );
-            if let (Some(refusal), Some(io)) = (after_report, reports.psi_round) {
-                let mut outcome = io.outcome.lock().expect("the round's outcome");
-                if let Some(next) = outcome.as_mut().and_then(|outcome| outcome.next.as_mut()) {
-                    *next = Err(refusal);
+            // again of the queries up to that query (`args.psi_pssm` without
+            // `pssm_making.files`: it takes the PSSMs made before the stop) makes no PSSM, whose
+            // refusal it is. Any other call fails its batch with it, so that none is lost.
+            let Some(refusal) = after_report else {
+                continue;
+            };
+            match reports.psi_round {
+                Some(io) => {
+                    let mut outcome = io.outcome.lock().expect("the round's outcome");
+                    if let Some(next) = outcome.as_mut().and_then(|outcome| outcome.next.as_mut()) {
+                        *next = Err(refusal);
+                    }
+                }
+                None if args.psi_pssm.is_some() && prep.pssm_making.files.is_none() => {}
+                None => {
+                    return Err(anyhow::Error::new(
+                        crate::blastinput::app::ErrorAfterBatchReports::of_batch(
+                            batch.searched.start,
+                            refusal,
+                        ),
+                    ));
                 }
             }
         }

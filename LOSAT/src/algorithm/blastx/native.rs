@@ -989,7 +989,7 @@ fn run_inner(
     // The run waits where it reads its queries (`ostream::before_read`): before the first batch
     // (after the prolog) and after each batch is delivered (searched and reported, or queued with
     // 2+ threads), before the next is read; not after the batch the input ended with, where NCBI
-    // reads no more (`input_source::read_source_batches`).
+    // reads no more (`input_source::BatchReader`).
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {

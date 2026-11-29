@@ -1,8 +1,9 @@
 //! BLASTX's reading of FASTA input: the readers of the other programs
 //! (`blastinput::fasta_reader`, NCBI's `CBlastFastaInputSource`) read the records, an adapter
 //! gives each its BLASTX form (`from_upper` / `from_shared_ref`), and one batch cutter (`BatchCutter`) makes the
-//! reader batches of the command line (`QueryStream`) and of the library (`local::reader_batches`).
-//! RPSTBLASTN reads its queries through the same stream.
+//! reader batches of the command line (`QueryStream`, through the batch reader `BatchReader`, which
+//! gives one batch per call as NCBI's loop reads one per turn) and of the library
+//! (`local::reader_batches`). RPSTBLASTN reads its queries through the same stream.
 use anyhow::Result;
 use std::io::{Read, Seek};
 
@@ -159,7 +160,17 @@ impl<'r> BatchCutter<'r> {
 
     /// The next record read: cut to its interval and added to the batch, which is delivered when
     /// it holds `batch_size` letters. Whether the batch was delivered.
-    pub(crate) fn add(&mut self, mut record: FastaRecord, deliver: Deliver<'_>) -> Result<bool> {
+    pub(crate) fn add(&mut self, record: FastaRecord, deliver: Deliver<'_>) -> Result<bool> {
+        if !self.add_record(record) {
+            return Ok(false);
+        }
+        self.deliver_batch(deliver)?;
+        Ok(true)
+    }
+
+    /// `add` without the delivery: whether the batch now holds `batch_size` letters, so that it is
+    /// cut there (`batch` gives it until the next call of `add_record` or `clear`).
+    fn add_record(&mut self, mut record: FastaRecord) -> bool {
         let settings = &mut self.settings;
         let length = record.sequence.len();
         self.read += 1;
@@ -193,15 +204,15 @@ impl<'r> BatchCutter<'r> {
             }
         }
         if self.letters >= self.settings.batch_size {
-            self.deliver_batch(deliver)?;
+            self.cut_batch();
             self.letters = 0;
             self.read = 0;
             if let Some(count) = self.settings.count.as_mut() {
                 count.end_batch();
             }
-            return Ok(true);
+            return true;
         }
-        Ok(false)
+        false
     }
 
     /// The end of the records: the batch being read is delivered, even when it holds none because
@@ -209,21 +220,43 @@ impl<'r> BatchCutter<'r> {
     /// (blank lines alone) gives one empty batch; the caller does not call this for an input that
     /// has nothing at all.
     pub(crate) fn finish(&mut self, deliver: Deliver<'_>) -> Result<()> {
-        if self.read > 0 || (self.settings.blank_batch && !self.delivered) {
+        if self.finish_batch() {
             self.deliver_batch(deliver)?;
         }
         Ok(())
     }
 
-    fn deliver_batch(&mut self, deliver: Deliver<'_>) -> Result<()> {
+    /// `finish` without the delivery: whether a last batch is cut (`batch` gives it).
+    fn finish_batch(&mut self) -> bool {
+        let last = self.read > 0 || (self.settings.blank_batch && !self.delivered);
+        if last {
+            self.cut_batch();
+        }
+        last
+    }
+
+    /// The batch read ends: the records that the range skipped go with its first record.
+    fn cut_batch(&mut self) {
         attach_skipped(&mut self.batch, &mut self.skipped);
         self.delivered = true;
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
-        // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:931-938
-        // NCBI's batch is local to one turn of the loop: the batch read for the next turn
-        // replaces it.
-        let result = deliver(&self.batch);
+    }
+
+    /// The batch cut last (`add_record`, `finish_batch`).
+    fn batch(&self) -> &[FastaRecord] {
+        &self.batch
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:931-938
+    /// The batch cut last is dropped: NCBI's batch is local to one turn of the loop, and the batch
+    /// read for the next turn replaces it.
+    fn clear(&mut self) {
         self.batch.clear();
+    }
+
+    fn deliver_batch(&mut self, deliver: Deliver<'_>) -> Result<()> {
+        let result = deliver(self.batch());
+        self.clear();
         result
     }
 }
@@ -340,7 +373,7 @@ impl<R: Read> QueryStream<R> {
     /// read in the batch being read, which is never delivered, after the messages of its records
     /// and of the record the reader failed on; blank lines alone, an input without a record, are
     /// one batch without a query (NCBI's `Empty CBlastQueryVector`); an input without any line
-    /// gives no batch. The run waits (`wait`, `read_source_batches`) before the first read and
+    /// gives no batch. The run waits (`wait`, `BatchReader`) before the first read and
     /// before the read of each next batch.
     pub(crate) fn read_batches(
         &mut self,
@@ -374,18 +407,106 @@ impl<R: Read> QueryStream<R> {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:100-104
-/// The records of `source`, read one at a time and cut into reader batches (`BatchCutter`), given
-/// to `deliver`; an input without a line gives no batch. A reader error is turned into the run's
-/// error by `error` (the command line's: `ReadError::into_app_error`; ABI v1's: the reader's
-/// message as it is). The run waits (`wait`) where NCBI's loop reads the input next: before the
-/// first read, and after each batch delivered while the input has not ended (the end of its
-/// stream was not seen, NCBI's `eofbit`: its next read is the first of the next batch). Once the
-/// end was seen, with the last batch's last record, NCBI's loop reads no more: its test of the
-/// end answers from the stream's state. Where the wait finds the input unreadable (`cin` bad),
-/// the input ends there: the records read so far stay (the next record's defline, read with the
-/// batch's last record, has no letters). A batch size of 0 reads no record: after the wait, an
-/// input that has not ended gives one batch without a query (NCBI's query factory refuses it,
-/// `Empty CBlastQueryVector`).
+/// The records of `source`, read one at a time and cut into reader batches (`BatchCutter`), one
+/// batch per call of `next_batch` as NCBI's loop reads one per turn; an input without a line gives
+/// no batch. A reader error is turned into the run's error by `error` (the command line's:
+/// `ReadError::into_app_error`; ABI v1's: the reader's message as it is). The run waits (`wait`)
+/// where NCBI's loop reads the input next: before the first read, and after each batch while the
+/// input has not ended (the end of its stream was not seen, NCBI's `eofbit`: its next read is the
+/// first of the next batch). Once the end was seen, with the last batch's last record, NCBI's loop
+/// reads no more: its test of the end answers from the stream's state. Where the wait finds the
+/// input unreadable (`cin` bad), the input ends there: the records read so far stay (the next
+/// record's defline, read with the batch's last record, has no letters). A batch size of 0 reads
+/// no record: after the wait, an input that has not ended gives one batch without a query (NCBI's
+/// query factory refuses it, `Empty CBlastQueryVector`).
+pub(crate) struct BatchReader<'s, 'r, R: Read> {
+    source: &'s mut FastaInputSource<R>,
+    lowercase: bool,
+    cutter: BatchCutter<'r>,
+    error: fn(ReadError) -> anyhow::Error,
+    /// Where the next call of `next_batch` reads.
+    at: ReaderAt,
+}
+
+/// Where a `BatchReader` reads next.
+#[derive(Clone, Copy)]
+enum ReaderAt {
+    /// Its first read: the run waits before it.
+    First,
+    /// The read after a batch that reached its size: the run waits before it, unless the input's
+    /// end was seen.
+    AfterBatch,
+    /// Nothing: the reading ended (the last batch was given, or an error).
+    End,
+}
+
+impl<'s, 'r, R: Read> BatchReader<'s, 'r, R> {
+    pub(crate) fn new(
+        source: &'s mut FastaInputSource<R>,
+        lowercase: bool,
+        settings: CutSettings<'r>,
+        error: fn(ReadError) -> anyhow::Error,
+    ) -> Self {
+        Self {
+            source,
+            lowercase,
+            cutter: BatchCutter::new(settings),
+            error,
+            at: ReaderAt::First,
+        }
+    }
+
+    /// The next reader batch, `None` once the reading has ended, each record's messages going to
+    /// `warn` as the record is read. The batch given before is dropped first (one batch is held at
+    /// a time); the records of the returned batch stay until the next call.
+    pub(crate) fn next_batch(
+        &mut self,
+        warn: &mut dyn FnMut(&[u8]) -> Result<()>,
+        wait: Wait<'_>,
+    ) -> Result<Option<&[FastaRecord]>> {
+        self.cutter.clear();
+        match std::mem::replace(&mut self.at, ReaderAt::End) {
+            ReaderAt::End => return Ok(None),
+            ReaderAt::First => {
+                if !wait()? {
+                    self.source.end_input();
+                }
+                if self.source.end() {
+                    return Ok(None);
+                }
+                // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
+                if self.cutter.settings.batch_size == 0 {
+                    return Ok(Some(&[]));
+                }
+            }
+            ReaderAt::AfterBatch => {
+                if !self.source.input_ended() && !wait()? {
+                    self.source.end_input();
+                }
+            }
+        }
+        while !self.source.end() {
+            match next_record(self.source, self.lowercase, warn) {
+                Ok(Some(record)) => {
+                    if self.cutter.add_record(record) {
+                        self.at = ReaderAt::AfterBatch;
+                        return Ok(Some(self.cutter.batch()));
+                    }
+                }
+                Ok(None) => break,
+                Err(Failure::Write(written)) => return Err(written),
+                Err(Failure::Reader(failure)) => return Err((self.error)(failure)),
+            }
+        }
+        if !self.cutter.finish_batch() {
+            return Ok(None);
+        }
+        Ok(Some(self.cutter.batch()))
+    }
+}
+
+/// The batches of `source` (`BatchReader`), given to `deliver` in order: `next_batch` called to
+/// the end of the reading.
 pub(crate) fn read_source_batches<R: Read>(
     source: &mut FastaInputSource<R>,
     lowercase: bool,
@@ -395,30 +516,11 @@ pub(crate) fn read_source_batches<R: Read>(
     wait: Wait<'_>,
     error: fn(ReadError) -> anyhow::Error,
 ) -> Result<()> {
-    if !wait()? {
-        source.end_input();
+    let mut reader = BatchReader::new(source, lowercase, settings, error);
+    while let Some(batch) = reader.next_batch(warn, wait)? {
+        deliver(batch)?;
     }
-    if source.end() {
-        return Ok(());
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-171
-    if settings.batch_size == 0 {
-        return deliver(&[]);
-    }
-    let mut cutter = BatchCutter::new(settings);
-    while !source.end() {
-        match next_record(source, lowercase, warn) {
-            Ok(Some(record)) => {
-                if cutter.add(record, deliver)? && !source.input_ended() && !wait()? {
-                    source.end_input();
-                }
-            }
-            Ok(None) => break,
-            Err(Failure::Write(written)) => return Err(written),
-            Err(Failure::Reader(failure)) => return Err(error(failure)),
-        }
-    }
-    cutter.finish(deliver)
+    Ok(())
 }
 
 /// Why `next_record` read no record.

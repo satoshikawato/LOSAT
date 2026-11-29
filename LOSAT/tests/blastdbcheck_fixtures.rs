@@ -3160,7 +3160,8 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
                 ),
             ] {
                 let ncbi = frozen_tail_row(label);
-                let mut want = text(&ncbi.1);
+                // The whole output: `text` keeps only its first 800 characters.
+                let mut want = String::from_utf8_lossy(&ncbi.1).into_owned();
                 for (wrapped, wide) in total {
                     assert_eq!(
                         want.matches(wrapped).count(),

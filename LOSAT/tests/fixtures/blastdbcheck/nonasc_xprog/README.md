@@ -63,13 +63,24 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `FIRST_OID 1`, `LAST_OID 3`: OIDs 0..2, iteration range end 3) and `n4_ambpast_blastn_range2_t4`
   (`-db n4r2`, `LAST_OID 2`: NCBI reads OID 2 at the range's end, not OID 3) match NCBI BLAST+
   2.17.0 byte-for-byte. `n4_ambpast_blastn_t1`, `n4_ambpast_blastn_t4`,
-  `n4_ambpast_blastn_neggi_t4`, `n4_ambpast_blastn_negall_t4` and `n4_ambpast_blastn_range3_t4`
+  `n4_ambpast_blastn_neggi_t4` and `n4_ambpast_blastn_negall_t4`
   crash in NCBI and are refused by LOSAT with the same message (`byte range
   268435455..268435456 passes the end of the file`): in multithreaded DB-split mode NCBI's
   `x_FillSeqBuffer` (`seqdbimpl.cpp:684-710`) reads the excluded OIDs after the last included
-  one, up to the iteration range's end, every OID of a list that includes none, and the OID at
-  the range's end when it is inside a volume (it reads the next OID before it compares it with
-  the end) (frozen 2026-11-27 for review R5 F1 of PR #1660).
+  one, up to the iteration range's end, and every OID of a list that includes none (frozen
+  2026-11-27 for review R5 F1 of PR #1660). `n4_ambpast_blastn_range3_t4` crashes in NCBI
+  (`rc=-11`, kept for provenance) because NCBI reads the OID at the range's end before comparing
+  it with the end; under PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A), LOSAT
+  never reads at or past an alias range's end and matches `n4_ambpast_blastn_range3_t1`
+  byte-for-byte at 2 and 4 threads.
+- `mv3_pastend_{ate,paste}_t{1,2,4}` (PD-LOSAT-NCBI-DEFECTS approved exception 38,
+  Q-D2-PASTEND=A; frozen 2026-11-29; test `nonasc_alias_range_past_end_exception_parity`): `mv3db`
+  under `r_head.nal` (`FIRST_OID 1`, `LAST_OID 7`, ending at DB OID 7 inside `v1`, padded with
+  100 comment lines so NCBI's atlas chunk budget reaches `v1` OID 4), with `v1` OID 2 (`ate`, DB
+  OID 7 at `E`) or `v1` OID 4 (`paste`, DB OID 9 past `E`) poked to ambiguity offset `2^28`.
+  NCBI BLAST+ 2.17.0 writes 35 rows at 1 thread (`rc=0`) and crashes with `SIGSEGV` (`rc=-11`) at
+  2 and 4 threads (`seqdbimpl.cpp:684-710` compares `vol_oid` with `m_RestrictEnd`); LOSAT
+  matches the 1-thread bytes at 1, 2 and 4 threads.
 - `n6db` (PR #1660 review R6; test `nonasc_gap_stop_before_crash_parity`): six sequences made
   with NCBI `makeblastdb` (v4, GIs 601..606), `n6.nin` poked so that OID 1 has `amb == start`
   (signed length `-4`) and OID 5 has `amb = 2^28` (last byte far past the file).
@@ -141,7 +152,10 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `_e606_h` gives the same error, `_e607_h` and `_e607_s` crash; `far_dbcmd_e603_<row>`: `mv3db/v0`
   under the alias `n` (`DBLIST v0`) whose OID 2 (GI 603) has its ambiguity offset at 2^28, so
   its last byte lies far past `v0.nsq`: `a` (`%a`) prints the accession, `l`, `s`, `h` and `f`
-  (the FASTA) crash. LOSAT matches every row (the crashes refused).
+  (the FASTA) crash. LOSAT matches every row (the crashes refused). `-range 0-` (RG-D2 tail R7,
+  review R6 finding 3) is NCBI's empty range, so no length is read: `mv3z_dbcmd_e606_s_r0` (`%s`)
+  gives the same error, `_e606_a_r0` (`%a`) the accession, `_e606_r0` (the FASTA) no output, and
+  `_e605_s_r0` OID 4's whole sequence.
 - `ap_<row>_info{,_t}` (RG-D2 tail R5 finding 6, frozen 2026-11-28 for review R5 finding 2; test
   `nonasc_approx_length_info_parity`): NCBI `blastdbcmd -db g -info` (`_t`: and `-exact_length`)
   of the alias `g` (`DBLIST v0`, `GILIST g.gil`, `ap_g.gil` made by NCBI `blastdb_aliastool
@@ -153,8 +167,26 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
 - `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` (RG-D2 tail R6, test
   `nonasc_masker_entry_without_bioseq_parity`): NCBI BLAST+ 2.17.0 windowmasker `-mk_counts`
   (also with `-checkdup true`) and dustmasker `-outfmt interval` of `-infmt blastdb` over an OID
-  whose `GetBioseq` gives no Bioseq: OID 606 of `run_mv3z` (above), or OID 0 or 2 of `mv3db/v0`
+  whose `GetBioseq` gives no Bioseq: OID 5 (GI 606) of `run_mv3z` (above), or OID 0 or 2 of `mv3db/v0`
   (alias `n`, `DBLIST v0`) whose ambiguity offset is its sequence's start (`wmnull_k0`,
   `wmnull_k2`). `CMaskBDBReader` gives an empty Seq-entry for it, and the readers' request for
   its Bioseq (windowmasker's `CInputBioseq_CI`: `Seq_entry.seq`) or Bioseq set (dustmasker:
   `Seq_entry.set`) ends the run with exit status 3, after the output of the earlier sequences.
+- `omn*_dbcmd_*`, `nullhdr_dbcmd_*` (RG-D2 tail R7, review R6 finding 1, frozen 2026-11-28; test
+  `nonasc_blastdbcmd_length_read_by_printed_line_parity`): NCBI `blastdbcmd -dbtype nucl` over a copy
+  of `tests/db_search/oidmask` whose OID 2 (`XM_000003.1`, `AY000003.1`) has its ambiguity offset at
+  2^28 in `omn.00.nin` (its exact length crashes NCBI), and `blastdbcmd -db n` over `mv3db/v0` (alias
+  `n`, `DBLIST v0`) whose OID 2 (GI 603) has that offset and a header of no bytes (`hdr[2] = hdr[3]`).
+  `%l` is read only where `x_Print` reaches it for a printed line: `omnx` (every line of OID 2
+  erased) `-entry all` with `"%o %a %l"` or `"%a %l"` prints 5 lines (exit status 0), the entries
+  `AY000003.1` and `XM_000003.1` print nothing, `"%o %l"` crashes after the lines before OID 2
+  (`omnx_dbcmd_all_ol`, `omn_dbcmd_all_ol`, `nullhdr_dbcmd_all_ol`); `omn -entry XM_000003.1` with
+  `"%o %z %l"` writes `2 ` and NCBI's error of the unknown specifier, with `"%o %l %z"` or
+  `"%o %a %l"` it crashes; `nullhdr_dbcmd_all_oal` prints 4 lines (the null set skipped).
+- `v1z_check*`, `v1z1_check*` (RG-D2 tail R7, review R6 finding 2, frozen 2026-11-28; test
+  `nonasc_blastdbcheck_empty_sequence_file_parity`): NCBI `blastdbcheck -db v1 -dbtype nucl` (`_full`:
+  and `-full -verbosity 3`) over `mv3db`'s `v1` alone with `v1.nsq` of no bytes and every sequence
+  offset 0 (`v1z`) or the first only (`v1z1`): `GetSequence` (`x_GetSequence`) gives the null pointer
+  at OID 0, reported as `sequence failed; oid=0: sequence data is empty` (the volume's test stops
+  there), with the metadata test's `Taxid 9606 not found` (no taxonomy database); exit status 1. The
+  run directory is `<RUN>`.

@@ -417,6 +417,13 @@ impl<'a> Bioseq<'a> {
         self.0
     }
 
+    /// Where the Bioseq is in the archive read (the address of its value): one value for each
+    /// Bioseq of the request, so two Bioseqs of the same ids have two places, and every use of one
+    /// Bioseq (the `-subject` Bioseq of several query locations) the same.
+    pub(crate) fn place(self) -> usize {
+        std::ptr::from_ref(self.0.value).addr()
+    }
+
     /// Its ids (`GetId()`), in order.
     pub(crate) fn ids(self) -> impl Iterator<Item = &'a ParsedSeqId> {
         self.0

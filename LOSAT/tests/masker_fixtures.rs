@@ -855,8 +855,45 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 }
 
 impl RefusedRow {
+    /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
+    /// kind (blast_formatter's `refusals::Refusal::reason`, and the database reader's refusal of
+    /// a sequence header, `ParsedHeader`), which no message of another kind has.
+    fn kind_words(&self) -> (&'static str, &'static str) {
+        match self.kind {
+            "Database" => (
+                "the database '",
+                "' of the BLAST archive cannot be opened here; NCBI BLAST+ then asks NCBI's servers",
+            ),
+            "FatalMessage" => (
+                "a BLAST archive with a stored message of severity Fatal, ",
+                " is not supported by LOSAT's ",
+            ),
+            "OutputFormat" => ("output format ", " (it writes "),
+            "NotCovered" => ("the ", " are not supported by LOSAT's "),
+            "ParsedHeader" => (
+                "database sequence ",
+                "; this is not supported by LOSAT's ",
+            ),
+            "Prefetch" => (
+                "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ ",
+                " is not supported by LOSAT's ",
+            ),
+            "SeqLocQuery" => (
+                "output format 11 of a BLAST archive whose queries are a list of sequence \
+                 locations (seq-loc-list), ",
+                " is not supported by LOSAT's ",
+            ),
+            "Undecided" => (
+                "a BLAST archive on which NCBI BLAST+ has no defined result (",
+                ") is not supported by LOSAT's ",
+            ),
+            "Unwritable" => ("output format ", " of a BLAST archive with "),
+            kind => panic!("{} {}: no words of the kind {kind}", self.program, self.name),
+        }
+    }
+
     /// Whether NCBI's frozen record of the row in `dir` and LOSAT's message `err` are those of
-    /// the refusal.
+    /// the refusal: LOSAT's message is one of the row's kind (`kind_words`) with the row's text.
     fn fits(&self, dir: &Path, err: &[u8]) -> bool {
         let ncbi = |extension: &str| {
             fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
@@ -868,9 +905,12 @@ impl RefusedRow {
             .unwrap();
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
+        let (start, words) = self.kind_words();
         status == self.ncbi_status
             && ncbi_err.contains(self.ncbi_err)
-            && err.starts_with("Error: ")
+            && err
+                .strip_prefix("Error: ")
+                .is_some_and(|text| text.starts_with(start) && text.contains(words))
             && err.contains(self.losat_err)
     }
 }

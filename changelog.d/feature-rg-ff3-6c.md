@@ -10,3 +10,8 @@
   such an archive was refused. Still refused by name, where NCBI BLAST+ follows a null pointer:
   the fields `qcovs` (and `qcovus` of a BLASTN search) and the query frame of a translated
   alignment on the query's minus strand.
+- `losat blast_formatter -outfmt 6`, `7`, `10` and `20` now also write archives whose queries
+  are two or more locations of one sequence (such as two intervals of one id that the database
+  or a `-subject` sequence holds, or, in `6`, `10` and `20`, that no place holds), as NCBI
+  BLAST+ 2.17.0 writes them: the rows of each are those of that one sequence. Before, such an
+  archive was refused.

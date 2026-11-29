@@ -221,6 +221,17 @@ fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
     )
 }
 
+/// The sequence of NCBI's scope that a query is (`QueryEntry::scope_sequence`).
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum ScopeSequence<'q> {
+    /// A Bioseq of the request, by its place (`Bioseq::place`).
+    Bioseq(usize),
+    /// A database sequence: its ordinal id and the index of its Bioseq's definition line.
+    Database(u32, usize),
+    /// The Seq-id of a query location that no place holds.
+    Unresolved(&'q ParsedSeqId),
+}
+
 /// Where a query's letters are: its Bioseq in the request, or for a query given as a location
 /// the database sequence (its ordinal id) that the scope's loader of the database gives for its
 /// Seq-id (the queries' own scope has no loader, blast_formatter.cpp:197).
@@ -345,6 +356,24 @@ impl<'r> QueryEntry<'r> {
         !matches!(self.sequence, QuerySequence::Unresolved)
     }
 
+    /// The sequence that NCBI's scope gives for the query, the same for two locations of one
+    /// sequence (`ScopeBioseqs::new`): a Bioseq of the request by its place in the archive (a
+    /// `-subject` Bioseq, whatever the location's interval), a database sequence by its ordinal
+    /// id and the definition line of its Bioseq (as `SubjectSource::sequence`), and the Seq-id
+    /// of a location that no place holds.
+    fn scope_sequence(&self) -> ScopeSequence<'_> {
+        match self.sequence {
+            QuerySequence::Bioseq(bioseq) => ScopeSequence::Bioseq(bioseq.place()),
+            QuerySequence::Database(ordinal) => ScopeSequence::Database(
+                ordinal,
+                self.loaded
+                    .as_ref()
+                    .map_or(0, |subject| subject.bioseq_line()),
+            ),
+            QuerySequence::Unresolved => ScopeSequence::Unresolved(&self.located_ids[0]),
+        }
+    }
+
     fn query(&self) -> TabularQuery<'_> {
         TabularQuery {
             id: &self.ids.tabular[0],
@@ -407,25 +436,34 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
     /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
-    /// Bioseq of a query location), each at its query's index.
+    /// Bioseq of a query location), each at the index of the first query of its sequence.
     pub(super) query_ids: ScopeIndex,
-    /// The ids by which a row's query id finds each query, at its index: those of a query that
-    /// is a Bioseq of the request, the database Bioseq's of a query location that the database
-    /// holds, and the Seq-id of a location that no place holds (`QueryEntry::unresolved`).
+    /// The ids by which a row's query id finds each query, at the index of the first query of
+    /// its sequence: those of a query that is a Bioseq of the request, the database Bioseq's of a
+    /// query location that the database holds, and the Seq-id of a location that no place holds
+    /// (`QueryEntry::unresolved`).
     row_ids: ScopeIndex,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
 }
 
 impl<'r> ScopeBioseqs<'_, 'r> {
-    /// The scope of the queries `queries` and the `-subject` Bioseqs `subjects`.
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:202-210
+    /// The scope of the queries `queries` and the `-subject` Bioseqs `subjects`. Two locations of
+    /// a `seq-loc-list` that name one sequence (`QueryEntry::scope_sequence`: two intervals of
+    /// one Seq-id, or two Seq-ids of one Bioseq) are one Bioseq of NCBI's scope, whose rows and
+    /// letters are the same for each: their ids find the first of them.
     pub(super) fn new<'b>(
         queries: &'b [QueryEntry<'r>],
         subjects: &'b [Bioseq<'r>],
     ) -> ScopeBioseqs<'b, 'r> {
         let mut query_ids = ScopeIndex::default();
         let mut row_ids = ScopeIndex::default();
+        let mut sequences = std::collections::BTreeSet::new();
         for (at, query) in queries.iter().enumerate() {
+            if !sequences.insert(query.scope_sequence()) {
+                continue;
+            }
             match query.bioseq() {
                 Some(bioseq) => {
                     for id in bioseq.ids() {
@@ -457,7 +495,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     }
 
     /// The queries whose sequence the scope gives for a row's query id `id` (`row_ids`), in
-    /// order: each query at its own index, whatever the other queries of a `seq-loc-list` are.
+    /// order: each sequence at the index of its first query, whatever the other queries of a
+    /// `seq-loc-list` are.
     fn row_queries(&self, id: &ParsedSeqId) -> Vec<usize> {
         self.row_ids.finds(id)
     }
@@ -2003,7 +2042,8 @@ impl<'p> PrePass<'p, '_, '_> {
             [at] => *at,
             _ => {
                 return Err(RowEnd::Refusal(refused(
-                    "a query id that names no query Bioseq of the request, or several Bioseqs",
+                    "a query id that names none of the request's queries, or several query \
+                     Bioseqs of the request",
                 )))
             }
         };

@@ -1074,3 +1074,19 @@ of6_loc_db_mix_s1_gb	-archive in/loc_db_mix_s1_gb.asn -outfmt "6 qseqid sseqid q
 of6_loc_db_mix_gb_s1_qseq	-archive in/loc_db_mix_gb_s1.asn -outfmt "6 qseqid qseq"
 of6_loc_bx_lcl_c	-archive in/loc_bx_lcl_c.asn -outfmt 6
 of6_loc_bp_lcl_c	-archive in/loc_bp_lcl_c.asn -outfmt 6
+# Rows from of6_loc_subjl_dup_q9 on (line RG item F3 PR 6c, agent 6D6 of ad-RG-F3-19, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d6/tools/probe6d6.py, every NCBI run twice (identical) under unshare -rnu with the host name rgff3-probe. New inputs, edited by probe6d6.py: in/loc_subjl_dup_*.asn (in/loc_subjl_lcl_c.asn with its queries the locations the name lists: q9 the interval 1-400 and, the second time, 1-200 of local q9, which no place holds; s1 the whole -subject Bioseq s1 and, the second time, its interval 1-200; the query id of each Seq-align as the name lists them), in/loc_db_dup_*.asn (in/loc_lcl_c.asn, blastn on in/db/s3gb, with the locations of local s1, which s3gb does not hold, and gb AB000011.1, which it holds, as the name lists them, the second of one id the interval 1-200), in/loc_bx_subj_lcl.asn, in/loc_tn_subj_lcl.asn and in/loc_tx_subj_lcl.asn (in/bx_subj.asn, in/tn_subj.asn and in/tx_subj.asn, blastx, tblastn and tblastx on -subject sequences, their query Bioseqs replaced by the whole length of local q9 and q8, which no place holds). Two locations of one sequence are one Bioseq of NCBI's scope: the rows of each are those of that sequence, each query takes the run of Seq-aligns of its id after the runs before it (none when the run before was of the same id). A local id that no place holds is no nucleotide sequence without a database (blastx and tblastx: the query's positions and length as the Std-seg gives them, qlen 4294967295).
+of6_loc_subjl_dup_q9	-archive in/loc_subjl_dup_q9.asn -outfmt 6
+of6_loc_subjl_dup_q9_s1_q9	-archive in/loc_subjl_dup_q9_s1_q9.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of7_loc_subjl_dup_s1	-archive in/loc_subjl_dup_s1.asn -outfmt 7
+of6_loc_subjl_dup_s1_qseq	-archive in/loc_subjl_dup_s1.asn -outfmt "6 qseqid qseq"
+of11_loc_subjl_dup_s1	-archive in/loc_subjl_dup_s1.asn -outfmt 11
+of6_loc_subjl_dup_s1_q9_s1	-archive in/loc_subjl_dup_s1_q9_s1.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of6_loc_db_dup_s1	-archive in/loc_db_dup_s1.asn -outfmt "6 qseqid sseqid qlen slen qstart qend sframe"
+of10_loc_db_dup_s1_gb_s1	-archive in/loc_db_dup_s1_gb_s1.asn -outfmt 10
+of7_loc_db_dup_gb	-archive in/loc_db_dup_gb.asn -outfmt 7
+of11_loc_db_dup_gb	-archive in/loc_db_dup_gb.asn -outfmt 11
+of6_loc_db_dup_gb_s1_gb_qseq	-archive in/loc_db_dup_gb_s1_gb.asn -outfmt "6 qseqid qseq"
+of6_loc_bx_subj_lcl_n	-archive in/loc_bx_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+of6_loc_tn_subj_lcl_n	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+of6_loc_tn_subj_lcl_fr	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qframe sframe frames"
+of6_loc_tx_subj_lcl_n	-archive in/loc_tx_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"

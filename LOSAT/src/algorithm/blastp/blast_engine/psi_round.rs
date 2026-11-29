@@ -159,7 +159,7 @@ pub(super) fn search_rounds(
                     args.out.as_deref().filter(|path| path.as_os_str() != "-"),
                     args.app.ncbi_name(),
                 )
-                .write(files.asn.as_deref(), files.ascii.as_deref())?;
+                .write(files.asn.as_deref(), files.ascii.as_ref())?;
                 // NCBI's throw in the ASN.1 file ends the run there, before the search.
                 if let Some(thrown) = files.thrown {
                     return Err(thrown.into());
@@ -210,7 +210,7 @@ fn write_round_pssm(
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
     write_file_posts(args, &current.asn_posts, outputs)?;
-    files.write(current.asn.as_deref(), current.ascii.as_deref())
+    files.write(current.asn.as_deref(), current.ascii.as_ref())
 }
 
 /// NCBI's posts of the bytes that its ASN.1 text stream replaces in a PSSM file
@@ -1757,8 +1757,14 @@ fn run_queries(
                     Some(outcome) => outcome,
                     None => {
                         match (&pssm, input_files.as_mut()) {
+                            // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-255
+                            // The round's PSSM files (and their posts), then its search: a wait
+                            // point (`ostream::before_wait`): the reports of the rounds before are
+                            // made as NCBI's flushes left them (`sync_report`), and the ASCII
+                            // PSSM's stream holds what NCBI's holds (`RoundFiles::write`).
                             (Some(current), _) => {
-                                write_round_pssm(args, &mut files, current, outputs)?
+                                write_round_pssm(args, &mut files, current, outputs)?;
+                                crate::report::ostream::sync_report()?;
                             }
                             (None, Some(input)) if round == 1 => {
                                 // NCBI's posts of the bytes replaced in the search strategy request
@@ -1770,7 +1776,7 @@ fn run_queries(
                                 // a file that cannot be written, or NCBI's throw in it, stops the
                                 // run here.
                                 let written = files
-                                    .write(input.asn.as_deref(), input.ascii.as_deref())
+                                    .write(input.asn.as_deref(), input.ascii.as_ref())
                                     .and_then(|()| match input.thrown.take() {
                                         Some(thrown) => Err(thrown.into()),
                                         None => Ok(()),
@@ -1956,7 +1962,7 @@ fn run_queries(
                     (None, Some(input), Some(round_1), Some((ungapped, gapped))) => {
                         let (asn, posts) = input.written_back(&plan.request, ungapped, gapped)?;
                         write_file_posts(args, &posts, outputs)?;
-                        files.write(asn.as_deref(), round_1.ascii.as_deref())?;
+                        files.write(asn.as_deref(), round_1.ascii.as_ref())?;
                     }
                     _ => {}
                 }

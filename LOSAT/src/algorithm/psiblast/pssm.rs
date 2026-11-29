@@ -20,7 +20,7 @@ use crate::core::psi::{
     self, KarlinBlk, PsiDiagnosticsRequest, PsiError, PsiMsa, PsiMsaCell, PsiPssm,
 };
 use crate::report::diag_log::Posts;
-use crate::report::run_files::RunFileOption;
+use crate::report::run_files::{OpenedFile, RunFileOption};
 use crate::report::serial::encoder::ReplacedChar;
 use crate::report::serial::pssm::{
     FormatRpsDbParameters, ObjectId, Pssm, PssmFinalData, PssmIntermediateData, PssmParameters,
@@ -505,7 +505,7 @@ pub(crate) struct QueryPssm {
     /// outside the visible ASCII range; `report::serial::pssm::asn_text_posting`), which come
     /// with each write of the file (`file_posts`).
     pub(crate) asn_posts: Vec<ReplacedChar>,
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<AsciiPssm>,
     /// The engine's PSSM, which the next round searches (`algorithm::psiblast::rounds`).
     pub(crate) engine: PsiPssm,
 }
@@ -1050,7 +1050,11 @@ fn fixed(value: f64, precision: usize) -> String {
 // search's buffer, in which an O is X (cited at `query_pssm`): `query` is that buffer, so an O
 // of the record prints as X and takes the X branch of the gapless weight. The diagnostics it
 // reads are those that `-out_ascii_pssm` asks for (`PssmRequest::diagnostics`).
-pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAncillary) -> Vec<u8> {
+pub(crate) fn print_ascii_pssm(
+    pssm: &PsiPssm,
+    query: &[u8],
+    ancillary: PssmAncillary,
+) -> AsciiPssm {
     const REQUESTED: &str = "a diagnostic that -out_ascii_pssm requests";
     let diagnostics = &pssm.diagnostics;
     // `vector<int>` of `GetNumMatchingSeqs`: the engine's `Uint4` counts as `int`.
@@ -1107,22 +1111,88 @@ pub(crate) struct AsciiPssmDiagnostics<'a> {
     pub(crate) gapless_column_weights: &'a [f64],
 }
 
+/// A PSSM's ASCII text (`write_ascii_pssm`) with NCBI's insertions of it into the file's
+/// `ofstream` (each `<<`, one `sputn` of its bytes, a padded number as one): the bytes that the
+/// file has while its stream lives follow from them (`write_to`; NCBI 2.17.0's psiblast, 3
+/// rounds: 163,842 of a 167,387 B ASCII PSSM while round 3 searches, the rest when the stream
+/// closes).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct AsciiPssm {
+    text: Vec<u8>,
+    /// The length of each insertion, in order.
+    pieces: Vec<u32>,
+}
+
+impl AsciiPssm {
+    fn insert(&mut self, bytes: &[u8]) {
+        self.text.extend_from_slice(bytes);
+        self.pieces.push(bytes.len() as u32);
+    }
+
+    fn insert_fmt(&mut self, args: std::fmt::Arguments<'_>) {
+        use std::io::Write as _;
+        let start = self.text.len();
+        let _ = self.text.write_fmt(args);
+        self.pieces.push((self.text.len() - start) as u32);
+    }
+
+    /// A text inserted at once (the tests' stand-in for a PSSM's).
+    #[cfg(test)]
+    pub(crate) fn of_text(text: &[u8]) -> Self {
+        let mut ascii = Self::default();
+        ascii.insert(text);
+        ascii
+    }
+
+    /// The `ofstream` of the file `file` (`GetStream`) after NCBI's insertions of the text
+    /// (`write_to`); dropping it closes the file as NCBI's stream's destructor does. The caller
+    /// keeps it while NCBI's lives: until the next PSSM's file is opened, or the run's end.
+    pub(crate) fn write_file(&self, file: OpenedFile) -> crate::writedb::ofstream::OfStream {
+        let mut stream = crate::writedb::ofstream::OfStream::of_file(file);
+        self.write_to(&mut stream);
+        stream
+    }
+
+    /// NCBI's insertions of the text into `stream` (`PrintAsciiPssm`, which does not flush): what
+    /// the stream's buffer holds at the end reaches the file when the stream is flushed or
+    /// dropped (`writedb::ofstream`).
+    pub(crate) fn write_to(&self, stream: &mut crate::writedb::ofstream::OfStream) {
+        let mut start = 0;
+        for &piece in &self.pieces {
+            let end = start + piece as usize;
+            stream.insert(&self.text[start..end]);
+            start = end;
+        }
+    }
+}
+
+impl std::ops::Deref for AsciiPssm {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.text
+    }
+}
+
 /// `CBlastFormatUtil::PrintAsciiPssm` (cited at `print_ascii_pssm`) of the scores
 /// `scores[position][residue]` of the query `query` (NCBIstdaa codes): the long form with
 /// `long`, the short one (`Last position-specific scoring matrix computed` and the scores alone)
-/// without, then the Karlin-Altschul blocks of the ancillary data that it has, in its order.
+/// without, then the Karlin-Altschul blocks of the ancillary data that it has, in its order. The
+/// header's padded letters are one insertion each (NCBI: the fill characters, then the letter):
+/// the header lies in the stream's first buffer, where no insertion is written.
 pub(crate) fn write_ascii_pssm(
     scores: &[[i32; BLASTAA_SIZE]],
     query: &[u8],
     long: Option<AsciiPssmDiagnostics<'_>>,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
-    use std::fmt::Write as _;
-    let mut out = String::new();
+) -> AsciiPssm {
+    let mut out = AsciiPssm::default();
     if long.is_some() {
-        out.push_str("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n");
+        out.insert(b"\nLast position-specific scoring matrix computed, weighted ");
+        out.insert(b"observed percentages rounded down, information per position, ");
+        out.insert(b"and relative weight of gapless real matches to pseudocounts\n");
     } else {
-        out.push_str("\nLast position-specific scoring matrix computed\n");
+        out.insert(b"\nLast position-specific scoring matrix computed\n");
     }
     let mut max_score: i32 = 0;
     for &score in scores.iter().flatten() {
@@ -1142,31 +1212,34 @@ pub(crate) fn write_ascii_pssm(
         num_digits += 1;
     }
     let width = num_digits + 2;
-    out.push_str("         ");
+    out.insert(b"         ");
     for &c in &RESIDUE_ORDER {
-        let _ = write!(out, "{:>width$}", NCBISTDAA_TO_AMINOACID[c] as char);
+        out.insert_fmt(format_args!(
+            "{:>width$}",
+            NCBISTDAA_TO_AMINOACID[c] as char
+        ));
     }
     if long.is_some() {
         for &c in &RESIDUE_ORDER {
-            let _ = write!(out, "   {}", NCBISTDAA_TO_AMINOACID[c] as char);
+            out.insert(b"   ");
+            out.insert(&[NCBISTDAA_TO_AMINOACID[c]]);
         }
     }
     for (i, &residue) in query.iter().enumerate() {
         let row = &scores[i];
-        let _ = write!(
-            out,
-            "\n{:>5} {}  ",
-            i + 1,
-            NCBISTDAA_TO_AMINOACID[residue as usize] as char
-        );
+        out.insert(b"\n");
+        out.insert_fmt(format_args!("{:>5}", i + 1));
+        out.insert(b" ");
+        out.insert(&[NCBISTDAA_TO_AMINOACID[residue as usize]]);
+        out.insert(b"  ");
         for &c in &RESIDUE_ORDER {
             if row[c] == BLAST_SCORE_MIN {
-                out.push_str("-I ");
+                out.insert(b"-I ");
             } else {
-                let _ = write!(out, "{:>width$}", row[c]);
+                out.insert_fmt(format_args!("{:>width$}", row[c]));
             }
         }
-        out.push(' ');
+        out.insert(b" ");
         let Some(long) = &long else {
             continue;
         };
@@ -1175,27 +1248,28 @@ pub(crate) fn write_ascii_pssm(
                 let mut value = 100.0;
                 value *= long.weighted_residue_freqs[i][c];
                 value = (value + if value > 0.0 { 0.5 } else { -0.5 }) as i32 as f64;
-                let _ = write!(out, "{:>4}", value as i32);
+                out.insert_fmt(format_args!("{:>4}", value as i32));
             }
         }
-        let _ = write!(out, "  {} ", fixed(long.information_content[i], 2));
+        out.insert(b"  ");
+        out.insert(fixed(long.information_content[i], 2).as_bytes());
+        out.insert(b" ");
         if long.num_matching_seqs[i] > 1 && residue != ncbistdaa::X {
-            out.push_str(&fixed(long.gapless_column_weights[i], 2));
+            out.insert(fixed(long.gapless_column_weights[i], 2).as_bytes());
         } else {
-            out.push_str("    0.00");
+            out.insert(b"    0.00");
         }
     }
-    out.push_str("\n\n");
-    out.push_str("                      K         Lambda\n");
+    out.insert(b"\n\n");
+    out.insert(b"                      K         Lambda\n");
     for (label, block) in blocks {
-        let _ = writeln!(
-            out,
-            "{label}{}     {}",
-            fixed(block.k, 4),
-            fixed(block.lambda, 4)
-        );
+        out.insert(label.as_bytes());
+        out.insert(fixed(block.k, 4).as_bytes());
+        out.insert(b"     ");
+        out.insert(fixed(block.lambda, 4).as_bytes());
+        out.insert(b"\n");
     }
-    out.into_bytes()
+    out
 }
 
 /// NCBI's posts of the bytes replaced in a PSSM's ASN.1 text (`QueryPssm::asn_posts`), which
@@ -1548,7 +1622,7 @@ impl PssmReadMessages {
 #[derive(Debug)]
 struct PendingPssm {
     asn: Option<(PssmFile, Staged)>,
-    ascii: Option<Vec<u8>>,
+    ascii: Option<AsciiPssm>,
 }
 
 #[derive(Debug)]
@@ -1650,7 +1724,7 @@ impl PssmFiles {
     // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:871-924 and 921-924
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:373-384
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
-    pub(crate) fn add(&mut self, asn: Option<&[u8]>, ascii: Option<Vec<u8>>) -> Result<()> {
+    pub(crate) fn add(&mut self, asn: Option<&[u8]>, ascii: Option<AsciiPssm>) -> Result<()> {
         let file = asn.and(self.asn.as_mut()).map(OutputFileReset::next_file);
         let asn = match (file, asn) {
             (Some(file), Some(bytes)) => {
@@ -1825,6 +1899,8 @@ impl PssmFiles {
                     }
                 }
             }
+            // The ASCII PSSM through NCBI's `ofstream` (`AsciiPssm::write_file`), closed at once:
+            // these files are written after the reports, at the run's end.
             if let (Some(stream), Some(ascii)) =
                 (self.ascii.as_mut(), self.pending[index].ascii.take())
             {
@@ -1835,16 +1911,16 @@ impl PssmFiles {
                             .run_files
                             .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
                         {
-                            if let Ok(mut out) =
+                            if let Ok(out) =
                                 file.open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
                             {
-                                let _ = out.write_all(&ascii);
+                                drop(ascii.write_file(OpenedFile::Shared(out)));
                             }
                         }
                     }
                     crate::report::run_files::RunFiles::Disk => {
-                        if let Ok(mut out) = file.open() {
-                            let _ = out.write_all(&ascii);
+                        if let Ok(out) = file.open() {
+                            drop(ascii.write_file(OpenedFile::Disk(out)));
                         }
                     }
                 }

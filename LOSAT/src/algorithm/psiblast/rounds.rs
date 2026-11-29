@@ -15,7 +15,7 @@ use anyhow::Result;
 
 use super::in_pssm_files::InPssmRounds;
 use super::pssm::{
-    is_regular_file, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
+    is_regular_file, AsciiPssm, OutputFileReset, PsiblastPssmOptions, PssmFileCheck, PssmRequest,
 };
 use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::InPssmFile;
@@ -335,6 +335,12 @@ pub(crate) struct RoundOutcome {
 pub(crate) struct RoundFiles {
     asn: Option<OutputFileReset>,
     ascii: Option<OutputFileReset>,
+    /// The `ofstream` of the last ASCII PSSM (`CAutoOutputFileReset::m_FileStream`): it holds
+    /// what its buffer has not written (`AsciiPssm::write_file`) until the next ASCII PSSM's file
+    /// is opened (`GetStream` makes the new stream, then destroys the old one, whose bytes then go
+    /// to its file: a removed one without `-save_each_pssm`) or the run ends.
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:50-66
+    ascii_stream: Option<crate::writedb::ofstream::OfStream>,
     check: PssmFileCheck,
     run_files: crate::report::run_files::RunFiles,
 }
@@ -350,6 +356,7 @@ impl RoundFiles {
         Self {
             asn,
             ascii,
+            ascii_stream: None,
             check: PssmFileCheck::new(out, app),
             run_files: request.run_files.clone(),
         }
@@ -359,9 +366,9 @@ impl RoundFiles {
     /// requested). An ASN.1 file that cannot be written is LOSAT's refusal there, where NCBI stops
     /// with its serial stream's write error (DECISIONS 10 of line PS: after the report of the round
     /// before, or with `-in_pssm` before round 1, after the prolog; no partial file is left); an ASCII file that cannot be opened gets nothing, as
-    /// NCBI's unchecked `ofstream`.
-    pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
-        use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+    /// NCBI's unchecked `ofstream`. The ASCII PSSM's stream stays (`ascii_stream`).
+    pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&AsciiPssm>) -> Result<()> {
+        use crate::report::run_files::{OpenedFile, PssmTarget, RunFileOption, RunFiles};
         if let RunFiles::Receiver(_) = &self.run_files {
             let deliver = |option: RunFileOption,
                            file: &super::pssm::PssmFile,
@@ -406,9 +413,22 @@ impl RoundFiles {
                 let file = stream.next_file();
                 deliver(RunFileOption::OutPssm, &file, bytes, true)?;
             }
-            if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+            if let (Some(stream), Some(ascii)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file, bytes, false)?;
+                let opened = match self
+                    .run_files
+                    .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
+                {
+                    PssmTarget::File(target) => file
+                        .open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
+                        .ok()
+                        .map(OpenedFile::Shared),
+                    PssmTarget::Discard => Some(OpenedFile::Discard),
+                    PssmTarget::Full => Some(OpenedFile::Full),
+                    PssmTarget::Unopened => None,
+                    PssmTarget::Refused(reason) => anyhow::bail!("{reason}"),
+                };
+                self.replace_ascii_stream(opened.map(|file| ascii.write_file(file)));
             }
             return Ok(());
         }
@@ -436,14 +456,19 @@ impl RoundFiles {
                 );
             }
         }
-        if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
+        if let (Some(stream), Some(ascii)) = (self.ascii.as_mut(), ascii) {
             let file = stream.next_file();
             self.check.check("-out_ascii_pssm", &file.path)?;
-            if let Ok(mut out) = file.open() {
-                let _ = out.write_all(bytes);
-            }
+            let opened = file.open().ok();
+            self.replace_ascii_stream(opened.map(|file| ascii.write_file(OpenedFile::Disk(file))));
         }
         Ok(())
+    }
+
+    /// `GetStream`'s new stream (`None`: the file was not opened) replaces the last one, which is
+    /// destroyed after the new file is opened.
+    fn replace_ascii_stream(&mut self, stream: Option<crate::writedb::ofstream::OfStream>) {
+        drop(std::mem::replace(&mut self.ascii_stream, stream));
     }
 }
 

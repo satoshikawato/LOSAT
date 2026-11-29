@@ -243,7 +243,7 @@ pub(crate) struct InputFiles {
     /// Its ASN.1 text (the bytes before NCBI's throw, `thrown`).
     pub(crate) asn: Option<Vec<u8>>,
     /// Its ASCII PSSM (none after NCBI's throw: `SavePssmToFile` writes the ASN.1 file first).
-    pub(crate) ascii: Option<Vec<u8>>,
+    pub(crate) ascii: Option<super::pssm::AsciiPssm>,
     /// NCBI's posts of the bytes that the ASN.1 text's stream replaces.
     pub(crate) posts: Vec<ReplacedChar>,
     /// NCBI's error where its ASN.1 text stream threw at an element stated as `NULL` in the
@@ -349,7 +349,7 @@ impl InPssmRounds {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:792-804
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:117-134
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:186-196
-pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> Vec<u8> {
+pub(crate) fn ascii_pssm(object: &PssmWithParameters) -> super::pssm::AsciiPssm {
     ascii_pssm_with(object, &ascii_ancillary(object))
 }
 
@@ -379,7 +379,7 @@ pub(crate) fn ascii_ancillary(object: &PssmWithParameters) -> [(&'static str, Ka
 pub(crate) fn ascii_pssm_with(
     object: &PssmWithParameters,
     blocks: &[(&str, KarlinBlk)],
-) -> Vec<u8> {
+) -> super::pssm::AsciiPssm {
     let pssm = &object.pssm;
     let rows_n = usize::try_from(pssm.num_rows).unwrap_or(0);
     let columns = usize::try_from(pssm.num_columns).unwrap_or(0);

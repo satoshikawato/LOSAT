@@ -556,7 +556,7 @@ fn the_ascii_pssm_has_ncbis_columns() {
         },
     };
     let query = [ncbistdaa::A, ncbistdaa::X];
-    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY)).unwrap();
+    let text = String::from_utf8(print_ascii_pssm(&pssm, &query, ANCILLARY).to_vec()).unwrap();
     let mut expected = String::from("\nLast position-specific scoring matrix computed, weighted observed percentages rounded down, information per position, and relative weight of gapless real matches to pseudocounts\n         ");
     for letter in "ARNDCQEGHILKMFPSTWYV".chars() {
         expected.push_str(&format!("{letter:>4}"));
@@ -780,10 +780,11 @@ fn an_o_in_the_query_prints_as_x() {
         run_query_pssm(&pssm_request(0), 0.002, &record, &alignments, &subject)
             .unwrap()
             .ascii
-            .unwrap(),
+            .unwrap()
+            .to_vec(),
     )
     .unwrap();
-    assert_eq!(text.as_bytes(), print_ascii_pssm(&pssm, query, ANCILLARY));
+    assert_eq!(text.as_bytes(), &*print_ascii_pssm(&pssm, query, ANCILLARY));
     let line = text
         .lines()
         .find(|line| line.starts_with("   30 "))
@@ -868,7 +869,7 @@ fn write_files(request: &PssmRequest, asn: &[&[u8]], ascii: &[&[u8]]) -> Result<
     for query in 0..asn.len().max(ascii.len()) {
         files.add(
             asn.get(query).copied(),
-            ascii.get(query).map(|pssm| pssm.to_vec()),
+            ascii.get(query).map(|pssm| AsciiPssm::of_text(pssm)),
         )?;
     }
     files.commit()
@@ -1474,10 +1475,10 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     check_pssm_files(&req, 2, None, "PSIBLAST").unwrap();
     let mut files = PssmFiles::new(&req);
     files
-        .add(Some(b"asn-1"), Some(b"ascii-1".to_vec()))
+        .add(Some(b"asn-1"), Some(AsciiPssm::of_text(b"ascii-1")))
         .unwrap();
     files
-        .add(Some(b"asn-2"), Some(b"ascii-2".to_vec()))
+        .add(Some(b"asn-2"), Some(AsciiPssm::of_text(b"ascii-2")))
         .unwrap();
     files.commit().unwrap();
     assert_eq!(
@@ -1499,8 +1500,14 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         run_files: run_files.clone(),
     };
     let mut round_files = RoundFiles::new(&each_req, None, "PSIBLAST");
-    round_files.write(Some(b"r1-asn"), Some(b"r1-asc")).unwrap();
-    round_files.write(Some(b"r2-asn"), Some(b"r2-asc")).unwrap();
+    round_files
+        .write(Some(b"r1-asn"), Some(&AsciiPssm::of_text(b"r1-asc")))
+        .unwrap();
+    round_files
+        .write(Some(b"r2-asn"), Some(&AsciiPssm::of_text(b"r2-asc")))
+        .unwrap();
+    // The last ASCII PSSM's stream writes what it holds when it closes (NCBI's at the run's end).
+    drop(round_files);
     assert_eq!(
         drain(&run_files),
         vec![
@@ -1636,4 +1643,114 @@ fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
     assert_eq!(kept.ops.len(), 6);
     assert_eq!(kept.ops.capacity(), 6);
     assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
+}
+
+/// R3 of line RG item F1c-4: the ASCII PSSM's bytes on disk while psiblast's next round searches.
+/// `tests/fixtures/wait_points/psi.q1.ncbi.apssm.gz` is NCBI BLAST+ 2.17.0's `-out_ascii_pssm`
+/// (the official Linux x64 binary, 2026-11-28: psiblast, one query of 897 residues, 3 rounds,
+/// `-out_pssm`, outfmt 0), 167,387 B, of which 163,842 B were on disk while rounds 2 and 3
+/// searched (the rest held in the `ofstream`'s buffer until the run's end). The inputs of
+/// `write_ascii_pssm` are read back from its text; the formatter's text is NCBI's, and its
+/// insertions through the stream (`RoundFiles::write`, kept until the next save) leave NCBI's
+/// bytes on disk at each save and the whole text at the end.
+#[test]
+fn the_ascii_pssm_on_disk_while_the_next_round_searches_is_ncbis() {
+    use std::io::Read as _;
+    let mut text = Vec::new();
+    flate2::read::GzDecoder::new(
+        std::fs::File::open(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/wait_points/psi.q1.ncbi.apssm.gz"
+        ))
+        .unwrap(),
+    )
+    .read_to_end(&mut text)
+    .unwrap();
+    assert_eq!(text.len(), 167_387);
+    let utf8 = std::str::from_utf8(&text).unwrap();
+    let lines: Vec<&str> = utf8.split('\n').collect();
+    assert!(lines[1].starts_with("Last position-specific scoring matrix computed, weighted"));
+    let width = (lines[2].len() - 9 - 80) / 20;
+    let (mut scores, mut query, mut freqs) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut info, mut matching, mut weights) = (Vec::new(), Vec::new(), Vec::new());
+    let mut line = 3;
+    while !lines[line].is_empty() {
+        let row = lines[line];
+        let letter = row.as_bytes()[6];
+        let code = NCBISTDAA_TO_AMINOACID
+            .iter()
+            .position(|&c| c == letter)
+            .unwrap();
+        query.push(code as u8);
+        let (mut score_row, mut freq_row) = ([0; BLASTAA_SIZE], [0.0; BLASTAA_SIZE]);
+        let mut at = 9;
+        for &c in &RESIDUE_ORDER {
+            if row[at..].starts_with("-I ") {
+                score_row[c] = BLAST_SCORE_MIN;
+                at += 3;
+            } else {
+                score_row[c] = row[at..at + width].trim().parse().unwrap();
+                at += width;
+            }
+        }
+        at += 1;
+        for &c in &RESIDUE_ORDER {
+            if score_row[c] != BLAST_SCORE_MIN {
+                freq_row[c] = row[at..at + 4].trim().parse::<f64>().unwrap() / 100.0;
+                at += 4;
+            }
+        }
+        let (content, weight) = row[at + 2..].split_once(' ').unwrap();
+        info.push(content.parse::<f64>().unwrap());
+        if weight == "    0.00" {
+            matching.push(1);
+            weights.push(0.0);
+        } else {
+            matching.push(2);
+            weights.push(weight.parse::<f64>().unwrap());
+        }
+        scores.push(score_row);
+        freqs.push(freq_row);
+        line += 1;
+    }
+    let blocks: Vec<(&str, KarlinBlk)> = lines[line + 2..]
+        .iter()
+        .filter(|block| !block.is_empty())
+        .map(|block| {
+            let (k, lambda) = block[21..].split_once("     ").unwrap();
+            let (k, lambda) = (k.parse().unwrap(), lambda.parse().unwrap());
+            (&block[..21], KarlinBlk { lambda, k, h: 0.0 })
+        })
+        .collect();
+    let ascii = write_ascii_pssm(
+        &scores,
+        &query,
+        Some(AsciiPssmDiagnostics {
+            weighted_residue_freqs: &freqs,
+            information_content: &info,
+            num_matching_seqs: &matching,
+            gapless_column_weights: &weights,
+        }),
+        &blocks,
+    );
+    assert!(*ascii == text[..], "the formatter's text is NCBI's");
+    let dir = scratch("ascii-stream");
+    let path = dir.join("q.apssm");
+    let request = PssmRequest {
+        asn_path: None,
+        ascii_path: Some(path.clone()),
+        save_each: false,
+        pseudocount: 0,
+        versions: Default::default(),
+        run_files: Default::default(),
+    };
+    let on_disk = || std::fs::metadata(&path).unwrap().len();
+    let mut files = crate::algorithm::psiblast::rounds::RoundFiles::new(&request, None, "PSIBLAST");
+    files.write(None, Some(&ascii)).unwrap();
+    assert_eq!(on_disk(), 163_842, "round 2 searches");
+    // The next round's save makes the file again; the last stream closes on the removed one.
+    files.write(None, Some(&ascii)).unwrap();
+    assert_eq!(on_disk(), 163_842, "round 3 searches");
+    drop(files);
+    assert!(std::fs::read(&path).unwrap() == text, "the run's end");
 }

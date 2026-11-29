@@ -767,7 +767,10 @@ test('a file that -export_search_strategy and -logfile or -out_pssm both name is
   await paste(page, 'query', QUERY);
   await paste(page, 'subject', SUBJECT);
   await openParameters(page);
-  await page.getByTestId('param-extra').fill('-max_target_seqs 1 -logfile L -export_search_strategy L');
+  // "Max target sequences" is a field of the form (the extra words may not repeat it).
+  await page.getByTestId('param-max_target_seqs').selectOption('other');
+  await page.getByTestId('param-max_target_seqs-other').fill('1');
+  await page.getByTestId('param-extra').fill('-logfile L -export_search_strategy L');
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
   await submit(page);
   await waitStatus(page, 1, 'completed');

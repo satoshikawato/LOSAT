@@ -1090,3 +1090,24 @@ of6_loc_bx_subj_lcl_n	-archive in/loc_bx_subj_lcl.asn -outfmt "6 sseqid qlen sle
 of6_loc_tn_subj_lcl_n	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
 of6_loc_tn_subj_lcl_fr	-archive in/loc_tn_subj_lcl.asn -outfmt "6 sseqid qframe sframe frames"
 of6_loc_tx_subj_lcl_n	-archive in/loc_tx_subj_lcl.asn -outfmt "6 sseqid qlen slen qstart qend sstart send length gapopen gaps sframe evalue"
+# Rows from of6_loc_db_ver on (line RG item F3 PR 6c, agents 6D7 and 6D8 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (/home/kawato/tools/ncbi-blast-oracle), by remaining-gaps-20261112/F/f3/tmp/6d7/tools/probe6d7.py, every NCBI run twice (identical) under unshare -rnu with the host name rgff3-probe. New databases (official makeblastdb -parse_seqids -blastdb_version 5): in/db/s3gv (in/s3gv.fa: gb AB000011.1 with s1's letters, gb AB000011.2 with s2's, AB000012.1, AB000013.2) and in/db/s3gi2 (in/s3gi2.fa: gi 900011 and gb AB000011.1 on one line, AB000012.1, AB000013.2); taxonomy databases in/taxdb_good, in/taxdb_count_larger (its index's count larger than its records) and in/taxdb_bad_magic. New inputs, edited by probe6d7.py: in/loc_db_*.asn (in/loc_db_dup_gb.asn, blastn on a database, in/loc_db_ver_f.asn with a fourth Seq-align, the copy of the first) and in/loc_subjl_*.asn (in/loc_subjl_lcl_c.asn, blastn on -subject s1 s2 s3), with the locations, the database, s1's ids and each Seq-align's query id as probe6d7.py lists them. A row's query is the sequence that NCBI's scope gives for its query id at that row: the one found before for the id, else among the database sequences loaded so far (each query block's, the subjects') the one of the id, of an id without a version the latest version, else the database's sequence of the id (of6_loc_db_ver_g_s: gb AB000011.2, no query location). Local str 9 and local id 9 are one id; two Seq-ids of one sequence are one sequence; a sequence with taxids writes the taxonomy database's texts once per run.
+of6_loc_db_ver	-archive in/loc_db_ver.asn -outfmt 6
+of6_loc_db_ver_c_s	-archive in/loc_db_ver_c.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_d_qseq	-archive in/loc_db_ver_d.asn -outfmt "6 qaccver qseq"
+of6_loc_db_ver_e_s	-archive in/loc_db_ver_e.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_e_sp0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_ver_e.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_ver_f	-archive in/loc_db_ver_f.asn -outfmt 7
+of6_loc_db_ver_g_s	-archive in/loc_db_ver_g.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ver_g_qseq	-archive in/loc_db_ver_g.asn -outfmt "6 qaccver qseq"
+of7_loc_db_ver_g	-archive in/loc_db_ver_g.asn -outfmt 7
+of6_loc_db_ver_h_s	-archive in/loc_db_ver_h.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ids_s	-archive in/loc_db_ids.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_ids_b_s	-archive in/loc_db_ids_b.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_subjl_ids_s	-archive in/loc_subjl_ids.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of10_loc_subjl_ids_b	-archive in/loc_subjl_ids_b.asn -outfmt 10
+of6_loc_subjl_l9	-archive in/loc_subjl_l9.asn -outfmt 6
+of20_loc_db_l9	-archive in/loc_db_l9.asn -outfmt 20
+of6_loc_db_dup_tax_tg	BLASTDB=in/taxdb_good -archive in/loc_db_dup_tax.asn -outfmt "6 qaccver saccver staxid ssciname scomname sblastname sskingdom staxids sscinames"
+of6_loc_db_dup_tax_6c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 6
+of7_loc_db_two_tax_7m	BLASTDB=in/taxdb_bad_magic -archive in/loc_db_two_tax.asn -outfmt 7
+of11_loc_db_dup_tax_11c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 11

@@ -1163,10 +1163,11 @@
   1.139 2026-11-30 (rule 2's refusal of a sequence found by a generated id, line RG item X7-1r: psiblast's one round of
   `-save_pssm_after_last_round` refuses after the found query's report and the saved PSSMs of the queries before it; BLASTP
   and TBLASTN write the refused batch's prefetch texts before the refusal, NCBI's, where they wrote none; a batch's prefetch
-  leaves out the load of a sequence only where the load writes a text, a query of the batch's scope holds the sequence's
-  own Seq-id and its lookup neither stops the batch nor throws on that id, as NCBI's scope loads nothing of it; a sequence
-  that a query's id matches only weakly keeps its load; no new exception; line RG decisions X-x71r-1 to X-x71r-4 and
-  X-x71r-6 to X-x71r-8, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
+  leaves out the load of a sequence only where the load writes a text, a query of the batch's scope has the sequence's
+  own key (`seqid::defline_set::scope_keys`) and its lookup neither stops the batch nor throws on that id; for a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence; a sequence that a query's id matches
+  only weakly keeps its load; no new exception; line RG decisions X-x71r-1 to X-x71r-4 and X-x71r-6 to X-x71r-9,
+  Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5861,8 +5862,12 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `db.x7.bp.tax.b1.f5.reject`, `db.x7.bp.tax.n2.f5.reject`, `db.x7.tn.tax.*`). A batch's prefetch
   leaves out the load of a sequence only where that load writes a text (a taxid in a run whose
   loads write the taxonomy database's texts, or a header with a UTF8String), a query of the
-  batch's scope holds the sequence's own Seq-id, and its lookup neither stops the batch nor throws
-  on that id: NCBI's scope finds that query and loads nothing of the sequence. A sequence that a
+  batch's scope has the sequence's own key (`seqid::defline_set::scope_keys`, which keys a text
+  Seq-id by its accession and version in any alternative and case, or by its name alone where it
+  has no accession), and its lookup neither stops the batch nor throws on that id. For a generated
+  id that query is the one NCBI's scope finds, which loads nothing of the sequence (row
+  `db.x7.bp.tax.badmagic.reject`, `tests/taxonomy_read_order.rs`); the key of a name-only text
+  Seq-id holds neither its alternative nor its release (line RG item X7-1w). A sequence that a
   query's id matches only weakly keeps its load; with `-parse_deflines`, LOSAT refuses such a
   sequence that a report shows before the batch's prefetch (a generated id matches none weakly).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the

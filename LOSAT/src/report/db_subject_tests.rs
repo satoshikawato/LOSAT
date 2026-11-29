@@ -4527,6 +4527,214 @@ fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
     assert_eq!(bioseq.record.bioseq_ids(), &[gb("AAA00009", 1)]);
 }
 
+// Line DBID hr-2b: a held record's description line writes the title of the line that its
+// second lookup gives (`described_by`); the B-line stays its Bioseq's ids.
+#[test]
+fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
+    let holder = DbSequence::of_unrestricted(10);
+    let mut record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]);
+    record.set.deflines[1].title = Some(b"second".to_vec());
+    let record = record.in_database(holder);
+    let shown = ParsedSubject::shown_by(&record, 0, &gb("AAA00001", 1)).unwrap();
+    assert_eq!(shown.description_line(true).1.text, b"t");
+    let described = shown.clone().described_by(1).unwrap();
+    assert_eq!(described.description_line(true).1.text, b"second");
+    assert_eq!(described.bioseq_ids(), &[gb("AAA00009", 1)]);
+    assert!(shown.described_by(2).is_err());
+}
+
+// Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
+// joins the row of the subject that loads the same holder by the same line as its own record's;
+// two held subjects of one Bioseq that no subject has as its own, or a holder loaded by another
+// line than its record's, are refused; a key that joins in one query and not in another too.
+#[test]
+fn held_rows_join_the_row_of_their_holders_own_bioseq() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = |line, target| AnchoredRow::Own {
+        sequence: Some(a),
+        line,
+        target,
+    };
+    let held = |line: usize| AnchoredRow::Shown(Some((a, line)));
+    // One by one: one Bioseq per sequence and line.
+    let mut loads = HitLoads::default();
+    let rows = [
+        (1, Some(10), own(0, 0)),
+        (2, Some(11), held(0)),
+        (3, Some(12), held(1)),
+    ];
+    loads.note_rows(rows.into_iter(), false);
+    assert_eq!(loads.anchored_row(2), Some(Some(1)));
+    assert_eq!(loads.anchored_row(3), Some(Some(3)));
+    assert_eq!(loads.anchored_row(1), None);
+    // Two held subjects of one Bioseq that no subject has as its own: one handle shares a row,
+    // two handles are not known to.
+    loads.note_rows(
+        [(4, Some(13), held(1)), (5, Some(13), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(4), Some(Some(4)));
+    assert_eq!(loads.anchored_row(5), Some(Some(4)));
+    loads.note_rows(
+        [(8, Some(14), held(1)), (9, Some(15), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(9), Some(None));
+    // An own load by another line than its record's, and an own load whose line is not known.
+    loads.note_rows(
+        [(6, Some(16), own(1, 0)), (7, Some(17), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(7), Some(None));
+    loads.note_rows(
+        [(20, Some(18), own(NO_LINE, 0)), (21, Some(19), held(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(21), Some(None));
+    let unknown = AnchoredRow::Own {
+        sequence: None,
+        line: NO_LINE,
+        target: 0,
+    };
+    loads.note_rows(
+        [(22, Some(20), unknown), (23, Some(21), held(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(23), Some(None));
+    // Another answer for one key in another query: one that names another subject of the row
+    // that the key joined (2 joined 1's row: `row_of` gives 1) is the same row, no conflict;
+    // one that names the row of another Bioseq (3's own) conflicts.
+    loads.note_row(2, Some(2));
+    assert_eq!(loads.anchored_row(2), Some(Some(1)));
+    loads.note_row(2, Some(3));
+    assert_eq!(loads.anchored_row(2), Some(None));
+    // The prefetch: one Bioseq per Seq-align id handle, whatever the line.
+    let mut bulk = HitLoads::default();
+    let rows = [
+        (1, Some(10), own(NO_LINE, 0)),
+        (2, Some(10), held(3)),
+        (3, Some(11), held(0)),
+        (4, None, held(0)),
+    ];
+    bulk.note_rows(rows.into_iter(), true);
+    assert_eq!(bulk.anchored_row(2), Some(Some(1)));
+    assert_eq!(bulk.anchored_row(3), Some(Some(3)));
+    assert_eq!(bulk.anchored_row(4), Some(Some(4)));
+    // Two own loads of one handle (copies of one record) with a held subject: the first's row.
+    let rows = [
+        (5, Some(20), own(0, 0)),
+        (6, Some(20), own(0, 0)),
+        (7, Some(20), held(0)),
+    ];
+    bulk.note_rows(rows.into_iter(), true);
+    assert_eq!(bulk.anchored_row(6), Some(Some(5)));
+    assert_eq!(bulk.anchored_row(7), Some(Some(5)));
+    assert_eq!(bulk.anchored_row(5), None);
+}
+
+// Line DBID hr-2b (hr2b3): copies of one record in two databases (one Seq-align id handle) load
+// one Bioseq, whose rows NCBI's `CAlnMix` merges whatever hit sorts between them (probe
+// `R/ad41/hr2b3/bin/copyprobe.py`, cases C1 and B1b): the later copies join the first's row, one
+// by one whatever line LOSAT knows, in the prefetch by handle; own loads of two handles do not.
+#[test]
+fn copies_of_one_record_share_the_first_copys_row() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = |line| AnchoredRow::Own {
+        sequence: Some(a),
+        line,
+        target: 0,
+    };
+    let mut loads = HitLoads::default();
+    loads.note_rows(
+        [
+            (3, Some(40), own(0)),
+            (1, Some(40), own(0)),
+            (2, None, own(1)),
+        ]
+        .into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(3), Some(Some(1)));
+    assert_eq!(loads.anchored_row(1), None);
+    assert_eq!(loads.anchored_row(2), None);
+    loads.note_rows(
+        [(4, Some(41), own(NO_LINE)), (5, Some(41), own(NO_LINE))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(5), Some(Some(4)));
+    loads.note_rows(
+        [(6, Some(42), own(0)), (7, Some(43), own(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(7), None);
+    let mut bulk = HitLoads::default();
+    bulk.note_rows(
+        [
+            (8, Some(44), own(NO_LINE)),
+            (9, Some(44), own(NO_LINE)),
+            (10, Some(45), own(0)),
+        ]
+        .into_iter(),
+        true,
+    );
+    assert_eq!(bulk.anchored_row(9), Some(Some(8)));
+    assert_eq!(bulk.anchored_row(10), None);
+}
+
+// Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
+// in each query; where two queries or batches give it two rows (another first copy in each),
+// both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT
+// does not name (`HitLoads::join_copies`). A held subject's two answers stay refused.
+#[test]
+fn a_copy_s_rows_of_two_queries_join() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = AnchoredRow::Own {
+        sequence: Some(a),
+        line: 0,
+        target: 0,
+    };
+    let mut loads = HitLoads::default();
+    loads.note_rows([(3, Some(40), own), (6, Some(40), own)].into_iter(), false);
+    loads.note_rows([(0, Some(40), own), (6, Some(40), own)].into_iter(), false);
+    loads.note_rows([(2, Some(40), own), (5, Some(40), own)].into_iter(), true);
+    for key in [3, 6] {
+        assert_eq!(loads.anchored_row(key), Some(Some(0)), "{key}");
+    }
+    assert_eq!(loads.anchored_row(0), None);
+    assert_eq!(loads.anchored_row(5), Some(Some(2)));
+    // The later row of a subject that already joins the earlier one.
+    loads.note_rows([(2, Some(40), own), (3, Some(40), own)].into_iter(), false);
+    for key in [2, 3, 5, 6] {
+        assert_eq!(loads.anchored_row(key), Some(Some(0)), "{key}");
+    }
+    let held = AnchoredRow::Shown(Some((a, 0)));
+    loads.note_rows([(7, Some(41), held), (9, Some(41), held)].into_iter(), true);
+    loads.note_rows([(8, Some(41), held), (9, Some(41), held)].into_iter(), true);
+    assert_eq!(loads.anchored_row(9), Some(None));
+}
+
+// Review 1 of line DBID hr-2b, M-1 (review 4 of pfoff-4, `pq.zr1.V.U1.b1.0`): a subject whose
+// load threw at its description line and whose alignment's load later gave another sequence
+// (prefetch off): the description writes the line of NCBI's `catch` (`describes_thrown`), the
+// alignment that sequence's record (`written_holder`), not a refusal of both.
+#[test]
+fn a_thrown_description_keeps_the_held_alignment() {
+    let mut loads = HitLoads::default();
+    let holder = DbSequence::of_unrestricted(4);
+    let shown = ShownInstead::new(Some(holder), ShownBy::Weak, 0);
+    loads.shown.insert(3, shown);
+    loads.note_shown(3, shown, &Default::default());
+    loads.note_described(3, Some(Described::Thrown));
+    loads.writes_shown = true;
+    assert!(loads.describes_thrown(3));
+    assert_eq!(loads.written_holder(3), Some((holder, 0)));
+    assert_eq!(loads.described_line(3), Some(Some(Described::Thrown)));
+    // Another report that describes it by a line: LOSAT does not know one answer.
+    loads.note_described(3, Some(Described::Line(0)));
+    assert_eq!(loads.described_line(3), Some(None));
+    assert!(!loads.describes_thrown(3));
+}
+
 #[test]
 fn a_holder_that_a_batch_loaded_answers_the_loads_of_every_later_batch() {
     // 0: the subject `gb|AAA00030.1|`; 1: a holder whose line holds that id after its own

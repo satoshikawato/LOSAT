@@ -4599,8 +4599,11 @@ fn held_rows_join_the_row_of_their_holders_own_bioseq() {
         false,
     );
     assert_eq!(loads.anchored_row(23), Some(None));
-    // Another answer for one key in another query: the row of another subject (3's own; 2's
-    // answer `Some(2)` names its own row, 1, `row_of`).
+    // Another answer for one key in another query: one that names another subject of the row
+    // that the key joined (2 joined 1's row: `row_of` gives 1) is the same row, no conflict;
+    // one that names the row of another Bioseq (3's own) conflicts.
+    loads.note_row(2, Some(2));
+    assert_eq!(loads.anchored_row(2), Some(Some(1)));
     loads.note_row(2, Some(3));
     assert_eq!(loads.anchored_row(2), Some(None));
     // The prefetch: one Bioseq per Seq-align id handle, whatever the line.

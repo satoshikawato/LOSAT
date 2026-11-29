@@ -1255,9 +1255,7 @@ later load gives the holder (the prefetch off), the description line writes the 
 0 to 4 count the identities of a holder of other letters on the holder's letters, as NCBI counts the
 rows. It still refuses, naming the holder, outfmt 17; a holder shorter than the subject's aligned
 range in BLASTX (in TBLASTN and TBLASTX, of another length); a holder of other letters in a TBLASTN
-table that prints identities without its rows; in TBLASTX, a holder that only an earlier query
-batch reported (a batch's reports read the letters of the sequences that it reports,
-`read_reported`; item hr2b5); a description line whose second lookup gives a Bioseq
+table that prints identities without its rows; a description line whose second lookup gives a Bioseq
 that LOSAT does not know; rows of outfmt 1 to 4 whose merge LOSAT does not know (a held subject's
 Bioseq loaded as its own record by two Seq-align ids, by another line than its record's, or by a
 load whose sequence or line LOSAT does not know; held subjects of one Bioseq by two Seq-align ids
@@ -1273,7 +1271,8 @@ scope of a `-parse_deflines` query finds (NCBI writes the query's record for the
 loads the holder); a holder whose lines do not hold the Seq-align id or hold it only as an id of
 another type of the same accession; and a holder whose own Seq-align id is the subject's in other
 letter case only. The holder's record is read by its ordinal id, also where an earlier query batch
-reported it (BLASTX's batches). The library's record of the subject (`ReportedSubject`) gives the
+reported it (BLASTX's batches; TBLASTX's batches whose reports are a call of their own read such a
+holder's letters then, `tblastx::database::written_letters`, item hr2b6). The library's record of the subject (`ReportedSubject`) gives the
 holder's `saccver` and length, as the tables do.
 
 A definition line without a Seq-id (a hand-edited database: makeblastdb writes none; under any list,

@@ -6,8 +6,10 @@
   holder's letters where they differ from the subject's, and a subject whose lookup fails at its description line
   before its alignment finds the holder (the prefetch off) is written as NCBI BLAST+ writes it: its id and `Unknown`
   in the description line, the holder's record in the alignment. LOSAT still refuses, naming the holder, a
-  description line or rows of outfmt 1 to 4 whose Bioseq LOSAT does not know, and, in TBLASTX, a holder that only an
-  earlier query batch reported (LOSAT stopped with an internal error that the sequence was not read).
+  description line or rows of outfmt 1 to 4 whose Bioseq LOSAT does not know.
+- TBLASTX writes a subject whose holder only an earlier query batch reported (a run of several query batches) with the
+  holder's record and letters, as NCBI BLAST+ does; LOSAT stopped with an internal error that the sequence was not
+  read, after part of the output.
 - In `-outfmt` 1 to 4 of a `-db` search, the copies of one record that two databases hold (the same definition lines
   and letters) are now written as NCBI BLAST+ writes them: one sequence whose rows follow each other, also where a hit
   of another sequence with the same score sorts between the copies (LOSAT wrote that hit's row between them), and

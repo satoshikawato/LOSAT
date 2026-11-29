@@ -2118,12 +2118,14 @@ const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each its
 /// own allocation: the first grows as a vector up to `BLOCK` entries (a small table reserves no
-/// more than before), the others are allocated whole, so that the record is never copied. The
-/// partition reads it from its last entry to its first (`pop_back`) and frees each block but the
-/// first once it is read, so that the record left and the hits written hold one append each (4
-/// bytes). glibc unmaps a freed block of `X_RECORD_BLOCK` entries (and its free leaves the mmap
-/// threshold as it is); other allocators return large blocks on their own; a wasm memory keeps
-/// them. A unit test takes smaller blocks.
+/// more than before), the others are allocated whole, `BLOCK` entries each, the last one too (the
+/// pages of its capacity that no entry reaches are never touched, so they are not resident), so
+/// that the record is never copied and no block smaller than the others can move glibc's mmap
+/// threshold when it is freed. The partition reads it from its last entry to its first
+/// (`pop_back`) and frees each block but the first once it is read, so that the record left and
+/// the hits written hold one append each (4 bytes). glibc unmaps a freed block of
+/// `X_RECORD_BLOCK` entries (and its free leaves the mmap threshold as it is); other allocators
+/// return large blocks on their own; a wasm memory keeps them. A unit test takes smaller blocks.
 struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     /// The blocks before the last, in order.
     full: Vec<Vec<u32>>,
@@ -2131,19 +2133,22 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     last: Vec<u32>,
     /// The entries of `full`.
     before: usize,
-    /// The entries the caller expects in all, 0 where it does not know: a new block is no larger
-    /// than the entries left.
-    expected: usize,
+}
+
+// No NCBI counterpart: a test's count of the blocks `XRecord::pop_back` has freed, on its thread
+// (the fill is serial), so that a test can pin that `x_buckets_with` frees them as it reads.
+#[cfg(test)]
+thread_local! {
+    static X_RECORD_BLOCKS_FREED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl<const BLOCK: usize> XRecord<BLOCK> {
     /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows.
-    fn new(first: usize, expected: usize) -> Self {
+    fn new(first: usize) -> Self {
         Self {
             full: Vec::new(),
             last: Vec::with_capacity(first.min(BLOCK)),
             before: 0,
-            expected,
         }
     }
 
@@ -2178,11 +2183,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.last.reserve_exact(grown - len);
             return;
         }
-        let capacity = match self.expected.checked_sub(self.len()) {
-            Some(left) if self.expected > 0 && left >= n => left.min(BLOCK),
-            _ => BLOCK,
-        };
-        let block = std::mem::replace(&mut self.last, Vec::with_capacity(capacity.max(n)));
+        let block = std::mem::replace(&mut self.last, Vec::with_capacity(BLOCK.max(n)));
         self.before += block.len();
         self.full.push(block);
     }
@@ -2211,6 +2212,8 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             self.before -= block.len();
             // The block read is freed here.
             self.last = block;
+            #[cfg(test)]
+            X_RECORD_BLOCKS_FREED.with(|freed| freed.set(freed.get() + 1));
             if n == 0 {
                 return;
             }
@@ -2331,6 +2334,18 @@ impl<H> XFlatTableVectors<H> {
             starts: x_take_arena_sized(starts),
             hits: x_take_arena_sized(hits),
             pv: x_take_arena_sized(pv),
+        }
+    }
+
+    /// Of a refused table's vectors, the hits dropped (the table is not built, so they have no
+    /// use) and the starts and the pv taken only below `x_take_below_arena`'s size, on every
+    /// platform: a refused table leaves nothing of an arena's size in the pool.
+    fn refused(starts: &mut Vec<u32>, hits: &mut Vec<H>, pv: &mut Vec<u32>) -> Self {
+        drop(std::mem::take(hits));
+        Self {
+            starts: x_take_below_arena(starts),
+            hits: Vec::new(),
+            pv: x_take_below_arena(pv),
         }
     }
 }
@@ -2483,8 +2498,20 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
 /// (word size 7's 40 MB of starts per table: 800 cDNAs x scer_pep at 8 threads, 1.41-1.46 GB of
 /// maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
 fn x_take_arena_sized<T>(vector: &mut Vec<T>) -> Vec<T> {
+    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+        x_take_below_arena(vector)
+    } else {
+        std::mem::take(vector)
+    }
+}
+
+// No NCBI counterpart: memory placement only (line RG item X-bxmem).
+/// `vector`'s buffer taken (`vector` left empty) unless it is of more than 32 MiB: then nothing is
+/// taken (an empty vector) and the buffer goes back to the system with its owner, whatever the
+/// platform.
+fn x_take_below_arena<T>(vector: &mut Vec<T>) -> Vec<T> {
     let bytes = vector.capacity().saturating_mul(std::mem::size_of::<T>());
-    if cfg!(all(target_os = "linux", target_env = "gnu")) && bytes > 32 << 20 {
+    if bytes > 32 << 20 {
         return Vec::new();
     }
     std::mem::take(vector)
@@ -2577,8 +2604,8 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
 
     // The vectors in the count-and-fill builder's order: the starts (its counts) first, the hits
     // after the appends; the record of the appends is freed block by block in the partition (its
-    // first block after the fill), the offsets' appends after the partition (they bound the list of a cell's offsets moved to the scan order: a query
-    // offset appends to a cell at most twice).
+    // first block after the fill), the offsets' appends after the partition (they bound the list
+    // of a cell's offsets moved to the scan order: a query offset appends to a cell at most twice).
     let kept = if pooled {
         x_flat_pool::<i32>().lend()
     } else {
@@ -2590,21 +2617,26 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     // Appends, over the segments before, inside and between NCBI's tables, recorded as the
     // count-and-fill builder records them; not counted.
     let ranges = x_count_ranges(tables, locations.len());
-    // With `appends` (the caller's count), the record's blocks hold no more than it; an offset has
-    // at most one entry of `per_offset`.
+    // With `appends` (the caller's count), the record's first block is no larger than it (the
+    // other blocks are of `BLOCK` entries whatever the count); an offset has at most one entry of
+    // `per_offset`.
     let mut targets: XRecord<BLOCK> = if pooled {
-        XRecord::new(x_mapped_record_entries(), 0)
+        XRecord::new(x_mapped_record_entries())
     } else {
-        let expected = appends.min(max_appends + 1);
-        XRecord::new(expected, expected)
+        XRecord::new(appends.min(max_appends + 1))
     };
     let mut per_offset: Vec<(i32, u32)> =
         Vec::with_capacity(if appends > 0 { query.len() } else { 0 });
-    // The kept vectors taken go back to the pool at a stop or a refusal, as a table's do
-    // (`XFlatTableVectors::arena_sized`: a refused table's hits are not kept).
-    let give_back = |mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>| {
+    // The kept vectors taken go back to the pool at a stop (as a table's do,
+    // `XFlatTableVectors::arena_sized`) or a refusal (`XFlatTableVectors::refused`: the hits are
+    // dropped, whatever the platform).
+    let give_back = |mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>, refused: bool| {
         if pooled {
-            let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut pv);
+            let vectors = if refused {
+                XFlatTableVectors::refused(&mut starts, &mut hits, &mut pv)
+            } else {
+                XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut pv)
+            };
             let refused = x_flat_pool::<i32>().take_back(vectors).err();
             drop(refused);
         }
@@ -2643,7 +2675,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
             true
         });
         if let Some(stop) = stop {
-            give_back(starts, kept.hits, kept.pv);
+            give_back(starts, kept.hits, kept.pv, false);
             return x_bucket_stop(stop);
         }
     }
@@ -2738,7 +2770,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
         if let Some(table) = counted {
             if need > overflow_cell_capacity {
                 drop(part);
-                give_back(starts, hits, pv);
+                give_back(starts, hits, pv, true);
                 return XBucketBuild::Built(Some(XFlatBuild::Refused(table)));
             }
         }

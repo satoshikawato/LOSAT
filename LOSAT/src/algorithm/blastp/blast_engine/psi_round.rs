@@ -874,6 +874,9 @@ fn write_delta_batch_archive(
             crate::report::archive::KaBlock::missing(true),
         ],
     };
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:361-362,494-496
+    // Deltablast's round 1 passes `m_bah.GetMessages()` into `WriteArchive` and calls
+    // `m_bah.ResetMessages()` after it (both one-round and multi-round runs).
     let round = crate::report::archive::ArchiveRound {
         number: if plan.num_iterations == 1 { 0 } else { 1 },
         comp_based_stats: Some(match modes.pssm_round {
@@ -882,6 +885,7 @@ fn write_delta_batch_archive(
             BlastpCompositionMode::CompositionMatrixAdjust => 2,
             BlastpCompositionMode::ForceFullMatrixAdjust => 3,
         }),
+        reset_messages: true,
     };
     let database = subject_source.database();
     let pairwise_database =

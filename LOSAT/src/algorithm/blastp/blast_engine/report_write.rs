@@ -386,10 +386,17 @@ fn psi_archive(
         BlastpCompositionMode::CompositionMatrixAdjust => 2,
         BlastpCompositionMode::ForceFullMatrixAdjust => 3,
     });
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:270-276,358-364
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
+    // psiblast passes `m_bah.GetMessages()` and calls `ResetMessages()` for every round;
+    // deltablast's PSSM rounds (round 2 and later in `DoPsiBlastIterations`) omit the messages
+    // argument and do not reset the handler's list.
+    let reset_messages = !(args.app == BlastpApp::Deltablast && number >= 2);
     Ok(archive::PsiArchive {
         round: crate::report::archive::ArchiveRound {
             number,
             comp_based_stats,
+            reset_messages,
         },
         pssm,
     })

@@ -3113,4 +3113,8 @@ title`, 1,350 bases whose first 300 are `nq.fna`'s), `pq.faa` (`nq.fna`'s first 
 -query nslice_q.fna` and `tblastx -db xslice -query xslice_q.fna` (`-num_threads 1`). NCBI's archive stream replaces
 the byte (`Error: (803.7) [<program>] Blast4-archive...title`), its handler saves that post, and where the archive's
 write then throws the error archive holds it after the archive's messages (its write fault, `error at byte N`, counts
-it); where the archive was written (its `Close` alone failed) the post is dropped with the archive's messages.
+it); where the archive was written (its `Close` alone failed) the post is dropped with the archive's messages — except
+in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv` and `db.dl.apost.*` in
+`deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
+argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
+archive or the trailing error archive on exit 0.

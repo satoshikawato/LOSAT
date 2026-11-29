@@ -666,10 +666,11 @@ impl ArchiveHandle {
         self.with_state(|state| !state.log.is_empty())
     }
 
-    /// The messages saved since the last archive. An archive takes them before its write (NCBI's
-    /// `WriteArchive` copies them into the archive, blast_format.cpp:1114-1116) and again after a
-    /// write that returned, to drop the posts made while it was written (`ResetMessages`,
-    /// `writer::write_archive`).
+    /// The messages saved since the last archive. An archive that resets messages
+    /// (`ArchiveRound::reset_messages`, every search program and deltablast's round 1) takes them
+    /// before its write (NCBI's `WriteArchive` copies them into the archive,
+    /// blast_format.cpp:1114-1116) and again after a write that returned, to drop the posts made
+    /// while it was written (`ResetMessages`, `writer::write_archive`).
     pub fn take_messages(&self) -> Vec<Message> {
         self.with_state(|state| state.log.take())
     }
@@ -698,10 +699,11 @@ impl ArchiveHandle {
 /// of the application name, such as "blastn"; `ArchiveRequest::application`) on `diagnostics`,
 /// and saves each as one message of the run's archive `archive` (`ArchiveHandle::write_post`), as
 /// NCBI's handler saves every post. They come after the archive took its messages, so they are
-/// not in it: the application's `ResetMessages` after a written archive drops them, and where the
-/// write throws they stay, after the archive's messages, for the error archive
-/// (`writer::write_archive`). The search strategy's posts are saved too
-/// (`strategy::StrategyExport::take_posts`).
+/// not in it: the application's `ResetMessages` after a written archive drops them (except in
+/// deltablast's PSSM rounds 2+, where `ArchiveRound::reset_messages` is false so they stay for a
+/// later archive or end-of-run error archive), and where the write throws they stay, after the
+/// archive's messages, for the error archive (`writer::write_archive`). The search strategy's
+/// posts are saved too (`strategy::StrategyExport::take_posts`).
 pub(crate) fn post_replaced(
     diagnostics: &mut dyn Write,
     archive: &ArchiveHandle,

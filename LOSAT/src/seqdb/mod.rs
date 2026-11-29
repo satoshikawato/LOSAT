@@ -95,7 +95,8 @@ pub use volume::{
     AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
 };
 #[cfg(test)]
-pub use volume::{na8_runs_descend, BLASTNA_SENTINEL, FENCE_SENTRY};
+pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
+pub use volume::na8_runs_descend;
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): offsets per read of `SeqDb::x_next_blocks` (64 KiB).
 #[cfg(any(

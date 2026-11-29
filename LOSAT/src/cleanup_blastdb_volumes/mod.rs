@@ -27,14 +27,18 @@ pub(crate) use work::Env;
 /// Runs `cleanup-blastdb-volumes.py` with `words` (the command line after
 /// `losat cleanup-blastdb-volumes.py`) on the process's environment and standard streams; returns
 /// the exit status. A standard descriptor that was closed when the process started is Python's
-/// `None` stream ([`PyStdStream::none`]).
+/// `None` stream ([`PyStdStream::none`]); one that is a directory stops the run before it starts,
+/// as it stops Python's interpreter ([`py_stdio::stops_at_start`]).
 pub(crate) fn run(words: &[OsString]) -> i32 {
+    let (out_closed, err_closed) = crate::cli::closed_at_start();
+    if let Some(status) = py_stdio::stops_at_start(err_closed) {
+        return status;
+    }
     let env = Env::process();
     let mut out = crate::cli::standard_output();
     let mut err = crate::cli::standard_error();
     let line_buffered = std::io::IsTerminal::is_terminal(&std::io::stdout());
     let (out_size, err_size) = py_stdio::block_sizes();
-    let (out_closed, err_closed) = crate::cli::closed_at_start();
     let mut stdout = if out_closed {
         PyStdStream::none()
     } else {

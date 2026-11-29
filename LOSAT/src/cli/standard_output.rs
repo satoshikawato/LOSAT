@@ -22,7 +22,8 @@
 //!
 //! On Unix the Rust runtime opens `/dev/null` on a standard descriptor that is closed when the
 //! process starts, before `main`; [`closed_at_start`] tells which of descriptors 1 and 2 were
-//! closed then, as Python sees them when its interpreter starts.
+//! closed then, as Python sees them when its interpreter starts, and [`first_directory`] which
+//! standard descriptor stops Python's start because it is a directory.
 //!
 //! The library leaves the process's standard output to `Stdout`, which its caller shares.
 
@@ -129,8 +130,10 @@ where
 
 /// Whether descriptor 1 and descriptor 2 were closed when the process started, as Python 3.13
 /// tests them for `sys.stdout` and `sys.stderr` (`fcntl`'s `F_GETFD` fails on the descriptor; the
-/// stream is `None` then). On Unix `at_start` records them before `main`; on Windows a missing
-/// handle is a closed one. Elsewhere (WASI) both count as open.
+/// stream is `None` then). On Unix `at_start` records them before `main`. On Windows a missing
+/// handle is a closed one, and so is a handle whose type `GetFileType` does not know
+/// (`FILE_TYPE_UNKNOWN`, which it also returns for a handle that is not open), as Python's test of
+/// the descriptor's handle counts it. Elsewhere (WASI) both count as open.
 pub(crate) fn closed_at_start() -> (bool, bool) {
     #[cfg(unix)]
     {
@@ -143,14 +146,77 @@ pub(crate) fn closed_at_start() -> (bool, bool) {
     #[cfg(windows)]
     {
         use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{GetFileType, FILE_TYPE_UNKNOWN};
+        let closed = |handle: std::os::windows::io::RawHandle| {
+            // SAFETY: `GetFileType` only reads the type of the handle it is given; on a handle
+            // that is not open it fails and returns FILE_TYPE_UNKNOWN.
+            handle.is_null() || unsafe { GetFileType(handle) } == FILE_TYPE_UNKNOWN
+        };
         (
-            std::io::stdout().as_raw_handle().is_null(),
-            std::io::stderr().as_raw_handle().is_null(),
+            closed(std::io::stdout().as_raw_handle()),
+            closed(std::io::stderr().as_raw_handle()),
         )
     }
     #[cfg(not(any(unix, windows)))]
     {
         (false, false)
+    }
+}
+
+/// The first of descriptors 0, 1 and 2 (standard input, standard output, standard error) that is
+/// a directory, as Python 3.13 finds it when its interpreter opens `sys.stdin`, `sys.stdout` and
+/// `sys.stderr` (`fstat`; on Windows a disk handle with the directory attribute): the interpreter
+/// stops there before its script runs. A descriptor closed at the start is none (on Unix it is
+/// open on `/dev/null` by now; on Windows it has no handle, or one of no known type). Elsewhere
+/// (WASI) none is.
+pub(crate) fn first_directory() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let directory = |fd: std::os::fd::BorrowedFd<'_>| {
+            rustix::fs::fstat(fd)
+                .is_ok_and(|st| rustix::fs::FileType::from_raw_mode(st.st_mode).is_dir())
+        };
+        [
+            rustix::stdio::stdin(),
+            rustix::stdio::stdout(),
+            rustix::stdio::stderr(),
+        ]
+        .into_iter()
+        .position(directory)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{
+            GetFileInformationByHandle, GetFileType, BY_HANDLE_FILE_INFORMATION,
+            FILE_ATTRIBUTE_DIRECTORY, FILE_TYPE_DISK,
+        };
+        let directory = |handle: std::os::windows::io::RawHandle| {
+            if handle.is_null() {
+                return false;
+            }
+            let mut info = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: `GetFileType` only reads the type of the handle it is given, and
+            // `GetFileInformationByHandle` only reads the handle and writes `info`, a structure of
+            // the type it takes. The handle is the process's standard input, output or error; on
+            // one that is not open both calls fail.
+            let disk = unsafe {
+                GetFileType(handle) == FILE_TYPE_DISK
+                    && GetFileInformationByHandle(handle, &mut info) != 0
+            };
+            disk && (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0
+        };
+        [
+            std::io::stdin().as_raw_handle(),
+            std::io::stdout().as_raw_handle(),
+            std::io::stderr().as_raw_handle(),
+        ]
+        .into_iter()
+        .position(directory)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        None
     }
 }
 

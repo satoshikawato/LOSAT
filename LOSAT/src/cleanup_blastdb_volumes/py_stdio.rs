@@ -30,8 +30,12 @@
 //! `None` ([`PyStdStream::none`], `crate::cli::closed_at_start`): `print` to it writes nothing,
 //! and so do a traceback and the report of an ignored exception to a `None` standard error; the
 //! end neither flushes nor closes it. `print` to `sys.stderr` then writes to standard output,
-//! and `argparse` writes each of its messages to the other stream (observed from the script under
-//! Python 3.13.3, item RG-KB 9a-3).
+//! and `argparse` writes its help, version and usage to the other stream and drops its error line
+//! (observed from the script under Python 3.13.3, item RG-KB 9a-3).
+//!
+//! Where descriptor 0, 1 or 2 is a directory when the interpreter starts, Python stops before the
+//! script runs, with status 1: nothing is parsed or removed, and standard output gets nothing
+//! ([`stops_at_start`]).
 
 use std::io::Write;
 
@@ -62,6 +66,31 @@ pub(super) fn block_sizes() -> (usize, usize) {
     {
         (DEFAULT_BUFFER_SIZE, DEFAULT_BUFFER_SIZE)
     }
+}
+
+/// The status of Python 3.13's start where it stops before NCBI BLAST+ 2.17.0's script runs:
+/// descriptor 0, 1 or 2 is a directory (`crate::cli::first_directory`; Python's `init_sys_streams`
+/// fails). Python then reports a fatal error on descriptor 2 and exits with status `1`; LOSAT
+/// writes [`directory_line`] there, unless descriptor 2 was closed at the start (`err_closed`),
+/// and returns `Some(1)`. `None` where the start goes on.
+pub(super) fn stops_at_start(err_closed: bool) -> Option<i32> {
+    let fd = crate::cli::first_directory()?;
+    if !err_closed {
+        let _ = crate::cli::standard_error().write_all(directory_line(fd).as_bytes());
+    }
+    Some(1)
+}
+
+/// LOSAT's words for Python's fatal error where standard descriptor `fd` (0, 1 or 2) is a
+/// directory at the start (Python's `Fatal Python error: init_sys_streams:` report, which names
+/// the interpreter's state and thread).
+pub(super) fn directory_line(fd: usize) -> String {
+    let stream = match fd {
+        0 => "input",
+        1 => "output",
+        _ => "error",
+    };
+    format!("Error: standard {stream} is a directory\n")
 }
 
 /// Python 3.13's `sys.stdout` or `sys.stderr` over `device` (module documentation): the text

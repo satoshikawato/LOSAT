@@ -757,8 +757,10 @@ fn stderr_escapes_non_utf8_and_non_printable_arguments_like_python() {
 }
 
 /// Standard error open only for reading, and standard descriptors closed at the start, as NCBI's
-/// script under Python 3.13.3 meets them (item RG-KB 9a-3 review r2 F1 and F3).
-#[cfg(target_os = "linux")]
+/// script under Python 3.13.3 meets them (item RG-KB 9a-3 review r2 F1 and F3). The closed cases
+/// also check the record taken before `main` (`.init_array` on Linux, `__mod_init_func` on
+/// macOS): without it the Rust runtime's `/dev/null` would take the writes.
+#[cfg(unix)]
 #[test]
 fn standard_descriptors_read_only_or_closed_match_python() {
     let dir = scratch("closed-fds");
@@ -826,5 +828,51 @@ fn standard_descriptors_read_only_or_closed_match_python() {
         closed("1>&- 2>&-", missing),
         (Some(1), Vec::new(), Vec::new())
     );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A directory as standard input, standard output or standard error when the program starts:
+/// Python 3.13 stops before NCBI's script runs, with status 1, and removes nothing; LOSAT writes
+/// its own line where Python reports the fatal error (item RG-KB 9a-3 review r3 M1).
+#[cfg(unix)]
+#[test]
+fn a_standard_descriptor_that_is_a_directory_stops_the_run_before_it_removes_anything() {
+    let dir = scratch("directory-fds");
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("db.pal"), b"DBLIST db.00\n").unwrap();
+    fs::write(dir.join("db.00.pin"), b"x").unwrap();
+    fs::write(dir.join("db.01.pin"), b"x").unwrap();
+    let words: &[&str] = &["-db", "db", "-dbtype", "prot"];
+    let lines = [
+        "Error: standard input is a directory\n",
+        "Error: standard output is a directory\n",
+        "",
+    ];
+    // `-h` too: Python stops before `argparse` reads the command line.
+    for (fd, words) in [(0, words), (0, &["-h"][..]), (1, words), (2, words)] {
+        let directory = Stdio::from(fs::File::open(&dir).unwrap());
+        let mut cmd = base_command(&dir, &dir);
+        cmd.args(words);
+        match fd {
+            0 => cmd.stdin(directory),
+            1 => cmd.stdout(directory),
+            _ => cmd.stderr(directory),
+        };
+        let out = cmd.output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "fd {fd} {words:?}");
+        assert!(out.stdout.is_empty(), "fd {fd} {words:?}");
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            lines[fd],
+            "fd {fd} {words:?}"
+        );
+        assert!(dir.join("db.01.pin").exists(), "fd {fd} {words:?}");
+    }
+    // With no directory among them, the same run removes the orphan volume.
+    let out = base_command(&dir, &dir).args(words).output().unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(out.stdout, b"Removed db.01.pin\n");
+    assert!(!dir.join("db.01.pin").exists());
     let _ = fs::remove_dir_all(&dir);
 }

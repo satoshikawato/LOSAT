@@ -29,7 +29,9 @@ pub use stdio_buffer::{NcbiBuffer, NcbiStdio, NCBI_BUFSIZ};
 // The process's standard output and standard error with no buffer of Rust's, under the command
 // line's writers.
 mod standard_output;
-pub(crate) use standard_output::{closed_at_start, standard_error, standard_output};
+pub(crate) use standard_output::{
+    closed_at_start, first_directory, standard_error, standard_output,
+};
 
 /// The words that ask for `install_shims`: `-install-shims` is how the top level's `-help` shows
 /// it.

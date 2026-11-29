@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 18] = [
+const REFUSED_ROWS: [RefusedRow; 20] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -598,6 +598,26 @@ const REFUSED_ROWS: [RefusedRow; 18] = [
         kind: "OutputFormat",
         ncbi_status: 0,
         ncbi_err: "",
+        losat_err: "output format 5 is not supported",
+    },
+    // The same of an archive searched against an alias file whose SEQIDLIST holds a token NCBI
+    // drops (line RG-F3, item O-4): NCBI's lines of the database written before the format's
+    // place (`aff_g4_5`: the open's two; `aff_g4n_5`: none, the lazy list is built later), then
+    // LOSAT's message.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "aff_g4_5",
+        kind: "OutputFormat",
+        ncbi_status: 0,
+        ncbi_err: "is not a valid seqid string",
+        losat_err: "output format 5 is not supported",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "aff_g4n_5",
+        kind: "OutputFormat",
+        ncbi_status: 0,
+        ncbi_err: "is not a valid seqid string",
         losat_err: "output format 5 is not supported",
     },
     // Queries given as locations that the database does not hold (a protein query's Seq-id in a
@@ -756,7 +776,8 @@ fn refused_row(program: &str, name: &str) -> &'static RefusedRow {
 
 impl RefusedRow {
     /// Whether NCBI's frozen record of the row in `dir` and LOSAT's message `err` are those of
-    /// the refusal.
+    /// the refusal: LOSAT's message is from its line of `Error: ` on, and the lines before it are
+    /// the first lines of NCBI's standard error, those NCBI writes before the refusal's place.
     fn fits(&self, dir: &Path, err: &[u8]) -> bool {
         let ncbi = |extension: &str| {
             fs::read(dir.join("ncbi").join(format!("{}.{extension}", self.name))).unwrap()
@@ -768,10 +789,17 @@ impl RefusedRow {
             .unwrap();
         let ncbi_err = String::from_utf8_lossy(&ncbi("err")).into_owned();
         let err = String::from_utf8_lossy(err);
+        let at = match err.starts_with("Error: ") {
+            true => Some(0),
+            false => err.find("\nError: ").map(|at| at + 1),
+        };
+        let Some((before, message)) = at.map(|at| err.split_at(at)) else {
+            return false;
+        };
         status == self.ncbi_status
             && ncbi_err.contains(self.ncbi_err)
-            && err.starts_with("Error: ")
-            && err.contains(self.losat_err)
+            && ncbi_err.starts_with(before)
+            && message.contains(self.losat_err)
     }
 }
 

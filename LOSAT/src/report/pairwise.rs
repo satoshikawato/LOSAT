@@ -3744,12 +3744,18 @@ struct BlastpSections<'a> {
 /// a database record, `joins`) are the hit's subject, one Bioseq for NCBI's scope; `is_query`
 /// tells the subject that is the query's own Bioseq. A subject whose Bioseq NCBI's scope does not
 /// get (`parsed`, by subject index: `ParsedSubject::scope_finds_none`) is left out, and counted
-/// among the first `num_alignments`.
+/// among the first `num_alignments`. A subject whose load gives the Bioseq that another subject
+/// loads as its own (`loads`, `HitLoads::anchored_row`) puts its HSPs in that subject's row
+/// (`CAlnMix` tells its sequences apart by Bioseq handle), or in the row of the hit that shows
+/// that subject as a copy of its record (`anchored_section_row`).
 fn section_hsps(
     mut hsps: super::query_anchored::Hsps,
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    (parsed, loads): (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
     is_query: impl Fn(u32) -> bool,
     mut segments_of: impl FnMut(
         &PairwiseHit,
@@ -3757,7 +3763,8 @@ fn section_hsps(
     ) -> super::query_anchored::HspStrands,
 ) -> super::query_anchored::Hsps {
     let mut segments = super::serial::seqalign::Segments::default();
-    for &s_idx in group.aligned(num_alignments) {
+    let aligned = group.aligned(num_alignments);
+    for &s_idx in aligned {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2003
         if finds_no_bioseq(parsed, s_idx) {
             continue;
@@ -3765,19 +3772,69 @@ fn section_hsps(
         if is_query(s_idx) {
             hsps.set_query_bioseq(s_idx);
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
+        // The row of the subject whose Bioseq this one's loads give, in the section.
+        debug_assert!(
+            loads.is_none_or(|loads| loads.anchored_row(s_idx as usize) != Some(None)),
+            "a subject whose row LOSAT does not name is refused before the report"
+        );
+        let row = anchored_section_row(group, aligned, s_idx, loads).unwrap_or(s_idx);
         for hit in &group.subject_hits[&s_idx] {
             let strands = segments_of(hit, &mut segments);
-            hsps.push_dense_seg(s_idx, segments.starts(), segments.lens(), 0, 0, strands);
+            hsps.push_dense_seg(row, segments.starts(), segments.lens(), 0, 0, strands);
         }
     }
     hsps
+}
+
+/// The subject of a query-anchored section (`aligned`, the hits that it shows) whose row holds the
+/// HSPs of the shown subject `s_idx` where its loads give the Bioseq of another subject's row,
+/// `row` (`loads`, `HitLoads::anchored_row`): `row` where it is one of them, else the one whose
+/// hit shows `row` as a copy of its record (`QueryGroup::new`'s `joins`: one Bioseq), else the
+/// first whose hit shows a subject of that Bioseq (the section does not show `row`: a
+/// `-num_alignments` cut, or another query's or batch's row). `None` for a subject of its own
+/// row (also one whose row LOSAT does not name, which the programs refuse before any report).
+fn anchored_section_row(
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+    aligned: &[u32],
+    s_idx: u32,
+    loads: Option<&crate::report::db_subject::HitLoads>,
+) -> Option<u32> {
+    let loads = loads?;
+    let row_of = |subject: u32| {
+        loads
+            .anchored_row(subject as usize)
+            .flatten()
+            .and_then(|row| u32::try_from(row).ok())
+    };
+    let row = row_of(s_idx)?;
+    if aligned.contains(&row) {
+        return Some(row);
+    }
+    let shows = |shown: &u32, of: &dyn Fn(u32) -> bool| {
+        group.subject_hits[shown]
+            .iter()
+            .any(|hit| of(hit.hit.s_idx))
+    };
+    aligned
+        .iter()
+        .find(|shown| shows(shown, &|subject| subject == row))
+        .or_else(|| {
+            aligned
+                .iter()
+                .find(|shown| shows(shown, &|subject| row_of(subject) == Some(row)))
+        })
+        .copied()
 }
 
 /// `section_hsps` of a BLASTP section (`seqalign::protein_row_segments`: no strands).
 fn blastp_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    parsed: (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
@@ -3805,7 +3862,10 @@ fn blastp_row_segments(
 pub(crate) fn blastn_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    parsed: (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
     section_hsps(
@@ -3832,7 +3892,10 @@ pub(crate) fn blastn_section_hsps(
 fn blastx_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    parsed: (
+        &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        Option<&crate::report::db_subject::HitLoads>,
+    ),
 ) -> super::query_anchored::Hsps {
     section_hsps(
         super::query_anchored::Hsps::of_translated_query(),
@@ -3983,7 +4046,7 @@ fn blastx_anchored_stop(
         && super::query_anchored::section_frees(&blastx_section_hsps(
             options.num_alignments,
             group,
-            &[],
+            (&[], None),
         ))?;
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
@@ -4007,7 +4070,7 @@ pub(crate) fn blastp_section_aborts(
         rows,
         subject_titles,
         &is_query,
-        |group| blastp_section_hsps(num_alignments, group, &[], &is_query),
+        |group| blastp_section_hsps(num_alignments, group, (&[], None), &is_query),
     )
 }
 
@@ -4033,9 +4096,12 @@ pub(crate) fn blastp_section_frees(
     else {
         return Ok(false);
     };
-    super::query_anchored::section_frees(&blastp_section_hsps(num_alignments, &group, &[], |_| {
-        false
-    }))
+    super::query_anchored::section_frees(&blastp_section_hsps(
+        num_alignments,
+        &group,
+        (&[], None),
+        |_| false,
+    ))
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
@@ -4250,7 +4316,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                     stored_source(self.subject_sources, s_idx),
                     parsed_subject(self.parsed_subjects, s_idx),
                     true,
-                    self.thrown(s_idx).is_some(),
+                    self.loads.describes_thrown(s_idx as usize),
                 )
             },
             place,
@@ -4320,7 +4386,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                self.parsed_subjects,
+                (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
@@ -5057,15 +5123,15 @@ fn write_blastn_description_table<W: Write>(
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
-            // `thrown_description`) takes the `catch` of that line too: its description is the
-            // Seq-align id and `Unknown`.
+            // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
+            // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             database_description_label(
                 title,
                 stored_source(sources, s_idx),
                 parsed_subject(parsed, s_idx),
                 protein,
-                loads.thrown(s_idx as usize).is_some(),
+                loads.describes_thrown(s_idx as usize),
             )
         },
         place,
@@ -5603,7 +5669,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             blastn_section_hsps(
                 self.report.num_alignments,
                 group,
-                &self.report.parsed_subjects,
+                (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
@@ -6320,7 +6386,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                 super::query_anchored::Hsps::of_translated_nucleotides(),
                 self.report.num_alignments,
                 group,
-                &self.report.parsed_subjects,
+                (&self.report.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
                 |hit, segments| tblastx_row_segments(hit, query_length, segments),
             )
@@ -6772,7 +6838,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 super::query_anchored::Hsps::of_translated_subjects(),
                 self.report.num_alignments,
                 group,
-                self.parsed_subjects,
+                (self.parsed_subjects, Some(self.loads)),
                 |_| false,
                 tblastn_row_segments,
             )
@@ -7293,7 +7359,14 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         group: &super::x_pairwise_par::QueryGroup<'_>,
     ) -> io::Result<()> {
         write_anchored_section(writer, self.config, self.anchored, q_idx, |_| {
-            blastx_section_hsps(self.options.num_alignments, group, self.database_parsed())
+            blastx_section_hsps(
+                self.options.num_alignments,
+                group,
+                (
+                    self.database_parsed(),
+                    self.database.is_some().then_some(self.loads),
+                ),
+            )
         })
     }
 

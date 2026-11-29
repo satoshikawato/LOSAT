@@ -1,0 +1,52 @@
+
+                                          Tax BLAST report                                          
+
+Query= q0
+
+Length=450
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_000001 alpha                                                                       418   2e-121  
+ NP_000002 beta1                                                                       16.2  0.84    
+
+                                          Tax BLAST report                                          
+
+Query= q1
+
+Length=450
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_000002 beta1                                                                       387   2e-112  
+ NP_000001 alpha                                                                       16.2  1.8     
+
+                                          Tax BLAST report                                          
+
+Query= q2
+
+Length=450
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_000001 alpha                                                                       18.0  0.19    
+ NP_000002 beta1                                                                       18.9  0.27    
+
+                                          Tax BLAST report                                          
+
+Query= q3
+
+Length=450
+
+                                           Organism Report                                           
+Accession                                 Description                                Score E-value 
+
+                                   Homo sapiens (human) [primates]                                   
+ NP_000001 alpha                                                                       17.1  0.97    
+ NP_000002 beta1                                                                       16.2  1.8     

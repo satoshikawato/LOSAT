@@ -1135,8 +1135,8 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             (
                 "5",
                 vec![
-                    "db.ndb", "db.nhr", "db.nin", "db.nog", "db.nos", "db.not", "db.nsd", "db.nsi",
-                    "db.nsq", "db.ntf", "db.nto",
+                    "db.ndb", "db.nhr", "db.nin", "db.nog", "db.nos", "db.not", "db.nsq", "db.ntf",
+                    "db.nto",
                 ],
             ),
         ] {

@@ -213,7 +213,9 @@ impl<'a> SubjectValues<'a> {
     /// The values of the database sequence `subject` (subject index `index`) whose load throws
     /// with `exception` (`FailedValues::thrown`): its rows print none of its own values (NCBI's
     /// `catch` leaves the subject block's members as the rows before set them), and NCBI reads
-    /// none of its ids, titles or taxonomy, which LOSAT does not check.
+    /// none of its ids, titles or taxonomy, which LOSAT does not check; of `length`, its own
+    /// length, the rows print the length that NCBI reads after the `catch`
+    /// (`ParsedSubject::thrown_length`).
     pub(crate) fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
@@ -227,11 +229,7 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: if subject.bioseq_load_throws() {
-                length
-            } else {
-                0
-            },
+            length: subject.thrown_length(length),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
             failed: Some(FailedValues::thrown(subject, exception)),
             index,
@@ -244,10 +242,12 @@ impl<'a> SubjectValues<'a> {
     /// The values of the subject `subject` with parsed Seq-ids (subject index `index`) that the
     /// fields of `spec` show: a database sequence's (`titles`: its definition lines' titles) or a
     /// `-subject` Bioseq's (no definition lines: `stitle` and `salltitles` `N/A`), of `length`
-    /// letters and the taxonomy `taxonomy`, the ids of a protein's where `protein`
-    /// (`ParsedSubject::tabular_ids`). `refused` is LOSAT's refusal of ids it does not write as
-    /// NCBI. The one maker of such values for blast_formatter (decision F3-16 of line RG); the
-    /// search programs' copies fold onto it (`TabularSubjects::values`, DESIGN_F3_TAB O7).
+    /// letters (its own; `slen` prints the length that NCBI reads by the Seq-align id,
+    /// `ParsedSubject::read_length`) and the taxonomy `taxonomy`, the ids of a protein's where
+    /// `protein` (`ParsedSubject::tabular_ids`). `refused` is LOSAT's refusal of ids it does not
+    /// write as NCBI. The one maker of such values for blast_formatter (decision F3-16 of line
+    /// RG); the search programs' copies fold onto it (`TabularSubjects::values`, DESIGN_F3_TAB
+    /// O7).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn of_parsed(
         subject: &'a ParsedSubject,
@@ -280,8 +280,9 @@ impl<'a> SubjectValues<'a> {
                     .map(|defline| defline.title.as_deref().unwrap_or_default())
                     .collect()
             }),
+            // `GetSequenceLength`'s, by the Seq-align id.
             length: if spec.has(TabularField::SubjectLength) {
-                length
+                subject.read_length(length)
             } else {
                 0
             },

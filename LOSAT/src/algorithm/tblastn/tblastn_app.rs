@@ -2582,8 +2582,9 @@ fn search(
             .map(|batch| batch.searched)
             .filter(|searched| !searched.is_empty() && searched.end <= results.len())
             .collect();
-        let mut prefetch_stop = if database.is_some() && first_prefetches {
+        let mut prefetch_stop = if let Some(database) = database.filter(|_| first_prefetches) {
             super::database::prefetch_stop(
+                &database.db,
                 &titles,
                 &results,
                 &spans,

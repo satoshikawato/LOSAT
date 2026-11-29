@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.133
+- Version: 1.134
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1093,7 +1093,18 @@
   taxid up before any title is made, and BLASTX and TBLASTN named the title in the formats that
   show it; Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; numbered after
   1.131; first 1.128, then 1.129, then 1.131, then 1.132);
-  1.133 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
+  1.133 2026-11-28 / 2026-11-29 (a database sequence whose Seq-align id's lookup gives another
+  sequence whose Bioseq's build throws, of 1.127: where the prefetch is off it is written as that
+  sequence, with that sequence's length where NCBI reads it, no longer refused; outfmt 11 is never
+  prefetched; the refusal of a batch whose prefetch may not look the id up named; a batch whose
+  prefetch fails first at a lookup that throws on its id written as NCBI writes it, no longer
+  refused; a stop whose id NCBI's data loader gives from a load before as the sequence that its
+  lookup gives written as NCBI writes it, no longer refused; line DBID item pf9b, review 2 of item
+  pfoff-9, review of its merge and review pf9br, Owner-delegated, standing instruction 2026-09-29,
+  restated 2026-10-07; numbered after 1.131 and 1.132, line DBID items rf-1 and rf-2, at the merge
+  of dev 1ecbc3958c that brought them; first 1.130 (after 1.128 and 1.129, psiblast line item
+  PS13a, at the merge of dev df79a756be), then 1.132, then 1.133);
+  1.134 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
   NCBI's scope finds as the generated id `lcl|Query_N` of a query of its batch, or the id of a PSSM
   query, widened from outfmt 1 to 4 of five programs to every format that shows that query in its
   place in all nine search programs (`deltablast` included), and its display id to outfmt 0: 153 outputs that differed from
@@ -1110,17 +1121,17 @@
   refuse after the reports before them, decisions XT-X7-1ae to XT-X7-1aj; in R2 of 2026-11-29
   extended to `deltablast` (including its next/saved PSSMs and multi-query batches) at the merge
   of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); in R3 of 2026-11-29
-  numbered after 1.132 at the merge of dev 1ecbc3958c that brought line DBID items rf-1 and rf-2's
-  1.131 and 1.132 and PR #1745's remaining `deltablast` output formats, gating `load_texts` on
-  formats that actually load subjects, holding `posts_as_made` until after X7 refusal, keeping
-  TBLASTN's `found_refusal` ahead of `title_stop` and clearing `prefetch_stop`, and adding 26
-  frozen `db.x7.dl.*` rows (50 total); first 1.123, then 1.124 at the merge
+  merged dev 1ecbc3958c (line DBID items rf-1 and rf-2's 1.131 and 1.132 and PR #1745's remaining
+  `deltablast` output formats) and dev 7e6c260730 (line DBID item pf9b's 1.133), gating
+  `load_texts` on formats that actually load subjects, holding `posts_as_made` until after X7
+  refusal, keeping TBLASTN's `found_refusal` ahead of `title_stop` and clearing `prefetch_stop`,
+  and adding 26 frozen `db.x7.dl.*` rows (50 total); first 1.123, then 1.124 at the merge
   of dev of 2026-11-27 that brought line RG-KB item 18b's 1.123, then 1.126 at the merge of dev of
   2026-11-28 that brought line RG-D2's 1.124 and 1.125, then 1.127 at the merge of dev of
   2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128 at the merge of dev cd27a6ebc7 of
   2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776
   of 2026-11-29, then 1.131 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item
-  RG-XTetos8b's 1.130)
+  RG-XTetos8b's 1.130, then 1.133 at the merge of dev 1ecbc3958c, then 1.134 after 1.133)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3218,7 +3229,9 @@ file would differ, and NCBI's programs still could not open the database).
   Seq-align id gives it first
   (the loader loads the first sequence that the lookup gives: of two holders of one gi, the
   first; review 4 of item loadord), or the first sequence that a lookup of an id of such a
-  sequence gives; not a sequence that no batch loaded (NCBI then stops), nor a copy with
+  sequence gives, the stopping sequence itself included where such a load registered its id
+  (version 1.133, review pf9br of item pf9b: the record of the batches before left it out); not a
+  sequence that no batch loaded (NCBI then stops), nor a copy with
   the same Seq-align id, whose load is the same lookup; and, in a call of the library's query
   batches after the first, which has no record of the calls before, any such sequence. Or a query that NCBI's scope holds at the prefetch has the stopping id, or one
   that it matches weakly: the records that NCBI's reader read for the batch, a record that
@@ -3786,19 +3799,46 @@ file would differ, and NCBI's programs still could not open the database).
   gi/seq_id." (exit status 2) after what each format wrote before (the prolog of outfmt 0 to 4,
   the start of outfmt 15 and 16, nothing of outfmt 5; the reports of the batches before), as does
   a batch that loads another sequence whose Seq-align id's lookup gives that sequence
-  (`ScopeResolution::gives_throws`); outfmt 8, 9, 11 and 12 prefetch nothing (exit 0) but with
-  `PRE_FETCH_SEQS_LIMIT=2147483647`. With the prefetch off, each format writes NCBI's catch of the
-  throw as for a lookup that fails on a file (line DBID item pfoff-7), but where NCBI's
-  `GetSequenceLength` reads the length without the Bioseq: the tabular `slen` and the `Hit`s of
-  outfmt 13 to 16 have the real length (outfmt 5 `Hit_len` 0); psiblast's PSSM read warns
-  `Failed to retrieve sequence`. A query read with `-parse_deflines` that holds the Seq-align id
-  takes the sequence's place at the prefetch (`ParsedSubject::hidden_by_query`). LOSAT refuses
-  (exit 1, "... whose Bioseq load in the database throws ...") where it does not know NCBI's
-  bytes: outfmt 17 with the prefetch off (the refusal of every thrown load of SAM), a call of the
-  library whose formats end apart after that throw alone, a batch with another stop or a lookup
-  that throws on the id whose order to it LOSAT does not know, and, with the prefetch off, the
-  sequence whose lookup gives it (NCBI's formats catch that throw each in its own way); the
-  tabular rows at which NCBI stops with its null pointer exception or prints an uninitialised
+  (`ScopeResolution::gives_throws`); outfmt 8, 9 and 12 prefetch nothing (exit 0) but with
+  `PRE_FETCH_SEQS_LIMIT=2147483647`, outfmt 11 never (version 1.133, review 2 of item pfoff-9,
+  L2). With the prefetch off, each format writes NCBI's catch of the throw as for a lookup that
+  fails on a file (line DBID item pfoff-7), but where NCBI's `GetSequenceLength` reads the length
+  without the Bioseq: the tabular `slen` and the `Hit`s of outfmt 13 to 16 have the length of the
+  sequence that the Seq-align id's lookup gives (outfmt 5 `Hit_len` 0); psiblast's PSSM read warns
+  `Failed to retrieve sequence`. Since version 1.133 (line DBID item pf9b, review 2 of item
+  pfoff-9, M1, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07) so is
+  another sequence whose Seq-align id's lookup gives the sequence whose build throws: its load
+  throws the same exception at the same place, so each format writes it as that sequence
+  (`ParsedSubject::bioseq_load_throws`, one rule), with that sequence's length, which
+  `GetSequenceLength` reads for the OID that `SeqidToOid` gives (220 for a record of 200 letters
+  whose lookup gives the dual record, rows `db.pdbchain.pf9b.*`); LOSAT refused it before. A
+  query read with `-parse_deflines` that holds the Seq-align id takes the sequence's place at the
+  prefetch (`ParsedSubject::hidden_by_query`). LOSAT refuses (exit 1, "... whose Bioseq load in
+  the database throws ...", or "... by which NCBI BLAST+'s lookup gives database sequence N, whose
+  Bioseq load in the database throws ...") where it does not know NCBI's bytes: outfmt 17 with
+  the prefetch off (the refusal of every thrown load of SAM), a call of the library whose formats
+  end apart after that throw alone, a batch with another stop or a lookup that throws on the id
+  whose order to it LOSAT does not know (psiblast's map counts every id of its traceback hit lists,
+  as NCBI's `GetBioseqHandles` does, also those that its prefetch reads nothing of: version 1.133,
+  review of the merge of item pfoff-9, L1), and a batch whose prefetch may not look the id up
+  ("... but which NCBI's prefetch may not look up ...": a query of the batch's scope that NCBI's
+  scope takes for the id or that the id matches weakly, or a load before the lookup, of the
+  prefetch, of a batch, query or round before, or of a call of the library before, of another
+  sequence that holds an id of the id's handle, which NCBI's data loader then gives for it without
+  the lookup, and NCBI goes on and shows the query or that sequence, which LOSAT does not write for
+  it yet; named in version 1.133, review 2 of item pfoff-9, L3). A load before it of the sequence
+  whose Bioseq's build throws for the id (the sequence that the id's lookup gives, as a batch
+  before loads the dual record, whose throw registers the id's handle) is no such load: NCBI's
+  data loader gives that sequence as the lookup does, and the prefetch stops the same way, which
+  LOSAT writes (`ParsedSubject::throws_alike_from`; version 1.133, review pf9br of item pf9b, M1:
+  refused before).
+  A lookup that throws on its id (line DBID item pfoff-7) and that surely comes first in NCBI's
+  order of the batch's Seq-id handles ends the prefetch's loads before this one: NCBI writes
+  `Error pre-fetching sequence data`, never loads the sequence at the prefetch, and its reports
+  read it one by one, as with the prefetch off (exit 0, or NCBI's stop at that read); LOSAT writes
+  the same (`common::database::batch_stops`, the batch's one answer; version 1.133, review of the
+  merge of item pfoff-9, M1: refused before; rows `db.pdbchain.tagdual.*`);
+  the tabular rows at which NCBI stops with its null pointer exception or prints an uninitialised
   taxid keep the refusal of rule 3 (1.37, 1.121 and 1.123). Item
   12 keys a pdb id by its handle in NCBI's scope (`defline_set::scope_keys`), so a query
   `pdb|1AB1|A` read with `-parse_deflines` holds the Seq-align id of a sequence whose pdb id has
@@ -5567,7 +5607,7 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   TBLASTX since version 1.39), of a query read with `-parse_deflines` in the query batch that
   reports it (with outfmt 5, in any batch), and with the id `lcl|Query_N` of a query read without
   it (any letter case) or the id of a PSSM query (`-in_pssm`) in the formats that show that query
-  in its place (version 1.133, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
+  in its place (version 1.134, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
   BLASTX, TBLASTN and TBLASTX to every program with `-db`, `deltablast`, `rpsblast` and `rpstblastn` included):
   as the Seq-align id in outfmt 0 to 5 and 13 to 16 (with outfmt 5, whose scope NCBI keeps for
   the run, also the id of a later batch's query, which NCBI then searches as the database

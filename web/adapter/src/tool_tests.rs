@@ -939,6 +939,11 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
     let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
     let wm = ["-ustat", counts.as_str()];
     let check_err = |diag: &str| Err(diag.strip_suffix('\n').unwrap_or(diag).to_string());
+    let assert_check_matches_run = |words: &[&str], label: &str| -> (String, String) {
+        let (checked, status, diag, _) = ends(words);
+        assert_eq!(checked, check_err(&diag), "{label}");
+        (status, diag)
+    };
     let tools = [
         ("dustmasker", fixture("dustmasker/in/basic.fa"), &[][..]),
         ("segmasker", fixture("segmasker/in/basic.fa"), &[][..]),
@@ -989,9 +994,8 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         let slashed = format!("{input}/");
         for name in ["ww4f-missing.fa", slashed.as_str(), "src", ""] {
             let words = [&[*tool, "-in", name, "-out", "ww4f-m.out"][..], extra].concat();
-            let (checked, status, diag, _) = ends(&words);
+            let (status, _) = assert_check_matches_run(&words, &format!("{tool} -in {name:?}"));
             assert_ne!(status, "{\"status\":0}", "{tool} -in {name:?}");
-            assert_eq!(checked, check_err(&diag), "{tool} -in {name:?}");
         }
     }
     let dust = &tools[0].1;
@@ -1005,13 +1009,12 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         "-out",
         "ww4f-m.out",
     ];
-    let (checked, status, diag, _) = ends(&words);
+    let (status, diag) = assert_check_matches_run(&words, "dustmasker hard_masking");
     assert_eq!(status, "{\"status\":3}", "{diag}");
     assert!(
         diag.contains("Hard masking can only be applied for fasta output"),
         "{diag}"
     );
-    assert_eq!(checked, check_err(&diag));
     let fasta = &tools[3].1;
     let words = [
         "windowmasker",
@@ -1042,13 +1045,12 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
             "-out",
             "/dev/full",
         ];
-        let (checked, status, diag, _) = ends(&words);
+        let (status, diag) = assert_check_matches_run(&words, outfmt);
         assert_eq!(status, "{\"status\":1}", "{outfmt}: {diag}");
         assert!(
             diag.ends_with("File is not accessible:  `ww4f-missing.fa'\n"),
             "{outfmt}: {diag}"
         );
-        assert_eq!(checked, check_err(&diag), "{outfmt}");
     }
 }
 
@@ -1971,6 +1973,56 @@ fn a_makeblastdb_argv_is_checked_as_the_command_line_checks_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// Shared assertion for `makeblastdb` check-vs-run refusal parity (WW4f): `validate` refuses with
+/// `expected_text` without making any file, `run` exits non-zero (matching `exact_status` when
+/// given) with no output files and writes the same diagnostics (plus `made` if opened).
+fn assert_makeblastdb_check_refusal(
+    words: &[&str],
+    folder: &std::path::Path,
+    made: &std::path::Path,
+    exact_status: Option<&[u8]>,
+    expect_log_file: Option<bool>,
+    expected_text: &str,
+    label: &str,
+) {
+    let _ = std::fs::remove_file(made);
+    let error = validate(words).unwrap_err();
+    assert!(error.contains(expected_text), "{label}: {error}");
+    assert!(
+        taken(folder).is_empty() && !made.exists(),
+        "{label}: no file at the check"
+    );
+    run(words).unwrap();
+    let calls = emitted();
+    if let Some(status) = exact_status {
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, status.to_vec()),
+            "{label}"
+        );
+    } else {
+        assert_ne!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+            "{label}"
+        );
+    }
+    assert!(frames(&calls).is_empty(), "{label}: no file of the run's");
+    let mut written = joined(&calls, STREAM_DIAGNOSTICS);
+    let diagnostics = std::fs::read(made).ok();
+    let _ = std::fs::remove_file(made);
+    if let Some(expected_file) = expect_log_file {
+        assert_eq!(
+            diagnostics.is_some(),
+            expected_file,
+            "{label}: the file of the diagnostics"
+        );
+    }
+    written.extend(diagnostics.unwrap_or_default());
+    assert_eq!(format!("{error}\n").into_bytes(), written, "{label}");
+    assert!(taken(folder).is_empty(), "{label}: no file at the run");
+}
+
 /// Line NP WW4f (2026-11-28): the check of makeblastdb takes the build's steps up to the log's
 /// opening of `-logfile`, which it resolves as the run's opening does without opening it: a log
 /// that does not open (in a folder that the run's directory does not have, also before `..`;
@@ -1986,7 +2038,6 @@ fn a_makeblastdb_check_ends_where_the_run_opens_its_log() {
     // The file of the diagnostics of `-logfile ww4f-mk.log/`: the adapter's makeblastdb writes the
     // files of its working directory (this test's) through the file system.
     let made = std::path::Path::new("ww4f-mk.log");
-    let _ = std::fs::remove_file(made);
     let folder = folder("makeblastdb-ww4f");
     let db = folder.join("db");
     let db = db.to_str().unwrap();
@@ -2012,39 +2063,20 @@ fn a_makeblastdb_check_ends_where_the_run_opens_its_log() {
             "-logfile",
             log,
         ];
-        let error = validate(&words).unwrap_err();
-        assert!(
-            taken(&folder).is_empty() && !made.exists(),
-            "{log}: no file at the check"
-        );
-        run(&words).unwrap();
-        let calls = emitted();
-        assert_eq!(
-            calls.last().unwrap(),
-            &(STREAM_RESPONSE, b"{\"status\":1}".to_vec()),
-            "{log} {out}"
-        );
-        assert!(
-            frames(&calls).is_empty(),
-            "{log} {out}: no file of the run's"
-        );
-        let mut written = joined(&calls, STREAM_DIAGNOSTICS);
-        let diagnostics = std::fs::read(made).ok();
-        let _ = std::fs::remove_file(made);
-        assert_eq!(
-            diagnostics.is_some(),
-            log.ends_with('/'),
-            "{log} {out}: the file of the diagnostics"
-        );
-        written.extend(diagnostics.unwrap_or_default());
-        assert_eq!(format!("{error}\n").into_bytes(), written, "{log} {out}");
         let first = if out == "my db" {
             "Please provide a database name using -out".to_string()
         } else {
             format!("Argument \"logfile\". File is not accessible:  `{log}'")
         };
-        assert!(error.contains(&first), "{log} {out}: {error}");
-        assert!(taken(&folder).is_empty(), "{log}: no file at the run");
+        assert_makeblastdb_check_refusal(
+            &words,
+            &folder,
+            made,
+            Some(b"{\"status\":1}"),
+            Some(log.ends_with('/')),
+            &first,
+            &format!("{log} {out}"),
+        );
     }
     std::fs::remove_dir_all(&folder).unwrap();
 }
@@ -2058,8 +2090,8 @@ fn a_makeblastdb_check_ends_where_the_run_opens_its_log() {
 fn a_makeblastdb_check_takes_the_build_s_name_checks() {
     emitted();
     let made = std::path::Path::new("ww4f-names.log");
-    let folder = folder("makeblastdb-names");
-    let db = folder.join("db");
+    let dir = folder("makeblastdb-names");
+    let db = dir.join("db");
     let db = db.to_str().unwrap();
     let prot = fixture("seqdb/prot.faa");
     let blastdb = ["-input_type", "blastdb", "-dbtype", "prot"];
@@ -2088,29 +2120,18 @@ fn a_makeblastdb_check_takes_the_build_s_name_checks() {
             &["-logfile", "ww4f-names.log"],
         ] {
             let words = [&["makeblastdb"][..], argv, log].concat();
-            let _ = std::fs::remove_file(made);
-            let error = validate(&words).unwrap_err();
-            assert!(error.contains(first), "{words:?}: {error}");
-            assert!(
-                taken(&folder).is_empty() && !made.exists(),
-                "{words:?}: no file at the check"
+            assert_makeblastdb_check_refusal(
+                &words,
+                &dir,
+                made,
+                None,
+                None,
+                first,
+                &format!("{words:?}"),
             );
-            run(&words).unwrap();
-            let calls = emitted();
-            assert_ne!(
-                calls.last().unwrap(),
-                &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
-                "{words:?}"
-            );
-            assert!(frames(&calls).is_empty(), "{words:?}: no file of the run's");
-            let mut written = joined(&calls, STREAM_DIAGNOSTICS);
-            written.extend(std::fs::read(made).unwrap_or_default());
-            let _ = std::fs::remove_file(made);
-            assert_eq!(format!("{error}\n").into_bytes(), written, "{words:?}");
-            assert!(taken(&folder).is_empty(), "{words:?}: no database");
         }
     }
-    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// The `-logfile` of a makeblastdb tool run follows the device model of docs/web/abi_v2.md §4

@@ -909,15 +909,16 @@ describe('MaskingDraft', () => {
       const [argv, options] = validateTool.mock.calls.at(-1)!;
       return { argv, directory: options?.directory ?? [] };
     };
+    const dirNames = () => last().directory.map((entry) => entry.name);
     await vi.waitFor(() => expect(validateTool).toHaveBeenCalled());
     expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']);
-    expect(last().directory.map((entry) => entry.name)).toEqual(['input.fa']);
+    expect(dirNames()).toEqual(['input.fa']);
     expect(await last().directory[0]!.file.text()).toBe('');
 
     // BLAST database not named yet: `-infmt` left out of the check's argv so the stand-in reads as FASTA.
     draft.setField('-infmt', 'blastdb');
     await vi.waitFor(() => expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']));
-    expect(last().directory.map((entry) => entry.name)).toEqual(['input.fa']);
+    expect(dirNames()).toEqual(['input.fa']);
 
     // `-in` in Additional options: no stand-in added.
     draft.setExtra('-in extra.fa');
@@ -946,12 +947,13 @@ describe('MaskingDraft', () => {
       const [argv, options] = wmValidate.mock.calls.at(-1)!;
       return { argv, names: (options?.directory ?? []).map((entry) => entry.name) };
     };
+    const expectMaskStandIns = () => expect(wmLast().names).toEqual(['input.fa', 'counts.ascii']);
     wm.setStage('mask');
     await vi.waitFor(() => expect(wmLast().argv).toContain('-ustat'));
-    expect(wmLast().names).toEqual(['input.fa', 'counts.ascii']);
+    expectMaskStandIns();
     wm.setField('-infmt', 'blastdb');
     await vi.waitFor(() => expect(wmLast().argv).not.toContain('-infmt'));
-    expect(wmLast().names).toEqual(['input.fa', 'counts.ascii']);
+    expectMaskStandIns();
     wm.setStage('convert');
     await vi.waitFor(() => expect(wmLast().argv).toContain('-convert'));
     expect(wmLast().names).toEqual(['counts.ascii']);

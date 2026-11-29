@@ -68,12 +68,13 @@ const MASKING = [
 
 for (const { tool, database } of MASKING) {
   test(`${tool}: the empty Masking form shows no refusal, Run LOSAT asks for the input, and the check reports -out`, async ({ page }) => {
+    const msReady = () => described(page, 'ms-panel', 'ready');
     await openSearch(page);
     await page.getByTestId('tab-masking').click();
-    await described(page, 'ms-panel', 'ready');
+    await msReady();
     if (tool !== 'dustmasker') {
       await page.getByTestId(`ms-tool-${tool}`).check();
-      await described(page, 'ms-panel', 'ready');
+      await msReady();
     }
     if (tool === 'convert2blastmask') {
       // Its mandatory options are the check's refusal until typed (WW4c), as the command line's.

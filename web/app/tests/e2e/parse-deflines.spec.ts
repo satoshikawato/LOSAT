@@ -249,20 +249,26 @@ test('a record that is both a query and a subject and has masks: outfmt 0 is the
   await expect(page.getByTestId('results-notice').and(page.locator('[data-kind="outfmt0-failed"]'))).toHaveCount(0);
   await showOutput(page, 1, 0, false);
   await expect(page.getByTestId('outputs-not-written')).toHaveCount(0);
-  // Run 1 last: the run details then show its argv, whose input names the CLI's runs take.
+  // Each run's command gives the pasted inputs the run's own names, which outfmt 0 and 7 show (the
+  // subject's): the CLI's runs take the names of the run that they are compared with, from the run
+  // details that storedOutputs leaves open.
   const second = await storedOutputs(page, 2);
+  const secondNames = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
   const first = await storedOutputs(page, 1);
+  const firstNames = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
   expect(first.outputs[0].toString('utf8'), 'outfmt 0 is written').toContain('Query=');
+  expect(second.outputs[0].toString('utf8'), 'run 2: outfmt 0 is written').toContain('Query=');
   expect(first.outputs[6].toString('utf8').split('\t').slice(0, 2)).toEqual(['AB000001.1', 'AB000001.1']);
   if (NATIVE === undefined) {
     testInfo.annotations.push({ type: 'skip', description: `The bytes of the outputs: ${NO_NATIVE_REASON}` });
     return;
   }
-  const names = inputNames((await page.getByTestId('run-argv').textContent()) ?? '');
   for (const format of [0, 6, 7] as const) {
-    const cli = nativeRun(words, record, record, format, names);
+    const cli = nativeRun(words, record, record, format, firstNames);
     expect(cli.status, `-outfmt ${format}: ${cli.stderr}`).toBe(0);
     expect(first.outputs[format].equals(cli.stdout), `run 1, -outfmt ${format}`).toBe(true);
-    if (format === 0) expect(second.outputs[0].equals(cli.stdout), 'run 2, outfmt 0').toBe(true);
   }
+  const cli = nativeRun(words, record, record, 0, secondNames);
+  expect(cli.status, `run 2: ${cli.stderr}`).toBe(0);
+  expect(second.outputs[0].equals(cli.stdout), 'run 2, outfmt 0').toBe(true);
 });

@@ -251,10 +251,12 @@ describe('Masking domain helpers', () => {
     for (const tool of ['dustmasker', 'segmasker', 'windowmasker'] as const) {
       expect(checkArgvWithoutInput([tool, '-infmt', 'blastdb', '-out', 'm.out'])).toEqual([tool, '-out', 'm.out']);
       expect(checkArgvWithoutInput([tool, '-out', 'm.out', '-infmt=blastdb'])).toEqual([tool, '-out', 'm.out']);
-      expect(checkArgvWithoutInput([tool, '-infmt', ' blastdb'])).toEqual([tool]);
-      // Any other -infmt (one that reads `-` as FASTA, or one that the argument reader refuses) stays: the argv is the run's.
-      for (const infmt of ['fasta', 'BLASTDB', 'seqids']) {
+      // Any other -infmt (one that reads `-` as FASTA, or one that the engine refuses: it compares the value exactly, so
+      // ` blastdb` is no database) stays: the argv is the run's, and the check shows the run's own error (review R2 of
+      // WW4f, F3).
+      for (const infmt of ['fasta', 'BLASTDB', 'seqids', ' blastdb', 'blastdb ']) {
         expect(checkArgvWithoutInput([tool, '-infmt', infmt])).toEqual([tool, '-infmt', infmt]);
+        expect(checkArgvWithoutInput([tool, `-infmt=${infmt}`])).toEqual([tool, `-infmt=${infmt}`]);
       }
       // -infmt given twice stays: the argument reader refuses it, in the check as in the run.
       const twice = [tool, '-infmt', 'blastdb', '-infmt=blastdb'];
@@ -985,7 +987,8 @@ describe('MaskingDraft', () => {
     await dust(() => draft.addRunFiles([picked], ['a.fa']), ['dustmasker', '-in', 'a.fa'], ['a.fa', 'input.fa']);
 
     // WindowMasker: no FASTA -in either, and counts not chosen yet by the empty name, no file (F1 b): Mask's -ustat '',
-    // Convert's -in '' unless the words name -in.
+    // Convert's -in '', also where the words name them: the run names its counts too, so the check shows the argument
+    // reader's refusal of the duplicate, as the run's (review R2 of WW4f, N4).
     const fake = new FakeEngine();
     const wmValidate = vi.fn<ToolEngine['validateTool']>(async () => ({ ok: true as const }));
     const wm = new ToolDraft({
@@ -1001,7 +1004,9 @@ describe('MaskingDraft', () => {
     await mask(() => wm.setField('-infmt', 'blastdb'), ['windowmasker', '-ustat', '']);
     await mask(() => wm.setOutName('counts.ascii'), ['windowmasker', '-ustat', '', '-out', 'counts.ascii']);
     await mask(() => wm.setStage('convert'), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii']);
-    await mask(() => wm.setExtra('-in x'), ['windowmasker', '-convert', '-out', 'wmasker.ascii', '-in', 'x']);
+    await mask(() => wm.setExtra('-in x'), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii', '-in', 'x']);
+    await mask(() => (wm.setStage('mask'), wm.setExtra('-ustat x')), ['windowmasker', '-ustat', '', '-out', 'counts.ascii', '-ustat', 'x']);
+    await mask(() => (wm.setExtra(''), wm.setStage('convert'), wm.setExtra('')), ['windowmasker', '-convert', '-in', '', '-out', 'wmasker.ascii']);
     // Chosen counts and inputs: under their names, each once.
     await mask(() => (wm.setExtra(''), wm.setConvertFile(new File(['counts'], 'u.ascii'))), ['windowmasker', '-convert', '-in', 'u.ascii', '-out', 'wmasker.ascii'], ['u.ascii']);
     await mask(

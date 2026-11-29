@@ -8,7 +8,7 @@ import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import { countsName } from '../domain/counts';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, namesOption, runFileNames } from '../domain/tool-argv';
+import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, runFileNames } from '../domain/tool-argv';
 import {
   defaultCountsOutName,
   stageOptionParameters,
@@ -266,19 +266,15 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   /**
    * The argv of the check: the run's, with the stage's inputs (`previewInputName`), and those not chosen yet named as the
    * check's first steps take them without a file (line NP WW4f R2, D-WW4f-R2-1): no FASTA `-in` (`fastaInputName`,
-   * `checkArgvWithoutInput`), and counts not chosen yet by the empty name (`-ustat ''`, Convert's `-in ''` unless the words
-   * name `-in`), which the masking opens only after `-out` and Convert's check does not open (`-in -` is its refusal), and
-   * which names no file of the run's directory. A database of the files of the run that `-in` cannot name
+   * `checkArgvWithoutInput`), and counts not chosen yet by the empty name (`-ustat ''`, Convert's `-in ''`), which the
+   * masking opens only after `-out` and Convert's check does not open (`-in -` is its refusal), and which names no file of
+   * the run's directory. The run always names its counts, so words of Additional options that name `-ustat` or Convert's
+   * `-in` too are refused by the argument reader ("defined already"), in the check as in the run (review R2 of WW4f, N4). A database of the files of the run that `-in` cannot name
    * (`databaseRefusal`) is the check's refusal, unless the words print help or the version.
    */
   protected validationArgv(state: ToolDraftState, extra: readonly string[]): readonly string[] {
     const unnamed = (choice: ToolCountsChoice) => (choice.kind === 'none' ? '' : choice.name);
-    const inputName =
-      state.stage !== 'convert'
-        ? this.fastaInputName(state)
-        : state.convertSource.kind === 'none' && namesOption(extra, '-in')
-          ? undefined
-          : unnamed(state.convertSource);
+    const inputName = state.stage !== 'convert' ? this.fastaInputName(state) : unnamed(state.convertSource);
     const ustatName = state.stage === 'mask' ? unnamed(state.ustatSource) : undefined;
     const argv = checkArgvWithoutInput(this.buildArgv(state, extra, { inputName, ustatName }));
     const refusal = this.databaseRefusal(state);

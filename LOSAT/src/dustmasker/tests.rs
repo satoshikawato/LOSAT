@@ -117,12 +117,13 @@ fn a_closed_pipe_ends_the_run_silently() {
     }
 }
 
-// NCBI 2.17.0 with `-out /dev/full` (review 2 of K1, F1): `interval`, `acclist` and `fasta`
-// write nothing more, silently, exit status 0; the `seqloc_*` writers' `CObjectOStream`
-// reports the failure, which LOSAT refuses; a `maskinfo_*` object under 8 KiB is posted by the
-// stream's failed `Close`, exit status 0 (WW4f R2: the table's rows `ww4f_ok_*_full`).
+// NCBI 2.17.0 with its output on `/dev/full` (review 2 of K1, F1): `interval`, `acclist` and
+// `fasta` write nothing more, silently, exit status 0; the `seqloc_*` writers' `CObjectOStream`
+// reports the failure, which LOSAT refuses; a `maskinfo_*` object that the standard output's
+// buffer holds (under 4 KiB) is posted by the stream's failed `Close`, exit status 0 (WW4f R2:
+// the table's rows `ww4f_ok_*_full`).
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones() {
+fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_for_maskinfo() {
     let input = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("dustmasker")
@@ -175,14 +176,30 @@ fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones
 // NCBI 2.17.0 with `-out /dev/full` (WW4f R2, probe 4 of part N, WW/ww4f/logs/r2n/probe4): a
 // `maskinfo_*` object of up to 8,190 bytes gets the posts of the serial stream's failed `Close`,
 // then the run's end (exit status 0) or its input's failure; one of 8,191 bytes or more fails a
-// write before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal.
+// write before the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal. The `-out`
+// file opens as the command line's (`open_output_file`): LOSAT Web's `/dev/full` (`run_in`) on
+// every host, and the system's (`run_with`) where the host has one.
 #[test]
-fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
+fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_out_file_is_refused() {
+    use crate::report::run_files::{FileReceiver, RunFiles};
+
+    /// LOSAT Web's receiver of the run's files, which keeps none.
+    struct Dropped;
+    impl FileReceiver for Dropped {
+        fn receive(&self, _: &[u8], _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
     let words = [
         OsString::from("-outfmt"),
         OsString::from("maskinfo_asn1_text"),
         OsString::from("-parse_seqids"),
     ];
+    let full_words: Vec<OsString> = words
+        .iter()
+        .cloned()
+        .chain(["-out", "/dev/full"].map(OsString::from))
+        .collect();
     // `n` records whose ids take `pad` more bytes, from the last id back: each id stays a local
     // id under `-parse_seqids` (at most `kMaxLocalIDLength`, 50 bytes; a longer one fails the
     // read, exit status 3).
@@ -208,6 +225,25 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
         let status = run_with(&words, &mut &text[..], &mut out, &mut err);
         (status, out.len(), String::from_utf8(err).unwrap())
     };
+    // The runs with `-out /dev/full`: exit status and standard error of each.
+    let full_runs = |text: &[u8]| {
+        let mut runs = Vec::new();
+        let mut err = Vec::new();
+        let status = run_in(
+            &full_words,
+            &RunFiles::receiver(std::sync::Arc::new(Dropped)),
+            &mut &text[..],
+            &mut Vec::new(),
+            &mut err,
+        );
+        runs.push(("web", status, String::from_utf8(err).unwrap()));
+        if std::path::Path::new("/dev/full").exists() {
+            let mut err = Vec::new();
+            let status = run_with(&full_words, &mut &text[..], &mut Vec::new(), &mut err);
+            runs.push(("system", status, String::from_utf8(err).unwrap()));
+        }
+        runs
+    };
     let mut n = 1;
     while run(&input(n + 1, 0, false)).1 <= 8190 {
         n += 1;
@@ -222,8 +258,6 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
                 (length, if fail { 3 } else { 0 }),
                 "{fail}"
             );
-            let mut err = Vec::new();
-            let full = run_with(&words, &mut &text[..], &mut FullDisk, &mut err);
             let expected = if length < 8191 {
                 let posts: String = crate::report::ostream::close_failure_posts("", length)
                     .into_iter()
@@ -238,12 +272,73 @@ fn a_maskinfo_object_of_8191_bytes_or_more_on_a_failed_output_is_refused() {
                         .to_string(),
                 )
             };
-            assert_eq!(
-                (full, String::from_utf8(err).unwrap()),
-                expected,
-                "{fail} {length}"
-            );
+            for (device, full, err) in full_runs(&text) {
+                assert_eq!((full, err), expected, "{device} {fail} {length}");
+            }
         }
+    }
+}
+
+// NCBI 2.17.0 with its standard output on `/dev/full` (WW4f R2, probe 4 of part N): an object
+// that the standard output's buffer (4,096 bytes) holds at the serial stream's `Close` (ASN.1
+// binary up to 4,095 bytes, ASN.1 text up to 4,096) gets the posts of its failed flush, exit
+// status 0; one byte more fails a write before the `Close`, which aborts NCBI: LOSAT's refusal.
+// The caller's writer of a library run is the standard output, as `tests/masker_fixtures.rs`'
+// run of the command line with the same inputs (`in/stdout_full_*.fa`) and words (review R2 of
+// WW4f, F1).
+#[test]
+fn a_maskinfo_object_on_a_failed_callers_writer_ends_as_on_the_command_lines_standard_output() {
+    for (input, outfmt, length, aborts) in [
+        ("stdout_full_bin_4095.fa", "maskinfo_asn1_bin", 4095, false),
+        ("stdout_full_bin_4096.fa", "maskinfo_asn1_bin", 4096, true),
+        (
+            "stdout_full_text_4096.fa",
+            "maskinfo_asn1_text",
+            4096,
+            false,
+        ),
+        ("stdout_full_text_4097.fa", "maskinfo_asn1_text", 4097, true),
+    ] {
+        let words = [
+            OsString::from("-in"),
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/dustmasker/in")
+                .join(input)
+                .into_os_string(),
+            OsString::from("-parse_seqids"),
+            OsString::from("-outfmt"),
+            OsString::from(outfmt),
+        ];
+        let mut object = Vec::new();
+        assert_eq!(
+            run_with(&words, &mut std::io::empty(), &mut object, &mut Vec::new()),
+            0
+        );
+        assert_eq!(object.len(), length, "{input}");
+        let mut err = Vec::new();
+        let status = run_with(&words, &mut std::io::empty(), &mut FullDisk, &mut err);
+        let expected = if aborts {
+            (
+                1,
+                format!(
+                    "Error: a failed write of the -outfmt {outfmt} output (NCBI's serial stream \
+                     reports it) is not supported by LOSAT's DUSTMASKER\n"
+                ),
+            )
+        } else {
+            (
+                0,
+                crate::report::ostream::close_failure_posts("", length)
+                    .into_iter()
+                    .map(|line| String::from_utf8(line).unwrap())
+                    .collect(),
+            )
+        };
+        assert_eq!(
+            (status, String::from_utf8(err).unwrap()),
+            expected,
+            "{input}"
+        );
     }
 }
 

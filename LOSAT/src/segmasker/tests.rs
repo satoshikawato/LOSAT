@@ -237,9 +237,10 @@ impl Write for FullDisk {
 
 // As dustmasker's (review 2 of K1, F1): the text writers go on silently, exit status 0; the
 // `seqloc_*` writers' failure, which NCBI's `CObjectOStream` reports, is LOSAT's refusal; a
-// `maskinfo_*` object under 8 KiB is posted by the stream's failed `Close`, exit status 0.
+// `maskinfo_*` object that the standard output's buffer holds (under 4 KiB) is posted by the
+// stream's failed `Close`, exit status 0.
 #[test]
-fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones() {
+fn a_failed_write_is_silent_for_the_text_writers_refused_for_seqloc_and_posted_for_maskinfo() {
     for (outfmt, status) in [
         ("interval", 0),
         ("fasta", 0),
@@ -255,7 +256,7 @@ fn a_failed_write_is_silent_for_the_text_writers_and_refused_for_the_serial_ones
             "{outfmt}"
         );
         let expected = if outfmt.starts_with("maskinfo") {
-            // A maskinfo_* object under 8 KiB: the posts of the stream's failed `Close`.
+            // A maskinfo_* object under 4 KiB: the posts of the stream's failed `Close`.
             let mut object = Vec::new();
             assert_eq!(
                 run_with(&words, &mut &input[..], &mut object, &mut Vec::new()),

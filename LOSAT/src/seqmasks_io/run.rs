@@ -118,7 +118,8 @@ fn serial_refusal(outfmt: &str, program: &str) -> String {
 /// (`report::ostream::close_failure_posts`; the masking programs' posts have no prefix), and
 /// the run goes on to its end (exit status 0 or the failure's); an object of which NCBI's
 /// buffer writes a part (`OutputFile::object_write_fails`: an `-out` file's from 8,191 bytes, a
-/// standard output's on `/dev/full` from 4,096, of ASN.1 text from 4,097) fails that write before
+/// standard output's from its buffer, 4,096 bytes on `/dev/full` and for the caller's writer of a
+/// library run or LOSAT Web, of ASN.1 text from 4,097) fails that write before
 /// the `Close`, which aborts NCBI (exit status 134): LOSAT's refusal
 /// (`PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 10, a failed write of NCBI's serial stream,
 /// also where the input then fails).

@@ -370,7 +370,8 @@ export function namesOption(words: readonly string[], flag: string): boolean {
  * it names `-in` (the form's input or words of Additional options: `namesOption`), else `argv` without the `-infmt` that
  * would make the tool's default `-in` (`-`, its standard input, which is empty in the check) a SeqDB name list
  * (`isSeqdbList`: `-infmt blastdb`, from the form or typed in Additional options, as `-infmt blastdb` or
- * `-infmt=blastdb`). Such a form starts no run (Run LOSAT asks for the input), so the check reads its empty standard
+ * `-infmt=blastdb`; the value exactly, as the engine compares it: ` blastdb` is its error, which the check shows as the
+ * run's). Such a form starts no run (Run LOSAT asks for the input), so the check reads its empty standard
  * input as FASTA, `-infmt`'s default, and reports the form's other errors, not a database `-` that the user never named.
  * An `-infmt` given twice stays: the argument reader refuses it first, as it refuses the run's.
  */
@@ -387,7 +388,7 @@ export function checkArgvWithoutInput(argv: readonly string[]): readonly string[
     }
   }
   const infmt = found.length === 1 ? found[0]! : undefined;
-  if (infmt?.value === undefined || !isSeqdbList({ command: argv[0]!, flag: '-in', inputFormat: infmt.value })) return argv;
+  if (infmt?.value !== 'blastdb' || !isSeqdbList({ command: argv[0]!, flag: '-in', inputFormat: infmt.value })) return argv;
   return Object.freeze([...argv.slice(0, infmt.at), ...argv.slice(infmt.at + infmt.words)]);
 }
 

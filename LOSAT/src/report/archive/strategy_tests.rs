@@ -782,7 +782,10 @@ fn the_panic_hook_does_not_wait_for_a_lock_its_own_thread_holds() {
 /// stays on stderr (`Unopened`) and `-export_search_strategy out/x.asn` is NCBI's error, as the
 /// command line opens neither; when `out` exists in the run's files, `-logfile out/x.asn` opens that
 /// file and the strategy file is that file too, one file of the run as on the command line (line
-/// WQA D37: the run's table, `RunFiles::open_file`), not LOSAT Web's refusal.
+/// WQA D37: the run's table, `RunFiles::open_file`), not LOSAT Web's refusal. The files that the
+/// search reads come from the argv through `web_adapter::open_strategy_file`, the producer of the
+/// adapter's list (no second copy of the rule): on dev that list held the file of `-logfile`, so
+/// the shared name was refused.
 #[test]
 fn strategy_target_reads_logfile_against_runs_files() {
     struct WithRegistered(Vec<Vec<u8>>);
@@ -795,13 +798,31 @@ fn strategy_target_reads_logfile_against_runs_files() {
         }
     }
     let log = |files: &RunFiles| files.log_target(Some(std::ffi::OsStr::new("out/x.asn")));
+    // The strategy file `name` of a tblastx run with `-logfile out/x.asn`, made through the
+    // adapter's producer of the files that the search reads.
+    let strategy = |files: &RunFiles, name: &str| {
+        let argv = [
+            "losat",
+            "tblastx",
+            "-query",
+            "q.fa",
+            "-subject",
+            "s.fa",
+            "-logfile",
+            "out/x.asn",
+            "-export_search_strategy",
+            name,
+        ];
+        let cli = crate::web_adapter::try_parse_cli(argv, None).unwrap();
+        crate::web_adapter::open_strategy_file(&cli.command, files)
+            .map(|file| file.expect("the option is given"))
+    };
     let without_out = RunFiles::receiver(Arc::new(WithRegistered(Vec::new())));
     assert!(matches!(
         log(&without_out),
         Ok(crate::blastinput::ncbi_environment::DiagTarget::Stderr)
     ));
-    let error =
-        create_strategy_file_in(&without_out, Path::new("out/x.asn"), "TBLASTX", &[]).unwrap_err();
+    let error = strategy(&without_out, "out/x.asn").unwrap_err();
     let native = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native.exit, 1);
     assert_eq!(
@@ -815,15 +836,13 @@ fn strategy_target_reads_logfile_against_runs_files() {
         log_file,
         crate::blastinput::ncbi_environment::DiagTarget::Stream(_)
     ));
-    let shared =
-        create_strategy_file_in(&with_out, Path::new("out/x.asn"), "TBLASTX", &[]).unwrap();
+    let shared = strategy(&with_out, "out/x.asn").unwrap();
     assert_eq!(shared.refusal, None);
     assert!(matches!(shared.target, StrategyTarget::Received(_)));
     drop((shared, log_file));
     // Any other file of the run's files is LOSAT Web's refusal, at NCBI's first request; a folder
     // of them is NCBI's error.
-    let existing =
-        create_strategy_file_in(&with_out, Path::new("out/keep"), "TBLASTX", &[]).unwrap();
+    let existing = strategy(&with_out, "out/keep").unwrap();
     assert_eq!(
         existing.refusal.as_deref(),
         Some(
@@ -833,7 +852,7 @@ fn strategy_target_reads_logfile_against_runs_files() {
         )
     );
     assert!(matches!(existing.target, StrategyTarget::None));
-    let folder = create_strategy_file_in(&with_out, Path::new("out"), "TBLASTX", &[]);
+    let folder = strategy(&with_out, "out");
     assert!(folder
         .unwrap_err()
         .downcast_ref::<crate::cli::NativeError>()

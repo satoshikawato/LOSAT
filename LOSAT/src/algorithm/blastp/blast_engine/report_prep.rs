@@ -473,7 +473,7 @@ pub(super) fn prefetch_reported_subjects(
             )
         }),
     };
-    let hit_loads = listed_titles
+    let (hit_loads, walk) = listed_titles
         .as_ref()
         .map_or_else(Default::default, |titles| {
             titles.hit_loads(
@@ -514,6 +514,9 @@ pub(super) fn prefetch_reported_subjects(
             .map(|format| format.report_format().map_or(-1, |format| format as i32)),
         batch_prefetch.limit(),
     );
+    // The walk's `m_Ids` (`HitLoads::of_noted`), kept only for psiblast's record of the round,
+    // below.
+    let walk = walk.filter(|_| reports.psi_round.is_some());
     // The PSSMs, whose reads come after the round's reports (`make_pssms`); a read that LOSAT
     // does not make as NCBI is refused after the reports' refusals, below.
     let pssm_refusal = make_pssms(prep, &hit_loads, psiblast_pssms)?;
@@ -1029,14 +1032,19 @@ pub(super) fn prefetch_reported_subjects(
         // The loads that NCBI's places answered with another sequence than the lookup's (a PSSM
         // read that a holder answers loads the holder's blob, whose lines register again: review
         // 1 of line DBID hr-3, H1) are the walk's (`HitLoads::held_loads`).
+        // The walk's `m_Ids` tells the record the order of the round's loads, and goes with it.
         if reports.psi_round.is_some() {
             titles.note_loaded(
                 database,
                 ranges.x_ordinal_base,
                 || loaded(hit_lists.len()).map(|(_, rank)| rank),
-                &hit_loads.held_loads(0..hit_lists.len()),
+                (
+                    &hit_loads.held_loads(0..hit_lists.len()),
+                    walk.as_ref().map(crate::report::db_subject::WalkIds::order),
+                ),
             );
         }
+        drop(walk);
     }
     // NCBI's posts of the titles that the batches' Seq-aligns read come before their prefetches'
     // (`query_warnings::query_posts` sorts them by the batch's first query, stably), with those

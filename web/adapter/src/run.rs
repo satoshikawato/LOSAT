@@ -43,6 +43,7 @@ impl Program {
             "blastx" => Ok(Self::Blastx),
             "rpsblast" => Err("rpsblast is not available in the browser (ABI v2)".into()),
             "rpstblastn" => Err("rpstblastn is not available in the browser (ABI v2)".into()),
+            "deltablast" => Err("deltablast is not available in the browser (ABI v2)".into()),
             other => Err(format!("unknown program '{other}'")),
         }
     }
@@ -167,6 +168,7 @@ fn outfmt_of(command: &mut Commands) -> &mut std::ffi::OsString {
         Commands::Blastx(a) => &mut a.outfmt,
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
             unreachable!("rejected by Program::parse")
@@ -321,6 +323,7 @@ fn names_subjects(command: &Commands) -> bool {
         Commands::Blastx(a) => a.subject.is_some() || a.db.is_some(),
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => {
             unreachable!("rejected by Program::parse")
@@ -557,6 +560,7 @@ fn database_of(command: &Commands) -> Option<&std::ffi::OsStr> {
         Commands::Blastx(args) => args.db.as_deref(),
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => None,
     }
@@ -634,7 +638,7 @@ const START_VARIABLES: &[(&str, &str)] = &[(
 /// before it reads the arguments (`losat::web_adapter::start_run`): in the environment
 /// `START_VARIABLES`, with the registry files registered now (kind 2, `files::registry_files`) and
 /// the file of `-logfile` going to `run_files`; the messages that the command line writes to its
-/// standard error go to `diagnostics`. `Err` when the start ends the run (a usage report or a
+/// standard error go to `diagnostics`. `Err` when the start ends the run (a
 /// load that LOSAT refuses, the error of NCBI's load:
 /// `-conffile` of a file that is not registered, a registry file that NCBI cannot read), with the
 /// message that the command line writes to its standard error without `-logfile`, and the start
@@ -1518,6 +1522,7 @@ fn count_options(command: &Commands) -> [Option<usize>; 3] {
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => [None; 3],
     }
@@ -1536,6 +1541,7 @@ fn num_threads(command: &Commands) -> usize {
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => 1,
     }
@@ -1622,6 +1628,7 @@ fn handler_warnings(program: Program, command: &Commands, number: u32) -> Vec<u8
         // Rejected by `Program::parse`.
         Commands::Rpsblast(_)
         | Commands::Rpstblastn(_)
+        | Commands::Deltablast(_)
         | Commands::Makedb(_)
         | Commands::Rpsbproc(_) => Vec::new(),
     }
@@ -1892,6 +1899,7 @@ fn search(
             Commands::Psiblast(_)
             | Commands::Rpsblast(_)
             | Commands::Rpstblastn(_)
+            | Commands::Deltablast(_)
             | Commands::Makedb(_)
             | Commands::Rpsbproc(_) => {
                 unreachable!("converted before search or rejected by Program::parse")

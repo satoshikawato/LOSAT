@@ -95,11 +95,11 @@ impl std::error::Error for XmlRefusal {}
 impl XmlRefusal {
     /// The error of the taxonomy lookups of outfmt 15 and 16 (`ReportedSubjects::for_batch`): a
     /// [`TaxonomyRefusal`] becomes a refusal that carries its message (it drops what the run
-    /// holds); any other error, such as a header or taxonomy file that cannot be read, is
-    /// returned as it is, so that the run writes what it holds, as NCBI writes what it has
-    /// before a reader error.
+    /// holds), but one where NCBI crashes (`TaxonomyRefusal::fails_its_batch`); any other error,
+    /// such as a header or taxonomy file that cannot be read, is returned as it is, so that the
+    /// run writes what it holds, as NCBI writes what it has before a reader error.
     pub(super) fn of_taxonomy(error: anyhow::Error) -> anyhow::Error {
-        if error.is::<TaxonomyRefusal>() {
+        if error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(&error) {
             XmlRefusal(format!("{error:#}")).into()
         } else {
             error
@@ -126,14 +126,16 @@ impl XmlRefusal {
 /// JSON document drops what it holds, so that the refusal follows no byte: a title NCBI crashes
 /// on (`XmlRefusal`), the database counts of the reports that NCBI's sums overflow
 /// (`ReportSumRefusal`), a reported database sequence with parsed Seq-ids
-/// (`ParsedRefusal`), or a taxonomy database name or record (`TaxonomyRefusal`). After any other
-/// error the run writes what it holds, the bytes of the batches before it, as the run without a
-/// hold does (the command line's `HeldOutput`; a library call's `HeldFormats`).
+/// (`ParsedRefusal`), or a taxonomy database name or record (`TaxonomyRefusal`), but a lookup
+/// where NCBI crashes, which fails its batch after the reports of the batches before
+/// (`TaxonomyRefusal::fails_its_batch`, line DBID rf-1). After any other error the run writes
+/// what it holds, the bytes of the batches before it, as the run without a hold does (the
+/// command line's `HeldOutput`; a library call's `HeldFormats`).
 pub(super) fn drops_held_document(error: &anyhow::Error) -> bool {
     error.is::<XmlRefusal>()
         || error.is::<crate::algorithm::common::database::ReportSumRefusal>()
         || error.is::<crate::algorithm::common::database::ParsedRefusal>()
-        || error.is::<TaxonomyRefusal>()
+        || (error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(error))
 }
 
 /// `refusal` of `what`, naming `program` (the running application's, `Program::name`).
@@ -601,6 +603,14 @@ impl HeldOutput {
         state.drain_stderr_on_discard();
     }
 
+    /// Writes what the run held when it ends with an error (`HeldState::write_unless_discarded`),
+    /// before the run's search strategy ends (`strategy::end_run`, which drops the requests that
+    /// no post released): NCBI wrote the requests of the batches whose posts are queued here
+    /// (`push_posts`) before the error.
+    pub(super) fn end_with_error(&self) {
+        self.0.borrow_mut().write_unless_discarded();
+    }
+
     /// Writes what is held and passes the bytes on again: the side files first (in order), then
     /// the master file. A side file that cannot be opened stops the run there, as NCBI's does
     /// (`Cannot open output file`, exit status 1): the side files before it stay and the master
@@ -691,8 +701,12 @@ impl crate::report::ostream::ReportWrite for HeldOutput {
     }
 }
 
-impl Drop for HeldState {
-    fn drop(&mut self) {
+impl HeldState {
+    /// Writes what is held, with the texts and the search strategy posts queued with it, unless
+    /// the run dropped it (`HeldOutput::discard`): a run that ends with any other error leaves the
+    /// bytes of the batches before it, as NCBI's run does. A failure to write is the report
+    /// stream's own (`ReportStream::finish`).
+    fn write_unless_discarded(&mut self) {
         let texts = self
             .stderr
             .as_ref()
@@ -700,6 +714,12 @@ impl Drop for HeldState {
         if !self.discarded && (!self.held.is_empty() || texts) {
             let _ = self.write_held();
         }
+    }
+}
+
+impl Drop for HeldState {
+    fn drop(&mut self) {
+        self.write_unless_discarded();
     }
 }
 

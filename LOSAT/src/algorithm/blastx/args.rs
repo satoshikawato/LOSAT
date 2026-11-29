@@ -413,7 +413,7 @@ impl ResolvedOptions {
     /// the default outfmt 6 and 7 the `std` fields and a tab of the same formatter
     /// (`TabularSpec::std`); `None` for a format that is not tabular. `tabular` itself stays
     /// `None` for the default report, as the shared rules of the default fields read it
-    /// (`report::tabular::stops_at_lookup_failure_for`, `TabularIds::of`).
+    /// (`report::tabular::failed_lookup_stop`, `TabularIds::of`).
     pub(crate) fn tabular_report(&self) -> Option<&'static crate::report::tabular::TabularSpec> {
         match self.tabular {
             Some(spec) => Some(spec),
@@ -500,7 +500,7 @@ impl ResolvedOptions {
                 10 | 18 | 20 => 6,
                 outfmt => i32::from(outfmt),
             },
-            self.request_kind(),
+            false,
         )
     }
 }

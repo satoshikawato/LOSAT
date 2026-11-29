@@ -215,6 +215,8 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
             },
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
+            crate::algorithm::common::database::HolderTables::default(),
+            &crate::blastinput::query_batch::QueryScope::default,
         )
         .unwrap();
         let scope = crate::blastinput::query_batch::QueryScope::default;
@@ -301,6 +303,8 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
             },
             usize::MAX,
             (crate::report::db_subject::FormatThrow::Unread, None),
+            crate::algorithm::common::database::HolderTables::default(),
+            &crate::blastinput::query_batch::QueryScope::default,
         )
         .unwrap();
         for hsp in batches
@@ -317,10 +321,7 @@ fn with_the_prefetch_off_each_query_fetches_what_it_shows() {
                 true,
                 (
                     rows,
-                    crate::algorithm::common::database::PrefetchFormat::of(
-                        6,
-                        crate::report::archive::options::RequestKind::Blastx,
-                    ),
+                    crate::algorithm::common::database::PrefetchFormat::of(6, false),
                 ),
                 false,
                 crate::algorithm::common::database::RowLookups::None,

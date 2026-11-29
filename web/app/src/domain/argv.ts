@@ -211,7 +211,10 @@ export function refusedFields(message: string, extra: string): { readonly extra:
 
 /** Environment variables that a CLI reproduction command sets before `losat`. */
 export interface CommandEnv {
-  /** Relative folder for `BLASTDB=<dir>` when a folder-picked `-db` has auxiliary taxonomy files. */
+  /**
+   * The relative folders for `BLASTDB=<folders>` (`:` between them) whose taxonomy or GI mask files a folder-picked `-db`
+   * finds along NCBI's search path (`AssembledSearchDirectory.blastdbEnv`).
+   */
   readonly blastdb?: string;
 }
 

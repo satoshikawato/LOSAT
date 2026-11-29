@@ -1,6 +1,7 @@
 // WASI preview1 for the engine modules, from @bjorn3/browser_wasi_shim (the shim that
 // gbdraw uses; the version is pinned in package.json). The reactors get no arguments, an
-// environment of `TZ` alone (docs/web/abi_v2.md §3): the browser's time zone as a POSIX rule
+// environment of `TZ` and the `BLASTDB` of the run's command line when it sets one (docs/web/abi_v2.md
+// §3; line NP WW4l R2, 2026-11-29): the browser's time zone as a POSIX rule
 // (time-zone.ts; line NP WW4b1, D-WW4b-2, 2026-11-27), made when the engine reads its
 // environment, which it does at the start of each run (`environment`; line NP WW4b1 R2,
 // finding 5, 2026-11-28: a zone that the user changes between two runs of one instance is the
@@ -44,11 +45,13 @@ type WasiFunction = (...args: Array<number | bigint>) => unknown;
 
 /**
  * The environment of the engine when it reads it (WASI's `environ_sizes_get`): `TZ`, the browser's time zone at that
- * moment as a POSIX rule for that year (time-zone.ts). The engine reads it at the start of each run (docs/web/abi_v2.md
- * §3), so a run's dates are in the zone of its start.
+ * moment as a POSIX rule for that year (time-zone.ts), and the `BLASTDB` of the run's command line when it sets one
+ * (`directory`'s, RunDirectory.blastdb). The engine reads it at the start of each run (docs/web/abi_v2.md §3), so a
+ * run's dates are in the zone of its start, and its search path is its command's.
  */
-function environment(): string[] {
-  return [`TZ=${posixTimeZone()}`];
+function environment(directory: RunDirectory | undefined): string[] {
+  const blastdb = directory?.blastdb;
+  return blastdb === undefined ? [`TZ=${posixTimeZone()}`] : [`TZ=${posixTimeZone()}`, `BLASTDB=${blastdb}`];
 }
 
 /** The imports with every i32 argument passed on as an unsigned value. */
@@ -83,14 +86,14 @@ export function createWasi(directory?: RunDirectory): WasiContext {
   const output = new ConsoleStdout(keep);
   const stdin = new OpenFile(new WasiFile(new Uint8Array(0), { readonly: true }));
   // The shim logs its calls to the console unless debug is off.
-  const wasi = new WASI([], environment(), [stdin, output, output], { debug: false });
+  const wasi = new WASI([], environment(directory), [stdin, output, output], { debug: false });
   const memory = () => (wasi.inst as unknown as { exports: { memory: WebAssembly.Memory } }).exports.memory;
   const base = { ...(wasi.wasiImport as Record<string, WasiFunction>) };
   // The engine asks for the sizes, then for the entries: the environment is made at the first, so that the second
   // writes what the sizes count (the shim's `environ_get` writes `wasi.env`).
   const sizes = base['environ_sizes_get']!;
   base['environ_sizes_get'] = (...args) => {
-    wasi.env = environment();
+    wasi.env = environment(directory);
     return sizes(...args);
   };
   const imports = base as WebAssembly.ModuleImports;

@@ -1,0 +1,1 @@
+Error: the archive output formats (11 in ASN.1 text, binary or XML) of a BLAST archive with a query location of a local or general id that the database holds, whose Bioseq NCBI BLAST+ writes as its database loader makes it are not supported by LOSAT's BLAST_FORMATTER

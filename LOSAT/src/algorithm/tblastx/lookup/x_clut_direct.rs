@@ -2109,11 +2109,13 @@ fn x_bucket_starts(records: &[u32], buckets: usize) -> (Vec<u32>, usize) {
 const X_RECORD_RETURN: usize = 1 << 22;
 
 // No NCBI counterpart: memory only (above).
-/// `record` cut to its first `len` entries, and its capacity past them returned
-/// (`Vec::shrink_to`): glibc moves the end of a mapped block back (`mremap`), which returns the
-/// pages past it and copies nothing.
+/// `record` cut to its first `len` entries, and on Linux/macOS its capacity past them returned
+/// (`Vec::shrink_to`): Linux (`mremap`) and macOS (`libmalloc`) shrink a large mapped block in
+/// place without copying, whereas Windows `HeapReAlloc` copies the prefix (O(N^2) in the partition
+/// loop) and Wasm linear memory does not shrink.
 fn x_return_read_record(record: &mut Vec<u32>, len: usize) {
     record.truncate(len);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     record.shrink_to(len);
 }
 

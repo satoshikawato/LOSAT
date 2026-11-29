@@ -4422,10 +4422,11 @@ pub(crate) struct ParsedShown {
 /// that reads the subject's Bioseq (`report::tabular::TabularSpec::light_length`: NCBI looks that
 /// length up apart, by the Seq-align id), and `search_identities`, a table that prints identities
 /// that the program counts on the search's letters (`report::tabular::prints_identities`):
-/// TBLASTN's alone, whose tables without rows count them as the search did. BLASTN's, BLASTX's and
-/// TBLASTX's tables count them on the rows of the letters that the reports read, and BLASTP
-/// recounts them on the holder's letters (`blastp::blast_engine::report_prep::HeldLetters`), as
-/// NCBI counts them on the holder's.
+/// TBLASTN's alone, whose tables without rows count them as the search did, and so count them
+/// again on a holder's letters where they differ (`tblastn::database::ReportedSubjects::recounted`).
+/// BLASTN's, BLASTX's and TBLASTX's tables count them on the rows of the letters that the reports
+/// read, and BLASTP recounts them on the holder's letters
+/// (`blastp::blast_engine::report_prep::HeldLetters`), as NCBI counts them on the holder's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct HolderTables {
     /// A table writes the light `slen`.
@@ -4657,8 +4658,7 @@ impl<'d> ShownHolders<'d> {
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
-    /// letter case (`differs_in_case_only`), and a holder of other letters where a table prints
-    /// identities counted on the search's letters (`HolderTables::search_identities`),
+    /// letter case (`differs_in_case_only`),
     /// a subject whose Bioseq is another row's of a query's section in outfmt 1 to 4
     /// (`HitLoads::anchored_row`), and a subject whose description line in a pairwise report writes
     /// the title of a Bioseq that LOSAT does not know (`HitLoads::described_line`; where it knows
@@ -4747,11 +4747,6 @@ impl<'d> ShownHolders<'d> {
         ) {
             return Err(refuse(
                 "where its Seq-align id differs from this one in letter case only (NCBI takes the two for one handle, whose spelling decides the sequence that its places give)",
-            ));
-        }
-        if tables.search_identities && !self.same_letters(ordinal, holder.ordinal())? {
-            return Err(refuse(
-                "where its letters differ and a table prints identities without its rows, which LOSAT counts on the subject's own letters (NCBI counts that sequence's)",
             ));
         }
         if loads.anchored_row(key) == Some(None) {
@@ -4890,9 +4885,9 @@ impl<'d> ShownHolders<'d> {
         Ok(None)
     }
 
-    /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
-    /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
-    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`).
+    /// Whether the sequences `ordinal` and `other` have the same letters (TBLASTN's pairwise
+    /// reports and its tables that print identities without rows count a holder's identities
+    /// again where they differ, `tblastn::database::ReportedSubjects::recounted`).
     pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
         let letters = |ordinal| {
             if self.protein() {

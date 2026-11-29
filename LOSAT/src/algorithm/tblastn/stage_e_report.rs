@@ -409,9 +409,12 @@ pub(super) fn render(
     let query_bioseq = pssm.and_then(|psi| psi.bioseq_letters.as_deref());
     let hard_masked = shown.hard_masked();
     let has_nullb = pssm.is_some() && super::nullb_report::hitlists_have_nullb(hitlists);
+    // A held subject's counts are counted again wherever a report prints them (its stores are
+    // kept, `database::ReportedSubjects::recounted`).
     let held = shown.recounted();
-    if (recounts_shown_counts(pssm, hard_masked) || has_nullb || !held.is_empty())
-        && reads_subject_letters(outputs, pssm, hard_masked, has_nullb)
+    if !held.is_empty()
+        || (recounts_shown_counts(pssm, hard_masked) || has_nullb)
+            && reads_subject_letters(outputs, pssm, hard_masked, has_nullb)
     {
         recount_shown_counts(
             query_records,

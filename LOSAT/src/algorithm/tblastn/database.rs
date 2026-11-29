@@ -904,9 +904,11 @@ pub(super) struct ReportedSubjects {
     /// Whether the search is gapped: the Seq-aligns that NCBI's prefetch counts are one for each
     /// HSP, else one for each subject (`seq_aligns_of`).
     pub(super) gapped: bool,
-    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports write
-    /// with other letters than the subjects' (`ShownHolders::shown`): their identities are
-    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`).
+    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports, or the
+    /// tables that print identities without rows (`shared::HolderTables::search_identities`),
+    /// write with other letters than the subjects' (`ShownHolders::shown`): their identities are
+    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`), and the
+    /// stores are kept for it.
     pub(super) recounted: Vec<usize>,
 }
 
@@ -1335,7 +1337,6 @@ pub(super) fn reported_subjects(
     batches: &[std::ops::Range<usize>],
     has_nullb: bool,
 ) -> Result<ReportedSubjects> {
-    use super::x_subject_store::SubjectLetters;
     let (formats, gapped) = (reading.formats, reading.gapped);
     let shown = parsed_shown(formats);
     for hitlist in hitlists.iter_mut() {
@@ -1355,8 +1356,6 @@ pub(super) fn reported_subjects(
     // hit lists name them by ordinal id, then the lists by rank (`rank_hit_lists`).
     let seen_all = rank_hit_lists(hitlists, &ordinals, reading.seen)?;
     let mut records = Vec::with_capacity(ordinals.len());
-    let mut lengths = Vec::with_capacity(ordinals.len());
-    let mut kept = Vec::new();
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
@@ -1373,6 +1372,7 @@ pub(super) fn reported_subjects(
         PROGRAM,
     );
     let mut recounted = Vec::new();
+    let mut read_ordinals = Vec::with_capacity(ordinals.len());
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1414,10 +1414,12 @@ pub(super) fn reported_subjects(
                     || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
-                // The tables print the search's identities (`HolderTables::search_identities`);
-                // outfmt 0 to 4 count them again on the holder's letters (`recounted`).
+                // Outfmt 0 to 4 and the tables that print the search's identities without rows
+                // (`HolderTables::search_identities`) count them again on the holder's letters
+                // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes.
+                let recounts = shown.pairwise || shown.holder_tables.search_identities;
                 if let Some(bioseq) = &shown_bioseq {
-                    if shown.pairwise && !holders.same_letters(ordinal, bioseq.ordinal())? {
+                    if recounts && !holders.same_letters(ordinal, bioseq.ordinal())? {
                         recounted.push(rank);
                     }
                 }
@@ -1439,34 +1441,15 @@ pub(super) fn reported_subjects(
             warnings: Vec::new(),
             source: Default::default(),
         });
-        // The length of a sequence the reports read is its store's; of another, read from the
-        // index and its last byte (`XDbStream::read_length`, NCBI's `GetSeqLength`).
-        let stored = || {
-            let SubjectLetters::Packed(stores) = stores else {
-                unreachable!("a -db search holds its sequences")
-            };
-            stores.get(read_ordinal as usize).with_context(|| {
-                format!(
-                    "database sequence {} was not read",
-                    database.db.oid(read_ordinal)
-                )
-            })
-        };
-        lengths.push(if letters {
-            let store = match stores {
-                SubjectLetters::Stream(stream) => stream.read(read_ordinal as usize)?,
-                _ => stored()?.clone(),
-            };
-            let length = store.len();
-            kept.push(store);
-            length
-        } else {
-            match stores {
-                SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
-                _ => stored()?.len(),
-            }
-        });
+        read_ordinals.push(read_ordinal);
     }
+    // A recount reads the letters of the holders it counts on (`recounted`).
+    let (lengths, kept) = reported_letters(
+        database,
+        stores,
+        &read_ordinals,
+        letters || !recounted.is_empty(),
+    )?;
     if shown.joined && !parsed.is_empty() {
         for (query, hitlist) in hitlists.iter().enumerate() {
             shared::refuse_joined_hits(
@@ -1497,6 +1480,50 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
+}
+
+/// The lengths of the reported sequences by rank, and their packed subjects where `letters`, read
+/// from `stores` at `read_ordinals` (the ordinal id of the sequence whose letters and length the
+/// reports read for each rank: the subject's, or its holder's). The length of a sequence the
+/// reports read is its store's; of another, read from the index and its last byte
+/// (`XDbStream::read_length`, NCBI's `GetSeqLength`).
+fn reported_letters(
+    database: &TblastnDatabase,
+    stores: super::x_subject_store::SubjectLetters<'_>,
+    read_ordinals: &[u32],
+    letters: bool,
+) -> Result<(Vec<usize>, Vec<PackedNucleotide>)> {
+    use super::x_subject_store::SubjectLetters;
+    let mut lengths = Vec::with_capacity(read_ordinals.len());
+    let mut kept = Vec::new();
+    for &read_ordinal in read_ordinals {
+        let stored = || {
+            let SubjectLetters::Packed(stores) = stores else {
+                unreachable!("a -db search holds its sequences")
+            };
+            stores.get(read_ordinal as usize).with_context(|| {
+                format!(
+                    "database sequence {} was not read",
+                    database.db.oid(read_ordinal)
+                )
+            })
+        };
+        lengths.push(if letters {
+            let store = match stores {
+                SubjectLetters::Stream(stream) => stream.read(read_ordinal as usize)?,
+                _ => stored()?.clone(),
+            };
+            let length = store.len();
+            kept.push(store);
+            length
+        } else {
+            match stores {
+                SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
+                _ => stored()?.len(),
+            }
+        });
+    }
+    Ok((lengths, kept))
 }
 
 /// What the reports of a TBLASTN `-db` run read of their subjects, for the model of their loads

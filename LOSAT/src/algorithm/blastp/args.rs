@@ -726,10 +726,6 @@ pub struct ResolvedBlastpArgs {
     /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
     /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
     pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
-    /// deltablast's round 1 of `-subject` (`CPsiBl2Seq`): the call searches one subject of the set
-    /// and reads the statistics of the whole set: its letters and its number of sequences
-    /// (`blast_engine::psi_round::run_queries`). `None` for every other call.
-    pub(crate) whole_subject_set: Option<(i64, i32)>,
     /// deltablast `-show_domain_hits`: the report of a query's domain search (an rpsblast call of
     /// the domain database on the domain search's results) is made by deltablast's formatter,
     /// whose side this is (`blast_engine::delta_hooks::DomainFormatter`): the program the report
@@ -1517,7 +1513,6 @@ impl BlastpArgs {
             inclusion_ethresh: self
                 .inclusion_ethresh
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
-            whole_subject_set: None,
             domain_formatter: None,
             traceback_hitlist: 0,
             subject_taxdb_found: false,

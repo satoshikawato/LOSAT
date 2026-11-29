@@ -529,9 +529,10 @@ pub(super) fn write_xml(
         .iter()
         .enumerate()
         .map(|(q_idx, record)| {
-            // rpsblast over several volumes keeps no warning in the merged results
+            // rpsblast over several volumes keeps no warning in the merged results, nor does a
+            // later subject's result of deltablast's round 1 of a subject set
             // (`query_warning_lines`).
-            if rps_multi_volume {
+            if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 return Vec::new();
             }
             let mut messages = crate::report::query_warnings::query_messages(

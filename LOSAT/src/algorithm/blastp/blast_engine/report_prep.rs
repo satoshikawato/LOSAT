@@ -258,7 +258,9 @@ pub(super) fn query_warning_lines(
             );
             // rpsblast over several volumes: the merged results keep the errors of the volumes'
             // results and no warning (`s_CombineSearchSets`, rpsblast_local.cpp:165).
-            if rps_multi_volume {
+            // A later subject's result of deltablast's round 1 of a subject set keeps none
+            // (`PsiRoundIo::later_subject`).
+            if rps_multi_volume || reports.psi_round.is_some_and(|io| io.later_subject) {
                 messages.clear();
             }
             let mut lines = reports

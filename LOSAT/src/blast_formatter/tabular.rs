@@ -838,12 +838,12 @@ impl<'db> Subjects<'db> {
                 }
             },
         };
-        let index = match self.by_sequence.get(&source.sequence()) {
+        let sequence = source.sequence(scope);
+        let index = match self.by_sequence.get(&sequence) {
             Some(&index) => index,
             None => {
                 let facts = source_facts(inputs, scope, &source)?;
-                self.by_sequence
-                    .insert(source.sequence(), self.sources.len());
+                self.by_sequence.insert(sequence, self.sources.len());
                 self.sources.push(source);
                 self.facts.push(facts);
                 self.sources.len() - 1

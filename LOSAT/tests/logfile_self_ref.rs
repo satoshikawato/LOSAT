@@ -1468,3 +1468,80 @@ fn the_library_apis_inputs_count_as_files_the_run_reads() {
     }
     let _ = fs::remove_dir_all(&dir);
 }
+
+// NCBI blast_formatter 2.17.0 (rv3/p-fifo, 2026-11-29): `-archive` read from a pipe with
+// `-logfile` formats the archive (exit 0, its report); the `-logfile` check reads only a regular
+// archive file, so the run reads the pipe once.
+#[cfg(unix)]
+#[test]
+fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let dir = fresh_dir("d26-archive-pipe");
+    fs::write(dir.join("in.fa"), NUCL_FASTA).unwrap();
+    let ok = |args: &[&str]| {
+        let out = run_in(&dir, args, &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    ok(&[
+        "makeblastdb",
+        "-in",
+        "in.fa",
+        "-dbtype",
+        "nucl",
+        "-out",
+        "nd",
+    ]);
+    ok(&[
+        "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "11", "-out", "a.asn",
+    ]);
+    let report = ok(&["blast_formatter", "-archive", "a.asn", "-outfmt", "6"]);
+    assert!(!report.is_empty());
+    let archive = fs::read(dir.join("a.asn")).unwrap();
+    let mut cmd = Command::new(BIN);
+    cmd.current_dir(&dir)
+        .args([
+            "blast_formatter",
+            "-archive",
+            "/dev/stdin",
+            "-outfmt",
+            "6",
+            "-logfile",
+            "run.log",
+        ])
+        .env_remove("NCBI_CONFIG_PATH")
+        .env_remove("BLAST_USAGE_REPORT")
+        .env_remove("BLASTDB")
+        .env("HOME", &dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = cmd.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let writer = std::thread::spawn(move || {
+        // The run may stop reading early; a closed pipe is its answer, not the test's.
+        let _ = stdin.write_all(&archive);
+    });
+    let out = child.wait_with_output().unwrap();
+    writer.join().unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout, report);
+    assert!(
+        !fs::read_to_string(dir.join("run.log"))
+            .unwrap_or_default()
+            .contains("Invalid input format"),
+        "run.log"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

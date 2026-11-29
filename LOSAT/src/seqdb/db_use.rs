@@ -9,13 +9,17 @@
 //! opens depends on the ids that the database holds, which the check does not read, so all of them
 //! are counted. The LMDB lookup files of a version 5 volume are counted with an option or an alias
 //! file's list that asks for their kind, the masks with a mask option, the RPS files for the RPS
-//! searches and `blastdbcheck -cdd_delta`. A tool that reads the sequences in OID order
+//! searches (their frequency ratios only with composition-based statistics) and `blastdbcheck
+//! -cdd_delta`. A tool that reads the sequences in OID order
 //! (dustmasker, segmasker, windowmasker, makembindex) opens no more than the sequence, header and
 //! index files and the id indexes that the database's alias files' lists ask for, and
 //! makeblastdb's copy of a database adds its masks. A name that the run cannot open is not a file
 //! it reads, so it is not refused (it is the run's log).
 
+use std::ffi::OsStr;
+
 use super::id_list::IdListKind;
+use super::rps::CddFreqsKind;
 
 /// What a run can open of the files of a database (see the module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,13 @@ pub(crate) struct DbUse {
     masks: bool,
     /// The run is an RPS search, or `blastdbcheck -cdd_delta`: the four RPS files of each volume.
     rps: bool,
+    /// The command line's `-comp_based_stats` asks for no composition-based statistics (a value
+    /// that `rps_composition_mode` reads as 0), under which `rpsblast` and `rpstblastn` never
+    /// open the frequency ratios (`.freq`) of the volumes.
+    no_composition_stats: bool,
+    /// The run imports a search strategy, which keeps its own composition-based statistics
+    /// whatever the command line gives (`import::kept_input`).
+    imports_strategy: bool,
     /// `blastdbcheck -cdd_delta`: the two files of the CDD delta search of each volume
     /// (`.wcounts`, `.obsr`) besides the RPS files.
     cdd_delta: bool,
@@ -66,6 +77,8 @@ impl DbUse {
         taxid_lmdb: true,
         masks: true,
         rps: false,
+        no_composition_stats: false,
+        imports_strategy: false,
         cdd_delta: false,
         tool: true,
     };
@@ -83,6 +96,8 @@ impl DbUse {
         taxid_lmdb: false,
         masks: false,
         rps: false,
+        no_composition_stats: false,
+        imports_strategy: false,
         cdd_delta: false,
         tool: false,
     };
@@ -128,9 +143,9 @@ impl DbUse {
         }
     }
 
-    /// Takes in the option `name` (its canonical name) of the run's arguments, when it was given
-    /// a value or is a flag that was given.
-    pub(crate) fn note_option(&mut self, name: &str) {
+    /// Takes in the option `name` (its canonical name) of the run's arguments, with its `value`
+    /// (`None` for a flag), when it was given a value or is a flag that was given.
+    pub(crate) fn note_option(&mut self, name: &str, value: Option<&OsStr>) {
         match name {
             "db_soft_mask" | "db_hard_mask" | "db_mask" => self.masks = true,
             "gilist" | "negative_gilist" => self.note_list(IdListKind::Gi),
@@ -139,8 +154,17 @@ impl DbUse {
             "taxids" | "negative_taxids" | "taxidlist" | "negative_taxidlist" => {
                 self.note_list(IdListKind::TaxId);
             }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
+            // rpsblast and rpstblastn open `.freq` for composition-based statistics only.
+            "comp_based_stats" => {
+                self.no_composition_stats = value.is_some_and(|value| {
+                    crate::algorithm::rpsblast::args::rps_composition_mode(value.as_encoded_bytes())
+                        == 0
+                });
+            }
             // The strategy file may hold any of the options above.
             "import_search_strategy" => {
+                self.imports_strategy = true;
                 self.masks = true;
                 self.ipg_index = true;
                 for kind in IdListKind::ALL {
@@ -202,13 +226,16 @@ impl DbUse {
         }
     }
 
-    /// Whether the run can open the four RPS files of a volume (`rps::RPS_SEARCH_EXTENSIONS`).
-    pub(super) fn reads_rps(self) -> bool {
-        self.rps
+    /// Whether the run can open the RPS file `ext` (one of `rps::RPS_EXTENSIONS`) of a volume:
+    /// each of the four, except the frequency ratios (`.freq`) when the command line asks for no
+    /// composition-based statistics and imports no strategy.
+    pub(super) fn reads_rps_file(self, ext: &str) -> bool {
+        let freq_ratios = CddFreqsKind::Freq.ext().strip_prefix('.') == Some(ext);
+        self.rps && (!freq_ratios || !self.no_composition_stats || self.imports_strategy)
     }
 
     /// Whether the run can open the two files of the CDD delta search of a volume
-    /// (`rps::CddFreqsKind::Wcounts`, `Obsr`).
+    /// (`rps::CDD_DELTA_FILES`).
     pub(super) fn reads_cdd_delta(self) -> bool {
         self.cdd_delta
     }

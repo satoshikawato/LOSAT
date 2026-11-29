@@ -576,8 +576,8 @@ fn destroy(built: &Built, out_db_name: &[u8], op_mode: OpMode) {
                 remove(name, extension);
             }
             if op_mode == OpMode::Delta {
-                for extension in ["wcounts", "obsr"] {
-                    remove(name, extension);
+                for kind in crate::seqdb::rps::CDD_DELTA_FILES {
+                    remove(name, &kind.ext()[1..]);
                 }
             }
         }

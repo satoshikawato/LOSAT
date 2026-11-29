@@ -144,9 +144,14 @@ fn each_object(
 /// The databases that a blast_formatter run of the archive file `path` opens (no NCBI
 /// counterpart; line WQA D26, the files of `-logfile` that the run reads): the database of each
 /// database search object (`Subject::Database`, with its molecule, `db_is_protein`), as
-/// `Run::object` takes it, each once, up to the first object that the run stops at. None for a
-/// file that does not open.
+/// `Run::object` takes it, each once, up to the first object that the run stops at. Only a
+/// regular file is read, which a second reading finds as the run does: the standard input (`-`),
+/// a pipe or a device is read once, by the run, and names none here (as
+/// `log_inputs::strategy_names` reads a strategy file). None for a file that does not open.
 pub(crate) fn archive_databases(path: &OsStr) -> Vec<(Vec<u8>, SeqType)> {
+    if !std::fs::metadata(Path::new(path)).is_ok_and(|metadata| metadata.is_file()) {
+        return Vec::new();
+    }
     let Ok(mut archive) = files::open_text_file(path) else {
         return Vec::new();
     };

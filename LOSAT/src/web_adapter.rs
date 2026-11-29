@@ -164,7 +164,7 @@ pub fn search_database_read_files(
     };
     let mut db_use = crate::report::log_inputs::db_use(program.name(), arguments);
     if strategy.is_some() {
-        db_use.note_option("import_search_strategy");
+        db_use.note_option("import_search_strategy", None);
     }
     let mut out = Vec::new();
     let push_db = |out: &mut Vec<Vec<u8>>,

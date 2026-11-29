@@ -1921,13 +1921,13 @@ impl SeqDb {
             if db_use.reads_masks() {
                 column::read_paths(&path_of_bytes(volume), seqtype, &mut files);
             }
-            if db_use.reads_rps() {
-                for ext in rps::RPS_SEARCH_EXTENSIONS {
+            for ext in rps::RPS_EXTENSIONS {
+                if db_use.reads_rps_file(ext) {
                     files.insert([volume.as_slice(), b".", ext.as_bytes()].concat());
                 }
             }
             if db_use.reads_cdd_delta() {
-                for kind in [rps::CddFreqsKind::Wcounts, rps::CddFreqsKind::Obsr] {
+                for kind in rps::CDD_DELTA_FILES {
                     files.insert([volume.as_slice(), kind.ext().as_bytes()].concat());
                 }
             }

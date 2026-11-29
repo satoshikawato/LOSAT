@@ -110,7 +110,7 @@ pub(crate) fn db_use<S: AsRef<OsStr>>(program: &str, words: &[S]) -> DbUse {
     let mut db_use = DbUse::of_program(program);
     scan_argv_kinds(program, words, |name, kind, value| {
         if value.is_some() || kind == Kind::Flag {
-            db_use.note_option(name);
+            db_use.note_option(name, value);
         }
     });
     db_use
@@ -718,7 +718,7 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
     }
     if let Some(run) = strategy_run {
         // Library calls (`Supplied::strategy`) carry no `-import_search_strategy` on argv.
-        inputs.db_use.note_option("import_search_strategy");
+        inputs.db_use.note_option("import_search_strategy", None);
         let reads = supplied.strategy.cloned().or_else(|| {
             run.path
                 .and_then(|path| strategy_names(program, &path, run.database_given))

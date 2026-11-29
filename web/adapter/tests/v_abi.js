@@ -1633,11 +1633,7 @@ async function checkLogfileRunFiles(engine, native, scratch) {
             const cliRefusalLine = `Error: a -logfile file '${c.logfile}' that is also an input file read by this run (appending diagnostics to an input file corrupts it and can cause an endless read loop) is not supported by LOSAT's ${c.program.toUpperCase()}\n`;
             assert.equal(cli.status, 1, `${label}: native CLI refuses: ${cli.stderr}`);
             const cliStderr = cli.stderr.toString();
-            if (c.cliHasUsageNotice) {
-              assert.ok(cliStderr.endsWith(cliRefusalLine), `${label}: native CLI stderr ends with D23 refusal: ${cliStderr}`);
-            } else {
-              assert.equal(cliStderr, cliRefusalLine, `${label}: native CLI stderr`);
-            }
+            assert.equal(cliStderr, cliRefusalLine, `${label}: native CLI stderr`);
             if (beforeBytes === undefined) {
               assert.ok(!fs.existsSync(targetPath), `${label}: ${targetRel} not created`);
             } else {

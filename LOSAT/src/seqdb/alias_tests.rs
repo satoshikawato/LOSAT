@@ -605,7 +605,7 @@ fn database_files_follow_what_the_run_asks_for() {
     };
     let with = |option: &str| {
         let mut db_use = DbUse::of_program("blastn");
-        db_use.note_option(option);
+        db_use.note_option(option, None);
         db_use
     };
     let has = |files: &[String], name: &str| files.iter().any(|file| file == name);
@@ -697,7 +697,7 @@ fn database_files_follow_what_the_run_asks_for() {
     // blastdbcheck's `-cdd_delta` reads the RPS files and the two files of the CDD delta search
     // (dev's #1660); without it, no RPS file.
     let mut cdd_delta = DbUse::of_program("blastdbcheck");
-    cdd_delta.note_option("cdd_delta");
+    cdd_delta.note_option("cdd_delta", None);
     let checked = files(b"w", SeqType::Protein, cdd_delta);
     let unchecked = files(b"w", SeqType::Protein, DbUse::of_program("blastdbcheck"));
     for name in ["w.rps", "w.loo", "w.aux", "w.freq", "w.wcounts", "w.obsr"] {
@@ -705,6 +705,22 @@ fn database_files_follow_what_the_run_asks_for() {
         assert!(!has(&unchecked, name), "{name} in {unchecked:?}");
     }
     assert!(!has(&rps, "w.wcounts") && !has(&rps, "w.obsr"), "{rps:?}");
+    // rpsblast and rpstblastn open `.freq` only with composition-based statistics (R-D26r3 L1,
+    // traced): `-comp_based_stats 0` leaves it out, an imported strategy keeps it.
+    for program in ["rpsblast", "rpstblastn"] {
+        let mut no_cbs = DbUse::of_program(program);
+        no_cbs.note_option("comp_based_stats", Some(std::ffi::OsStr::new("0")));
+        let without = files(b"w", SeqType::Protein, no_cbs);
+        assert!(!has(&without, "w.freq"), "{program}: {without:?}");
+        for name in ["w.rps", "w.loo", "w.aux"] {
+            assert!(has(&without, name), "{program}: {name} in {without:?}");
+        }
+        let mut cbs = DbUse::of_program(program);
+        cbs.note_option("comp_based_stats", Some(std::ffi::OsStr::new("1")));
+        assert!(has(&files(b"w", SeqType::Protein, cbs), "w.freq"), "{program}");
+        no_cbs.note_option("import_search_strategy", None);
+        assert!(has(&files(b"w", SeqType::Protein, no_cbs), "w.freq"), "{program}");
+    }
     // A tool that reads the sequences in OID order opens the alias files and each volume's
     // index, header, sequence and LMDB files only (dev's WW4c runs dustmasker and segmasker in
     // LOSAT Web); makeblastdb's copy and makembindex's `-db_mask` also open the masks.
@@ -721,7 +737,7 @@ fn database_files_follow_what_the_run_asks_for() {
         }
     }
     let mut db_mask = DbUse::of_program("makembindex");
-    db_mask.note_option("db_mask");
+    db_mask.note_option("db_mask", None);
     for (label, db_use) in [
         ("makeblastdb", DbUse::of_program("makeblastdb")),
         ("db_mask", db_mask),

@@ -731,7 +731,9 @@ impl KappaState {
                 (log_k.to_bits(), cutoff_e.to_bits(), unadj.is_some())
             });
         if same_run {
-            self.infos = std::sync::Arc::clone(&template.infos);
+            if !std::sync::Arc::ptr_eq(&self.infos, &template.infos) {
+                self.infos = std::sync::Arc::clone(&template.infos);
+            }
             self.params.ccat_query_length = template.params.ccat_query_length;
             self.params.cutoff_score = template.params.cutoff_score;
             self.matrix = None;

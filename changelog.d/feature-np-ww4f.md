@@ -14,7 +14,8 @@
   emitted `No sequences written`.
 - `losat dustmasker`, `segmasker`, `windowmasker` and `convert2blastmask` with a `maskinfo_*` output
   that cannot be written (`-out /dev/full`) now report the failed write as NCBI BLAST+ 2.17.0 does
-  for an output of fewer than 8,191 bytes: after a valid input the run ends with exit status 0, as
+  for an output of fewer than 8,191 bytes to an `-out` file, or of fewer than 4,096 bytes (4,097 for
+  `maskinfo_asn1_text`) to the standard output: after a valid input the run ends with exit status 0, as
   NCBI's, where LOSAT refused; where the input then fails (an `-in` that does not open, a record
   that fails) the report comes before the input's error, where LOSAT reported the error only. A
   larger output, which makes NCBI abort, is refused, also where the input then fails.

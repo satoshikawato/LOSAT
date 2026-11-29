@@ -2168,7 +2168,12 @@ fn validate_requested_blastp_support(args: &ResolvedBlastpArgs) -> Result<()> {
     // and `pssm_search::redo1::smith_waterman`); rpsblast's redo reads its own flag
     // (`RpsSearch::use_sw_tback`) and leaves this one off. With `-ungapped` (allowed only in
     // mode 0), NCBI crashes at the redo's set-up of every searched batch, and LOSAT refuses there
-    // (`redo_run::sw_ungapped_check`).
+    // (`redo_run::sw_ungapped_check`). deltablast keeps its refusal: its round 1 and later rounds
+    // are psiblast's PSSM search, but its bytes with `-use_sw_tback` are not checked against NCBI
+    // yet (the next item of line PS-SW).
+    if args.use_sw_tback && args.app == BlastpApp::Deltablast {
+        bail!("{}", crate::cli::run_refusal(program, "use_sw_tback"));
+    }
     debug_assert!(!(args.use_sw_tback && args.app == BlastpApp::Rpsblast));
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1389-1392
     // The compressed lookup table runs at each of its word sizes, 5 to 7

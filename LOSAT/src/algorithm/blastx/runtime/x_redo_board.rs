@@ -412,7 +412,9 @@ mod helper_spawn {
 
     impl XRedoBoard {
         /// No-op on single-threaded `wasm32` targets without `wasm-threads`.
-        pub(crate) fn spawn_helper(self: &Arc<Self>) {}
+        pub(crate) fn spawn_helper(self: &Arc<Self>) {
+            let _ = &self.helpers;
+        }
     }
 }
 

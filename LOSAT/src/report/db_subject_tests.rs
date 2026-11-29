@@ -4657,8 +4657,9 @@ fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
 // another database sequence whose record holds it (`FoundInstead::Sequence`; the holder sorts
 // first in NCBI's OID order), the load gives that holder's Bioseq by its line that holds the id:
 // the writers write the holder (`HitLoad::Shown`), as for a holder that `m_Ids` keeps. Where that
-// holder's Bioseq build throws (`ScopeResolution::gives_throws`: NCBI's prefetch stops), or where
-// the line it builds the Bioseq of does not hold the id (`gives_bioseq` false: a null handle, rows
+// holder's Bioseq build throws (`ScopeResolution::gives_throws`: NCBI's prefetch stops), the load
+// throws as the lookup's (line DBID pf9b, `throws_alike_from`); where the line it builds the
+// Bioseq of does not hold the id (`gives_bioseq` false: a null handle, rows
 // `db.id.prd2.{bn,tx}.z.rc`), the answer stays the subject's own, whose words name the lookup.
 #[test]
 fn a_lookup_that_gives_a_holder_writes_the_holder() {
@@ -4680,11 +4681,14 @@ fn a_lookup_that_gives_a_holder_writes_the_holder() {
     assert!(held.lookup_gives_holder(holder));
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 0));
-    for (throws, bioseq) in [(true, false), (false, false)] {
+    for (throws, bioseq, load) in [
+        (true, false, HitLoad::Throws),
+        (false, false, HitLoad::Loaded),
+    ] {
         let own = subject(throws, bioseq);
         assert!(!own.lookup_gives_holder(holder));
         let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
-        assert_eq!(walk.load(&own), HitLoad::Loaded, "{throws} {bioseq}");
+        assert_eq!(walk.load(&own), load, "{throws} {bioseq}");
     }
 }
 

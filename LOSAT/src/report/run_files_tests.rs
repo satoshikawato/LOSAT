@@ -456,29 +456,18 @@ fn a_name_through_a_file_of_roots_names_a_file_as_documented() {
     }
 }
 
-/// The file that is the standard error writes where `cerr` does, and gets the messages
-/// collected before it was opened, which `cerr` has already; a file in memory keeps them, and
-/// `cerr` gets none (line WQA's sweep, D11, 2026-11-20).
+/// The file that is the standard error writes where `cerr` does (`TextPlace::StandardError`)
+/// without writing through `write_to_file`, while remaining distinct from `DiagTarget::Stderr`
+/// (`ncbi_app::Diag::is_cerr` is `false`; line WQA's sweep, D11, 2026-11-20).
 #[test]
 fn the_standard_error_file_writes_to_the_standard_error() {
     use crate::blastinput::ncbi_environment::TextPlace;
     let mut stderr = Vec::new();
     let file = DiagTarget::StderrFile;
     assert_eq!(file.place(), TextPlace::StandardError);
-    file.write_collected(b"collected\n", &mut stderr);
     file.write_text(b"posted\n", &mut stderr);
     file.write_to_file(b"error\n");
-    assert_eq!(stderr, b"collected\nposted\n");
-    let mut stderr = Vec::new();
-    DiagTarget::Stderr.write_collected(b"collected\n", &mut stderr);
-    assert!(stderr.is_empty());
-    let memory = DiagTarget::Memory(Default::default());
-    memory.write_collected(b"collected\n", &mut stderr);
-    assert!(stderr.is_empty());
-    let DiagTarget::Memory(bytes) = memory else {
-        unreachable!()
-    };
-    assert_eq!(bytes.into_inner().unwrap(), b"collected\n");
+    assert_eq!(stderr, b"posted\n");
 }
 
 /// The names of `-export_search_strategy` of a receiver (LOSAT Web, line RG's F1w), read as the
@@ -1012,7 +1001,7 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ),
         // Procfs makes no file: a name that it does not have is not found, one that it has and
         // the user does not write is refused, a directory of it is one (line WQA D34 review r1,
-        // L3: the model's host's `open(O_WRONLY | O_CREAT)`).
+        // L3: the model's host's write-create open).
         ("/dev/fd/3", OutputName::Unopened(OpenFailure::NotFound)),
         (
             "/proc/self/fd/9",
@@ -1967,4 +1956,223 @@ fn a_check_of_a_run_that_writes_its_directory_chooses_the_run_s_target() {
         checked("/tmp/ww4b1-r2-check.log"),
         DiagTarget::Memory(_)
     ));
+}
+
+/// A receiver whose run writes its working directory, whose host gives a folder for the files
+/// that the run makes outside it (makeblastdb of LOSAT Web, `FileReceiver::outside_directory`),
+/// taking its other files as they are written (`Streamed`).
+struct PlacesOutside(Streamed, std::path::PathBuf);
+
+impl FileReceiver for PlacesOutside {
+    fn receive(&self, name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        panic!("a whole file: {}", String::from_utf8_lossy(name));
+    }
+
+    fn open(&self, name: &[u8]) -> Option<Box<dyn FileStream>> {
+        self.0.open(name)
+    }
+
+    fn writes_working_directory(&self) -> bool {
+        true
+    }
+
+    fn outside_directory(&self) -> Option<std::path::PathBuf> {
+        Some(self.1.clone())
+    }
+}
+
+/// The folder of a database (makeblastdb of LOSAT Web; line NP WW4i, 2026-11-28): a receiver's
+/// run answers the questions of `CreateDirectories` on the model of the other tools' outputs
+/// (`OpenFiles::folder_is_directory`, `make_folder`, `folder_writable`; the tests' working
+/// directory is LOSAT's, with `src` and `Cargo.toml`): the folders of the run's directory are the
+/// file system's, those outside it the model's, `..` read as the system reads it (`nodir/..` and
+/// `Cargo.toml/..` are no directory). Where the host gives a folder for the files outside the
+/// directory, the files of a name whose folder is outside it where the user makes entries are
+/// made in a folder of the host's, one per path (`../` and `src/../../` are one), and handed back
+/// under their names, the host's folder left empty; a name of the directory, of root's folders,
+/// of a folder that the system does not reach, and every name without the host's folder or on
+/// `Disk` are not placed.
+#[test]
+fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
+    let directory = OpenFiles::new(&RunFiles::Receiver(Arc::new(WritesDirectory::default())));
+    for (d, is_directory, made, writable) in [
+        ("..", true, MadeFolder::Outside(true), true),
+        ("../nosub", true, MadeFolder::Outside(true), true),
+        (
+            "src",
+            true,
+            MadeFolder::InRunDirectory(b"src".to_vec()),
+            true,
+        ),
+        ("src/..", true, MadeFolder::Outside(true), true),
+        (
+            "nosub",
+            false,
+            MadeFolder::InRunDirectory(b"nosub".to_vec()),
+            false,
+        ),
+        ("nosub/..", false, MadeFolder::Outside(true), false),
+        ("Cargo.toml/..", false, MadeFolder::Outside(true), false),
+        ("/tmp/ww4i-x", true, MadeFolder::Outside(true), true),
+        ("/proc", true, MadeFolder::Outside(true), false),
+        ("/etc/ww4i-x", false, MadeFolder::Outside(false), false),
+        ("/work", false, MadeFolder::Outside(false), false),
+    ] {
+        let d = d.as_bytes();
+        assert_eq!(
+            directory.folder_is_directory(d),
+            Some(is_directory),
+            "{d:?}"
+        );
+        assert_eq!(directory.make_folder(d), Some(made), "{d:?}");
+        assert_eq!(directory.folder_writable(d), Some(writable), "{d:?}");
+        assert_eq!(OpenFiles::disk().folder_is_directory(d), None);
+        assert_eq!(OpenFiles::disk().make_folder(d), None);
+        assert_eq!(OpenFiles::disk().folder_writable(d), None);
+    }
+    assert_eq!(
+        directory.place(b"../db", b"/db", false).unwrap(),
+        None,
+        "no host's folder"
+    );
+    assert_eq!(
+        OpenFiles::disk().place(b"../db", b"/db", false).unwrap(),
+        None
+    );
+
+    let tmp = crate::utils::test_dir::TempDir::unique("run-files-outside");
+    let host = tmp.to_path_buf();
+    let receiver = PlacesOutside(Streamed::default(), host.clone());
+    let events = receiver.0 .0.clone();
+    let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
+    let placed = |name: &str| {
+        files
+            .place(name.as_bytes(), name.as_bytes(), false)
+            .unwrap()
+            .map(|path| String::from_utf8(path).unwrap())
+    };
+    let at = |index: usize, name: &str| Some(format!("{}/{index}/{name}", host.display()));
+    for name in [
+        "db",
+        "src/db",
+        "/proc/db",
+        "nodir/../db",
+        "/etc/ww4i-x/db",
+        "../",
+    ] {
+        assert_eq!(placed(name), None, "{name}");
+    }
+    assert_eq!(placed("../db"), at(0, "db"));
+    assert_eq!(placed("src/../../m"), at(0, "m"));
+    assert_eq!(placed("/tmp/ww4i-x/db"), at(1, "db"));
+    assert_eq!(placed("../nosub/db"), at(2, "db"));
+    std::fs::write(host.join("0/db.pin"), b"p").unwrap();
+    std::fs::write(host.join("0/m.gnd"), b"g").unwrap();
+    std::fs::write(host.join("1/db.nal"), b"a").unwrap();
+    std::fs::create_dir_all(host.join("1/v")).unwrap();
+    std::fs::write(host.join("1/v/x"), b"x").unwrap();
+    files.hand_back().unwrap();
+    assert_eq!(
+        std::fs::read_dir(&host).unwrap().count(),
+        0,
+        "the host's folder is empty"
+    );
+    drop(files);
+    let written: Vec<String> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.contains(" @"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        written,
+        [
+            "../db.pin @0 p",
+            "../m.gnd @0 g",
+            "/tmp/ww4i-x/db.nal @0 a",
+            "/tmp/ww4i-x/v/x @0 x"
+        ]
+    );
+
+    // A file placed outside whose NCBI path exceeds `PATH_MAX` when the filename is appended must
+    // return an error on hand_back rather than dropping the file silently, while still cleaning up
+    // the host's folder. Also verify `check_disk_path` enforces Linux's `PATH_MAX` on NCBI's path
+    // under `enter_disk_guard` (both placed and unplaced paths), while leaving `OpenFiles::disk`
+    // untouched.
+    let receiver = PlacesOutside(Streamed::default(), host.clone());
+    let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
+    let deep = format!("/tmp/{}db", format!("{}/", "a".repeat(200)).repeat(20));
+    assert!(deep.len() < 4096);
+    let placed_deep = files
+        .place(deep.as_bytes(), deep.as_bytes(), false)
+        .unwrap()
+        .unwrap();
+    let placed_dir = std::path::Path::new(std::str::from_utf8(&placed_deep).unwrap())
+        .parent()
+        .unwrap();
+    {
+        let _guard = files.enter_disk_guard();
+        assert!(check_disk_path(&placed_dir.join("db.nin")).is_ok());
+        let overflow_err = check_disk_path(&placed_dir.join("x".repeat(100))).unwrap_err();
+        assert!(overflow_err.raw_os_error().is_some());
+        let inside_overflow = format!("/work/{}db.nin", format!("{}/", "b".repeat(250)).repeat(17));
+        assert!(check_disk_path(std::path::Path::new(&inside_overflow)).is_err());
+    }
+    assert!(check_disk_path(&placed_dir.join("x".repeat(100))).is_ok());
+    std::fs::write(placed_dir.join("x".repeat(100)), b"overflow").unwrap();
+    let err = files.hand_back().unwrap_err();
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(
+        std::fs::read_dir(&host).unwrap().count(),
+        0,
+        "the host's folder is empty even after hand_back error"
+    );
+
+    // Browser 2-byte boundary: typed `../X` is 2 bytes longer than NCBI's `/X`, so when `/X.00.nin`
+    // is 4095 bytes (< PATH_MAX) while `../X.00.nin` is 4097 bytes (>= PATH_MAX), both
+    // `check_disk_path` and `hand_back` check NCBI's path and succeed.
+    let receiver = PlacesOutside(Streamed::default(), host.clone());
+    let events = receiver.0 .0.clone();
+    let files = OpenFiles::new(&RunFiles::Receiver(Arc::new(receiver)));
+    let dirs = format!(
+        "{}{}/",
+        format!("{}/", "d".repeat(250)).repeat(15),
+        "e".repeat(200)
+    );
+    let tail_len = 4087 - dirs.len();
+    let rel_x = format!("{dirs}{}", "n".repeat(tail_len));
+    assert_eq!(rel_x.len(), 4087);
+    let typed_db = format!("../{rel_x}");
+    let ncbi_db = format!("/{rel_x}");
+    assert_eq!(ncbi_db.len(), 4088);
+    let placed_boundary = files
+        .place(typed_db.as_bytes(), ncbi_db.as_bytes(), false)
+        .unwrap()
+        .unwrap();
+    let placed_base = String::from_utf8(placed_boundary).unwrap();
+    let ok_vol = format!("{placed_base}.00.nin");
+    let too_long_lock = format!("{placed_base}.ndb-lock");
+    {
+        let _guard = files.enter_disk_guard();
+        assert!(
+            check_disk_path(std::path::Path::new(&ok_vol)).is_ok(),
+            "NCBI path is 4095 bytes (< 4096)"
+        );
+        assert!(
+            check_disk_path(std::path::Path::new(&too_long_lock)).is_err(),
+            "NCBI path is 4097 bytes (>= 4096)"
+        );
+    }
+    std::fs::write(&ok_vol, b"ok").unwrap();
+    files.hand_back().unwrap();
+    drop(files);
+    let handed: Vec<String> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|event| event.contains(" @"))
+        .cloned()
+        .collect();
+    assert_eq!(handed, [format!("../{rel_x}.00.nin @0 ok")]);
 }

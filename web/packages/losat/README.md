@@ -143,11 +143,12 @@ are.
 The search strategy file holds the command line's bytes for the argv. Its name is read as the
 `-logfile` name is, as the command line opens it for writing: a name the command line cannot open
 (`""`, a directory, `/etc/s.asn`) is the command line's `File is not accessible` error at once;
-`/dev/null` and the devices whose writes are lost give no file; `-` and the standard output are the
-command line's refusals, and the standard error, the other devices and files of the system, and the
-file of `-query`, `-subject`, `-logfile` or `-window_masker_db` are LOSAT Web's, raised where the
-command line writes its first request. A run that fails after the file is made keeps it, empty or cut
-back as the command line leaves it.
+`/dev/null` and the devices whose writes are lost give no file; `-` and the standard output (where
+the command line writes the requests; a run's standard output is its report), the standard error,
+the other devices and files of the system, and the file of `-query`, `-subject`, `-logfile` or
+`-window_masker_db` are LOSAT Web's refusals, raised where the command line writes its first
+request. A run that fails after the file is made keeps it, empty or cut back as the command line
+leaves it.
 
 `RuntimeInfo.messages` says where the run's messages went (the warnings that the command line writes
 to its standard error without `-logfile`): `'diagnostics'` (stream 3), `'logfile'` (the file of
@@ -174,8 +175,10 @@ current directory, `/work`: a relative name is a file of it, an absolute one (`/
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
 workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
-about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
+about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). Each
+worker keeps the last 8 MiB that it read, as an OS cache keeps them: bytes read again come from there, and
+each place of a file that is read in order (a database's index is read in two places in turn) is read ahead
+from where its last read ended. A database is never copied whole into memory or into the browser's storage. Every thread of a threaded search reads the same files.
 
 BLASTN's `-filtering_db` (a database of repeats that masks the query) runs the same way, with `-db` or
 with a `-subject`: give the run the repeat database's files (every file of that database, as for `-db`)

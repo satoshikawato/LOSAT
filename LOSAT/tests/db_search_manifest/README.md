@@ -1,6 +1,6 @@
 # LOSAT -db fixture rows, one file per program and row family files
 
-`<program>.tsv` holds the rows of one program (`blastp blastn tblastn blastx tblastx psiblast rpsblast rpstblastn`; the `program`
+`<program>.tsv` holds the rows of one program (`blastp blastn tblastn blastx tblastx psiblast deltablast rpsblast rpstblastn`; the `program`
 column decides the file), but those of a row family with its own file: `<program>.<family>.tsv` holds the program's rows
 `db.<family>.*` (the second word of the row id; for example `blastp.ldo.tsv`, the BLASTP rows `db.ldo.*`). Each row has
 one file, decided by its `program` cell and its id. `LOSAT/tests/db_search_fixtures.py` is the one loader: `read_manifest`
@@ -21,9 +21,11 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   after which every reading frame keeps a letter after its part, for exception 21 with the freed letters stored as `X`
   or `N`; for exception 3 the same volume with zero bytes after its last memory page; for exception 19 the hit list
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
-  exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda), where NCBI's own run of the
-  row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27 and 31); `freeze` copies
-  ROW_ID's columns and runs nothing.
+  exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
+  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter), where NCBI's own
+  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31 and 35);
+  `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
+  the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
   NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3) and may crash or vary; `freeze` runs
   such a row only with `--valgrind CMD` (for example `--valgrind "valgrind -q --log-file=/dev/null"`) and otherwise
@@ -127,8 +129,8 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   of `freeze` and LOSAT's of `check`). `BLASTDB=DIR` (the directory of a `taxdb.bti`) and `NCBI=DIR` (the directory of
   `$NCBI/.ncbirc` and of the formatter's `$NCBI/<name>`) are paths relative to LOSAT/; `BATCH_SIZE`, `CHUNK_SIZE`,
   `OVERLAP_CHUNK_SIZE`, `ARCHIVE_FORMAT`, `PRE_FETCH_SEQS_LIMIT`, `BL2SEQ_LEGACY`, `OLD_FSC`, `ADAPTIVE_CBS`, and the
-  `-html` formatter's `FMTCFG` (the name of its configuration file in the run directory, default `.ncbirc`),
-  `GETURL_DEBUG` (a `REGISTRY: <file>` line on stderr) and `NCBI_DONT_USE_NCBIRC` are values as they are (NCBI
+  `-html` formatter's `FMTCFG` (the name of its configuration file in the run directory, default `.ncbirc`) and
+  `NCBI_DONT_USE_NCBIRC` are values as they are (NCBI
   reference: `align_format_util.cpp:3383-3415`, `CAlignFormatUtil::InitConfig`). The caller's own variables of these
   names (and every NCBI* and BLAST*) are dropped first (`clean_env`).
 - `cwd=DIR` (lower case: neither an argument nor a variable): the row runs in `LOSAT/DIR` in place of `LOSAT/`, in
@@ -143,6 +145,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   `files` column or a path under `tests/` in extra_args (an argument that would not be rebased) is refused; an `rps-gz:`
   db cell is taken (its names are databases of the inflated directory, not paths). `freeze`
   and `check` refuse to start when `LOSAT/.ncbirc` exists (it would change every row).
+- `path: {cwd}` in `covers` (after a ` | `, as `path: {db_dir}` is for inflated `rps-gz:` directories):
+  the row's error or output names its run directory (`row_cwd`, resolved); `freeze` writes that path
+  as `{cwd}`, and `check` replaces the current run directory with `{cwd}` before comparing.
 
 ## Who runs which rows
 
@@ -152,7 +157,7 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
 - `db_search_fixtures.py check --library` (`examples/library_command_line`, the library API): `library-skip` for the
   rows of rpsblast and rpstblastn, those with both `-query` and `-in_pssm`, those with `-in_msa` and `-query` or
   `-in_pssm`, those with the alignment's master options and no `-in_msa`, those with `-export_search_strategy`, those
-  with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, GETURL_DEBUG, NCBI_DONT_USE_NCBIRC): the API's contract
+  with a standard-input query, and those with `cwd=` or a token of `PROCESS_SETTINGS` (FMTCFG, NCBI, NCBI_DONT_USE_NCBIRC): the API's contract
   (`LOSAT/src/api/mod.rs:78-86`) names what a call reads of its process, and these formatter settings are not among
   them; the library's host, LOSAT Web, runs `-html` with an empty environment and a run directory of the files that
   the argv names (`docs/web/abi_v2.md` §3), so no Web run has them.

@@ -27,13 +27,19 @@
 //! - The same order. The diagonals of a distance run in increasing `k` with the C tests in the C
 //!   order; the state the loop carries from diagonal to diagonal (`diag_lower`, `diag_upper`,
 //!   `curr_extent` and `curr_diag`, the seed and `longest_match_run`, the end flags) is kept in
-//!   locals and changed where the C code changes it. `curr_seq2_index` is not carried: it is the
-//!   value stored in the cell of `curr_diag` when that diagonal raised `curr_extent`, and a
-//!   distance writes each of its cells once, so it is read from that cell after the diagonals
-//!   (no diagonal raised the extent while `curr_diag` is 0, as no diagonal is 0). The three cells
-//!   of distance `d - 1` a diagonal reads are kept in a window that moves by one cell per
-//!   diagonal; distance `d` never writes the row of `d - 1`, which is the same as reading the
-//!   cells again.
+//!   locals and changed where the C code changes it. `curr_extent` and `curr_diag` are packed in
+//!   one `i64` key `((extent as i64) << 32) - k` (start `X_NO_BEST = 0`; `1 <= k <= i32::MAX` on
+//!   every diagonal because `diag_lower >= diag_origin - d >= 2`): any `extent <= 0` gives a
+//!   negative key below `X_NO_BEST`, any `extent >= 1` gives a positive key above `X_NO_BEST`, a
+//!   strictly larger `extent` beats any earlier key by at least `2^32 - (2^31 - 1) > 0`, and an
+//!   equal `extent` at a larger `k` gives a smaller key so the earlier `k` stays; unpacking a
+//!   non-zero `best` recovers `extent = ((best >> 32) + 1) as i32` and `curr_diag = -(best as i32)`.
+//!   `curr_seq2_index` is not carried: it is the value stored in the cell of `curr_diag` when that
+//!   diagonal raised `curr_extent`, and a distance writes each of its cells once, so it is read
+//!   from that cell after the diagonals (no diagonal raised the extent while `curr_diag` is 0, as
+//!   no diagonal is 0). The three cells of distance `d - 1` a diagonal reads are kept in a window
+//!   that moves by one cell per diagonal; distance `d` never writes the row of `d - 1`, which is
+//!   the same as reading the cells again.
 //! - The same slide. `s_FindFirstMismatch` with a `rem` of 4 continues while `seq1[i]` is below 4
 //!   and equals `seq2[i]`; per byte that is `(b1 ^ b2) | (b1 & 0xFC) == 0`, so the
 //!   first non-zero byte of `(w1 ^ w2) | (w1 & 0xFC..FC)` over eight positions (lowest byte first
@@ -142,27 +148,45 @@ impl XFuseOut {
     }
 }
 
+/// No NCBI counterpart: packed `(curr_extent, curr_diag)` initial value (0, 0). See module doc.
+const X_NO_BEST: i64 = 0;
+
+/// No NCBI counterpart: pack `(extent, k)` for branchless `best = best.max(...)` over increasing
+/// `k` (`1 <= k <= i32::MAX`). See module doc.
+#[inline(always)]
+fn x_best_key(extent: i32, k: i32) -> i64 {
+    ((extent as i64) << 32).wrapping_sub(k as i64)
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:531-533
+/// Out-of-line floating-point `xdrop_score` for non-unit `match_cost != 2` so the integer hot loop
+/// keeps no live FP registers across `x_cell_cold`.
+#[cold]
+#[inline(never)]
+fn x_ceil_div(raw: i32, match_cost: i32) -> i32 {
+    ((raw as f64) / (match_cost as f64 / 2.0)).ceil() as i32
+}
+
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:394-404,537-541
 /// The variables the C loop reads or changes on most diagonals. `x_fused_loop` keeps them in
-/// locals; `x_cell_cold` takes and returns them. `curr_seq2_index` is not among them: it is
+/// locals; `x_cell_cold` updates them in place. `curr_seq2_index` is not among them: it is
 /// the cell of `curr_diag` (module doc).
 #[derive(Clone, Copy)]
 struct XHot {
     diag_lower: i32,
     diag_upper: i32,
-    curr_extent: i32,
-    curr_diag: i32,
-    longest_match_run: i32,
+    best: i64,
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:578-582,607-614
-/// The variables only rare diagonals change (`x_cell_cold`): the end flags, the seed start and
-/// the fence.
+/// The variables only rare diagonals write (`x_cell_cold`): the end flags, the seed start,
+/// `longest_match_run` (read-only in the hot loop), and the fence.
 struct XColdState {
     end1_reached: bool,
     end2_reached: bool,
     seed_start_q: i32,
     seed_start_s: i32,
+    longest_match_run: i32,
     fence_hit: bool,
 }
 
@@ -175,24 +199,29 @@ struct XColdState {
 /// diagonal past the end of `seq1` (`x_past_seq1_end`), which is handled in place. With a
 /// fence, `cold.fence_hit` is set and nothing else changes (the C code returns at once).
 ///
-/// SAFETY: `seq1` / `seq2` readable for `len1` / `len2` bytes, `current` writable at `k`.
+/// SAFETY: `input.seq1` / `input.seq2` readable for `len1` / `len2` bytes, `current` writable at
+/// `k`.
 #[cold]
 #[inline(never)]
 unsafe fn x_cell_cold<const REVERSE: bool>(
-    seq1: *const u8,
-    seq2: *const u8,
-    len1: i32,
-    len2: i32,
+    input: &XFuseInput,
     current: *mut i32,
     k: i32,
-    seq1_index: i32,
     seq2_index: i32,
-    hot: XHot,
+    hot: &mut XHot,
     cold: &mut XColdState,
-) -> XHot {
+) {
+    let XFuseInput {
+        seq1,
+        len1,
+        seq2,
+        len2,
+        max_dist,
+        ..
+    } = *input;
+    let seq1_index = seq2_index + k - (max_dist + 2);
     // The reference indexes the slices with these offsets.
     assert!(seq1_index >= 0 && seq2_index >= 0);
-    let mut hot = hot;
     hot.diag_upper = k;
     let index = x_first_mismatch::<REVERSE>(seq1, seq2, len1, len2, seq1_index, seq2_index);
     #[cfg(test)]
@@ -210,19 +239,16 @@ unsafe fn x_cell_cold<const REVERSE: bool>(
         let at = if REVERSE { len2 - 1 - stop2 } else { stop2 };
         if *seq2.add(at as usize) == FENCE_SENTRY {
             cold.fence_hit = true;
-            return hot;
+            return;
         }
     }
-    if index > hot.longest_match_run {
+    if index > cold.longest_match_run {
         cold.seed_start_q = seq1_index;
         cold.seed_start_s = seq2_index;
-        hot.longest_match_run = index;
+        cold.longest_match_run = index;
     }
     *current.add(k as usize) = stop2;
-    if stop1 + stop2 > hot.curr_extent {
-        hot.curr_extent = stop1 + stop2;
-        hot.curr_diag = k;
-    }
+    hot.best = hot.best.max(x_best_key(stop1 + stop2, k));
     if stop2 == len2 {
         hot.diag_lower = k + 1;
         cold.end2_reached = true;
@@ -231,7 +257,6 @@ unsafe fn x_cell_cold<const REVERSE: bool>(
         hot.diag_upper = k - 1;
         cold.end1_reached = true;
     }
-    hot
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509-686
@@ -271,7 +296,6 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
     let max_score = mem.max_score.add(max_score_offset);
     // `xdrop_score` as an integer when the divisor is 1.0 (module doc).
     let unit_divisor = match_cost == 2;
-    let divisor = match_cost as f64 / 2.0;
     // A diagonal has eight positions left in both sequences when these are >= its offsets.
     let last1 = len1 - 8;
     let last2 = len2 - 8;
@@ -281,15 +305,14 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
     let mut hot = XHot {
         diag_lower: input.diag_lower,
         diag_upper: input.diag_upper,
-        curr_extent: 0,
-        curr_diag: 0,
-        longest_match_run: out.seed_match_length,
+        best: X_NO_BEST,
     };
     let mut cold = XColdState {
         end1_reached: false,
         end2_reached: false,
         seed_start_q: out.seed_start_q,
         seed_start_s: out.seed_start_s,
+        longest_match_run: out.seed_match_length,
         fence_hit: false,
     };
     let mut seq1_align_len = out.seq1_align_len;
@@ -312,7 +335,7 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
         let xdrop_score = if unit_divisor {
             raw
         } else {
-            ((raw as f64) / divisor).ceil() as i32
+            x_ceil_div(raw, match_cost)
         };
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:512-518
@@ -320,9 +343,7 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
         let tmp_diag_upper = hot.diag_upper;
         let mut diag_lower = hot.diag_lower;
         let mut diag_upper = hot.diag_upper;
-        let mut curr_extent: i32 = 0;
-        let mut curr_diag: i32 = 0;
-        let mut longest_match_run = hot.longest_match_run;
+        let mut best = X_NO_BEST;
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:537-553
         // `left`, `middle` = cells k - 1, k of distance d - 1; cell k + 1 is read per diagonal.
@@ -331,17 +352,17 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
         let mut k = tmp_diag_lower;
         while k <= tmp_diag_upper {
             let right = *previous.add((k + 1) as usize);
-            // The second `max` as `a + max(b - a, 0)` with a sign mask, without a branch (which
-            // cell wins varies per diagonal); the offsets are far from the `i32` limits.
+            // Branchless `max(left, right.max(middle) + 1)` via `cmov` (which cell wins varies per
+            // diagonal).
             let from_upper = right.max(middle) + 1;
-            let gain = left - from_upper;
-            let seq2_index = from_upper + (gain & !(gain >> 31));
+            let seq2_index = std::hint::select_unpredictable(left > from_upper, left, from_upper);
             left = middle;
             middle = right;
             let seq1_index = seq2_index + k - diag_origin;
+            let base_extent = seq1_index.wrapping_add(seq2_index);
 
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:553-565
-            if seq2_index < 0 || seq1_index + seq2_index < xdrop_score {
+            if seq2_index < 0 || base_extent < xdrop_score {
                 if k == diag_lower {
                     diag_lower += 1;
                 } else {
@@ -393,15 +414,10 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
                 } else {
                     (w2 >> (bits & 0x38)) as u8
                 };
-                if diff != 0 && stop_byte != FENCE_SENTRY && index <= longest_match_run {
+                if diff != 0 && stop_byte != FENCE_SENTRY && index <= cold.longest_match_run {
                     diag_upper = k;
-                    let stop2 = seq2_index + index;
-                    *current.add(k as usize) = stop2;
-                    let extent = seq1_index + index + stop2;
-                    if extent > curr_extent {
-                        curr_extent = extent;
-                        curr_diag = k;
-                    }
+                    *current.add(k as usize) = seq2_index + index;
+                    best = best.max(x_best_key(base_extent + index * 2, k));
                     k += 1;
                     continue;
                 }
@@ -411,68 +427,55 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
             if x_past_seq1_end::<REVERSE>(seq2, len1, len2, seq1_index, seq2_index) {
                 diag_upper = k;
                 *current.add(k as usize) = seq2_index;
-                let extent = seq1_index + seq2_index;
-                if extent > curr_extent {
-                    curr_extent = extent;
-                    curr_diag = k;
-                }
+                best = best.max(x_best_key(base_extent, k));
                 k += 1;
                 continue;
             }
-            let next = x_cell_cold::<REVERSE>(
-                seq1,
-                seq2,
-                len1,
-                len2,
-                current,
-                k,
-                seq1_index,
-                seq2_index,
-                XHot {
-                    diag_lower,
-                    diag_upper,
-                    curr_extent,
-                    curr_diag,
-                    longest_match_run,
-                },
-                &mut cold,
-            );
+            let mut h = XHot {
+                diag_lower,
+                diag_upper,
+                best,
+            };
+            x_cell_cold::<REVERSE>(input, current, k, seq2_index, &mut h, &mut cold);
             if cold.fence_hit {
                 // The C code returns here; the seed it leaves includes this distance's updates.
-                hot = next;
                 break 'distances;
             }
-            diag_lower = next.diag_lower;
-            diag_upper = next.diag_upper;
-            curr_extent = next.curr_extent;
-            curr_diag = next.curr_diag;
-            longest_match_run = next.longest_match_run;
+            diag_lower = h.diag_lower;
+            diag_upper = h.diag_upper;
+            best = h.best;
             k += 1;
         }
         hot = XHot {
             diag_lower,
             diag_upper,
-            curr_extent,
-            curr_diag,
-            longest_match_run,
+            best,
         };
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:596-600,619-634
         // `curr_seq2_index` is the value stored in the cell of `curr_diag` when it raised
         // `curr_extent`; this distance writes each cell once, so the cell still holds it. No
-        // diagonal raised it when `curr_diag` is still 0 (every diagonal is at least 1).
-        let curr_seq2_index = if hot.curr_diag != 0 {
-            *current.add(hot.curr_diag as usize)
+        // diagonal raised it when `best == X_NO_BEST` (`curr_diag == 0`).
+        let (curr_extent, curr_diag) = if hot.best == X_NO_BEST {
+            (0, 0)
+        } else {
+            (
+                ((hot.best >> 32) + 1) as i32,
+                (hot.best as i32).wrapping_neg(),
+            )
+        };
+        let curr_seq2_index = if curr_diag != 0 {
+            *current.add(curr_diag as usize)
         } else {
             0
         };
-        let curr_score = hot.curr_extent * (match_cost / 2) - d * op_cost;
+        let curr_score = curr_extent * (match_cost / 2) - d * op_cost;
         let previous_max = *max_score.add((d - 1) as usize);
         if curr_score >= previous_max {
             *max_score.add(d as usize) = curr_score;
             best_dist = d;
             seq2_align_len = curr_seq2_index;
-            seq1_align_len = curr_seq2_index + hot.curr_diag - diag_origin;
+            seq1_align_len = curr_seq2_index + curr_diag - diag_origin;
         } else {
             *max_score.add(d as usize) = previous_max;
         }
@@ -496,7 +499,7 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
     out.seq2_align_len = seq2_align_len;
     out.seed_start_q = cold.seed_start_q;
     out.seed_start_s = cold.seed_start_s;
-    out.seed_match_length = hot.longest_match_run;
+    out.seed_match_length = cold.longest_match_run;
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:574-576,682-686
     if cold.fence_hit {
         out.fence_hit = true;
@@ -509,12 +512,27 @@ unsafe fn x_fused_loop<const REVERSE: bool, const WIDE: bool>(
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509
+/// Per-`(REVERSE, WIDE)` AVX2 instance so each hot loop gets its own stack frame and register
+/// allocation without sharing slots with the other three instances.
+///
+/// SAFETY: as `x_fused_loop`, and the CPU must support the features.
+#[cfg(target_arch = "x86_64")]
+#[inline(never)]
+#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
+unsafe fn x_fused_avx2_inst<const REVERSE: bool, const WIDE: bool>(
+    input: &XFuseInput,
+    mem: XFuseMem,
+    out: &mut XFuseOut,
+) -> i32 {
+    x_fused_loop::<REVERSE, WIDE>(input, mem, out)
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509
 /// The same integer code as `x_fused_plain`, so the same result as the C loop; the compiler may
 /// only use other instructions (`tzcnt` / `lzcnt`).
 ///
 /// SAFETY: as `x_fused_loop`, and the CPU must support the features.
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,bmi1,bmi2,lzcnt")]
 unsafe fn x_fused_avx2(
     reverse: bool,
     input: &XFuseInput,
@@ -522,18 +540,30 @@ unsafe fn x_fused_avx2(
     out: &mut XFuseOut,
 ) -> i32 {
     match (reverse, input.len1 >= 8 && input.len2 >= 8) {
-        (true, true) => x_fused_loop::<true, true>(input, mem, out),
-        (true, false) => x_fused_loop::<true, false>(input, mem, out),
-        (false, true) => x_fused_loop::<false, true>(input, mem, out),
-        (false, false) => x_fused_loop::<false, false>(input, mem, out),
+        (true, true) => x_fused_avx2_inst::<true, true>(input, mem, out),
+        (true, false) => x_fused_avx2_inst::<true, false>(input, mem, out),
+        (false, true) => x_fused_avx2_inst::<false, true>(input, mem, out),
+        (false, false) => x_fused_avx2_inst::<false, false>(input, mem, out),
     }
+}
+
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509
+/// Per-`(REVERSE, WIDE)` plain instance (matching `x_fused_avx2_inst`).
+///
+/// SAFETY: as `x_fused_loop`.
+#[inline(never)]
+unsafe fn x_fused_plain_inst<const REVERSE: bool, const WIDE: bool>(
+    input: &XFuseInput,
+    mem: XFuseMem,
+    out: &mut XFuseOut,
+) -> i32 {
+    x_fused_loop::<REVERSE, WIDE>(input, mem, out)
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/greedy_align.c:509
 /// The build for any CPU; `reverse` chooses the instance (the C `reverse` argument).
 ///
 /// SAFETY: as `x_fused_loop`.
-#[inline(never)]
 unsafe fn x_fused_plain(
     reverse: bool,
     input: &XFuseInput,
@@ -541,10 +571,10 @@ unsafe fn x_fused_plain(
     out: &mut XFuseOut,
 ) -> i32 {
     match (reverse, input.len1 >= 8 && input.len2 >= 8) {
-        (true, true) => x_fused_loop::<true, true>(input, mem, out),
-        (true, false) => x_fused_loop::<true, false>(input, mem, out),
-        (false, true) => x_fused_loop::<false, true>(input, mem, out),
-        (false, false) => x_fused_loop::<false, false>(input, mem, out),
+        (true, true) => x_fused_plain_inst::<true, true>(input, mem, out),
+        (true, false) => x_fused_plain_inst::<true, false>(input, mem, out),
+        (false, true) => x_fused_plain_inst::<false, true>(input, mem, out),
+        (false, false) => x_fused_plain_inst::<false, false>(input, mem, out),
     }
 }
 

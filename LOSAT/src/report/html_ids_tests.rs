@@ -52,7 +52,6 @@ fn links(file: Option<&[u8]>, db: &[u8]) -> HtmlLinks {
         registry: InitConfig::of(
             "blastp",
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
-            false,
         )
         .unwrap(),
         db_name: db.to_vec(),
@@ -184,6 +183,12 @@ fn description_links_of_the_row_ids() {
     assert_eq!(
         row(&records, None, 0, 1),
         (String::new(), "<a href=#Subject_1>".into())
+    );
+    let sliced =
+        HtmlReport::new(&Arc::new(links(None, b"")), []).with_subject_ids([b"Subject_3".to_vec()]);
+    assert_eq!(
+        row(&sliced, None, 0, 1),
+        (String::new(), "<a href=#Subject_3>".into())
     );
     let records = HtmlReport::new(&Arc::new(links(Some(file), b"")), []);
     assert_eq!(
@@ -400,7 +405,6 @@ fn a_registry_that_throws_skips_the_heading() {
         registry: InitConfig::of(
             "blastp",
             Some((".ncbirc".into(), b"this line has no equals sign\n".to_vec())),
-            false,
         )
         .unwrap(),
         db_name: Vec::new(),

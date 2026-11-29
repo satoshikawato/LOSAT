@@ -546,9 +546,11 @@ fn the_chunk_stops_come_before_the_setup_failures() {
 /// the part of the near run `near` that NCBI writes before the batch that a refusal of the same input with one more
 /// batch meets: outfmt 7 up to its last line (`# BLAST processed`), outfmt 0 up to its epilog, which starts with
 /// the two line ends before the database's summary (a query's report ends with its line of the search space, as in
-/// NCBI's own bytes where an engine error stops it after such reports, row `db.empty.unsearched.bs1.0`), outfmt 6
-/// all of it.
+/// NCBI's own bytes where an engine error stops it after such reports, row `db.empty.unsearched.bs1.0`), outfmt 5 up
+/// to the end of its last iteration, `</Iteration>`, whose line end starts the document's end (item bp-SF2; NCBI's
+/// own bytes in row `db.ub.bp.avg.b1.5`), outfmt 6 all of it.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2249-2258
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:731-732
 fn reports_before(near: &Run, outfmt: &str) -> String {
     assert_eq!(near.code, Some(0), "near run: {}", near.stderr);
     let end = match outfmt {
@@ -560,6 +562,10 @@ fn reports_before(near: &Run, outfmt: &str) -> String {
             .stdout
             .rfind("\n\n  Database: ")
             .expect("outfmt 0's epilog"),
+        "5" => near
+            .stdout
+            .rfind("\n</BlastOutput_iterations>")
+            .expect("outfmt 5's end"),
         _ => near.stdout.len(),
     };
     near.stdout[..end].to_string()
@@ -695,7 +701,9 @@ fn a_search_space_overflow_is_refused_after_the_batches_before() {
 // Review M2 of item bp-SF1: a refusal that the call's first batch meets follows the prolog of
 // outfmt 0 to 4 (the program, the references and the database), which NCBI writes before it sets
 // the first batch up; outfmt 5 and 7 write nothing before it (rows `db.ak.bp.rej.l55.b1.*`,
-// `db.ak.bp.rej.nseq0.oldfsc.one.0`).
+// `db.ak.bp.rej.nseq0.oldfsc.one.0`). Outfmt 20's line of the field names comes before it too
+// (line RG F1c-2 fix 3): NCBI BLAST+ 2.17.0 writes and flushes it there, and its run of the count-0
+// case (`OLD_FSC=1`, `p_nseq0`, `q_hba.faa`) writes that line and then dies of SIGFPE.
 #[test]
 fn a_first_batch_refusal_follows_the_pairwise_prolog() {
     // The prolog ends before the first query's report, which starts with two line ends (NCBI's
@@ -728,9 +736,15 @@ fn a_first_batch_refusal_follows_the_pairwise_prolog() {
     ];
     for (db, env, near_query, query, refusal) in cases {
         let db = ["-db", db];
-        for outfmt in ["0", "3", "5", "7"] {
+        for outfmt in ["0", "3", "5", "7", "20"] {
             let before = match outfmt {
                 "0" | "3" => prolog(&search_in("blastp", near_query, &db, outfmt, 1, env)),
+                "20" => {
+                    let near = search_in("blastp", near_query, &db, outfmt, 1, env);
+                    assert_eq!(near.code, Some(0), "near run: {}", near.stderr);
+                    let end = near.stdout.find('\n').expect("the line of the field names");
+                    near.stdout[..=end].to_string()
+                }
                 _ => String::new(),
             };
             for blocks in BLOCKS {
@@ -825,4 +839,70 @@ fn the_long_subject_refusal_of_an_ungapped_search_follows_the_unsearched_batches
         assert_eq!(run.stdout, before, "n{threads}");
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+// Line RG item bp-SF2: NCBI's engine error of a batch's setup (`The average subject length is too
+// short`: `OLD_FSC` over subjects of 2, 0 and 0 letters) after first batches that NCBI does not
+// search (`BATCH_SIZE=1`: two X-only queries, then a valid one): the reports of those batches come
+// first, without the epilog, then the error (exit status 3), in every format (rows `db.ub.*`). The
+// same bytes with the block search's blocks of one batch (`LOSAT_X_BPQBLOCK=1`: the failing block
+// starts with the valid query), of x1 and then x2 with the valid query (`=13`: the failing block
+// starts with a batch that NCBI does not search), its default (one block, the search of all
+// queries) and without it (`=0`).
+#[test]
+fn the_average_subject_length_error_follows_the_unsearched_batches_in_every_format() {
+    let subjects = ["-subject", "tests/db_search/q1c/avg_s.faa"];
+    let env = [("OLD_FSC", "1"), ("BATCH_SIZE", "1")];
+    let blocks: [&[(&str, &str)]; 4] = [
+        &[],
+        &[("LOSAT_X_BPQBLOCK", "1")],
+        &[("LOSAT_X_BPQBLOCK", "13")],
+        &[("LOSAT_X_BPQBLOCK", "0")],
+    ];
+    for outfmt in ["0", "7", "6", "5", "11", "15", "10"] {
+        let before = matches!(outfmt, "0" | "7" | "6" | "5").then(|| {
+            let near = search_in(
+                "blastp",
+                "tests/fasta/rps/allx.faa",
+                &subjects,
+                outfmt,
+                1,
+                &env,
+            );
+            reports_before(&near, outfmt)
+        });
+        let mut first: Option<Run> = None;
+        for blocks in blocks {
+            for threads in [1, 4] {
+                let mut env = env.to_vec();
+                env.extend_from_slice(blocks);
+                let run = search_in(
+                    "blastp",
+                    "tests/fasta/rps/allx_q649.faa",
+                    &subjects,
+                    outfmt,
+                    threads,
+                    &env,
+                );
+                let case = format!("outfmt {outfmt} n{threads} {blocks:?}");
+                assert_eq!(run.code, Some(3), "{case}: {}", run.stderr);
+                assert!(
+                    run.stderr
+                        .ends_with("engine error: The average subject length is too short\n"),
+                    "{case}: {}",
+                    run.stderr
+                );
+                if let Some(before) = &before {
+                    assert_eq!(&run.stdout, before, "{case}");
+                }
+                match &first {
+                    Some(first) => {
+                        assert_eq!(run.stdout, first.stdout, "{case}");
+                        assert_eq!(run.stderr, first.stderr, "{case}");
+                    }
+                    None => first = Some(run),
+                }
+            }
+        }
+    }
 }

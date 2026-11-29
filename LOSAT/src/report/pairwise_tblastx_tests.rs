@@ -920,6 +920,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         show_linked_set_size: false,
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     };
     let options = BlastxPairwiseOptions {
         word_threshold: 12.0,
@@ -1408,6 +1409,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         line_length: 60,
@@ -1418,6 +1420,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         view: PairwiseView::Pairwise,
         unreadable_query: None,
         html: None,
+        section: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
     let write = |range: std::ops::Range<usize>, rows: &[PairwiseHit], out: &mut Vec<u8>| {
@@ -1587,6 +1590,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let write = |unreadable_query: Option<UnreadableQuery>, number: u32| {
         let config = PairwiseConfig {
@@ -1745,6 +1749,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         program: "psiblast".to_string(),
@@ -1892,6 +1897,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 0,
+        ancillary: None,
     };
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {

@@ -5044,6 +5044,7 @@ fn blastn_pairwise_report(
                     .collect::<Arc<[u32]>>()
             },
         ),
+        ancillary: None,
     };
     Ok((queries, pairwise_report))
 }

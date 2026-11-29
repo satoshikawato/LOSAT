@@ -12,7 +12,13 @@ use crate::ncbi_app::Diag;
 
 /// The output formats that blast_formatter writes; it refuses the others by name
 /// (`Refusal::OutputFormat`).
-pub(crate) const WRITTEN_FORMATS: [i32; 8] = [6, 7, 8, 9, 10, 11, 12, 20];
+pub(crate) const WRITTEN_FORMATS: [i32; 13] = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 20];
+
+/// The tabular formats' name in `Refusal::NotCovered`.
+pub(crate) const TABULAR_FORMATS: &str = "tabular output formats (6, 7, 10 and 20)";
+
+/// The pairwise and query-anchored formats' name in `Refusal::NotCovered`.
+pub(crate) const PAIRWISE_FORMATS: &str = "pairwise and query-anchored output formats (0 to 4)";
 
 /// The output formats of NCBI's blast_formatter (0 to 18 and 20; `-help`, probe P2.201): the
 /// tests' list of the refusals (`documented`).
@@ -42,7 +48,7 @@ pub(crate) enum Refusal {
     UnreadArchive(String),
     /// A stored message of the severity `Fatal`, whose post ends NCBI's program (`abort`).
     FatalMessage,
-    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (8, 9, 12):
+    /// `PRE_FETCH_SEQS_LIMIT=2147483647` with an output format that LOSAT writes (0 to 4, 8, 9, 12):
     /// NCBI's blast_formatter then loads each subject of the results through its data loaders
     /// (its BLAST database loader, or NCBI's servers where the database or the subjects lack
     /// one), which may post their own texts (decision C3-1 of line RG).
@@ -62,13 +68,14 @@ pub(crate) enum Refusal {
     /// a delay buffer). The bytes of the Seq-annot that went to the output before it stay
     /// written.
     Unwritable(&'static str, i32),
-    /// A form of a BLAST archive that the tabular formats (6, 7, 10 and 20) refuse by name
-    /// (decision F3-13 of line RG): queries given as locations that the database does not hold
-    /// (or whose database sequence has a definition line that NCBI repairs, or taxids where the
-    /// taxonomy database's lookups throw), Std-seg rows without query letters when no query field
-    /// is asked, and sequences or rows whose ids NCBI's scope may find otherwise than LOSAT. What
-    /// it is.
-    Tabular(String),
+    /// A form of a BLAST archive that a group of output formats (`format`: the tabular formats
+    /// 6, 7, 10 and 20, or the pairwise and query-anchored formats 0 to 4) refuses by name
+    /// (decisions F3-13 and F3-19 of line RG, O9): translated programs in pairwise/query-anchored
+    /// formats, queries given as locations (in pairwise formats, or in tabular formats when the
+    /// database does not hold them or their definition line is repaired or taxonomy lookups throw),
+    /// Std-seg rows without query letters when no query field is asked, and sequences or rows whose
+    /// ids NCBI's scope may find otherwise than LOSAT. What it is.
+    NotCovered { format: &'static str, what: String },
     /// A subject sequence of an archive of `-subject` sequences (`BL2SEQ_LEGACY` unset) whose
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce
     /// (`archive::setup_subjects`): what it holds.
@@ -111,7 +118,7 @@ impl Refusal {
             ),
             Refusal::Prefetch => format!(
                 "PRE_FETCH_SEQS_LIMIT=2147483647, with which NCBI BLAST+ loads the subject \
-                 sequences of output formats 8, 9 and 12 ahead (from NCBI's servers where the \
+                 sequences of output formats 0 to 4, 8, 9 and 12 ahead (from NCBI's servers where the \
                  database lacks one), is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
@@ -135,9 +142,8 @@ impl Refusal {
                  loaders, is not supported by LOSAT's {}",
                 super::PROGRAM
             ),
-            Refusal::Tabular(what) => format!(
-                "the tabular output formats (6, 7, 10 and 20) of a BLAST archive with {what} are \
-                 not supported by LOSAT's {}",
+            Refusal::NotCovered { format, what } => format!(
+                "the {format} of a BLAST archive with {what} are not supported by LOSAT's {}",
                 super::PROGRAM
             ),
             Refusal::SubjectSetup(what) => format!(
@@ -170,7 +176,10 @@ impl Refusal {
             Refusal::Unwritable(_, 11) => "`-outfmt` `11` (request or results)".to_string(),
             Refusal::Unwritable(..) => "`12` (results)".to_string(),
             Refusal::SeqLocQuery => "seq-loc-list".to_string(),
-            Refusal::Tabular(_) => "tabular output formats".to_string(),
+            // The formats' name without their numbers (`tabular output formats`).
+            Refusal::NotCovered { format, .. } => {
+                format.split(" (").next().unwrap_or(format).to_string()
+            }
             Refusal::SubjectSetup(_) => "sets up the subject sequences".to_string(),
         }
     }
@@ -217,7 +226,14 @@ pub(crate) fn documented() -> Vec<Refusal> {
         Refusal::Unwritable("", 11),
         Refusal::Unwritable("", 12),
         Refusal::SeqLocQuery,
-        Refusal::Tabular(String::new()),
+        Refusal::NotCovered {
+            format: TABULAR_FORMATS,
+            what: String::new(),
+        },
+        Refusal::NotCovered {
+            format: PAIRWISE_FORMATS,
+            what: String::new(),
+        },
         Refusal::SubjectSetup(String::new()),
     ]);
     refusals

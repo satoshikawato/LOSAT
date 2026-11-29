@@ -330,7 +330,34 @@ where
     // invalid), as NCBI merges the volumes' empty results (review A of PS12a, S2's rpsblast half).
     let mut rps_multi_volume = args.rps_search.is_some()
         && database.is_some_and(|database| rps_hooks::volume_count(database) > 1);
-    if let Some(rps) = args.rps_search.as_deref() {
+    if let (Some(_), Some(given)) = (args.rps_search.as_deref(), reports.domain_results) {
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:357-378
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:90
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:253-269
+        // A domain section of deltablast's `-show_domain_hits`: the results are those of the
+        // domain search of the query's batch (`CDeltaBlast::GetDomainResults`), not a search of
+        // the call's own. `rps_gapped_k` keeps the domain search's `kbp_gap_std->K` so XML
+        // (`CCmdLineBlastXMLReportData::GetKappa`) reports it, while `report_write::write_pairwise`
+        // omits it for the outfmt 0 footer (which prints `kbp_gap_psi->K`, the matrix table's).
+        for (index, (slot, list)) in preliminary_hit_lists
+            .iter_mut()
+            .zip(given.lists)
+            .enumerate()
+        {
+            slot.clone_from(list);
+            // The batch's search numbered its own queries (lists, HSPs and their contexts, one
+            // context per protein query); this call has one query per list.
+            for hsp_list in slot.iter_mut().flat_map(|list| &mut list.hsplist_array) {
+                hsp_list.query_index = index as u32;
+                for hsp in &mut hsp_list.hsps {
+                    hsp.q_idx = index as u32;
+                    hsp.query_context = index as i32;
+                }
+            }
+        }
+        rps_gapped_k = given.gapped_k.map(|k| k.to_vec());
+        rps_multi_volume = false;
+    } else if let Some(rps) = args.rps_search.as_deref() {
         let run = rps_hooks::RpsSearchRun {
             contexts,
             gapped_params,

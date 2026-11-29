@@ -51,13 +51,21 @@ pub(crate) struct ReadAlign<'a> {
     segs: (&'static str, V<'a>),
 }
 
-/// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none.
+/// What `GetAlnScores` reads (align_format_util.cpp:811-848): each -1 where the list has none
+/// (`comp_adjustment_method` 0).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct AlnScores {
     pub(crate) score: i64,
     pub(crate) bit_score: f64,
     pub(crate) evalue: f64,
     pub(crate) num_ident: i64,
+    /// The "sum_n" score: the size of the HSP's linked set (the number in parentheses after
+    /// "Expect" in outfmt 0).
+    pub(crate) sum_n: i64,
+    /// The "comp_adjustment_method" score (outfmt 0's `Method:`).
+    pub(crate) comp_adjustment_method: i64,
+    /// Whether the list holds a "use_this_gi" score (the GIs the description lines show).
+    pub(crate) use_this_gi: bool,
 }
 
 /// The Dense-seg of two rows that the tabular formats build of a Seq-align
@@ -185,6 +193,9 @@ impl<'a> ReadAlign<'a> {
             bit_score: -1.0,
             evalue: -1.0,
             num_ident: -1,
+            sum_n: -1,
+            comp_adjustment_method: 0,
+            use_this_gi: false,
         };
         if let Some(list) = self.own_scores() {
             if read_scores(list, &mut scores)? {
@@ -280,7 +291,7 @@ impl<'a> ReadAlign<'a> {
     /// Dense-diags in order), or the Dense-seg as it is. The Dense-seg must have two rows, two
     /// ids, each vector one entry per row and segment (strands also none), at least one segment
     /// and letters in each row: NCBI's `CAlnMap` reads its vectors without a check.
-    fn pair_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
+    pub(crate) fn pair_dense_seg(&self) -> Result<PairDenseg, ReadStop> {
         let mut starts = Vec::new();
         let mut lens = Vec::new();
         let mut strands: Vec<i64> = Vec::new();
@@ -705,9 +716,12 @@ fn read_scores(list: V<'_>, scores: &mut AlnScores) -> Result<bool, ReadStop> {
                 scores.evalue = real()?;
                 has_score = true;
             }
-            b"use_this_gi" | b"sum_n" | b"comp_adjustment_method" => {
+            b"use_this_gi" => {
                 int()?;
+                scores.use_this_gi = true;
             }
+            b"sum_n" => scores.sum_n = int()?,
+            b"comp_adjustment_method" => scores.comp_adjustment_method = int()?,
             b"num_ident" => scores.num_ident = int()?,
             text if text.starts_with(b"gi:") => {
                 if gi_of_name(text).is_none() {

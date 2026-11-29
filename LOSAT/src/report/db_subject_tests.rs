@@ -5417,11 +5417,13 @@ fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() 
         let mut walk = ScopeWalk::new(LoadsBefore::new(&record, walked, false), Some(false));
         walk.enter(walked);
         walk.bulk([(2, &s2), (3, &s3)]);
-        let order = walked.and_then(|_| walk.order());
-        record
-            .write()
-            .unwrap()
-            .note_with(noted, [&s2, &s3], &[], order);
+        let walk_ids = walked.and_then(|_| walk.walk_ids());
+        record.write().unwrap().note_with(
+            noted,
+            [&s2, &s3],
+            &[],
+            walk_ids.as_ref().map(WalkIds::order),
+        );
         let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
         next.enter(Some(1));
         match (walked, next.load(&x)) {
@@ -5450,8 +5452,11 @@ fn a_batch_s_two_registrants_of_a_handle_take_its_walk_s_order() {
         walk.enter(Some(0));
         assert_eq!(walk.load(&b), HitLoad::Loaded);
         assert_eq!(walk.load(&a), HitLoad::Loaded);
-        let order = walk.order().filter(|_| walked);
-        shared.write().unwrap().note_with(0, [&a, &b], &[], order);
+        let walk_ids = walk.walk_ids().filter(|_| walked);
+        shared
+            .write()
+            .unwrap()
+            .note_with(0, [&a, &b], &[], walk_ids.as_ref().map(WalkIds::order));
         let mut later = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
         later.enter(Some(1));
         let HitLoad::Shown(answer) = later.load(&b) else {
@@ -5483,14 +5488,62 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
         ids.register([1, 2], seq(2));
         ids.register([1, 3], seq(3));
         ids.register(100..100 + others, seq(5));
-        let order = WalkOrder {
-            ids: &ids,
-            batch: Some(0),
-            start,
-        };
+        let walk = WalkIds::of(Some(0), start, &ids);
+        let order = walk.order();
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
         assert_eq!(order.last(1, 1), None);
         assert_eq!(order.last(0, 7), None);
+    }
+}
+
+// Line DBID bx-walk: the answers that a walk's `m_Ids` keeps for the note of its batch
+// (`WalkIds::of`: a few handles, not the walk's table, which ends with the walk) are the table's
+// own, handle by handle, after ordered registrations, a bulk prefetch's unordered uses (one
+// handle of two sequences among them), uses that may not have happened, and either side of the
+// 1,000 handles that `m_Ids` holds.
+#[test]
+fn a_walks_kept_answers_are_those_of_its_m_ids() {
+    let seq = DbSequence::of_unrestricted;
+    for (before, bulk, after) in [
+        (0u128, 0u128, 10u128),
+        (50, 3000, 400),
+        (1500, 200, 999),
+        (10, 5000, 1001),
+        (2500, 0, 1200),
+        (3, 2, 2998),
+    ] {
+        let mut ids = LoaderIds::default();
+        ids.register(0..before, seq(1));
+        let start = ids.clock;
+        ids.register(1_000_000..1_000_000 + after / 2, seq(2));
+        let mut uses: Vec<(HandleKey, Registrant)> = (2_000_000..2_000_000 + bulk)
+            .map(|handle| (handle, Registrant::of(seq(3 + (handle % 3) as u32))))
+            .collect();
+        uses.push((2_000_000, Registrant::of(seq(9))));
+        ids.use_unordered(&uses);
+        ids.register(3_000_000..3_000_000 + after - after / 2, seq(4));
+        for handle in [1_000_000, 2_000_001, 7_000_000] {
+            ids.maybe_use(handle, Registrant::of(seq(5)));
+        }
+        ids.register([1_000_001, 2_000_002], seq(6));
+        let walk = WalkIds::of(Some(0), start, &ids);
+        let mut told = 0;
+        for (&handle, entry) in &ids.entries {
+            let own = match ids.held(handle) {
+                Held::Present(registrant) if registrant.sure && entry.lo > start => {
+                    Some(registrant.sequence)
+                }
+                _ => None,
+            };
+            assert_eq!(
+                walk.order().last(0, handle),
+                own,
+                "{before} {bulk} {after} {handle}"
+            );
+            assert_eq!(walk.order().last(1, handle), None);
+            told += usize::from(own.is_some());
+        }
+        assert_eq!(walk.last.len(), told, "{before} {bulk} {after}");
     }
 }
 

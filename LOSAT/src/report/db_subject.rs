@@ -2211,17 +2211,15 @@ struct AloneBlobLoad {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
-/// The loader's `m_Ids` after a walk of a query batch's loads ([`ScopeWalk`], the one owner of
-/// their order: NCBI's pass, then the reports' loads), which the record of the batch reads
-/// (`ScopeRecord::note_with`): where several sequences of the batch registered a handle, the walk
-/// knows which registered it last, which a note of the batch's loads as a set does not (line DBID
-/// ord-hold, `R/ad43/ordh`: the next batch reads that sequence for the handle).
+/// The order of the walk of a query batch's loads ([`ScopeWalk`], the one owner of their order:
+/// NCBI's pass, then the reports' loads) as the loader's `m_Ids` after it tells it ([`WalkIds`]),
+/// which the record of the batch reads (`ScopeRecord::note_with`): where several sequences of the
+/// batch registered a handle, the walk knows which registered it last, which a note of the batch's
+/// loads as a set does not (line DBID ord-hold, `R/ad43/ordh`: the next batch reads that sequence
+/// for the handle).
 #[derive(Clone, Copy, Debug)]
 pub struct WalkOrder<'w> {
-    ids: &'w LoaderIds,
-    /// The walk's query batch, and the loader's clock at its start.
-    batch: Option<usize>,
-    start: u64,
+    walk: &'w WalkIds,
 }
 
 impl WalkOrder<'_> {
@@ -2233,35 +2231,60 @@ impl WalkOrder<'_> {
     /// walk and the note do not agree, and LOSAT does not know which sequence NCBI's loads
     /// registered last; line DBID ord-hold).
     fn last(&self, batch: usize, handle: HandleKey) -> Option<DbSequence> {
-        let entry = self.ids.entries.get(&handle)?;
-        if self.batch != Some(batch) || entry.lo <= self.start {
+        if self.walk.batch != Some(batch) {
             return None;
         }
-        match self.ids.held(handle) {
-            Held::Present(registrant) if registrant.sure => Some(registrant.sequence),
-            _ => None,
-        }
+        self.walk.last.get(&handle).copied()
     }
 }
 
-/// The loader's `m_Ids` after a call's walk ([`HitLoads::of_noted`]), moved out of the walk, which
-/// ends with the call, with its query batch and the clock at that batch's start: the order of the
-/// walk's loads for the note of the batch ([`WalkIds::order`]).
+/// What the loader's `m_Ids` after a call's walk ([`HitLoads::of_noted`]) tells the note of the
+/// walk's query batch ([`WalkIds::order`]): the batch, and each handle that a load of the batch
+/// used whose last registrant the walk knows surely and that `m_Ids` surely still holds, with that
+/// registrant (`WalkOrder::last`). Only these few handles (at most about 1,000, as `m_Ids`
+/// holds) outlive the walk, which ends with the call: its `m_Ids` (every handle of a bulk
+/// prefetch's loads, a table of the size of the run's record before the batch) is dropped there,
+/// not kept until the note after the batch's reports (line DBID bx-walk: +14.6 MB of BLASTX's
+/// 200,000-subject batch with the prefetch off).
 #[derive(Debug)]
 pub struct WalkIds {
     batch: Option<usize>,
-    start: u64,
-    ids: LoaderIds,
+    last: rustc_hash::FxHashMap<HandleKey, DbSequence>,
 }
 
 impl WalkIds {
+    /// The answers of `ids`, the walk's `m_Ids`, for its query batch `batch`, which started at
+    /// the loader's clock `start`: the handles last used after `start` that `ids` surely holds
+    /// with a sure registrant (`LoaderIds::held`). A held handle's earliest last use is among
+    /// the last 1,000 uses, or at most 1,000 handles have a latest last use after it; so only the
+    /// handles whose earliest last use is among the last 1,000 uses or at or after `floor` (the
+    /// latest time with more than 1,000 latest last uses at or after it) are asked.
+    fn of(batch: Option<usize>, start: u64, ids: &LoaderIds) -> Self {
+        let mut floor = 0;
+        let mut after = 0usize;
+        for (&hi, &count) in ids.by_hi.iter().rev() {
+            after += count as usize;
+            if after > LOADER_IDS {
+                floor = hi;
+                break;
+            }
+        }
+        let recent = ids.clock.saturating_sub(LOADER_IDS as u64);
+        let last = ids
+            .entries
+            .iter()
+            .filter(|(_, entry)| entry.lo > start && (entry.lo >= floor || entry.lo > recent))
+            .filter_map(|(&handle, _)| match ids.held(handle) {
+                Held::Present(registrant) if registrant.sure => Some((handle, registrant.sequence)),
+                _ => None,
+            })
+            .collect();
+        WalkIds { batch, last }
+    }
+
     /// The order of the walk's loads of its query batch ([`WalkOrder`]).
     pub fn order(&self) -> WalkOrder<'_> {
-        WalkOrder {
-            ids: &self.ids,
-            batch: self.batch,
-            start: self.start,
-        }
+        WalkOrder { walk: self }
     }
 }
 
@@ -2377,16 +2400,14 @@ impl ScopeWalk {
         std::mem::take(&mut self.held)
     }
 
-    /// The order of this walk's loads of its current query batch ([`WalkOrder`]; a call's,
-    /// [`WalkIds`], outlives its walk); `None` where LOSAT does not know whether the run keeps one
-    /// scope (`other`: two walks).
+    /// What this walk's `m_Ids` tells the note of its current query batch ([`WalkIds`], whose
+    /// [`WalkIds::order`] the note takes; a call's outlives its walk); `None` where LOSAT does not
+    /// know whether the run keeps one scope (`other`: two walks).
     #[cfg(test)]
-    pub fn order(&self) -> Option<WalkOrder<'_>> {
-        self.other.is_none().then_some(WalkOrder {
-            ids: &self.ids,
-            batch: self.batch,
-            start: self.batch_start,
-        })
+    pub fn walk_ids(&self) -> Option<WalkIds> {
+        self.other
+            .is_none()
+            .then(|| WalkIds::of(self.batch, self.batch_start, &self.ids))
     }
 
     /// Notes a load of `subject` by its handle `handle` that the places before the lookup answered
@@ -7374,13 +7395,13 @@ impl HitLoads {
         Self::of_noted(before, run, reports, parsed, identities, call).0
     }
 
-    /// [`HitLoads::of_call`] with the loader's `m_Ids` after the call's walk ([`WalkIds`]), for
-    /// the record of the call's batch, which reads the order of the walk's loads
-    /// (`common::database::TaxdbRun::note_loaded_with`; line DBID ord-hold). The caller keeps it
-    /// only until that note: a walk of many subjects holds as many handles, which no report
-    /// reads (`None` where the walk tells no order: two walks, `ScopeWalk::other`, or a run whose
-    /// formats refuse a throw and that loads one by one, in an order that LOSAT does not know,
-    /// `HitLoads::unordered`).
+    /// [`HitLoads::of_call`] with what the loader's `m_Ids` after the call's walk tells the record
+    /// of the call's batch ([`WalkIds`]), which reads the order of the walk's loads
+    /// (`common::database::TaxdbRun::note_loaded_with`; line DBID ord-hold): the walk's `m_Ids`
+    /// itself, as many handles as a bulk prefetch loaded, ends here with the walk, and the caller
+    /// keeps the few answers only until that note (`None` where the walk tells no order: two
+    /// walks, `ScopeWalk::other`, or a run whose formats refuse a throw and that loads one by one,
+    /// in an order that LOSAT does not know, `HitLoads::unordered`).
     pub fn of_noted<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         before: LoadsBefore,
         run: impl Into<FormatThrow>,
@@ -7405,11 +7426,8 @@ impl HitLoads {
             parsed,
             identities,
         );
-        let ids = (walk.other.is_none() && !unordered).then_some(WalkIds {
-            batch: walk.batch,
-            start: walk.batch_start,
-            ids: walk.ids,
-        });
+        let ids = (walk.other.is_none() && !unordered)
+            .then(|| WalkIds::of(walk.batch, walk.batch_start, &walk.ids));
         (loads, ids)
     }
 

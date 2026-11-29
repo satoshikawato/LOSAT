@@ -98,8 +98,8 @@
 //!   one of more than that + 5 x `backbone_size` (`x_appends_fill`) is. A table past
 //!   `x_appends_fit` whose segments are all the build's (the build's counts are then its own:
 //!   BLASTX's and TBLASTN's one table per query batch, a BLASTP call of one table) goes on: the fill
-//!   stops and refuses it past `x_appends_fill`, and otherwise, after the appends, counts its own
-//!   cells bucket by bucket (`x_buckets_need`) and refuses it where they pass the capacity. Past
+//!   stops and refuses it past `x_appends_fill`, and otherwise counts its own cells bucket by bucket
+//!   as it fills them (below) and refuses it where they pass the capacity. Past
 //!   `x_appends_fit` the bucket fill declines another table (the count-and-fill builder then runs, and
 //!   refuses or builds as above). So the fill refuses exactly the table that the reference refuses
 //!   (no table before it passed `x_appends_fit`). The bound `x_max_appends` is tested after each
@@ -110,7 +110,7 @@
 //!   2^22 letters or more, whose offsets would not fit). A bucket's cells are consecutive, so its
 //!   appends take the slots of `hits` that its cells' slices will take, and they are written there:
 //!   from the last append to the first, each bucket's from its last slot back, which is the same
-//!   order, so that the record read is returned as the partition goes (`x_return_read_record`).
+//!   order, so that each block of the record is freed once read (`XRecord`).
 //! - per bucket, in order: each cell's count n (the number of its appends), the starts as the counts'
 //!   prefix sums from the bucket's first slot (the count-and-fill builder's starts, which are the
 //!   prefix sums in index order), the PV bits (shift `PV_ARRAY_BTS` whatever the counts for word
@@ -130,7 +130,8 @@
 //! append goes, as the count pass makes it, to the chunks of its bucket (`XBucketChunks`) as
 //! `query_offset << 16 | index & (2^10 - 1)`, and each bucket is filled from its chunks in the same
 //! order and by the same statements. It tests NCBI's tables as above, a table's own cells counted
-//! from the chunks before the fill.
+//! from the chunks before the fill (`x_buckets_need`: counted in the fill, a refused table would
+//! first take its `hits`).
 //!
 //! With more than one thread the search's pool builds the same table (`x_clut_par.rs`, exactness
 //! argument in its header); at one thread (and in builds without threads) the serial builder runs:
@@ -150,6 +151,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
+use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -2085,15 +2087,20 @@ const X_BUCKET_CELLS: usize = 1 << X_BUCKET_SHIFT;
 type XCellSlots = [u32; X_BUCKET_CELLS];
 
 // No NCBI counterpart: the bucket fill's partition (`x_buckets_with`), scheduling only.
-/// Per bucket of `X_BUCKET_CELLS` cells: the first slot of its appends (`records`, cell indices in
-/// order) after those of the buckets before, and one entry more (all the appends); and the most
-/// appends of one bucket. Out of line, so that its loop keeps its registers.
+/// Per bucket of `X_BUCKET_CELLS` cells: the first slot of its appends (`records`, the blocks of
+/// cell indices in order) after those of the buckets before, and one entry more (all the appends);
+/// and the most appends of one bucket. Out of line, so that its loop keeps its registers.
 #[inline(never)]
-fn x_bucket_starts(records: &[u32], buckets: usize) -> (Vec<u32>, usize) {
+fn x_bucket_starts<'a>(
+    records: impl Iterator<Item = &'a [u32]>,
+    buckets: usize,
+) -> (Vec<u32>, usize) {
     let mut starts = vec![0u32; buckets + 1];
     let counts = &mut starts[1..];
-    for &index in records {
-        counts[(index >> X_BUCKET_SHIFT) as usize] += 1;
+    for block in records {
+        for &index in block {
+            counts[(index >> X_BUCKET_SHIFT) as usize] += 1;
+        }
     }
     let mut largest = 0usize;
     for b in 0..buckets {
@@ -2103,20 +2110,148 @@ fn x_bucket_starts(records: &[u32], buckets: usize) -> (Vec<u32>, usize) {
     (starts, largest)
 }
 
-// No NCBI counterpart: memory only (the pages of the record of the appends returned as the
-// partition reads it, `x_buckets_with`); it changes no value NCBI computes.
-/// How many appends of the record the partition reads between two returns of its pages (16 MiB).
-const X_RECORD_RETURN: usize = 1 << 22;
+// No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
+/// The entries of a block of `XRecord`, on every platform: more than glibc's largest dynamic mmap
+/// threshold (`x_mapped_record_entries`).
+const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
 
-// No NCBI counterpart: memory only (above).
-/// `record` cut to its first `len` entries, and on Linux/macOS its capacity past them returned
-/// (`Vec::shrink_to`): Linux (`mremap`) and macOS (`libmalloc`) shrink a large mapped block in
-/// place without copying, whereas Windows `HeapReAlloc` copies the prefix (O(N^2) in the partition
-/// loop) and Wasm linear memory does not shrink.
-fn x_return_read_record(record: &mut Vec<u32>, len: usize) {
-    record.truncate(len);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    record.shrink_to(len);
+// No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
+/// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each its
+/// own allocation: the first grows as a vector up to `BLOCK` entries (a small table reserves no
+/// more than before), the others are allocated whole, so that the record is never copied. The
+/// partition reads it from its last entry to its first (`pop_back`) and frees each block but the
+/// first once it is read, so that the record left and the hits written hold one append each (4
+/// bytes). glibc unmaps a freed block of `X_RECORD_BLOCK` entries (and its free leaves the mmap
+/// threshold as it is); other allocators return large blocks on their own; a wasm memory keeps
+/// them. A unit test takes smaller blocks.
+struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
+    /// The blocks before the last, in order.
+    full: Vec<Vec<u32>>,
+    /// The last block, which the appends are made to (and the partition reads first).
+    last: Vec<u32>,
+    /// The entries of `full`.
+    before: usize,
+    /// The entries the caller expects in all, 0 where it does not know: a new block is no larger
+    /// than the entries left.
+    expected: usize,
+}
+
+impl<const BLOCK: usize> XRecord<BLOCK> {
+    /// An empty record whose first block holds `first` entries (at most `BLOCK`) before it grows.
+    fn new(first: usize, expected: usize) -> Self {
+        Self {
+            full: Vec::new(),
+            last: Vec::with_capacity(first.min(BLOCK)),
+            before: 0,
+            expected,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.before + self.last.len()
+    }
+
+    /// The blocks, in order.
+    fn blocks(&self) -> impl Iterator<Item = &[u32]> {
+        self.full
+            .iter()
+            .map(Vec::as_slice)
+            .chain(std::iter::once(self.last.as_slice()))
+    }
+
+    /// The room of `n` more entries in the last block: one check per neighbour list.
+    #[inline(always)]
+    fn spare(&mut self, n: usize) -> &mut [std::mem::MaybeUninit<u32>] {
+        if self.last.capacity() - self.last.len() < n {
+            self.more(n);
+        }
+        self.last.spare_capacity_mut()
+    }
+
+    /// The room of `n` more entries: the first block grown (up to `BLOCK` entries), or a new block.
+    #[cold]
+    #[inline(never)]
+    fn more(&mut self, n: usize) {
+        let len = self.last.len();
+        if self.full.is_empty() && len + n <= BLOCK {
+            let grown = (2 * self.last.capacity()).max(len + n).max(8).min(BLOCK);
+            self.last.reserve_exact(grown - len);
+            return;
+        }
+        let capacity = match self.expected.checked_sub(self.len()) {
+            Some(left) if self.expected > 0 && left >= n => left.min(BLOCK),
+            _ => BLOCK,
+        };
+        let block = std::mem::replace(&mut self.last, Vec::with_capacity(capacity.max(n)));
+        self.before += block.len();
+        self.full.push(block);
+    }
+
+    /// Hands the last `n` entries to `each`, from the last to the first, and frees each block but
+    /// the first once all its entries are read: a block split costs one check per call (per query
+    /// offset), not one per entry.
+    #[inline(always)]
+    fn pop_back(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
+        loop {
+            let len = self.last.len();
+            let read = n.min(len);
+            for &entry in self.last[len - read..].iter().rev() {
+                each(entry);
+            }
+            n -= read;
+            if read < len {
+                self.last.truncate(len - read);
+                return;
+            }
+            self.last.clear();
+            let Some(block) = self.full.pop() else {
+                debug_assert_eq!(n, 0, "more entries read than recorded");
+                return;
+            };
+            self.before -= block.len();
+            // The block read is freed here.
+            self.last = block;
+            if n == 0 {
+                return;
+            }
+        }
+    }
+
+    /// The first block, emptied (the blocks after it are freed).
+    fn into_first(self) -> Vec<u32> {
+        let mut first = self.full.into_iter().next().unwrap_or(self.last);
+        first.clear();
+        first
+    }
+}
+
+// No NCBI counterpart: the count pass's record of the appends, in blocks.
+impl<const BLOCK: usize> XSink for XRecord<BLOCK> {
+    #[inline(always)]
+    fn one(&mut self, index: u32) {
+        self.spare(1)[0].write(index);
+        // SAFETY: the entry past the length is written above, within the capacity (`spare`).
+        unsafe { self.last.set_len(self.last.len() + 1) };
+    }
+
+    #[inline(always)]
+    fn many(&mut self, partial: u32, last: &[u32]) {
+        for (to, &letter) in self.spare(last.len()).iter_mut().zip(last) {
+            to.write(partial + letter);
+        }
+        // SAFETY: the `last.len()` entries past the length are written above, within the capacity
+        // (`spare` holds at least as many).
+        unsafe { self.last.set_len(self.last.len() + last.len()) };
+    }
+
+    #[inline(always)]
+    fn many_coded(&mut self, partial: u32, scale: u32, codes: &[u8]) {
+        for (to, &code) in self.spare(codes.len()).iter_mut().zip(codes) {
+            to.write(partial + u32::from(code) * scale);
+        }
+        // SAFETY: as `many`'s.
+        unsafe { self.last.set_len(self.last.len() + codes.len()) };
+    }
 }
 
 // No NCBI counterpart: whether a query of `letters` letters fits the bucket fill's packed append,
@@ -2186,6 +2321,18 @@ struct XFlatTableVectors<H = i32> {
     starts: Vec<u32>,
     hits: Vec<H>,
     pv: Vec<u32>,
+}
+
+impl<H> XFlatTableVectors<H> {
+    /// Of a table's vectors, those an arena would keep (`x_take_arena_sized`), taken; the others
+    /// stay with the caller, which drops them.
+    fn arena_sized(starts: &mut Vec<u32>, hits: &mut Vec<H>, pv: &mut Vec<u32>) -> Self {
+        Self {
+            starts: x_take_arena_sized(starts),
+            hits: x_take_arena_sized(hits),
+            pv: x_take_arena_sized(pv),
+        }
+    }
 }
 
 // No NCBI counterpart: the kept sets and the number of sets lent to pooled builds whose tables have
@@ -2266,9 +2413,7 @@ const fn x_mapped_record_entries() -> usize {
 /// with another allocator.
 const fn x_mapped_entries<T>() -> usize {
     if cfg!(all(target_os = "linux", target_env = "gnu")) {
-        // glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on 64-bit), and one
-        // page more
-        ((32 << 20) + 4096) / std::mem::size_of::<T>()
+        X_MAPPED_BYTES / std::mem::size_of::<T>()
     } else {
         0
     }
@@ -2324,12 +2469,7 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
     if pool.lent == 0 {
         return;
     }
-    // Only the vectors an arena would keep; the table keeps (and drops) the others.
-    let vectors = XFlatTableVectors {
-        starts: x_take_arena_sized(&mut table.starts),
-        hits: x_take_arena_sized(&mut table.hits),
-        pv: x_take_arena_sized(&mut table.pv),
-    };
+    let vectors = XFlatTableVectors::arena_sized(&mut table.starts, &mut table.hits, &mut table.pv);
     let kept = pool.take_back(vectors);
     debug_assert!(kept.is_ok());
 }
@@ -2365,7 +2505,7 @@ fn x_buckets_on(
     pooled: bool,
     appends: usize,
 ) -> XBucketBuild {
-    x_buckets_with(
+    x_buckets_with::<_, X_RECORD_BLOCK>(
         Blosum62Compressed,
         word_size,
         scaled_threshold,
@@ -2389,7 +2529,7 @@ fn x_buckets_of(
     tables: &[std::ops::Range<usize>],
     overflow_cell_capacity: usize,
 ) -> XBucketBuild {
-    x_buckets_with(
+    x_buckets_with::<_, X_RECORD_BLOCK>(
         matrix,
         word_size,
         scaled_threshold,
@@ -2402,10 +2542,11 @@ fn x_buckets_of(
     )
 }
 
-// The body of both builders above, so that BLOSUM62's keeps its constant matrix.
+// The body of both builders above, so that BLOSUM62's keeps its constant matrix; `BLOCK` is the
+// record's (`XRecord`; a unit test takes smaller blocks).
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-fn x_buckets_with<S: CompressedScores>(
+fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
     scores: S,
     word_size: usize,
     scaled_threshold: i32,
@@ -2435,8 +2576,8 @@ fn x_buckets_with<S: CompressedScores>(
     let max_appends = x_max_appends(backbone_size);
 
     // The vectors in the count-and-fill builder's order: the starts (its counts) first, the hits
-    // after the appends; the record of the appends is dropped at the end, the offsets' appends
-    // after the partition (they bound the list of a cell's offsets moved to the scan order: a query
+    // after the appends; the record of the appends is freed block by block in the partition (its
+    // first block after the fill), the offsets' appends after the partition (they bound the list of a cell's offsets moved to the scan order: a query
     // offset appends to a cell at most twice).
     let kept = if pooled {
         x_flat_pool::<i32>().lend()
@@ -2449,21 +2590,22 @@ fn x_buckets_with<S: CompressedScores>(
     // Appends, over the segments before, inside and between NCBI's tables, recorded as the
     // count-and-fill builder records them; not counted.
     let ranges = x_count_ranges(tables, locations.len());
-    // With `appends` (the caller's count), the record is reserved once; an offset has at most one
-    // entry of `per_offset`.
-    let mut targets: Vec<u32> = if pooled {
-        Vec::with_capacity(x_mapped_record_entries())
+    // With `appends` (the caller's count), the record's blocks hold no more than it; an offset has
+    // at most one entry of `per_offset`.
+    let mut targets: XRecord<BLOCK> = if pooled {
+        XRecord::new(x_mapped_record_entries(), 0)
     } else {
-        Vec::with_capacity(appends.min(max_appends + 1))
+        let expected = appends.min(max_appends + 1);
+        XRecord::new(expected, expected)
     };
     let mut per_offset: Vec<(i32, u32)> =
         Vec::with_capacity(if appends > 0 { query.len() } else { 0 });
-    // The kept vectors taken go back to the pool at a refusal.
-    let give_back = |starts: Vec<u32>, hits: Vec<i32>, pv: Vec<u32>| {
+    // The kept vectors taken go back to the pool at a stop or a refusal, as a table's do
+    // (`XFlatTableVectors::arena_sized`: a refused table's hits are not kept).
+    let give_back = |mut starts: Vec<u32>, mut hits: Vec<i32>, mut pv: Vec<u32>| {
         if pooled {
-            let refused = x_flat_pool::<i32>()
-                .take_back(XFlatTableVectors { starts, hits, pv })
-                .err();
+            let vectors = XFlatTableVectors::arena_sized(&mut starts, &mut hits, &mut pv);
+            let refused = x_flat_pool::<i32>().take_back(vectors).err();
             drop(refused);
         }
     };
@@ -2511,60 +2653,45 @@ fn x_buckets_with<S: CompressedScores>(
     // `bucket_starts[b]..bucket_starts[b + 1]` of `hits`, the slots its cells' hits take.
     let buckets = backbone_size.div_ceil(1 << X_BUCKET_SHIFT);
     let mask = (1u32 << X_BUCKET_SHIFT) - 1;
-    let (bucket_starts, largest) = x_bucket_starts(&targets, buckets);
+    let (bucket_starts, largest) = x_bucket_starts(targets.blocks(), buckets);
     let mut pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
     let mut hits = x_sized_on::<S, _>(kept.hits, total, pooled);
     {
         // From the last append to the first, each bucket's from its end (the same stable order),
-        // so that the record read is returned as the partition goes (`x_return_read_record`):
-        // the record left and the hits written hold one append each, 4 bytes.
+        // so that each block of the record is freed once read (`XRecord::pop_back`): the record
+        // left and the hits written hold one append each, 4 bytes.
         let mut cursors = bucket_starts[1..].to_vec();
         let out = hits.as_mut_ptr();
-        let mut end = total;
-        let mut returned_at = total;
-        // The record keeps the room of the largest bucket's appends, which the fill below copies
-        // into it, and of the arena that glibc always maps (`x_mapped_record_entries`).
-        let keep = largest.max(x_mapped_record_entries());
         for &(query_offset, appends) in per_offset.iter().rev() {
             debug_assert!((query_offset as u32) < 1 << (u32::BITS - X_BUCKET_SHIFT));
             let high = (query_offset as u32) << X_BUCKET_SHIFT;
-            let start = end - appends as usize;
-            for &index in targets[start..end].iter().rev() {
+            targets.pop_back(appends as usize, |index| {
                 let cursor = &mut cursors[(index >> X_BUCKET_SHIFT) as usize];
                 *cursor -= 1;
-                // SAFETY: the offsets' appends are `targets` in order, and bucket b's cursor starts
-                // at `bucket_starts[b + 1]` and moves back once per append to the bucket, which
-                // the histogram counted, so it stays at or above `bucket_starts[b]` and below
+                // SAFETY: the offsets' appends are the record's in order, and bucket b's cursor
+                // starts at `bucket_starts[b + 1]` and moves back once per append to the bucket,
+                // which the histogram counted, so it stays at or above `bucket_starts[b]` and below
                 // `bucket_starts[b + 1] <= total = hits.len()`.
                 unsafe {
                     out.add(*cursor as usize)
                         .write((high | (index & mask)) as i32)
                 };
-            }
-            end = start;
-            if returned_at - end >= X_RECORD_RETURN && end >= keep {
-                x_return_read_record(&mut targets, end);
-                returned_at = end;
-            }
+            });
         }
     }
     drop(per_offset);
-    if let Some(table) = counted {
-        let need = x_buckets_need(buckets, |b, slots| {
-            let (lo, hi) = (bucket_starts[b] as usize, bucket_starts[b + 1] as usize);
-            for &packed in &hits[lo..hi] {
-                slots[(packed as u32 & mask) as usize] += 1;
-            }
-        });
-        if need > overflow_cell_capacity {
-            give_back(starts, hits, pv);
-            return XBucketBuild::Built(Some(XFlatBuild::Refused(table)));
-        }
+    // The scratch of the fill below, one bucket's appends: the record's first block, or where the
+    // largest bucket has more appends than it holds, a vector of them, allocated once the block is
+    // freed.
+    let mut part = targets.into_first();
+    if part.capacity() < largest {
+        part = Vec::new();
+        part.reserve_exact(largest);
     }
 
-    // Per bucket: its appends copied into `targets` (read no more), the counts of its cells, their
-    // starts, the PV bits and `finalize`'s statistics, the fill, then the scan order of the cells
-    // of more than 5 offsets.
+    // Per bucket: its appends copied into `part`, the counts of its cells, their starts, the PV bits,
+    // `finalize`'s statistics and the table's own cells (`x_overflow_cells_of`; past the capacity
+    // the table is refused), the fill, then the scan order of the cells of more than 5 offsets.
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1197-1235
     // `pv_array_bts` is `PV_ARRAY_BTS` whatever `count` (the larger shift is the same, tested
     // above), so the bits are set as the counts are read.
@@ -2572,15 +2699,14 @@ fn x_buckets_with<S: CompressedScores>(
     let mut overflowed: Vec<u32> = Vec::new();
     let mut nonempty_count = 0usize;
     let mut longest_chain = 0i32;
+    let mut need = 0usize;
     for b in 0..buckets {
         let first = b << X_BUCKET_SHIFT;
         let cells = (backbone_size - first).min(X_BUCKET_CELLS);
         let lo = bucket_starts[b] as usize;
         let hi = bucket_starts[b + 1] as usize;
-        let part = &mut targets[..hi - lo];
-        for (to, &from) in part.iter_mut().zip(&hits[lo..hi]) {
-            *to = from as u32;
-        }
+        part.clear();
+        part.extend(hits[lo..hi].iter().map(|&from| from as u32));
         // Each cell's count, then its cursor (the bucket's `cells` cells; the slots past them,
         // of the last bucket, are never indexed).
         let slots = &mut *cell_slots;
@@ -2603,10 +2729,18 @@ fn x_buckets_with<S: CompressedScores>(
                 compressed_pv_set(&mut pv, first + cell, PV_ARRAY_BTS);
                 if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
                     overflowed.push(cell as u32);
+                    need += x_overflow_cells_of(n);
                 }
             }
             *count = slot;
             slot += n;
+        }
+        if let Some(table) = counted {
+            if need > overflow_cell_capacity {
+                drop(part);
+                give_back(starts, hits, pv);
+                return XBucketBuild::Built(Some(XFlatBuild::Refused(table)));
+            }
         }
         let out = hits.as_mut_ptr();
         for &packed in part.iter() {
@@ -2628,7 +2762,7 @@ fn x_buckets_with<S: CompressedScores>(
         }
     }
     starts[backbone_size] = total as u32;
-    drop(targets);
+    drop(part);
     let mut pv_array_bts = PV_ARRAY_BTS;
     if (nonempty_count as f64) <= 0.01 * (backbone_size as f64) {
         pv_array_bts += ilog2(backbone_size / (8 * X_TARGET_PV_BYTES));
@@ -2845,8 +2979,6 @@ enum XBucketStop {
     Declined,
     /// A table of all the segments passed `x_appends_fill`: the reference refuses it.
     Refused(BanksFilled),
-    /// Another run stopped (`x_bx_buckets_with` in parts).
-    Interrupted,
 }
 
 // No NCBI counterpart: one run's appends (`x_bx_buckets_with`).
@@ -3024,8 +3156,8 @@ where
                         });
                     if !complete {
                         stopped.store(true, Ordering::Relaxed);
-                        // Another run's stop: the serial fill decides (below).
-                        stop.get_or_insert(XBucketStop::Interrupted);
+                        // Another run's stop: the serial fill decides (`runs(1)` below).
+                        stop.get_or_insert(XBucketStop::TooLarge);
                         break;
                     }
                 }
@@ -3247,9 +3379,7 @@ where
 // No NCBI counterpart: the outcome of a bucket fill that stopped (`XBucketStop`).
 fn x_bucket_stop<H: XQueryOffset>(stop: XBucketStop) -> XBucketBuild<H> {
     match stop {
-        XBucketStop::TooLarge | XBucketStop::Interrupted => {
-            XBucketBuild::Built(Some(XFlatBuild::TooLarge))
-        }
+        XBucketStop::TooLarge => XBucketBuild::Built(Some(XFlatBuild::TooLarge)),
         XBucketStop::Declined => XBucketBuild::Declined,
         XBucketStop::Refused(filled) => XBucketBuild::Built(Some(XFlatBuild::Refused(filled))),
     }

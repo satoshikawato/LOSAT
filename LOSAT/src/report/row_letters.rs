@@ -1,7 +1,8 @@
 //! The letters of an alignment's rows as NCBI's reports read and compare them: the query's
 //! letters (`QueryLetters`: a FASTA record's, or the Bioseq's of a PSSM query), how a query row's
-//! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), and the
-//! columns whose `-` is a residue (`stored_gap_columns`).
+//! lower case reads (`QueryCase`), the positives of two rows (`display_positives`), the
+//! columns whose `-` is a residue (`stored_gap_columns`), and the letters that a row shows of a
+//! subject's holder (`shown_subject_row`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2520-2521
@@ -78,7 +79,8 @@ pub(crate) struct QueryLetters<'a> {
 
 impl<'a> QueryLetters<'a> {
     /// The letters of a query whose record holds `record` and whose Bioseq, where its letters are
-    /// not the record's, `bioseq` (of the same length).
+    /// not the record's, `bioseq` (at least as long: deltablast's query of a `-query_loc` range
+    /// reads its record's, `blast_engine::psi_round::pssm_round_args`).
     pub(crate) fn new(record: &'a [u8], bioseq: Option<&'a [u8]>) -> Self {
         Self { record, bioseq }
     }
@@ -190,6 +192,110 @@ pub(crate) fn display_positives(
         .filter(|&(&q, &s)| {
             let q = compared[usize::from(q)];
             let s = s.to_ascii_uppercase();
+            q == s || crate::utils::matrix::protein_display_score(matrix, q, s) > 0
+        })
+        .count()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:280-313
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644
+/// The row rebuilder of line DBID hr-2: the letters that NCBI's rows show of a subject whose
+/// Seq-align id gives another database sequence's Bioseq (the holder,
+/// `shown_bioseq::ShownBioseq`), by plus-strand position from `start` (0-based) on, over the
+/// positions that an alignment of the operations `ops` reads of the subject (`RowSide::Subject`),
+/// from the holder's letters `holder` (plus strand); `ops` read the subject's plus strand upward.
+/// A segment of NCBI's Dense-seg is a run of one operation. On the plus strand a position past
+/// the holder's end shows `gap`: the sequence vector stops at the holder's end, and the row fills
+/// the rest of the segment with the gap character. On the minus strand (`minus`) a segment whose
+/// last position is at or past the holder's end shows `gap` in every column: NCBI reads it from
+/// the holder's length less its positions in unsigned arithmetic, whose start then wraps, so the
+/// segment reads nothing. The counts that the reports make from the rows follow
+/// (`display_positives`, the recounts of the programs).
+pub(crate) fn shown_subject_row(
+    holder: &[u8],
+    start: usize,
+    ops: &[GapEditOp],
+    minus: bool,
+    gap: u8,
+) -> Vec<u8> {
+    let span: usize = ops
+        .iter()
+        .filter(|op| RowSide::Subject.reads(op))
+        .map(|op| op.num() as usize)
+        .sum();
+    let mut row: Vec<u8> = (start..start + span)
+        .map(|position| holder.get(position).copied().unwrap_or(gap))
+        .collect();
+    if minus && start + span > holder.len() {
+        // The subject's segments upward: `first` the row offset of the current one's first
+        // column, `at` past its last; a run of one operation is one segment.
+        let (mut first, mut at) = (0, 0);
+        let mut previous = None;
+        for op in ops {
+            let kind = std::mem::discriminant(op);
+            if RowSide::Subject.reads(op) {
+                if previous != Some(kind) {
+                    first = at;
+                }
+                at += op.num() as usize;
+                if start + at > holder.len() {
+                    row[first..at].fill(gap);
+                }
+            }
+            previous = Some(kind);
+        }
+    }
+    row
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:361-373
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2154
+/// [`display_positives`] with any leading or trailing end gaps of `ops` (`serial::seqalign::row_end_gaps`)
+/// read as NCBI's end character, a space (`b' '`), rather than `-`: where a row's letters end in
+/// `-` (a PHI-BLAST HSP past the end of its query) facing an end gap on the other row (a `-subject`
+/// alignment truncated by `s_RemapToSubjectLoc`), `-` and ` ` are neither identical nor positive.
+#[inline]
+pub(crate) fn display_positives_with_ops(
+    query: &[u8],
+    subject: &[u8],
+    ops: &[GapEditOp],
+    matrix: ScoringMatrix,
+    case: QueryCase,
+) -> usize {
+    if !super::serial::seqalign::has_any_end_gaps(ops) {
+        return display_positives(query, subject, matrix, case);
+    }
+    display_positives_end_gaps(query, subject, ops, matrix, case)
+}
+
+#[cold]
+#[inline(never)]
+fn display_positives_end_gaps(
+    query: &[u8],
+    subject: &[u8],
+    ops: &[GapEditOp],
+    matrix: ScoringMatrix,
+    case: QueryCase,
+) -> usize {
+    use super::serial::seqalign::{ops_span_len, row_end_gaps, AlignRow};
+    let q_span = row_end_gaps(ops, AlignRow::Query).span(ops_span_len(ops, query.len()));
+    let s_span = row_end_gaps(ops, AlignRow::Subject).span(ops_span_len(ops, subject.len()));
+    let compared = case.compared_letters();
+    query
+        .iter()
+        .zip(subject)
+        .enumerate()
+        .filter(|&(col, (&q, &s))| {
+            let q = if col < q_span.0 || col >= q_span.1 {
+                b' '
+            } else {
+                compared[usize::from(q)]
+            };
+            let s = if col < s_span.0 || col >= s_span.1 {
+                b' '
+            } else {
+                s.to_ascii_uppercase()
+            };
             q == s || crate::utils::matrix::protein_display_score(matrix, q, s) > 0
         })
         .count()

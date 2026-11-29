@@ -8,12 +8,13 @@ The differences you are most likely to meet in everyday use:
 
 - [A local `-subject` search of `tblastx` and `tblastn` translates the subject with `-db_gencode`](#a-local--subject-search-of-tblastx-and-tblastn-uses--db_gencode); NCBI uses genetic code 1 there.
 - [`-db` output is the same at every `-num_threads`](#-db-output-does-not-depend-on--num_threads), and [`-subject` searches use the threads you ask for](#threads-with--subject).
-- [`tblastx` reports hits on large genome pairs](#tblastx-word-cutoff-on-large-genome-pairs) where NCBI BLAST+ runs out of memory or time.
+- [`tblastx` on large genome pairs and all search programs at very small `-evalue` keep finite cutoffs](#cutoff-quotients-past-the-range-of-a-double) where NCBI BLAST+ overflows a double (in `tblastx`, running out of memory or time; in `blastn`, extending every seed).
 - [A `-query`, `-subject` or `makeblastdb -in` file named `.gz`, `.bz2` or `.zst` is read through its decompressor](#compressed--query--subject-and--in).
 - [On macOS, the last digit of a full-precision E value can differ by 1](#last-digit-of-a-full-precision-value-on-macos).
 - [SAM output (`-outfmt 17`) records LOSAT's command line](#sam-output-the-cl-tag).
 - [The version line and the error prefixes name LOSAT](#the-version-line-and-the-error-prefixes-name-losat), where NCBI writes its own version and `BLAST`.
 - [`rpsbproc` keeps hits that tie in E-value and bit score in their input order](#rpsbproc-hits-that-tie); NCBI's order of them can differ.
+- [`deltablast` keeps domain hits of one domain that tie in E-value in their domain-search order](#deltablast-domain-hits-that-tie); NCBI's order of them can differ.
 
 The other items are rare cases in which NCBI BLAST+ crashes, reads outside its memory, or overflows an integer.
 
@@ -26,11 +27,11 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **Why.** NCBI searches the sequence with a code you did not ask for. LOSAT searches with the code you asked for. `tblastn` also accepts genetic code 32 (NCBI's `tblastn` does not list it).
 - **Records.** [The decision record on genetic codes for local tblastx subjects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-TBLASTX-LOCAL-SUBJECT-GENCODE.md), [the decision record on genetic code 32 for local tblastn subjects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md).
 
-### `tblastx` word cutoff on large genome pairs
+### Cutoff quotients past the range of a double
 
-- **What you see.** LOSAT writes hits where NCBI BLAST+ 2.17.0 runs out of memory or time without output.
-- **When.** `tblastx` with default options on ordinary genome pairs, when a cutoff in NCBI's statistics overflows a double. In one test (a 1.2 Mb query against a 5.5 Mb genome) NCBI crashed after 44 GB, or wrote nothing in 4 hours with 300 GB; LOSAT wrote 88,562 rows in 2 minutes. Where the value stays finite, both give the same bytes. With an extreme `-searchsp` and `-evalue` on small inputs, NCBI reports more rows than LOSAT.
-- **Why.** NCBI turns the overflow into a cutoff of 1 through a C conversion that is undefined. LOSAT keeps the mathematically equal finite cutoff.
+- **What you see.** In `tblastx` on large genome pairs, LOSAT writes hits where NCBI BLAST+ 2.17.0 runs out of memory or time without output. In `blastn` on large genome pairs with `-evalue 1e-300`, LOSAT finishes in seconds with low memory instead of extending every seed, and a few tied alignments can choose another equal-score alignment that matches NCBI's own finite-quotient output (e.g. `-evalue 1e-290`). On extreme `-searchsp` and `-evalue 1e-300` inputs, x86-64 NCBI BLAST+ can report extra rows that LOSAT does not (`blastn`, `tblastx`, `blastx -ungapped`).
+- **When.** Any of the eight search programs (`blastn`, `tblastx`, `tblastn`, `blastx`, `blastp`, `psiblast`, `rpsblast`, `rpstblastn`) when `K * searchsp / E` in NCBI's cutoff calculation overflows a double (above about `1.8e11` for `K * searchsp` with `E <= 1e-297`, or a larger search space with a larger `-evalue`). `tblastx` reaches this with default options on ordinary genome pairs (1.2 Mb against 5.5 Mb: NCBI crashed after 44 GB or wrote nothing in 4 hours with 300 GB; LOSAT wrote 88,562 rows in 2 minutes). `blastn` reaches it on ordinary genome pairs with `-evalue 1e-300` (E. coli MG1655 against O157:H7 Sakai, `-task blastn`, 1 thread: NCBI 196 s and 1.19 GiB, LOSAT 9.7 s and 61 MiB; 1 of 476 rows and 6 of 455 `megablast` rows take another equal-score alignment, all 931 present byte for byte in NCBI's `-evalue 1e-290` output). Where `K * searchsp / E` stays finite, both give the same bytes.
+- **Why.** On x86-64, NCBI BLAST+ 2.17.0 turns the overflow into a cutoff of 1 through a conversion of `+inf` to `Int4` that C leaves undefined. LOSAT keeps the mathematically equal finite cutoff `ln K + ln searchsp - ln E` across all eight search programs.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
 ### Very many short queries, or a very short query, against one subject
@@ -146,6 +147,18 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** In the DOMAINS lines of `-m std` and `-m full`. In 74 reports of E. coli K-12 proteins and genome pieces against CDD v3.22, 18 differed, by 1 to 6 lines each; in 7 of them one query's `Specific` hit changed. None of them has a `-nan` value.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### `deltablast`: domain hits that tie
+
+- **What you see.** When building a query's round-1 PSSM from conserved domains, hits of one domain with equal E-value keep their order from the domain search, and intersected hit segments with equal domain start keep their intersection order. NCBI's `deltablast` orders both with its C++ library's unstable sort, so their order can differ; where two tied hits of one domain overlap in the query (or a worse hit of that domain overlaps both), or where a segment tie lands at an endpoint of a hit with 17 or more segments that overlaps another hit, the trimming can change the query's round-1 PSSM and every round's alignments, statistics and PSSM files for that query.
+- **When.** `deltablast`, only for a query that gets two hits of the same domain with the same E-value whose trimming depends on their order, or a hit with 17 or more intersected segments whose endpoint ties on domain start and overlaps another hit. In a search of the 4,300 E. coli K-12 MG1655 proteins against `cdd_delta` (3,909 queries with domain hits), at most 10 queries (0.26 %) had overlapping tied hits where the order could change the PSSM, and 0 queries were affected by segment-start ties.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
+### `deltablast`: a `-query_loc` part that NCBI crashes on
+
+- **What you see.** LOSAT completes the search of the part: its results are those NCBI gives when the part's letters are the query, shown in the part's coordinates with the record's length and letters, and its PSSM files are those of that search. NCBI BLAST+ 2.17.0 writes outside its memory: it usually crashes after at most its version line, and otherwise its results differ from those of the part's letters as the query.
+- **When.** `deltablast -query_loc` with a part that starts after the first letter, for a query whose last domain hit kept for the PSSM ends further into the record than the part is long. Other parts, those that start at 1 included, give NCBI's output.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 - **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash on the same files.
@@ -243,12 +256,9 @@ These cases are about what the program prints around the search, not the search 
 
 ### A write that fails, a closed pipe, memory
 
-- **Tabular output (6, 7) cannot be written** (`-out /dev/full`, a full disk): NCBI aborts. LOSAT reports the write error and exits with a non-zero status. For outfmt 0 LOSAT gives NCBI's message and exit status (`BLAST failed to write output`, 6).
-- **A side file of outfmt 13 or 14 cannot be written**: NCBI reports it on the standard error and goes on, exit status 0. LOSAT stops with `BLAST failed to write output` (exit status 6).
 - **A search program runs out of memory**: NCBI catches it and writes `BLAST ran out of memory` (exit status 4). LOSAT aborts.
-- **The reader of a pipe closes it** (`... | head`): NCBI is ended by the signal (exit status 141 in a shell, no message). LOSAT stops at once and reports the write failure for outfmt 0, 6 and 7 (exit status 6 for outfmt 0), or stops with exit status 0 for `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` (`-show_filters`, `-stat`, and index outputs that are named pipes), the log of `makeblastdb` (a reader that is gone when it starts leaves no new file, and an existing database of the name stays as it was), `makeprofiledb` (its deletion log line and writer `cout` line), and for the version and help texts. A short report that LOSAT has written before the reader closes ends with status 0 where NCBI is ended later.
+- **The reader of a pipe closes it** (`... | head`): NCBI is ended by the signal (exit status 141 in a shell, no message). LOSAT stops at once and reports the write failure for outfmt 0, 6 and 7 (exit status 6 for outfmt 0), or stops with exit status 0 for `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` (`-show_filters`, `-stat`, and index outputs that are named pipes), the log of `makeblastdb` (a reader that is gone when it starts leaves no new file, and an existing database of the name stays as it was), `makeprofiledb` (its deletion log line and writer `cout` line), `rpsbproc` (its report and its standard error), and for the version and help texts. A short report that LOSAT has written before the reader closes ends with status 0 where NCBI is ended later. A closed pipe on the standard error of a search program or `blast_formatter` loses the messages only: NCBI is ended by the signal at its first message (`blast_formatter` only at a message it writes before it starts on the first search in the archive; a later message does not end it, and it ends as LOSAT does), while LOSAT writes the whole report and ends as NCBI's does when its standard error is a full device.
 - **Standard output closed at the start** (`>&-`): NCBI fails on its first write. LOSAT writes the report to `/dev/null` and exits as the search ends.
-- **`rpsbproc` cannot write its report**: NCBI's `rpsbproc` drops the writes and exits with 0. LOSAT stops with `rpsbproc failed to write output` (exit status 4).
 
 These are error paths: when the output can be written, the output matches NCBI's.
 
@@ -257,6 +267,20 @@ These are error paths: when the output can be written, the output matches NCBI's
 - **What you see.** A `-query`, `-subject` or `makeblastdb -in` file whose name ends in `.gz`, `.bz2` or `.zst` is read through gzip, bzip2 or zstd. NCBI's search programs read such a file as text and stop at its first line (`CFastaReader: Near line 1, there's a line that doesn't look like plausible data`).
 - **When.** A search program inflates the whole file into an unnamed temporary file beside the input before the search. If that directory refuses the file or has no room, the native program uses the temporary directory (`TMPDIR`; see [Environment variables](environment.md#temporary-files)), and the WASI command, which has no temporary directory, stops with an error. `makeblastdb` streams. The name alone decides, in any case. A file that is not what its name says stops the run before the search (`-query: 'x.fa.gz' is named .gz but is not gzip data (...)`, exit status 1).
 - **Why.** NCBI's own `makeblastdb` reads `.gz`, `.bz2` and `.zst` names, so LOSAT does the same for the searches. A plain file, or a compressed file read through `-query -`, is unchanged.
+
+### Ignored NCBI C++ Toolkit environment variables
+
+- **What you see.** LOSAT ignores `BLAST_USAGE_REPORT` (and `NCBI_CONFIG__BLAST__BLAST_USAGE_REPORT` / `[BLAST] BLAST_USAGE_REPORT`), `DIAG_*`, `ABORT_ON_THROW`, `DEBUG_STACK_TRACE_LEVEL`, `EXCEPTION_STACK_TRACE_LEVEL`, `NCBI_ABORT_ON_COBJECT_THROW`, `NCBI_ABORT_ON_NULL`, `LOG_TRUNCATE`, `LOG_NOCREATE`, `LOG_PERFLOGGING`, `THREAD_STACK_SIZE`, `GETURL_DEBUG` and `OBJMGR_*`, rather than emulating or refusing them. Every program reads `.ncbirc` once at configuration load (as in NCBI BLAST+ with `BLAST_USAGE_REPORT=false`), `-html` does not write `REGISTRY: <path>` for `GETURL_DEBUG`, and default object-manager cache sizes are assumed.
+- **When.** When one of these NCBI C++ Toolkit telemetry, diagnostic, error-handling, thread-stack, formatter-debug or object-manager variables is set in the environment (or `[BLAST] BLAST_USAGE_REPORT` in a registry file), and also in default runs (`BLAST_USAGE_REPORT` unset) with a malformed `.ncbirc` or a symlink-directory registry file, where LOSAT follows NCBI BLAST+'s `BLAST_USAGE_REPORT=false` behavior. Unsupported registry entries such as `[DEBUG] DIAG_POST_LEVEL` in `.ncbirc` or `NCBI_CONFIG__DEBUG__DIAG_POST_LEVEL` are still refused.
+- **Why.** LOSAT has no usage telemetry or C++ Toolkit diagnostic/object-manager layer; ignoring these variables avoids rejecting runs in environments that set them while keeping search outputs unchanged. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 15.
+
+### Ignored `SERIAL_VERIFY_DATA_*` environment variables
+
+- **What you see.** LOSAT ignores `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` and `SERIAL_VERIFY_DATA_WRITE` at any value and always runs with NCBI BLAST+'s default ASN.1/XML serial data checks, rather than altering error handling or refusing runs when those variables are set. NCBI BLAST+ 2.17.0 changes with some values: with `NO`, `NEVER`, `DEFVALUE` or `DEFVALUE_ALWAYS` it reads on past a missing mandatory member (`READ`), takes a default for a member that is not set (`GET`), or leaves a list element stated as `NULL` out of a PSSM it writes (`WRITE`); with `SERIAL_VERIFY_DATA_WRITE` set to `ALWAYS` its XML report (`-outfmt 5`) stops with an error, and with `DEFVALUE_ALWAYS` it gets an empty `BlastOutput_iterations` element. LOSAT answers those runs as NCBI BLAST+ does without the variable: it stops with NCBI's default error, or writes NCBI's default report.
+- **When.** Only when `SERIAL_VERIFY_DATA_READ`, `SERIAL_VERIFY_DATA_GET` or `SERIAL_VERIFY_DATA_WRITE` is set in the environment (for example to `NO`, `NEVER`, `DEFVALUE`, `DEFVALUE_ALWAYS` or `ALWAYS`) and an input or output triggers a check that the variable changes in NCBI BLAST+ 2.17.0. Their registry forms (`[SERIAL] VERIFY_DATA_READ` and the like in `.ncbirc`, `NCBI_CONFIG__SERIAL__VERIFY_DATA_READ` and the like) are still refused, as other unsupported registry entries.
+- **Why.** These variables are NCBI C++ Toolkit serialization knobs rather than BLAST search parameters; ignoring them keeps every program on NCBI's default behavior without refusing runs in environments that set them. See [Variables that LOSAT does not read](environment.md#variables-that-losat-does-not-read).
+- **Record.** [The decision record on command-line behavior outside the search results](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-CLI-NONSEARCH-DIFFERENCES.md), exception 16.
 
 ## Databases and tools
 

@@ -211,6 +211,7 @@ rpsblast yet.
 | Piece | Owner |
 | :--- | :--- |
 | Karlin-Altschul, length adjustment, search space, sum statistics | `stats` |
+| the cutoff score of an e-value (`BLAST_Cutoffs`) and the e-value of a score (`BLAST_KarlinStoE_simple`), every program's | `stats::cutoffs`, `stats::karlin` |
 | scoring matrices | `utils::matrix`; their Karlin tables in `stats::protein_tables` |
 | composition-based statistics | `core::composition_adjustment` |
 | PSSM engine | `core::psi` |
@@ -327,7 +328,10 @@ tblastn spread their stages over files (blastx `preliminary.rs`, `traceback.rs`,
 - **Long queries.** Both re-enter their batch function for NCBI's query chunks (`SplitQuery_GetChunkSize`,
   `CQuerySplitter`): blastn through `search_query_chunks`, blastp through
   `search_split_query_batches`. Only the preliminary stage runs per chunk; the chunks' hit lists are
-  merged and the traceback runs on the whole batch. blastn also splits subjects longer than
+  merged and the traceback runs on the whole batch. NCBI builds no lookup table for a batch it
+  splits: blastp's call of the search keeps such a batch's queries (their set-up and the subjects'
+  reads) but its table, and the block plan's count of words, hold no word of them
+  (`CallTableWords`); each chunk's call builds its own. blastn also splits subjects longer than
   5,000,000 letters into overlapping chunks (`s_GetNextSubjectChunk`).
 
 ### `-subject` and `-db`

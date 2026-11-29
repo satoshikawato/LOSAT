@@ -4433,6 +4433,9 @@ pub(crate) struct HolderTables {
     pub(crate) light_length: bool,
     /// A table prints identities counted on the search's letters.
     pub(crate) search_identities: bool,
+    /// A table prints where an HSP lies on the subject (`sstart`, `send`, `sframe`, `frames`):
+    /// TBLASTN's and TBLASTX's places of a holder of another length (`ShownHolders::check_length`).
+    pub(crate) places: bool,
 }
 
 impl HolderTables {
@@ -4450,20 +4453,31 @@ impl HolderTables {
                     || spec.is_some_and(crate::report::tabular::TabularSpec::light_length),
                 search_identities: reads.search_identities
                     || (counts_search && crate::report::tabular::prints_identities(spec)),
+                places: reads.places
+                    || spec.is_none_or(|spec| {
+                        use crate::report::tabular::TabularField;
+                        spec.has_any(&[
+                            TabularField::SubjectStart,
+                            TabularField::SubjectEnd,
+                            TabularField::SubjectFrame,
+                            TabularField::Frames,
+                        ])
+                    }),
             })
     }
 }
 
 /// The length that a holder must have for a program's rows to be NCBI's
-/// (`ShownHolders::shown`): the one rule of every program.
+/// (`ShownHolders::check_length`): the one rule of every program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum HolderLength {
     /// Any: the rows read the holder's letters to its end and NCBI's gaps past it
     /// (`report::row_letters::shown_subject_row`: BLASTN's `pairwise::context_rows_into`,
     /// BLASTP's `report_prep::HeldLetters`, BLASTX's rows by `shown_subject_letter`).
     Any,
-    /// The subject's: NCBI translates the holder's letters and numbers the minus frames by its
-    /// length, from the Seq-align's coordinates of the subject's (TBLASTN, TBLASTX).
+    /// Any where the rows read the holder within its end: NCBI translates the holder's letters
+    /// at the Seq-align's coordinates (the subject's) and numbers the minus frames by the
+    /// holder's length (TBLASTN, TBLASTX; `HeldReach`).
     Subject,
 }
 
@@ -4726,21 +4740,6 @@ impl<'d> ShownHolders<'d> {
                 "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run)",
             ));
         }
-        match HolderLength::of(self.rows) {
-            HolderLength::Any => {}
-            HolderLength::Subject => {
-                let length = self
-                    .db
-                    .nucleotide_length(holder.ordinal())
-                    .map_err(|error| database_error(error, self.program))?;
-                let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
-                if subject_length != length {
-                    return Err(refuse(&format!(
-                        "where that sequence ({length} letters) is not as long as the subject ({subject_length}): NCBI translates its letters and numbers the minus frames by its length (where an aligned range passes its end, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
-                    )));
-                }
-            }
-        }
         if differs_in_case_only(
             &subject.alignment_fasta(),
             std::slice::from_ref(record.alignment_id()),
@@ -4900,6 +4899,71 @@ impl<'d> ShownHolders<'d> {
             .map_err(|error| database_error(error, self.program))
         };
         Ok(letters(ordinal)? == letters(other)?)
+    }
+}
+
+/// How far the HSPs of a TBLASTN or TBLASTX subject reach on its bases, for the rule of a holder
+/// of another length (`ShownHolders::check_length`), made by the program from its HSPs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeldReach {
+    /// The highest base (from 1) of the subject's aligned ranges.
+    pub(crate) end: usize,
+    /// Whether an HSP is on a minus frame whose places LOSAT's rows take from the length of the
+    /// sequence they read (TBLASTN's `stage_e_report::subject_endpoints`).
+    pub(crate) minus: bool,
+}
+
+impl<'d> ShownHolders<'d> {
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:283-299, :893-899
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1079-1083
+    /// LOSAT's refusal where the holder `bioseq` that `shown` gave for the subject `ordinal`
+    /// (`subject`) is not as long as the subject, by the program's rule (`HolderLength`): NCBI's
+    /// rows read the holder's letters at the Seq-align's coordinates (the subject's), its frames
+    /// number the minus strand by the holder's length and `slen` is the holder's (review 2 of
+    /// line DBID hr-2a, L1; survey hr2cs, class B), which TBLASTN's and TBLASTX's reports write
+    /// where every aligned range ends within the holder (`reach.end`) or no report reads the
+    /// letters or the places (`reads_letters`, `tables`: the tables' identities, coordinates and
+    /// frames). Past the holder's end NCBI clips the rows' segments there and fills them with
+    /// gaps, which stops its TBLASTX tables and TBLASTN plus-strand tables (exit 255), posts its
+    /// exception in the XML family and writes rows of letters and gaps on TBLASTN's minus
+    /// strand: LOSAT refuses these, and where an HSP is on a minus frame whose places its rows
+    /// take from the holder's length (`reach.minus`, TBLASTN's).
+    pub(crate) fn check_length(
+        &self,
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+        bioseq: &crate::report::shown_bioseq::ShownBioseq,
+        reach: HeldReach,
+        (reads_letters, tables): (bool, HolderTables),
+    ) -> Result<()> {
+        if HolderLength::of(self.rows) == HolderLength::Any {
+            return Ok(());
+        }
+        let holder = bioseq.holder;
+        let length = self
+            .db
+            .nucleotide_length(holder.ordinal())
+            .map_err(|error| database_error(error, self.program))?;
+        let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
+        let reads = reads_letters || tables.places || tables.search_identities;
+        if subject_length == length || !reads {
+            return Ok(());
+        }
+        let why = if reach.end > length {
+            "an aligned range passes its end: NCBI reads its letters to its end and gaps after it (where the bases read are not a whole number of codons, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
+        } else if reach.minus {
+            "an HSP is on a minus frame: LOSAT's TBLASTN reports take its places from that sequence's length (NCBI's from the subject's)"
+        } else {
+            return Ok(());
+        };
+        Err(shown_holder_refusal(
+            self.db.oid(ordinal),
+            subject,
+            holder,
+            &format!(
+                "where that sequence ({length} letters) is not as long as the subject ({subject_length}) and {why}"
+            ),
+            self.program,
+        ))
     }
 }
 

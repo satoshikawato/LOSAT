@@ -836,6 +836,11 @@ pub(crate) struct ReportedSubjects {
     pub(crate) records: Vec<FastaRecord>,
     /// The number of bases of each rank.
     pub(crate) lengths: Vec<u32>,
+    /// The number of bases of each rank's own subject, where a holder of another length gives
+    /// some rank's letters and length (`shared::ShownHolders::check_length`): the HSPs' places
+    /// are the subject's, in which the rows read the holder's letters
+    /// (`report::SubjectLetters::Database`). Empty where every rank reads its own.
+    pub(crate) searched: Vec<u32>,
     /// The stores of each rank (`read_reported`), or none when no report reads letters.
     pub(crate) stores: Vec<ReportedStore>,
     /// The sequences with parsed Seq-ids by rank (empty when none is reported): their ids and
@@ -1171,6 +1176,19 @@ fn written_letters(
     }
 }
 
+/// How far the HSPs of the subject of rank `rank` in `ordered` reach on its bases
+/// (`shared::HeldReach`): TBLASTX's rows read a holder's letters at the subject's places on either
+/// strand (`ReportedSubjects::searched`).
+fn held_reach(ordered: &[TblastxHsp], rank: usize) -> shared::HeldReach {
+    let end = ordered
+        .iter()
+        .filter(|hsp| hsp.hit.s_idx as usize == rank)
+        .map(|hsp| hsp.hit.s_start.max(hsp.hit.s_end))
+        .max()
+        .map_or(0, |end| usize::try_from(end).unwrap_or(0));
+    shared::HeldReach { end, minus: false }
+}
+
 /// The reported database sequences of `ordered` (the reported hits of all query batches in
 /// report order, subjects named by ordinal id): the hits name them by rank from here on (the
 /// rank grows with the ordinal id, so every comparison that breaks a tie by the subject index
@@ -1257,6 +1275,7 @@ pub(crate) fn reported_subjects(
     }
     let mut records = Vec::with_capacity(ordinals.len());
     let mut lengths = Vec::with_capacity(ordinals.len());
+    let mut searched = Vec::with_capacity(ordinals.len());
     let mut kept = Vec::new();
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
@@ -1308,6 +1327,14 @@ pub(crate) fn reported_subjects(
                     || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
+                if let Some(bioseq) = &shown_bioseq {
+                    holders.check_length(
+                        (ordinal, subject),
+                        bioseq,
+                        held_reach(ordered, rank),
+                        (stores.is_some(), shown.holder_tables),
+                    )?;
+                }
                 shared::check_reported_parsed(
                     &database.db,
                     written.record,
@@ -1334,6 +1361,17 @@ pub(crate) fn reported_subjects(
             read_ordinal,
         )?;
         lengths.push(length);
+        // The rows read a holder's letters at the subject's places (`ReportedSubjects::searched`).
+        searched.push(if read_ordinal == ordinal {
+            length
+        } else {
+            u32::try_from(shared::x_nucleotide_length(
+                &database.db,
+                ordinal,
+                database.program,
+            )?)
+            .expect("a database sequence's length fits Int4")
+        });
         kept.extend(store);
         records.push(FastaRecord {
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID
@@ -1374,10 +1412,14 @@ pub(crate) fn reported_subjects(
         }
     }
     let loads = loads.renamed(|ordinal| ordinals.binary_search(&u32::try_from(ordinal).ok()?).ok());
+    if searched == lengths {
+        searched = Vec::new();
+    }
     Ok(ReportedSubjects {
         ordinals,
         records,
         lengths,
+        searched,
         stores: kept,
         parsed,
         sources,

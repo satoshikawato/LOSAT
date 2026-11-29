@@ -5059,6 +5059,7 @@ impl BatchReports<'_> {
                     report::SubjectLetters::Database {
                         lengths: &reported_subjects.lengths,
                         stores: &reported_subjects.stores,
+                        searched: &reported_subjects.searched,
                     },
                     Some(ReportDatabase {
                         name: database.name(),

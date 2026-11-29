@@ -1422,6 +1422,12 @@ pub(super) fn reported_subjects(
                     if recounts && !holders.same_letters(ordinal, bioseq.ordinal())? {
                         recounted.push(rank);
                     }
+                    holders.check_length(
+                        (ordinal, subject),
+                        bioseq,
+                        held_reach(database, hitlists, (rank, ordinal))?,
+                        (letters, shown.holder_tables),
+                    )?;
                 }
                 let facts = (ordinal, taxdb, finds.every);
                 check_parsed(database, written, shown, &reads, facts)?;
@@ -1480,6 +1486,32 @@ pub(super) fn reported_subjects(
         gapped,
         recounted,
     })
+}
+
+/// How far the HSPs of the subject of rank `rank` (ordinal id `ordinal`) in `hitlists` reach on its
+/// bases (`shared::HeldReach`, the places of `stage_e_report::subject_endpoints` in the subject's
+/// own length), and whether one is on a minus frame, whose places TBLASTN's reports take from the
+/// length of the sequence whose letters they read.
+fn held_reach(
+    database: &TblastnDatabase,
+    hitlists: &[KappaResultHitList],
+    (rank, ordinal): (usize, u32),
+) -> Result<shared::HeldReach> {
+    let length = shared::x_nucleotide_length(&database.db, ordinal, PROGRAM)?;
+    let length = i32::try_from(length).context("TBLASTN subject length out of range")?;
+    let mut reach = shared::HeldReach::default();
+    for list in hitlists.iter().flat_map(KappaResultHitList::lists) {
+        if usize::try_from(list.oid).ok() != Some(rank) {
+            continue;
+        }
+        for linked in &list.hsps.hsps {
+            let (start, end) = super::stage_e_report::subject_endpoints(&linked.hsp, length);
+            let end = usize::try_from(start.max(end)).unwrap_or(0);
+            reach.end = reach.end.max(end);
+            reach.minus |= linked.hsp.frame < 0;
+        }
+    }
+    Ok(reach)
 }
 
 /// The lengths of the reported sequences by rank, and their packed subjects where `letters`, read

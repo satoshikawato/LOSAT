@@ -2297,8 +2297,10 @@ impl ScopeWalk {
         std::mem::take(&mut self.held)
     }
 
-    /// The order of this walk's loads of its current query batch ([`WalkOrder`]); `None` where
-    /// LOSAT does not know whether the run keeps one scope (`other`: two walks).
+    /// The order of this walk's loads of its current query batch ([`WalkOrder`]; a call's,
+    /// [`HitLoads::order`], outlives its walk); `None` where LOSAT does not know whether the run
+    /// keeps one scope (`other`: two walks).
+    #[cfg(test)]
     pub fn order(&self) -> Option<WalkOrder<'_>> {
         self.other.is_none().then_some(WalkOrder {
             ids: &self.ids,
@@ -7060,6 +7062,14 @@ impl HitLoads {
         call: &CallReads,
     ) -> Self {
         let run = run.into();
+        let reports: Vec<(ReportRead, ReportKeys)> = reports
+            .into_iter()
+            .map(|(read, keys)| (read.into(), keys.into()))
+            .collect();
+        // A run whose formats refuse a throw loads one by one in an order that LOSAT does not
+        // know (`HitLoads::unordered`): such a walk tells the record no order.
+        let unordered = matches!(run, FormatThrow::Refused(_))
+            && reports.iter().any(|(read, _)| read.one_by_one);
         let mut walk = ScopeWalk::new(before, run.keeps_scope());
         let mut loads = Self::after(
             &std::cell::Cell::new(false),
@@ -7069,7 +7079,7 @@ impl HitLoads {
             parsed,
             identities,
         );
-        if walk.other.is_none() {
+        if walk.other.is_none() && !unordered {
             loads.walk_ids = Some((walk.batch, walk.batch_start, walk.ids));
         }
         loads
@@ -8038,13 +8048,6 @@ impl RunLoads {
         let mut walk = self.walk_after(before);
         walk.enter(batch);
         walk.bulk(subjects)
-    }
-
-    /// `note` with the order of the run's walk ([`WalkOrder`]; `None` before any walk), for the
-    /// record of the batch whose loads it walked last (`common::database::TaxdbRun::note_loaded_with`).
-    pub fn with_order<T>(&self, note: impl FnOnce(Option<WalkOrder<'_>>) -> T) -> T {
-        let walk = self.walk.borrow();
-        note(walk.as_ref().and_then(ScopeWalk::order))
     }
 
     /// The run's walk after the loads `before`: the walk so far where the record has not grown

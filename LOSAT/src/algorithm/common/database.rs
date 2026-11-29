@@ -7050,8 +7050,8 @@ impl TaxdbRun {
     /// the lookup with another sequence than its (`held`, the walk's
     /// `report::db_subject::HitLoads::held_loads`), which the record takes instead of those
     /// subjects' own (`ScopeRecord::note_with`; review 1 of line DBID hr-3, H1), and the order of
-    /// the walk of the batch's loads (`order`: `HitLoads::order`, `RunLoads::with_order`), which
-    /// tells which of the batch's sequences registered a handle last (line DBID ord-hold).
+    /// the walk of the batch's loads (`order`: `HitLoads::order`), which tells which of the batch's
+    /// sequences registered a handle last (line DBID ord-hold).
     pub(crate) fn note_loaded_with<'s, I>(
         &self,
         batch: usize,

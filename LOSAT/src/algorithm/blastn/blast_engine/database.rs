@@ -252,17 +252,28 @@ pub(super) struct BlastnDatabase {
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6, 7 and 17).
     taxdb: shared::TaxdbRun,
-    /// The run's record of its loads (`shared::TaxdbRun::loaded`) as it was before the last batch
-    /// that `note_loaded` recorded: the loads before the reports that the loop writes next
-    /// (LOSAT_X_RPTSTREAM, which records each batch before it writes the batch's reports; empty
+    /// The batch whose reports the loop writes next (LOSAT_X_RPTSTREAM, `before_batch`; empty
     /// without it, where the loop records nothing), for `reported_subjects`.
-    loaded_before_batch: std::sync::Mutex<crate::report::db_subject::LoadsBefore>,
+    written_batch: std::sync::Mutex<WrittenBatch>,
     /// Whether the database has parsed Seq-ids (`shared::check_seqids`), whose subjects NCBI's
     /// prefetch can fail at (`batch_prefetch`).
     parsed_seqids: bool,
     /// Requested `-num_threads` of this search (used to refuse `amb > next` traceback reads at
     /// 2+ threads where NCBI BLAST+ aborts).
     mt_threads: usize,
+}
+
+/// The query batch whose reports the loop writes next (LOSAT_X_RPTSTREAM, which writes each batch's
+/// reports before the next batch; `BlastnDatabase::before_batch`).
+#[derive(Debug, Default)]
+struct WrittenBatch {
+    /// The run's record of its loads (`shared::TaxdbRun::loaded`) before the batch, from which the
+    /// walk of the batch's loads starts (`reported_subjects`' `hit_loads`).
+    before: crate::report::db_subject::LoadsBefore,
+    /// The batch's first query in the call, its number in the record, and the rows of its first
+    /// format that read the subjects, which the record notes after that walk
+    /// (`BlastnDatabase::note_written`, which takes it); `None` once noted.
+    note: Option<(usize, SubjectFetch)>,
 }
 
 /// The length and the ambiguity runs of the database sequences that one report call wrote
@@ -549,7 +560,7 @@ impl BlastnDatabase {
             name: name.to_vec(),
             metadata,
             taxdb: shared::TaxdbRun::running(app),
-            loaded_before_batch: Default::default(),
+            written_batch: Default::default(),
             parsed_seqids,
             mt_threads: 1,
         })
@@ -750,7 +761,7 @@ impl BlastnDatabase {
     /// a Bioseq that a Seq-align on the query's minus strand flips (`gapped`: each HSP is a
     /// Seq-align, else a subject's first HSP decides).
     /// `before`: the batches of the call before it that the loop still holds (none where it wrote
-    /// and dropped them, LOSAT_X_RPTSTREAM, which records each batch instead: `note_loaded`), as
+    /// and dropped them, LOSAT_X_RPTSTREAM, which records each batch instead: `note_written`), as
     /// NCBI's data loader loaded them (`LoadedBefore`), read only where the batch stops; the outfmt
     /// 5 reports before the batch are the queries' (`shared::PrefetchQueries::after_xml_reports`).
     /// What the prefetch gives for each Seq-align id is the run's one walk's (`run`,
@@ -776,47 +787,66 @@ impl BlastnDatabase {
         )
     }
 
-    /// The run's record of the sequences that NCBI's BLAST database data loader loaded for a query
-    /// batch whose final hit lists are `hit_lists` (`shared::TaxdbRun::note_loaded`;
-    /// `loaded_subjects` of the batch alone, `rows`: the first format's), for a later batch's
-    /// stop: where the loop writes each batch's reports and drops its lists (LOSAT_X_RPTSTREAM),
-    /// so that `batch_prefetch`'s `before` no longer holds them. The stream never writes outfmt 5
-    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`). `start`: the
-    /// batch's first query in the call, its number in the record (`shared::TaxdbRun::note_loaded`,
-    /// as `reported_subjects` and `QueryFetches::batch` number the batches).
-    pub(super) fn note_loaded(
+    /// Sets the batch whose reports the loop writes next ([`WrittenBatch`]; LOSAT_X_RPTSTREAM, which
+    /// writes each batch's reports and drops its lists before the next batch, so that
+    /// `batch_prefetch`'s `before` no longer holds them): the run's record before it, from which
+    /// the walk of its loads starts (`reported_subjects`), and the batch to note after that walk
+    /// (`note_written`). `start`: the batch's first query in the call, its number in the record
+    /// (`shared::TaxdbRun::note_loaded`, as `reported_subjects` and `QueryFetches::batch` number
+    /// the batches); `rows`: the rows of its first format that read the subjects.
+    pub(super) fn before_batch(&self, start: usize, rows: SubjectFetch) {
+        if self.parsed_seqids() {
+            *self.written_batch.lock().expect("the written batch") = WrittenBatch {
+                before: self.taxdb.loads_before(Some(start)),
+                note: Some((start, rows)),
+            };
+        }
+    }
+
+    /// The run's record of the sequences that NCBI's BLAST database data loader loaded for the
+    /// batch that `before_batch` set (`shared::TaxdbRun::note_loaded`; `loaded_subjects` of its
+    /// final hit lists `hit_lists` alone), for a later batch's stop, after the walk of the batch's
+    /// loads (`loads`, `reported_subjects`' `hit_loads`: its prefetch's pass, then its reports'
+    /// loads, where it is off or fails), whose order tells which of the batch's sequences
+    /// registered a handle last (`HitLoads::order`; line DBID ord-hold): one note for a batch
+    /// whose prefetch is on and one whose reports load one by one. Nothing where no batch is set
+    /// (the loop's single call without the stream, the epilogs). The stream never writes outfmt 5
+    /// (`x_rpt_stream`), so no report of the batch is cut (`shared::XmlCuts::NONE`).
+    fn note_written(
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        (start, order): (usize, Option<crate::report::db_subject::WalkOrder<'_>>),
-        gapped: bool,
-        (format, rows): (shared::PrefetchFormat, SubjectFetch),
+        loads: &HitLoads,
+        (gapped, format): (bool, shared::PrefetchFormat),
     ) {
-        if self.parsed_seqids() {
-            *self
-                .loaded_before_batch
-                .lock()
-                .expect("the loads before the batch") = self.taxdb.loads_before(Some(start));
-            let batch = [0..hit_lists.len()];
-            self.taxdb.note_loaded_with(
-                start,
-                || {
-                    Self::loaded_subjects(
-                        titles,
-                        LoadedBefore {
-                            hits: hit_lists,
-                            spans: &batch,
-                            format,
-                            rows,
-                            cuts: shared::XmlCuts::NONE,
-                        },
-                        gapped,
-                    )
-                    .map(|(_, subject)| subject)
-                },
-                (&[], order),
-            );
-        }
+        let note = self
+            .written_batch
+            .lock()
+            .expect("the written batch")
+            .note
+            .take();
+        let Some((start, rows)) = note else {
+            return;
+        };
+        let batch = [0..hit_lists.len()];
+        self.taxdb.note_loaded_with(
+            start,
+            || {
+                Self::loaded_subjects(
+                    titles,
+                    LoadedBefore {
+                        hits: hit_lists,
+                        spans: &batch,
+                        format,
+                        rows,
+                        cuts: shared::XmlCuts::NONE,
+                    },
+                    gapped,
+                )
+                .map(|(_, subject)| subject)
+            },
+            (&[], loads.order()),
+        );
     }
 
     /// The sequences that NCBI's BLAST database data loader loaded for the batches `before`, each
@@ -2232,7 +2262,7 @@ impl QueryFetches<'_> {
             .enumerate()
             .map(|(index, hit_list)| {
                 let shown = std::slice::from_ref(hit_list);
-                // The loop records a batch after its texts here (`note_loaded`).
+                // The batch is recorded after its texts here (`BlastnDatabase::note_written`).
                 let before = self.database.taxdb.loads_before(Some(first));
                 let loads = report_loads(
                     self.run,
@@ -2401,8 +2431,9 @@ fn titled_parsed(titles: &DatabaseTitles, ordinal: usize) -> Option<&ParsedSubje
 /// search or not; `after`: what the formats do after a subject whose lookup throws
 /// (`after_throw`), for the one answer of the reports' loads, `hit_loads`, which the refusals
 /// take, with how the pairwise reports read them, `pairwise`, `pairwise_reading`, after the loads
-/// of the batches before that the run recorded, `BlastnDatabase::loaded_before_batch`, and of the
-/// calls before, `shared::TaxdbRun::unrecorded_calls`). The records are made on `pool`
+/// of the batches before that the run recorded, `BlastnDatabase::before_batch`, and of the
+/// calls before, `shared::TaxdbRun::unrecorded_calls`; the stream's batch is recorded after this
+/// walk of its loads, `BlastnDatabase::note_written`). The records are made on `pool`
 /// (`x_reported_records`).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reported_subjects(
@@ -2451,9 +2482,10 @@ pub(super) fn reported_subjects(
     );
     // What the reports do at each subject's `Hit`, by ordinal id (renamed to ranks below).
     let recorded = database
-        .loaded_before_batch
+        .written_batch
         .lock()
-        .expect("the loads before the batch")
+        .expect("the written batch")
+        .before
         .clone();
     let loads = hit_loads(
         hit_lists,
@@ -2464,6 +2496,8 @@ pub(super) fn reported_subjects(
         recorded.with_calls_before(database.taxdb.unrecorded_calls()),
         |ordinal| titled_parsed(titles, ordinal),
     );
+    // The stream's batch is noted after this walk of its loads, which tells their order.
+    database.note_written(titles, hit_lists, &loads, (gapped, format));
     let seen_all: std::collections::HashSet<u32> = if seen.any() {
         ordinals
             .iter()

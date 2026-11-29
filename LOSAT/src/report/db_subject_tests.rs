@@ -5111,3 +5111,57 @@ fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() 
         }
     }
 }
+
+// Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
+// S2, then S3 one by one, each blob registering X (`gb|AB000001.1|`) on its second line, so S3
+// registers it last and batch 1's load of X gives S3. The walk of the reports' loads tells the
+// batch's note that order (`HitLoads::order`); a run whose formats refuse a throw loads one by one
+// in an order that LOSAT does not know (`HitLoads::unordered`), so its walk tells none.
+#[test]
+fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = lines(vec![vec![gb("AB000003", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(3));
+    let x = sequence(vec![gb("AB000001", 1)], 1);
+    let parsed = |key: usize| match key {
+        2 => Some(&s2),
+        3 => Some(&s3),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    for (run, sure) in [
+        (
+            FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow)),
+            true,
+        ),
+        (FormatThrow::Refused(ThrowRefusal::Format), false),
+    ] {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(false));
+        let loads = HitLoads::of(
+            LoadsBefore::new(&record, Some(0), false),
+            run,
+            [(read, vec![Some(2)]), (read, vec![Some(3)])],
+            parsed,
+            |_, _| 0,
+        );
+        assert_eq!(loads.order().is_some(), sure, "{run:?}");
+        record
+            .write()
+            .unwrap()
+            .note_with(0, [&s2, &s3], &[], loads.order());
+        let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+        next.enter(Some(1));
+        match (sure, next.load(&x)) {
+            (true, answer) => assert_eq!(answer, shown_at(3, ShownBy::Holder, 1)),
+            (false, HitLoad::Shown(shown)) => assert_eq!(shown.by(), ShownBy::Order),
+            (false, other) => panic!("X gives {other:?} after an unordered walk"),
+        }
+    }
+}

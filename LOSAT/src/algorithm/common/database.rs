@@ -2081,29 +2081,6 @@ struct LookupTexts {
 }
 
 impl LookupTexts {
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169 (cited
-    // at `HeaderReader::source_taxname`: a load looks the taxids of its record's lines up)
-    /// Whether the loads of `records` (a held subject's and its holder's record) can write texts
-    /// of these lookups: a load looks up the positive taxids of its record's lines, so a text of
-    /// opening (or of a database that does not open) needs such a taxid, and the offset error one
-    /// of its taxid's slot of the volume's 256-slot cache (`taxid & 255`), whose other taxids
-    /// decide whether a lookup of it asks the database again.
-    fn written_at(&self, records: [&crate::report::db_subject::ParsedSubject; 2]) -> bool {
-        let mut taxids = records.into_iter().flat_map(|record| {
-            record.deflines().iter().flat_map(|defline| {
-                defline
-                    .taxid
-                    .into_iter()
-                    .chain(defline.links.iter().flatten().copied())
-                    .filter(|&taxid| taxid > 0)
-            })
-        });
-        if self.open || self.unknown {
-            return taxids.next().is_some();
-        }
-        taxids.any(|taxid| self.takes_error_slot(taxid))
-    }
-
     /// Whether a lookup of `taxid` takes the slot of the offset error's taxid in its volume's
     /// 256-slot cache (`taxid & 255`, `CSeqDBIntCache::Lookup`): that taxid itself, or another
     /// that clears it from there (review 2 of RG-D bp-taxgate, R2-H1).
@@ -2229,6 +2206,33 @@ impl<'r> PrefetchLookups<'r> {
             },
             _ => self,
         }
+    }
+
+    /// Whether the texts of the taxonomy database of `db` (whose texts are `texts`) that LOSAT's
+    /// prefetch load of the reported sequence `ordinal` with parsed Seq-ids `subject` writes can
+    /// differ from those of NCBI's load of the other sequence `holder` in its place (by ordinal
+    /// id, with the positive taxids that its volume looks up): [`PrefetchLookups::differ`] over
+    /// [`prefetch_load`]'s answer as it is (also a load of nothing: no taxid), and where LOSAT's
+    /// prefetch refuses the subject, `LookupTexts::differ` of the subject's own taxids. `false`
+    /// without `taxdb.bti` on the search path, where no lookup writes a text. The one question of
+    /// the shared check ([`check_prefetched_parsed`]) and of the holder writer
+    /// (`ShownHolders::shown`; line DBID item pcnc, review of session 5, F1 and F2).
+    fn load_differs(
+        self,
+        db: &SeqDb,
+        texts: LookupTexts,
+        (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
+        holder: (u32, &[i32]),
+        program: &str,
+    ) -> Result<bool> {
+        if !db.taxdb_found() {
+            return Ok(false);
+        }
+        Ok(match prefetch_load(db, ordinal, subject, program)? {
+            Some((blob, own)) => self.differ(db, texts, [(blob, &own[..]), holder]),
+            // LOSAT's prefetch refuses the subject: the static answer.
+            None => texts.differ(&subject.volume_taxids(), holder.1),
+        })
     }
 
     /// Whether the texts of the taxonomy database of `db` (whose texts are `texts`) that LOSAT's
@@ -4797,9 +4801,9 @@ impl<'d> ShownHolders<'d> {
     /// refuse a subject though NCBI never reads it; a generated id refuses every BLASTX table
     /// (`report::query_bioseq::FoundWriters::generated_effect`). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
-    /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
-    /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's
-    /// load writes them where the subject's would not), a subject that the scope of some query
+    /// with a UTF8String or a taxonomy database whose texts of NCBI's load of the holder can differ
+    /// from those of LOSAT's prefetch load of the subject (`PrefetchLookups::load_differs`, the
+    /// shared check's question, with the run's lookups `lookups`), a subject that the scope of some query
     /// of the call that reports it finds by a generated id and that of another does not
     /// (`finds.generated`: NCBI writes the found query's record, which `check` lets through only
     /// as the subject's own, in the first's batch and the holder's in the other's) where a report
@@ -4867,18 +4871,17 @@ impl<'d> ShownHolders<'d> {
         }
         let texts = *self.texts.get_or_init(|| LookupTexts::of(self.db));
         // LOSAT's prefetch writes the texts of its own load of the subject, which can be another
-        // sequence's (`prefetch_load`; review 1 of RG-D bp-taxgate, H1): that one's lookups then.
-        let other = record.volume_taxids();
-        let (written, own) = match prefetch_load(self.db, ordinal, subject, self.program)? {
-            Some((blob, taxids)) if blob != ordinal => (true, (blob, taxids)),
-            _ => (
-                texts.written_at([subject, &record]),
-                (ordinal, subject.volume_taxids()),
-            ),
-        };
-        let held = [(own.0, &own.1[..]), (holder.ordinal(), &other[..])];
+        // sequence's or nothing (`prefetch_load`; review 1 of RG-D bp-taxgate, H1), NCBI's those
+        // of the holder's: the shared check's question (line DBID item pcnc, review of session
+        // 5, F1: no text where no taxonomy database is found).
         let lookups = self.lookups.of_batch(loads.prefetched_batch(key));
-        if written && !lookups.same_texts(self.db, texts, held) {
+        if lookups.load_differs(
+            self.db,
+            texts,
+            (ordinal, subject),
+            (holder.ordinal(), &record.volume_taxids()),
+            self.program,
+        )? {
             return Err(refuse(
                 "where the taxonomy database writes texts at its lookups (the holder's load writes them)",
             ));
@@ -7172,18 +7175,23 @@ impl TaxdbRun {
     /// Keeps what each volume's slot of the offset error's taxid holds as the prefetch of the
     /// query batch numbered `batch` begins (`VolumeLookups::before_prefetch`), for the checks
     /// after it of the subjects whose loads it gave ([`SlotsAt::BeforePrefetchOf`]). Nothing
-    /// without that error.
+    /// without that error. A number noted again keeps its first record: without a taxonomy cache
+    /// collision a slot that holds the taxid keeps it (`SlotHolds::Last`), so only a later record
+    /// could take a load that NCBI's order writes again (line DBID item pcnc, review of session 5,
+    /// F3).
     fn note_prefetch(&self, db: &SeqDb, batch: usize) {
         if self.prefetch_texts(db).offset_error_taxid.is_none() {
             return;
         }
-        let mut record = self.volume_lookups.lock().expect("the volume lookups");
-        let holds = record
-            .offset_slots
-            .iter()
-            .map(|(&volume, slot)| (volume, slot.holds))
-            .collect();
-        record.before_prefetch.insert(batch, holds);
+        let mut guard = self.volume_lookups.lock().expect("the volume lookups");
+        let record = &mut *guard;
+        record.before_prefetch.entry(batch).or_insert_with(|| {
+            record
+                .offset_slots
+                .iter()
+                .map(|(&volume, slot)| (volume, slot.holds))
+                .collect()
+        });
     }
 
     /// What the slot of the offset error's taxid holds in the volume `volume` in the record `at`:
@@ -11620,9 +11628,20 @@ pub(crate) fn check_prefetched_parsed(
     seen_by_scope: bool,
     program: &str,
 ) -> Result<()> {
-    // A subject whose Seq-align id every reporting query's scope finds loads nothing at the
+    // A subject whose Seq-align id every reporting query's scope finds loads nothing at NCBI's
     // prefetch (`ParsedSubject::prefetched_with_scope`): no other sequence takes its place, as
-    // `report::db_subject::HitLoads::load_seen` answers for the reports.
+    // `report::db_subject::HitLoads::load_seen` answers for the reports. That takes LOSAT's
+    // prefetch texts as NCBI's only where LOSAT's prefetch leaves the subject out by the same
+    // predicate (line DBID item pcnc, review of session 5, N1): BLASTX's `seen_by_scope` is
+    // `ParsedSubject::hidden_by_query` of its prefetch's scope, the predicate of the subjects that
+    // LOSAT's prefetch reads (`prefetched_subjects`); BLASTN's, TBLASTN's and TBLASTX's loads are
+    // `load_seen`'s (never `Shown` where seen); BLASTP's `prefetched_ranks` passes `false`.
+    // BLASTP's `check_prefetched` passes `QueryBioseqs::hides_ordinal` (`finds.every`), wider than
+    // `hidden_by_query` (which also needs the data loader's load of the id to give no Bioseq or
+    // throw), so its seen subject can be one whose texts LOSAT's prefetch still writes: it runs
+    // only without `taxdb.bti` on the search path, where no lookup writes a text and NCBI's
+    // prefetch, which finds the query, reads no holder to stop at. A caller with the taxonomy
+    // database passes its prefetch's predicate.
     let shown = match load {
         crate::report::db_subject::HitLoad::Shown(shown) if !seen_by_scope => Some(shown),
         _ => None,
@@ -11650,17 +11669,13 @@ pub(crate) fn check_prefetched_parsed(
             || (db.taxdb_found()
                 && match &other {
                     None => true,
-                    Some((holder, set)) => {
-                        let texts = LookupTexts::of(db);
-                        let held = defline_set_taxids(set);
-                        match prefetch_load(db, ordinal, subject, program)? {
-                            Some((blob, own)) => {
-                                lookups.differ(db, texts, [(blob, &own[..]), (*holder, &held[..])])
-                            }
-                            // LOSAT's prefetch refuses the subject: the static answer.
-                            None => texts.differ(&subject.volume_taxids(), &held),
-                        }
-                    }
+                    Some((holder, set)) => lookups.load_differs(
+                        db,
+                        LookupTexts::of(db),
+                        (ordinal, subject),
+                        (*holder, &defline_set_taxids(set)),
+                        program,
+                    )?,
                 });
         if differs {
             let reason = subject.shown_reason(shown);

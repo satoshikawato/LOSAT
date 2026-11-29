@@ -478,6 +478,17 @@ fn failed_piece(
     None
 }
 
+/// Whether NCBI's insertions `pieces` of an object, from the start of a stream with NCBI's buffer
+/// `stdio` whose device took its first `landed` bytes, make a write of the device that fails
+/// inside the object (`failed_piece`): an object stream's `write fault` before its `Close`, which
+/// a masking program's `~CObjectOStream` turns into NCBI's abort; else only the `Close`'s flush
+/// fails (`close_failure_posts`). NCBI BLAST+ 2.17.0 on `/dev/full` (line WW item WW4f): an
+/// `-out` file's buffer writes from an object of 8,191 bytes; standard output's (4,096 bytes)
+/// from 4,096 bytes of ASN.1 binary or XML and 4,097 of ASN.1 text.
+pub(crate) fn object_write_fails(stdio: NcbiStdio, pieces: &[usize], landed: u64) -> bool {
+    failed_piece(NcbiBuffer::new(stdio), 0, pieces, landed).is_some()
+}
+
 impl Core {
     /// Whether NCBI's writes of the region being written may be made later (`Site::defers`).
     fn defers(&self) -> bool {
@@ -1528,6 +1539,17 @@ impl ReportStream {
         let mut core = lock(&self.0);
         core.sync()?;
         Ok(core.bad)
+    }
+
+    /// Whether NCBI's insertions `pieces` of an object (its object stream's buffer writes), the
+    /// first bytes of this stream, make a write of the device that fails inside the object: the
+    /// object stream's `write fault`, before its `Close` (`object_write_fails`).
+    pub(crate) fn object_write_fails(&self, pieces: &[usize]) -> bool {
+        let core = lock(&self.0);
+        let stdio = core
+            .buffer
+            .map_or(NcbiStdio::File, |buffer| buffer.stream());
+        object_write_fails(stdio, pieces, core.landed)
     }
 
     /// Whether a write met a closed pipe (`tool_file`).
@@ -2706,8 +2728,9 @@ fn side_file_failure(
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:893-896
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:367-402
 fn object_stream_error(program: &str, position: usize, detail: &str) -> String {
+    let tag = post_tag(program);
     format!(
-        "Error: (802.5) [{program}] CObjectOStream: error at byte {position}: stack is empty: \
+        "Error: (802.5) {tag}CObjectOStream: error at byte {position}: stack is empty: \
          {detail}\n"
     )
 }
@@ -2722,17 +2745,16 @@ fn write_fault_post(program: &str, position: usize) -> Vec<u8> {
 // NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:899-907
 // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-354, :385-395
 /// The four posts of `~CObjectOStream::Close` whose flush of a file failed (`CIOException::eFlush`),
-/// in LOSAT's words (`crate::wording::losat_bytes`: without the exceptions' classes and codes,
+/// each after `post_tag(program)` (none for the masking programs, which pass `""`), in LOSAT's words (`crate::wording::losat_bytes`: without the exceptions' classes and codes,
 /// `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES` exception 12).
-fn close_failure_posts(program: &str, position: usize) -> [Vec<u8>; 4] {
+pub(crate) fn close_failure_posts(program: &str, position: usize) -> [Vec<u8>; 4] {
+    let tag = post_tag(program);
     let lines = [
         object_stream_error(program, position, "cannot close output stream"),
-        format!("Error: ({FLUSH_FAILED}) [{program}] COStreamBuffer::Flush: failed\n"),
+        format!("Error: ({FLUSH_FAILED}) {tag}COStreamBuffer::Flush: failed\n"),
+        format!("Error: ({SERIAL_IO_ERROR}) {tag}byte {position}: cannot close output stream\n"),
         format!(
-            "Error: ({SERIAL_IO_ERROR}) [{program}] byte {position}: cannot close output stream\n"
-        ),
-        format!(
-            "Error: (802.4) [{program}] Cannot close serializing output stream \
+            "Error: (802.4) {tag}Cannot close serializing output stream \
              ({SERIAL_IO_ERROR}) byte {position}: cannot close output stream\n"
         ),
     ];

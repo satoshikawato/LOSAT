@@ -601,6 +601,24 @@ pub(crate) fn is_id_char(c: u8) -> bool {
     ID_CHARS[usize::from(c)]
 }
 
+/// The value of each hex digit (`GetHexChar`), 0xff for any other byte: one load per digit in
+/// the runs of an OCTET STRING.
+static HEX_DIGITS: [u8; 256] = {
+    let mut table = [0xff; 256];
+    let mut c = 0;
+    while c < 256 {
+        let b = c as u8;
+        table[c] = match b {
+            b'0'..=b'9' => b - b'0',
+            b'A'..=b'F' => b - b'A' + 10,
+            b'a'..=b'f' => b - b'a' + 10,
+            _ => 0xff,
+        };
+        c += 1;
+    }
+    table
+};
+
 /// The bytes of [`is_id_char`], as one load per byte in the scans of identifiers.
 static ID_CHARS: [bool; 256] = {
     let mut table = [false; 256];
@@ -1891,14 +1909,42 @@ impl<S: AsnSource> Reader<S> {
         let mut out = Vec::new();
         let mut high: Option<u8> = None;
         loop {
+            // The hex digits kept from `pos` on, up to the next multiple of 1 KiB (where the
+            // bytes before are released), are taken as one run.
+            let rest = self.src.rest(self.pos);
+            let run = &rest[..rest.len().min(0x400 - (self.pos & 0x3ff))];
+            let n = run
+                .iter()
+                .position(|&c| HEX_DIGITS[usize::from(c)] > 0xf)
+                .unwrap_or(run.len());
+            if n > 0 {
+                let mut digits = &run[..n];
+                if let Some(h) = high.take() {
+                    out.push((h << 4) | HEX_DIGITS[usize::from(digits[0])]);
+                    digits = &digits[1..];
+                }
+                let pairs = digits.chunks_exact(2);
+                if let [c] = pairs.remainder() {
+                    high = Some(HEX_DIGITS[usize::from(*c)]);
+                }
+                out.extend(pairs.map(|pair| {
+                    (HEX_DIGITS[usize::from(pair[0])] << 4) | HEX_DIGITS[usize::from(pair[1])]
+                }));
+                self.pos += n;
+                if self.pos & 0x3ff == 0 {
+                    self.src.release_before(self.pos);
+                }
+                continue;
+            }
             let Some(c) = self.src.byte_at(self.pos) else {
                 return Err(self.end_of_text());
             };
+            if HEX_DIGITS[usize::from(c)] <= 0xf {
+                // A digit that was not kept yet: it is now.
+                continue;
+            }
             self.pos += 1;
-            let digit = match c {
-                b'0'..=b'9' => c - b'0',
-                b'A'..=b'F' => c - b'A' + 10,
-                b'a'..=b'f' => c - b'a' + 10,
+            match c {
                 b'\'' => break,
                 b'\r' | b'\n' => {
                     self.skip_end_of_line(c);
@@ -1912,13 +1958,6 @@ impl<S: AsnSource> Reader<S> {
                         format!("bad char in octet string: #{}", c as i8),
                     ));
                 }
-            };
-            if self.pos & 0x3ff == 0 {
-                self.src.release_before(self.pos);
-            }
-            match high.take() {
-                Some(h) => out.push((h << 4) | digit),
-                None => high = Some(digit),
             }
         }
         if let Some(h) = high {

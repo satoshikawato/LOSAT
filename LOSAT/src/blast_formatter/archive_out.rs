@@ -592,11 +592,11 @@ fn located_endpoint<'a>(
         queries,
         ARCHIVE_FORMATS,
     )? {
-        tabular::Located::Found(entries) => entries,
-        tabular::Located::Elsewhere { local: false } => return Err(Refusal::SeqLocQuery.into()),
-        tabular::Located::Elsewhere { local: true } => {
+        tabular::Located::Found(entries) if !entries.iter().all(tabular::QueryEntry::found) => {
             return Err(Refusal::Undecided(tabular::LOCAL_ELSEWHERE).into())
         }
+        tabular::Located::Found(entries) => entries,
+        tabular::Located::Elsewhere => return Err(Refusal::SeqLocQuery.into()),
     };
     // The loads in order, each at the scope's places after the loads before it (the scope of one
     // object, as the tabular formats' `Subjects::readers`).

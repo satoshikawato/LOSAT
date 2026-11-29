@@ -68,7 +68,12 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   8e-9 whose search stays inside Int4, in outfmt 7, which prints neither Lambda; exception 8: a cutoff quotient
   past the range of a double, with the near `-evalue 1e-200` whose quotient stays finite; exception 37: DELTABLAST
   `-query_loc` with a range whose domain hits NCBI writes past its alignment of conserved domains, where NCBI
-  crashes, with the near input the range's letters as a query of their own, in fields that read no query letter).
+  crashes, with the near input the range's letters as a query of their own, in fields that read no query letter;
+  exception 40 (Q-BANK, rows `db.xs.*.qbank.C.6`): the compressed lookup table of a query batch that needs more than 1024
+  overflow banks, past which NCBI writes outside its array of bank pointers and crashes (SIGABRT, exit 134), with the
+  near row the same file with `BATCH_SIZE=1`, each query's table fitting in NCBI's banks: LOSAT searches to the end and
+  writes the bytes NCBI writes with `BATCH_SIZE=1`; the rows `db.xs.*.qbank.S.6`, whose one query needs exactly 1025 banks
+  and which NCBI survives, are plain `ncbi` rows).
   The row has no frozen stdout or stderr of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns
   (`near_row`), and for a row with PSSM files (the same `files` kind as ROW_ID's) ROW_ID's `side_sha256` and frozen
   PSSM files under the row's own names (`copy_near_pssm`). ROW_ID is an `ncbi` row of the same outfmt without a

@@ -159,6 +159,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** `deltablast -query_loc` with a part that starts after the first letter, for a query whose last domain hit kept for the PSSM ends further into the record than the part is long. Other parts, those that start at 1 included, give NCBI's output.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### Organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id
+
+- **What you see.** LOSAT writes the rows of the definition lines before the first line without a Seq-id once per subject, with its first alignment's bit score and E-value (and writes nothing for the subject if its first definition line has no Seq-id). NCBI BLAST+ 2.17.0 repeats those rows once for every alignment (HSP) of that subject.
+- **When.** `-outfmt 18` (text and `-html`) in any search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`), only on a hand-edited database containing a sequence with a definition line that has no Seq-id (`makeblastdb` and `makeprofiledb` never write one), and only when that subject has two or more alignments (HSPs). When the subject has one alignment or its first line lacks a Seq-id, LOSAT and NCBI write the same bytes.
+- **Why.** NCBI stops walking a subject's definition lines with a null-pointer exception when it reaches a line without a Seq-id, and its exception handler skips recording the subject as already shown, so the next alignment of the same subject adds the earlier lines again. LOSAT stops at the same line and marks the subject as shown, matching NCBI's output when each subject has one alignment (`-max_hsps 1`).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 - **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash on the same files.
@@ -206,6 +213,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** A search at `-num_threads` 2 or more against a top-level alias file whose sole filter is `FIRST_OID`/`LAST_OID` ending inside a volume, when an OID at or past the range end in that volume has a damaged index entry (such as an ambiguity offset past the `.nsq` file). Ordinary undamaged databases give the same output in both tools.
 - **Why.** NCBI's multithreaded buffer fill reads the OID at the range end before comparing it with the end and, in volumes after the first, compares the volume-relative OID with the database-wide range end, reading past the range end as far as the chunk budget goes. LOSAT never reads at or past the range end.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 38.
+
+### Compressed lookup table that needs more than 1024 overflow banks
+
+- **What you see.** LOSAT searches to the end and writes NCBI's output where NCBI exits 0, and the output NCBI writes with `BATCH_SIZE=1` where NCBI crashes. NCBI BLAST+ 2.17.0 aborts (exit status 134, `malloc(): corrupted top size`) when a query batch's table needs more than 1024 overflow banks, and a table that needs exactly 1025 banks runs to its end only because the extra pointer lands in spare bytes of the allocator's block.
+- **When.** `blastp -task blastp-fast`, `blastx` and `tblastn` with a very low `-threshold` and a large `-word_size` (for example `-word_size 6 -threshold 0.1`), a few hundred query letters per batch (about 5 GB of memory in NCBI). With the default `-threshold` no search comes near the limit. Earlier LOSAT versions refused these searches (exit status 1).
+- **Why.** NCBI keeps the overflow cells of the table in banks of 209,710 cells that hang from an array of 1024 pointers and does not check the count. LOSAT takes as many banks as the words need. Where a batch needs more than 1024, NCBI's result is not defined; LOSAT writes the result of searching each query on its own table, which NCBI gives with `BATCH_SIZE=1`.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 40.
 
 ## Platforms
 

@@ -8,5 +8,5 @@
   hold, as NCBI BLAST+ 2.17.0 writes them: rows without the query's sequence, and NCBI BLAST+'s
   error with exit status 255 for the fields that NCBI BLAST+ cannot write without it. Before,
   such an archive was refused. Still refused by name, where NCBI BLAST+ follows a null pointer:
-  the fields `qcovs` (and `qcovus` of a BLASTN search) and the query frame of a TBLASTX alignment
-  on the query's minus strand.
+  the fields `qcovs` (and `qcovus` of a BLASTN search) and the query frame of a translated
+  alignment on the query's minus strand.

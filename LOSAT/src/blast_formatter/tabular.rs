@@ -406,10 +406,13 @@ pub(super) fn scope_index<'r>(bioseqs: impl IntoIterator<Item = Bioseq<'r>>) -> 
 /// `kSubjectsDataLoaderPriority`), so that a query Bioseq is found first.
 pub(super) struct ScopeBioseqs<'b, 'r> {
     pub(super) queries: &'b [QueryEntry<'r>],
-    /// The ids of the query Bioseqs of the request (none where the queries are locations).
+    /// The ids of the queries that are Bioseqs of the request (a query Bioseq, or the `-subject`
+    /// Bioseq of a query location), each at its query's index.
     pub(super) query_ids: ScopeIndex,
-    /// The ids of the database's Bioseqs of the queries given as locations.
-    located_ids: ScopeIndex,
+    /// The ids by which a row's query id finds each query, at its index: those of a query that
+    /// is a Bioseq of the request, the database Bioseq's of a query location that the database
+    /// holds, and the Seq-id of a location that no place holds (`QueryEntry::unresolved`).
+    row_ids: ScopeIndex,
     pub(super) subjects: &'b [Bioseq<'r>],
     pub(super) subject_ids: ScopeIndex,
 }
@@ -420,36 +423,43 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         queries: &'b [QueryEntry<'r>],
         subjects: &'b [Bioseq<'r>],
     ) -> ScopeBioseqs<'b, 'r> {
-        let mut located_ids = ScopeIndex::default();
+        let mut query_ids = ScopeIndex::default();
+        let mut row_ids = ScopeIndex::default();
         for (at, query) in queries.iter().enumerate() {
-            for id in &query.located_ids {
-                located_ids.add(at, id);
+            match query.bioseq() {
+                Some(bioseq) => {
+                    for id in bioseq.ids() {
+                        query_ids.add(at, id);
+                        row_ids.add(at, id);
+                    }
+                }
+                None => {
+                    for id in &query.located_ids {
+                        row_ids.add(at, id);
+                    }
+                }
             }
         }
         ScopeBioseqs {
             queries,
-            query_ids: scope_index(queries.iter().filter_map(QueryEntry::bioseq)),
-            located_ids,
+            query_ids,
+            row_ids,
             subjects,
             subject_ids: scope_index(subjects.iter().copied()),
         }
     }
 
-    /// The query Bioseqs of the request that NCBI's scope finds for `id`, in order (none where
-    /// the queries are locations, which only the database's loader gives).
+    /// The queries that are Bioseqs of the request (`query_ids`) that NCBI's scope finds for
+    /// `id`, in order (none for a query location that the database holds, which only the
+    /// database's loader gives, or that no place holds).
     pub(super) fn queries_holding(&self, id: &ParsedSeqId) -> Vec<usize> {
         self.query_ids.finds(id)
     }
 
-    /// The queries whose Bioseq the scope gives for a row's query id `id`: the request's query
-    /// Bioseqs that NCBI's scope finds for it, or where the queries are locations those whose
-    /// database Bioseq it finds.
+    /// The queries whose sequence the scope gives for a row's query id `id` (`row_ids`), in
+    /// order: each query at its own index, whatever the other queries of a `seq-loc-list` are.
     fn row_queries(&self, id: &ParsedSeqId) -> Vec<usize> {
-        if self.queries.iter().any(|query| query.bioseq().is_none()) {
-            self.located_ids.finds(id)
-        } else {
-            self.queries_holding(id)
-        }
+        self.row_ids.finds(id)
     }
 
     /// The `-subject` Bioseqs that NCBI's scope finds for `id`, in order.

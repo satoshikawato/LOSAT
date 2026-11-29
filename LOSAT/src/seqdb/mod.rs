@@ -1699,10 +1699,8 @@ impl SeqDb {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
                 // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
                 // list in its constructor only where the alias files make it scan the totals.
-                let reopened = self.reopen_cerr();
-                if reopened.at_open {
-                    self.name_cerr.extend(reopened.lines.iter().cloned());
-                }
+                let lines = self.reopen_cerr().lines_if(false);
+                self.name_cerr.extend(lines);
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
                 // unless its alias files make it scan the totals too, where the build of its OID

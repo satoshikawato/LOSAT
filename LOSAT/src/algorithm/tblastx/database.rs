@@ -1129,12 +1129,55 @@ pub(crate) fn parsed_shown(
     }
 }
 
+/// The length and, where a report reads letters (`stores`), the store of database sequence
+/// `ordinal`, whose letters and length the reports of a subject read (`reported_subjects`: the
+/// subject's own, or the holder whose record NCBI writes for it): the call's reads
+/// (`read_reported`, `read_reported_lengths`: the sequences that its batches report), else, where a
+/// report reads letters and given `stream`, a read of it now, as those read it: a holder that only a
+/// query batch before reported, where each batch's reports are a call of their own whose reads the
+/// loop drops after it (`report_stream`; NCBI reads the holder by its ordinal id in any batch, as
+/// `shared::ShownHolders::shown` does for the other programs).
+fn written_letters(
+    database: &TblastxDatabase,
+    (stores, read_lengths, stream): (
+        Option<&ReportedStores>,
+        &ReportedLengths,
+        Option<&XDbStream<'_>>,
+    ),
+    ordinal: u32,
+) -> Result<(u32, Option<ReportedStore>)> {
+    let unread = || {
+        format!(
+            "database sequence {} was not read",
+            database.db.oid(ordinal)
+        )
+    };
+    let fits =
+        |length: usize| u32::try_from(length).expect("a database sequence's length fits Int4");
+    match stores {
+        Some(stores) => {
+            let store = match stores.get(&ordinal) {
+                Some(store) => store.clone(),
+                None => ReportedStore::read(stream.with_context(unread)?, ordinal as usize)?,
+            };
+            Ok((fits(store.shown.len()), Some(store)))
+        }
+        // Without stores no report reads letters: every format is a field list, which is never
+        // streamed (`report_stream`), so its one call after the batches holds every length.
+        None => read_lengths
+            .get(&ordinal)
+            .map(|&length| (length, None))
+            .with_context(unread),
+    }
+}
+
 /// The reported database sequences of `ordered` (the reported hits of all query batches in
 /// report order, subjects named by ordinal id): the hits name them by rank from here on (the
 /// rank grows with the ordinal id, so every comparison that breaks a tie by the subject index
 /// gives the same order), and their records (`titles`, by ordinal id), lengths and,
 /// when a report reads letters, stores (`stores`, `read_reported`, which give the lengths; else
-/// `lengths`, `read_reported_lengths`) are kept for the reports. A reported sequence whose stored title LOSAT does not
+/// `lengths`, `read_reported_lengths`; a holder that the call's batches do not report from
+/// `stream`, `written_letters`) are kept for the reports. A reported sequence whose stored title LOSAT does not
 /// report as NCBI does is LOSAT's refusal, and so is one with parsed Seq-ids that the reports
 /// `shown` (with the first format `format`, whose prefetch the batches ask) do not write as NCBI (`common::database::check_reported_parsed`, and with
 /// `shown.joined` `refuse_joined_hits`; where only the prefetch reads a subject, a batch whose
@@ -1149,8 +1192,11 @@ pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
     titles: &DatabaseTitles,
     ordered: &mut [TblastxHsp],
-    stores: Option<&ReportedStores>,
-    read_lengths: &ReportedLengths,
+    (stores, read_lengths, stream): (
+        Option<&ReportedStores>,
+        &ReportedLengths,
+        Option<&XDbStream<'_>>,
+    ),
     (shown, format): (ParsedShown, shared::PrefetchFormat),
     (after, pairwise): (
         crate::report::db_subject::FormatThrow,
@@ -1272,24 +1318,15 @@ pub(crate) fn reported_subjects(
                 written.record.first_title().to_vec()
             }
         };
-        lengths.push(match stores {
-            Some(stores) => {
-                let store = stores.get(&read_ordinal).with_context(|| {
-                    format!(
-                        "database sequence {} was not read",
-                        database.db.oid(read_ordinal)
-                    )
-                })?;
-                kept.push(store.clone());
-                u32::try_from(store.shown.len()).expect("a database sequence's length fits Int4")
-            }
-            None => *read_lengths.get(&read_ordinal).with_context(|| {
-                format!(
-                    "database sequence {} was not read",
-                    database.db.oid(read_ordinal)
-                )
-            })?,
-        });
+        // A holder that the call's batches do not report is read from the stream.
+        let holder_stream = stream.filter(|_| read_ordinal != ordinal);
+        let (length, store) = written_letters(
+            database,
+            (stores, read_lengths, holder_stream),
+            read_ordinal,
+        )?;
+        lengths.push(length);
+        kept.extend(store);
         records.push(FastaRecord {
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID
             // (line DI-8).

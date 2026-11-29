@@ -1,0 +1,75 @@
+{
+  "status": "pass",
+  "scope": "Synthetic verifier checks only. Base formal/native/WASI/refined checks preceded the auxiliary-only schema revision; the revision additionally verifies explicit commit selection, full runtime source proof, exact unit names, and four invalid-evidence cases. No search or benchmark executed.",
+  "script_sha256": "5e7410ddc41288de27f5a9e47bf9802ee18f36ab6b89cd719215b619097e186d",
+  "checks": [
+    {
+      "name": "synthetic_formal_valid_73_records",
+      "status": "pass",
+      "checks": 2530
+    },
+    {
+      "name": "reject_tampered_summary_median",
+      "status": "pass"
+    },
+    {
+      "name": "reject_duplicate_or_missing_trial",
+      "status": "pass"
+    },
+    {
+      "name": "synthetic_refined_nested_not_double_counted",
+      "status": "pass",
+      "checks": 61
+    },
+    {
+      "name": "reject_overlapping_block_coverage",
+      "status": "pass"
+    },
+    {
+      "name": "reject_duplicate_raw_cache_counter",
+      "status": "pass"
+    },
+    {
+      "name": "synthetic_native_valid_schema",
+      "status": "pass",
+      "checks": 111
+    },
+    {
+      "name": "reject_native_wrong_unit_count",
+      "status": "pass"
+    },
+    {
+      "name": "synthetic_wasm_valid_schema",
+      "status": "pass",
+      "checks": 126
+    },
+    {
+      "name": "reject_wasm_wrong_unit_count",
+      "status": "pass"
+    }
+  ],
+  "previous_script_sha256": "9cc367bd35883dcd99af68cc12b65c6430864ecd237e288cf3d215f37ad59fab",
+  "auxiliary_revision_checks": [
+    {
+      "name": "explicit_aux_commit_valid_with_full_source_proof_and_exact_units",
+      "status": "pass",
+      "checks": 226
+    },
+    {
+      "name": "reject_different_aux_commit_without_explicit_argument",
+      "status": "pass"
+    },
+    {
+      "name": "reject_runtime_tree_mismatch_even_with_same_selected_files",
+      "status": "pass"
+    },
+    {
+      "name": "reject_formal_to_auxiliary_source_hash_mismatch",
+      "status": "pass"
+    },
+    {
+      "name": "reject_missing_source_equivalence_proof",
+      "status": "pass"
+    }
+  ]
+}

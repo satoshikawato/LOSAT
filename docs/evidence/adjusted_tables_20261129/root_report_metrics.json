@@ -1,0 +1,833 @@
+{
+  "scope": "root recalculation from original measured raw; auxiliary gates not included",
+  "raw_sha256": "f67bcbf079254f0f221dc6e68dc2d36f23eeb55cd37ff4a5a97e2ad2481a8824",
+  "rows": [
+    {
+      "case": "ecoli-self-blastp",
+      "engine": "baseline",
+      "wall_seconds": {
+        "samples": [
+          27.33970748799993,
+          27.378698018999785,
+          27.25324911000007
+        ],
+        "median": 27.33970748799993,
+        "min": 27.25324911000007,
+        "max": 27.378698018999785
+      },
+      "max_rss_kib": {
+        "samples": [
+          92900,
+          92844,
+          93012
+        ],
+        "median": 92900,
+        "min": 92844,
+        "max": 93012
+      },
+      "user_seconds": {
+        "samples": [
+          27.04,
+          27.06,
+          26.96
+        ],
+        "median": 27.04,
+        "min": 26.96,
+        "max": 27.06
+      },
+      "system_seconds": {
+        "samples": [
+          0.29,
+          0.3,
+          0.28
+        ],
+        "median": 0.29,
+        "min": 0.28,
+        "max": 0.3
+      },
+      "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+      "output_lines": 65690
+    },
+    {
+      "case": "ecoli-self-blastp",
+      "engine": "candidate-off",
+      "wall_seconds": {
+        "samples": [
+          27.361442070000066,
+          27.274237946000085,
+          27.29747608200023
+        ],
+        "median": 27.29747608200023,
+        "min": 27.274237946000085,
+        "max": 27.361442070000066
+      },
+      "max_rss_kib": {
+        "samples": [
+          93068,
+          93132,
+          93040
+        ],
+        "median": 93068,
+        "min": 93040,
+        "max": 93132
+      },
+      "user_seconds": {
+        "samples": [
+          27.04,
+          26.96,
+          26.97
+        ],
+        "median": 26.97,
+        "min": 26.96,
+        "max": 27.04
+      },
+      "system_seconds": {
+        "samples": [
+          0.3,
+          0.3,
+          0.31
+        ],
+        "median": 0.3,
+        "min": 0.3,
+        "max": 0.31
+      },
+      "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+      "output_lines": 65690
+    },
+    {
+      "case": "ecoli-self-blastp",
+      "engine": "candidate-on",
+      "wall_seconds": {
+        "samples": [
+          27.554086492999886,
+          27.548380536999957,
+          27.520429235999927
+        ],
+        "median": 27.548380536999957,
+        "min": 27.520429235999927,
+        "max": 27.554086492999886
+      },
+      "max_rss_kib": {
+        "samples": [
+          92684,
+          92820,
+          93136
+        ],
+        "median": 92820,
+        "min": 92684,
+        "max": 93136
+      },
+      "user_seconds": {
+        "samples": [
+          27.27,
+          27.24,
+          27.24
+        ],
+        "median": 27.24,
+        "min": 27.24,
+        "max": 27.27
+      },
+      "system_seconds": {
+        "samples": [
+          0.27,
+          0.3,
+          0.27
+        ],
+        "median": 0.27,
+        "min": 0.27,
+        "max": 0.3
+      },
+      "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+      "output_lines": 65690
+    },
+    {
+      "case": "ecoli-self-blastp",
+      "engine": "diamond-default",
+      "wall_seconds": {
+        "samples": [
+          2.129997645000003,
+          2.1304941450002843,
+          2.1328411549998236
+        ],
+        "median": 2.1304941450002843,
+        "min": 2.129997645000003,
+        "max": 2.1328411549998236
+      },
+      "max_rss_kib": {
+        "samples": [
+          21044,
+          21100,
+          21152
+        ],
+        "median": 21100,
+        "min": 21044,
+        "max": 21152
+      },
+      "user_seconds": {
+        "samples": [
+          2.09,
+          2.1,
+          2.1
+        ],
+        "median": 2.1,
+        "min": 2.09,
+        "max": 2.1
+      },
+      "system_seconds": {
+        "samples": [
+          0.03,
+          0.02,
+          0.02
+        ],
+        "median": 0.02,
+        "min": 0.02,
+        "max": 0.03
+      },
+      "output_sha256": "ffe1833ae3e72908348de120a96a39bfc6569f8283b8ac1b4d1a1598d2db99c2",
+      "output_lines": 9005
+    },
+    {
+      "case": "ecoli-self-blastp",
+      "engine": "diamond-sensitive",
+      "wall_seconds": {
+        "samples": [
+          9.281557482000153,
+          9.319049450999955,
+          9.308199048000006
+        ],
+        "median": 9.308199048000006,
+        "min": 9.281557482000153,
+        "max": 9.319049450999955
+      },
+      "max_rss_kib": {
+        "samples": [
+          24556,
+          24624,
+          24564
+        ],
+        "median": 24564,
+        "min": 24556,
+        "max": 24624
+      },
+      "user_seconds": {
+        "samples": [
+          9.22,
+          9.25,
+          9.24
+        ],
+        "median": 9.24,
+        "min": 9.22,
+        "max": 9.25
+      },
+      "system_seconds": {
+        "samples": [
+          0.05,
+          0.05,
+          0.05
+        ],
+        "median": 0.05,
+        "min": 0.05,
+        "max": 0.05
+      },
+      "output_sha256": "4538e37e32614bec204fd5854e213502f98be782a04d9454230b113cedc98646",
+      "output_lines": 18779
+    },
+    {
+      "case": "viral-blastp",
+      "engine": "baseline",
+      "wall_seconds": {
+        "samples": [
+          1.6809025410000231,
+          1.6747131429999627,
+          1.688231445999918
+        ],
+        "median": 1.6809025410000231,
+        "min": 1.6747131429999627,
+        "max": 1.688231445999918
+      },
+      "max_rss_kib": {
+        "samples": [
+          27692,
+          27604,
+          27700
+        ],
+        "median": 27692,
+        "min": 27604,
+        "max": 27700
+      },
+      "user_seconds": {
+        "samples": [
+          1.66,
+          1.66,
+          1.67
+        ],
+        "median": 1.66,
+        "min": 1.66,
+        "max": 1.67
+      },
+      "system_seconds": {
+        "samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.01,
+        "max": 0.01
+      },
+      "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+      "output_lines": 843
+    },
+    {
+      "case": "viral-blastp",
+      "engine": "candidate-off",
+      "wall_seconds": {
+        "samples": [
+          1.684154264999961,
+          1.6861613989999569,
+          1.6899582700000337
+        ],
+        "median": 1.6861613989999569,
+        "min": 1.684154264999961,
+        "max": 1.6899582700000337
+      },
+      "max_rss_kib": {
+        "samples": [
+          27804,
+          27808,
+          27752
+        ],
+        "median": 27804,
+        "min": 27752,
+        "max": 27808
+      },
+      "user_seconds": {
+        "samples": [
+          1.66,
+          1.67,
+          1.67
+        ],
+        "median": 1.67,
+        "min": 1.66,
+        "max": 1.67
+      },
+      "system_seconds": {
+        "samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.01,
+        "max": 0.01
+      },
+      "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+      "output_lines": 843
+    },
+    {
+      "case": "viral-blastp",
+      "engine": "candidate-on",
+      "wall_seconds": {
+        "samples": [
+          1.6755351049998808,
+          1.6777228129999457,
+          1.6798891470000399
+        ],
+        "median": 1.6777228129999457,
+        "min": 1.6755351049998808,
+        "max": 1.6798891470000399
+      },
+      "max_rss_kib": {
+        "samples": [
+          27848,
+          27836,
+          27676
+        ],
+        "median": 27836,
+        "min": 27676,
+        "max": 27848
+      },
+      "user_seconds": {
+        "samples": [
+          1.66,
+          1.66,
+          1.66
+        ],
+        "median": 1.66,
+        "min": 1.66,
+        "max": 1.66
+      },
+      "system_seconds": {
+        "samples": [
+          0.0,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.0,
+        "max": 0.01
+      },
+      "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+      "output_lines": 843
+    },
+    {
+      "case": "viral-blastx",
+      "engine": "baseline",
+      "wall_seconds": {
+        "samples": [
+          0.6119542960000217,
+          0.6120238959999824,
+          0.6146945610000785
+        ],
+        "median": 0.6120238959999824,
+        "min": 0.6119542960000217,
+        "max": 0.6146945610000785
+      },
+      "max_rss_kib": {
+        "samples": [
+          21788,
+          22252,
+          22196
+        ],
+        "median": 22196,
+        "min": 21788,
+        "max": 22252
+      },
+      "user_seconds": {
+        "samples": [
+          0.59,
+          0.59,
+          0.59
+        ],
+        "median": 0.59,
+        "min": 0.59,
+        "max": 0.59
+      },
+      "system_seconds": {
+        "samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.01,
+        "max": 0.01
+      },
+      "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+      "output_lines": 306
+    },
+    {
+      "case": "viral-blastx",
+      "engine": "candidate-off",
+      "wall_seconds": {
+        "samples": [
+          0.613625908999893,
+          0.6156410870000855,
+          0.615689341999996
+        ],
+        "median": 0.6156410870000855,
+        "min": 0.613625908999893,
+        "max": 0.615689341999996
+      },
+      "max_rss_kib": {
+        "samples": [
+          22200,
+          22248,
+          22072
+        ],
+        "median": 22200,
+        "min": 22072,
+        "max": 22248
+      },
+      "user_seconds": {
+        "samples": [
+          0.59,
+          0.59,
+          0.59
+        ],
+        "median": 0.59,
+        "min": 0.59,
+        "max": 0.59
+      },
+      "system_seconds": {
+        "samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.01,
+        "max": 0.01
+      },
+      "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+      "output_lines": 306
+    },
+    {
+      "case": "viral-blastx",
+      "engine": "candidate-on",
+      "wall_seconds": {
+        "samples": [
+          0.6177371229998698,
+          0.6200062349998916,
+          0.6193809569999758
+        ],
+        "median": 0.6193809569999758,
+        "min": 0.6177371229998698,
+        "max": 0.6200062349998916
+      },
+      "max_rss_kib": {
+        "samples": [
+          22792,
+          19916,
+          22740
+        ],
+        "median": 22740,
+        "min": 19916,
+        "max": 22792
+      },
+      "user_seconds": {
+        "samples": [
+          0.59,
+          0.6,
+          0.6
+        ],
+        "median": 0.6,
+        "min": 0.59,
+        "max": 0.6
+      },
+      "system_seconds": {
+        "samples": [
+          0.02,
+          0.01,
+          0.01
+        ],
+        "median": 0.01,
+        "min": 0.01,
+        "max": 0.02
+      },
+      "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+      "output_lines": 306
+    },
+    {
+      "case": "viral-tblastn",
+      "engine": "baseline",
+      "wall_seconds": {
+        "samples": [
+          0.6667816399999538,
+          0.6653228589998434,
+          0.6648913510000511
+        ],
+        "median": 0.6653228589998434,
+        "min": 0.6648913510000511,
+        "max": 0.6667816399999538
+      },
+      "max_rss_kib": {
+        "samples": [
+          19552,
+          19188,
+          19456
+        ],
+        "median": 19456,
+        "min": 19188,
+        "max": 19552
+      },
+      "user_seconds": {
+        "samples": [
+          0.65,
+          0.65,
+          0.65
+        ],
+        "median": 0.65,
+        "min": 0.65,
+        "max": 0.65
+      },
+      "system_seconds": {
+        "samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+      "output_lines": 623
+    },
+    {
+      "case": "viral-tblastn",
+      "engine": "candidate-off",
+      "wall_seconds": {
+        "samples": [
+          0.671164127999873,
+          0.6691835659999015,
+          0.6717519510000329
+        ],
+        "median": 0.671164127999873,
+        "min": 0.6691835659999015,
+        "max": 0.6717519510000329
+      },
+      "max_rss_kib": {
+        "samples": [
+          19444,
+          19340,
+          19224
+        ],
+        "median": 19340,
+        "min": 19224,
+        "max": 19444
+      },
+      "user_seconds": {
+        "samples": [
+          0.66,
+          0.66,
+          0.66
+        ],
+        "median": 0.66,
+        "min": 0.66,
+        "max": 0.66
+      },
+      "system_seconds": {
+        "samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+      "output_lines": 623
+    },
+    {
+      "case": "viral-tblastn",
+      "engine": "candidate-on",
+      "wall_seconds": {
+        "samples": [
+          0.6920150240000567,
+          0.6780709869999555,
+          0.677237931000036
+        ],
+        "median": 0.6780709869999555,
+        "min": 0.677237931000036,
+        "max": 0.6920150240000567
+      },
+      "max_rss_kib": {
+        "samples": [
+          19324,
+          19032,
+          17808
+        ],
+        "median": 19032,
+        "min": 17808,
+        "max": 19324
+      },
+      "user_seconds": {
+        "samples": [
+          0.68,
+          0.67,
+          0.67
+        ],
+        "median": 0.67,
+        "min": 0.67,
+        "max": 0.68
+      },
+      "system_seconds": {
+        "samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "median": 0.0,
+        "min": 0.0,
+        "max": 0.0
+      },
+      "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+      "output_lines": 623
+    },
+    {
+      "case": "viral-tblastx",
+      "engine": "baseline",
+      "wall_seconds": {
+        "samples": [
+          1.5322268019999683,
+          1.5338083759997971,
+          1.6056265960000928
+        ],
+        "median": 1.5338083759997971,
+        "min": 1.5322268019999683,
+        "max": 1.6056265960000928
+      },
+      "max_rss_kib": {
+        "samples": [
+          48964,
+          47672,
+          49376
+        ],
+        "median": 48964,
+        "min": 47672,
+        "max": 49376
+      },
+      "user_seconds": {
+        "samples": [
+          1.5,
+          1.49,
+          1.57
+        ],
+        "median": 1.5,
+        "min": 1.49,
+        "max": 1.57
+      },
+      "system_seconds": {
+        "samples": [
+          0.02,
+          0.03,
+          0.03
+        ],
+        "median": 0.03,
+        "min": 0.02,
+        "max": 0.03
+      },
+      "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+      "output_lines": 12485
+    },
+    {
+      "case": "viral-tblastx",
+      "engine": "candidate-off",
+      "wall_seconds": {
+        "samples": [
+          1.5370988459999353,
+          1.537257313000282,
+          1.6038446410002507
+        ],
+        "median": 1.537257313000282,
+        "min": 1.5370988459999353,
+        "max": 1.6038446410002507
+      },
+      "max_rss_kib": {
+        "samples": [
+          49352,
+          49408,
+          49328
+        ],
+        "median": 49352,
+        "min": 49328,
+        "max": 49408
+      },
+      "user_seconds": {
+        "samples": [
+          1.49,
+          1.5,
+          1.56
+        ],
+        "median": 1.5,
+        "min": 1.49,
+        "max": 1.56
+      },
+      "system_seconds": {
+        "samples": [
+          0.03,
+          0.03,
+          0.04
+        ],
+        "median": 0.03,
+        "min": 0.03,
+        "max": 0.04
+      },
+      "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+      "output_lines": 12485
+    },
+    {
+      "case": "viral-tblastx",
+      "engine": "candidate-on",
+      "wall_seconds": {
+        "samples": [
+          1.5383561399999053,
+          1.5364994430001389,
+          1.539513887999874
+        ],
+        "median": 1.5383561399999053,
+        "min": 1.5364994430001389,
+        "max": 1.539513887999874
+      },
+      "max_rss_kib": {
+        "samples": [
+          49256,
+          49572,
+          49260
+        ],
+        "median": 49260,
+        "min": 49256,
+        "max": 49572
+      },
+      "user_seconds": {
+        "samples": [
+          1.5,
+          1.49,
+          1.5
+        ],
+        "median": 1.5,
+        "min": 1.49,
+        "max": 1.5
+      },
+      "system_seconds": {
+        "samples": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "median": 0.03,
+        "min": 0.03,
+        "max": 0.03
+      },
+      "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+      "output_lines": 12485
+    }
+  ],
+  "effects": {
+    "ecoli-self-blastp": {
+      "off_div_on_speedup": 0.9908922248746078,
+      "on_vs_off_time_percent": 0.9191489141560982,
+      "baseline_div_on_speedup": 0.992425215387171
+    },
+    "viral-blastp": {
+      "off_div_on_speedup": 1.0050297855728159,
+      "on_vs_off_time_percent": -0.5004613440336092,
+      "baseline_div_on_speedup": 1.0018952642089856
+    },
+    "viral-blastx": {
+      "off_div_on_speedup": 0.9939619228560002,
+      "on_vs_off_time_percent": 0.6074756995368968,
+      "baseline_div_on_speedup": 0.9881219128278856
+    },
+    "viral-tblastn": {
+      "off_div_on_speedup": 0.9898139588147827,
+      "on_vs_off_time_percent": 1.0290864353351914,
+      "baseline_div_on_speedup": 0.9811994197591102
+    },
+    "viral-tblastx": {
+      "off_div_on_speedup": 0.999285713515192,
+      "on_vs_off_time_percent": 0.07147970546834692,
+      "baseline_div_on_speedup": 0.9970437508702579
+    }
+  },
+  "profile": {
+    "denominator": "refined common.since_start only",
+    "T": 27.197,
+    "lookup": 0.583,
+    "preliminary_inclusive": 14.645000000000001,
+    "scan_ungapped_inside_preliminary": 11.368,
+    "preliminary_gapped_inside_preliminary": 2.756,
+    "preliminary_remainder": 0.5210000000000012,
+    "kappa_redo": 11.672,
+    "finalize": 0.054,
+    "output": 0.15,
+    "other": 0.09299999999999883,
+    "scan_fraction_percent": 41.79872780086039,
+    "kappa_fraction_percent": 42.916498143177556,
+    "conditional_speedup_remove_scan": 1.7181755006633395,
+    "conditional_speedup_remove_all_preliminary_plus_lookup": 2.27228674074693,
+    "conditional_floor_seconds_remove_all_preliminary_plus_lookup": 11.968999999999998
+  }
+}

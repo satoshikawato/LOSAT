@@ -1,0 +1,119 @@
+{
+  "build_or_test_executed": false,
+  "changed_files": [
+    {
+      "after": {
+        "bytes": 14247,
+        "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+        "sha256": "2a25ccd6f1713107fefdfafaaf89cb2d24ba8b130737f2d09ef6f947a5c4a9cd"
+      },
+      "before": {
+        "bytes": 13341,
+        "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+        "sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc"
+      },
+      "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+    }
+  ],
+  "created_at_utc": "2026-11-29T06:48:05.912737+00:00",
+  "formatter_patch": {
+    "bytes": 4563,
+    "path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/results-candidate/native-gate/rustfmt.patch",
+    "sha256": "85c9ad84a14d8a3847063c9ea0307ac99aa0a40ed8f710f6c6273fba81584286",
+    "source_job_id": 141251439022,
+    "source_run_id": 46232574194
+  },
+  "gate": "Applied the exact CI formatter patch, reproduced its post-format hash, and checked all mirror hashes.",
+  "non_whitespace_bytes_identical": true,
+  "original_directory": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/candidate",
+  "original_files": [
+    {
+      "bytes": 533448,
+      "path": "LOSAT/src/algorithm/blastp/blast_engine.rs",
+      "sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea"
+    },
+    {
+      "bytes": 94436,
+      "path": "LOSAT/src/algorithm/blastp/gapalign.rs",
+      "sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0"
+    },
+    {
+      "bytes": 51327,
+      "path": "LOSAT/src/algorithm/blastp/gapalign_tests.rs",
+      "sha256": "86797776d05fe38e259907229da89b82de975109a83ba306c01650e9257bd113"
+    },
+    {
+      "bytes": 13341,
+      "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+      "sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc"
+    },
+    {
+      "bytes": 199478,
+      "path": "LOSAT/src/utils/xdrop_simd.rs",
+      "sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0"
+    },
+    {
+      "bytes": 55766,
+      "path": "LOSAT/src/utils/xdrop_simd_tests.rs",
+      "sha256": "04b6d07fa2d630735d408cf094da5185c3cce149bac757e285be9b8ffc8f4a01"
+    },
+    {
+      "bytes": 1980,
+      "path": "LOSAT/src/utils/xstats.rs",
+      "sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e"
+    },
+    {
+      "bytes": 870232,
+      "path": "docs/agents/diagnostics.md",
+      "sha256": "ab3bb6f5eb26d847f3e9a3a51df62faae9576f0c7b713b243aea99bab31e76b3"
+    }
+  ],
+  "original_mirror_unchanged": true,
+  "runtime_source_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+  "rustfmt_executed_locally": false,
+  "schema_version": 1,
+  "scope": "Eight-file mirrored candidate subset, not a complete repository checkout. Original measured-source mirror is unchanged.",
+  "staged_files": [
+    {
+      "bytes": 533448,
+      "path": "LOSAT/src/algorithm/blastp/blast_engine.rs",
+      "sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea"
+    },
+    {
+      "bytes": 94436,
+      "path": "LOSAT/src/algorithm/blastp/gapalign.rs",
+      "sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0"
+    },
+    {
+      "bytes": 51327,
+      "path": "LOSAT/src/algorithm/blastp/gapalign_tests.rs",
+      "sha256": "86797776d05fe38e259907229da89b82de975109a83ba306c01650e9257bd113"
+    },
+    {
+      "bytes": 14247,
+      "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+      "sha256": "2a25ccd6f1713107fefdfafaaf89cb2d24ba8b130737f2d09ef6f947a5c4a9cd"
+    },
+    {
+      "bytes": 199478,
+      "path": "LOSAT/src/utils/xdrop_simd.rs",
+      "sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0"
+    },
+    {
+      "bytes": 55766,
+      "path": "LOSAT/src/utils/xdrop_simd_tests.rs",
+      "sha256": "04b6d07fa2d630735d408cf094da5185c3cce149bac757e285be9b8ffc8f4a01"
+    },
+    {
+      "bytes": 1980,
+      "path": "LOSAT/src/utils/xstats.rs",
+      "sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e"
+    },
+    {
+      "bytes": 870232,
+      "path": "docs/agents/diagnostics.md",
+      "sha256": "ab3bb6f5eb26d847f3e9a3a51df62faae9576f0c7b713b243aea99bab31e76b3"
+    }
+  ],
+  "staging_directory": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/staging-formatted"
+}

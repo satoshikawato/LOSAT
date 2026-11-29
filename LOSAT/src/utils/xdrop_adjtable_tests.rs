@@ -74,7 +74,10 @@ fn adjusted_tables_cache_keys_every_score_and_stays_bounded() {
     scores = original;
     assert_planes(&mut cache, &scores);
     assert_planes(&mut cache, &scores);
-    assert_eq!(cache.entry.as_deref().unwrap() as *const Rows28TablesEntry, address);
+    assert_eq!(
+        cache.entry.as_deref().unwrap() as *const Rows28TablesEntry,
+        address
+    );
     assert!(std::mem::size_of::<Rows28TablesEntry>() <= 8 * 1024);
 }
 
@@ -168,12 +171,30 @@ fn adjusted_tables_keep_dp_results_and_fallbacks() {
                     };
                     let from_cache = matches!(prepared_scores, Scores::Tables { .. });
                     let a = xdrop_align(
-                        &rows, &cols, &original, len1, len2, gap_open, gap_extend, x_drop,
-                        tb, tb, &mut before,
+                        &rows,
+                        &cols,
+                        &original,
+                        len1,
+                        len2,
+                        gap_open,
+                        gap_extend,
+                        x_drop,
+                        tb,
+                        tb,
+                        &mut before,
                     );
                     let b = xdrop_align(
-                        &rows, &cols, &prepared_scores, len1, len2, gap_open, gap_extend, x_drop,
-                        tb, tb, &mut after,
+                        &rows,
+                        &cols,
+                        &prepared_scores,
+                        len1,
+                        len2,
+                        gap_open,
+                        gap_extend,
+                        x_drop,
+                        tb,
+                        tb,
+                        &mut after,
                     );
                     assert_eq!(a, b, "case {case} tb {tb} reverse {reverse}");
                     assert_eq!(before.ops, after.ops, "case {case} operations");
@@ -248,7 +269,17 @@ fn adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback() {
                 assert_eq!(m8, if x_drop == 104 { Some(5) } else { None });
             }
             let a = xdrop_align(
-                &rows, &cols, &original, 32, 32, go, ge, x_drop, tb, tb, &mut before,
+                &rows,
+                &cols,
+                &original,
+                32,
+                32,
+                go,
+                ge,
+                x_drop,
+                tb,
+                tb,
+                &mut before,
             );
             let b = xdrop_align(
                 &rows, &cols, &prepared, 32, 32, go, ge, x_drop, tb, tb, &mut after,
@@ -285,13 +316,26 @@ fn adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback() {
                 let runs = X32_RUNS.with(|n| n.get());
                 let amb = X32_AMB.with(|n| n.get());
                 let a = xdrop_align(
-                    &rows, &cols, &original, 32, 32, go, ge, 50_000, tb, tb, &mut before,
+                    &rows,
+                    &cols,
+                    &original,
+                    32,
+                    32,
+                    go,
+                    ge,
+                    50_000,
+                    tb,
+                    tb,
+                    &mut before,
                 );
                 let b = xdrop_align(
                     &rows, &cols, &prepared, 32, 32, go, ge, 50_000, tb, tb, &mut after,
                 );
                 assert_eq!(X32_RUNS.with(|n| n.get()) - runs, 2);
-                assert_eq!(X32_AMB.with(|n| n.get()) - amb, if ambiguous { 2 } else { 0 });
+                assert_eq!(
+                    X32_AMB.with(|n| n.get()) - amb,
+                    if ambiguous { 2 } else { 0 }
+                );
                 assert_eq!(a, b);
                 assert_eq!(before.ops, after.ops);
                 assert_eq!(a.is_none(), ambiguous);
@@ -308,6 +352,9 @@ fn adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback() {
         let got = xdrop_align(
             &rows, &cols, &source, 32, 32, go, ge, 38, true, true, &mut after,
         );
-        assert!(got.is_some(), "the original lazy-row path must remain available");
+        assert!(
+            got.is_some(),
+            "the original lazy-row path must remain available"
+        );
     }
 }

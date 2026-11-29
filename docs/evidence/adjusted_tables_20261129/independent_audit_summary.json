@@ -1,0 +1,1736 @@
+{
+  "auxiliary_commit_explicitly_selected": true,
+  "checks_passed": 3265,
+  "checks_total": 3265,
+  "expected_auxiliary_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+  "expected_baseline_commit": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+  "expected_candidate_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+  "failures": [],
+  "formal": {
+    "candidate_binary_sha256": "de504bb80d47ff0970c468cffb76b84ebe65ec4e3459522ecd138ee4fde08f0f",
+    "candidate_paths": [
+      "/home/runner/work/LOSAT/LOSAT/binaries/candidate/losat"
+    ],
+    "comparisons": [
+      {
+        "baseline_over_candidate_off_wall_median": 0.9968811657039162,
+        "baseline_over_candidate_on_wall_median": 1.0018952642089856,
+        "candidate_off_over_on_wall_median": 1.0050297855728159,
+        "candidate_on_minus_baseline_rss_median_kib": 144,
+        "candidate_on_minus_off_rss_median_kib": 32,
+        "case": "viral-blastp",
+        "note": "Ratios of three-sample medians; range overlap is descriptive, not a significance test.",
+        "off_on_wall_ranges_overlap": false
+      },
+      {
+        "baseline_over_candidate_off_wall_median": 0.9941245133301141,
+        "baseline_over_candidate_on_wall_median": 0.9881219128278856,
+        "candidate_off_over_on_wall_median": 0.9939619228560002,
+        "candidate_on_minus_baseline_rss_median_kib": 544,
+        "candidate_on_minus_off_rss_median_kib": 540,
+        "case": "viral-blastx",
+        "note": "Ratios of three-sample medians; range overlap is descriptive, not a significance test.",
+        "off_on_wall_ranges_overlap": false
+      },
+      {
+        "baseline_over_candidate_off_wall_median": 0.9912968098914389,
+        "baseline_over_candidate_on_wall_median": 0.9811994197591102,
+        "candidate_off_over_on_wall_median": 0.9898139588147827,
+        "candidate_on_minus_baseline_rss_median_kib": -424,
+        "candidate_on_minus_off_rss_median_kib": -308,
+        "case": "viral-tblastn",
+        "note": "Ratios of three-sample medians; range overlap is descriptive, not a significance test.",
+        "off_on_wall_ranges_overlap": false
+      },
+      {
+        "baseline_over_candidate_off_wall_median": 0.9977564348067706,
+        "baseline_over_candidate_on_wall_median": 0.9970437508702579,
+        "candidate_off_over_on_wall_median": 0.999285713515192,
+        "candidate_on_minus_baseline_rss_median_kib": 296,
+        "candidate_on_minus_off_rss_median_kib": -92,
+        "case": "viral-tblastx",
+        "note": "Ratios of three-sample medians; range overlap is descriptive, not a significance test.",
+        "off_on_wall_ranges_overlap": true
+      },
+      {
+        "baseline_over_candidate_off_wall_median": 1.0015470809782134,
+        "baseline_over_candidate_on_wall_median": 0.992425215387171,
+        "candidate_off_over_on_wall_median": 0.9908922248746078,
+        "candidate_on_minus_baseline_rss_median_kib": -80,
+        "candidate_on_minus_off_rss_median_kib": -248,
+        "case": "ecoli-self-blastp",
+        "note": "Ratios of three-sample medians; range overlap is descriptive, not a significance test.",
+        "off_on_wall_ranges_overlap": false
+      }
+    ],
+    "diamond_comparisons": [
+      {
+        "baseline_over_diamond_wall_median": 12.83256635656996,
+        "candidate_on_over_diamond_wall_median": 12.930512201429345,
+        "engine": "diamond-default",
+        "interpretation": "Algorithmic comparator; neither NCBI parity nor matched sensitivity is claimed.",
+        "output_lines": 9005,
+        "output_sha256": "ffe1833ae3e72908348de120a96a39bfc6569f8283b8ac1b4d1a1598d2db99c2"
+      },
+      {
+        "baseline_over_diamond_wall_median": 2.9371640364603335,
+        "candidate_on_over_diamond_wall_median": 2.959582234430097,
+        "engine": "diamond-sensitive",
+        "interpretation": "Algorithmic comparator; neither NCBI parity nor matched sensitivity is claimed.",
+        "output_lines": 18779,
+        "output_sha256": "4538e37e32614bec204fd5854e213502f98be782a04d9454230b113cedc98646"
+      }
+    ],
+    "environment": {
+      "allowed_cpus": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "baseline_binary_sha256": "f729b631e83ad7aa65d98c1050b204123c0b60cede43531e56c1212c652e5e4a",
+      "baseline_sha": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+      "binaries": [
+        {
+          "bytes": 36357296,
+          "path": "binaries/baseline/losat",
+          "sha256": "f729b631e83ad7aa65d98c1050b204123c0b60cede43531e56c1212c652e5e4a"
+        },
+        {
+          "bytes": 36363168,
+          "path": "binaries/candidate/losat",
+          "sha256": "de504bb80d47ff0970c468cffb76b84ebe65ec4e3459522ecd138ee4fde08f0f"
+        },
+        {
+          "bytes": 32528976,
+          "path": "comparison-tools/diamond",
+          "sha256": "edf34f89cb91b1a2248a935eb126c0afd3f10b49450e6f68573a49cb5f94fca0"
+        },
+        {
+          "bytes": 36053120,
+          "path": "comparison-tools/ncbi-blast-2.17.0+/bin/blastp",
+          "sha256": "5ce267c04e4988c265357bfbedc64e809545b6fcfae7ff6775266fabbee8ba0e"
+        },
+        {
+          "bytes": 36057216,
+          "path": "comparison-tools/ncbi-blast-2.17.0+/bin/blastx",
+          "sha256": "0dac09bed17043dfdf93ad71d50e6e177f273d5311897b9e653e45142bb3ef80"
+        },
+        {
+          "bytes": 36085856,
+          "path": "comparison-tools/ncbi-blast-2.17.0+/bin/tblastn",
+          "sha256": "fea14b77d4452a524a003196824f414812126bd3fb64d950feec8bacccf4976c"
+        },
+        {
+          "bytes": 35958720,
+          "path": "comparison-tools/ncbi-blast-2.17.0+/bin/tblastx",
+          "sha256": "583e5d60bbd444ac455d20e0956c5aa0aeef675da8daee8204d8f9376ddb8804"
+        },
+        {
+          "bytes": 26516464,
+          "path": "comparison-tools/ncbi-blast-2.17.0+/bin/makeblastdb",
+          "sha256": "c1ffdcf6f15d1d8d75377cc9f37afa42bc9fa06678903bad77c2641e60778fce"
+        }
+      ],
+      "build_cache_hit": "true",
+      "candidate_binary_sha256": "de504bb80d47ff0970c468cffb76b84ebe65ec4e3459522ecd138ee4fde08f0f",
+      "candidate_off_on_same_binary": true,
+      "candidate_sha": "909486b78e1ea5f731072f63cac073dfdbece43c",
+      "candidate_source_base_sha": "f0ed433b2eef9a3c5d7ab3246d3eba8925a5beba",
+      "diamond_role": "Ecoli only, default and sensitive separate; algorithmic comparator, not parity oracle or matched-sensitivity claim",
+      "diamond_version": "2.2.9",
+      "evalue": 10,
+      "expected_search_processes": 73,
+      "formal_losat_environment": "all LOSAT_* cleared except candidate LOSAT_X_DPADJTABLE=0 or 1",
+      "formal_losat_features": "default release; no diagnostics or xstats features",
+      "genetic_code": 1,
+      "mapper": {
+        "bytes": 30321,
+        "path": "LOSAT/tests/losat_wording.py",
+        "sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918"
+      },
+      "matrix": "BLOSUM62",
+      "max_target_seqs": 500,
+      "ncbi_role": "one live oracle per case only; its recorded elapsed time is excluded from all formal speed summary rows",
+      "ncbi_version": "2.17.0",
+      "outfmt": 6,
+      "pinned_cpu": 0,
+      "platform": "Linux-7.0.0-1018-aws-x86_64-with-glibc2.39",
+      "profile_binary_sha256_expected": "f729b631e83ad7aa65d98c1050b204123c0b60cede43531e56c1212c652e5e4a",
+      "profile_run_id": 46230930194,
+      "python": "3.12.3",
+      "retained_trials": 3,
+      "rotation": "rotate engine order by case index plus repetition index",
+      "rss_scope": "GNU time per-search process maximum resident set size in KiB; not total job/page-cache usage",
+      "threads": 1,
+      "timing_scope": "full CLI process with prebuilt DB; preparation separately recorded",
+      "warmups": 1,
+      "word_size": 3
+    },
+    "ncbi_speed_summary": "Not produced: five oracle timings are excluded.",
+    "raw_counts": {
+      "measured": 51,
+      "oracle": 5,
+      "warmup": 17
+    },
+    "rss_scope": "GNU time per-search process maximum resident set size in KiB; not total job/page-cache usage",
+    "summary_recomputed": [
+      {
+        "case": "viral-blastp",
+        "engine": "baseline",
+        "max_rss_kib_max": 27700,
+        "max_rss_kib_median": 27692,
+        "max_rss_kib_min": 27604,
+        "max_rss_kib_samples": [
+          27692,
+          27604,
+          27700
+        ],
+        "output_bytes": 53067,
+        "output_lines": 843,
+        "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+        "retained_trials": 3,
+        "system_seconds_max": 0.01,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.01,
+        "system_seconds_samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 1.67,
+        "user_seconds_median": 1.66,
+        "user_seconds_min": 1.66,
+        "user_seconds_samples": [
+          1.66,
+          1.66,
+          1.67
+        ],
+        "wall_seconds_max": 1.688231445999918,
+        "wall_seconds_median": 1.6809025410000231,
+        "wall_seconds_min": 1.6747131429999627,
+        "wall_seconds_samples": [
+          1.6809025410000231,
+          1.6747131429999627,
+          1.688231445999918
+        ]
+      },
+      {
+        "case": "viral-blastp",
+        "engine": "candidate-off",
+        "max_rss_kib_max": 27808,
+        "max_rss_kib_median": 27804,
+        "max_rss_kib_min": 27752,
+        "max_rss_kib_samples": [
+          27804,
+          27808,
+          27752
+        ],
+        "output_bytes": 53067,
+        "output_lines": 843,
+        "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+        "retained_trials": 3,
+        "system_seconds_max": 0.01,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.01,
+        "system_seconds_samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 1.67,
+        "user_seconds_median": 1.67,
+        "user_seconds_min": 1.66,
+        "user_seconds_samples": [
+          1.66,
+          1.67,
+          1.67
+        ],
+        "wall_seconds_max": 1.6899582700000337,
+        "wall_seconds_median": 1.6861613989999569,
+        "wall_seconds_min": 1.684154264999961,
+        "wall_seconds_samples": [
+          1.684154264999961,
+          1.6861613989999569,
+          1.6899582700000337
+        ]
+      },
+      {
+        "case": "viral-blastp",
+        "engine": "candidate-on",
+        "max_rss_kib_max": 27848,
+        "max_rss_kib_median": 27836,
+        "max_rss_kib_min": 27676,
+        "max_rss_kib_samples": [
+          27848,
+          27836,
+          27676
+        ],
+        "output_bytes": 53067,
+        "output_lines": 843,
+        "output_sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03",
+        "retained_trials": 3,
+        "system_seconds_max": 0.01,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.0,
+        "system_seconds_samples": [
+          0.0,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 1.66,
+        "user_seconds_median": 1.66,
+        "user_seconds_min": 1.66,
+        "user_seconds_samples": [
+          1.66,
+          1.66,
+          1.66
+        ],
+        "wall_seconds_max": 1.6798891470000399,
+        "wall_seconds_median": 1.6777228129999457,
+        "wall_seconds_min": 1.6755351049998808,
+        "wall_seconds_samples": [
+          1.6755351049998808,
+          1.6777228129999457,
+          1.6798891470000399
+        ]
+      },
+      {
+        "case": "viral-blastx",
+        "engine": "baseline",
+        "max_rss_kib_max": 22252,
+        "max_rss_kib_median": 22196,
+        "max_rss_kib_min": 21788,
+        "max_rss_kib_samples": [
+          21788,
+          22252,
+          22196
+        ],
+        "output_bytes": 21656,
+        "output_lines": 306,
+        "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+        "retained_trials": 3,
+        "system_seconds_max": 0.01,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.01,
+        "system_seconds_samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 0.59,
+        "user_seconds_median": 0.59,
+        "user_seconds_min": 0.59,
+        "user_seconds_samples": [
+          0.59,
+          0.59,
+          0.59
+        ],
+        "wall_seconds_max": 0.6146945610000785,
+        "wall_seconds_median": 0.6120238959999824,
+        "wall_seconds_min": 0.6119542960000217,
+        "wall_seconds_samples": [
+          0.6119542960000217,
+          0.6120238959999824,
+          0.6146945610000785
+        ]
+      },
+      {
+        "case": "viral-blastx",
+        "engine": "candidate-off",
+        "max_rss_kib_max": 22248,
+        "max_rss_kib_median": 22200,
+        "max_rss_kib_min": 22072,
+        "max_rss_kib_samples": [
+          22200,
+          22248,
+          22072
+        ],
+        "output_bytes": 21656,
+        "output_lines": 306,
+        "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+        "retained_trials": 3,
+        "system_seconds_max": 0.01,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.01,
+        "system_seconds_samples": [
+          0.01,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 0.59,
+        "user_seconds_median": 0.59,
+        "user_seconds_min": 0.59,
+        "user_seconds_samples": [
+          0.59,
+          0.59,
+          0.59
+        ],
+        "wall_seconds_max": 0.615689341999996,
+        "wall_seconds_median": 0.6156410870000855,
+        "wall_seconds_min": 0.613625908999893,
+        "wall_seconds_samples": [
+          0.613625908999893,
+          0.6156410870000855,
+          0.615689341999996
+        ]
+      },
+      {
+        "case": "viral-blastx",
+        "engine": "candidate-on",
+        "max_rss_kib_max": 22792,
+        "max_rss_kib_median": 22740,
+        "max_rss_kib_min": 19916,
+        "max_rss_kib_samples": [
+          22792,
+          19916,
+          22740
+        ],
+        "output_bytes": 21656,
+        "output_lines": 306,
+        "output_sha256": "dd16b5959b4fdf0d3e66606e3d1ca0cd79dea992e8f1ffc4536c00928c1f3446",
+        "retained_trials": 3,
+        "system_seconds_max": 0.02,
+        "system_seconds_median": 0.01,
+        "system_seconds_min": 0.01,
+        "system_seconds_samples": [
+          0.02,
+          0.01,
+          0.01
+        ],
+        "user_seconds_max": 0.6,
+        "user_seconds_median": 0.6,
+        "user_seconds_min": 0.59,
+        "user_seconds_samples": [
+          0.59,
+          0.6,
+          0.6
+        ],
+        "wall_seconds_max": 0.6200062349998916,
+        "wall_seconds_median": 0.6193809569999758,
+        "wall_seconds_min": 0.6177371229998698,
+        "wall_seconds_samples": [
+          0.6177371229998698,
+          0.6200062349998916,
+          0.6193809569999758
+        ]
+      },
+      {
+        "case": "viral-tblastn",
+        "engine": "baseline",
+        "max_rss_kib_max": 19552,
+        "max_rss_kib_median": 19456,
+        "max_rss_kib_min": 19188,
+        "max_rss_kib_samples": [
+          19552,
+          19188,
+          19456
+        ],
+        "output_bytes": 43259,
+        "output_lines": 623,
+        "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+        "retained_trials": 3,
+        "system_seconds_max": 0.0,
+        "system_seconds_median": 0.0,
+        "system_seconds_min": 0.0,
+        "system_seconds_samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "user_seconds_max": 0.65,
+        "user_seconds_median": 0.65,
+        "user_seconds_min": 0.65,
+        "user_seconds_samples": [
+          0.65,
+          0.65,
+          0.65
+        ],
+        "wall_seconds_max": 0.6667816399999538,
+        "wall_seconds_median": 0.6653228589998434,
+        "wall_seconds_min": 0.6648913510000511,
+        "wall_seconds_samples": [
+          0.6667816399999538,
+          0.6653228589998434,
+          0.6648913510000511
+        ]
+      },
+      {
+        "case": "viral-tblastn",
+        "engine": "candidate-off",
+        "max_rss_kib_max": 19444,
+        "max_rss_kib_median": 19340,
+        "max_rss_kib_min": 19224,
+        "max_rss_kib_samples": [
+          19444,
+          19340,
+          19224
+        ],
+        "output_bytes": 43259,
+        "output_lines": 623,
+        "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+        "retained_trials": 3,
+        "system_seconds_max": 0.0,
+        "system_seconds_median": 0.0,
+        "system_seconds_min": 0.0,
+        "system_seconds_samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "user_seconds_max": 0.66,
+        "user_seconds_median": 0.66,
+        "user_seconds_min": 0.66,
+        "user_seconds_samples": [
+          0.66,
+          0.66,
+          0.66
+        ],
+        "wall_seconds_max": 0.6717519510000329,
+        "wall_seconds_median": 0.671164127999873,
+        "wall_seconds_min": 0.6691835659999015,
+        "wall_seconds_samples": [
+          0.671164127999873,
+          0.6691835659999015,
+          0.6717519510000329
+        ]
+      },
+      {
+        "case": "viral-tblastn",
+        "engine": "candidate-on",
+        "max_rss_kib_max": 19324,
+        "max_rss_kib_median": 19032,
+        "max_rss_kib_min": 17808,
+        "max_rss_kib_samples": [
+          19324,
+          19032,
+          17808
+        ],
+        "output_bytes": 43259,
+        "output_lines": 623,
+        "output_sha256": "e38d30c40ef214fad354d943a753b8174f170f4866f176d0df07e608c8424007",
+        "retained_trials": 3,
+        "system_seconds_max": 0.0,
+        "system_seconds_median": 0.0,
+        "system_seconds_min": 0.0,
+        "system_seconds_samples": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "user_seconds_max": 0.68,
+        "user_seconds_median": 0.67,
+        "user_seconds_min": 0.67,
+        "user_seconds_samples": [
+          0.68,
+          0.67,
+          0.67
+        ],
+        "wall_seconds_max": 0.6920150240000567,
+        "wall_seconds_median": 0.6780709869999555,
+        "wall_seconds_min": 0.677237931000036,
+        "wall_seconds_samples": [
+          0.6920150240000567,
+          0.6780709869999555,
+          0.677237931000036
+        ]
+      },
+      {
+        "case": "viral-tblastx",
+        "engine": "baseline",
+        "max_rss_kib_max": 49376,
+        "max_rss_kib_median": 48964,
+        "max_rss_kib_min": 47672,
+        "max_rss_kib_samples": [
+          48964,
+          47672,
+          49376
+        ],
+        "output_bytes": 935821,
+        "output_lines": 12485,
+        "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+        "retained_trials": 3,
+        "system_seconds_max": 0.03,
+        "system_seconds_median": 0.03,
+        "system_seconds_min": 0.02,
+        "system_seconds_samples": [
+          0.02,
+          0.03,
+          0.03
+        ],
+        "user_seconds_max": 1.57,
+        "user_seconds_median": 1.5,
+        "user_seconds_min": 1.49,
+        "user_seconds_samples": [
+          1.5,
+          1.49,
+          1.57
+        ],
+        "wall_seconds_max": 1.6056265960000928,
+        "wall_seconds_median": 1.5338083759997971,
+        "wall_seconds_min": 1.5322268019999683,
+        "wall_seconds_samples": [
+          1.5322268019999683,
+          1.5338083759997971,
+          1.6056265960000928
+        ]
+      },
+      {
+        "case": "viral-tblastx",
+        "engine": "candidate-off",
+        "max_rss_kib_max": 49408,
+        "max_rss_kib_median": 49352,
+        "max_rss_kib_min": 49328,
+        "max_rss_kib_samples": [
+          49352,
+          49408,
+          49328
+        ],
+        "output_bytes": 935821,
+        "output_lines": 12485,
+        "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+        "retained_trials": 3,
+        "system_seconds_max": 0.04,
+        "system_seconds_median": 0.03,
+        "system_seconds_min": 0.03,
+        "system_seconds_samples": [
+          0.03,
+          0.03,
+          0.04
+        ],
+        "user_seconds_max": 1.56,
+        "user_seconds_median": 1.5,
+        "user_seconds_min": 1.49,
+        "user_seconds_samples": [
+          1.49,
+          1.5,
+          1.56
+        ],
+        "wall_seconds_max": 1.6038446410002507,
+        "wall_seconds_median": 1.537257313000282,
+        "wall_seconds_min": 1.5370988459999353,
+        "wall_seconds_samples": [
+          1.5370988459999353,
+          1.537257313000282,
+          1.6038446410002507
+        ]
+      },
+      {
+        "case": "viral-tblastx",
+        "engine": "candidate-on",
+        "max_rss_kib_max": 49572,
+        "max_rss_kib_median": 49260,
+        "max_rss_kib_min": 49256,
+        "max_rss_kib_samples": [
+          49256,
+          49572,
+          49260
+        ],
+        "output_bytes": 935821,
+        "output_lines": 12485,
+        "output_sha256": "eb6237a6c27d7a4bc1a0c94a276a54675c916973404ba384a95d493b527437ea",
+        "retained_trials": 3,
+        "system_seconds_max": 0.03,
+        "system_seconds_median": 0.03,
+        "system_seconds_min": 0.03,
+        "system_seconds_samples": [
+          0.03,
+          0.03,
+          0.03
+        ],
+        "user_seconds_max": 1.5,
+        "user_seconds_median": 1.5,
+        "user_seconds_min": 1.49,
+        "user_seconds_samples": [
+          1.5,
+          1.49,
+          1.5
+        ],
+        "wall_seconds_max": 1.539513887999874,
+        "wall_seconds_median": 1.5383561399999053,
+        "wall_seconds_min": 1.5364994430001389,
+        "wall_seconds_samples": [
+          1.5383561399999053,
+          1.5364994430001389,
+          1.539513887999874
+        ]
+      },
+      {
+        "case": "ecoli-self-blastp",
+        "engine": "baseline",
+        "max_rss_kib_max": 93012,
+        "max_rss_kib_median": 92900,
+        "max_rss_kib_min": 92844,
+        "max_rss_kib_samples": [
+          92900,
+          92844,
+          93012
+        ],
+        "output_bytes": 3437827,
+        "output_lines": 65690,
+        "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+        "retained_trials": 3,
+        "system_seconds_max": 0.3,
+        "system_seconds_median": 0.29,
+        "system_seconds_min": 0.28,
+        "system_seconds_samples": [
+          0.29,
+          0.3,
+          0.28
+        ],
+        "user_seconds_max": 27.06,
+        "user_seconds_median": 27.04,
+        "user_seconds_min": 26.96,
+        "user_seconds_samples": [
+          27.04,
+          27.06,
+          26.96
+        ],
+        "wall_seconds_max": 27.378698018999785,
+        "wall_seconds_median": 27.33970748799993,
+        "wall_seconds_min": 27.25324911000007,
+        "wall_seconds_samples": [
+          27.33970748799993,
+          27.378698018999785,
+          27.25324911000007
+        ]
+      },
+      {
+        "case": "ecoli-self-blastp",
+        "engine": "candidate-off",
+        "max_rss_kib_max": 93132,
+        "max_rss_kib_median": 93068,
+        "max_rss_kib_min": 93040,
+        "max_rss_kib_samples": [
+          93068,
+          93132,
+          93040
+        ],
+        "output_bytes": 3437827,
+        "output_lines": 65690,
+        "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+        "retained_trials": 3,
+        "system_seconds_max": 0.31,
+        "system_seconds_median": 0.3,
+        "system_seconds_min": 0.3,
+        "system_seconds_samples": [
+          0.3,
+          0.3,
+          0.31
+        ],
+        "user_seconds_max": 27.04,
+        "user_seconds_median": 26.97,
+        "user_seconds_min": 26.96,
+        "user_seconds_samples": [
+          27.04,
+          26.96,
+          26.97
+        ],
+        "wall_seconds_max": 27.361442070000066,
+        "wall_seconds_median": 27.29747608200023,
+        "wall_seconds_min": 27.274237946000085,
+        "wall_seconds_samples": [
+          27.361442070000066,
+          27.274237946000085,
+          27.29747608200023
+        ]
+      },
+      {
+        "case": "ecoli-self-blastp",
+        "engine": "candidate-on",
+        "max_rss_kib_max": 93136,
+        "max_rss_kib_median": 92820,
+        "max_rss_kib_min": 92684,
+        "max_rss_kib_samples": [
+          92684,
+          92820,
+          93136
+        ],
+        "output_bytes": 3437827,
+        "output_lines": 65690,
+        "output_sha256": "7cb1364c1527201b33d69af5c1638cea408a98ef5aebfd0ecff6df229b973fa0",
+        "retained_trials": 3,
+        "system_seconds_max": 0.3,
+        "system_seconds_median": 0.27,
+        "system_seconds_min": 0.27,
+        "system_seconds_samples": [
+          0.27,
+          0.3,
+          0.27
+        ],
+        "user_seconds_max": 27.27,
+        "user_seconds_median": 27.24,
+        "user_seconds_min": 27.24,
+        "user_seconds_samples": [
+          27.27,
+          27.24,
+          27.24
+        ],
+        "wall_seconds_max": 27.554086492999886,
+        "wall_seconds_median": 27.548380536999957,
+        "wall_seconds_min": 27.520429235999927,
+        "wall_seconds_samples": [
+          27.554086492999886,
+          27.548380536999957,
+          27.520429235999927
+        ]
+      },
+      {
+        "case": "ecoli-self-blastp",
+        "engine": "diamond-default",
+        "max_rss_kib_max": 21152,
+        "max_rss_kib_median": 21100,
+        "max_rss_kib_min": 21044,
+        "max_rss_kib_samples": [
+          21044,
+          21100,
+          21152
+        ],
+        "output_bytes": 458754,
+        "output_lines": 9005,
+        "output_sha256": "ffe1833ae3e72908348de120a96a39bfc6569f8283b8ac1b4d1a1598d2db99c2",
+        "retained_trials": 3,
+        "system_seconds_max": 0.03,
+        "system_seconds_median": 0.02,
+        "system_seconds_min": 0.02,
+        "system_seconds_samples": [
+          0.03,
+          0.02,
+          0.02
+        ],
+        "user_seconds_max": 2.1,
+        "user_seconds_median": 2.1,
+        "user_seconds_min": 2.09,
+        "user_seconds_samples": [
+          2.09,
+          2.1,
+          2.1
+        ],
+        "wall_seconds_max": 2.1328411549998236,
+        "wall_seconds_median": 2.1304941450002843,
+        "wall_seconds_min": 2.129997645000003,
+        "wall_seconds_samples": [
+          2.129997645000003,
+          2.1304941450002843,
+          2.1328411549998236
+        ]
+      },
+      {
+        "case": "ecoli-self-blastp",
+        "engine": "diamond-sensitive",
+        "max_rss_kib_max": 24624,
+        "max_rss_kib_median": 24564,
+        "max_rss_kib_min": 24556,
+        "max_rss_kib_samples": [
+          24556,
+          24624,
+          24564
+        ],
+        "output_bytes": 987727,
+        "output_lines": 18779,
+        "output_sha256": "4538e37e32614bec204fd5854e213502f98be782a04d9454230b113cedc98646",
+        "retained_trials": 3,
+        "system_seconds_max": 0.05,
+        "system_seconds_median": 0.05,
+        "system_seconds_min": 0.05,
+        "system_seconds_samples": [
+          0.05,
+          0.05,
+          0.05
+        ],
+        "user_seconds_max": 9.25,
+        "user_seconds_median": 9.24,
+        "user_seconds_min": 9.22,
+        "user_seconds_samples": [
+          9.22,
+          9.25,
+          9.24
+        ],
+        "wall_seconds_max": 9.319049450999955,
+        "wall_seconds_median": 9.308199048000006,
+        "wall_seconds_min": 9.281557482000153,
+        "wall_seconds_samples": [
+          9.281557482000153,
+          9.319049450999955,
+          9.308199048000006
+        ]
+      }
+    ],
+    "summary_sha256": "a11dfc4e4157086113424d108558a51fc2e3e1dbcfa182d638e03f6f42044bbd",
+    "timing_scope": "full CLI process with prebuilt DB; preparation separately recorded"
+  },
+  "generated_at_utc": "2026-11-29T07:01:58.688157+00:00",
+  "limitations": [
+    "Full search outputs and executables are not bundled: output identity is audited through canonical hashes, raw hash consistency, and retained CI exact-comparison records.",
+    "Native and WASI auxiliary gates may use different runners. Their elapsed times are never performance samples or cross-platform speed ratios.",
+    "Source/citation/rustfmt-patch semantic review is separate. A native format repair is disclosed, not treated as proof of unchanged source bytes.",
+    "Three samples provide medians and observed ranges, not a confidence interval or general performance guarantee.",
+    "Refined timing is a separate instrumented run; its intervals are not combined with formal wall-time samples."
+  ],
+  "native": {
+    "cache_counters_from_stderr": {
+      "0": {
+        "DP_ADJTABLE_BUILDS": 0,
+        "DP_ADJTABLE_DECLINED": 0,
+        "DP_ADJTABLE_HITS": 0
+      },
+      "1": {
+        "DP_ADJTABLE_BUILDS": 191287,
+        "DP_ADJTABLE_DECLINED": 0,
+        "DP_ADJTABLE_HITS": 214905
+      }
+    },
+    "candidate_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+    "command_artifact": {
+      "bytes": 36591720,
+      "path": "/home/runner/work/LOSAT/LOSAT/targets/aux-native-diag/release/losat",
+      "sha256": "d7f1b9e6bb062feafc60c038be3136645eebd5973d3dc50feffdb1551cda3bcf"
+    },
+    "formal_performance_measurement": false,
+    "format_repair": {
+      "candidate_rust_files": [
+        "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+      ],
+      "changed_file_hashes": [
+        {
+          "bytes": 14247,
+          "path": "/home/runner/work/LOSAT/LOSAT/LOSAT/src/utils/xdrop_adjtable_tests.rs",
+          "sha256": "2a25ccd6f1713107fefdfafaaf89cb2d24ba8b130737f2d09ef6f947a5c4a9cd"
+        }
+      ],
+      "changed_files": [
+        "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+      ],
+      "initial_check_exit": 1,
+      "interpretation": "This job tests post-format source; the exact dirty patch is retained.",
+      "patch": {
+        "bytes": 4563,
+        "path": "/home/runner/work/LOSAT/LOSAT/evidence/native-gate/rustfmt.patch",
+        "sha256": "85c9ad84a14d8a3847063c9ea0307ac99aa0a40ed8f710f6c6273fba81584286"
+      },
+      "repair_performed": true,
+      "unrelated_baseline_rust_files": []
+    },
+    "on_hits_per_build": 1.1234689236592137,
+    "runtime_equivalence": {
+      "auxiliary_execution_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+      "full_committed_tree_proof": {
+        "auxiliary_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+        "git_diff_command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "909486b78e1ea5f731072f63cac073dfdbece43c",
+          "HEAD",
+          "--",
+          "LOSAT"
+        ],
+        "git_diff_returncode": 0,
+        "reference_tree_oid": "6d2e914ee3f06173350feab36a4b790b77606d88",
+        "runtime_reference_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+        "scope": "Full committed LOSAT tree, before the recorded native formatter repair.",
+        "source_tree_equal": true,
+        "tested_tree_oid": "6d2e914ee3f06173350feab36a4b790b77606d88"
+      },
+      "runtime_reference_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+      "scope": "Committed LOSAT tree and selected file bytes before native rustfmt; any later formatter diff remains a separate recorded review.",
+      "selected_source_hash_proof": {
+        "execution_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+        "files": [
+          {
+            "actual_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+            "expected_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+            "match": true,
+            "path": "LOSAT/.cargo/config.toml"
+          },
+          {
+            "actual_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+            "expected_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+            "match": true,
+            "path": "LOSAT/Cargo.lock"
+          },
+          {
+            "actual_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+            "expected_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+            "match": true,
+            "path": "LOSAT/Cargo.toml"
+          },
+          {
+            "actual_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+            "expected_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+            "match": true,
+            "path": "LOSAT/src/algorithm/blastp/blast_engine.rs"
+          },
+          {
+            "actual_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+            "expected_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+            "match": true,
+            "path": "LOSAT/src/algorithm/blastp/gapalign.rs"
+          },
+          {
+            "actual_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+            "expected_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+            "match": true,
+            "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+          },
+          {
+            "actual_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+            "expected_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+            "match": true,
+            "path": "LOSAT/src/utils/xdrop_simd.rs"
+          },
+          {
+            "actual_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+            "expected_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+            "match": true,
+            "path": "LOSAT/src/utils/xstats.rs"
+          },
+          {
+            "actual_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+            "expected_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+            "match": true,
+            "path": "LOSAT/src/wording.rs"
+          },
+          {
+            "actual_sha256": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+            "expected_sha256": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+            "match": true,
+            "path": "LOSAT/tests/check_foreign_quotes.py"
+          },
+          {
+            "actual_sha256": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+            "expected_sha256": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+            "match": true,
+            "path": "LOSAT/tests/check_pure_rust_runtime_boundary.py"
+          },
+          {
+            "actual_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+            "expected_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+            "match": true,
+            "path": "LOSAT/tests/losat_wording.py"
+          },
+          {
+            "actual_sha256": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+            "expected_sha256": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+            "match": true,
+            "path": "LOSAT/tests/run_losat_wasi.js"
+          },
+          {
+            "actual_sha256": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+            "expected_sha256": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+            "match": true,
+            "path": "LOSAT/tests/wasi_artifact.js"
+          },
+          {
+            "actual_sha256": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584",
+            "expected_sha256": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584",
+            "match": true,
+            "path": "LOSAT/tests/wasi_files.js"
+          }
+        ],
+        "reference_artifact_id": 15299117090,
+        "reference_artifact_zip_sha256": "7b1f5ca7bf5d8914f89a725df85cd02aa583d5c8ff4710de001d9ee2104b8be9",
+        "reference_file": "source-before-format.json",
+        "reference_source_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+        "scope": "15 selected crate files before any rustfmt repair; helper also checks the complete LOSAT tree and diff",
+        "status": "pass"
+      },
+      "shared_formal_sources": [
+        {
+          "auxiliary_before_format_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+          "formal_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+          "match": true,
+          "path": "LOSAT/src/utils/xdrop_simd.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+          "formal_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+          "match": true,
+          "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+          "formal_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+          "match": true,
+          "path": "LOSAT/src/utils/xstats.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+          "formal_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+          "match": true,
+          "path": "LOSAT/src/algorithm/blastp/gapalign.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+          "formal_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+          "match": true,
+          "path": "LOSAT/src/algorithm/blastp/blast_engine.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+          "formal_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+          "match": true,
+          "path": "LOSAT/Cargo.toml"
+        },
+        {
+          "auxiliary_before_format_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+          "formal_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+          "match": true,
+          "path": "LOSAT/Cargo.lock"
+        },
+        {
+          "auxiliary_before_format_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+          "formal_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+          "match": true,
+          "path": "LOSAT/.cargo/config.toml"
+        },
+        {
+          "auxiliary_before_format_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+          "formal_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+          "match": true,
+          "path": "LOSAT/src/wording.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+          "formal_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+          "match": true,
+          "path": "LOSAT/tests/losat_wording.py"
+        }
+      ]
+    },
+    "unit_artifact": {
+      "bytes": 504467216,
+      "path": "/home/runner/work/LOSAT/LOSAT/targets/aux-native-unit/debug/deps/losat-483202495180579b",
+      "sha256": "74f82cd3f42f164ae56d80231cc604836f952156b9089c6cdab797b613e30711"
+    },
+    "unit_invocations": [
+      {
+        "exact": false,
+        "filter": "adjusted_tables_",
+        "label": "unit-adjusted_tables_0",
+        "passed": 3,
+        "passed_names": [
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_cache_keys_every_score_and_stays_bounded",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_keep_dp_results_and_fallbacks",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback"
+        ],
+        "returncode": 0,
+        "switch": "0"
+      },
+      {
+        "exact": true,
+        "filter": "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results",
+        "label": "unit-wide_lanes_give_the_scalar_ports_results0",
+        "passed": 1,
+        "passed_names": [
+          "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results"
+        ],
+        "returncode": 0,
+        "switch": "0"
+      },
+      {
+        "exact": false,
+        "filter": "adjusted_tables_",
+        "label": "unit-adjusted_tables_1",
+        "passed": 3,
+        "passed_names": [
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_cache_keys_every_score_and_stays_bounded",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_keep_dp_results_and_fallbacks",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback"
+        ],
+        "returncode": 0,
+        "switch": "1"
+      },
+      {
+        "exact": true,
+        "filter": "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results",
+        "label": "unit-wide_lanes_give_the_scalar_ports_results1",
+        "passed": 1,
+        "passed_names": [
+          "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results"
+        ],
+        "returncode": 0,
+        "switch": "1"
+      }
+    ]
+  },
+  "refined": {
+    "block_call_counts": {
+      "gapped_calls": 116667,
+      "merge_calls": 27,
+      "scan_calls": 116667
+    },
+    "block_count": 27,
+    "block_seconds_sum": {
+      "build_lookup": 0.34,
+      "prelim_gapped": 2.756,
+      "prelim_merge_sort": 14.639000000000001,
+      "query_encoding_seg": 0.0,
+      "scan_ungapped": 11.368,
+      "subject_encoding": 0.0
+    },
+    "candidate_binary_sha256": "de504bb80d47ff0970c468cffb76b84ebe65ec4e3459522ecd138ee4fde08f0f",
+    "candidate_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+    "common_search_sum_seconds": 41.423,
+    "common_search_union_seconds": 26.769,
+    "conditional_amdahl": {
+      "assumption": "Other measured durations fixed; rounded, instrumented, one-run diagnostic, not a measured speed prediction.",
+      "eliminate_entire_kappa_redo": 1.7518196457326893,
+      "eliminate_entire_preliminary_and_lookup": 2.27228674074693,
+      "eliminate_everything_except_kappa_redo": 2.330106237148732,
+      "eliminate_scan_and_all_lookup": 1.783877738423193,
+      "eliminate_scan_two_hit_ungapped_all": 1.7181755006633395,
+      "kappa_redo_2x": 1.2732081831374937,
+      "warning": "scan includes ungapped extension; kappa includes much more than CBS or adjusted-table construction. Neither component is the cache target's exclusive time."
+    },
+    "denominator_seconds": 27.197,
+    "exclusive_stages": [
+      {
+        "name": "lookup_and_context_setup",
+        "percent": 2.143618781483252,
+        "seconds": 0.583
+      },
+      {
+        "name": "database_preliminary_and_final_preliminary_sort",
+        "percent": 53.847850865904334,
+        "seconds": 14.645000000000001
+      },
+      {
+        "name": "kappa_redo",
+        "percent": 42.916498143177556,
+        "seconds": 11.672
+      },
+      {
+        "name": "finalization",
+        "percent": 0.19855131080633895,
+        "seconds": 0.054
+      },
+      {
+        "name": "output",
+        "percent": 0.551531418906497,
+        "seconds": 0.15
+      },
+      {
+        "name": "other",
+        "percent": 0.3419494797220239,
+        "seconds": 0.09299999999999883
+      }
+    ],
+    "external_wall_seconds_diagnostic_only": 27.203849409999748,
+    "formal_performance_measurement": false,
+    "nested_preliminary_breakdown": {
+      "note": "Children of the preliminary stage; never add them again to the exclusive stage total.",
+      "other_preliminary_seconds": 0.5210000000000012,
+      "preliminary_gapped_seconds": 2.756,
+      "scan_two_hit_ungapped_seconds": 11.368
+    },
+    "overlap_excess_seconds": 14.654000000000003,
+    "query_intervals": [
+      {
+        "end_query_exclusive": 146,
+        "first_query": 0,
+        "queries": 146
+      },
+      {
+        "end_query_exclusive": 330,
+        "first_query": 146,
+        "queries": 184
+      },
+      {
+        "end_query_exclusive": 488,
+        "first_query": 330,
+        "queries": 158
+      },
+      {
+        "end_query_exclusive": 664,
+        "first_query": 488,
+        "queries": 176
+      },
+      {
+        "end_query_exclusive": 819,
+        "first_query": 664,
+        "queries": 155
+      },
+      {
+        "end_query_exclusive": 967,
+        "first_query": 819,
+        "queries": 148
+      },
+      {
+        "end_query_exclusive": 1150,
+        "first_query": 967,
+        "queries": 183
+      },
+      {
+        "end_query_exclusive": 1324,
+        "first_query": 1150,
+        "queries": 174
+      },
+      {
+        "end_query_exclusive": 1484,
+        "first_query": 1324,
+        "queries": 160
+      },
+      {
+        "end_query_exclusive": 1669,
+        "first_query": 1484,
+        "queries": 185
+      },
+      {
+        "end_query_exclusive": 1844,
+        "first_query": 1669,
+        "queries": 175
+      },
+      {
+        "end_query_exclusive": 2026,
+        "first_query": 1844,
+        "queries": 182
+      },
+      {
+        "end_query_exclusive": 2173,
+        "first_query": 2026,
+        "queries": 147
+      },
+      {
+        "end_query_exclusive": 2325,
+        "first_query": 2173,
+        "queries": 152
+      },
+      {
+        "end_query_exclusive": 2488,
+        "first_query": 2325,
+        "queries": 163
+      },
+      {
+        "end_query_exclusive": 2651,
+        "first_query": 2488,
+        "queries": 163
+      },
+      {
+        "end_query_exclusive": 2804,
+        "first_query": 2651,
+        "queries": 153
+      },
+      {
+        "end_query_exclusive": 2964,
+        "first_query": 2804,
+        "queries": 160
+      },
+      {
+        "end_query_exclusive": 3131,
+        "first_query": 2964,
+        "queries": 167
+      },
+      {
+        "end_query_exclusive": 3318,
+        "first_query": 3131,
+        "queries": 187
+      },
+      {
+        "end_query_exclusive": 3468,
+        "first_query": 3318,
+        "queries": 150
+      },
+      {
+        "end_query_exclusive": 3627,
+        "first_query": 3468,
+        "queries": 159
+      },
+      {
+        "end_query_exclusive": 3784,
+        "first_query": 3627,
+        "queries": 157
+      },
+      {
+        "end_query_exclusive": 3937,
+        "first_query": 3784,
+        "queries": 153
+      },
+      {
+        "end_query_exclusive": 4092,
+        "first_query": 3937,
+        "queries": 155
+      },
+      {
+        "end_query_exclusive": 4263,
+        "first_query": 4092,
+        "queries": 171
+      },
+      {
+        "end_query_exclusive": 4321,
+        "first_query": 4263,
+        "queries": 58
+      }
+    ],
+    "rounding_tolerance_seconds": 0.0170001
+  },
+  "schema_version": 2,
+  "scope": "Independent retained-evidence audit; no search or compilation executed. Full-CLI performance is the formal timing-off section only.",
+  "script_sha256": "5e7410ddc41288de27f5a9e47bf9802ee18f36ab6b89cd719215b619097e186d",
+  "status": "pass",
+  "warnings": [
+    {
+      "id": "native:post_format_source",
+      "message": "Native semantic gate uses cargo-fmt-repaired source; exact source/citation/patch review is a separate owner check, not a performance sample."
+    }
+  ],
+  "wasm": {
+    "candidate_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+    "command_artifact": {
+      "bytes": 23210485,
+      "path": "/home/runner/work/LOSAT/LOSAT/targets/aux-wasm-command/wasm32-wasip1/release/losat.wasm",
+      "sha256": "b50bffaec36affe01eff8f5034726338582c6a2bb8682b9a9c766508eb3284f4"
+    },
+    "comparisons": [
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-0-ncbi-output",
+        "left": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-0.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        },
+        "right": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/mapped-ncbi-output.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        }
+      },
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-0-ncbi-stderr",
+        "left": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-0.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "right": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/mapped-ncbi-stderr.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-1-ncbi-output",
+        "left": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-1.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        },
+        "right": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/mapped-ncbi-output.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        }
+      },
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-1-ncbi-stderr",
+        "left": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-1.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "right": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/mapped-ncbi-stderr.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      },
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-off-on-output",
+        "left": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-0.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        },
+        "right": {
+          "bytes": 53067,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-1.stdout",
+          "sha256": "a8ef0a3e396ba1991350efb0c6424753daf55fb96b14a8691ad0665f5f519f03"
+        }
+      },
+      {
+        "equal": true,
+        "first_difference": null,
+        "label": "wasm-off-on-stderr",
+        "left": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-0.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "right": {
+          "bytes": 0,
+          "path": "/home/runner/work/LOSAT/LOSAT/.aux-work/wasm-gate/viral-wasm-1.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    ],
+    "formal_performance_measurement": false,
+    "parity": {
+      "case": "full MjeNMV.faa to MeenMJNV.faa BLASTP",
+      "composition": "default CBS, unchanged",
+      "cpu": 0,
+      "formal_performance_measurement": false,
+      "known_limit": "one real CBS workload plus narrow units; not all-mode certification",
+      "mode": "serial wasm32-wasip1",
+      "off_on_output_and_stderr_exact": true,
+      "reference": "live official NCBI BLAST+ 2.17.0, existing wording mapping only",
+      "status": "pass"
+    },
+    "runtime_equivalence": {
+      "auxiliary_execution_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+      "full_committed_tree_proof": {
+        "auxiliary_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+        "git_diff_command": [
+          "git",
+          "diff",
+          "--exit-code",
+          "909486b78e1ea5f731072f63cac073dfdbece43c",
+          "HEAD",
+          "--",
+          "LOSAT"
+        ],
+        "git_diff_returncode": 0,
+        "reference_tree_oid": "6d2e914ee3f06173350feab36a4b790b77606d88",
+        "runtime_reference_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+        "scope": "Full committed LOSAT tree, before the recorded native formatter repair.",
+        "source_tree_equal": true,
+        "tested_tree_oid": "6d2e914ee3f06173350feab36a4b790b77606d88"
+      },
+      "runtime_reference_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+      "scope": "Committed LOSAT tree and selected file bytes before native rustfmt; any later formatter diff remains a separate recorded review.",
+      "selected_source_hash_proof": {
+        "execution_commit": "e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd",
+        "files": [
+          {
+            "actual_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+            "expected_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+            "match": true,
+            "path": "LOSAT/.cargo/config.toml"
+          },
+          {
+            "actual_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+            "expected_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+            "match": true,
+            "path": "LOSAT/Cargo.lock"
+          },
+          {
+            "actual_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+            "expected_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+            "match": true,
+            "path": "LOSAT/Cargo.toml"
+          },
+          {
+            "actual_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+            "expected_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+            "match": true,
+            "path": "LOSAT/src/algorithm/blastp/blast_engine.rs"
+          },
+          {
+            "actual_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+            "expected_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+            "match": true,
+            "path": "LOSAT/src/algorithm/blastp/gapalign.rs"
+          },
+          {
+            "actual_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+            "expected_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+            "match": true,
+            "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+          },
+          {
+            "actual_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+            "expected_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+            "match": true,
+            "path": "LOSAT/src/utils/xdrop_simd.rs"
+          },
+          {
+            "actual_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+            "expected_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+            "match": true,
+            "path": "LOSAT/src/utils/xstats.rs"
+          },
+          {
+            "actual_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+            "expected_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+            "match": true,
+            "path": "LOSAT/src/wording.rs"
+          },
+          {
+            "actual_sha256": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+            "expected_sha256": "e11c1486671dc0b1b23df52b794b3d53544f247b4a10831cb0e5ea5f934d0ec8",
+            "match": true,
+            "path": "LOSAT/tests/check_foreign_quotes.py"
+          },
+          {
+            "actual_sha256": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+            "expected_sha256": "c4c1dc5e85e67e5c3bf448e24d72321c85b5ddbaa3104228d1f1bebd1451d9cb",
+            "match": true,
+            "path": "LOSAT/tests/check_pure_rust_runtime_boundary.py"
+          },
+          {
+            "actual_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+            "expected_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+            "match": true,
+            "path": "LOSAT/tests/losat_wording.py"
+          },
+          {
+            "actual_sha256": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+            "expected_sha256": "f5223ec4349c4b91006621b8a2613afef6c14f63dd850f2b8a317f86387624f9",
+            "match": true,
+            "path": "LOSAT/tests/run_losat_wasi.js"
+          },
+          {
+            "actual_sha256": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+            "expected_sha256": "c5669ed25ba61190417b4b1e9b6ca4e2ce67d86962d81fc3c823939fc3f06d1b",
+            "match": true,
+            "path": "LOSAT/tests/wasi_artifact.js"
+          },
+          {
+            "actual_sha256": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584",
+            "expected_sha256": "ea112c7d6b94dc6360f166b42dea34b69d9484dc532f3ec4141e762c433d3584",
+            "match": true,
+            "path": "LOSAT/tests/wasi_files.js"
+          }
+        ],
+        "reference_artifact_id": 15299117090,
+        "reference_artifact_zip_sha256": "7b1f5ca7bf5d8914f89a725df85cd02aa583d5c8ff4710de001d9ee2104b8be9",
+        "reference_file": "source-before-format.json",
+        "reference_source_commit": "909486b78e1ea5f731072f63cac073dfdbece43c",
+        "scope": "15 selected crate files before any rustfmt repair; helper also checks the complete LOSAT tree and diff",
+        "status": "pass"
+      },
+      "shared_formal_sources": [
+        {
+          "auxiliary_before_format_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+          "formal_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+          "match": true,
+          "path": "LOSAT/src/utils/xdrop_simd.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+          "formal_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+          "match": true,
+          "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+          "formal_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+          "match": true,
+          "path": "LOSAT/src/utils/xstats.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+          "formal_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+          "match": true,
+          "path": "LOSAT/src/algorithm/blastp/gapalign.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+          "formal_sha256": "9518d87067e95e5a91057727260a9f07163e8a2fcf8cc9a3f1f7fb174fc8c2ea",
+          "match": true,
+          "path": "LOSAT/src/algorithm/blastp/blast_engine.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+          "formal_sha256": "eef4a2c692bf79831dfe23116be24f6782b267ae9cce796a741307db43ae0f74",
+          "match": true,
+          "path": "LOSAT/Cargo.toml"
+        },
+        {
+          "auxiliary_before_format_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+          "formal_sha256": "b48b8bdda83490eb79ac680efeca465ecc03d37fadbd6284e0d885481139c79b",
+          "match": true,
+          "path": "LOSAT/Cargo.lock"
+        },
+        {
+          "auxiliary_before_format_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+          "formal_sha256": "f1b20a920f391df1ccebda36b24e4627c238baadaaa7310d13cf32d1d8e7dd43",
+          "match": true,
+          "path": "LOSAT/.cargo/config.toml"
+        },
+        {
+          "auxiliary_before_format_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+          "formal_sha256": "5ad9359c572a6d8734db940904bd42c593d99a00cc79a02c58fb6285be5263fc",
+          "match": true,
+          "path": "LOSAT/src/wording.rs"
+        },
+        {
+          "auxiliary_before_format_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+          "formal_sha256": "4ff4550d84f2a14ec5e56df28e068b69787964a375ecfb8001fd6d3a57996918",
+          "match": true,
+          "path": "LOSAT/tests/losat_wording.py"
+        }
+      ]
+    },
+    "unit_artifact": {
+      "bytes": 272158493,
+      "path": "/home/runner/work/LOSAT/LOSAT/targets/aux-wasm-unit/wasm32-wasip1/debug/deps/losat-e44a40e440f9e562.wasm",
+      "sha256": "ee1394a169dd4bbbf99ddd22c31549fe33621ad74e5fcd3322667449cd29edae"
+    },
+    "unit_invocations": [
+      {
+        "exact": false,
+        "filter": "adjusted_tables_",
+        "label": "unit-adjusted_tables_0",
+        "passed": 3,
+        "passed_names": [
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_cache_keys_every_score_and_stays_bounded",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_keep_dp_results_and_fallbacks",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback"
+        ],
+        "returncode": 0,
+        "switch": "0"
+      },
+      {
+        "exact": true,
+        "filter": "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results",
+        "label": "unit-wide_lanes_give_the_scalar_ports_results0",
+        "passed": 1,
+        "passed_names": [
+          "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results"
+        ],
+        "returncode": 0,
+        "switch": "0"
+      },
+      {
+        "exact": false,
+        "filter": "adjusted_tables_",
+        "label": "unit-adjusted_tables_1",
+        "passed": 3,
+        "passed_names": [
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_cache_keys_every_score_and_stays_bounded",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_keep_dp_results_and_fallbacks",
+          "utils::xdrop_simd::adjtable_tests::adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback"
+        ],
+        "returncode": 0,
+        "switch": "1"
+      },
+      {
+        "exact": true,
+        "filter": "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results",
+        "label": "unit-wide_lanes_give_the_scalar_ports_results1",
+        "passed": 1,
+        "passed_names": [
+          "algorithm::blastp::gapalign::tests::wide_lanes_give_the_scalar_ports_results"
+        ],
+        "returncode": 0,
+        "switch": "1"
+      }
+    ]
+  },
+  "checks_are_biological_cases": false,
+  "biological_cli_case_count": 5,
+  "retained_measured_search_count": 51,
+  "input_file_count": 290,
+  "detailed_local_analysis_sha256": "252cdb28f040d00a35cb71705e5d6f843cde43b1d92b40b2f8040d9e40f23e02",
+  "reproduce": "python3 verify_integrated_evidence.py --formal FORMAL --native NATIVE_RECHECK --wasm WASM_RECHECK --refined REFINED --expected-candidate 909486b78e1ea5f731072f63cac073dfdbece43c --auxiliary-candidate e7ea5973f9e1fa4a57c816e6430e6d88ff96f7bd --output integrated_evidence_analysis.json"
+}

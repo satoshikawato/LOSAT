@@ -1,0 +1,43 @@
+# Reviewed archival job: seven original text-only evidence ZIPs are fixed by SHA256.
+name: Archive integrated research evidence
+on:
+  push:
+    branches: [experiment/ncbi-compatible-integrated-20261129]
+    paths:
+      - .github/workflows/experimental-integrated-evidence-archive.yml
+permissions: {}
+concurrency:
+  group: losat-integrated-evidence-archive-20261129
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-compatible-integrated-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Checkout reviewed archival helper and fixed inventory
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify original artifacts and copy them into a new unpublished evidence draft
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EXPECTED_INVENTORY_SHA256: 6ed296ef9da197b7d14b98cb02add5c69a15fe6fc9b053faa0f012d58044f615
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 docs/evidence/adjusted_tables_20261129/archive_evidence.py \
+            --inventory docs/evidence/adjusted_tables_20261129/ci_artifact_inventory.json \
+            --inventory-sha256 "$EXPECTED_INVENTORY_SHA256" \
+            --output evidence/archive-transfer
+      - name: Retain the small transfer receipt for final repository documentation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-integrated-archive-receipt-${{ github.sha }}
+          path: evidence/archive-transfer/
+          if-no-files-found: error
+          retention-days: 1

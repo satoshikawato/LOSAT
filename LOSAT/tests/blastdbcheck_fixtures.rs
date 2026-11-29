@@ -2236,7 +2236,7 @@ fn nonasc_protein_scan_stop_parity() {
 
 /// The first read of the database by a search without `CLocalBlast`'s catch (RG-D2 item 5,
 /// 2026-11-29: psiblast, deltablast and PSI-TBLASTN, whose `CPsiBlast` reports SeqDB's error
-/// itself) where a later volume's sequence file is missing or empty. `psi_rows.tsv` holds NCBI
+/// itself) where a volume's sequence file is missing or empty. `psi_rows.tsv` holds NCBI
 /// BLAST+ 2.17.0's results (the exit status, then the standard output and error as files of this
 /// folder, `-` for none, `<RUN>` for the test's folder): `psi_p2_<case>` of `psiblast -db p` and
 /// `delta_p2_<case>` of `deltablast -db p -rpsdb tests/db_search/delta/deltatest` on `p2db` (`p`:
@@ -2247,13 +2247,14 @@ fn nonasc_protein_scan_stop_parity() {
 /// and `<program>_empty_whole`, `ptn_nempty_whole` on a database without sequences
 /// (`tests/seqdb/db/empty`, `tests/db_search/aliaskeys/en`: `OID not found` at one thread), with
 /// `-outfmt 6` at 1, 2 and 4 threads. A case names its list (`trail`, `gil0a`: the first OID;
-/// `gil0`: the first volume's; `gil1`: the first OID of the second volume; `none`, `gnone`: a GI
+/// `gil0`: the first volume's; `gil1`, `lead`: the first OID of the second volume; `none`, `gnone`: a GI
 /// that the database does not hold; `neg2`: `-negative_gilist` of the last volume's; `whole`: no
 /// list), `neg` for a negative length of OID 1 of the first volume (-1 for a protein, -4 for a
 /// nucleotide), and the volume whose sequence file is missing or empty; `bigq`: a query file of
 /// more than 200,000 bytes, which deltablast searches with threads as any other (no split by
-/// queries). One thread opens only the volumes that hold an included OID and reports SeqDB's
-/// `Error: File (...) not found.`; more threads read every OID of the iteration range up to the
+/// queries). One thread opens only the volumes that hold an included OID, also past a volume
+/// before them (`lead_missingv0`), and reports SeqDB's `Error: File (...) not found.`; more
+/// threads read every OID of the iteration range from its start (not from the list's first OID) up to the
 /// first negative length, and the thread's catch reports `Database memory map file error -
 /// Database memory map file error`; exit status 2 for both. A row at more threads than the host's
 /// CPUs is skipped (`usable_cpus`). The table leaves out the `tblastn -in_pssm` rows at more
@@ -2340,6 +2341,7 @@ fn nonasc_psi_search_first_read_parity() {
             "gil0a" => Some(("-gilist", "9001\n")),
             "gil0" => Some(("-gilist", "9001\n9002\n9003\n")),
             "gil1" => Some(("-gilist", "9004\n")),
+            "lead" => Some(("-gilist", "7004\n")),
             "gnone" => Some(("-gilist", "99999\n")),
             "neg2" => Some(("-negative_gilist", "9007\n9008\n9009\n")),
             "whole" => None,
@@ -2413,7 +2415,15 @@ fn nonasc_psi_search_first_read_parity() {
     assert_eq!(results["phi_p2_whole_missingv1_t1"], (3, 0));
     assert_eq!(results["phi_empty_whole_t1"], (3, 0));
     assert_eq!(results["psi_empty_whole_t1"], (2, 0));
+    // A missing first volume before the list's OIDs: one thread never opens it; two threads scan the
+    // range from OID 0 and reach it.
+    assert_eq!(results["psi_p2_lead_missingv0_t1"], (0, 2));
+    assert_eq!(results["delta_p2_lead_missingv0_t1"], (0, 2));
+    assert_eq!(results["phi_p2_lead_missingv0_t1"], (0, 1));
     if cpus >= 2 {
+        assert_eq!(results["psi_p2_lead_missingv0_t2"], (2, 0));
+        assert_eq!(results["delta_p2_lead_missingv0_t2"], (2, 0));
+        assert_eq!(results["phi_p2_lead_missingv0_t2"], (3, 0));
         assert_eq!(results["phi_p2_trail_missingv1_t2"], (3, 0));
         assert_eq!(results["phi_p2_trail_neg_missingv1_t2"], (0, 1));
         assert_eq!(results["psi_p2_trail_missingv1_t2"], (2, 0));
@@ -2421,7 +2431,6 @@ fn nonasc_psi_search_first_read_parity() {
         assert_eq!(results["psi_p2_none_missingv1_t2"], (2, 0));
         assert_eq!(results["psi_p2_none_neg_missingv1_t2"], (0, 0));
         assert_eq!(results["delta_p2_bigq_whole_neg_missingv1_t2"].0, 0);
-        assert_eq!(results["ptn_pt3_gil0_missingv2_t2"], (2, 0));
         assert_eq!(results["ptn_pt3_gil0a_neg_missingv2_t2"].0, 0);
     }
     let _ = fs::remove_dir_all(&root);

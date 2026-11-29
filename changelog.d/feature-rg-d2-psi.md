@@ -1,6 +1,6 @@
 - `psiblast` and `deltablast` with a database volume whose sequence file is missing or cannot be read now
   fail where NCBI BLAST+ 2.17.0 does, with its exit status and message: at one thread only a volume that
-  holds a sequence of the search is opened (`Error: File (<path>) not found.`), and at `-num_threads` above
+  holds a sequence of the search is opened (for a missing file, `Error: File (<path>) not found.`), and at `-num_threads` above
   1 the scan opens every volume it reaches up to the first sequence of negative length (`Database memory
   map file error - Database memory map file error`, also for a database without sequences). Before, LOSAT
   reported the first missing file of the database at any thread count, also where NCBI completes the

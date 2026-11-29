@@ -20,6 +20,9 @@ psi_p2_whole_missingv1_t4	2	-	psi_e2.err
 psi_p2_whole_neg_missingv1_t1	2	-	psi_e5.err
 psi_p2_whole_neg_missingv1_t2	0	psi_o6.out	-
 psi_p2_whole_neg_missingv1_t4	0	psi_o6.out	-
+psi_p2_lead_missingv0_t1	0	psi_o23.out	-
+psi_p2_lead_missingv0_t2	2	-	psi_e2.err
+psi_p2_lead_missingv0_t4	2	-	psi_e2.err
 delta_p2_trail_missingv1_t1	0	psi_o7.out	-
 delta_p2_trail_missingv1_t2	2	-	psi_e2.err
 delta_p2_trail_missingv1_t4	2	-	psi_e2.err
@@ -35,6 +38,9 @@ delta_p2_whole_neg_missingv1_t4	0	psi_o11.out	-
 delta_p2_bigq_whole_neg_missingv1_t1	2	-	psi_e12.err
 delta_p2_bigq_whole_neg_missingv1_t2	0	psi_o11.out	-
 delta_p2_bigq_whole_neg_missingv1_t4	0	psi_o11.out	-
+delta_p2_lead_missingv0_t1	0	psi_o24.out	-
+delta_p2_lead_missingv0_t2	2	-	psi_e2.err
+delta_p2_lead_missingv0_t4	2	-	psi_e2.err
 phi_p2_whole_missingv1_t1	3	-	psi_e13.err
 phi_p2_whole_missingv1_t2	3	-	psi_e13.err
 phi_p2_whole_missingv1_t4	3	-	psi_e13.err
@@ -44,6 +50,9 @@ phi_p2_trail_missingv1_t4	3	-	psi_e13.err
 phi_p2_trail_neg_missingv1_t1	0	psi_o14.out	-
 phi_p2_trail_neg_missingv1_t2	0	psi_o14.out	-
 phi_p2_trail_neg_missingv1_t4	0	psi_o14.out	-
+phi_p2_lead_missingv0_t1	0	psi_o25.out	-
+phi_p2_lead_missingv0_t2	3	-	psi_e13.err
+phi_p2_lead_missingv0_t4	3	-	psi_e13.err
 psi_empty_whole_t1	2	-	psi_e15.err
 psi_empty_whole_t2	2	-	psi_e2.err
 phi_empty_whole_t1	3	-	psi_e13.err

@@ -50,6 +50,16 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - kind `ncbi`: the expectation is NCBI's stdout, stderr and exit status (`rc`) of a run with
   `-num_threads 1`, every byte, nothing normalised. The frozen bytes are
   LOSAT/tests/fixtures/db_search/<row_id>.out and <row_id>.err (only when stderr is not empty).
+  Where NCBI's run at `-num_threads N` (N > 1) writes other bytes or ends with another exit status than at 1
+  thread (psiblast's rows whose database read fails: NCBI's multi-thread run reports `Database memory map file
+  error` where its 1-thread run reports the read's own error), the row also has an N-thread freeze, the files
+  fixtures/db_search/n<N>/<row_id>.out, .err (only when stderr is not empty) and .rc (the exit status), with no
+  manifest columns (`freeze_threads`); `check` at N threads compares stdout, stderr and the exit status with it
+  (side files, PSSM files and the manifest's hashes with the 1-thread freeze, which they must equal). The count
+  is the run's thread count, min(N, online CPUs), which NCBI 2.17.0 and LOSAT run (`online_cpus`), so a
+  4-thread check on a 4-CPU CI runner and on a larger host compares with the same freeze. A row with N-thread freezes that a check runs at
+  another count than 1 or one of them is `threads-skip`. Rows that keep the 1-thread expectation at every count
+  have none (`threads_contract`).
 - a `ncbi` row whose `covers` cell has `ncbi-near: ROW_ID` (up to a ` | ` or the end of the cell): the expectation
   is the frozen bytes, exit status and hash columns of the `ncbi` row ROW_ID, NCBI's run of a near input (the same
   search with the mask one letter shorter, in TBLASTN and TBLASTX the fewest bases after which every reading frame
@@ -182,7 +192,10 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 `freeze --ncbi-bin DIR [--program NAME] [--only PREFIX] [--valgrind CMD]` runs NCBI for the `ncbi` rows, writes the frozen files and
 rewrites the rc, hash and size columns of the manifest (rows outside --program and --only keep theirs;
 the default is every program), and stops with an error where NCBI ends a run by a signal, before it writes
-that row's files or the manifest (`refuse_signal`). It runs NCBI in a cleaned environment (see `check`), because each
+that row's files or the manifest (`refuse_signal`); it also refreezes the N-thread freezes that the rows it
+freezes have. `freeze --ncbi-bin DIR --threads N [--program NAME] [--only PREFIX]` (N > 1, at least N online
+CPUs) writes or removes only the N-thread freezes of the selected rows (`freeze_threads`: three runs at
+`-num_threads N`, which must agree) and leaves the manifest as it is. It runs NCBI in a cleaned environment (see `check`), because each
 variable and file that is cleaned changes NCBI's result: BLASTDB, NCBI*, BLAST*, BATCH_SIZE, CHUNK_SIZE,
 ARCHIVE_FORMAT, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_CBS, CTOOLKIT_COMPATIBLE, FMTCFG, GETURL_DEBUG, and `~/.ncbirc`
 (HOME is an empty directory); every NCBI run then gets BLAST_USAGE_REPORT=false (`ncbi_env`: NCBI BLAST+
@@ -196,7 +209,8 @@ BATCH_SIZE, CHUNK_SIZE, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_C
 variable; HOME and USERPROFILE are an empty directory, so that no `~/.ncbirc` names a taxonomy database or a BLASTDB), compares
 stdout, stderr and exit status with the frozen files (and checks that each frozen file's sha256 is the
 manifest's), prints one line per row (`same`, `rejection`, or `differs` with the first differing
-line), writes the same lines to --out, and exits 0 only when every row is `same` or `rejection`.
+line; `threads-skip` for a row whose NCBI output depends on the thread count and has no freeze at this run's),
+writes the same lines to --out, and exits 0 only when no row `differs`.
 `--outfmts 5,13` keeps only the rows whose output format (the number that starts the `outfmt` cell) is one of
 those numbers (`check_wasm_threading.py` runs blastx's XML, XML2 and JSON rows through the WASI commands so).
 With `--library` BIN is `examples/library_command_line`, the same search through the library API: a
@@ -233,6 +247,7 @@ The tool takes no lock; whoever runs it next to other NCBI runs holds the caller
 from __future__ import annotations
 
 import argparse
+import functools
 import gzip
 import hashlib
 import os
@@ -243,6 +258,7 @@ import sys
 import shutil
 import tempfile
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -253,6 +269,11 @@ import losat_wording  # noqa: E402  (LOSAT's words in NCBI's frozen bytes, AGENT
 
 MANIFEST = TESTS / "db_search_manifest"  # the directory: <program>.tsv for each of PROGRAMS, <program>.<family>.tsv
 FROZEN = TESTS / "fixtures" / "db_search"
+# The directory of a row's N-thread freeze, FROZEN / n<N> (`freeze_threads`).
+THREADS_DIR = re.compile(r"n([1-9][0-9]*)")
+# NCBI's warning that it runs a `-subject` search on one thread, which LOSAT does not print
+# (docs/manual/src/differences.md, "Threads with -subject").
+IGNORED_THREADS = b"'num_threads' is currently ignored when 'subject' is specified"
 COLUMNS = ["row_id", "program", "kind", "db", "query", "extra_args", "outfmt", "rc", "stdout_sha256", "stdout_bytes",
            "stderr_sha256", "covers"]
 PROGRAMS = ("blastp", "blastn", "tblastn", "blastx", "tblastx", "psiblast", "deltablast", "rpsblast", "rpstblastn")
@@ -794,6 +815,42 @@ def frozen_id(row: dict[str, str]) -> str:
     return near_row_id(row) or row["row_id"]
 
 
+def online_cpus() -> int:
+    """The online CPUs. NCBI 2.17.0 runs min(`-num_threads`, online CPUs) threads (NCBI reference (598d8ae6):
+    c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222; the count of online CPUs:
+    c++/src/corelib/ncbi_system.cpp:598-638), and so does LOSAT."""
+    try:
+        return max(1, os.sysconf("SC_NPROCESSORS_ONLN"))
+    except (AttributeError, OSError, ValueError):
+        return os.cpu_count() or 1
+
+
+@functools.cache
+def thread_dirs() -> dict[int, Path]:
+    """The directories of the N-thread freezes (`freeze_threads`) by N > 1."""
+    if not FROZEN.is_dir():
+        return {}
+    found = {}
+    for path in FROZEN.iterdir():
+        match = THREADS_DIR.fullmatch(path.name)
+        if match and int(match.group(1)) > 1 and path.is_dir():
+            found[int(match.group(1))] = path
+    return found
+
+
+def thread_counts(row_id: str) -> list[int]:
+    """The thread counts N > 1 at which `row_id` has an N-thread freeze."""
+    return sorted(n for n, directory in thread_dirs().items() if (directory / f"{row_id}.rc").exists())
+
+
+def read_threads_freeze(row_id: str, threads: int) -> tuple[int, bytes, bytes]:
+    """The exit status, stdout and stderr of the `threads`-thread freeze of `row_id`."""
+    directory = thread_dirs()[threads]
+    err = directory / f"{row_id}.err"
+    return (int((directory / f"{row_id}.rc").read_text()), (directory / f"{row_id}.out").read_bytes(),
+            err.read_bytes() if err.exists() else b"")
+
+
 def expected_stdout(row: dict[str, str]) -> bytes:
     """The frozen stdout that a `losat-rejection` row with stdout cells expects: the `.out` of `frozen_id`, its first N
     bytes for `ncbi-near: ROW_ID first N bytes` (`near_cut`); empty where the file does not exist. Of a row with side
@@ -1304,6 +1361,13 @@ def freeze(args: argparse.Namespace) -> int:
     env = ncbi_env(clean_env(dict(os.environ), home.name))
     # Absolute, as a `cwd=` row runs in another directory (`row_cwd`).
     ncbi_bin = Path(os.path.abspath(args.ncbi_bin))
+    threads = getattr(args, "threads", 1)
+    if threads != 1:
+        # The N-thread freezes alone; the manifest stays as it is.
+        for row in rows:
+            if selected(row, args):
+                freeze_threads(row, ncbi_bin, env, threads)
+        return 0
     for row in rows:
         if not selected(row, args):
             continue
@@ -1360,60 +1424,9 @@ def freeze(args: argparse.Namespace) -> int:
                 print(f"{row['row_id']}\tkept: frozen from NCBI under valgrind (freeze it with --valgrind)")
                 continue
             command = [*shlex.split(args.valgrind), *command]
-        files = xinclude.wants_files(row)
-        pssm = xinclude.wants_pssm(row)
-        if (files or pssm) and query_stdin(row):
-            raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
-        if rps_cell(row["db"]) is not None:
-            freeze_rps(row, command, env)
-            continue
-        if files:
-            written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row),
-                                              timeout=TIMEOUT, env=row_env(row, env), preexec_fn=ncbi_stack(row))
-            run = written.run
-            refuse_valgrind_messages(row, run.stderr)
-            refuse_signal(row, run.returncode)
-            out = run.stdout
-            xinclude.freeze(written, FROZEN, row["row_id"], row["outfmt"])
-        elif pssm:
-            pssms = xinclude.run_with_pssm(command, row["row_id"], xinclude.files_kind(row), cwd=row_cwd(row),
-                                           timeout=TIMEOUT, env=row_env(row, env), preexec_fn=ncbi_stack(row))
-            run = pssms.run
-            refuse_valgrind_messages(row, run.stderr)
-            refuse_signal(row, run.returncode)
-            xinclude.freeze_pssm(pssms, FROZEN, row["row_id"], xinclude.files_kind(row))
-            out = frozen_stdout(row, run.stdout)
-            (FROZEN / f"{row['row_id']}.out").write_bytes(out)
-        elif device_mode(row):
-            run = run_on_device(row, command, row_env(row, env), ncbi_stack(row))
-            out = run.stdout
-            (FROZEN / f"{row['row_id']}.out").write_bytes(out)
-        else:
-            run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=row_env(row, env),
-                             preexec_fn=ncbi_stack(row))
-            refuse_valgrind_messages(row, run.stderr)
-            refuse_signal(row, run.returncode)
-            out = frozen_stdout(row, run.stdout)
-            if cwd_dir_token(row):
-                out = out.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
-            (FROZEN / f"{row['row_id']}.out").write_bytes(out)
-        stderr = run.stderr
-        if cwd_dir_token(row):
-            stderr = stderr.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
-        err = FROZEN / f"{row['row_id']}.err"
-        if stderr:
-            err.write_bytes(stderr)
-        else:
-            err.unlink(missing_ok=True)
-        row.update(rc=str(run.returncode), stdout_sha256=sha256(out), stdout_bytes=str(len(out)),
-                   stderr_sha256=sha256(stderr) if stderr else "")
-        if files:
-            row.update(xinclude.observed(written))
-        if pssm:
-            row.update(xinclude.observed_pssm(pssms, row["row_id"], xinclude.files_kind(row)))
-        print(f"{row['row_id']}\trc={run.returncode}\tstdout={len(out)}\tstderr={len(stderr)}"
-              + (f"\tsides={len(written.sides)}" if files else "")
-              + (f"\tpssm_files={len(pssms.files)}" if pssm else ""))
+        write_freeze(row, ncbi_row_run(row, command, env))
+        for threads in thread_counts(row["row_id"]):
+            freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is
     # frozen (it may come later in the file); a rejection row takes its stdout columns only.
     by_id = {row["row_id"]: row for row in rows}
@@ -1466,47 +1479,189 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     row.update(side_sha256=source.get("side_sha256", ""))
 
 
-def freeze_rps(row: dict[str, str], command: list[str], env: dict[str, str]) -> None:
-    """`freeze` of an rpsblast or rpstblastn row: NCBI's run with BLASTDB the inflated database, its
-    directory written as `{db_dir}` where the row says so; a row of outfmt 13 or 14 with its files
-    (`xinclude.wants_files`) freezes the master and the side files as other programs' rows."""
-    files = xinclude.wants_files(row)
-    if files and rps_dir_token(row):
-        raise SystemExit(f"{row['row_id']}: a row with files writes no {{db_dir}}")
-    db_dir = inflate_rps(row["db"], rps_dir_token(row))
-    run_env = rps_env(row, env, db_dir)
-    try:
-        if files:
-            written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row),
-                                              timeout=TIMEOUT, env=run_env)
-            run = written.run
-        elif device_mode(row):
-            run = run_on_device(row, command, run_env)
-        else:
-            run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env)
-    finally:
-        shutil.rmtree(db_dir, ignore_errors=True)
-    if not device_mode(row):
-        refuse_signal(row, run.returncode)
-    stdout, stderr = run.stdout, run.stderr
-    if rps_dir_token(row):
-        stdout = stdout.replace(str(db_dir).encode(), b"{db_dir}")
-        stderr = stderr.replace(str(db_dir).encode(), b"{db_dir}")
+@dataclass
+class NcbiRun:
+    """NCBI's run of an own `ncbi` row as `freeze` keeps it (`ncbi_row_run`): the process, its stdout and stderr as
+    they are frozen (`frozen_stdout`, the `{cwd}` and `{db_dir}` tokens; of a row with side files the process's
+    stdout, its master file being in `written`), and the side files (`xinclude.run_with_files`) or PSSM files
+    (`xinclude.run_with_pssm`) of a row that has them."""
+
+    run: subprocess.CompletedProcess
+    out: bytes
+    err: bytes
+    written: xinclude.Result | None = None
+    pssms: xinclude.PssmResult | None = None
+
+
+def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -> NcbiRun:
+    """NCBI's run of `command` for the own `ncbi` row `row`, its 1-thread freeze (`write_freeze`) and its N-thread
+    ones (`freeze_threads`): an RPS row runs with BLASTDB the inflated database, its directory written as
+    `{db_dir}` where the row says so; a row of outfmt 13 or 14 with its files (`xinclude.wants_files`) collects the
+    master and the side files, a row with PSSM files (`xinclude.wants_pssm`) those; a `cwd=` row's directory is
+    written as `{cwd}`."""
+    files, pssm = xinclude.wants_files(row), xinclude.wants_pssm(row)
+    if (files or pssm) and query_stdin(row):
+        raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
+    written = pssms = None
+    if rps_cell(row["db"]) is not None:
+        if files and rps_dir_token(row):
+            raise SystemExit(f"{row['row_id']}: a row with files writes no {{db_dir}}")
+        db_dir = inflate_rps(row["db"], rps_dir_token(row))
+        run_env = rps_env(row, env, db_dir)
+        try:
+            if files:
+                written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row),
+                                                  timeout=TIMEOUT, env=run_env)
+                run = written.run
+            elif device_mode(row):
+                run = run_on_device(row, command, run_env)
+            else:
+                run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env)
+        finally:
+            shutil.rmtree(db_dir, ignore_errors=True)
+        out, err = run.stdout, run.stderr
+        if rps_dir_token(row):
+            out, err = out.replace(str(db_dir).encode(), b"{db_dir}"), err.replace(str(db_dir).encode(), b"{db_dir}")
+        return NcbiRun(run, out, err, written)
+    run_env, stack = row_env(row, env), ncbi_stack(row)
     if files:
-        xinclude.freeze(written, FROZEN, row["row_id"], row["outfmt"])
+        written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
+                                          env=run_env, preexec_fn=stack)
+        run = written.run
+        out = run.stdout
+    elif pssm:
+        pssms = xinclude.run_with_pssm(command, row["row_id"], xinclude.files_kind(row), cwd=row_cwd(row),
+                                       timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+        run = pssms.run
+        out = frozen_stdout(row, run.stdout)
+    elif device_mode(row):
+        run = run_on_device(row, command, run_env, stack)
+        out = run.stdout
     else:
-        (FROZEN / f"{row['row_id']}.out").write_bytes(stdout)
-    err = FROZEN / f"{row['row_id']}.err"
-    if stderr:
-        err.write_bytes(stderr)
+        run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+        out = frozen_stdout(row, run.stdout)
+        if cwd_dir_token(row):
+            out = out.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
+    if not device_mode(row):
+        refuse_valgrind_messages(row, run.stderr)
+    err = run.stderr
+    if cwd_dir_token(row):
+        err = err.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
+    return NcbiRun(run, out, err, written, pssms)
+
+
+def side_cells(row: dict[str, str], got: NcbiRun) -> dict[str, str]:
+    """The manifest cells of the master and side files (`xinclude.observed`) or the PSSM files
+    (`xinclude.observed_pssm`) of NCBI's run; none for a row without them."""
+    if got.written is not None:
+        return xinclude.observed(got.written)
+    if got.pssms is not None:
+        return xinclude.observed_pssm(got.pssms, row["row_id"], xinclude.files_kind(row))
+    return {}
+
+
+def write_freeze(row: dict[str, str], got: NcbiRun) -> None:
+    """The 1-thread freeze of an own `ncbi` row from NCBI's run (`ncbi_row_run`): its frozen files and manifest
+    cells, none of them where NCBI ended the run by a signal (`refuse_signal`; a device row's run ends by the
+    device's)."""
+    if not device_mode(row):
+        refuse_signal(row, got.run.returncode)
+    row_id = row["row_id"]
+    if got.written is not None:
+        xinclude.freeze(got.written, FROZEN, row_id, row["outfmt"])
+    else:
+        (FROZEN / f"{row_id}.out").write_bytes(got.out)
+    if got.pssms is not None:
+        xinclude.freeze_pssm(got.pssms, FROZEN, row_id, xinclude.files_kind(row))
+    err = FROZEN / f"{row_id}.err"
+    if got.err:
+        err.write_bytes(got.err)
     else:
         err.unlink(missing_ok=True)
-    row.update(rc=str(run.returncode), stdout_sha256=sha256(stdout), stdout_bytes=str(len(stdout)),
-               stderr_sha256=sha256(stderr) if stderr else "")
-    if files:
-        row.update(xinclude.observed(written))
-    print(f"{row['row_id']}\trc={run.returncode}\tstdout={len(stdout)}\tstderr={len(stderr)}"
-          + (f"\tsides={len(written.sides)}" if files else ""))
+    row.update(rc=str(got.run.returncode), stdout_sha256=sha256(got.out), stdout_bytes=str(len(got.out)),
+               stderr_sha256=sha256(got.err) if got.err else "")
+    row.update(side_cells(row, got))
+    print(f"{row_id}\trc={got.run.returncode}\tstdout={len(got.out)}\tstderr={len(got.err)}"
+          + (f"\tsides={len(got.written.sides)}" if got.written is not None else "")
+          + (f"\tpssm_files={len(got.pssms.files)}" if got.pssms is not None else ""))
+
+
+def threads_contract(row: dict[str, str]) -> str | None:
+    """Why `row` has no N-thread freeze (`freeze_threads`), or None: the rows other than an `ncbi` row of its own run
+    (a near row compares with its near row's freezes, `frozen_id`), the copy rows (the cut of a frozen whole
+    output, `freeze_copies`), the rows frozen under valgrind or on a failing device, and the rows of rpsblast and
+    rpstblastn, whose output is NCBI's `-num_threads 1` at every thread count (docs/manual/src/programs/rpsblast.md,
+    rpstblastn.md: NCBI's multi-thread runs can differ from it)."""
+    if row["kind"] != "ncbi" or near_row_id(row):
+        return "not an ncbi row of its own run"
+    if copies_cell(row) is not None:
+        return "a copy row"
+    if under_valgrind(row):
+        return "frozen under valgrind"
+    if device_mode(row):
+        return "a device row"
+    if row["program"] in ("rpsblast", "rpstblastn"):
+        return f"{row['program']}'s output is NCBI's -num_threads 1 at every thread count"
+    return None
+
+
+def freeze_threads(row: dict[str, str], ncbi_bin: Path, env: dict[str, str], threads: int) -> None:
+    """The `threads`-thread freeze (N > 1) of `row`: NCBI's run at `-num_threads N`, three times; where its exit
+    status, stdout or stderr is not the row's 1-thread freeze, the files FROZEN/n<N>/<row_id>.out, .err (only
+    when stderr is not empty) and .rc, else none. Its master and side files or PSSM files must be the row's 1-thread
+    ones (its manifest cells), which `check` compares at every thread count. A row of `threads_contract`, a row
+    whose NCBI run ends by a signal or whose three runs differ (a racy NCBI output is no expectation), and a
+    `-subject` row (NCBI runs it on one thread: `IGNORED_THREADS`) keep the 1-thread expectation: no N files, and
+    an N freeze they have stops the freeze."""
+    if threads < 2 or online_cpus() < threads:
+        raise SystemExit(f"--threads {threads}: N must be at least 2 and at most the {online_cpus()} online CPUs "
+                         "(NCBI runs min(N, online CPUs) threads)")
+    row_id, directory = row["row_id"], FROZEN / f"n{threads}"
+    reason = threads_contract(row)
+    if reason is None:
+        command = [str(ncbi_bin / row["program"]), *search_argv(row), "-num_threads", str(threads)]
+        runs = [ncbi_row_run(row, command, env) for _ in range(3)]
+        got = runs[0]
+        if any(run.run.returncode < 0 for run in runs):
+            reason = f"NCBI ended a run by signal {-min(run.run.returncode for run in runs)}"
+        elif any((run.run.returncode, run.out, run.err, side_cells(row, run))
+                 != (got.run.returncode, got.out, got.err, side_cells(row, got)) for run in runs[1:]):
+            reason = "NCBI's three runs differ"
+        elif IGNORED_THREADS in got.err:
+            reason = "NCBI runs a -subject search on one thread"
+    if reason is not None:
+        if (directory / f"{row_id}.rc").exists():
+            raise SystemExit(f"{row_id}: {reason}, but it has a {threads}-thread freeze in {directory}")
+        if threads_contract(row) is None:
+            print(f"{row_id}\tn{threads} kept 1-thread expectation: {reason}")
+        return
+    if got.written is not None and (found := xinclude.defects(got.written)):
+        raise SystemExit(f"{row_id} at {threads} threads: {'; '.join(found)}")
+    if got.pssms is not None and got.pssms.stray:
+        raise SystemExit(f"{row_id} at {threads} threads: unexpected files {got.pssms.stray}")
+    differing = [key for key, cell in side_cells(row, got).items() if row.get(key, "") != cell]
+    if differing:
+        raise SystemExit(f"{row_id}: NCBI's files at {threads} threads are not its 1-thread files ({differing}), "
+                         "which check compares at every thread count")
+    one_out = b"" if got.written is not None else (FROZEN / f"{row_id}.out").read_bytes()
+    one_err = (FROZEN / f"{row_id}.err").read_bytes() if row["stderr_sha256"] else b""
+    if (got.run.returncode, got.out, got.err) == (int(row["rc"]), one_out, one_err):
+        for suffix in (".out", ".err", ".rc"):
+            (directory / f"{row_id}{suffix}").unlink(missing_ok=True)
+        if directory.is_dir() and not any(directory.iterdir()):
+            directory.rmdir()
+        print(f"{row_id}\tn{threads} = 1-thread freeze")
+    else:
+        directory.mkdir(exist_ok=True)
+        (directory / f"{row_id}.out").write_bytes(got.out)
+        err = directory / f"{row_id}.err"
+        if got.err:
+            err.write_bytes(got.err)
+        else:
+            err.unlink(missing_ok=True)
+        (directory / f"{row_id}.rc").write_text(f"{got.run.returncode}\n")
+        print(f"{row_id}\tn{threads}: rc={got.run.returncode}\tstdout={len(got.out)}\tstderr={len(got.err)}")
+    thread_dirs.cache_clear()
 
 
 def status_differs(observed: int, expected: int, library: bool) -> bool:
@@ -1517,9 +1672,10 @@ def status_differs(observed: int, expected: int, library: bool) -> bool:
 
 def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str],
               library: bool = False) -> tuple[str, str]:
-    """The row's status (`same`, `rejection`, `differs`, `library-skip`, `library-input-error`) and its
-    detail. Standard output, standard error, the exit status and the PSSM files are compared byte for
-    byte."""
+    """The row's status (`same`, `rejection`, `differs`, `library-skip`, `library-input-error`, `device-skip`,
+    `threads-skip`) and its detail. Standard output, standard error, the exit status and the PSSM files are
+    compared byte for byte; an `ncbi` row's stdout, stderr and exit status with its freeze at the run's thread
+    count, min(`threads`, online CPUs), where it has N-thread freezes (`freeze_threads`)."""
     files = xinclude.wants_files(row)
     pssm = xinclude.wants_pssm(row)
     # The library API refuses rpsblast, rpstblastn and deltablast (`api::Program::parse`, line PS items PS11a,
@@ -1553,6 +1709,12 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         return "device-skip", ""
     if (files or pssm) and query_stdin(row):
         raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
+    # NCBI 2.17.0 and LOSAT run min(N, online CPUs) threads; a row whose NCBI bytes depend on that count has no
+    # expectation at a count with no freeze.
+    effective = min(threads, online_cpus())
+    counts = thread_counts(frozen_id(row)) if row["kind"] == "ncbi" else []
+    if effective > 1 and counts and effective not in counts:
+        return "threads-skip", f"frozen at 1 and {','.join(map(str, counts))} threads, this run has {effective}"
     command = [str(losat), row["program"], *search_argv(row), "-num_threads", str(threads)]
     # An RPS row runs with BLASTDB the inflated database (`inflate_rps`), its files rows as any other.
     db_dir = inflate_rps(row["db"], rps_dir_token(row)) if rps_cell(row["db"]) is not None else None
@@ -1643,11 +1805,15 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
     out = (FROZEN / f"{frozen_id(row)}.out").read_bytes()
     err_path = FROZEN / f"{frozen_id(row)}.err"
     err = err_path.read_bytes() if row["stderr_sha256"] else b""
-    expected_out_losat = in_losat_words(out)
-    expected_err_losat = in_losat_words(err)
+    # The manifest's hashes are those of the 1-thread files (checked below); the bytes and the exit status that the
+    # run must have are its thread count's freeze.
+    expected_rc, threaded_out, threaded_err = (read_threads_freeze(frozen_id(row), effective)
+                                               if effective in counts else (int(row["rc"]), out, err))
+    expected_out_losat = in_losat_words(threaded_out)
+    expected_err_losat = in_losat_words(threaded_err)
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
-    if library and run.returncode != 0 and int(row["rc"]) != 0 and run.stdout == b"" \
+    if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \
             and run.stderr.startswith(losat_wording.QUERY_ERROR) and run.stderr in expected_err_losat:
         return "library-input-error", ""
     # A copy row's expectation is the cut of its frozen whole NCBI output (`copy_row_problems`).
@@ -1658,8 +1824,8 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
         problems.append("frozen .out does not match the manifest")
     if (sha256(err) if err else "") != row["stderr_sha256"] or err_path.exists() != bool(row["stderr_sha256"]):
         problems.append("frozen .err does not match the manifest")
-    if status_differs(run.returncode, int(row["rc"]), library):
-        problems.append(f"exit {run.returncode}, expected {row['rc']}: {run.stderr.decode(errors='replace').strip()[:150]!r}")
+    if status_differs(run.returncode, expected_rc, library):
+        problems.append(f"exit {run.returncode}, expected {expected_rc}: {run.stderr.decode(errors='replace').strip()[:150]!r}")
     # A SAM row differs in the command line of the @PG line only (`strip_sam_cl`).
     if not files:
         expected_out, observed_out = (expected_out_losat, run.stdout)
@@ -1705,6 +1871,8 @@ def main() -> int:
     fz.add_argument("--ncbi-bin", required=True)
     fz.add_argument("--program", choices=PROGRAMS, default="", help="only the rows of this program (default: all)")
     fz.add_argument("--only", default="")
+    fz.add_argument("--threads", type=int, default=1,
+                    help="N > 1: only the N-thread freezes of the selected rows (freeze_threads; the manifest stays)")
     fz.add_argument("--valgrind", default="",
                     help="the command before NCBI's for the rows frozen under valgrind (`ncbi-valgrind` in covers)")
     ck = sub.add_parser("check", help="compare LOSAT with the frozen bytes")

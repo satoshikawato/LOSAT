@@ -204,10 +204,12 @@ standard error and exit status (a signal as `-N`) are the row's `.out`, `.err` a
   `tests/seqdb/db/empty`; `ptn_nempty_whole`: of `tests/db_search/aliaskeys/en`), with `-outfmt 6`
   at 1, 2 and 4 threads; each row ran twice with the same bytes. The test names the setup of each
   case. One thread opens only the volumes that hold an included OID: a missing sequence file of
-  another volume is never opened (the list of no OID warns that the filtering left an empty
-  database), one of such a volume is
+  another volume is never opened, also one before the included OIDs (`*_p2_lead_missingv0`: the
+  list of GI 7004 of `pv1`, `pv0.psq` missing, rows added 2026-11-30) and where the list includes
+  no OID (the list of no OID warns that the filtering left an empty database), one of such a volume is
   `BLAST Database error: Error: File (<path>) not found.` (exit status 2). Two and four threads
-  read every OID of the iteration range from its start up to the first negative length: a missing
+  read every OID of the iteration range from its start (OID 0 under a list, not the list's first OID)
+  up to the first negative length: a missing
   file before it is `BLAST Database error: Database memory map file error - Database memory map
   file error` (exit status 2), also where the list includes no OID, and a negative length before
   it completes the search. deltablast's search is multithreaded at 2 and 4 threads also with a

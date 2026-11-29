@@ -393,6 +393,56 @@ class DbSearchFixtureTests(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     db_fixtures.check(argparse.Namespace(losat=bin_dir / "losat"))
 
+    @unittest.skipUnless(os.name == "posix", "the stand-in programs are shell scripts")
+    def test_a_row_whose_ncbi_output_depends_on_the_thread_count_has_an_n_thread_freeze(self):
+        # NCBI 2.17.0's psiblast reports another database error at -num_threads 4 than at 1 (db.ps.empty.qx.6):
+        # `freeze --threads 4` writes n4/<row_id>.out, .err and .rc beside the 1-thread freeze, `check` at 4 threads
+        # compares with them where 4 CPUs are online (NCBI and LOSAT run min(N, online CPUs) threads), the row is
+        # `threads-skip` at a count with no freeze, and the freeze goes where NCBI's 4-thread run is its 1-thread run.
+        self.addCleanup(db_fixtures.thread_dirs.cache_clear)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            bin_dir, frozen = root / "bin", root / "frozen"
+            bin_dir.mkdir()
+            # The stand-ins' last argument is the thread count (`-num_threads N`).
+            both = 'for last; do :; done\nif [ "$last" = 1 ]; then echo one >&2; exit 2; fi\necho many >&2; exit 3\n'
+            (bin_dir / "psiblast").write_text("#!/bin/sh\n" + both)
+            (bin_dir / "losat").write_text("#!/bin/sh\nshift\n" + both)  # `losat psiblast ...`
+            for script in bin_dir.iterdir():
+                script.chmod(0o755)
+            row = {"row_id": "db.ps.n", "program": "psiblast", "kind": "ncbi", "db": "tests/d", "query": "tests/q.faa",
+                   "outfmt": "6", "covers": "", "rc": "", "stdout_sha256": "", "stdout_bytes": "", "stderr_sha256": "",
+                   "extra_args": ""}
+            env, losat = {"PATH": os.environ["PATH"]}, bin_dir / "losat"
+            with unittest.mock.patch.object(db_fixtures, "read_manifest", lambda: ({}, [row])), \
+                    unittest.mock.patch.object(db_fixtures, "write_manifest", lambda *a: None), \
+                    unittest.mock.patch.object(db_fixtures, "FROZEN", frozen), \
+                    unittest.mock.patch.object(db_fixtures, "online_cpus", lambda: 4), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                db_fixtures.thread_dirs.cache_clear()
+                plain = argparse.Namespace(ncbi_bin=str(bin_dir), program="", only="")
+                self.assertEqual(db_fixtures.freeze(plain), 0)
+                self.assertEqual(row["rc"], "2")
+                self.assertEqual(db_fixtures.thread_counts("db.ps.n"), [])
+                self.assertEqual(db_fixtures.freeze(argparse.Namespace(**vars(plain), threads=4)), 0)
+                self.assertEqual(db_fixtures.read_threads_freeze("db.ps.n", 4), (3, b"", b"many\n"))
+                self.assertEqual(row["rc"], "2")  # the manifest keeps the 1-thread freeze
+                for threads in (1, 4):
+                    self.assertEqual(db_fixtures.check_row(row, losat, threads, env), ("same", ""), threads)
+                # a plain freeze refreezes the N-thread freezes of its rows
+                (frozen / "n4/db.ps.n.err").write_bytes(b"stale\n")
+                self.assertEqual(db_fixtures.freeze(plain), 0)
+                self.assertEqual(db_fixtures.read_threads_freeze("db.ps.n", 4), (3, b"", b"many\n"))
+                with unittest.mock.patch.object(db_fixtures, "online_cpus", lambda: 2):
+                    self.assertEqual(db_fixtures.check_row(row, losat, 4, env)[0], "threads-skip")
+                    self.assertEqual(db_fixtures.check_row(row, losat, 1, env), ("same", ""))
+                    with self.assertRaises(SystemExit):  # NCBI would run 2 threads, not 4
+                        db_fixtures.freeze(argparse.Namespace(**vars(plain), threads=4))
+                (bin_dir / "psiblast").write_text("#!/bin/sh\necho one >&2\nexit 2\n")
+                self.assertEqual(db_fixtures.freeze(argparse.Namespace(**vars(plain), threads=4)), 0)
+                self.assertEqual(db_fixtures.thread_counts("db.ps.n"), [])
+                self.assertFalse((frozen / "n4").exists())
+
     def test_clean_env_drops_what_changes_a_result_and_seals_home(self):
         dirty = {"PATH": "/bin", "HOME": "/home/someone", "USERPROFILE": "C:/Users/someone",
                  "NCBI_CONFIG__BLAST__BLASTDB": "/x", "NCBI_CONFIG_PATH": "/y", "NCBI": "/z",

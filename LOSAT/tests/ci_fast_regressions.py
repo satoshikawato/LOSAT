@@ -20,7 +20,8 @@ selected program the FASTA-input fixtures of fasta_input_fixtures.py (`check --r
 hashes, and LOSAT's explicit rejections where it rejects an input or option); for BLASTP,
 BLASTN, TBLASTN, BLASTX, TBLASTX and PSIBLAST the `-db` fixtures of db_search_fixtures.py (`check --program <program>`: stdout,
 stderr and exit status against the frozen NCBI `<program> -db -num_threads 1` bytes, at 1 and
-4 threads), with --library-example the `-subject` and `-db` rows through the library API (at 1
+4 threads, at 4 threads against NCBI's `-num_threads 4` bytes for the rows whose NCBI output depends on the
+thread count), with --library-example the `-subject` and `-db` rows through the library API (at 1
 thread); and, whenever a program is selected, the command lines of the downstream tools and
 the common forms of each program (dropin_corpus.py `check`: every row).
 
@@ -321,7 +322,7 @@ def db_search_task(losat: Path, program: str, out: Path, threads: int | None) ->
             return []
         return [f"{program.upper()} -db fixture at {threads} thread(s) {line}"
                 for line in result.stdout.splitlines()
-                if "\t" in line and line.split("\t")[1] not in ("same", "rejection")][:20] + \
+                if "\t" in line and line.split("\t")[1] not in ("same", "rejection", "threads-skip", "device-skip")][:20] + \
             [f"{program.upper()} -db fixtures differ at {threads} thread(s): see {log.name}"]
     return Task(f"db {program} n{threads}", [sys.executable, str(TESTS / "db_search_fixtures.py"), *argv], failures)
 

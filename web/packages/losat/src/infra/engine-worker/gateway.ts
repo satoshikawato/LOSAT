@@ -45,9 +45,9 @@ import {
 } from '../../ports/engine.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
-import { loadReactor } from '../reactor/instance.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
 import { InstanceUse } from './instance-use.js';
+import { loadInWorker } from './module-loader.js';
 import { answerLink } from './link.js';
 import { chooseThreads, DEFAULT_RENEWAL, limitsHolding, renewalReason, type RenewalLimits } from './policy.js';
 import type {
@@ -86,8 +86,8 @@ export interface WasmEngineOptions {
   /** Starts an Engine worker (tests may start a test build). */
   readonly createWorker?: () => Worker;
   /**
-   * Loads one module; by default it is fetched, checked and compiled (tests replace it). Each is loaded once, for the first
-   * command that needs it (modulesFor).
+   * Loads one module; by default it is fetched, checked and compiled in a worker of its own (module-loader.ts; tests replace
+   * it). Each is loaded once, for the first command that needs it (modulesFor).
    */
   readonly loadModule?: (module: EngineModule) => Promise<ModuleSource>;
   /** Told how each runtime ended (tests record it). */
@@ -460,8 +460,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   /**
    * What a command of `threads` threads needs before it is posted: the serial module, on which every generation starts and
    * which is all that a check, a tool run and a search of one thread need, and for more than one thread also the threaded
-   * module, which the worker then starts (runtime.ts, `load`). Each is fetched, checked and compiled once, when the first
-   * command that needs it comes; a failed load is tried again by the next one (`loaded`). Loaded alone, the serial module is
+   * module, which the worker then starts (runtime.ts, `load`). Each is fetched, checked and compiled once, off the page's
+   * main thread (module-loader.ts), when the first command that needs it comes; a failed load is tried again by the next one
+   * (`loaded`). Loaded alone, the serial module is
    * ready about twice as soon as beside the threaded one (line NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s
    * against 1.61 s in WebKit). Nothing loads the threaded module ahead: in WebKit a module's load keeps the page's main
    * thread busy until it ends, and the Engine worker that a check had started waited for it, so the first check came later
@@ -487,7 +488,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   }
 
   private load(module: EngineModule): Promise<ModuleSource> {
-    return this.options.loadModule?.(module) ?? loadReactor(this.options.assets[module]);
+    return this.options.loadModule?.(module) ?? loadInWorker(this.options.assets[module], ENGINE_NOT_STARTED);
   }
 
   /**

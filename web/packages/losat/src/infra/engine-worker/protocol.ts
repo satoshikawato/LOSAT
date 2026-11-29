@@ -1,5 +1,6 @@
 // Messages between the main thread (gateway.ts), the Engine worker (engine-worker.ts), its
-// thread workers (thread-worker.ts) and the keeper of their shared memory (memory-keeper.ts).
+// thread workers (thread-worker.ts), the keeper of their shared memory (memory-keeper.ts) and
+// the module loader (module-loader.ts).
 // Every message of the Engine worker carries the runtime generation it belongs to; the main
 // thread drops messages of an older one.
 import type { RecordKey, ShownIds } from '../../domain/dataset.js';
@@ -14,12 +15,26 @@ import type { ReactorAsset } from '../reactor/assets.js';
 export type RuntimePath = 'serial' | 'threaded';
 
 /**
- * A module for the worker: compiled once by the main thread and posted, or, where a
- * browser cannot post a compiled module, fetched and compiled by the worker.
+ * A module for the worker: compiled once by the module loader (module-loader.ts) and posted, or,
+ * where a browser cannot post a compiled module, fetched and compiled by the worker.
  */
 export type ModuleSource =
   | { readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
   | { readonly asset: ReactorAsset };
+
+/** What the Gateway asks a module loader (module-loader-worker.ts): one module. */
+export interface LoaderCommand {
+  readonly asset: ReactorAsset;
+}
+
+/**
+ * The loader's answer: the compiled module; that the module was checked but cannot be posted (the Engine worker then
+ * fetches and compiles it); or why it failed, by the error's name and message (an error that crosses a worker keeps no more).
+ */
+export type LoaderAnswer =
+  | { readonly type: 'loaded'; readonly module: WebAssembly.Module; readonly artifact: ReactorArtifact }
+  | { readonly type: 'checked' }
+  | { readonly type: 'failed'; readonly name: string; readonly message: string };
 
 export interface EngineInit {
   readonly type: 'init';

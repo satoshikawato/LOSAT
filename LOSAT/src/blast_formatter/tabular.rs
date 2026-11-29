@@ -127,7 +127,7 @@ pub(super) struct ScopeInputs<'a> {
 
 impl<'a> ObjectInputs<'a> {
     /// The scope's inputs of the tabular formats.
-    fn scope(&self) -> ScopeInputs<'a> {
+    pub(super) fn scope(&self) -> ScopeInputs<'a> {
         ScopeInputs {
             database: self.database,
             taxdb: self.taxdb,
@@ -278,6 +278,7 @@ enum QuerySequence<'r> {
 
 /// One query of the request as the rows show it: its Bioseq, or the database's Bioseq of a query
 /// given as a location (`located_query`).
+#[derive(Clone)]
 pub(super) struct QueryEntry<'r> {
     sequence: QuerySequence<'r>,
     /// The ids of a database query's Bioseq (its definition line's, `GetId()`), by which the rows'
@@ -392,6 +393,17 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: Some(id.clone()),
         }
+    }
+
+    /// The ids of a query given as a location: its database Bioseq's (its definition line's) or
+    /// the Seq-id of a location that no place holds; empty for a query Bioseq of the request.
+    pub(super) fn located_ids(&self) -> &[ParsedSeqId] {
+        &self.located_ids
+    }
+
+    /// The Seq-id of a query given as a location (`None` for a query Bioseq of the request).
+    pub(super) fn location(&self) -> Option<&ParsedSeqId> {
+        self.location.as_ref()
     }
 
     /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
@@ -559,7 +571,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// without a database the `-subject` Bioseqs, which hold a query location's sequence; last
     /// NCBI's servers, which give nothing for a local id (a location that no place holds,
     /// `QueryEntry::unresolved`).
-    fn row_query<'db>(
+    pub(super) fn row_query<'db>(
         &self,
         id: &ParsedSeqId,
         lookups: &mut QueryLookups<'r>,
@@ -645,7 +657,7 @@ pub(super) struct QueryLookups<'r> {
 
 impl<'r> QueryLookups<'r> {
     /// The lookups of the rows of an object, before any.
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         QueryLookups {
             found: BTreeMap::new(),
             loaded: Vec::new(),
@@ -660,7 +672,11 @@ impl<'r> QueryLookups<'r> {
 
     /// The query of the index `at` that `ScopeBioseqs::row_query` gives, of the queries
     /// `queries`.
-    fn entry<'s>(&'s self, queries: &'s [QueryEntry<'r>], at: usize) -> &'s QueryEntry<'r> {
+    pub(super) fn entry<'s>(
+        &'s self,
+        queries: &'s [QueryEntry<'r>],
+        at: usize,
+    ) -> &'s QueryEntry<'r> {
         queries
             .get(at)
             .unwrap_or_else(|| &self.rows[at - queries.len()])
@@ -715,7 +731,7 @@ impl<'r> QueryLookups<'r> {
     /// Where the database's loader gives it, its load takes the scope's places as a subject's
     /// (`Subjects::load_query`). The index of `entry` of the block's query (its header, length
     /// and load texts), kept in `blocks`.
-    fn block_query<'db>(
+    pub(super) fn block_query<'db>(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
         q: usize,
@@ -1614,35 +1630,15 @@ pub(super) fn print_object(
         }
     };
 
-    let queries: Vec<QueryEntry<'_>> = match &request.queries {
-        Queries::SeqLocList(_) => {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
-            // A location that no place holds: NCBI's load asks its servers (refused). For a local
-            // id they give nothing: outfmt 7's header follows the null Bioseq handle (refused),
-            // the other formats write the query's rows without its sequence (the rows of
-            // tests/blast_formatter from of10_loc_lcl_c on, and of6_loc_lcl_c).
-            match located_queries(
-                inputs.database,
-                &request.subject.bioseqs(),
-                inputs.taxdb,
-                inputs.believe,
-                &request.queries,
-                super::refusals::TABULAR_FORMATS,
-            )? {
-                Located::Found(queries) if commented && !queries.iter().all(QueryEntry::found) => {
-                    return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
-                }
-                Located::Found(queries) => queries,
-                Located::Elsewhere => return Err(refused(LOCATED_ELSEWHERE)),
-            }
-        }
-        _ => request
-            .queries
-            .bioseqs()
-            .into_iter()
-            .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
-            .collect(),
-    };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
+    // A location that no place holds: NCBI's load asks its servers (refused). For a local id they
+    // give nothing: outfmt 7's header follows the null Bioseq handle (refused), the other formats
+    // write the query's rows without its sequence (the rows of tests/blast_formatter from
+    // of10_loc_lcl_c on, and of6_loc_lcl_c).
+    let queries = object_queries(inputs, request, super::refusals::TABULAR_FORMATS)?;
+    if commented && !queries.iter().all(QueryEntry::found) {
+        return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
+    }
     let subject_bioseqs = request.subject.bioseqs();
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -2101,6 +2097,36 @@ fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
     let mut message = b"CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: ".to_vec();
     crate::seqid::label::fasta(id, &mut message);
     crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
+}
+
+/// The queries of the object of the request `request` as every output format but `-outfmt 11`
+/// takes them (`ObjectInputs`): its query Bioseqs, or the sequences that NCBI's scope gives for
+/// the locations of a `seq-loc-list` (`located_queries`, refused in the formats `format` where
+/// NCBI asks its servers for one).
+pub(super) fn object_queries<'r>(
+    inputs: &ObjectInputs<'_>,
+    request: &'r Request,
+    format: &'static str,
+) -> Result<Vec<QueryEntry<'r>>> {
+    match &request.queries {
+        Queries::SeqLocList(_) => match located_queries(
+            inputs.database,
+            &request.subject.bioseqs(),
+            inputs.taxdb,
+            inputs.believe,
+            &request.queries,
+            format,
+        )? {
+            Located::Found(queries) => Ok(queries),
+            Located::Elsewhere => Err(refused_in(format, LOCATED_ELSEWHERE)),
+        },
+        _ => Ok(request
+            .queries
+            .bioseqs()
+            .into_iter()
+            .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
+            .collect()),
+    }
 }
 
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).

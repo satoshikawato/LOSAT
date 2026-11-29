@@ -69,6 +69,13 @@ impl GeneticCodes {
             tables: [table(query), table(db)],
         }
     }
+
+    /// The display translation of the query's code (`row` 0) or the database's (`row` 1);
+    /// `None` for a number that names no code (the database's 0 where the subjects are not
+    /// translated).
+    pub(crate) fn display(&self, row: usize) -> Option<DisplayCode> {
+        self.tables[row]
+    }
 }
 
 /// The vectors that the rows of a report reuse.

@@ -280,11 +280,6 @@ pub(super) fn print_object(
         .and_then(PairwiseView::of)
         .unwrap_or_default();
     let sort = view.report_sort(formatting.formatting.report_sort());
-    if translated.is_some() && view != PairwiseView::Pairwise {
-        return Err(refused(
-            "the query-anchored formats (1 to 4) of a translated search",
-        ));
-    }
 
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a
@@ -860,7 +855,9 @@ pub(super) fn print_object(
                 &pq.runs,
                 &shown,
                 db,
-                &plain_masks,
+                &query_masks,
+                translated,
+                &codes,
                 formatting.show_gis,
             )?)
         } else {
@@ -1466,7 +1463,15 @@ struct QueryArchiveSequences<'a, 'r> {
     shown: &'a [SourceShown],
     db: Option<&'a crate::seqdb::SeqDb>,
     cache: std::sync::Mutex<AnchoredSubjectCache>,
-    query_masks: &'a [Vec<(i32, i32)>],
+    /// The masks of each query with their frames (`query_masks`); only a translated query's
+    /// keep them in the sections (`ReportSequences::query_masks`).
+    query_masks: &'a [Vec<(i32, i32, i8)>],
+    query_framed: bool,
+    /// The display translations of the translated rows: the query's (BLASTX, RPSTBLASTN,
+    /// TBLASTX) and the subjects' (TBLASTN, PSI-TBLASTN, TBLASTX), as the searches' sections
+    /// read them (`ReportSequences::query_genetic_code`, `subject_genetic_code`).
+    query_code: Option<crate::algorithm::tblastx::report::DisplayCode>,
+    subject_code: Option<crate::algorithm::tblastx::report::DisplayCode>,
     show_gis: bool,
 }
 
@@ -1480,9 +1485,13 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         q_runs: &'a [u32],
         shown: &'a [SourceShown],
         db: Option<&'a crate::seqdb::SeqDb>,
-        query_masks: &'a [Vec<(i32, i32)>],
+        query_masks: &'a [Vec<(i32, i32, i8)>],
+        translated: Option<Translated>,
+        codes: &GeneticCodes,
         show_gis: bool,
     ) -> Result<Self> {
+        let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
+        let subject_framed = matches!(translated, Some(Translated::Tblastn | Translated::Tblastx));
         let query_bioseq = queries[query_idx].bioseq().expect("a query Bioseq");
         let query_letters = read_bioseq(query_bioseq, "a query Bioseq").map_err(unread_letters)?;
         let query_ids: Vec<ParsedSeqId> = query_bioseq.ids().cloned().collect();
@@ -1500,6 +1509,9 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             db,
             cache: std::sync::Mutex::new(AnchoredSubjectCache::default()),
             query_masks,
+            query_framed,
+            query_code: codes.display(0).filter(|_| query_framed),
+            subject_code: codes.display(1).filter(|_| subject_framed),
             show_gis,
         })
     }
@@ -1629,15 +1641,22 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
         if let Some(masks) = self.query_masks.get(q_idx) {
-            out.extend(
-                masks
-                    .iter()
-                    .map(|&(from, to)| (from.max(0) as u32, to.max(0) as u32, 0)),
-            );
+            out.extend(masks.iter().map(|&(from, to, frame)| {
+                let frame = if self.query_framed { frame } else { 0 };
+                (from.max(0) as u32, to.max(0) as u32, frame)
+            }));
         }
     }
 
     fn subject_masks(&self, _q_idx: usize, _s_idx: u32, _out: &mut Vec<Mask>) {}
+
+    fn query_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+        self.query_code
+    }
+
+    fn subject_genetic_code(&self) -> Option<crate::algorithm::tblastx::report::DisplayCode> {
+        self.subject_code
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2003-2040

@@ -896,7 +896,6 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
     empty.hit.q_idx = 2;
     empty.hit.sort_query_end = empty.hit.sort_query_offset;
     let query = |name: &[u8]| BlastpPairwiseQuery {
-        ancillary: None,
         query_name: name.to_vec(),
         query_length: 300,
         ungapped_karlin: Default::default(),
@@ -921,6 +920,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         show_linked_set_size: false,
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     };
     let options = BlastxPairwiseOptions {
         word_threshold: 12.0,
@@ -1346,7 +1346,6 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         ..KarlinParams::default()
     };
     let query = |length: usize| BlastpPairwiseQuery {
-        ancillary: None,
         query_name: Vec::new(),
         query_length: length,
         ungapped_karlin: karlin,
@@ -1410,6 +1409,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         line_length: 60,
@@ -1531,7 +1531,6 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         ..KarlinParams::default()
     };
     let queries = [BlastpPairwiseQuery {
-        ancillary: None,
         query_name: Vec::new(),
         query_length: 61,
         ungapped_karlin: karlin,
@@ -1590,6 +1589,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let write = |unreadable_query: Option<UnreadableQuery>, number: u32| {
         let config = PairwiseConfig {
@@ -1681,7 +1681,6 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         ..KarlinParams::default()
     };
     let queries = [BlastpPairwiseQuery {
-        ancillary: None,
         query_name: Vec::new(),
         query_length: 61,
         ungapped_karlin: karlin,
@@ -1749,6 +1748,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         program: "psiblast".to_string(),
@@ -1812,7 +1812,6 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         ..KarlinParams::default()
     };
     let queries = [BlastpPairwiseQuery {
-        ancillary: None,
         query_name: Vec::new(),
         query_length: 61,
         ungapped_karlin: karlin,
@@ -1897,6 +1896,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 0,
+        ancillary: None,
     };
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {

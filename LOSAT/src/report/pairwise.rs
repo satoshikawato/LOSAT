@@ -356,8 +356,9 @@ pub struct PairwiseHit {
     /// description table's "Max ident" (`hit_sort::HspScores`). It can differ from `hit.num_ident`,
     /// the identities of the displayed rows: TBLASTN's engine counts a SEG-masked query letter
     /// as a mismatch; BLASTP's display recount (pyrrolysine, stored gap characters), BLASTX's and
-    /// TBLASTX's rows translated by the display's tables count others. Every count is at least
-    /// 0, so every Seq-align carries it.
+    /// TBLASTX's rows translated by the display's tables count others. When an archive's Seq-align
+    /// carries no `num_ident` score, `blast_formatter` stores `-1` (`seqalign_read::Scores` default);
+    /// `hit_sort::HspScores` and Max ident read it as signed.
     pub(crate) seqalign_num_ident: i64,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
     // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_diag.hpp:98-121
@@ -704,23 +705,21 @@ pub struct BlastpPairwiseQuery {
     /// Whether every query of the query's batch is invalid, so NCBI did not search the
     /// batch (local_blast.cpp:177-207: -1 parameters and no Seq-align set).
     pub batch_skipped: bool,
-    /// The footer's values where the caller has them whole (blast_formatter's of an archive,
-    /// `Ancillary::of_archive`); `None`: the search's, `Ancillary::of_search` of the fields above
-    /// (`footer`).
-    pub ancillary: Option<Ancillary>,
 }
 
 impl BlastpPairwiseQuery {
-    /// The footer's values of the query (`ancillary`, else the search's of its blocks, the
-    /// report's gapped block `gapped_karlin` and Gumbel block `gumbel`, in a gapped search
-    /// where `gapped`).
+    /// The footer's values of the query: `report_ancillary` where the caller has the object's
+    /// footer whole (blast_formatter's of an archive, `Ancillary::of_archive`), else the search's
+    /// of its blocks, the report's gapped block `gapped_karlin` and Gumbel block `gumbel`, in a
+    /// gapped search where `gapped`.
     fn footer(
         &self,
+        report_ancillary: Option<&Ancillary>,
         gapped_karlin: KarlinParams,
         gumbel: Option<BlastGumbelBlk>,
         gapped: bool,
     ) -> Ancillary {
-        self.ancillary.unwrap_or_else(|| {
+        report_ancillary.copied().unwrap_or_else(|| {
             Ancillary::of_search(
                 Some((self.ungapped_karlin, gapped_karlin)),
                 gumbel,
@@ -764,6 +763,11 @@ pub struct BlastpPairwiseReport {
     /// `m_NumDescriptions` and `m_NumAlignments`).
     pub num_descriptions: usize,
     pub num_alignments: usize,
+    /// The footer's values where the caller has them whole for the report (`blast_formatter`'s of
+    /// an archive, `Ancillary::of_archive`); `None` for the search programs, which compute each
+    /// query's footer from its own Karlin-Altschul fields (`BlastpPairwiseQuery::footer`). Kept on
+    /// the run-level report (boxed) rather than per query so search query vectors pay zero bytes.
+    pub ancillary: Option<Box<Ancillary>>,
 }
 
 /// One database of a `-db` list as the reports show it (NCBI's `SDbInfo` of a BLAST
@@ -4150,7 +4154,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             } else {
                 write_query_footer(
                     writer,
-                    &query.footer(self.gapped_karlin(q_idx), report.gumbel, report.gapped),
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        self.gapped_karlin(q_idx),
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -4262,6 +4271,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         write_query_footer(
             writer,
             &query.footer(
+                self.report.ancillary.as_deref(),
                 self.gapped_karlin(q_idx),
                 self.report.gumbel,
                 self.report.gapped,
@@ -4302,15 +4312,13 @@ pub struct BlastnPairwiseQuery {
     /// an invalid query.
     pub karlin: Option<(KarlinParams, KarlinParams)>,
     pub effective_search_space: i64,
-    /// The footer's values where the caller has them whole (`BlastpPairwiseQuery::ancillary`).
-    pub ancillary: Option<Ancillary>,
 }
 
 impl BlastnPairwiseQuery {
-    /// The footer's values of the query (`ancillary`, else the search's of `karlin` in a gapped
-    /// search where `gapped`).
-    fn footer(&self, gapped: bool) -> Ancillary {
-        self.ancillary.unwrap_or_else(|| {
+    /// The footer's values of the query (`report_ancillary`, else the search's of `karlin` in a
+    /// gapped search where `gapped`).
+    fn footer(&self, report_ancillary: Option<&Ancillary>, gapped: bool) -> Ancillary {
+        report_ancillary.copied().unwrap_or_else(|| {
             Ancillary::of_search(self.karlin, None, gapped, self.effective_search_space)
         })
     }
@@ -4359,6 +4367,8 @@ pub struct BlastnPairwiseReport {
     /// The OIDs of a database search's listed subjects by subject index (`BL_ORD_ID:<oid>` for
     /// outfmt 0 `...alignment skipped` lines on unparsed database subjects); `None` for `-subject`.
     pub subject_oids: Option<Arc<[u32]>>,
+    /// The footer's values where the caller has them whole (`BlastpPairwiseReport::ancillary`).
+    pub ancillary: Option<Box<Ancillary>>,
 }
 
 /// The HSP of a subject's HSPs `hits` whose values the description table shows
@@ -5362,7 +5372,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             if report.unsearched.get(q_idx).copied().unwrap_or(false) {
                 write_tblastn_unsearched_query_footer_spacing(writer, false)?;
             } else {
-                write_query_footer(writer, &query.footer(report.gapped), false)?;
+                write_query_footer(
+                    writer,
+                    &query.footer(report.ancillary.as_deref(), report.gapped),
+                    false,
+                )?;
             }
             return Ok(());
         };
@@ -5541,7 +5555,11 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             return Ok(());
         }
         let query = &self.queries[q_idx];
-        write_query_footer(writer, &query.footer(self.report.gapped), false)
+        write_query_footer(
+            writer,
+            &query.footer(self.report.ancillary.as_deref(), self.report.gapped),
+            false,
+        )
     }
 }
 

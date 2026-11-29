@@ -1776,6 +1776,7 @@ fn write_pairwise(
         // -max_target_seqs values.
         num_descriptions: report_counts.num_descriptions,
         num_alignments: report_counts.num_alignments,
+        ancillary: None,
     };
     let queries: Vec<_> = query_records
         .iter()
@@ -1783,7 +1784,6 @@ fn write_pairwise(
         .zip(&parameters.lengths)
         .enumerate()
         .map(|(q_idx, ((query, &karlin), length))| BlastpPairwiseQuery {
-            ancillary: None,
             // TBLASTN's report reads the validity from its own arrays.
             valid: true,
             batch_skipped: false,

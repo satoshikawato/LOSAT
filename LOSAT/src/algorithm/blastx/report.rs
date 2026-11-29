@@ -819,7 +819,6 @@ fn write_pairwise(
             let first = (qidx * 6..qidx * 6 + 6).find(|&c| batch.parameters[c].valid);
             let stat = first.map(|c| &batch.parameters[c]);
             qinfo.push(BlastpPairwiseQuery {
-                ancillary: None,
                 // The footer's Karlin blocks (`write_translated_query_footer`).
                 valid: first.is_some(),
                 batch_skipped: batch.search_skipped,
@@ -1410,6 +1409,7 @@ fn pairwise_metadata(
         // BLASTX's sections read the counts of `BlastxPairwiseOptions` (`write_blastx_pairwise_report`).
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     }
 }
 // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:254-254

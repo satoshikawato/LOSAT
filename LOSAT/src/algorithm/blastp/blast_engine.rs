@@ -8412,6 +8412,7 @@ fn write_reports_without_queries(
                     show_linked_set_size: false,
                     num_descriptions: args.num_descriptions,
                     num_alignments: args.num_alignments,
+                    ancillary: None,
                 };
                 // (A report without queries writes no alignment and no table: the line length
                 // and the sorts are those of the run, `ResolvedBlastpArgs`.)

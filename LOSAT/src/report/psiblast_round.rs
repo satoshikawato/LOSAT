@@ -408,7 +408,12 @@ impl QuerySections for RoundSections<'_> {
             } else {
                 write_query_footer(
                     writer,
-                    &query.footer(report.gapped_karlin, report.gumbel, report.gapped),
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        report.gapped_karlin,
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -513,6 +518,7 @@ impl QuerySections for RoundSections<'_> {
         write_query_footer(
             writer,
             &query.footer(
+                self.report.ancillary.as_deref(),
                 self.report.gapped_karlin,
                 self.report.gumbel,
                 self.report.gapped,

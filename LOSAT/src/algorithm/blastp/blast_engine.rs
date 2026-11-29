@@ -3608,6 +3608,11 @@ fn x_tested_once(memo: &mut Vec<u8>, index: usize, test: impl FnOnce() -> bool) 
 /// (`PairwiseHit::seqalign_num_ident`): the counts of each HSP that the recount changes are
 /// kept in `engine_counts` first.
 ///
+/// With `held` (the letters of the holders whose records the reports write for subjects,
+/// `report_prep::HeldLetters`), the HSPs of those subjects alone are counted again, on those
+/// letters (line DBID hr-2: NCBI counts every program's identities but BLASTN's on the letters
+/// of the Bioseq that the scope gives, tabular.cpp:1006-1020 cited above).
+///
 /// `PHI`: the call is PHI-BLAST's, whose rows past the end of a sequence's letters show the gap
 /// character (`phi_gap_past_the_end`); an HSP that runs past them and is not recounted keeps its
 /// final HSP's counts, which compare the rows the same way (`phi_hooks::padded_final_hsp`).
@@ -3616,7 +3621,7 @@ fn recount_shown_identities<const PHI: bool>(
     queries: ShownQueries<'_>,
     subjects: ShownSubjects<'_>,
     matrix: ScoringMatrix,
-    searched_other_letters: bool,
+    (searched_other_letters, held): (bool, Option<&report_prep::HeldLetters>),
     engine_counts: &mut super::seqalign::EngineCounts,
 ) {
     // EXPERIMENT (LOSAT_X_BPRECOUNTO): the answers of the tests by query and by subject index
@@ -3640,14 +3645,17 @@ fn recount_shown_identities<const PHI: bool>(
                     .map(move |(hsp_index, hsp)| (list_index, hsp_index, hsp))
             })
         {
-            let (Some(query), Some(subject)) = (
-                queries.letters(hsp.q_idx as usize),
-                subjects.letters(hsp.s_idx as usize),
-            ) else {
+            let subject = match held {
+                Some(held) => held.letters(hsp.s_idx as usize),
+                None => subjects.letters(hsp.s_idx as usize),
+            };
+            let (Some(query), Some(subject)) = (queries.letters(hsp.q_idx as usize), subject)
+            else {
                 continue;
             };
             // LOSAT_X_BPRECOUNTO: each query's and each subject's letters read once per call.
             let recounted = searched_other_letters
+                || held.is_some()
                 || if x_once {
                     x_tested_once(&mut x_query_o, hsp.q_idx as usize, || query.recounted())
                         || x_tested_once(&mut x_subject_o, hsp.s_idx as usize, || {
@@ -3733,7 +3741,7 @@ fn recount_shown_identities<const PHI: bool>(
                 query.case(),
             );
             if (num_ident, num_positives) != (hsp.num_ident, hsp.num_positives) {
-                engine_counts.save(
+                engine_counts.keep(
                     (q_idx as u32, list_index as u32, hsp_index as u32),
                     (hsp.num_ident, hsp.num_positives),
                 );
@@ -3771,12 +3779,14 @@ fn stored_gap_columns(sequence: &[u8], gap: u8, hit: &Hit, side: RowSide) -> Vec
 }
 
 /// The rows of the final HSPs `hits`, which show the letters of the queries as `queries` reads them
-/// (a PSSM query's Bioseq letters where they are not its record's: `ShownQueries::letters`).
+/// (a PSSM query's Bioseq letters where they are not its record's: `ShownQueries::letters`), and
+/// of a subject whose holder's record the reports write, the holder's letters and length (`held`,
+/// line DBID hr-2).
 #[allow(clippy::too_many_arguments)]
 fn build_pairwise_hits(
     hits: Vec<(Hit, u8, usize, i32)>,
     query_contexts: &[QueryContext],
-    subjects: &[EncodedProtein],
+    (subjects, held): (&[EncodedProtein], &report_prep::HeldLetters),
     matrix: ScoringMatrix,
     render_alignment: bool,
     is_phi: bool,
@@ -3794,7 +3804,8 @@ fn build_pairwise_hits(
         let q_idx = hit.q_idx as usize;
         let s_idx = hit.s_idx as usize;
         let query = query_nomask_sequence(&query_contexts[q_idx]);
-        let subject = &subjects[s_idx].aa_seq[1..subjects[s_idx].aa_seq.len() - 1];
+        let encoded = held.subject(s_idx).unwrap_or(&subjects[s_idx]);
+        let subject = &encoded.aa_seq[1..encoded.aa_seq.len() - 1];
 
         let (query_seq, subject_seq) = if render_alignment {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:746-824
@@ -3830,8 +3841,8 @@ fn build_pairwise_hits(
         let query_seq = restore_displayed_o(query_seq, query_letters, &hit, RowSide::Query);
         let subject_seq = restore_displayed_o(
             subject_seq,
-            shown_subjects
-                .letters(s_idx)
+            held.letters(s_idx)
+                .or_else(|| shown_subjects.letters(s_idx))
                 .unwrap_or(ShownLetters::Ascii(&[])),
             &hit,
             RowSide::Subject,
@@ -3871,7 +3882,7 @@ fn build_pairwise_hits(
             subject_frame: Some(1),
             positives: Some(positives),
             gaps: Some(gaps),
-            subject_length: Some(subjects[s_idx].aa_len),
+            subject_length: Some(encoded.aa_len),
             subject_title: shown_subjects
                 .title(s_idx)
                 .and_then(crate::blastinput::fasta_reader::hit_subject_title),
@@ -10402,13 +10413,15 @@ struct SearchedCall<'a> {
 
 /// What a call's reports read of its prefetch (`prefetch_call`), owned as `SearchedCall` is: each
 /// field is `prefetch_call`'s value of the same name; `record_titles` is the titles of the
-/// database records that the reports show (`report_prep::shown_record_titles`), and
+/// database records that the reports show (`report_prep::shown_record_titles`),
 /// `report_contexts` the contexts of a psiblast later round's reports where they are not the
-/// search's (`psi_round::report_contexts`).
+/// search's (`psi_round::report_contexts`), and `held` the letters of the holders whose records the
+/// reports write for subjects (`report_prep::HeldLetters`, line DBID hr-2).
 struct CallPrefetch<'a> {
     record_titles: Option<Vec<Arc<[u8]>>>,
     report_contexts: Option<Vec<QueryContext>>,
     engine_counts: super::seqalign::EngineCounts,
+    held: report_prep::HeldLetters,
     psi_found_before: Option<psi_round::FoundBefore>,
     psiblast_hits_found: Option<Vec<usize>>,
     psiblast_pssms: Option<crate::algorithm::psiblast::pssm::PssmFiles>,
@@ -11422,8 +11435,15 @@ fn prefetch_call<'a>(
             && database.is_some_and(|database| !database.loads_write_texts()),
     )?;
     let record_titles = report_prep::shown_record_titles(&listed_titles);
+    // The letters and titles that the reports read (`shown_of`), borrowed from the listed
+    // titles' `shown` alone: the holders' records go in their `parsed` after the checks
+    // (`ListedTitles::show_holders`).
+    let listed_shown = match listed_titles {
+        Some(database::ListedTitles { ref shown, .. }) => Some(shown),
+        None => None,
+    };
     let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
-        &listed_titles,
+        listed_shown,
         subjects,
         subject_records,
         &call_titles,
@@ -11443,7 +11463,7 @@ fn prefetch_call<'a>(
         psi_found_before,
         pssm_made,
         psiblast_hits_found,
-        engine_counts,
+        mut engine_counts,
     } = report_prep::report_values(
         &setup,
         &listed_subjects,
@@ -11486,8 +11506,9 @@ fn prefetch_call<'a>(
     // psiblast's later rounds: the reports read the record's letters
     // (`psi_round::report_contexts`).
     let report_contexts = psi_round::report_contexts(&args, &contexts, query_records);
+    let no_holders = report_prep::HeldLetters::default();
     let row_inputs = RowBuildInputs {
-        engine_counts: &engine_counts,
+        held: &no_holders,
         ranges,
         report_contexts: &report_contexts,
         subjects,
@@ -11497,7 +11518,8 @@ fn prefetch_call<'a>(
         shown_subjects,
         x_rows_pool,
     };
-    let rows_of = |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window);
+    let rows_of =
+        |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411-1585
     // NCBI makes and prints the alignments of one query's result set at a time: the reports
     // make the rows of a window of queries and drop them before the next window's
@@ -11540,7 +11562,7 @@ fn prefetch_call<'a>(
         outputs.hits.is_some(),
         outputs.observer.as_deref_mut(),
     ) {
-        observer.database_subjects(titles.library_subjects(database));
+        observer.database_subjects(titles.library_subjects(database)?);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1553-1554
@@ -11656,6 +11678,33 @@ fn prefetch_call<'a>(
             ));
         }
     }
+    // The holders' records that the reports write for subjects (`ReportedPrefetch::shown_records`)
+    // in their places, before any writer reads them.
+    if let Some(database::ListedTitles { ref mut parsed, .. }) = listed_titles {
+        database::ListedTitles::show_holders(parsed, &prefetched.shown_records);
+    }
+    // Their letters and lengths, which every row and count reads (`report_prep::HeldLetters`),
+    // counted with the rows' matrix (`ResolvedBlastpArgs::shown_matrix`, as the call's recount);
+    // the rows made before (`pairwise_hits`) again where they show such a subject.
+    let held = report_prep::HeldLetters::recounted(
+        &prefetched.shown_records,
+        database,
+        (&mut hit_lists, &mut engine_counts),
+        (row_inputs.shown_queries, shown_subjects, row_inputs.matrix),
+        (args.app.name(), row_inputs.is_phi),
+    )?;
+    let row_inputs = RowBuildInputs {
+        held: &held,
+        ..row_inputs
+    };
+    let pairwise_hits = match pairwise_hits {
+        Some(_) if !held.is_empty() => Some(std::sync::Arc::new(row_inputs.rows(
+            &hit_lists,
+            0..hit_lists.len(),
+            &engine_counts,
+        )?)),
+        rows => rows,
+    };
     // The subject IDs of the tabular formats, checked for the subjects with rows before any
     // format is written (`tabular_subject_ids`). EXPERIMENT (LOSAT_X_BPQBLOCK): the block
     // search's IDs made once for all blocks (`x_subject_meta`).
@@ -11760,6 +11809,7 @@ fn prefetch_call<'a>(
         record_titles,
         report_contexts,
         engine_counts,
+        held,
         psi_found_before,
         psiblast_hits_found,
         psiblast_pssms,
@@ -11831,6 +11881,7 @@ fn report_call(
         record_titles,
         report_contexts,
         engine_counts,
+        held,
         psi_found_before,
         psiblast_hits_found,
         mut psiblast_pssms,
@@ -11861,7 +11912,7 @@ fn report_call(
     };
     let reads = database::CallTitles::held_again(database, &query_batches, utf8);
     let (subject_records, subject_titles, shown_subjects) = report_prep::shown_of(
-        &listed_titles,
+        listed_titles.as_ref().map(|titles| &titles.shown),
         subjects,
         subject_records,
         &subject_titles,
@@ -11873,7 +11924,7 @@ fn report_call(
     let no_alignment_set = no_alignment_sets(&query_batch_skipped, rps_multi_volume);
     let format_plans: &[BlastpReport] = &requested_formats;
     let row_inputs = RowBuildInputs {
-        engine_counts: &engine_counts,
+        held: &held,
         ranges,
         report_contexts,
         subjects,
@@ -11883,9 +11934,11 @@ fn report_call(
         shown_subjects,
         x_rows_pool,
     };
-    let rows_of_lists =
-        |lists: &[Option<BlastpHitList>], first: usize| row_inputs.build(lists, first);
-    let rows_of = |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window);
+    let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
+        row_inputs.build(lists, first, &engine_counts)
+    };
+    let rows_of =
+        |window: std::ops::Range<usize>| row_inputs.rows(&hit_lists, window, &engine_counts);
     let phi_reports = report_write::PhiPairwise::of(
         phi_call.as_ref(),
         &rows_of_lists,
@@ -12093,6 +12146,7 @@ fn report_call(
         hit_lists: &hit_lists,
         hit_loads: &prefetched.hit_loads,
         engine_counts: &engine_counts,
+        held: &held,
         pairwise_hits: &pairwise_hits,
         psiblast_hits_found: &psiblast_hits_found,
         psi_found_before: &psi_found_before,
@@ -12457,9 +12511,12 @@ fn shift_and_split_hit_lists(
 
 /// Shared inputs for rendering pairwise alignment rows (`PairwiseHit`) from final hit lists: the
 /// one producer of the rows of a call's phases (`prefetch_call`'s refusals and up-front rows,
-/// `report_call`'s reports), each of which builds it from the call's state.
+/// `report_call`'s reports), each of which builds it from the call's state. The letters of the
+/// holders whose records the reports write for subjects (`held`, line DBID hr-2) are known after
+/// the reports' checks, which also recount those subjects' HSPs: the rows read the counts
+/// (`engine_counts`) as each phase passes them.
 struct RowBuildInputs<'a> {
-    engine_counts: &'a super::seqalign::EngineCounts,
+    held: &'a report_prep::HeldLetters,
     ranges: &'a BlastpRanges<'a>,
     report_contexts: &'a [QueryContext],
     subjects: &'a [EncodedProtein],
@@ -12476,17 +12533,23 @@ impl RowBuildInputs<'_> {
         &self,
         hit_lists: &[Option<BlastpHitList>],
         window: std::ops::Range<usize>,
+        engine_counts: &super::seqalign::EngineCounts,
     ) -> Result<Vec<PairwiseHit>> {
         let end = window.end.min(hit_lists.len());
         let first = window.start.min(end);
-        self.build(&hit_lists[first..end], first)
+        self.build(&hit_lists[first..end], first, engine_counts)
     }
 
     /// Renders pairwise alignment rows (`PairwiseHit`) for `lists` starting at query `first`,
     /// shifting coordinates back to searched letters for alignment rendering and back to record
-    /// coordinates afterwards.
-    fn build(&self, lists: &[Option<BlastpHitList>], first: usize) -> Result<Vec<PairwiseHit>> {
-        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, self.engine_counts);
+    /// coordinates afterwards (`engine_counts`: the Seq-aligns' counts that the recounts replaced).
+    fn build(
+        &self,
+        lists: &[Option<BlastpHitList>],
+        first: usize,
+        engine_counts: &super::seqalign::EngineCounts,
+    ) -> Result<Vec<PairwiseHit>> {
+        let mut hits = collect_hits_and_methods_from_hit_lists(lists, first, engine_counts);
         for (hit, _, _, _) in hits.iter_mut() {
             let q_shift = self
                 .ranges
@@ -12502,7 +12565,7 @@ impl RowBuildInputs<'_> {
         let mut rows = build_pairwise_hits(
             hits,
             self.report_contexts,
-            self.subjects,
+            (self.subjects, self.held),
             self.matrix,
             true,
             self.is_phi,

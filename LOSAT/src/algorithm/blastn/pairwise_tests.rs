@@ -95,7 +95,7 @@ fn plus_strand_rows_follow_the_edit_script() {
     let (q, s) = displayed_rows(
         &hsp(1, (0, 8), (0, 7), Some(ops)),
         whole(query.seq()),
-        subject.seq().len(),
+        (subject.seq().len(), false),
         |from, to| subject.seq()[from..to].to_ascii_uppercase(),
     )
     .unwrap();
@@ -116,7 +116,7 @@ fn minus_strand_rows_are_reverse_complemented() {
     let (q, s) = displayed_rows(
         &hsp(-1, (1, 6), (0, 4), Some(ops)),
         whole(query.seq()),
-        subject.seq().len(),
+        (subject.seq().len(), false),
         |from, to| subject.seq()[from..to].to_ascii_uppercase(),
     )
     .unwrap();
@@ -156,8 +156,13 @@ fn query_letters_past_the_query_end_show_the_gap_character() {
         ),
     ] {
         assert_eq!(hsp.seqalign_query_start(), start);
-        let (q, s) =
-            displayed_rows(&hsp, whole(query.seq()), subject.seq().len(), letters).unwrap();
+        let (q, s) = displayed_rows(
+            &hsp,
+            whole(query.seq()),
+            (subject.seq().len(), false),
+            letters,
+        )
+        .unwrap();
         assert_eq!(
             (q.as_slice(), s.as_slice()),
             (rows.0.as_bytes(), rows.1.as_bytes())
@@ -165,13 +170,19 @@ fn query_letters_past_the_query_end_show_the_gap_character() {
     }
     let left = outside(1, -4, -1, (0, 3), vec![GapEditOp::Sub(3)]);
     assert_eq!(left.seqalign_query_start(), -4);
-    assert!(displayed_rows(&left, whole(query.seq()), subject.seq().len(), letters).is_err());
+    assert!(displayed_rows(
+        &left,
+        whole(query.seq()),
+        (subject.seq().len(), false),
+        letters
+    )
+    .is_err());
     let right_minus = outside(-1, 9, 12, (0, 3), vec![GapEditOp::Sub(3)]);
     assert_eq!(right_minus.seqalign_query_start(), -4);
     assert!(displayed_rows(
         &right_minus,
         whole(query.seq()),
-        subject.seq().len(),
+        (subject.seq().len(), false),
         letters
     )
     .is_err());
@@ -212,12 +223,13 @@ fn query_letters_outside_the_interval_are_the_records() {
         (outside(-1, 7, 10), 0, "GGA"),
     ] {
         assert_eq!(hsp.record_query_start(in_record.offset, true), start);
-        let (q, _) = displayed_rows(&hsp, in_record, subject.seq().len(), letters).unwrap();
+        let (q, _) =
+            displayed_rows(&hsp, in_record, (subject.seq().len(), false), letters).unwrap();
         assert_eq!(q.as_slice(), row.as_bytes());
     }
     let left = outside(1, -4, -1);
     assert_eq!(left.record_query_start(2, true), -2);
-    assert!(displayed_rows(&left, in_record, subject.seq().len(), letters).is_err());
+    assert!(displayed_rows(&left, in_record, (subject.seq().len(), false), letters).is_err());
     // A gapped search's Dense-seg keeps a start below 0 (`CDense_seg::OffsetRow`).
     assert_eq!(outside(1, -2, 1).record_query_start(2, false), -2);
 }
@@ -274,11 +286,17 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
     ] {
         let hsp = hsp(frame, window, (0, 4 + usize::from(frame > 0)), Some(ops));
         let letters = |from: usize, to: usize| subject.seq()[from..to].to_ascii_uppercase();
-        let once = displayed_rows(&hsp, whole(query.seq()), subject.seq().len(), letters).unwrap();
+        let once = displayed_rows(
+            &hsp,
+            whole(query.seq()),
+            (subject.seq().len(), false),
+            letters,
+        )
+        .unwrap();
         displayed_rows_into(
             &hsp,
             whole(query.seq()),
-            subject.seq().len(),
+            (subject.seq().len(), false),
             letters,
             &mut q,
             &mut s,
@@ -286,6 +304,28 @@ fn rows_into_reused_buffers_equal_displayed_rows() {
         .unwrap();
         assert_eq!((q.clone(), s.clone()), once);
     }
+}
+
+// Review 3 of line DBID hr-2a (L1): only letters that are another sequence's (a holder whose
+// record the writers write) may end before the HSP's subject range; their rows end in gaps. For a
+// subject's own letters that range is an error, as before hr-2.
+#[test]
+fn a_subject_range_past_the_letters_is_an_error_unless_held() {
+    let query = record(b"AACCGGTT");
+    let holder = record(b"CCG");
+    let hsp = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
+    let letters = |from: usize, to: usize| holder.seq()[from..to].to_ascii_uppercase();
+    let rows = |held| {
+        displayed_rows(
+            &hsp,
+            whole(query.seq()),
+            (holder.seq().len(), held),
+            letters,
+        )
+    };
+    assert!(rows(false).is_err());
+    let (q, s) = rows(true).unwrap();
+    assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
 }
 
 #[test]

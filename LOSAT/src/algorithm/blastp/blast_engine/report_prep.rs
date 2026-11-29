@@ -252,6 +252,10 @@ pub(super) struct ReportedPrefetch {
     /// What the XML2 and JSON reports do at each subject's `Hit` (`ListedTitles::hit_loads`), for
     /// the writer.
     pub(super) hit_loads: crate::report::db_subject::HitLoads,
+    /// The records of the holders that the reports write for subjects, by rank
+    /// (`ListedTitles::check_parsed_reports`), which `run_call` puts in the subjects' places
+    /// (`ListedTitles::show_holders`) before the writers read them.
+    pub(super) shown_records: Vec<(usize, crate::report::shown_bioseq::ShownBioseq)>,
 }
 
 /// Check the reported subjects before any format is written and read each query batch's prefetch
@@ -457,6 +461,7 @@ pub(super) fn prefetch_reported_subjects(
     // (`HitLoads::reaches`; review 3 of line DBID pfoff-3, N1). The writer ends the run at that
     // report with its error.
     let prefetch_stop = prefetch_stop.filter(|span| hit_loads.reaches(span.start));
+    let mut shown_records = Vec::new();
     if let Some(titles) = listed_titles.as_ref() {
         let db = database.expect("listed titles are a database's");
         let title_reads = crate::algorithm::common::database::TitleReads::of_outfmts(
@@ -489,7 +494,7 @@ pub(super) fn prefetch_reported_subjects(
         // do (review 1 of line DBID tabfields, H1). `ListedTitles::pssm_reads` reads those, before
         // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
         // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
-        titles.check_parsed_reports(
+        shown_records = titles.check_parsed_reports(
             database,
             reported_lists,
             format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
@@ -504,11 +509,30 @@ pub(super) fn prefetch_reported_subjects(
                 _ => false,
             }),
             &hit_loads,
-            format_plans.iter().fold(
-                crate::report::tabular::PrintedIds::default(),
-                |words, outfmt| words.or(outfmt.printed_ids()),
+            (
+                format_plans.iter().fold(
+                    crate::report::tabular::PrintedIds::default(),
+                    |words, outfmt| words.or(outfmt.printed_ids()),
+                ),
+                crate::algorithm::common::database::HolderTables::of(
+                    crate::blastinput::app::Program::Blastp,
+                    format_plans.iter().filter_map(|outfmt| match outfmt {
+                        BlastpReport::CustomTabular(spec) => Some(Some(*spec)),
+                        _ => None,
+                    }),
+                ),
             ),
         )?;
+        // The holders' titles are read as the subjects' own (`check_reported_titles`).
+        for (_, bioseq) in &shown_records {
+            crate::algorithm::common::database::check_reported_title(
+                db.seqdb(),
+                bioseq.ordinal(),
+                bioseq.record.replaced_title_bytes(),
+                title_reads,
+                args.app.name(),
+            )?;
+        }
         // A PSSM read whose failing lookup NCBI answers with a sequence loaded before (by the
         // run's record, the reports and the reads before it), as a report's (`HitLoad::Held`):
         // after the reports' refusals, as NCBI reads the PSSM after the round's reports.
@@ -971,6 +995,7 @@ pub(super) fn prefetch_reported_subjects(
         subject_reads,
         posts,
         hit_loads,
+        shown_records,
     })
 }
 
@@ -1254,6 +1279,157 @@ pub(super) fn refuse_unreportable(
     Ok(())
 }
 
+/// `recount_shown_identities` of a call (`letters`: its queries' and subjects' letters that the
+/// reports read, and the matrix; `counted`: whether its search read other letters, and the
+/// holders' letters): PHI-BLAST's (`phi`), whose rows show the gap character past the end of a
+/// sequence's letters, or another program's. The one place that picks the recount's form, for the
+/// call's recount and the holders' (`HeldLetters::recounted`).
+fn recount_of_call(
+    phi: bool,
+    hit_lists: &mut [Option<BlastpHitList>],
+    (queries, subjects, matrix): (
+        ShownQueries<'_>,
+        ShownSubjects<'_>,
+        crate::config::ScoringMatrix,
+    ),
+    counted: (bool, Option<&HeldLetters>),
+    engine_counts: &mut EngineCounts,
+) {
+    if phi {
+        recount_shown_identities::<true>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        );
+    } else {
+        recount_shown_identities::<false>(
+            hit_lists,
+            queries,
+            subjects,
+            matrix,
+            counted,
+            engine_counts,
+        );
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+// `restore_displayed_o`; the rows read the Bioseq that the scope gives for the Seq-align id)
+/// The letters and lengths of the holders whose records the reports write for subjects
+/// (`ReportedPrefetch::shown_records`, line DBID hr-2), by the subject's rank: NCBI's formatters
+/// read the holder's Bioseq for the subject's Seq-align id, so the rows show the holder's letters
+/// at the Seq-align's coordinates (`report::row_letters::shown_subject_row`: the gap residue past
+/// its end), the counts made on them are counted again (`HeldLetters::recounted`), and the lengths
+/// written are the holder's (`slen`, `Hit_len`, `len`, `Length=`). The Seq-aligns keep the
+/// search's counts (`EngineCounts`). Empty where no report writes a holder's record.
+#[derive(Default)]
+pub(super) struct HeldLetters {
+    /// By rank, ascending: the holder's residues between two sentinels, as the rows read them at
+    /// the subject's ranges, and its length (`EncodedProtein::aa_len`).
+    held: Vec<(u32, EncodedProtein)>,
+}
+
+impl HeldLetters {
+    /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`,
+    /// with the HSPs of those subjects in `hit_lists` counted again on them
+    /// (`recount_shown_identities`; `letters`: the queries' and subjects' letters that the reports
+    /// read, and the matrix; `phi`: the call is PHI-BLAST's), after the checks of the reports and
+    /// before any of their rows.
+    pub(super) fn recounted(
+        shown_records: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        database: Option<&database::BlastpDatabase>,
+        (hit_lists, engine_counts): (&mut [Option<BlastpHitList>], &mut EngineCounts),
+        letters: (
+            ShownQueries<'_>,
+            ShownSubjects<'_>,
+            crate::config::ScoringMatrix,
+        ),
+        (program, phi): (&str, bool),
+    ) -> Result<Self> {
+        let Some(database) = database.filter(|_| !shown_records.is_empty()) else {
+            return Ok(Self::default());
+        };
+        let mut held: Vec<(u32, EncodedProtein)> = Vec::with_capacity(shown_records.len());
+        for (rank, bioseq) in shown_records {
+            let block = database
+                .seqdb()
+                .read_sequence(bioseq.ordinal())
+                .map_err(|error| {
+                    crate::algorithm::common::database::database_error(error, program)
+                })?;
+            let residues = block.protein(0);
+            held.push((
+                *rank as u32,
+                EncodedProtein {
+                    aa_seq: residues.to_vec(),
+                    aa_len: residues.len(),
+                },
+            ));
+        }
+        held.sort_unstable_by_key(|&(rank, _)| rank);
+        // The end (exclusive, 0-based) of each such subject's aligned range, to which the rows read
+        // its holder's letters.
+        let mut ends = vec![0usize; held.len()];
+        for hit_list in hit_lists.iter().flatten() {
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp in hit_list.hsplist_array[..count]
+                .iter()
+                .flat_map(|list| &list.hsps)
+            {
+                if let Ok(index) = held.binary_search_by_key(&hsp.s_idx, |&(rank, _)| rank) {
+                    ends[index] = ends[index].max(hsp.s_start.max(hsp.s_end));
+                }
+            }
+        }
+        for ((_, holder), end) in held.iter_mut().zip(ends) {
+            let row = crate::report::row_letters::shown_subject_row(
+                &holder.aa_seq,
+                0,
+                &[crate::common::GapEditOp::Sub(end.max(holder.aa_len) as u32)],
+                false,
+                super::STORED_GAP,
+            );
+            let mut aa_seq = Vec::with_capacity(row.len() + 2);
+            aa_seq.push(super::STORED_GAP);
+            aa_seq.extend_from_slice(&row);
+            aa_seq.push(super::STORED_GAP);
+            holder.aa_seq = aa_seq;
+        }
+        let held = Self { held };
+        recount_of_call(phi, hit_lists, letters, (false, Some(&held)), engine_counts);
+        Ok(held)
+    }
+
+    /// The holder's residues (between two sentinels) and length that the reports read for the
+    /// subject `s_idx`, if they read a holder's.
+    pub(super) fn subject(&self, s_idx: usize) -> Option<&EncodedProtein> {
+        self.held
+            .binary_search_by_key(&(s_idx as u32), |&(rank, _)| rank)
+            .ok()
+            .map(|index| &self.held[index].1)
+    }
+
+    /// Whether the reports read no holder's letters.
+    pub(super) fn is_empty(&self) -> bool {
+        self.held.is_empty()
+    }
+
+    /// The length that the reports write of the subject `s_idx` whose own length is `own`.
+    pub(super) fn length(&self, s_idx: usize, own: usize) -> usize {
+        self.subject(s_idx).map_or(own, |holder| holder.aa_len)
+    }
+
+    /// The letters that the reports read for the subject `s_idx` where they read a holder's: its
+    /// residues as the rows read them (`ShownLetters::Stored`, past its end the gap residue).
+    pub(super) fn letters(&self, s_idx: usize) -> Option<ShownLetters<'_>> {
+        self.subject(s_idx)
+            .map(|holder| ShownLetters::Stored(&holder.aa_seq[1..holder.aa_seq.len() - 1]))
+    }
+}
+
 /// The rows of the call's hits that the reports of query `q_idx` read: every query's where the
 /// call made them (`pairwise_hits`), else the query's own (`rows_of`).
 pub(super) fn query_rows<'r>(
@@ -1512,22 +1688,23 @@ pub(super) fn shown_record_titles(
 }
 
 /// The records, the titles and the letters of the subjects that the reports show
-/// (`ShownSubjects`): a database's listed subjects' (`listed_titles`, the titles of its records
-/// `record_titles`, from `shown_record_titles`; with LOSAT_X_BPLISTEDLEAN their titles by rank and
-/// their stored residues, `subjects`), or else the subject set's (`set_records`, `set_titles`:
-/// the call's `subject_records` and `subject_titles` before the returned ones shadow them).
+/// (`ShownSubjects`): a database's listed subjects' (`listed_shown`, the listed titles' `shown`,
+/// and the titles of its records `record_titles`, from `shown_record_titles`; with
+/// LOSAT_X_BPLISTEDLEAN their titles by rank and their stored residues, `subjects`), or else the
+/// subject set's (`set_records`, `set_titles`: the call's `subject_records` and `subject_titles`
+/// before the returned ones shadow them).
 ///
 /// No NCBI counterpart: how LOSAT's reports reach the subjects' letters and titles; NCBI's
 /// formatter reads them from its scope.
 #[allow(clippy::type_complexity)]
 pub(super) fn shown_of<'a>(
-    listed_titles: &'a Option<database::ListedTitles<'_>>,
+    listed_shown: Option<&'a database::ListedShown>,
     subjects: &'a [EncodedProtein],
     set_records: &'a [FastaRecord],
     set_titles: &'a [Arc<[u8]>],
     record_titles: Option<&'a [Arc<[u8]>]>,
 ) -> (&'a [FastaRecord], &'a [Arc<[u8]>], ShownSubjects<'a>) {
-    match listed_titles.as_ref().map(|titles| &titles.shown) {
+    match listed_shown {
         // A database's subjects have no records with the switch: every reader of a listed
         // subject takes `shown_subjects`, the titles by rank or the stored residues.
         Some(database::ListedShown::Lean(titles)) => {
@@ -1850,7 +2027,6 @@ pub(super) fn report_values(
         cut_lists(hit_lists);
     }
     let mut engine_counts = EngineCounts::default();
-    let queries = ShownQueries::of(query_records, args, setup.phi);
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).
     let searched_other_letters = psi_round::searched_other_letters(args)
@@ -1862,27 +2038,17 @@ pub(super) fn report_values(
         // A domain section of deltablast's `-show_domain_hits` counts its positives with the
         // formatter's matrix (deltablast's `-matrix`), not the domain search's.
         || args.shown_matrix() != args.scoring.matrix;
-    // PHI-BLAST's rows show gap characters past the letters of a sequence where a long subject's
-    // merged HSP runs past them (`phi_gap_past_the_end`).
-    if setup.phi.is_some() {
-        recount_shown_identities::<true>(
-            hit_lists,
-            queries,
+    recount_of_call(
+        setup.phi.is_some(),
+        hit_lists,
+        (
+            ShownQueries::of(query_records, args, setup.phi),
             shown_subjects,
             args.shown_matrix(),
-            searched_other_letters,
-            &mut engine_counts,
-        );
-    } else {
-        recount_shown_identities::<false>(
-            hit_lists,
-            queries,
-            shown_subjects,
-            args.shown_matrix(),
-            searched_other_letters,
-            &mut engine_counts,
-        );
-    }
+        ),
+        (searched_other_letters, None),
+        &mut engine_counts,
+    );
     Ok(ReportValues {
         prefetch_format,
         batches_prefetch,

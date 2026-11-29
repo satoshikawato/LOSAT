@@ -916,14 +916,13 @@ impl ReportedSubjects {
     pub(super) fn library_subjects(
         &self,
         database: &TblastnDatabase,
-    ) -> Vec<crate::api::local_blast::ReportedSubject> {
+    ) -> Result<Vec<crate::api::local_blast::ReportedSubject>> {
         shared::library_subjects(
             &database.db,
             &self.records,
             &self.ordinals,
             &self.parsed,
             &self.sources,
-            |rank| self.lengths[rank],
             PROGRAM,
         )
     }
@@ -1102,7 +1101,7 @@ fn cut_check(
     titles: &DatabaseTitles,
     reading: ReportReading<'_, '_>,
     (hitlists, batches, pssm): (&[KappaResultHitList], &[std::ops::Range<usize>], bool),
-    (subject, ordinal): (&ParsedSubject, u32),
+    (subject, ordinal): (&Arc<ParsedSubject>, u32),
 ) -> Result<Option<anyhow::Error>> {
     let mut cut = hitlists.to_vec();
     for hitlist in &mut cut {
@@ -1118,7 +1117,12 @@ fn cut_check(
     let shown = parsed_shown(reading.formats);
     let taxdb = shown.pairwise && database.db.taxdb_found();
     let facts = (ordinal, taxdb, scope_seen(reading.seen, &cut, ordinal));
-    let refusal = check_parsed(database, subject, shown, (&reads, &loads), facts).err();
+    // The subject's own record: `title_stop` runs before the holders are known
+    // (`ShownHolders::shown` in `reported_subjects`).
+    let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
+        loads.load(ordinal as usize)
+    });
+    let refusal = check_parsed(database, written, shown, &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
 
@@ -1146,7 +1150,21 @@ pub(super) fn parsed_shown(
     let pairwise = formats
         .iter()
         .any(|format| (0..=4).contains(&super::stage_e_report::format_number(format.outfmt)));
+    let tables: Vec<_> = formats
+        .iter()
+        .filter(|format| {
+            matches!(
+                super::stage_e_report::format_number(format.outfmt),
+                6 | 7 | 10 | 20
+            )
+        })
+        .map(|format| super::tabular::tabular_spec(format.outfmt))
+        .collect();
     crate::algorithm::common::database::ParsedShown {
+        holder_tables: shared::HolderTables::of(
+            crate::blastinput::app::Program::Tblastn,
+            tables.iter().map(Option::as_ref),
+        ),
         tabular: formats.iter().any(|format| {
             matches!(
                 super::stage_e_report::format_number(format.outfmt),
@@ -1336,7 +1354,15 @@ pub(super) fn reported_subjects(
     // Whether `taxdb.bti` is on the search path, looked up at the first sequence with parsed
     // Seq-ids that outfmt 0 shows.
     let mut taxdb_found: Option<bool> = None;
+    // The holders whose records the writers write for subjects (`shared::ShownHolders`).
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        crate::blastinput::app::Program::Tblastn,
+        PROGRAM,
+    );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
+        // The sequence whose letters and length the reports read: the subject's, or its holder's.
+        let mut read_ordinal = ordinal;
         let header = titles.get(&ordinal).with_context(|| {
             format!(
                 "database sequence {} has no title read",
@@ -1361,13 +1387,27 @@ pub(super) fn reported_subjects(
             ReportedHeader::Parsed(subject) => {
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
+                let shown_bioseq = holders.shown(
+                    &loads,
+                    ordinal as usize,
+                    (ordinal, subject),
+                    0,
+                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    reading.seen,
+                )?;
+                let written = crate::report::shown_bioseq::Written::of(
+                    shown_bioseq.as_ref(),
+                    (ordinal, subject),
+                    || loads.load(ordinal as usize),
+                );
+                read_ordinal = written.ordinal;
                 let facts = (ordinal, taxdb, seen_all.contains(&ordinal));
-                check_parsed(database, subject, shown, (&reads, &loads), facts)?;
+                check_parsed(database, written, shown, &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
-                parsed[rank] = Some(Arc::clone(subject));
-                subject.first_title().to_vec()
+                parsed[rank] = Some(Arc::clone(written.record));
+                written.record.first_title().to_vec()
             }
         };
         records.push(FastaRecord {
@@ -1385,16 +1425,16 @@ pub(super) fn reported_subjects(
             let SubjectLetters::Packed(stores) = stores else {
                 unreachable!("a -db search holds its sequences")
             };
-            stores.get(ordinal as usize).with_context(|| {
+            stores.get(read_ordinal as usize).with_context(|| {
                 format!(
                     "database sequence {} was not read",
-                    database.db.oid(ordinal)
+                    database.db.oid(read_ordinal)
                 )
             })
         };
         lengths.push(if letters {
             let store = match stores {
-                SubjectLetters::Stream(stream) => stream.read(ordinal as usize)?,
+                SubjectLetters::Stream(stream) => stream.read(read_ordinal as usize)?,
                 _ => stored()?.clone(),
             };
             let length = store.len();
@@ -1402,7 +1442,7 @@ pub(super) fn reported_subjects(
             length
         } else {
             match stores {
-                SubjectLetters::Stream(stream) => stream.read_length(ordinal as usize)?,
+                SubjectLetters::Stream(stream) => stream.read_length(read_ordinal as usize)?,
                 _ => stored()?.len(),
             }
         });
@@ -1570,27 +1610,29 @@ fn scope_seen(
         )
 }
 
-/// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids `subject` in the
-/// reports that show `shown` (`shared::check_reported_parsed`), with what the batches read of it
-/// and what the reports do at its `Hit` (`report_loads`), whether `taxdb.bti` is found where outfmt
-/// 0 shows it (`taxdb`) and whether the scopes of the queries that report it find a query for it
-/// (`seen`, `scope_seen`). The one check of `reported_subjects` and `title_stop`.
+/// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids in the reports that
+/// show `shown` (`shared::check_reported_parsed`), of the record that the writers write for it
+/// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
+/// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
+/// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`) and whether the scopes of the queries
+/// that report it find a query for it (`seen`, `scope_seen`). The one check of
+/// `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
-    subject: &ParsedSubject,
+    written: crate::report::shown_bioseq::Written<'_>,
     shown: shared::ParsedShown,
-    (reads, loads): (&shared::BatchReads, &HitLoads),
+    reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
 ) -> Result<()> {
     shared::check_reported_parsed(
         &database.db,
-        subject,
+        written.record,
         reads.shown(shown, ordinal),
-        loads.load(ordinal as usize),
+        written.load,
         false,
         taxdb,
-        ordinal,
-        seen,
+        written.ordinal,
+        written.seen_by_scope(seen),
         PROGRAM,
     )
 }

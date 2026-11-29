@@ -1291,45 +1291,17 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 reading,
                 ..
             } => {
-                // `EndClassMember`, in the member's frame.
-                self.inp.end_member()?;
-                if !skip {
-                    // The `num-rows` of a Seq-table, which the reserve hook of its columns' data
-                    // reads from the object being read (`hooks::pre_read_variant`).
-                    if ty == super::table::named::SEQ_TABLE && members[reading].name() == "num-rows"
-                    {
-                        let at = self.frames.len() - 2;
-                        if let Value::Int(rows) = &value {
-                            self.frames[at].num_rows = Some(*rows as i32);
-                        }
-                    }
-                    if self.keep {
-                        values.push((reading as u16, value));
-                    }
-                }
+                self.member_read(ty, members, skip, &mut values, reading, value)?;
                 self.next_member(ty, members, skip, values, reading + 1)
             }
-            Open::Choice { index } => {
-                self.inp.end_variant()?;
-                self.drop_frame();
-                self.inp.end_choice()?;
-                self.drop_frame();
-                if !self.keep {
-                    return Ok(Step::Done(Value::Null));
-                }
-                Ok(Step::Done(Value::Choice(index, Box::new(value))))
-            }
+            Open::Choice { index } => self.variant_read(index, value).map(Step::Done),
             Open::List {
                 element,
                 refs,
                 skip,
                 mut values,
             } => {
-                self.inp.end_element()?;
-                if !skip && self.keep {
-                    self.null_element |= refs && matches!(value, Value::Null);
-                    values.push(value);
-                }
+                self.element_read(refs, skip, &mut values, value)?;
                 self.next_element(element, refs, skip, values)
             }
             Open::Delayed { start } => Ok(Step::Done(Value::Delayed {
@@ -1341,6 +1313,84 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
                 Ok(Step::Done(value))
             }
             Open::Named { count } => self.end_names(count, Ok(value)).map(Step::Done),
+        }
+    }
+
+    /// The value of the member at `reading` of the SEQUENCE `ty` read: `EndClassMember` (in the
+    /// member's frame), and the value kept in `values`.
+    #[inline(always)]
+    fn member_read(
+        &mut self,
+        ty: u16,
+        members: &'static [Member],
+        skip: bool,
+        values: &mut Vec<(u16, Value)>,
+        reading: usize,
+        value: Value,
+    ) -> R<()> {
+        self.inp.end_member()?;
+        if !skip {
+            // The `num-rows` of a Seq-table, which the reserve hook of its columns' data
+            // reads from the object being read (`hooks::pre_read_variant`).
+            if ty == super::table::named::SEQ_TABLE && members[reading].name() == "num-rows" {
+                let at = self.frames.len() - 2;
+                if let Value::Int(rows) = &value {
+                    self.frames[at].num_rows = Some(*rows as i32);
+                }
+            }
+            if self.keep {
+                values.push((reading as u16, value));
+            }
+        }
+        Ok(())
+    }
+
+    /// The value of the variant `index` of the CHOICE being read: the ends of the variant and
+    /// of the CHOICE, and the CHOICE's value.
+    #[inline(always)]
+    fn variant_read(&mut self, index: u16, value: Value) -> R<Value> {
+        self.inp.end_variant()?;
+        self.drop_frame();
+        self.inp.end_choice()?;
+        self.drop_frame();
+        if !self.keep {
+            return Ok(Value::Null);
+        }
+        Ok(Value::Choice(index, Box::new(value)))
+    }
+
+    /// The value of an element of the SEQUENCE OF or SET OF being read: `EndArrayElement`, and
+    /// the value kept in `values`.
+    #[inline(always)]
+    fn element_read(
+        &mut self,
+        refs: bool,
+        skip: bool,
+        values: &mut Vec<Value>,
+        value: Value,
+    ) -> R<()> {
+        self.inp.end_element()?;
+        if !skip && self.keep {
+            self.null_element |= refs && matches!(value, Value::Null);
+            values.push(value);
+        }
+        Ok(())
+    }
+
+    /// `start` of the value of the type `ty` that the value on top of `open` holds (a member, a
+    /// variant or an element), called where that value is met instead of through
+    /// `read_value`'s loop, for a type that opens no walk of its own (`in_place`): its value
+    /// done at once is given back (`Some`), with the holder left on top of `open`, which the
+    /// caller then takes; a value that waits for one inside it (an `Open` that `start` pushed:
+    /// a hook's end, a named frame, a CHOICE's variant) returns its step to the loop (`Err`).
+    /// The steps and their order are those of the loop, so are the stack, the frames and the
+    /// errors: an error leaves the holder on top of `open`, as when the loop's `start` fails.
+    #[inline(always)]
+    fn start_here(&mut self, ty: u16, skip: bool) -> R<Result<Value, Step>> {
+        let held = self.open.len();
+        match self.start(ty, skip)? {
+            Step::Done(value) if self.open.len() == held => Ok(Ok(value)),
+            step => Ok(Err(step)),
         }
     }
 
@@ -1452,7 +1502,19 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Other {
                 self.open.push(Open::Pointer);
             }
-            return Ok(Step::Read(member.ty, skip || delayed));
+            if delayed || pointee == Pointee::Other || !in_place(member.ty, false) {
+                return Ok(Step::Read(member.ty, skip || delayed));
+            }
+            let value = match self.start_here(member.ty, skip)? {
+                Ok(value) => value,
+                Err(step) => return Ok(step),
+            };
+            let Some(Open::Sequence { values: held, .. }) = self.open.pop() else {
+                unreachable!("the member's SEQUENCE")
+            };
+            values = held;
+            self.member_read(ty, members, skip, &mut values, index, value)?;
+            pos = index + 1;
         }
         self.drop_frame();
         for member in &members[pos..] {
@@ -1479,7 +1541,15 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
         self.open.push(Open::Choice {
             index: index as u16,
         });
-        Ok(Step::Read(variant.ty, skip))
+        if !in_place(variant.ty, true) {
+            return Ok(Step::Read(variant.ty, skip));
+        }
+        let value = match self.start_here(variant.ty, skip)? {
+            Ok(value) => value,
+            Err(step) => return Ok(step),
+        };
+        self.open.pop();
+        self.variant_read(index as u16, value).map(Step::Done)
     }
 
     /// `ReadContainer` / `SkipContainer` of a SEQUENCE OF or (`set`) SET OF.
@@ -1563,7 +1633,18 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
             if pointee == Pointee::Other {
                 self.open.push(Open::Pointer);
             }
-            return Ok(Step::Read(element, skip));
+            if pointee == Pointee::Other || !in_place(element, false) {
+                return Ok(Step::Read(element, skip));
+            }
+            let value = match self.start_here(element, skip)? {
+                Ok(value) => value,
+                Err(step) => return Ok(step),
+            };
+            let Some(Open::List { values: held, .. }) = self.open.pop() else {
+                unreachable!("the element's list")
+            };
+            values = held;
+            self.element_read(refs, skip, &mut values, value)?;
         }
         self.end_list(element)?;
         Ok(Step::Done(Value::List(values)))
@@ -1860,6 +1941,21 @@ fn enum_error(fail: Fail, skip: bool) -> Fail {
 /// Whether `fail` is the `eMissingValue` of the XML stream (`read_xml::MISSING_VALUE`).
 pub(super) fn is_missing_value(fail: &Fail) -> bool {
     matches!(fail, Fail::Serial(e) if e.kind() == MISSING_VALUE)
+}
+
+/// Whether the walk starts a value of the type `ty` where its holder meets it
+/// (`TypedReader::start_here`): any type but a SEQUENCE and a SEQUENCE OF or SET OF, whose
+/// members or elements `start` reads through the walk (`next_member`, `next_element`), and, as
+/// a CHOICE's `variant`, but a CHOICE, whose variant `start_choice` would start in place in its
+/// turn. The `start` called in place so never calls another in place: LOSAT's stack holds at most
+/// a member's, a CHOICE's and a variant's `start` at once, however deep the value nests.
+#[inline(always)]
+fn in_place(ty: u16, variant: bool) -> bool {
+    match resolved(ty).kind {
+        Kind::Sequence(_) | Kind::List { .. } => false,
+        Kind::Choice(_) => !variant,
+        _ => true,
+    }
 }
 
 /// The type `ty` refers to after its aliases (the index of `resolved(ty)`): the type of its frames

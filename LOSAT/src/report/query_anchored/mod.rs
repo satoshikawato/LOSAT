@@ -819,8 +819,7 @@ pub(crate) fn subject_is_query_record(
 
 /// The refusal of a run whose query `record` (one record as a query and as a subject under
 /// `-parse_deflines`) has a query-anchored section that NCBI BLAST+ aborts on (`ncbi_aborts`,
-/// asked by `pairwise::section_aborts`), named as the refusal of its masks in outfmt 0 names it
-/// (`believed::refuse_shared_masks`).
+/// asked by `pairwise::section_aborts`), named by its Seq-align id (`label::fasta`).
 pub(crate) fn aborted_section(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     program: &str,

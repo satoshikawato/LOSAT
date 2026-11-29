@@ -1529,15 +1529,24 @@ fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8
     }
 }
 
+impl QueryArchiveSequences<'_, '_> {
+    /// Checks the query index a writer passes: this query's, or 0 from the writers without a query
+    /// range (TBLASTN's, BLASTX's), which write their one query as their first.
+    fn check_query(&self, q_idx: usize) {
+        debug_assert!(q_idx == self.query_idx || q_idx == 0);
+    }
+}
+
 impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(self.sources[at as usize], SubjectSource::Query(q) if q == q_idx),
-        )
+        self.check_query(q_idx);
+        self.q_runs.get(s_idx as usize).is_some_and(|&at| {
+            matches!(self.sources[at as usize], SubjectSource::Query(q) if q == self.query_idx)
+        })
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
-        debug_assert_eq!(q_idx, self.query_idx);
+        self.check_query(q_idx);
         push_letters(&self.query_letters, 0, from, to, out);
     }
 
@@ -1611,7 +1620,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
-        debug_assert_eq!(q_idx, self.query_idx);
+        self.check_query(q_idx);
         out.extend_from_slice(&self.query_label);
     }
 
@@ -1640,7 +1649,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>) {
-        if let Some(masks) = self.query_masks.get(q_idx) {
+        self.check_query(q_idx);
+        if let Some(masks) = self.query_masks.get(self.query_idx) {
             out.extend(masks.iter().map(|&(from, to, frame)| {
                 let frame = if self.query_framed { frame } else { 0 };
                 (from.max(0) as u32, to.max(0) as u32, frame)

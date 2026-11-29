@@ -463,7 +463,12 @@ pub(crate) fn write_blastx_archive(
     // whose every HSP has length 0 where it rewrites one, which LOSAT does not write
     // (`empty_rows::refuse_mapped_without_scores`).
     if run.remaps_subjects() && !run.gapped {
-        super::empty_rows::refuse_mapped_without_scores(call.batch.batches, run.gapped, None)?;
+        super::empty_rows::refuse_mapped_without_scores(
+            call.batch.batches,
+            run.gapped,
+            None,
+            call.batch.options.app.name(),
+        )?;
     }
     with_batch(&call.batch, |batch| {
         let mut aligns = BlastxAligns {
@@ -578,8 +583,8 @@ impl import::StrategyArgs for BlastxArgs {
         self.task = task.to_string();
     }
 
-    fn set(&mut self, setter: &Setter) -> Result<bool> {
-        let program = Program::Blastx.name();
+    fn set(&mut self, setter: &Setter, app: Program) -> Result<bool> {
+        let program = app.name();
         match setter {
             Setter::EvalueThreshold(v) => self.evalue = *v,
             Setter::WordSize(n) => self.word_size = Some(*n),
@@ -609,8 +614,8 @@ impl import::StrategyArgs for BlastxArgs {
         Ok(true)
     }
 
-    fn finish(&mut self, collected: import::Collected, _run: &import::ImportRun) -> Result<()> {
-        let program = Program::Blastx.name();
+    fn finish(&mut self, collected: import::Collected, run: &import::ImportRun) -> Result<()> {
+        let program = run.app.name();
         collected.no_dust(program)?;
         collected.no_repeat(program)?;
         collected.no_nucleotide_algorithms(program)?;

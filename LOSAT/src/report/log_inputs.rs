@@ -129,47 +129,6 @@ pub(crate) enum MbIndexNames {
     NewStyle(Vec<OsString>),
 }
 
-/// What BLASTN's arguments say of the MegaBLAST index (`collect_general_inputs`, outside an
-/// imported search strategy): `-use_index`, `-task`, a discontiguous template and the
-/// `-index_name` values.
-#[derive(Default)]
-struct IndexArgs {
-    use_index: bool,
-    task: Option<OsString>,
-    template: bool,
-    index_names: Vec<OsString>,
-}
-
-impl IndexArgs {
-    fn note(&mut self, name: &str, value: Option<&OsStr>) {
-        match (name, value) {
-            ("use_index", Some(value)) => self.use_index = parse_ncbi_bool(value),
-            ("task", Some(value)) => self.task = Some(value.to_os_string()),
-            ("template_type" | "template_length", Some(_)) => self.template = true,
-            ("index_name", Some(value)) => push_db_list(&mut self.index_names, value),
-            _ => {}
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3381-3414
-    /// The index that the loader looks for with the `-db` values `dbs`: with `-use_index true`,
-    /// task megablast (the default) and a database, without a template (`megablast_index`
-    /// looks for no index then), the `-index_name` values, else the `-db` values.
-    fn names(self, dbs: Vec<OsString>) -> Option<MbIndexNames> {
-        let asked = !dbs.is_empty()
-            && self.use_index
-            && self.task.as_deref().is_none_or(|task| task == "megablast")
-            && !self.template;
-        if !asked {
-            None
-        } else if !self.index_names.is_empty() {
-            Some(MbIndexNames::OldStyle(self.index_names))
-        } else {
-            Some(MbIndexNames::NewStyle(dbs))
-        }
-    }
-}
-
 /// Checks whether `-logfile` `log_name` on `Disk` would open or create an input file read by the
 /// run of `program` with `words` and `start`, returning `Err(reason)` (without `is not supported`
 /// suffix, matching `RunFiles::log_target`) if refused.
@@ -601,16 +560,16 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
 ) {
     let is_blastn = program == "blastn";
     let is_deltablast = program == "deltablast";
-    let strategy_run = StrategyRun::of(program, words, supplied);
+    let CommandLine {
+        strategy: strategy_run,
+        mb_index,
+        template,
+        db_given,
+    } = CommandLine::of(program, words, supplied);
     let mut reads_formatter_rc = false;
     let mut saw_rpsdb = false;
-    let mut blastn_dbs: Vec<OsString> = Vec::new();
-    let mut index_args = IndexArgs::default();
     let mut kept_dbs: Vec<OsString> = Vec::new();
     let mut visit = |name: &'static str, kind: Kind, value: Option<&OsStr>| {
-        if is_blastn && strategy_run.is_none() {
-            index_args.note(name, value);
-        }
         if name == "html" {
             reads_formatter_rc = true;
             return;
@@ -677,9 +636,6 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
             }
             "db" | "dblist" | "seqid_db" => {
                 inputs.add_db(value);
-                if is_blastn && name == "db" {
-                    push_db_list(&mut blastn_dbs, value);
-                }
             }
             "rpsdb" if is_deltablast => {
                 saw_rpsdb = true;
@@ -740,17 +696,19 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         if let Some(reads) = &reads {
             inputs.add_strategy(reads, start);
         }
-        let forced = reads.as_ref().and_then(|reads| reads.mb_index.clone());
-        let run_index = if reads.as_ref().is_some_and(|reads| !reads.blastn_task) {
-            None
-        } else {
-            run.mb_index.run_index(forced).ok().flatten()
-        };
-        if let Some((name, old_style)) = run_index {
+        if reads.as_ref().is_none_or(|reads| reads.blastn_task) {
+            let forced = reads.as_ref().and_then(|reads| reads.mb_index.clone());
+            let template = reads.as_ref().is_some_and(|reads| reads.template);
+            if let Some((name, old_style)) = run_index(mb_index, forced, template) {
+                inputs.add_run_index(&name, old_style);
+            }
+        }
+    } else if is_blastn && db_given {
+        // Outside a strategy the run searches an index only with a database
+        // (`BlastnArgs::megablast_index_name`).
+        if let Some((name, old_style)) = run_index(mb_index, None, template) {
             inputs.add_run_index(&name, old_style);
         }
-    } else if is_blastn {
-        inputs.mb_index = index_args.names(blastn_dbs);
     }
     if reads_formatter_rc {
         push_file(&mut inputs.files, PathBuf::from(".ncbirc"));
@@ -815,21 +773,33 @@ struct StrategyRun {
     /// `KeptDatabase::has_been_set`: the command line gives `-db` (or the library call
     /// `Inputs::database`) or `-subject`.
     database_given: bool,
-    /// BLASTN's `CMbIndexArgs` of the command line (`MbIndexRequest::None` for the other
-    /// programs).
-    mb_index: MbIndexRequest,
 }
 
-impl StrategyRun {
-    /// The strategy run of `program` with `words` and the library call's inputs `supplied`, `None`
-    /// for a run that imports no strategy.
-    fn of<S: AsRef<OsStr>>(program: &str, words: &[S], supplied: Supplied<'_>) -> Option<Self> {
+/// What the command line of a run says of an imported strategy and of BLASTN's MegaBLAST index,
+/// read once for both kinds of run ([`collect_general_inputs`]).
+struct CommandLine {
+    /// The strategy that the run imports ([`StrategyRun`]), `None` for a run that imports none.
+    strategy: Option<StrategyRun>,
+    /// BLASTN's `CMbIndexArgs` of the command line (`MbIndexRequest::of`, as the engine and the
+    /// import read it; `MbIndexRequest::None` for the other programs).
+    mb_index: MbIndexRequest,
+    /// `-template_type` or `-template_length` given: the discontiguous template of a run that
+    /// imports no strategy (the import drops it, [`run_index`]).
+    template: bool,
+    /// The command line gives `-db` (or the library call `Inputs::database`).
+    db_given: bool,
+}
+
+impl CommandLine {
+    /// The command line of `program` with `words` and the library call's inputs `supplied`.
+    fn of<S: AsRef<OsStr>>(program: &str, words: &[S], supplied: Supplied<'_>) -> Self {
         let mut path = None;
         let mut db = supplied.database.map(OsStr::to_os_string);
         let mut subject_given = false;
         let mut use_index = None;
         let mut task = None;
         let mut index_name = None;
+        let mut template = false;
         scan_argv_kinds(program, words, |name, _, value| {
             let Some(value) = value else {
                 return;
@@ -841,14 +811,10 @@ impl StrategyRun {
                 "use_index" => use_index = value.to_str().and_then(crate::ncbi_str::string_to_bool),
                 "task" => task = Some(value.to_os_string()),
                 "index_name" => index_name = Some(value.to_os_string()),
+                "template_type" | "template_length" => template = true,
                 _ => {}
             }
         });
-        let imports =
-            (path.is_some() && imports_strategies(program)) || supplied.strategy.is_some();
-        if !imports {
-            return None;
-        }
         let mb_index = if program == "blastn" {
             MbIndexRequest::of(
                 use_index,
@@ -862,12 +828,36 @@ impl StrategyRun {
         } else {
             MbIndexRequest::None
         };
-        Some(Self {
+        let imports =
+            (path.is_some() && imports_strategies(program)) || supplied.strategy.is_some();
+        let strategy = imports.then(|| StrategyRun {
             path: path.filter(|_| supplied.strategy.is_none()),
             database_given: KeptDatabase::has_been_set(db.is_some(), subject_given),
+        });
+        Self {
+            strategy,
             mb_index,
-        })
+            template,
+            db_given: db.is_some(),
+        }
     }
+}
+
+/// The MegaBLAST index that BLASTN's run reads, by its name and whether it is old style: the one
+/// that the command line asks for (`request`, `MbIndexRequest::run_index`), else the one that the
+/// strategy forces (`forced`). None with a discontiguous template (`template`: the command line's
+/// `-template_type`/`-template_length` without a strategy, the strategy's `MbTemplateType`/
+/// `MbTemplateLength` with one), for which `blast_engine::mb_index::megablast_index` looks for no
+/// index, nor where the command line asks for an index and names none (the run's error).
+fn run_index(
+    request: MbIndexRequest,
+    forced: Option<String>,
+    template: bool,
+) -> Option<(Vec<u8>, bool)> {
+    if template {
+        return None;
+    }
+    request.run_index(forced).ok().flatten()
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879

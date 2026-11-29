@@ -558,6 +558,75 @@ fn old_style_index_range_is_refused_whole() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// PR #1761 review GXR#2: the index of `-index_name` is the one that the engine and the import
+// read (`MbIndexRequest::of`), its value as given: `-` names the old-style volumes `-.NN.idx`, and
+// an empty value names none; neither falls back to the `-db` value's index.
+#[test]
+fn index_name_dash_and_empty_are_read_as_the_engine_reads_them() {
+    let dir = fresh_dir("d26-index-name-dash");
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
+    let db = dir.join("db");
+    let dash = db_words(&db, &["-use_index", "true", "-index_name", "-"]);
+    assert!(refused("blastn", &dash, std::path::Path::new("-.00.idx")));
+    assert!(refused("blastn", &dash, std::path::Path::new("-.99.idx")));
+    assert_blastn_allowed(&dash, &dir, &["db.shd", "db.00.idx"]);
+    let empty = db_words(&db, &["-use_index", "true", "-index_name", ""]);
+    assert_blastn_allowed(&empty, &dir, &["db.shd", "db.00.idx"]);
+    // The database itself is read either way.
+    assert_blastn_refused(&empty, &dir, &["db.nin", "db.nsq"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// PR #1761 review GXR#2: one template rule for both kinds of run. A strategy's discontiguous
+// template (`MBTemplateType`, `MBTemplateLength`) makes the run read no index, as the command
+// line's `-template_type`/`-template_length` does without a strategy; the import drops the
+// command line's template, so with a strategy only the strategy's counts.
+#[test]
+fn a_strategy_template_reads_no_index_and_the_command_line_template_is_dropped() {
+    let dir = fresh_dir("d26-strategy-template");
+    write_volume_files(&dir, "x", &["nin", "nhr", "nsq"]);
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let forced = std::fs::read_to_string(
+        manifest.join("tests/fixtures/strategy/import/ss/blastn.useidx_force.ss"),
+    )
+    .unwrap()
+    .replace(
+        "\"tests/db_search/arch_snucl\"",
+        &format!("\"{}\"", dir.join("x").display()),
+    );
+    let last = "        name \"HitlistSize\",\n        value integer 500\n      }";
+    assert!(forced.contains(last));
+    let templated = forced.replace(
+        last,
+        &format!(
+            "{last},\n      {{\n        name \"MBTemplateType\",\n        value integer 0\n      }},\n      \
+             {{\n        name \"MBTemplateLength\",\n        value integer 18\n      }}"
+        ),
+    );
+    let forced_path = dir.join("forced.ss");
+    let templated_path = dir.join("templated.ss");
+    std::fs::write(&forced_path, &forced).unwrap();
+    std::fs::write(&templated_path, &templated).unwrap();
+    let import = |path: &std::path::Path, extra: &[&str]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-import_search_strategy".into(), path.into()];
+        words.extend(extra.iter().map(OsString::from));
+        words
+    };
+    let templated_words = import(&templated_path, &[]);
+    assert_blastn_allowed(&templated_words, &dir, &["x.shd", "x.00.idx"]);
+    assert_blastn_refused(&templated_words, &dir, &["x.nin", "x.nsq"]);
+    // The command line's index and template: the strategy's template still reads no index of
+    // `-index_name`; the command line's template does not stop the strategy's forced index.
+    let named = import(&templated_path, &["-use_index", "true", "-index_name", "n"]);
+    assert!(!refused("blastn", &named, std::path::Path::new("n.00.idx")));
+    let cli_template = import(
+        &forced_path,
+        &["-template_type", "coding", "-template_length", "16"],
+    );
+    assert_blastn_refused(&cli_template, &dir, &["x.shd", "x.00.idx"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Line WQA D26 item 4: the new-style index volumes of a database volume are read only where its
 // super header loads, up to the first one not found; the old-style names of the `-db` value stay.
 #[test]

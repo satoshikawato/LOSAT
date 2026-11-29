@@ -718,7 +718,6 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
         crate::api::tools::MakeblastdbCall::WebCheck,
         &files,
     );
-    let _ = files.end();
     if end.status == 0 {
         return Ok(());
     }

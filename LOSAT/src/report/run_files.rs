@@ -1457,22 +1457,24 @@ impl FileTable {
 
     /// `RunFiles::end`: the files of the run's paths, whole to the receiver in the order in which
     /// the run first closed an opening of each path (those that it never closed after them, in
-    /// the order it opened them), each under its name and option, then dropped in the order the
-    /// run opened them (a receiver's stream ends when no opening holds it). Once.
+    /// the order it opened them), each under its name and option, and a receiver's streams ended
+    /// in the order the run opened them (a later write through a still-open handle fails). Once.
     fn end(&self) -> io::Result<()> {
         if self.ended.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return Ok(());
         }
         let files = std::mem::take(&mut *self.files.lock().unwrap_or_else(PoisonError::into_inner));
         let mut whole = Vec::new();
+        let mut streams = Vec::new();
         for (opened, (_, file)) in files.iter().enumerate() {
             let mut file = file.lock().unwrap_or_else(PoisonError::into_inner);
-            // A stream stays with its file; a file in memory goes whole, and a later write fails.
-            if matches!(file.held, Held::Memory(_)) {
-                if let Held::Memory(bytes) = std::mem::replace(&mut file.held, Held::Ended) {
+            match std::mem::replace(&mut file.held, Held::Ended) {
+                Held::Memory(bytes) => {
                     let place = (file.closed.unwrap_or(u64::MAX), opened);
                     whole.push((place, file.name.clone(), file.option, bytes));
                 }
+                Held::Stream(stream) => streams.push(stream),
+                Held::Ended => {}
             }
         }
         whole.sort_by_key(|(place, ..)| *place);
@@ -1486,6 +1488,7 @@ impl FileTable {
                 result = received;
             }
         }
+        drop(streams);
         drop(files);
         result
     }
@@ -1502,8 +1505,9 @@ impl Drop for FileTable {
 }
 
 /// A file of a `Receiver`'s run (`FileTable`): its length, where its bytes go, its name and
-/// option, and where the run first closed an opening of it. A receiver's stream ends when its
-/// last holder drops it (the run's table, until the run's files end, and its openings).
+/// option, and where the run first closed an opening of it. A receiver's stream ends when the
+/// run's files end (`FileTable::end`), or when a replaced file's last opening drops
+/// (`Opening::Replace`).
 struct SharedFile {
     length: u64,
     held: Held,
@@ -1608,9 +1612,22 @@ pub(crate) struct SharedOpening {
 
 impl std::fmt::Debug for SharedOpening {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
-        f.debug_struct("SharedOpening")
-            .field("name", &String::from_utf8_lossy(&file.name))
+        let mut debug = f.debug_struct("SharedOpening");
+        match self.file.try_lock() {
+            Ok(file) => {
+                debug.field("name", &String::from_utf8_lossy(&file.name));
+            }
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                debug.field(
+                    "name",
+                    &String::from_utf8_lossy(&poisoned.into_inner().name),
+                );
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {
+                debug.field("name", &"<locked>");
+            }
+        }
+        debug
             .field("opening", &self.opening)
             .finish_non_exhaustive()
     }

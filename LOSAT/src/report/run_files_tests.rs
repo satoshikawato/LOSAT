@@ -1788,8 +1788,10 @@ fn a_run_that_writes_its_directory_opens_its_log_by_the_device_model() {
         RunFiles::Disk.refused_log_output(OsStr::new("/dev/ptmx")),
         None
     );
-    // The run's files end when the run ends (its `RunFiles` drops: `api::tools::makeblastdb_call`).
-    drop((files, run_files));
+    // The run's files end when the run ends (`RunFiles::end`, as `api::tools::makeblastdb_call`
+    // and `ncbi_app::run_app` call it).
+    drop(files);
+    run_files.end().unwrap();
     assert_eq!(
         *events.lock().unwrap(),
         [
@@ -2243,4 +2245,119 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         .cloned()
         .collect();
     assert_eq!(handed, [format!("../{rel_x}.00.nin @0 ok")]);
+}
+
+/// `web_adapter::run_makeblastdb` ends its `RunFiles` before returning (line RG item F1w-r3 R2),
+/// even when the caller keeps its `RunFiles` bound in a variable rather than passing a temporary.
+#[test]
+fn run_makeblastdb_ends_its_files_before_returning() {
+    let run = |words: &[&str], rf: &RunFiles| {
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        crate::web_adapter::run_makeblastdb(words, rf, &mut io::empty(), &mut out, &mut err)
+    };
+    let receiver = WritesDirectory::default();
+    let events = receiver.0 .0.clone();
+    let run_files = RunFiles::receiver(Arc::new(receiver));
+    let status = run(&["-logfile", "/tmp/pr1753-r2-mk.log", "-bogus"], &run_files);
+    assert_ne!(status, 0);
+    // The `-logfile` stream must already be ended before `run_files` is dropped.
+    let recorded = events.lock().unwrap().clone();
+    assert_eq!(
+        recorded.first().map(String::as_str),
+        Some("/tmp/pr1753-r2-mk.log opened")
+    );
+    assert!(
+        recorded
+            .iter()
+            .any(|e| e.starts_with("/tmp/pr1753-r2-mk.log @")),
+        "expected log writes: {recorded:?}"
+    );
+    assert_eq!(
+        recorded.last().map(String::as_str),
+        Some("/tmp/pr1753-r2-mk.log end")
+    );
+    assert!(!std::path::Path::new("/tmp/pr1753-r2-mk.log").exists());
+    drop(run_files);
+
+    // An early refusal from `open_logged` also ends `run_files` before returning.
+    let refused_files = RunFiles::receiver(Arc::new(WritesDirectory::default()));
+    assert_eq!(run(&["-logfile", "/dev/ptmx"], &refused_files), 1);
+    let mut late = refused_files
+        .open_file(
+            &pssm_file(&refused_files, "late"),
+            Opening::Create,
+            RunFileOption::OutPssm,
+        )
+        .unwrap();
+    let error = late.write_all(b"x").unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "LOSAT's internal error: late was written after the run's files ended"
+    );
+}
+
+/// `RunFiles::end` ends streamed files in open order even while openings are still alive, and a
+/// later write through any still-open handle fails (line RG item F1w-r3 R2).
+#[test]
+fn end_ends_streamed_files_in_open_order_and_rejects_late_writes() {
+    let streamed = Streamed::default();
+    let events = streamed.0.clone();
+    let run_files = RunFiles::receiver(Arc::new(streamed));
+    let files = OpenFiles::new(&run_files);
+    let Ok(Created::File(mut first)) = files.create("pr1753-r2-first.out") else {
+        panic!("first streamed file");
+    };
+    let Ok(Created::File(mut second)) = files.create("pr1753-r2-second.out") else {
+        panic!("second streamed file");
+    };
+    first.write_all(b"one").unwrap();
+    second.write_all(b"two").unwrap();
+    // Call `end()` while both openings are still alive.
+    run_files.end().unwrap();
+    let after_end = events.lock().unwrap().clone();
+    assert_eq!(
+        after_end,
+        [
+            "pr1753-r2-first.out opened",
+            "pr1753-r2-second.out opened",
+            "pr1753-r2-first.out @0 one",
+            "pr1753-r2-second.out @0 two",
+            "pr1753-r2-first.out end",
+            "pr1753-r2-second.out end",
+        ]
+    );
+    // Late writes through the still-open handles fail with LOSAT's internal error.
+    let err1 = first.write_all(b"late1").unwrap_err();
+    assert_eq!(
+        err1.to_string(),
+        "LOSAT's internal error: pr1753-r2-first.out was written after the run's files ended"
+    );
+    let err2 = second.write_all(b"late2").unwrap_err();
+    assert_eq!(
+        err2.to_string(),
+        "LOSAT's internal error: pr1753-r2-second.out was written after the run's files ended"
+    );
+    // Dropping the handles afterwards emits no duplicate `end` events.
+    drop((first, second, files, run_files));
+    assert_eq!(*events.lock().unwrap(), after_end);
+}
+
+/// `Debug` for `SharedOpening` uses `try_lock()` so formatting an opening while its file's mutex
+/// is held reports `"<locked>"` instead of deadlocking (line RG item F1w-r3 R2).
+#[test]
+fn shared_opening_debug_does_not_deadlock_while_locked() {
+    let run_files = RunFiles::receiver(Arc::new(Labeled::default()));
+    let opening = run_files
+        .open_file(
+            &pssm_file(&run_files, "L"),
+            Opening::Create,
+            RunFileOption::OutPssm,
+        )
+        .unwrap();
+    let unlocked = format!("{opening:?}");
+    assert!(unlocked.contains("name: \"L\""), "{unlocked}");
+    let _guard = opening.file.lock().unwrap();
+    let locked = format!("{opening:?}");
+    assert!(locked.contains("name: \"<locked>\""), "{locked}");
 }

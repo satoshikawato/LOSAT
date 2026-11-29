@@ -361,10 +361,12 @@ pub(crate) fn makeblastdb_call(
     let mut opened = match opened {
         Ok(opened) => opened,
         Err(error) => {
+            drop(opened_files);
+            let _ = files.end();
             return MakeblastdbEnd {
                 status: 1,
                 result: Err(refused(recorded, error.message())),
-            }
+            };
         }
     };
     let mut output = PendingStdout {
@@ -380,6 +382,11 @@ pub(crate) fn makeblastdb_call(
         (call, &opened_files),
     );
     let _ = output.write_pending();
+    drop(opened);
+    drop(opened_files);
+    // A receiver gets the run's files (or their ends) when the run ends (`RunFiles::end`), as
+    // `ncbi_app::run_app` does.
+    let _ = files.end();
     MakeblastdbEnd { status, result }
 }
 

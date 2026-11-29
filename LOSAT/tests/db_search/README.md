@@ -3123,3 +3123,18 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
+
+Rows `db.bptg.*` (`tests/db_search_manifest/blastp.bptg.tsv`). `gen.py bptg L1` (the all-candidates survey's generator,
+2026-11-29) writes `pa.faa` (A `gi|7001|ref|XA_000001.1|` and E), `pb.faa` (B `gi|7002|…XB` whose second line holds A's
+ids), `pc.faa` (C `gi|7003|…XC` whose second line holds A's ids, and D `gi|7004|…` of taxid 150), `pc.taxmap` and the
+queries `q1A.faa`, `q1B.faa`, `q1C.faa` (`q1_<X>best` hits B, A, C and D, the named one best; `q2_A` hits A, weakly the
+others); the databases are NCBI BLAST+ 2.17.0 `makeblastdb -dbtype prot -parse_seqids` (version 5) with taxid
+9606 (`pa`, `pb`) and `-taxid_map pc.taxmap` (`pc`: C 99990, D 150). With
+`BLASTDB=tests/seqdb/taxdb/offset_last_past_end` taxid 99990's lookup writes `Error: Offset error at end of taxdb file.`
+and D's 150 (= 99990 & 255) takes the same slot of `pc`'s taxonomy cache. With `BATCH_SIZE=1` and a table that reads
+nothing of the subject, NCBI's prefetch of `q2_A`'s batch reads C (the holder that its places give for A's
+`gi|7001`) and writes the offset error again; LOSAT refuses there (`db.bptg.{pc,cp}.q1?.b1.reject`, three holders
+`db.bptg.pbc.q1B.b1.reject`), and writes NCBI's bytes where the holder's texts equal A's (`pa pb`) or the queries share
+one batch.

@@ -11412,19 +11412,42 @@ impl TaxdbPrinter<'_> {
         names: &crate::report::blast_xml::subjects::SubjectNames,
         sink: &mut dyn std::io::Write,
     ) -> std::io::Result<()> {
-        use crate::report::blast_xml::HitTaxonomy;
         if names.descriptions.is_empty() {
             return self.at_hit(names.taxid, &names.taxonomy, sink);
         }
-        let asks = !names.volume_taxids.is_empty()
-            || names.descriptions.iter().any(|description| {
-                description.taxid != 0 || matches!(description.taxonomy, HitTaxonomy::NotFound(_))
-            });
         let lookups = names
             .descriptions
             .iter()
             .map(|description| &description.taxonomy);
-        self.write(asks, lookups, sink)
+        self.write(Self::asks(names), lookups, sink)
+    }
+
+    /// [`TaxdbPrinter::at_names`] of the `Hit` of a held database report, which NCBI makes where
+    /// it makes the report (`blast_xml2::Xml2Document::arrive`): whether the `Hit` asks the
+    /// taxonomy database, and the messages of its lookups (with the texts of opening that these
+    /// notes hold, where it is the first `Hit` that asks).
+    pub(crate) fn held_hit(
+        &mut self,
+        names: &crate::report::blast_xml::subjects::SubjectNames,
+    ) -> std::io::Result<crate::report::blast_xml2::HeldHitText> {
+        let mut text = Vec::new();
+        self.at_names(names, &mut text)?;
+        Ok(crate::report::blast_xml2::HeldHitText {
+            asks: Self::asks(names),
+            text,
+        })
+    }
+
+    /// Whether the `Hit` of a subject named `names` asks the taxonomy database (`at_names`).
+    fn asks(names: &crate::report::blast_xml::subjects::SubjectNames) -> bool {
+        use crate::report::blast_xml::HitTaxonomy;
+        if names.descriptions.is_empty() {
+            return names.taxid != 0;
+        }
+        !names.volume_taxids.is_empty()
+            || names.descriptions.iter().any(|description| {
+                description.taxid != 0 || matches!(description.taxonomy, HitTaxonomy::NotFound(_))
+            })
     }
 
     /// The messages of a `Hit` that asks the taxonomy database (`asks`): opening, where a `Hit`

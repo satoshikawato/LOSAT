@@ -673,6 +673,14 @@ pub(super) fn write_xml(
         searched: xml_searched,
         program: args.app.name(),
         program_type: args.app.program_type(),
+        // psiblast's XML2 and JSON with `-db` (`report_prep::prefetch_reported_subjects`'s `held`).
+        held_hits: xml2_kind.is_some()
+            && database.is_some()
+            && crate::report::blast_xml2::reports_held(
+                false,
+                args.xml2_program_type()
+                    .is_some_and(crate::report::record::ProgramType::is_iterative),
+            ),
         epilog: reports.epilog,
         stops: !reports.epilog && reports.last_call,
         only_xml2: xml_only_xml2,

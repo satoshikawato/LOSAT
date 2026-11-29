@@ -6863,9 +6863,9 @@ pub struct HitLoads {
     /// The loads that NCBI's places answered before the lookup with another sequence than its, by
     /// report ([`HitLoads::held_loads`]).
     held: Vec<(usize, HeldLoad)>,
-    /// The loader's `m_Ids` after the walk of the reports and their reads (before a stopping
-    /// prefetch, whose loads the run's record does not keep), where one walk made them
-    /// ([`HitLoads::walked`]).
+    /// The loader's `m_Ids` after the walk of one call's reports and their reads, where one walk
+    /// made them ([`HitLoads::of_call`]; not after a stopping prefetch, whose loads the run's
+    /// record does not keep), for [`HitLoads::walked`].
     walked_ids: Option<LoaderIds>,
     /// The sequence and its loaded line that the loads (each report's, or its batch's prefetch)
     /// give for a subject where that is another sequence ([`ShownInstead::written`]), by key:
@@ -6992,14 +6992,17 @@ impl HitLoads {
         call: &CallReads,
     ) -> Self {
         let run = run.into();
-        Self::after(
-            &std::cell::Cell::new(false),
-            &mut ScopeWalk::new(before, run.keeps_scope()),
-            (run, call),
-            reports,
-            parsed,
-            identities,
-        )
+        let ended = std::cell::Cell::new(false);
+        let mut walk = ScopeWalk::new(before, run.keeps_scope());
+        let mut loads = Self::after(&ended, &mut walk, (run, call), reports, parsed, identities);
+        // The walk's `m_Ids` for the run's record (`HitLoads::walked`), moved out of the walk:
+        // not where a stopping prefetch loaded after the reports, the walk ran both scope
+        // lifetimes, or the formats refuse a throw (`HitLoads::unordered`).
+        let stopped = call.stop.is_some() && !ended.get();
+        if walk.other.is_none() && loads.refused.is_none() && !stopped {
+            loads.walked_ids = Some(std::mem::take(&mut walk.ids));
+        }
+        loads
     }
 
     /// [`HitLoads::of`] of the reports `reports` that follow those whose loads ended the run where
@@ -7226,7 +7229,6 @@ impl HitLoads {
         if let Some(last) = given.checked_sub(1) {
             loads.load_after(last, call, (ended, &mut *walk), &parsed);
             loads.keep_held(last, walk);
-            loads.walked_ids = walk.other.is_none().then(|| walk.ids.clone());
         }
         if ended.get() {
             loads.reached.get_or_insert(given);

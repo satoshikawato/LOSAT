@@ -1347,8 +1347,8 @@ fn same_query_input(got: &QueryInput, old: &QueryInput) -> std::result::Result<(
 }
 
 /// How a reading ended, as text: its kind, and for an error its kind, text, line and the
-/// warnings written before it.
-#[cfg(test)]
+/// warnings written before it. Only `check_batches` (a test of the reading in parts) asks it.
+#[cfg(all(test, unix, feature = "parallel"))]
 fn end_text(end: &QueryEnd) -> String {
     match end {
         QueryEnd::Input => "the end of the input".to_string(),

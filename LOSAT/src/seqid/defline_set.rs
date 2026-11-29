@@ -541,7 +541,7 @@ pub(crate) const KEY_PART: usize = 128;
 
 /// `bytes` in upper case (`to_ascii_uppercase`) in `buf` where they fit, else on the heap: the
 /// same bytes for the hashes of the keys that read them (`match_keys`, `scope_keys`,
-/// `id_scope::version_keys`), without an allocation of their own for an id of common length.
+/// `relation::version_keys`), without an allocation of their own for an id of common length.
 pub(crate) fn upper_part<'b>(bytes: &[u8], buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
     match buf.get_mut(..bytes.len()) {
         Some(upper) => {

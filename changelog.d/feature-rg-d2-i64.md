@@ -4,5 +4,9 @@
   longest length, `-outfmt %l` the true length, and a search with such a list computes its E-values with the true database
   length, where NCBI BLAST+ prints and uses its 32-bit wrapped values (negative, short, or near 2^64). At `-num_threads` 2 or
   more, a search whose list leaves such a sequence out no longer stops before it and writes the `-num_threads 1` result.
+  On a damaged index whose offsets give a negative length that NCBI BLAST+'s 32-bit multiplication also overflows
+  (offsets more than 2^31 and at most 2^32 - 2^29 bytes apart, or an ambiguity offset 2^29 bytes or more before the
+  sequence's start), `-outfmt %l` prints that negative length and the `-info` totals count it, where NCBI BLAST+ uses a
+  wrapped one.
 - `blastdbcmd -info` of a nucleotide database whose index file stores a longest length of 2^31 or more prints
   `Longest sequence: 0 bases`, as NCBI BLAST+ does.

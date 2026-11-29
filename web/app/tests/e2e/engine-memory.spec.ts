@@ -14,6 +14,7 @@ import { test } from './support/test';
 import { buildHarness, type HarnessFiles } from './support/browser';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { openHarness, startHarnessServer, type HarnessServer } from './support/harness-server';
+import { watched } from './support/harness-watch';
 import { manifestCase, NATIVE, nativeExpectation, NO_NATIVE_REASON, searchOf, vbrCases, type VbrCase } from './support/native';
 
 const TWO_GIB = 2 ** 31;
@@ -50,7 +51,8 @@ test.afterAll(async () => {
 
 test('the browser provides the declared maximum, and searches above 2 GiB give the same bytes', async ({ context, browserName }) => {
   const page = await openHarness(context, server);
-  const result = await page.evaluate(
+  const result = await watched(
+    page,
     (list) => window.losatHarness!.engine.highMemory(list, 4),
     CASES.map((c) => {
       const search = searchOf(c, 4);

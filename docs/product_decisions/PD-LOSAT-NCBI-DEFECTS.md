@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.138
+- Version: 1.139
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1155,8 +1155,14 @@
   14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.136 at the
   merge of dev 002e12d8ea that brought line RG-D2 item PE's 1.136; first 1.136 as exception 38; then
   1.137 as exception 39);
-  1.138 2026-11-29 (approved exception 40, a nucleotide length of 2^31 bases or more counted in
-  64 bits, line RG-D2 item i64: the Owner's answer of 2026-11-28 21:46 JST 「Q-D2T-APPROX:B」)
+  1.138 2026-11-28 / 2026-11-29 (psiblast and TBLASTN `-in_pssm`, line RG item O-2: author names of a binary or
+  XML PSSM whose second read fails, in `-out_pssm`, `-export_search_strategy` and `-outfmt 11`,
+  are no longer refused; LOSAT writes NCBI's bytes, the file up to where NCBI stops, then NCBI's
+  exception, exit status 255; no new exception; line RG decision F3-25, Owner-delegated, standing
+  instruction 2026-09-29, restated 2026-10-07; numbered after 1.137 at the merge of dev c7e9713902; first 1.127, then 1.137);
+  1.139 2026-11-29 / 2026-11-30 (approved exception 40, a nucleotide length of 2^31 bases or more counted in
+  64 bits, line RG-D2 item i64: the Owner's answer of 2026-11-28 21:46 JST 「Q-D2T-APPROX:B」; numbered
+  after dev's 1.138 at the merge of dev 0ebd126480; first 1.138)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3824,7 +3830,7 @@ file would differ, and NCBI's programs still could not open the database).
   gi/seq_id." (exit status 2) after what each format wrote before (the prolog of outfmt 0 to 4,
   the start of outfmt 15 and 16, nothing of outfmt 5; the reports of the batches before), as does
   a batch that loads another sequence whose Seq-align id's lookup gives that sequence
-  (`ScopeResolution::gives_throws`); outfmt 8, 9 and 12 prefetch nothing (exit 0) but with
+  (`GivenBuild::Throws`); outfmt 8, 9 and 12 prefetch nothing (exit 0) but with
   `PRE_FETCH_SEQS_LIMIT=2147483647`, outfmt 11 never (version 1.133, review 2 of item pfoff-9,
   L2). With the prefetch off, each format writes NCBI's catch of the throw as for a lookup that
   fails on a file (line DBID item pfoff-7), but where NCBI's `GetSequenceLength` reads the length
@@ -4000,12 +4006,19 @@ file would differ, and NCBI's programs still could not open the database).
   (valgrind: an invalid write) though it exits 0. With 29, one less than the letters, NCBI answers
   (exit 0, clean under valgrind) in ASN.1 text and binary alike: it searches the 29 letters with
   the PSSM, and its E-values are those of a query of 29 letters. LOSAT gives that answer since
-  line PS item PS7c (the query is searched as its first 29 letters), and refuses the other lengths. Not a rule-3 item but
-  a refusal: with `-out_pssm`, author names (`Auth-list` `names`) of a binary PSSM, which NCBI keeps
-  in a delay buffer and reads again only while it writes them, where that read posts a message or
-  fails (NCBI reports it in the middle of the file it writes; not ported). The warning of a
+  line PS item PS7c (the query is searched as its first 29 letters), and refuses the other lengths. Author
+  names (`Auth-list` `names`) of a binary or XML PSSM, which NCBI keeps in a delay buffer and reads
+  again only while it writes them in another format (with `-out_pssm`, `-export_search_strategy`
+  with `-db`, also of `tblastn -in_pssm`, and `-outfmt 11`), were refused there where that read
+  fails; since line RG item O-2 (version 1.137) LOSAT writes NCBI's bytes instead: where the read
+  fails (a number too large for its type, such as a Dbtag tag id 99999999999), the file up to
+  where NCBI stops, then NCBI's exception, exit status 255 (rows `db.xml.ps.*dl_ovf*`,
+  `db.xml.tbn.*dl_ovf.strat` and `db.ps15b.dlread.*`). Where the read posts a byte outside the
+  visible ASCII range (803.7), LOSAT posts NCBI's message and writes `#`, as NCBI does. A read
+  that would post another message is still refused (`report::archive::pssm_unwritten`; none of
+  LOSAT's inputs is known to reach it). The warning of a
   UTF8String tag (803.10) is not one of them: NCBI posts it once per process, when it first reads
-  the file, so the second read posts nothing and the names are written. Also not a rule-3 item
+  the file, so the second read posts nothing and the names are written. Not a rule-3 item
   but a refusal, of the text form too: a gapped `lambda` of `PLUS-INFINITY`, a gapped `lambda`,
   `kappa` or `h` of `NOT-A-NUMBER`, a negative gapped value, and psiblast's `lambdaUngapped` of
   `PLUS-INFINITY` were refused here while LOSAT did not compute NCBI's output of them. Since line PS
@@ -5771,9 +5784,9 @@ every output format).
     `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
     (`LOSAT/src/report/tax_report_tests.rs`).
 
-## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, version 1.138)
+## Approved exception 40 (a nucleotide length of 2^31 bases or more, counted in 64 bits, version 1.139)
 
-Version 1.138, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
+Version 1.139, line RG-D2 item i64. Decided by the Owner on 2026-11-28 at 21:46 JST
 (`qbatch-20261128/ANSWERS.md`, `remaining-gaps-20261112/D/d2/Q-D2T-APPROX.md`;
 `remaining-gaps-20261112/DECISIONS.md` OQ-1128-2), with the words 「Q-D2T-APPROX:B」, whose option
 text read 「64 bit で本当の長さを数える（PD-LOSAT-NCBI-DEFECTS の新しい承認済み例外）」 ("count the true
@@ -5804,14 +5817,27 @@ exact length alike (one rule for one kind of overflow, `OWNER_DECISIONS` 58). No
       (`the sequence is longer than a signed 32-bit length`, as before this exception): LOSAT's
       readers of the letters and its search engines hold a subject position in 32 bits, as NCBI's
       do (`docs/manual/src/refusals.md`).
-    The approval covers exactly this overflow. A length that is negative without it keeps NCBI's
-    rules (a corrupt index whose ambiguity offset is not past the sequence's start, and offsets
-    `2^31` bytes or more apart, which NCBI's defined narrowing of the whole bytes makes negative),
-    and an index file's stored longest length keeps NCBI's `int` of it (`Longest sequence: 0 bases`
-    for one of `2^31` or more). LOSAT's `makeblastdb` refuses a sequence longer than 2,147,483,647
-    residues with NCBI's message (`PD-LOSAT-DATABASE-SEARCH`); a hand-made or damaged index gives
-    one. Fixtures: NCBI's rows `aps_*`, `xs_pos29_*`, `ev_*`, `ev_dbsize_t*`, `hm*_info`
-    and `ap_*` in `LOSAT/tests/fixtures/blastdbcheck/nonasc_xprog/` (README), tested in
+    The approval covers exactly this overflow, also where the whole bytes are negative (the
+    question's conditions named a damaged index, `Q-D2T-APPROX.md`). On such a damaged index
+    LOSAT's length is the 64-bit product, a negative length, where NCBI's 32-bit product wraps:
+    - offsets more than `2^31` and at most `2^32 - 2^29` bytes apart, whose whole bytes NCBI's
+      defined narrowing (kept) makes negative. NCBI's rows `aps_neg30_*` and `aps_neg31_*`:
+      `-outfmt %l` -4 and 20, where LOSAT prints -4294967300 and -8589934572, and `-info` totals
+      (with and without `-exact_length`) of 430 and 454 bases, where LOSAT's are near 2^64.
+      Before this exception, LOSAT printed NCBI's `-info` lines and refused the others;
+    - an ambiguity offset `2^29` bytes or more before the sequence's start: for `2^29 + 6`
+      bytes, NCBI's length is 2,147,483,622 and LOSAT's -2,147,483,674 (`-outfmt %l` and the
+      `-info` totals; before this exception LOSAT printed NCBI's). At 2 or more threads
+      LOSAT's scan stops at the sequence, as it did before this exception, where NCBI's goes on
+      past a positive wrapped length (with the sequence left out by a list, NCBI writes its
+      1-thread result).
+    A negative length that NCBI computes without the overflow keeps NCBI's value and rules (an
+    ambiguity offset at the start or less than `2^29` bytes before it, and offsets more than
+    `2^32 - 2^29` bytes apart), and an index file's stored longest length keeps NCBI's `int` of it
+    (`Longest sequence: 0 bases` for one of `2^31` or more). LOSAT's `makeblastdb` refuses a
+    sequence longer than 2,147,483,647 residues with NCBI's message (`PD-LOSAT-DATABASE-SEARCH`); a
+    hand-made or damaged index gives one. Fixtures: NCBI's rows `aps_*`, `xs_pos29_*`, `ev_*`,
+    `ev_dbsize_t*`, `hm*_info` and `ap_*` in `LOSAT/tests/fixtures/blastdbcheck/nonasc_xprog/` (README), tested in
     `nonasc_long_nucleotide_lengths_in_64_bits` and `nonasc_approx_length_info_parity`
     (`LOSAT/tests/blastdbcheck_fixtures.rs`); unit test
     `ncbi_nucleotide_length_keeps_the_narrowed_whole_bytes_and_widens_the_product`

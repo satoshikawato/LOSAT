@@ -939,11 +939,6 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
     let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
     let wm = ["-ustat", counts.as_str()];
     let check_err = |diag: &str| Err(diag.strip_suffix('\n').unwrap_or(diag).to_string());
-    let assert_check_matches_run = |words: &[&str], label: &str| -> (String, String) {
-        let (checked, status, diag, _) = ends(words);
-        assert_eq!(checked, check_err(&diag), "{label}");
-        (status, diag)
-    };
     let tools = [
         ("dustmasker", fixture("dustmasker/in/basic.fa"), &[][..]),
         ("segmasker", fixture("segmasker/in/basic.fa"), &[][..]),
@@ -964,6 +959,11 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         let status = String::from_utf8_lossy(response).into_owned();
         let diag = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
         (checked, status, diag, !frames(&calls).is_empty())
+    };
+    let assert_check_matches_run = |words: &[&str], label: &str| -> (String, String) {
+        let (checked, status, diag, _) = ends(words);
+        assert_eq!(checked, check_err(&diag), "{label}");
+        (status, diag)
     };
     for (tool, input, extra) in &tools {
         for out in [

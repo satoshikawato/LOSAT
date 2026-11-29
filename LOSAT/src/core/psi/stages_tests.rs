@@ -112,7 +112,7 @@ fn non_identical_high_scoring_residue(res: u8) -> u8 {
 #[test]
 fn purge_removes_a_self_hit() {
     let msa = aligned_msa(&[&PURGE_TEST_QUERY, &PURGE_TEST_QUERY]);
-    let mut packed = PackedMsa::new(&msa);
+    let mut packed = PackedMsa::new(msa);
     purge_biased_segments(&mut packed);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(!packed.use_sequence[1]);
@@ -122,7 +122,7 @@ fn purge_removes_a_self_hit() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/unit_tests/api/pssmcreate_unit_test.cpp:781-784
 #[test]
 fn purge_removes_a_duplicate_hit() {
-    let mut packed = PackedMsa::new(&duplicate_hit_msa());
+    let mut packed = PackedMsa::new(duplicate_hit_msa());
     purge_biased_segments(&mut packed);
     assert!(!packed.use_sequence[2]);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
@@ -139,7 +139,7 @@ fn purge_removes_a_near_identical_hit() {
         cell.letter = (cell.letter + 1) % BLASTAA_SIZE as u8;
         assert!(cell.letter > 0);
     }
-    let mut packed = PackedMsa::new(&msa);
+    let mut packed = PackedMsa::new(msa);
     purge_biased_segments(&mut packed);
     assert!(!packed.use_sequence[2]);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
@@ -183,7 +183,7 @@ fn a_query_aligned_with_internal_gaps_keeps_the_matrix_scores_at_the_gaps() {
         aligned[start..start + region.len()].copy_from_slice(&region);
     }
     let msa = aligned_msa(&[&query, &aligned]);
-    let pssm = create_pssm_with_diagnostics(&msa, 0, &blosum62(), REQUEST).unwrap();
+    let pssm = create_pssm_with_diagnostics(msa, 0, &blosum62(), REQUEST).unwrap();
     assert_eq!(pssm.scores.len(), query.len());
     for (i, scores) in pssm.scores.iter().enumerate() {
         if aligned[i] != ncbistdaa::GAP {
@@ -225,7 +225,7 @@ fn a_region_unaligned_to_the_query_keeps_the_matrix_scores() {
     }
     let sbp = blosum62();
 
-    let mut packed = PackedMsa::new(&input);
+    let mut packed = PackedMsa::new(input);
     purge_biased_segments(&mut packed);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(packed.use_sequence[1]);
@@ -323,7 +323,7 @@ fn a_region_unaligned_to_the_query_keeps_the_matrix_scores() {
 #[test]
 fn the_query_alone_has_no_aligned_blocks() {
     let msa = aligned_msa(&[&PURGE_TEST_QUERY, &PURGE_TEST_QUERY]);
-    let mut packed = PackedMsa::new(&msa);
+    let mut packed = PackedMsa::new(msa);
     purge_biased_segments(&mut packed);
     assert!(packed.use_sequence[K_QUERY_INDEX]);
     assert!(!packed.use_sequence[1]);
@@ -350,7 +350,7 @@ fn flanking_gaps_are_rejected() {
     msa.rows[1][0].letter = ncbistdaa::GAP;
     msa.rows[2][0].letter = ncbistdaa::GAP;
     msa.rows[2][9].letter = ncbistdaa::GAP;
-    assert!(create_pssm_with_diagnostics(&msa, 0, &blosum62(), REQUEST).is_err());
+    assert!(create_pssm_with_diagnostics(msa, 0, &blosum62(), REQUEST).is_err());
 }
 
 // NCBI unit test (598d8ae6): c++/src/algo/blast/unit_tests/api/pssmcreate_unit_test.cpp:1202-1206 testRejectGapInQuery
@@ -362,7 +362,7 @@ fn a_gap_in_the_query_is_rejected() {
         let mut msa = aligned_msa(&[&FLANKING_GAPS_QUERY[..]; 3]);
         msa.rows[0][gap_position].letter = ncbistdaa::GAP;
         assert!(
-            create_pssm_with_diagnostics(&msa, 0, &blosum62(), REQUEST).is_err(),
+            create_pssm_with_diagnostics(msa, 0, &blosum62(), REQUEST).is_err(),
             "gap at {gap_position}"
         );
     }

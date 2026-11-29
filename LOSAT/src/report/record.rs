@@ -170,6 +170,8 @@ pub enum ProgramType {
     RpsBlast,
     /// `rpstblastn`, `eRPSTblastn`.
     RpsTblastn,
+    /// `deltablast`, `eDeltaBlast`.
+    DeltaBlast,
 }
 
 impl ProgramType {
@@ -181,33 +183,37 @@ impl ProgramType {
             ProgramType::PsiTblastn => "psitblastn",
             ProgramType::RpsBlast => "rpsblast",
             ProgramType::RpsTblastn => "rpstblastn",
+            ProgramType::DeltaBlast => "deltablast",
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_options_cxx.cpp:861-871
     /// Whether a search of the program is an iterative one (`IsIterativeSearch`, the formatter's
-    /// `m_IsIterative`): psiblast and PSI-TBLASTN (tblastn `-in_pssm`); NCBI's third, DELTA-BLAST,
-    /// is not a LOSAT program. The one owner of this fact for every report: the XML2 and JSON
-    /// documents of such a search are held (`blast_xml2::reports_held`) and list a database
-    /// search's results as its rounds.
+    /// `m_IsIterative`): psiblast, PSI-TBLASTN (tblastn `-in_pssm`) and DELTA-BLAST. The one owner
+    /// of this fact for every report: the XML2 and JSON documents of such a search are held
+    /// (`blast_xml2::reports_held`) and list a database search's results as its rounds.
     pub fn is_iterative(self) -> bool {
-        matches!(self, ProgramType::PsiBlast | ProgramType::PsiTblastn)
+        matches!(
+            self,
+            ProgramType::PsiBlast | ProgramType::PsiTblastn | ProgramType::DeltaBlast
+        )
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:293-294
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_impl.cpp:120-168
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:150-172
 /// Whether the results of a search of `program_type` (`RunRecord::program_type`; `None`: its
 /// `Program`'s own) carry the query's masks, the SEG intervals and `-lcase_masking` runs that the
 /// reports show (outfmt 0's lower case, BLAST XML's masked letters, the archive's masks):
 /// `CLocalBlast::Run` sets them on its results (BLASTP, RPS-BLAST and the others), while
 /// `CPsiBlastImpl::Run` returns the traceback's results without them (psiblast in every round,
-/// also a FASTA query's first, and PSI-TBLASTN of tblastn `-in_pssm`). The one owner of this rule
-/// for every report of these searches.
+/// also a FASTA query's first, deltablast in every round, and PSI-TBLASTN of tblastn `-in_pssm`).
+/// The one owner of this rule for every report of these searches.
 pub fn carries_query_masks(program_type: Option<ProgramType>) -> bool {
     !matches!(
         program_type,
-        Some(ProgramType::PsiBlast | ProgramType::PsiTblastn)
+        Some(ProgramType::PsiBlast | ProgramType::PsiTblastn | ProgramType::DeltaBlast)
     )
 }
 

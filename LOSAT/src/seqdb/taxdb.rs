@@ -42,7 +42,7 @@
 //! page memory that does not belong to the file, whose bytes, or whether NCBI
 //! faults reading them, depend on NCBI's memory map. Only an empty `taxdb.btd`
 //! faults for certain (NCBI maps it as a null pointer): a lookup that reads a
-//! record of it is refused with [`SeqDbError::Unsupported`]. A record past the
+//! record of it is refused with [`SeqDbError::TaxdbNullMap`]. A record past the
 //! mapping of a file that is not empty gives NCBI's result where its bytes lie
 //! inside the mapping: the names before the record's third tab when that tab is
 //! inside, the kingdom never ([`TaxNames::super_kingdom`]); where no third tab
@@ -477,7 +477,7 @@ impl TaxDb {
         let len = files.data.len();
         if len == 0 {
             // NCBI maps an empty file as a null pointer: it faults reading the record.
-            return Err(SeqDbError::Unsupported {
+            return Err(SeqDbError::TaxdbNullMap {
                 path: files.data.path().to_path_buf(),
                 message: format!(
                     "the taxonomy record of taxid {tax_id} (bytes {begin}..{end}) reaches past \
@@ -587,18 +587,6 @@ impl TaxDb {
             i += n;
         }
         Ok(false)
-    }
-
-    /// Whether [`Self::lookup`] faults (`Err`) for some taxid (the report streams' check before
-    /// the search, `algorithm::common::database::reports_may_refuse`, whose prefetch writes no
-    /// name): only where `taxdb.btd` is empty (NCBI maps it as a null pointer, [`Self::maps_null`])
-    /// and a lookup reads a record of positive size ([`Self::any_lookup_may_fail`], whose mapping is
-    /// then empty); `Ok(false)` for a `taxdb.btd` that is not empty.
-    pub fn any_lookup_faults(&self) -> Result<bool, SeqDbError> {
-        if !self.maps_null() {
-            return Ok(false);
-        }
-        self.any_lookup_may_fail()
     }
 
     /// Whether NCBI maps `taxdb.btd` as a null pointer (an empty file): a lookup that reads a
@@ -815,12 +803,6 @@ impl LazyTaxDb {
     /// [`TaxDb::entry_count`] of the lazily opened database (this opens it).
     pub fn entry_count(&self) -> Result<u64, SeqDbError> {
         Ok(self.open_into(&mut Vec::new())?.entry_count())
-    }
-
-    /// [`TaxDb::any_lookup_faults`] of the lazily opened database (this opens it). An open that
-    /// was refused or a file that cannot be read is an `Err`.
-    pub fn any_lookup_faults(&self) -> Result<bool, SeqDbError> {
-        self.open_into(&mut Vec::new())?.any_lookup_faults()
     }
 
     /// [`TaxDb::any_lookup_may_fail`] of the lazily opened database (this opens it). An open that

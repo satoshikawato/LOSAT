@@ -725,40 +725,44 @@ fn a_callers_start_reads_its_files_and_hands_over_the_log() {
     let report = section_report();
     let files = Files(vec![("./good.ini", b"[BLAST]\n"), ("./bad.ini", b"[x\n")]);
     let start = |program: &str, words: &[&str], kept: &std::sync::Arc<Kept>| {
+        let run_files = RunFiles::receiver(kept.clone());
         let mut stderr = Vec::new();
         let started = begin_with(
             ApplicationStart::with_files(program, words, &[], &files),
             words,
-            &RunFiles::Receiver(kept.clone()),
+            &run_files,
             &mut stderr,
         )
         .unwrap();
-        (started, stderr)
+        (started, stderr, run_files)
     };
     let kept = std::sync::Arc::new(Kept::default());
-    let (started, stderr) = start(
+    let (started, stderr, run_files) = start(
         "blastn",
         &["-conffile", "good.ini", "-logfile", "a.log", "-dryrun"],
         &kept,
     );
     assert_eq!((started.ended(), stderr.as_slice()), (None, &b""[..]));
     assert!(started.settings().is_ok() && started.dry_run());
-    started.finish().unwrap();
-    let (started, stderr) = start(
+    started.finish();
+    run_files.end().unwrap();
+    let (started, stderr, run_files) = start(
         "tblastx",
         &["-conffile", "bad.ini", "-logfile", "b.log"],
         &kept,
     );
     assert_eq!(started.ended(), Some(report.repeat(2).trim_end()));
     assert!(stderr.is_empty() && !started.dry_run());
-    started.finish().unwrap();
+    started.finish();
+    run_files.end().unwrap();
     // TBLASTX's run messages and its NCBI error go to the file, the others' to `cerr`.
     for (program, name) in [("tblastx", "c.log"), ("blastn", "d.log")] {
-        let (mut started, _) = start(program, &["-logfile", name], &kept);
+        let (mut started, _, run_files) = start(program, &["-logfile", name], &kept);
         let mut cerr = Vec::new();
         started.sink(&mut cerr).write_all(b"Warning: w\n").unwrap();
         started.post(b"BLAST engine error: e\n");
-        started.finish().unwrap();
+        started.finish();
+        run_files.end().unwrap();
         let expected: &[u8] = if program == "tblastx" {
             b""
         } else {
@@ -766,7 +770,7 @@ fn a_callers_start_reads_its_files_and_hands_over_the_log() {
         };
         assert_eq!(cerr, expected, "{program}");
     }
-    let (started, _) = start("blastn", &["-conffile", "missing.ini"], &kept);
+    let (started, _, _) = start("blastn", &["-conffile", "missing.ini"], &kept);
     assert_eq!(
         started.ended(),
         Some("Critical: (106.23) Registry file \"missing.ini\" not found, aborting.")
@@ -807,10 +811,11 @@ fn what_a_callers_run_adds_goes_where_the_run_s_messages_can_go() {
     ] {
         let words: Vec<&str> = logfile.map_or(Vec::new(), |name| vec!["-logfile", name]);
         let mut stderr = Vec::new();
+        let run_files = RunFiles::receiver(kept.clone());
         let mut started = begin_with(
             ApplicationStart::with_files(program, &words, &[], &files),
             &words,
-            &RunFiles::Receiver(kept.clone()),
+            &run_files,
             &mut stderr,
         )
         .unwrap();
@@ -824,7 +829,8 @@ fn what_a_callers_run_adds_goes_where_the_run_s_messages_can_go() {
             TextPlace::Nowhere
         };
         assert_eq!(place, expected, "{program} {logfile:?}");
-        started.finish().unwrap();
+        started.finish();
+        run_files.end().unwrap();
     }
     // The files of `-logfile` hold nothing of it.
     assert!(kept
@@ -856,17 +862,19 @@ fn a_callers_start_says_where_its_run_s_messages_go() {
             let words: Vec<&str> = logfile.map_or(Vec::new(), |name| vec!["-logfile", name]);
             let kept = std::sync::Arc::new(Kept::default());
             let mut stderr = Vec::new();
+            let run_files = RunFiles::receiver(kept.clone());
             let mut started = begin_with(
                 ApplicationStart::with_files(program, &words, &[], &files),
                 &words,
-                &RunFiles::Receiver(kept.clone()),
+                &run_files,
                 &mut stderr,
             )
             .unwrap();
             let place = started.messages_place();
             let mut cerr = Vec::new();
             started.sink(&mut cerr).write_all(b"Warning: w\n").unwrap();
-            started.finish().unwrap();
+            started.finish();
+            run_files.end().unwrap();
             let in_file = kept
                 .0
                 .lock()
@@ -923,17 +931,19 @@ fn a_callers_sink_writes_an_output_s_error_where_the_command_line_does() {
                 let words: Vec<&str> = logfile.map_or(Vec::new(), |name| vec!["-logfile", name]);
                 let kept = std::sync::Arc::new(Kept::default());
                 let mut stderr = Vec::new();
+                let run_files = RunFiles::receiver(kept.clone());
                 let mut started = begin_with(
                     ApplicationStart::with_files(program, &words, &[], &files),
                     &words,
-                    &RunFiles::Receiver(kept.clone()),
+                    &run_files,
                     &mut stderr,
                 )
                 .unwrap();
                 let messages = started.messages_place();
                 let mut cerr = Vec::new();
                 let place = started.sink(&mut cerr).error(text, source);
-                started.finish().unwrap();
+                started.finish();
+                run_files.end().unwrap();
                 let in_file = kept
                     .0
                     .lock()
@@ -962,17 +972,16 @@ fn a_callers_sink_writes_an_output_s_error_where_the_command_line_does() {
 
 // Line WQA's sweep, D11 (2026-11-20) and D19: a caller's `-logfile` name is read as the command
 // line on Linux reads it in a working directory holding the run's real files
-// (`RunFiles::log_target`). NCBI BLAST+ 2.17.0 and LOSAT's command line, with a `.ncbirc` of the
-// one byte 0xEF, which NCBI cannot read (the usage report's `Error: (110.4) Error reading the
-// registry after line 1: `, written to the standard error at once), and the run's warning
-// (`-max_target_seqs 1`; TBLASTX writes it where the diagnostics go): `-logfile -` writes the
-// error once to the standard error; `/dev/stderr` is a file there, which gets the error too, so
-// the standard error has it twice; `logs/run.log` without `logs` stays on the standard error,
-// whereas with `logs` present (`src/run.log` in the crate's directory) it is a file; `/dev/stdout`
-// stays named `/dev/stdout`; `logs/` is the file `logs` and ` run.log` is `run.log`; `/dev/fd/2`,
-// `/proc/self/fd/2` and `/dev/fd/1` are files on procfs, which reports no free space, so they get
-// nothing; `src` names a directory and `/dev/fd/3` a file descriptor that the run has not opened,
-// which NCBI cannot open: as `-`. A `-logfile` naming a file of the run's directory is refused.
+// (`RunFiles::log_target`). With a `.ncbirc` of the one byte 0xEF, which cannot be read
+// (`Error: (110.4) Error reading the registry after line 1: `, posted once during configuration
+// load to the diagnostic target), and the run's warning (`-max_target_seqs 1`; TBLASTX writes it
+// where the diagnostics go): `-logfile -` and `/dev/stderr` write the error once to the standard
+// error; `logs/run.log` without `logs` stays on the standard error, whereas with `logs` present
+// (`src/run.log` in the crate's directory) it is a file; `/dev/stdout` stays named `/dev/stdout`;
+// `logs/` is the file `logs` and ` run.log` is `run.log`; `/dev/fd/2`, `/proc/self/fd/2` and
+// `/dev/fd/1` are files on procfs, which reports no free space, so they get nothing; `src` names
+// a directory and `/dev/fd/3` a file descriptor that the run has not opened, which NCBI cannot
+// open: as `-`. A `-logfile` naming a file of the run's directory is refused.
 #[test]
 fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
     use crate::blastinput::ncbi_environment::{ApplicationStart, TextPlace};
@@ -987,12 +996,11 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
     let files = Files(vec![(registry, b"\xef")]);
     let error = "Error: (110.4) Error reading the registry after line 1: \n";
     let warning = "Warning: w\n";
-    // Where the name sends the start's messages: `cerr`, a file that is the standard error, a file
-    // of the run (under its normalized host name), or nowhere (a file system without free space).
+    // Where the name sends the start's messages: `cerr`, a file of the run (under its normalized
+    // host name), or nowhere (a file system without free space).
     #[derive(Clone, Copy, PartialEq)]
     enum Kind {
         Stderr,
-        StderrFile,
         File(&'static str),
         Nowhere,
     }
@@ -1000,7 +1008,7 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
         let follows = program == "tblastx";
         for (logfile, kind) in [
             ("-", Kind::Stderr),
-            ("/dev/stderr", Kind::StderrFile),
+            ("/dev/stderr", Kind::Stderr),
             ("/proc/self/fd/2", Kind::Nowhere),
             ("/dev/fd/2", Kind::Nowhere),
             ("/dev/fd/1", Kind::Nowhere),
@@ -1019,10 +1027,11 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
             let words = ["-logfile", logfile];
             let kept = std::sync::Arc::new(Kept::default());
             let mut stderr = Vec::new();
+            let run_files = RunFiles::receiver(kept.clone());
             let mut started = begin_with(
                 ApplicationStart::with_files(program, &words, &[], &files),
                 &words,
-                &RunFiles::Receiver(kept.clone()),
+                &run_files,
                 &mut stderr,
             )
             .unwrap();
@@ -1031,12 +1040,13 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
                 .sink(&mut stderr)
                 .write_all(warning.as_bytes())
                 .unwrap();
-            started.finish().unwrap();
+            started.finish();
+            run_files.end().unwrap();
             let label = format!("{program} -logfile {logfile}");
-            let warned = !follows || matches!(kind, Kind::Stderr | Kind::StderrFile);
+            let warned = !follows || kind == Kind::Stderr;
             let expected_stderr = format!(
                 "{}{}",
-                error.repeat(if kind == Kind::StderrFile { 2 } else { 1 }),
+                if kind == Kind::Stderr { error } else { "" },
                 if warned { warning } else { "" }
             );
             assert_eq!(
@@ -1053,7 +1063,7 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
             };
             assert_eq!(*kept.0.lock().unwrap(), expected_files, "{label}");
             let expected_place = match (follows, kind) {
-                (false, _) | (true, Kind::Stderr | Kind::StderrFile) => TextPlace::StandardError,
+                (false, _) | (true, Kind::Stderr) => TextPlace::StandardError,
                 (true, Kind::File(_)) => TextPlace::LogFile,
                 (true, Kind::Nowhere) => TextPlace::Nowhere,
             };
@@ -1080,7 +1090,7 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
             let err = begin_with(
                 ApplicationStart::with_files(program, &words, &[], &files),
                 &words,
-                &RunFiles::Receiver(receiver.clone()),
+                &RunFiles::receiver(receiver.clone()),
                 &mut stderr,
             )
             .err()
@@ -1095,7 +1105,11 @@ fn a_callers_log_name_may_have_a_directory_or_be_the_standard_error() {
                 ),
                 "{program} {existing}"
             );
-            assert_eq!(String::from_utf8(stderr).unwrap(), error);
+            assert!(
+                stderr.is_empty(),
+                "{program} {existing}: {:?}",
+                String::from_utf8_lossy(&stderr)
+            );
         }
     }
 }

@@ -266,7 +266,7 @@ pub(crate) fn xml_rows_into(
     displayed_rows_into(
         hsp,
         query,
-        subjects.len(s_idx),
+        (subjects.len(s_idx), subjects.held(s_idx)),
         |from, to| subjects.upper_letters(s_idx, from, to),
         query_row,
         subject_row,
@@ -392,15 +392,17 @@ impl Rows<'_> {
                     subject_stored_gaps: Vec::new(),
                     query_stored_gaps: Vec::new(),
                     query_case: Default::default(),
-                    seqalign_num_ident: hsp.num_ident,
+                    seqalign_num_ident: hsp.num_ident as i64,
                     edge: crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord,
                 });
                 continue;
             }
-            let (mut query_row, mut subject_row) =
-                displayed_rows(hsp, query, subject_length, |from, to| {
-                    subjects.upper_letters(s_idx, from, to)
-                })?;
+            let (mut query_row, mut subject_row) = displayed_rows(
+                hsp,
+                query,
+                (subject_length, subjects.held(s_idx)),
+                |from, to| subjects.upper_letters(s_idx, from, to),
+            )?;
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1798
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
             // The identities that outfmt 0 shows are those of the displayed rows (the stored
@@ -470,7 +472,7 @@ impl Rows<'_> {
                 query_case: Default::default(),
                 // The Seq-align's `num_ident` (`seqalign::query_records` writes the same
                 // `hsp.num_ident`): the engine's count, which "Max ident" and the sorts read.
-                seqalign_num_ident: hsp.num_ident,
+                seqalign_num_ident: hsp.num_ident as i64,
                 edge: crate::report::pairwise::PairwiseEdge::Normal,
             });
         }
@@ -489,18 +491,19 @@ impl Rows<'_> {
 // applied afterwards. Only the aligned segments are read: the segment of the minus-strand
 // context `[qs, qe)` is the reverse complement of query `[len - qe, len - qs)`, read in the
 // query's record (`context_letters`). The subject has `subject_length` letters, and
-// `subject_letters(from, to)` gives its letters `[from, to)` in uppercase.
+// `subject_letters(from, to)` gives its letters `[from, to)` in uppercase; `held`: they are
+// another sequence's, whose record the writers write for the subject (`context_rows_into`).
 fn displayed_rows(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    subject_length: usize,
+    subject: (usize, bool),
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
     displayed_rows_into(
         hsp,
         query,
-        subject_length,
+        subject,
         subject_letters,
         &mut query_row,
         &mut subject_row,
@@ -513,19 +516,12 @@ fn displayed_rows(
 fn displayed_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    subject_length: usize,
+    subject: (usize, bool),
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
 ) -> Result<()> {
-    context_rows_into(
-        hsp,
-        query,
-        subject_length,
-        subject_letters,
-        query_row,
-        subject_row,
-    )?;
+    context_rows_into(hsp, query, subject, subject_letters, query_row, subject_row)?;
     if hsp.query_frame < 0 {
         reverse_complement_in_place(query_row);
         reverse_complement_in_place(subject_row);
@@ -585,11 +581,13 @@ fn context_letters(hsp: &BlastnHsp, query: QueryRecord<'_>) -> Vec<u8> {
 }
 
 /// The two rows in the direction of the HSP's query context (cleared first; their capacity is
-/// kept): a minus-strand HSP's rows are still to be reverse-complemented.
+/// kept): a minus-strand HSP's rows are still to be reverse-complemented. `subject`: the number of
+/// letters of the subject's letters, and whether they are another sequence's (`held`), which
+/// alone may end before the HSP's range.
 fn context_rows_into(
     hsp: &BlastnHsp,
     query: QueryRecord<'_>,
-    subject_length: usize,
+    (subject_length, held): (usize, bool),
     subject_letters: impl FnOnce(usize, usize) -> Vec<u8>,
     query_row: &mut Vec<u8>,
     subject_row: &mut Vec<u8>,
@@ -604,13 +602,28 @@ fn context_rows_into(
         qs <= qe
             && query.offset as i64 + hsp.seqalign_query_start() >= 0
             && ss <= se
-            && se <= subject_length,
+            && (se <= subject_length || held),
         "BLASTN HSP outside its sequences"
     );
     let context = context_letters(hsp, query);
-    let subject = subject_letters(ss, se);
     let ungapped = [GapEditOp::Sub((qe - qs) as u32)];
     let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
+    // A range past the letters' end is that of a subject whose record the writers take from a
+    // shorter holder (`common::database::ShownHolders::shown`, line DBID hr-2), whose letters
+    // the rows show to its end (`row_letters::shown_subject_row`: then gaps, and on the minus
+    // strand a segment that reaches its end shows none).
+    let subject = if se <= subject_length {
+        subject_letters(ss, se)
+    } else {
+        let inside = ss.min(subject_length);
+        crate::report::row_letters::shown_subject_row(
+            &subject_letters(inside, subject_length),
+            ss - inside,
+            ops,
+            hsp.query_frame < 0,
+            b'-',
+        )
+    };
     // The rows live in a `PairwiseHit` while the reports are written: their exact size, not
     // what growing leaves (a third more on the alignments of the BLASTN hit records). A
     // reused buffer keeps its capacity.

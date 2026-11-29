@@ -1618,13 +1618,16 @@ fn nonasc_cross_program_parity() {
     // {304}` (OID 3 excluded) NCBI at 1 thread and `-mt_mode 1` never reads OID 3; at 2+ threads in
     // DB-split mode `x_FillSeqBuffer` reads the excluded OIDs after the last included one up to
     // the iteration range's end and crashes. A list that excludes every OID is scanned the same
-    // way, and an alias file's OID range is read through the OID at its end. LOSAT refuses where
-    // NCBI crashes.
+    // way. LOSAT refuses those inside-range crashes. For an alias file's `FIRST_OID`/`LAST_OID`
+    // range (`n4r`: OIDs 0..2, range end 3), NCBI's loop reads OID 3 at the range's end and
+    // crashes at 2+ threads, while LOSAT never reads at or past the range's end and returns the
+    // range's valid result (= NCBI's 1-thread bytes; PD-LOSAT-NCBI-DEFECTS approved exception 38,
+    // Q-D2-PASTEND=A).
     let d_past = root.join("n4_amb_past_end");
     cp_db(&d_past, "n4", true);
     poke(d_past.join("n4.nin"), 108, "10000000");
     // Alias files whose only filter is an OID range (OIDs 0..2 and 0..1): NCBI's iteration range
-    // ends at OID 3 (2), and its loop reads that OID too before it compares it with the end.
+    // ends at OID 3 (2).
     fs::write(
         d_past.join("n4r.nal"),
         b"TITLE r\nDBLIST n4\nFIRST_OID 1\nLAST_OID 3\n",
@@ -1715,6 +1718,36 @@ fn nonasc_cross_program_parity() {
         let want = load_nonasc_expected(name);
         assert_eq!(got, want, "{name}");
     }
+    // Approved exception 38 (Q-D2-PASTEND=A): NCBI's frozen `n4_ambpast_blastn_range3_t4` crashes
+    // (SIGSEGV, rc=-11) reading OID 3 at the end of `n4r`'s range; LOSAT does not read OID 3 and
+    // matches `n4_ambpast_blastn_range3_t1` byte-for-byte at any thread count.
+    assert_eq!(
+        load_nonasc_expected("n4_ambpast_blastn_range3_t4").2,
+        -11,
+        "n4_ambpast_blastn_range3_t4 provenance"
+    );
+    let want_range3_t1 = load_nonasc_expected("n4_ambpast_blastn_range3_t1");
+    for threads in ["2", "4"] {
+        let got = run_losat_sub(
+            &root,
+            &d_past,
+            "blastn",
+            &[
+                "-query",
+                qns,
+                "-db",
+                "n4r",
+                "-outfmt",
+                "6",
+                "-num_threads",
+                threads,
+            ],
+        );
+        assert_eq!(
+            got, want_range3_t1,
+            "n4_ambpast_blastn_range3_t{threads} (exception 38)"
+        );
+    }
     for (name, args) in [
         (
             "n4_ambpast_blastn_t1",
@@ -1768,19 +1801,6 @@ fn nonasc_cross_program_parity() {
                 "6",
                 "-negative_gilist",
                 n4_neg_gi_alls,
-                "-num_threads",
-                "4",
-            ],
-        ),
-        (
-            "n4_ambpast_blastn_range3_t4",
-            vec![
-                "-query",
-                qns,
-                "-db",
-                "n4r",
-                "-outfmt",
-                "6",
                 "-num_threads",
                 "4",
             ],
@@ -1858,13 +1878,58 @@ fn poke_amb_offset(nin: &Path, oid: usize, crash: bool) {
     fs::write(nin, bytes).unwrap();
 }
 
-/// PR #1660 review R6 probe 2 (`n6db/`: six sequences, OID 1 with the signed length `-4`, OID 5
-/// with its last byte `2^28` past the file): a block that the scan's own gap stops, before a
-/// last block whose trailing excluded OID would crash. NCBI's results (`n6_<row>.{out,err,rc}`)
-/// are `SIGSEGV` at one thread without a list, and rows without a crash otherwise (OID 0's rows
-/// only with `-num_threads 4`); LOSAT is byte-identical, and refuses the crash. A row at more
-/// threads than the host's CPUs runs the threads that run (`effective_threads`) against their
-/// row, where one was frozen.
+/// NCBI's frozen result `nonasc_xprog/<label>.{rc,out,err}` as NCBI wrote it: (exit status,
+/// standard output, standard error). A label without a frozen row panics, so no row is skipped
+/// for a typo.
+fn frozen_tail_row(label: &str) -> (i32, Vec<u8>, Vec<u8>) {
+    let base = fixtures().join("nonasc_xprog");
+    let read = |ext: &str| {
+        fs::read(base.join(format!("{label}.{ext}")))
+            .unwrap_or_else(|error| panic!("{label}.{ext}: {error}"))
+    };
+    let rc = String::from_utf8(read("rc"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    (rc, read("out"), read("err"))
+}
+
+/// LOSAT's result of a row for the closing checks of a test: (exit status, lines of standard
+/// output).
+fn losat_status(got: &(Vec<u8>, Vec<u8>, i32)) -> (i32, usize) {
+    (got.2, got.0.iter().filter(|&&byte| byte == b'\n').count())
+}
+
+/// The CPUs that this test may run on (`available_parallelism`: its affinity and cgroup quota).
+/// LOSAT, like NCBI, caps `-num_threads` at the host's online CPUs (LOSAT's own count, which
+/// falls back to this one), which are never fewer than these, so a row of NCBI's results at no
+/// more threads than these runs as NCBI ran it (uncapped); a test skips a row at more threads.
+fn usable_cpus() -> i64 {
+    std::thread::available_parallelism().map_or(1, |n| n.get() as i64)
+}
+
+/// The guard of a test of rows at 1, 2 and 4 threads (`threads`: each row's), of which `ran`
+/// ran: a row is skipped only for threads past the host's CPUs (`usable_cpus`), so on two CPUs
+/// or more (every CI runner) every 1- and 2-thread row runs.
+fn assert_rows_ran(test: &str, ran: usize, threads: &[i64]) {
+    let cpus = usable_cpus();
+    let runnable = threads.iter().filter(|&&t| t <= cpus).count();
+    assert_eq!(
+        ran,
+        runnable,
+        "{test}: {ran} of {} rows ran on {cpus} CPUs",
+        threads.len()
+    );
+    assert!(ran > 0, "{test}: no row ran");
+}
+
+/// PR #1660 review R6 (`n6db/`: six sequences, OID 1 with the signed length `-4`, OID 5 with
+/// its last byte `2^28` past the file): a block that the scan's own gap stops, before a last
+/// block whose trailing excluded OID would crash. NCBI's results (`n6_<row>.{out,err,rc}`) are
+/// `SIGSEGV` at one thread without a list, and rows without a crash otherwise (OID 0's rows only
+/// at 2 and 4 threads); LOSAT is byte-identical, and refuses the crash. A row at more threads
+/// than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_gap_stop_before_crash_parity() {
     let root = scratch("n6-gapstop");
@@ -1893,19 +1958,23 @@ fn nonasc_gap_stop_before_crash_parity() {
         fs::write(root.join(format!("{name}.txt")), gis).unwrap();
     }
     let query = query.to_str().unwrap().to_string();
-    let base = fixtures().join("nonasc_xprog");
-    for (named, list, requested) in [
-        ("t", None, 1),
-        ("t", None, 4),
-        ("neg135_t", Some("neg135"), 1),
-        ("neg135_t", Some("neg135"), 4),
-        ("neg35_t", Some("neg35"), 4),
-        ("neg5_t", Some("neg5"), 4),
-        ("neg5_t", Some("neg5"), 1),
+    let mut rows = Vec::new();
+    for (named, list) in [
+        ("t", None),
+        ("neg135_t", Some("neg135")),
+        ("neg35_t", Some("neg35")),
+        ("neg5_t", Some("neg5")),
     ] {
-        let threads = effective_threads(requested);
-        let label = format!("{named}{threads}");
-        if !base.join(format!("n6_{label}.rc")).exists() {
+        for threads in [1i64, 2, 4] {
+            rows.push((named, list, threads));
+        }
+    }
+    let cpus = usable_cpus();
+    let mut results = BTreeMap::new();
+    for &(named, list, threads) in &rows {
+        let label = format!("n6_{named}{threads}");
+        let ncbi = frozen_tail_row(&label);
+        if threads > cpus {
             continue;
         }
         let threads = threads.to_string();
@@ -1921,76 +1990,79 @@ fn nonasc_gap_stop_before_crash_parity() {
         }
         args.extend(["-num_threads", &threads]);
         let got = run_losat_sub(&root, &db, "blastn", &args);
-        let read = |ext: &str| fs::read(base.join(format!("n6_{label}.{ext}"))).unwrap();
-        let rc: i32 = String::from_utf8(read("rc"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        assert_tail_row(
-            &format!("n6_{label}"),
-            &got,
-            (rc, &read("out"), &read("err")),
-        );
+        assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        results.insert(label, losat_status(&got));
     }
-    // NCBI's results: one thread without a list crashes; the others complete.
-    let rc = |label: &str| load_nonasc_expected(&format!("n6_{label}")).2;
-    assert_eq!((rc("t1"), rc("t4"), rc("neg5_t4")), (-11, 0, 0));
+    let threads: Vec<i64> = rows.iter().map(|row| row.2).collect();
+    assert_rows_ran(
+        "nonasc_gap_stop_before_crash_parity",
+        results.len(),
+        &threads,
+    );
+    // LOSAT's results: one thread without a list is refused (NCBI's crash), the lists complete
+    // at one thread, and at 2 threads the scan stops at OID 1 (OID 0's rows only).
+    assert_eq!(results["n6_t1"], (1, 0));
+    assert_eq!(results["n6_neg35_t1"], (0, 15));
+    assert_eq!(results["n6_neg5_t1"], (0, 20));
+    if cpus >= 2 {
+        assert_eq!(results["n6_t2"], (0, 5));
+        assert_eq!(results["n6_neg5_t2"], (0, 5));
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3205-3222
-// NCBI reference (598d8ae6): c++/src/corelib/ncbi_system.cpp:598-638
-/// The threads that NCBI and LOSAT run for `-num_threads threads`: at most the host's online CPUs
-/// (`CMTArgs::x_ExtractAlgorithmOptions`, LOSAT's `ncbi_effective_threads`), so a frozen row of
-/// NCBI's results at more threads than the host has is checked against the row of the threads
-/// that run.
-fn effective_threads(threads: i64) -> i64 {
-    let online = fs::read_to_string("/sys/devices/system/cpu/online")
-        .ok()
-        .and_then(|list| {
-            let mut count = 0i64;
-            for part in list.trim().split(',').filter(|part| !part.is_empty()) {
-                count += match part.split_once('-') {
-                    Some((a, b)) => b.parse::<i64>().ok()? - a.parse::<i64>().ok()? + 1,
-                    None => {
-                        part.parse::<i64>().ok()?;
-                        1
-                    }
-                };
-            }
-            (count > 0).then_some(count)
-        })
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get() as i64));
-    threads.min(online)
+/// The sequence file of `pv1` in a row of `nonasc_protein_scan_stop_parity`.
+#[derive(Clone, Copy, PartialEq)]
+enum Pv1Psq {
+    Kept,
+    Empty,
+    Missing,
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:699-707
-// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1802
-/// A protein database whose multithreaded scan stops at a negative length before a volume whose
-/// sequence file has no bytes or is missing (RG-D2 tail R2, review finding 8). `p2db/` has the
-/// volumes `pv0` (GIs 7001-7003) and `pv1` (7004-7006) under an alias `p`; `p2_<row>` holds
-/// NCBI's results. `gapstop`: OID 1 of `pv0` has the length -1 and the GI list leaves it out
-/// before the block of `pv1`, so the scan stops before `pv1` and never opens its sequence file
-/// (at 2 threads NCBI completes whether that file is empty or missing; at 1 thread it reads
-/// `pv1`). `v1gap`: the negative OID is in `pv1` itself, after its first OID, so the scan opens
-/// the file first (missing: NCBI's error). `emptyv1_skipfirst`: no stop before the empty file,
-/// which NCBI crashes on. A row at more threads than the host's CPUs runs the threads that run
-/// (`effective_threads`) against their row, where one was frozen.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1838
+/// The multithreaded scan of a protein database whose later volume's sequence file has no bytes
+/// or is missing (RG-D2 tail R2 review finding 8, R4 review findings 1 and 2). `p2db/` has the
+/// volumes `pv0` (GIs 7001-7003) and `pv1` (7004-7006) under an alias `p`; `p2_<row>` (blastp)
+/// and `p2x_<row>` (blastx) hold NCBI's results at 1 and 2 threads. The scan reads every raw OID
+/// of the iteration range, the excluded ones after the last included one too, up to the first
+/// negative length; its first read in `pv1` opens `pv1.psq` (missing: NCBI's memory map error),
+/// and a read of a positive length from the empty file crashes (`SIGSEGV`, refused by LOSAT).
+/// `gapstop`: OID 1 of `pv0` has the length -1 and the list leaves it out before the block of
+/// `pv1`, so the scan stops before `pv1`; `v1gap`: the negative OID is OID 1 of `pv1`;
+/// `emptyv1_skipfirst`: no stop before the empty file. `trail`: the list holds only OID 0, so
+/// only the excluded OIDs after it reach `pv1` (`trail_neg`: OID 1 of `pv0` of length -1 stops
+/// them first). `none`: the list includes no OID; one thread warns that the filtering left no
+/// database, two threads read the whole range first. `v1firstneg`: OID 0 of `pv1` has the
+/// length -1 and `pv1.psq` is empty: a non-positive length reads nothing, so two threads stop
+/// there and one thread crashes at the next OID; with the list of OIDs 0 and 3 nothing is read
+/// from the file (blastx: NCBI's error of the length -1). A row at more threads than the host's
+/// CPUs is skipped (`usable_cpus`).
 #[test]
-fn nonasc_protein_scan_stop_before_empty_or_missing_sequence_file() {
+fn nonasc_protein_scan_stop_parity() {
+    use Pv1Psq::{Empty, Kept, Missing};
     let root = scratch("p2-stop");
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let root = root.canonicalize().unwrap();
     let base = fixtures().join("nonasc_xprog");
-    let query = root.join("q.faa");
+    let protein_query = root.join("q.faa");
     fs::write(
-        &query,
+        &protein_query,
         b">q\nYKNTARICGENSIPVEWIAHQKGPGDFYYRFFAAHHGGLMHVHGHPLANQGFKDMLYWAY\n",
     )
     .unwrap();
-    let query = query.to_str().unwrap().to_string();
+    // The codons of the protein query.
+    let nucleotide_query = root.join("q.fna");
+    fs::write(
+        &nucleotide_query,
+        concat!(
+            ">qn\nTATAAAAATACTGCTCGTATTTGTGGTGAAAATTCTATTCCTGTTGAATGGATTGCTCATCAAAAAGGTCCTGG",
+            "TGATTTTTATTATCGTTTTTTTGCTGCTCATCATGGTGGTCTTATGCATGTTCATGGTCATCCTCTTGCTAATCAAGGT",
+            "TTTAAAGATATGCTTTATTGGGCTTAT\n"
+        ),
+    )
+    .unwrap();
     // Protein `oid` of the volume index `pin` gets the length -1: its end (the next start) is
     // set to its start.
     let negative = |pin: &Path, oid: usize| {
@@ -2001,83 +2073,159 @@ fn nonasc_protein_scan_stop_before_empty_or_missing_sequence_file() {
         bytes[seq + 4 * (oid + 1)..seq + 4 * (oid + 1) + 4].copy_from_slice(&start);
         fs::write(pin, bytes).unwrap();
     };
-    let mut ran = 0;
-    for (named, requested) in [
-        ("gapstop", 1),
-        ("gapstop", 2),
-        ("gapstop_emptyv1", 1),
-        ("gapstop_emptyv1", 2),
-        ("gapstop_missingv1", 1),
-        ("gapstop_missingv1", 2),
-        ("v1gap_emptyv1", 1),
-        ("v1gap_emptyv1", 2),
-        ("v1gap_missingv1", 1),
-        ("v1gap_missingv1", 2),
-        ("emptyv1_skipfirst", 1),
-        ("emptyv1_skipfirst", 2),
-    ] {
-        let threads = effective_threads(requested);
-        let label = format!("p2_{named}_t{threads}");
-        if !base.join(format!("{label}.rc")).exists() {
+    // (row, GI list, the OID of length -1, `pv1.psq`, blastx too)
+    let cases: [(&str, Option<&str>, Option<(&str, usize)>, Pv1Psq, bool); 13] = [
+        (
+            "gapstop",
+            Some("7001\n7004\n7005\n7006\n"),
+            Some(("pv0", 1)),
+            Kept,
+            false,
+        ),
+        (
+            "gapstop_emptyv1",
+            Some("7001\n7004\n7005\n7006\n"),
+            Some(("pv0", 1)),
+            Empty,
+            false,
+        ),
+        (
+            "gapstop_missingv1",
+            Some("7001\n7004\n7005\n7006\n"),
+            Some(("pv0", 1)),
+            Missing,
+            false,
+        ),
+        (
+            "v1gap_emptyv1",
+            Some("7001\n7006\n"),
+            Some(("pv1", 1)),
+            Empty,
+            false,
+        ),
+        (
+            "v1gap_missingv1",
+            Some("7001\n7006\n"),
+            Some(("pv1", 1)),
+            Missing,
+            false,
+        ),
+        (
+            "emptyv1_skipfirst",
+            Some("7001\n7006\n"),
+            None,
+            Empty,
+            false,
+        ),
+        ("trail_missingv1", Some("7001\n"), None, Missing, true),
+        (
+            "trail_neg_missingv1",
+            Some("7001\n"),
+            Some(("pv0", 1)),
+            Missing,
+            true,
+        ),
+        ("trail_emptyv1", Some("7001\n"), None, Empty, true),
+        ("none_missingv1", Some("9999\n"), None, Missing, true),
+        (
+            "none_neg_missingv1",
+            Some("9999\n"),
+            Some(("pv0", 1)),
+            Missing,
+            true,
+        ),
+        ("v1firstneg_emptyv1", None, Some(("pv1", 0)), Empty, true),
+        (
+            "v1firstneg_emptyv1_list",
+            Some("7001\n7004\n"),
+            Some(("pv1", 0)),
+            Empty,
+            true,
+        ),
+    ];
+    let mut rows = Vec::new();
+    for case in cases {
+        for program in ["blastp", "blastx"] {
+            if program == "blastp" || case.4 {
+                for threads in [1i64, 2] {
+                    rows.push((case, program, threads));
+                }
+            }
+        }
+    }
+    let cpus = usable_cpus();
+    let mut results = BTreeMap::new();
+    for &((named, list, negative_oid, psq, _), program, threads) in &rows {
+        let prefix = if program == "blastp" { "p2" } else { "p2x" };
+        let label = format!("{prefix}_{named}_t{threads}");
+        let ncbi = frozen_tail_row(&label);
+        if threads > cpus {
             continue;
         }
-        let dir = root.join(format!("run_{named}_t{requested}"));
+        let dir = root.join(format!("run_{label}"));
         fs::create_dir_all(&dir).unwrap();
         for entry in fs::read_dir(base.join("p2db")).unwrap() {
             let entry = entry.unwrap();
             fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
         }
         fs::write(dir.join("p.pal"), "TITLE p\nDBLIST pv0 pv1\n").unwrap();
-        let list = if named.starts_with("gapstop") {
-            negative(&dir.join("pv0.pin"), 1);
-            "7001\n7004\n7005\n7006\n"
-        } else if named.starts_with("v1gap") {
-            negative(&dir.join("pv1.pin"), 1);
-            "7001\n7006\n"
-        } else {
-            "7001\n7006\n"
-        };
-        fs::write(dir.join("gl.txt"), list).unwrap();
-        if named.ends_with("emptyv1") || named == "emptyv1_skipfirst" {
-            fs::write(dir.join("pv1.psq"), b"").unwrap();
-        } else if named.ends_with("missingv1") {
-            fs::remove_file(dir.join("pv1.psq")).unwrap();
+        if let Some((volume, oid)) = negative_oid {
+            negative(&dir.join(format!("{volume}.pin")), oid);
         }
+        match psq {
+            Kept => {}
+            Empty => fs::write(dir.join("pv1.psq"), b"").unwrap(),
+            Missing => fs::remove_file(dir.join("pv1.psq")).unwrap(),
+        }
+        let query = if program == "blastp" {
+            &protein_query
+        } else {
+            &nucleotide_query
+        };
         let threads = threads.to_string();
-        let args = [
+        let mut args = vec![
             "-query",
-            &query,
+            query.to_str().unwrap(),
             "-db",
             "p",
             "-outfmt",
             "6",
-            "-gilist",
-            "gl.txt",
-            "-num_threads",
-            &threads,
         ];
-        let got = run_losat_sub(&root, &dir, "blastp", &args);
-        let read = |ext: &str| fs::read(base.join(format!("{label}.{ext}"))).unwrap();
-        let rc: i32 = String::from_utf8(read("rc"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        assert_tail_row(&label, &got, (rc, &read("out"), &read("err")));
-        ran += 1;
+        if let Some(list) = list {
+            fs::write(dir.join("gl.txt"), list).unwrap();
+            args.extend(["-gilist", "gl.txt"]);
+        }
+        args.extend(["-num_threads", &threads]);
+        let got = run_losat_sub(&root, &dir, program, &args);
+        assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        results.insert(label, losat_status(&got));
     }
-    assert!(ran >= 6, "{ran} rows");
-    // NCBI's results: the stop before `pv1` completes at 2 threads with `pv1.psq` empty or
-    // missing; the empty file that the scan reaches crashes it.
-    let rc = |label: &str| load_nonasc_expected(&format!("p2_{label}")).2;
-    assert_eq!(
-        (
-            rc("gapstop_emptyv1_t2"),
-            rc("gapstop_missingv1_t2"),
-            rc("emptyv1_skipfirst_t2")
-        ),
-        (0, 0, -11)
-    );
+    let threads: Vec<i64> = rows.iter().map(|row| row.2).collect();
+    assert_rows_ran("nonasc_protein_scan_stop_parity", results.len(), &threads);
+    // LOSAT's results. One thread reads only the included OIDs: the missing file after them is
+    // never opened, the list of no OID warns, and the empty file is refused where a positive
+    // length is read from it (NCBI's crash).
+    assert_eq!(results["p2_trail_missingv1_t1"], (0, 1));
+    assert_eq!(results["p2x_trail_missingv1_t1"], (0, 1));
+    assert_eq!(results["p2_none_missingv1_t1"], (0, 0));
+    assert_eq!(results["p2_v1firstneg_emptyv1_t1"], (1, 0));
+    assert_eq!(results["p2_v1firstneg_emptyv1_list_t1"], (0, 1));
+    if cpus >= 2 {
+        // Two threads: the stop before `pv1` completes; the excluded OIDs after the last
+        // included one open `pv1.psq` (missing: the error, also where no OID is included)
+        // unless a negative length stops them first; the length -1 of OID 0 of `pv1` stops the
+        // scan before the empty file.
+        assert_eq!(results["p2_gapstop_missingv1_t2"], (0, 1));
+        assert_eq!(results["p2_emptyv1_skipfirst_t2"], (1, 0));
+        assert_eq!(results["p2_trail_missingv1_t2"], (3, 0));
+        assert_eq!(results["p2x_trail_missingv1_t2"], (3, 0));
+        assert_eq!(results["p2_trail_neg_missingv1_t2"], (0, 1));
+        assert_eq!(results["p2_none_missingv1_t2"], (3, 0));
+        assert_eq!(results["p2x_none_missingv1_t2"], (3, 0));
+        assert_eq!(results["p2_none_neg_missingv1_t2"], (0, 0));
+        assert_eq!(results["p2_v1firstneg_emptyv1_t2"], (0, 3));
+        assert_eq!(results["p2x_v1firstneg_emptyv1_t2"], (0, 3));
+    }
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -2086,10 +2234,11 @@ fn nonasc_protein_scan_stop_before_empty_or_missing_sequence_file() {
 /// four kinds of the database (`empty`: `v1.nsq` of 0 bytes; `neg`: and OID 2 of `v0` with the
 /// signed length `-4`; `zero`: and the first sequence offset of `v1` 0; `negzero`: both), the
 /// aliases `n` (the three volumes), `r_head`, `r_tail` and `r_pre` (OID ranges), with or without
-/// a GI list, at 1, 2 and 4 threads. NCBI stops its scan where an empty file's sequence offset
-/// is 0 (a null pointer) and crashes where it reads another offset; LOSAT matches both. A row at
-/// more threads than the host's CPUs runs the threads that run (`effective_threads`) against
-/// their row, where the table has one.
+/// a GI list, at 1, 2 and 4 threads. NCBI's read at an empty file's sequence offset 0 (a null
+/// pointer) gives the length -1, which stops the multithreaded scan and which one thread skips
+/// (`posv1first`: the list of OID 5 only, the first of `v1`), and it crashes where it reads
+/// another offset; LOSAT matches both. A row at more threads than the host's CPUs is skipped
+/// (`usable_cpus`).
 #[test]
 fn nonasc_empty_later_volume_sequence_file_parity() {
     let root = scratch("mv3-empty");
@@ -2122,6 +2271,8 @@ fn nonasc_empty_later_volume_sequence_file_parity() {
             "posv0v2" => Some(("-gilist", gis(&v0_v2))),
             "posv0" => Some(("-gilist", gis(&all_v0))),
             "negoid2" => Some(("-negative_gilist", gis(&[2]))),
+            "posv1first" => Some(("-gilist", gis(&[5]))),
+            "posv1first2" => Some(("-gilist", gis(&[5, 6]))),
             other => panic!("unknown list {other}"),
         }
     };
@@ -2159,23 +2310,24 @@ fn nonasc_empty_later_volume_sequence_file_parity() {
         .skip(1)
         .map(|line| line.split('\t').collect())
         .collect();
-    let (mut refused, mut completed, mut skipped) = (0, 0, 0);
-    for row in &rows {
-        // A row at more threads than the host's CPUs: the row of the threads that run, where
-        // the table has one (`effective_threads`).
-        let (named, frozen) = row[0].rsplit_once("_t").unwrap();
-        let run = effective_threads(frozen.parse().unwrap());
-        let run_label = format!("{named}_t{run}");
-        let Some(cell) = rows.iter().find(|other| other[0] == run_label) else {
-            skipped += 1;
+    let cpus = usable_cpus();
+    let mut results = BTreeMap::new();
+    let mut threads_of_rows = Vec::new();
+    for cell in &rows {
+        let label = cell[0];
+        let (rest, threads) = label
+            .strip_prefix("mv3e_")
+            .unwrap()
+            .rsplit_once("_t")
+            .unwrap();
+        let threads: i64 = threads.parse().unwrap();
+        threads_of_rows.push(threads);
+        if threads > cpus {
             continue;
-        };
-        let label = row[0];
+        }
         let ncbi_rc: i32 = cell[1].parse().unwrap();
-        let rest = label.strip_prefix("mv3e_").unwrap();
         let (kind, rest) = rest.split_once('_').unwrap();
-        let rest = rest.rsplit_once("_t").unwrap().0;
-        let threads = run.to_string();
+        let threads = threads.to_string();
         let (db, list) = ["r_head_", "r_tail_", "r_pre_", "n_"]
             .iter()
             .find_map(|prefix| {
@@ -2208,19 +2360,26 @@ fn nonasc_empty_later_volume_sequence_file_parity() {
             }
         };
         assert_tail_row(label, &got, (ncbi_rc, &file(cell[2]), &file(cell[3])));
-        if ncbi_rc == -11 {
-            refused += 1;
-        } else {
-            completed += 1;
-        }
+        results.insert(label.to_string(), losat_status(&got));
     }
-    if skipped == 0 {
-        assert!(
-            refused >= 20 && completed >= 80,
-            "{refused} refused, {completed} completed"
-        );
-    } else {
-        assert!(refused + completed > 0, "every row skipped");
+    assert_rows_ran(
+        "nonasc_empty_later_volume_sequence_file_parity",
+        results.len(),
+        &threads_of_rows,
+    );
+    // LOSAT's results: every row of the table at 4 threads or fewer, 59 refused (NCBI's crashes)
+    // and 145 completed, among them the skip at one thread and the stop at two of a read at
+    // offset 0 of the empty file.
+    let refused = results.values().filter(|status| status.0 == 1).count();
+    let completed = results.values().filter(|status| status.0 == 0).count();
+    assert_eq!(refused + completed, results.len(), "{results:?}");
+    if cpus >= 4 {
+        assert_eq!((refused, completed), (59, 145));
+    }
+    assert_eq!(results["mv3e_zero_n_posv1first_t1"], (0, 0));
+    assert_eq!(results["mv3e_zero_n_posv1first2_t1"], (1, 0));
+    if cpus >= 2 {
+        assert_eq!(results["mv3e_zero_n_posv1first2_t2"], (0, 0));
     }
     let _ = fs::remove_dir_all(&root);
 }
@@ -2559,8 +2718,7 @@ fn nonasc_translated_empty_volume_parity() {
 /// `repa`'s OID 1 has its ambiguity offset 4 bytes past the next sequence's start (`ambnext`):
 /// the repeat search's traceback cannot read its ambiguity data, and each query's set-up posts
 /// the error (exit status 3), as at one thread (a multithreaded traceback aborts). A row at more
-/// threads than the host's CPUs runs the threads that run (`effective_threads`) against their
-/// row.
+/// threads than the host's CPUs is skipped (`usable_cpus`).
 #[test]
 fn nonasc_filtering_db_repeat_search_runs_one_thread() {
     let root = scratch("fdb-one-thread");
@@ -2570,15 +2728,18 @@ fn nonasc_filtering_db_repeat_search_runs_one_thread() {
     let base = fixtures().join("nonasc_xprog");
     let query = base.join("fdb_q.fna");
     let query = query.to_str().unwrap().to_string();
-    let mut ran = 0;
+    let cpus = usable_cpus();
+    let mut results = BTreeMap::new();
+    let mut threads_of_rows = Vec::new();
     for (named, repeats) in [("clean", "rep"), ("neg", "rep"), ("ambnext", "repa")] {
-        for requested in [1, 2] {
-            let threads = effective_threads(requested);
+        for threads in [1i64, 2] {
             let label = format!("fdb_{named}_t{threads}");
-            if !base.join(format!("{label}.rc")).exists() {
+            let ncbi = frozen_tail_row(&label);
+            threads_of_rows.push(threads);
+            if threads > cpus {
                 continue;
             }
-            let dir = root.join(format!("run_{named}_t{requested}"));
+            let dir = root.join(format!("run_{label}"));
             fs::create_dir_all(&dir).unwrap();
             for entry in fs::read_dir(base.join("fdb")).unwrap() {
                 let entry = entry.unwrap();
@@ -2608,24 +2769,614 @@ fn nonasc_filtering_db_repeat_search_runs_one_thread() {
                 &threads,
             ];
             let got = run_losat_sub(&root, &dir, "blastn", &args);
-            let read = |ext: &str| fs::read(base.join(format!("{label}.{ext}"))).unwrap();
-            let rc: i32 = String::from_utf8(read("rc"))
-                .unwrap()
-                .trim()
-                .parse()
-                .unwrap();
-            assert_tail_row(&label, &got, (rc, &read("out"), &read("err")));
+            assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+            results.insert(label, got);
+        }
+    }
+    assert_rows_ran(
+        "nonasc_filtering_db_repeat_search_runs_one_thread",
+        results.len(),
+        &threads_of_rows,
+    );
+    // LOSAT's results: R is masked past the negative length (the rows of `clean`), and the
+    // traceback's error is posted, at 2 threads as at 1.
+    let mut threads = vec![1];
+    if cpus >= 2 {
+        threads.push(2);
+    }
+    for t in threads {
+        let got = |named: &str| &results[&format!("fdb_{named}_t{t}")];
+        assert_eq!(losat_status(got("clean")), (0, 1));
+        assert_eq!(got("neg"), got("clean"));
+        assert_eq!(losat_status(got("ambnext")), (3, 0));
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:302-323
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1628
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1841
+/// blastdbcmd on a sequence file of no bytes (RG-D2 tail R6, review R5 findings 1 and 5). NCBI's
+/// readers of the letters (`GetBioseq`, `x_GetAmbigSeq`) take `x_GetSequence`'s length, which
+/// reads nothing for a nucleotide at offset 0 (the null pointer's -1) or a protein of index
+/// length 0 or less, while the exact length of `-outfmt %l` (`GetSeqLengthExact`) copies a byte
+/// out of the empty file and crashes. `mv3z_dbcmd_<row>`: `mv3db` of kind `zero` (`v1.nsq` of
+/// no bytes, the first sequence offset of `v1` 0) under the alias `n`; `-entry 606` (OID 5, at
+/// offset 0) gives no output (the FASTA path), NCBI's error with `-outfmt %s`, and the crash
+/// with `%l`; `-entry 607` (OID 6, at offset 28) crashes; `-entry 605,606` writes OID 4 only.
+/// `p2_dbcmd_<row>`: `p2db` with OID 0 of `pv1` of length -1 and `pv1.psq` of no bytes under
+/// the alias `p`: `-entry 7004` gives no output, NCBI's error with `-outfmt "%a %l %s"`,
+/// `-entry 7001,7004` writes OID 0 only, and `-entry 7005` (a positive length) crashes. An
+/// `-outfmt` line without `%l`, `%s` or `%h` reads neither the length nor the letters
+/// (seq_formatter.cpp:199-201, 282-313), so it is printed also for a sequence whose length or
+/// letters crash NCBI (`mv3z_dbcmd_e607_a*`, `far_dbcmd_e603_a`: an ambiguity offset of 2^28).
+/// `-range 0-` is NCBI's empty `TSeqRange` (its start stored as -1), so `x_GetSeq` reads no length
+/// (RG-D2 tail R7, review R6 finding 3): `mv3z_dbcmd_e606_s_r0` gives the error of `%s` without
+/// the length's crash, `_e606_a_r0` and `_e606_r0` (the FASTA) are those of no range, and
+/// `_e605_s_r0` writes OID 4's whole sequence. LOSAT is byte-identical and refuses the crashes.
+#[test]
+fn nonasc_blastdbcmd_empty_sequence_file_parity() {
+    let root = scratch("dbcmd-empty-seq-file");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog");
+    let copy_db = |name: &str, db: &str| -> PathBuf {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(base.join(db)).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        dir
+    };
+    let mv3z = copy_db("run_mv3z", "mv3db");
+    fs::write(mv3z.join("n.nal"), "TITLE n\nDBLIST v0 v1 v2\n").unwrap();
+    fs::write(mv3z.join("v1.nsq"), b"").unwrap();
+    let mut nin = fs::read(mv3z.join("v1.nin")).unwrap();
+    let (_, _, seq, _) = nin_v4_layout(&nin);
+    nin[seq..seq + 4].copy_from_slice(&0u32.to_be_bytes());
+    fs::write(mv3z.join("v1.nin"), nin).unwrap();
+    let p2z = copy_db("run_p2z", "p2db");
+    fs::write(p2z.join("p.pal"), "TITLE p\nDBLIST pv0 pv1\n").unwrap();
+    fs::write(p2z.join("pv1.psq"), b"").unwrap();
+    let mut pin = fs::read(p2z.join("pv1.pin")).unwrap();
+    let (_, _, seq, _) = nin_v4_layout(&pin);
+    let start: [u8; 4] = pin[seq..seq + 4].try_into().unwrap();
+    pin[seq + 4..seq + 8].copy_from_slice(&start);
+    fs::write(p2z.join("pv1.pin"), pin).unwrap();
+    // OID 2 of `mv3db/v0` (GI 603) whose ambiguity offset is 2^28: its last byte lies far past
+    // the sequence file, which NCBI reads (and crashes) for its length or its letters only.
+    let far = copy_db("run_far", "mv3db");
+    fs::write(far.join("n.nal"), "TITLE n\nDBLIST v0\n").unwrap();
+    poke_amb_offset(&far.join("v0.nin"), 2, true);
+    let entry_fmt = |entry: &'static str, fmt: &'static str| -> Vec<&'static str> {
+        vec!["-db", "n", "-entry", entry, "-outfmt", fmt]
+    };
+    let mut rows: Vec<(&str, &Path, Vec<&str>)> = vec![
+        ("mv3z_dbcmd_e607_a", &mv3z, entry_fmt("607", "%a")),
+        (
+            "mv3z_dbcmd_e607_aot",
+            &mv3z,
+            entry_fmt("607", "%a %o %g %t"),
+        ),
+        ("mv3z_dbcmd_e607_h", &mv3z, entry_fmt("607", "%h")),
+        ("mv3z_dbcmd_e606_h", &mv3z, entry_fmt("606", "%h")),
+        ("mv3z_dbcmd_e606_a", &mv3z, entry_fmt("606", "%a")),
+        ("mv3z_dbcmd_e607_s", &mv3z, entry_fmt("607", "%s")),
+        (
+            "mv3z_dbcmd_e607_a_range",
+            &mv3z,
+            vec![
+                "-db", "n", "-entry", "607", "-outfmt", "%a", "-range", "1-5",
+            ],
+        ),
+        ("far_dbcmd_e603_a", &far, entry_fmt("603", "%a")),
+        ("far_dbcmd_e603_l", &far, entry_fmt("603", "%l")),
+        ("far_dbcmd_e603_s", &far, entry_fmt("603", "%s")),
+        ("far_dbcmd_e603_h", &far, entry_fmt("603", "%h")),
+        ("far_dbcmd_e603_f", &far, vec!["-db", "n", "-entry", "603"]),
+    ];
+    for (label, entry, fmt) in [
+        ("mv3z_dbcmd_e606_s_r0", "606", Some("%s")),
+        ("mv3z_dbcmd_e606_a_r0", "606", Some("%a")),
+        ("mv3z_dbcmd_e605_s_r0", "605", Some("%s")),
+        ("mv3z_dbcmd_e606_r0", "606", None),
+    ] {
+        let mut args = vec!["-db", "n", "-entry", entry];
+        if let Some(fmt) = fmt {
+            args.extend(["-outfmt", fmt]);
+        }
+        args.extend(["-range", "0-"]);
+        rows.push((label, &mv3z, args));
+    }
+    let first: [(&str, &Path, &[&str]); 9] = [
+        ("mv3z_dbcmd_e606", &mv3z, &["-db", "n", "-entry", "606"]),
+        (
+            "mv3z_dbcmd_e606_s",
+            &mv3z,
+            &["-db", "n", "-entry", "606", "-outfmt", "%s"],
+        ),
+        (
+            "mv3z_dbcmd_e606_al",
+            &mv3z,
+            &["-db", "n", "-entry", "606", "-outfmt", "%a %l"],
+        ),
+        ("mv3z_dbcmd_e607", &mv3z, &["-db", "n", "-entry", "607"]),
+        (
+            "mv3z_dbcmd_e605_606",
+            &mv3z,
+            &["-db", "n", "-entry", "605,606"],
+        ),
+        ("p2_dbcmd_e7004", &p2z, &["-db", "p", "-entry", "7004"]),
+        (
+            "p2_dbcmd_e7004_als",
+            &p2z,
+            &["-db", "p", "-entry", "7004", "-outfmt", "%a %l %s"],
+        ),
+        (
+            "p2_dbcmd_e7001_7004",
+            &p2z,
+            &["-db", "p", "-entry", "7001,7004"],
+        ),
+        ("p2_dbcmd_e7005", &p2z, &["-db", "p", "-entry", "7005"]),
+    ];
+    rows.extend(first.map(|(label, dir, args)| (label, dir, args.to_vec())));
+    let mut results = BTreeMap::new();
+    for (label, dir, args) in rows {
+        let ncbi = frozen_tail_row(label);
+        let got = run_losat_sub(&root, dir, "blastdbcmd", &args);
+        assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        results.insert(label, losat_status(&got));
+    }
+    // LOSAT's results: nothing for the sequences that read nothing, NCBI's error where `%s`
+    // needs letters, the refusal of NCBI's crashes.
+    assert_eq!(results["mv3z_dbcmd_e606"], (0, 0));
+    assert_eq!(results["mv3z_dbcmd_e606_s"], (1, 0));
+    assert_eq!(results["mv3z_dbcmd_e606_al"], (1, 0));
+    assert_eq!(results["mv3z_dbcmd_e605_606"], (0, 3));
+    assert_eq!(results["p2_dbcmd_e7004"], (0, 0));
+    assert_eq!(results["p2_dbcmd_e7001_7004"], (0, 3));
+    // A line without `%l`, `%s` or `%h` reads neither the length nor the letters: NCBI and LOSAT
+    // print it also for a sequence whose length crashes NCBI (also with `-range`).
+    for label in [
+        "mv3z_dbcmd_e607_a",
+        "mv3z_dbcmd_e607_aot",
+        "mv3z_dbcmd_e606_a",
+        "mv3z_dbcmd_e607_a_range",
+        "far_dbcmd_e603_a",
+    ] {
+        assert_eq!(results[label], (0, 1), "{label}");
+    }
+    assert_eq!(results["mv3z_dbcmd_e606_h"], (1, 0));
+    assert_eq!(results["far_dbcmd_e603_l"], (1, 0));
+    assert_eq!(results["p2_dbcmd_e7005"], (1, 0));
+    // `-range 0-` reads no length: NCBI's error of `%s` (not a refusal), the line of `%a`.
+    assert_eq!(results["mv3z_dbcmd_e606_s_r0"], (1, 0));
+    assert_eq!(results["mv3z_dbcmd_e606_a_r0"], (0, 1));
+    assert_eq!(results["mv3z_dbcmd_e605_s_r0"], (0, 1));
+    assert_eq!(results["mv3z_dbcmd_e606_r0"], (0, 0));
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// LOSAT's refusal where NCBI crashes after writing whole lines (each flushed by `endl`): those
+/// lines on standard output, no part of the line NCBI was writing, then the refusal.
+fn assert_tail_refusal_after_lines(label: &str, got: &(Vec<u8>, Vec<u8>, i32), ncbi_out: &[u8]) {
+    assert!(
+        ncbi_out.ends_with(b"\n"),
+        "{label}: NCBI's output ends with a line"
+    );
+    let expected_out = losat::wording::losat_output_bytes(ncbi_out);
+    assert_eq!(text(&got.0), text(&expected_out), "{label}: stdout");
+    assert_tail_refusal(label, &(Vec::new(), got.1.clone(), got.2));
+}
+
+/// The offsets of the arrays of a version 5 nucleotide `.nin` (a volume number before the title,
+/// the LMDB file's name after it): (number of OIDs, header offsets, sequence offsets, ambiguity
+/// offsets), each as a byte position in the file.
+fn nin_v5_layout(nin: &[u8]) -> (usize, usize, usize, usize) {
+    let be = |at: usize| u32::from_be_bytes(nin[at..at + 4].try_into().unwrap()) as usize;
+    let mut at = 12;
+    for _ in 0..3 {
+        at += 4 + be(at);
+    }
+    let count = be(at);
+    at += 4 + 8 + 4;
+    let seq = at + 4 * (count + 1);
+    (count, at, seq, seq + 4 * (count + 1))
+}
+
+/// A fresh canonicalized scratch directory under `scratch(name)`.
+fn fresh_scratch(name: &str) -> PathBuf {
+    let root = scratch(name);
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    root.canonicalize().unwrap()
+}
+
+/// Copies the files in `from` whose names satisfy `keep` into a newly created `dir`.
+fn copy_dir_files(from: &Path, dir: PathBuf, keep: impl Fn(&str) -> bool) -> PathBuf {
+    fs::create_dir_all(&dir).unwrap();
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() && keep(&entry.file_name().to_string_lossy()) {
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+    }
+    dir
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:165-201
+// NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
+/// blastdbcmd's `%l` reads the length (`GetSeqLength`) where NCBI's `x_Print` reaches the
+/// specifier, so only for a printed line, after `GetHdr` and the fields before it (RG-D2 tail R7,
+/// review R6 finding 1). `omn*_dbcmd_<row>`: a copy of `tests/db_search/oidmask` whose OID 2
+/// (`XM_000003.1`, `AY000003.1`) has its ambiguity offset at 2^28 in `omn.00.nin`, so its exact
+/// length crashes NCBI. The alias `omnx` (`OID_MASK_TYPE 1`) erases every line of OID 2, which
+/// `-entry all` still visits: with `%a` it prints the other OIDs (`all_oal`, `all_al`), its
+/// accessions give no line (`a3_oal`, `x3_oal`), and without a field of the lines (`all_ol`) its
+/// line is printed and crashes after the lines before it, as in `omn` (`omn_dbcmd_all_ol`). In
+/// `omn`, an unknown specifier before `%l` throws with the line written up to it (`x3_ozl`); one
+/// after it, or `%a` before it, comes after the crash (`x3_olz`, `x3_oal`).
+/// `nullhdr_dbcmd_<row>`: `mv3db/v0` under the alias `n` whose OID 2 (GI 603) has its ambiguity
+/// offset at 2^28 and a header of no bytes (NCBI's null set): `%o %a %l` skips it, `%o %l` crashes
+/// there. LOSAT is byte-identical and refuses the crashes.
+#[test]
+fn nonasc_blastdbcmd_length_read_by_printed_line_parity() {
+    let root = fresh_scratch("dbcmd-length-printed-line");
+    let oidmask = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/oidmask");
+    let omn = copy_dir_files(&oidmask, root.join("run_omn"), |_| true);
+    let mut nin = fs::read(omn.join("omn.00.nin")).unwrap();
+    let (count, _, _, amb) = nin_v5_layout(&nin);
+    assert_eq!(count, 4);
+    nin[amb + 8..amb + 12].copy_from_slice(&0x1000_0000u32.to_be_bytes());
+    fs::write(omn.join("omn.00.nin"), nin).unwrap();
+    let nullhdr = copy_dir_files(
+        &fixtures().join("nonasc_xprog/mv3db"),
+        root.join("run_nullhdr"),
+        |_| true,
+    );
+    fs::write(nullhdr.join("n.nal"), "TITLE n\nDBLIST v0\n").unwrap();
+    poke_amb_offset(&nullhdr.join("v0.nin"), 2, true);
+    let mut nin = fs::read(nullhdr.join("v0.nin")).unwrap();
+    let (_, hdr, _, _) = nin_v4_layout(&nin);
+    let next: [u8; 4] = nin[hdr + 12..hdr + 16].try_into().unwrap();
+    nin[hdr + 8..hdr + 12].copy_from_slice(&next);
+    fs::write(nullhdr.join("v0.nin"), nin).unwrap();
+    let all = |db: &'static str, fmt: &'static str| -> Vec<&'static str> {
+        vec![
+            "-db", db, "-dbtype", "nucl", "-entry", "all", "-outfmt", fmt,
+        ]
+    };
+    let entry = |db: &'static str, id: &'static str, fmt: &'static str| -> Vec<&'static str> {
+        vec!["-db", db, "-dbtype", "nucl", "-entry", id, "-outfmt", fmt]
+    };
+    let rows: Vec<(&str, &Path, Vec<&str>)> = vec![
+        ("omnx_dbcmd_all_oal", &omn, all("omnx", "%o %a %l")),
+        ("omnx_dbcmd_all_al", &omn, all("omnx", "%a %l")),
+        (
+            "omnx_dbcmd_a3_oal",
+            &omn,
+            entry("omnx", "AY000003.1", "%o %a %l"),
+        ),
+        (
+            "omnx_dbcmd_x3_oal",
+            &omn,
+            entry("omnx", "XM_000003.1", "%o %a %l"),
+        ),
+        ("omnx_dbcmd_all_ol", &omn, all("omnx", "%o %l")),
+        ("omn_dbcmd_all_ol", &omn, all("omn", "%o %l")),
+        (
+            "omn_dbcmd_x3_ozl",
+            &omn,
+            entry("omn", "XM_000003.1", "%o %z %l"),
+        ),
+        (
+            "omn_dbcmd_x3_olz",
+            &omn,
+            entry("omn", "XM_000003.1", "%o %l %z"),
+        ),
+        (
+            "omn_dbcmd_x3_oal",
+            &omn,
+            entry("omn", "XM_000003.1", "%o %a %l"),
+        ),
+        (
+            "nullhdr_dbcmd_all_oal",
+            &nullhdr,
+            vec!["-db", "n", "-entry", "all", "-outfmt", "%o %a %l"],
+        ),
+        (
+            "nullhdr_dbcmd_all_ol",
+            &nullhdr,
+            vec!["-db", "n", "-entry", "all", "-outfmt", "%o %l"],
+        ),
+    ];
+    let mut results = BTreeMap::new();
+    for (label, dir, args) in rows {
+        let ncbi = frozen_tail_row(label);
+        let got = run_losat_sub(&root, dir, "blastdbcmd", &args);
+        if ncbi.0 == -11 && !ncbi.1.is_empty() {
+            assert_tail_refusal_after_lines(label, &got, &ncbi.1);
+        } else {
+            assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        }
+        results.insert(label, losat_status(&got));
+    }
+    // The OID whose length crashes NCBI prints no line where no line reaches `%l`.
+    assert_eq!(results["omnx_dbcmd_all_oal"], (0, 5));
+    assert_eq!(results["omnx_dbcmd_all_al"], (0, 5));
+    assert_eq!(results["omnx_dbcmd_a3_oal"], (0, 0));
+    assert_eq!(results["omnx_dbcmd_x3_oal"], (0, 0));
+    assert_eq!(results["nullhdr_dbcmd_all_oal"], (0, 4));
+    // The unknown specifier before `%l`: NCBI's error after `2 `, with no length read.
+    assert_eq!(results["omn_dbcmd_x3_ozl"], (1, 0));
+    // The crashes are refused after the lines before them.
+    assert_eq!(results["omnx_dbcmd_all_ol"], (1, 1));
+    assert_eq!(results["omn_dbcmd_all_ol"], (1, 2));
+    assert_eq!(results["nullhdr_dbcmd_all_ol"], (1, 2));
+    assert_eq!(results["omn_dbcmd_x3_olz"], (1, 0));
+    assert_eq!(results["omn_dbcmd_x3_oal"], (1, 0));
+    let _ = fs::remove_dir_all(&root);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcheck.cpp:500-505
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1805-1841
+/// blastdbcheck's `GetSequence` on a sequence file of no bytes (RG-D2 tail R7, review R6 finding
+/// 2): `x_GetSequence` gives the null pointer at offset 0, which NCBI's test reports as `sequence
+/// data is empty` (exit status 1), where `GetSeqLengthExact` would crash. `v1z_check*`: `v1` of
+/// `mv3db` alone, `v1.nsq` of no bytes and every sequence offset 0; `v1z1_check*`: only the first
+/// offset 0 (the volume's test stops at OID 0, before OID 1 at offset 28 would crash). `_full`:
+/// `-full -verbosity 3`, else the default sample. No taxonomy database is found, so the
+/// metadata test fails too (`Taxid 9606 not found`). LOSAT is byte-identical.
+#[test]
+fn nonasc_blastdbcheck_empty_sequence_file_parity() {
+    let root = fresh_scratch("check-empty-seq-file");
+    let base = fixtures().join("nonasc_xprog/mv3db");
+    for (name, every) in [("v1z", true), ("v1z1", false)] {
+        let dir = copy_dir_files(&base, root.join(format!("run_{name}")), |file| {
+            file.starts_with("v1.")
+        });
+        fs::write(dir.join("v1.nsq"), b"").unwrap();
+        let mut nin = fs::read(dir.join("v1.nin")).unwrap();
+        let (count, _, seq, _) = nin_v4_layout(&nin);
+        let poked = if every { count } else { 1 };
+        for oid in 0..poked {
+            nin[seq + 4 * oid..seq + 4 * oid + 4].copy_from_slice(&0u32.to_be_bytes());
+        }
+        fs::write(dir.join("v1.nin"), nin).unwrap();
+        for (suffix, args) in [
+            (
+                "_full",
+                &["-db", "v1", "-dbtype", "nucl", "-full", "-verbosity", "3"][..],
+            ),
+            ("", &["-db", "v1", "-dbtype", "nucl"][..]),
+        ] {
+            let label = format!("{name}_check{suffix}");
+            let ncbi = frozen_tail_row(&label);
+            let got = run_losat_sub(&root, &dir, "blastdbcheck", args);
+            assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+            assert_eq!(got.2, 1, "{label}");
+            if suffix == "_full" {
+                let empty = "Stride:     sequence failed; oid=0: sequence data is empty";
+                assert!(text(&got.0).contains(empty), "{label}: {:?}", text(&got.0));
+            }
+        }
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:325-344
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1557-1610
+/// The totals of a list-filtered nucleotide database (RG-D2 tail R5 decision D2, review R5
+/// finding 2): blastdbcmd `-info` of the alias `g` (`GILIST` of `ap_g.gil`, GIs 601-605, over
+/// `mv3db/v0`) whose OID 2 (start 55, `oid & 3` 2) has its ambiguity offset at `start + delta`.
+/// NCBI adds each approximate length as 32-bit `int` arithmetic computes it (`ap_<row>_info`):
+/// `pos29` (`delta` 2^29 + 6) prints 432 plus a length wrapped to -2^31 + 22 (a total near
+/// 2^64, with NCBI's lost digit), `pos30` (2^30 + 6) and `neg31` (2^31 + 6) 454, `neg30`
+/// (2^31 + 2^30) and `eq` (0) 430. With `-exact_length` (`ap_<row>_info_t`) NCBI reads the
+/// sequence's last byte, past the file or before it (`SIGSEGV`, refused by LOSAT), except for
+/// `eq`. LOSAT is byte-identical.
+#[test]
+fn nonasc_approx_length_info_parity() {
+    let root = scratch("approx-length-info");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog");
+    let mut results = BTreeMap::new();
+    for (name, delta) in [
+        ("pos29", (1u64 << 29) + 6),
+        ("pos30", (1 << 30) + 6),
+        ("neg30", (1 << 31) + (1 << 30)),
+        ("neg31", (1 << 31) + 6),
+        ("eq", 0),
+    ] {
+        let dir = root.join(format!("run_ap_{name}"));
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(base.join("mv3db")).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        fs::copy(base.join("ap_g.gil"), dir.join("g.gil")).unwrap();
+        fs::write(dir.join("g.nal"), "TITLE g\nDBLIST v0\nGILIST g.gil\n").unwrap();
+        let nin = dir.join("v0.nin");
+        let mut bytes = fs::read(&nin).unwrap();
+        let (_, _, seq, amb) = nin_v4_layout(&bytes);
+        let start = u32::from_be_bytes(bytes[seq + 8..seq + 12].try_into().unwrap());
+        let poked = (u64::from(start) + delta) as u32;
+        bytes[amb + 8..amb + 12].copy_from_slice(&poked.to_be_bytes());
+        fs::write(&nin, bytes).unwrap();
+        for (suffix, args) in [
+            ("info", &["-db", "g", "-info"][..]),
+            ("info_t", &["-db", "g", "-info", "-exact_length"][..]),
+        ] {
+            let label = format!("ap_{name}_{suffix}");
+            let ncbi = frozen_tail_row(&label);
+            let got = run_losat_sub(&root, &dir, "blastdbcmd", args);
+            assert_tail_row(&label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+            results.insert(label, got);
+        }
+    }
+    // LOSAT's totals, as NCBI prints them.
+    let total = |label: &str| text(&results[label].0).lines().nth(1).unwrap().to_string();
+    assert_eq!(
+        total("ap_pos29_info"),
+        "\t5 sequences; 1,846,744,071,562,068,422 total bases"
+    );
+    assert_eq!(total("ap_pos30_info"), "\t5 sequences; 454 total bases");
+    assert_eq!(total("ap_neg30_info"), "\t5 sequences; 430 total bases");
+    assert_eq!(total("ap_eq_info_t"), "\t5 sequences; 433 total bases");
+    assert_eq!(results["ap_neg31_info_t"].2, 1);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// NCBI BLAST+ 2.17.0 dustmasker and windowmasker of `-infmt blastdb` over an OID whose
+/// `GetBioseq` gives no Bioseq (frozen rows `mv3z_wm_counts`, `mv3z_dust_iv`, `wmnull_*` of
+/// `nonasc_xprog`): OID 5 (GI 606) at offset 0 of a sequence file of no bytes (its
+/// `x_GetSequence` length is -1), or a sequence whose ambiguity offset is its start in a sequence
+/// file with bytes.
+/// `CMaskBDBReader` gives an empty Seq-entry for it: windowmasker's counts (`-mk_counts`, also
+/// after `-checkdup true`) end there with `Seq_entry.seq`, dustmasker with `Seq_entry.set`, after
+/// the output of the earlier sequences.
+#[test]
+fn nonasc_masker_entry_without_bioseq_parity() {
+    let root = scratch("masker-no-bioseq");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog/mv3db");
+    let copy_db = |name: &str| -> PathBuf {
+        let dir = root.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(&base).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        dir
+    };
+    let mv3z = copy_db("run_mv3z");
+    fs::write(mv3z.join("n.nal"), "TITLE n\nDBLIST v0 v1 v2\n").unwrap();
+    fs::write(mv3z.join("v1.nsq"), b"").unwrap();
+    let mut nin = fs::read(mv3z.join("v1.nin")).unwrap();
+    let (_, _, seq, _) = nin_v4_layout(&nin);
+    nin[seq..seq + 4].copy_from_slice(&0u32.to_be_bytes());
+    fs::write(mv3z.join("v1.nin"), nin).unwrap();
+    let k0 = copy_db("run_wmnull_k0");
+    let k2 = copy_db("run_wmnull_k2");
+    for (dir, oid) in [(&k0, 0), (&k2, 2)] {
+        fs::write(dir.join("n.nal"), "TITLE n\nDBLIST v0\n").unwrap();
+        poke_amb_offset(&dir.join("v0.nin"), oid, false);
+    }
+    let counts: &[&str] = &["-in", "n", "-infmt", "blastdb", "-mk_counts"];
+    let checkdup: &[&str] = &[
+        "-in",
+        "n",
+        "-infmt",
+        "blastdb",
+        "-mk_counts",
+        "-checkdup",
+        "true",
+    ];
+    let dust: &[&str] = &["-in", "n", "-infmt", "blastdb", "-outfmt", "interval"];
+    let rows: [(&str, &Path, &str, &[&str]); 6] = [
+        ("mv3z_wm_counts", &mv3z, "windowmasker", counts),
+        ("mv3z_dust_iv", &mv3z, "dustmasker", dust),
+        ("wmnull_k0_counts", &k0, "windowmasker", counts),
+        ("wmnull_k2_counts", &k2, "windowmasker", counts),
+        ("wmnull_k2_checkdup", &k2, "windowmasker", checkdup),
+        ("wmnull_k2_dust_iv", &k2, "dustmasker", dust),
+    ];
+    for (label, dir, sub, args) in rows {
+        let ncbi = frozen_tail_row(label);
+        let got = run_losat_sub(&root, dir, sub, args);
+        assert_tail_row(label, &got, (ncbi.0, &ncbi.1, &ncbi.2));
+        // Every row ends with NCBI's exit status 3 of the exception, after the earlier output.
+        assert_eq!(got.2, 3, "{label}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710
+/// PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A): in a multi-volume database whose
+/// alias `FIRST_OID`/`LAST_OID` range ends inside a volume after the first (`mv3db` with
+/// `FIRST_OID 1`, `LAST_OID 7` ending at DB OID 7 inside `v1`), NCBI BLAST+ 2.17.0 at 2+ threads
+/// compares the volume-relative OID with the DB-wide range end and reads at (`ate`, `v1` OID 2 =
+/// DB OID 7) and past (`paste`, `v1` OID 4 = DB OID 9) the range end, crashing with `SIGSEGV`
+/// (`rc=-11`) when an index entry there is damaged. LOSAT never reads at or past the range end and
+/// writes NCBI's `-num_threads 1` bytes at every thread count. A row at more threads than the
+/// host's CPUs is skipped (`usable_cpus`).
+#[test]
+fn nonasc_alias_range_past_end_exception_parity() {
+    let root = scratch("mv3-pastend");
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let base = fixtures().join("nonasc_xprog");
+    let query = root.join("qn.fna");
+    fs::write(
+        &query,
+        b">qn\nAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTGAATCCAGGCTTG\n",
+    )
+    .unwrap();
+    let query = query.to_str().unwrap().to_string();
+    // 100 comment lines (~8 KiB) so NCBI's atlas chunk budget covers `v1` OID 4 at 2 and 4 threads.
+    let pad = format!("# {}\n", "x".repeat(78)).repeat(100);
+    let cpus = usable_cpus();
+    let mut ran = 0usize;
+    let mut threads_of_rows = Vec::new();
+    for (case, v1_oid) in [("ate", 2usize), ("paste", 4)] {
+        let dir = root.join(format!("run_{case}"));
+        fs::create_dir_all(&dir).unwrap();
+        for entry in fs::read_dir(base.join("mv3db")).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), dir.join(entry.file_name())).unwrap();
+        }
+        fs::write(dir.join("n.nal"), "TITLE n\nDBLIST v0 v1 v2\n").unwrap();
+        fs::write(
+            dir.join("r_head.nal"),
+            format!("TITLE r\nDBLIST n\nFIRST_OID 1\nLAST_OID 7\n{pad}"),
+        )
+        .unwrap();
+        poke_amb_offset(&dir.join("v1.nin"), v1_oid, true);
+
+        let t1 = frozen_tail_row(&format!("mv3_pastend_{case}_t1"));
+        assert_eq!(t1.0, 0, "mv3_pastend_{case}_t1 provenance");
+        for threads in [1i64, 2, 4] {
+            let label = format!("mv3_pastend_{case}_t{threads}");
+            let ncbi = frozen_tail_row(&label);
+            if threads > 1 {
+                assert_eq!(ncbi.0, -11, "{label} provenance: NCBI crashes");
+            }
+            threads_of_rows.push(threads);
+            if threads > cpus {
+                continue;
+            }
+            let t_str = threads.to_string();
+            let got = run_losat_sub(
+                &root,
+                &dir,
+                "blastn",
+                &[
+                    "-query",
+                    &query,
+                    "-db",
+                    "r_head",
+                    "-outfmt",
+                    "6",
+                    "-num_threads",
+                    &t_str,
+                ],
+            );
+            assert_tail_row(&label, &got, (t1.0, &t1.1, &t1.2));
+            assert_eq!(losat_status(&got), (0, 35), "{label}");
             ran += 1;
         }
     }
-    assert!(ran >= 3, "{ran} rows");
-    // NCBI's results: R is masked past the negative length, and the traceback's error is posted,
-    // at 2 threads as at 1.
-    let rc = |label: &str| load_nonasc_expected(&format!("fdb_{label}")).2;
-    assert_eq!((rc("neg_t2"), rc("ambnext_t2")), (0, 3));
-    assert_eq!(
-        load_nonasc_expected("fdb_neg_t2").0,
-        load_nonasc_expected("fdb_clean_t2").0
+    assert_rows_ran(
+        "nonasc_alias_range_past_end_exception_parity",
+        ran,
+        &threads_of_rows,
     );
     let _ = fs::remove_dir_all(&root);
 }

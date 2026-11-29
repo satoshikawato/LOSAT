@@ -1,0 +1,2 @@
+Warning: [deltablast] Examining 5 or more matches is recommended
+BLAST Database error: No alias or index file found for protein database [nosuch] in search path [{cwd}::]. Please verify the spelling of the BLAST database and its molecule type.

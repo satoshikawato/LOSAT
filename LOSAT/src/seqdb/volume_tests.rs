@@ -782,6 +782,16 @@ fn mt_negative_length_stop_and_irregular_nucleotide_ambiguity_offsets() {
     assert_eq!(ndb.nucleotide_length_i32(0).unwrap(), 4);
     assert_eq!(ndb.nucleotide_length_i32(1).unwrap(), -4);
     assert_eq!(ndb.nucleotide_length_i32(2).unwrap(), 12);
+    assert_eq!(
+        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(0).unwrap())
+            .unwrap(),
+        Some(4)
+    );
+    assert_eq!(
+        ndb.nucleotide_sequence_or_null_i32_at(ndb.find_volume(1).unwrap())
+            .unwrap(),
+        Some(-4)
+    );
     assert!(ndb
         .nucleotide_ambiguity(2)
         .unwrap_err()
@@ -1026,6 +1036,105 @@ fn mt_scan_reads_the_excluded_oids_after_the_last_included_one() {
     let block = stop.read_nucleotide_search_block(range).unwrap();
     assert!(block.stopped_at_negative());
     assert_eq!(block.len(), 1);
+
+    // 5. PD-LOSAT-NCBI-DEFECTS approved exception 38 (Q-D2-PASTEND=A): an alias `FIRST_OID`/
+    // `LAST_OID` range never reads the OID at or past the range's exclusive end `E`, in either
+    // volume 0 or a later volume, for nucleotide or protein databases.
+    // 5a. Single volume (`ntail`, 2 OIDs; OID 1 has last byte 10_001 past `.nsq`): alias range
+    // `FIRST_OID 1 / LAST_OID 1` (`0..1`, ending inside volume 0) does not read OID 1.
+    std::fs::write(
+        root.join("ntail_r1.nal"),
+        "TITLE r1\nDBLIST ntail\nFIRST_OID 1\nLAST_OID 1\n",
+    )
+    .unwrap();
+    let mut r1 = SeqDb::open_search_in(b"ntail_r1", SeqType::Nucleotide, &path).unwrap();
+    r1.set_mt_stop_at_negative(true);
+    let range = r1.next_block(0, 1 << 20).unwrap();
+    assert_eq!(range.end_ordinal(), 1);
+    let block = r1.read_nucleotide_search_block(range).unwrap();
+    assert!(!block.stopped_at_negative());
+    assert_eq!(block.len(), 1);
+
+    // 5b. Multi-volume (`nv0` 2 healthy OIDs + `nv1` 3 OIDs where OID 1 [DB OID 3, at E] and
+    // OID 2 [DB OID 4, past E] have last byte past `.nsq`): alias `FIRST_OID 1 / LAST_OID 3`
+    // (`0..3`, ending inside `nv1`) reads neither DB OID 3 nor DB OID 4.
+    write_v4_index(
+        &root.join("nv0.nin"),
+        SeqType::Nucleotide,
+        8,
+        4,
+        &[0, 2, 4],
+        Some(&[2, 4, 4]),
+    );
+    std::fs::write(root.join("nv0.nsq"), [0u8; 4]).unwrap();
+    std::fs::write(root.join("nv0.nhr"), b"").unwrap();
+    write_v4_index(
+        &root.join("nv1.nin"),
+        SeqType::Nucleotide,
+        12,
+        4,
+        &[0, 2, 4, 6],
+        Some(&[2, 10_004, 10_006, 6]),
+    );
+    std::fs::write(root.join("nv1.nsq"), [0u8; 6]).unwrap();
+    std::fs::write(root.join("nv1.nhr"), b"").unwrap();
+    std::fs::write(
+        root.join("nmv_r3.nal"),
+        "TITLE mv\nDBLIST nv0 nv1\nFIRST_OID 1\nLAST_OID 3\n",
+    )
+    .unwrap();
+    let mut mv = SeqDb::open_search_in(b"nmv_r3", SeqType::Nucleotide, &path).unwrap();
+    mv.set_mt_stop_at_negative(true);
+    let mut ord = 0;
+    let mut seen = 0;
+    while let Some(range) = mv.next_block(ord, 1 << 20) {
+        let block = mv.read_nucleotide_search_block(range).unwrap();
+        assert!(!block.stopped_at_negative());
+        seen += block.len();
+        ord = range.end_ordinal();
+    }
+    assert_eq!(seen, 3);
+
+    // 5c. Multi-volume protein (`pv0` 2 OIDs + `pv1` 2 OIDs with missing `pv1.psq`): alias
+    // `FIRST_OID 1 / LAST_OID 1` (`0..1`, ending inside `pv0`) and `FIRST_OID 1 / LAST_OID 2`
+    // (`0..2`, ending at `pv0`'s end) neither read past `end` nor open `pv1.psq`.
+    write_v4_index(
+        &root.join("pv0.pin"),
+        SeqType::Protein,
+        8,
+        4,
+        &[1, 6, 11],
+        None,
+    );
+    write_sparse_psq(
+        &root.join("pv0.psq"),
+        11,
+        &[(1, &[1, 2, 3, 4]), (6, &[5, 6, 7, 8])],
+    );
+    std::fs::write(root.join("pv0.phr"), b"").unwrap();
+    write_v4_index(
+        &root.join("pv1.pin"),
+        SeqType::Protein,
+        8,
+        4,
+        &[1, 6, 11],
+        None,
+    );
+    std::fs::write(root.join("pv1.phr"), b"").unwrap();
+    for (alias, last_oid) in [("pmv_r1", 1u32), ("pmv_r2", 2)] {
+        std::fs::write(
+            root.join(format!("{alias}.pal")),
+            format!("TITLE {alias}\nDBLIST pv0 pv1\nFIRST_OID 1\nLAST_OID {last_oid}\n"),
+        )
+        .unwrap();
+        let mut pdb = SeqDb::open_search_in(alias.as_bytes(), SeqType::Protein, &path).unwrap();
+        pdb.set_mt_stop_at_negative(true);
+        let range = pdb.next_block(0, 1 << 20).unwrap();
+        assert_eq!(range.end_ordinal(), last_oid);
+        let block = pdb.read_protein_search_block(range).unwrap();
+        assert!(!block.stopped_at_negative());
+        assert_eq!(block.len(), last_oid as usize);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1841
@@ -1104,4 +1213,100 @@ fn mt_scan_stops_at_an_empty_sequence_file_and_before_a_missing_one() {
         // The scan stops before `w1` and completes; one thread reads `w1` and fails on it.
         assert_eq!((stopped, failed), (mt, !mt), "mt {mt}");
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1783-1838
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:375-378
+/// A block of sequences that read nothing of a sequence file of no bytes: a nucleotide at offset
+/// 0 (the null pointer's length -1) and a protein of length -1 or 0 (its length comes from the
+/// index). The multithreaded scan stops at a negative length; one thread reads the block (the
+/// engine skips each such entry). A protein of positive length reads the empty file, NCBI's
+/// crash (the refusal).
+#[test]
+fn empty_sequence_file_block_of_sequences_that_read_nothing() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqDbError};
+    use crate::utils::test_dir::TempDir;
+
+    let dir = TempDir::unique("empty-seq-file-unread");
+    let root: &std::path::Path = &dir;
+    let path = SearchPath::new(root, None, None);
+    write_v4_index(
+        &root.join("nz.nin"),
+        SeqType::Nucleotide,
+        8,
+        4,
+        &[0, 2],
+        Some(&[2, 2]),
+    );
+    std::fs::write(root.join("nz.nsq"), b"").unwrap();
+    std::fs::write(root.join("nz.nhr"), b"").unwrap();
+    // (database, sequence offsets, the multithreaded scan stops, one thread fails)
+    for (name, seq, mt_stops, fails) in [
+        ("pneg", &[1u32, 1][..], true, false),
+        ("pzero", &[1, 2][..], false, false),
+        ("ppos", &[1, 1, 5][..], true, true),
+    ] {
+        write_v4_index(
+            &root.join(format!("{name}.pin")),
+            SeqType::Protein,
+            8,
+            4,
+            seq,
+            None,
+        );
+        std::fs::write(root.join(format!("{name}.psq")), b"").unwrap();
+        std::fs::write(root.join(format!("{name}.phr")), b"").unwrap();
+        for mt in [true, false] {
+            let mut db = SeqDb::open_search_in(name.as_bytes(), SeqType::Protein, &path).unwrap();
+            db.set_mt_stop_at_negative(mt);
+            let range = db.next_block(0, 1 << 20).unwrap();
+            match db.read_protein_search_block(range) {
+                Ok(block) => {
+                    assert!(mt || !fails, "{name} mt {mt}");
+                    let stops = mt && mt_stops;
+                    assert_eq!(block.stopped_at_negative(), stops, "{name} mt {mt}");
+                    assert_eq!(block.len(), if stops { 0 } else { seq.len() - 1 });
+                }
+                Err(error) => {
+                    assert!(!mt && fails, "{name} mt {mt}: {error:?}");
+                    assert!(
+                        matches!(error, SeqDbError::NcbiCrashes { .. }),
+                        "{name}: {error:?}"
+                    );
+                }
+            }
+        }
+        // The length of OID 0 comes from the index (-1 or 0) and reads nothing.
+        let db = SeqDb::open_search_in(name.as_bytes(), SeqType::Protein, &path).unwrap();
+        let volume = &db.volumes()[0];
+        let length = seq[1] as i32 - 1 - seq[0] as i32;
+        assert_eq!(volume.protein_sequence_len_i32(0).unwrap(), length);
+        volume.check_protein_range(0).unwrap();
+        if fails {
+            assert!(matches!(
+                volume.protein_sequence_len_i32(1),
+                Err(SeqDbError::NcbiCrashes { .. })
+            ));
+            assert!(volume.check_protein_range(1).is_err());
+        }
+    }
+    for mt in [true, false] {
+        let mut db = SeqDb::open_search_in(b"nz", SeqType::Nucleotide, &path).unwrap();
+        db.set_mt_stop_at_negative(mt);
+        let range = db.next_block(0, 1 << 20).unwrap();
+        let block = db.read_nucleotide_search_block(range).unwrap();
+        assert_eq!(block.stopped_at_negative(), mt);
+        assert_eq!(block.len(), if mt { 0 } else { 1 });
+    }
+    // The readers of the letters take `x_GetSequence`'s length (-1 at offset 0); the exact
+    // length (`GetSeqLengthExact`) copies a byte out of the empty file, NCBI's crash.
+    let db = SeqDb::open_search_in(b"nz", SeqType::Nucleotide, &path).unwrap();
+    let volume = &db.volumes()[0];
+    assert_eq!(volume.nucleotide_sequence_or_null_i32(0, 0).unwrap(), None);
+    assert_eq!(volume.nucleotide_sequence_len_i32(0, 0).unwrap(), -1);
+    assert_eq!(volume.nucleotide_ambiguity(0, 0).unwrap().length, 0);
+    assert!(matches!(
+        volume.nucleotide_length_i32(0, 0),
+        Err(SeqDbError::NcbiCrashes { .. })
+    ));
 }

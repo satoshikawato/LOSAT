@@ -281,6 +281,17 @@ fn snapshot_dir(
     map
 }
 
+/// The names of every entry of `dir`, sorted: the lock files of the LMDB writers too, which
+/// `snapshot_dir` leaves out.
+fn files_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
 fn run_case(args_words: &[String], env: MakedbEnv, stdin_bytes: &[u8]) -> (i32, Vec<u8>, Vec<u8>) {
     let args = parse_makedb_words(args_words);
     let mut stdin = std::io::Cursor::new(stdin_bytes);
@@ -389,7 +400,327 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         assert_eq!(actual_files, expected_files, "case {name}: DB files differ");
         checked += 1;
     }
-    assert!(checked >= 82, "expected >= 82 frozen cases, got {checked}");
+    assert!(
+        checked >= 131,
+        "expected >= 131 frozen cases, got {checked}"
+    );
+}
+
+/// The objects that NCBI's makeblastdb reads with a report of memory addresses (an empty region's
+/// post before the diagnostic stream failed, the `CCoreException::eNullPtr` report of an element
+/// stated as NULL) or crashes on (a division by zero): LOSAT refuses each in its words, with exit
+/// status 1, writes exactly the lines of NCBI's log that come before that point, and leaves no
+/// file of the database. The table holds NCBI 2.17.0's exit status, log and standard error of
+/// each, and the number of lines of the log written before the report or the crash
+/// (`stdout_lines_before`, from a run with both streams on one pipe).
+#[test]
+fn object_manager_address_and_crash_cases_are_refused() {
+    use crate::objmgr::annot_index::Refusal;
+    let (fix_a, _fix_m, fix_a_str, fix_m_str) = asn1_fixture_paths();
+    let table = std::fs::read_to_string(fix_a.join("makeblastdb/ncbi_2_17_0_refused.tsv")).unwrap();
+    let mut checked = 0usize;
+    for line in table.lines().skip(1) {
+        let cols: Vec<&str> = line.split('\t').collect();
+        let [name, in_spec, itype, dbtype, refusal, ncbi_rc, ncbi_out_hex, ncbi_err_hex, lines_before] =
+            cols.as_slice()
+        else {
+            panic!("malformed row: {line}");
+        };
+        let refusal = match *refusal {
+            "EmptyRegion" => Refusal::EmptyRegion,
+            "NullElement" => Refusal::NullElement,
+            "DivideByZero" => Refusal::DivideByZero,
+            other => panic!("case {name}: refusal {other}"),
+        };
+        // The row is one that NCBI writes with memory addresses or crashes on.
+        let ncbi_err = String::from_utf8_lossy(&decode_hex(ncbi_err_hex)).into_owned();
+        match refusal {
+            Refusal::EmptyRegion => assert!(
+                ncbi_err
+                    .lines()
+                    .find(|line| line.contains("Empty region in "))
+                    .is_some_and(|line| line.contains("0x")),
+                "case {name}"
+            ),
+            Refusal::NullElement => assert!(
+                *ncbi_rc == "255"
+                    && ncbi_err.contains("(CCoreException::eNullPtr)")
+                    && ncbi_err.contains(" addr=0x"),
+                "case {name}"
+            ),
+            _ => assert_eq!(*ncbi_rc, "136", "case {name}"),
+        }
+        let tmp = TempDir::unique(&format!("asn1-refused-{name}"));
+        let dir_str = dir_string(&tmp);
+        let words = vec![
+            "-in".into(),
+            in_spec.replace("@M", &fix_m_str).replace("@A", &fix_a_str),
+            "-input_type".into(),
+            (*itype).into(),
+            "-dbtype".into(),
+            (*dbtype).into(),
+            "-title".into(),
+            "T".into(),
+            "-out".into(),
+            format!("{dir_str}/db"),
+        ];
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, stdout, stderr) = run_case(&words, env, &[]);
+        assert_eq!(rc, 1, "case {name}: {}", String::from_utf8_lossy(&stderr));
+        assert_eq!(
+            String::from_utf8_lossy(&stderr),
+            format!(
+                "losat makeblastdb: {} is not supported by LOSAT's makeblastdb\n",
+                refusal.text(crate::writedb::asn_source::ASN_OBJECT)
+            ),
+            "case {name}: stderr"
+        );
+        let actual_out = norm_log(&stdout, &dir_str, &fix_a_str, &fix_m_str);
+        let ncbi_out = decode_hex(ncbi_out_hex);
+        let lines_before: usize = lines_before.parse().unwrap();
+        let expected_out: Vec<u8> = ncbi_out
+            .split_inclusive(|&b| b == b'\n')
+            .take(lines_before)
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(
+            String::from_utf8_lossy(&actual_out),
+            String::from_utf8_lossy(&expected_out),
+            "case {name}: the log before the refusal"
+        );
+        let left = files_in(&tmp);
+        assert!(
+            left.is_empty(),
+            "case {name}: files of the database were left: {left:?}"
+        );
+        checked += 1;
+    }
+    assert!(checked >= 45, "expected >= 45 refused cases, got {checked}");
+}
+
+/// An object refused after a sequence was written leaves no file of the build: neither those of
+/// NCBI's `ListFiles` nor the others that a failed build of NCBI's leaves (the LMDB writers'
+/// `.nos`, `.not`, `.ntf` and `.nto` and their lock files, the GI-mask files and the alias file
+/// of a single volume with GI masks; `WriteDb::every_file`). The build of the first object alone shows that each
+/// of them is written but `.nos`, which a database of GIs alone does not have (the refused row
+/// `d3c6a_x42_two_objects_second_empty` has it).
+#[test]
+fn a_refused_object_after_a_written_sequence_leaves_no_file() {
+    use crate::objmgr::annot_index::Refusal;
+    let first =
+        "Seq-entry ::= seq {\n  id { gi 5 },\n  descr { title \"t\" },\n  inst { repr raw, \
+                 mol dna, length 60, seq-data iupacna \
+                 \"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\" }\n}\n";
+    let refused = "Seq-entry ::= seq {\n  id { local str \"s2\" },\n  descr { title \"t\" },\n  \
+                   inst { repr raw, mol dna, length 60, seq-data iupacna \
+                   \"ACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\" },\n  annot { { \
+                   data ftable {\n    { data imp { key \"misc_feature\" }, location mix { empty \
+                   local str \"X\", int { from 0, to 29, id local str \"s2\" } } }\n  } } }\n}\n";
+    let masks = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program dust,\n  algo-options \
+                 \"window=64; level=20; linker=1\",\n  masks {\n    masks {\n      int { from 10, \
+                 to 40, id gi 5 }\n    },\n    more FALSE\n  }\n}\n";
+    let inputs = TempDir::unique("asn1-refused-every-file-in");
+    std::fs::write(inputs.join("one.asn"), first).unwrap();
+    std::fs::write(inputs.join("two.asn"), [first, refused].concat()).unwrap();
+    std::fs::write(inputs.join("masks.asn"), masks).unwrap();
+    let path = |dir: &Path, name: &str| dir.join(name).to_string_lossy().into_owned();
+    let build = |input: &str| {
+        let out = TempDir::unique(&format!("asn1-refused-every-file-{input}"));
+        let words: Vec<String> = vec![
+            "-in".into(),
+            path(&inputs, input),
+            "-input_type".into(),
+            "asn1_txt".into(),
+            "-dbtype".into(),
+            "nucl".into(),
+            "-parse_seqids".into(),
+            "-mask_data".into(),
+            path(&inputs, "masks.asn"),
+            "-gi_mask".into(),
+            "-gi_mask_name".into(),
+            path(&out, "gm"),
+            "-title".into(),
+            "T".into(),
+            "-out".into(),
+            path(&out, "db"),
+        ];
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, &[]);
+        (
+            rc,
+            String::from_utf8_lossy(&stderr).into_owned(),
+            files_in(&out),
+        )
+    };
+    let (rc, stderr, files) = build("one.asn");
+    assert_eq!(rc, 0, "{stderr}");
+    for name in [
+        "db.nal", "db.not", "db.ntf", "db.nto", "gm.gmd", "gm.gmi", "gm.gmo", "gm.gnd", "gm.gni",
+        "gm.gno",
+    ] {
+        assert!(files.iter().any(|file| file == name), "{name}: {files:?}");
+    }
+    let (rc, stderr, files) = build("two.asn");
+    assert_eq!(rc, 1, "{stderr}");
+    assert_eq!(
+        stderr,
+        format!(
+            "losat makeblastdb: {} is not supported by LOSAT's makeblastdb\n",
+            Refusal::EmptyRegion.text(crate::writedb::asn_source::ASN_OBJECT)
+        )
+    );
+    assert!(files.is_empty(), "{files:?}");
+}
+
+/// The refusal at the close of a build whose masks NCBI writes in the order of memory addresses
+/// (`address_order_refusal`) leaves no file of the build, from FASTA and from ASN.1 input alike
+/// (one rule for every refusal of LOSAT's). NCBI's makeblastdb 2.17.0 builds both (exit status 0).
+#[test]
+fn the_address_order_refusal_leaves_no_file_from_fasta_or_asn1() {
+    let seq = "ACGT".repeat(25);
+    let fasta = format!(">gi|5|gb|AY000005.1| ao\n{seq}\n");
+    let asn = format!(
+        "Bioseq-set ::= {{\n  seq-set {{\n    seq {{\n      id {{ gi 5, genbank {{ accession \
+         \"AY000005\", version 1 }} }},\n      descr {{ title \"ao\" }},\n      inst {{ repr raw, \
+         mol dna, length 100, seq-data iupacna \"{seq}\" }}\n    }}\n  }}\n}}\n"
+    );
+    // Masks of both Seq-ids of the sequence on the plus strand: NCBI orders them by the
+    // addresses of their handles.
+    let masks = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program dust,\n  algo-options \
+                 \"window=64; level=20; linker=1\",\n  masks {\n    masks {\n      int { from 10, \
+                 to 40, id gi 5 },\n      int { from 50, to 60, id genbank { accession \"AY000005\", \
+                 version 1 } }\n    },\n    more FALSE\n  }\n}\n";
+    let inputs = TempDir::unique("address-order-in");
+    std::fs::write(inputs.join("ao.fa"), fasta).unwrap();
+    std::fs::write(inputs.join("ao.asn"), asn).unwrap();
+    std::fs::write(inputs.join("masks.asn"), masks).unwrap();
+    for (input, input_type) in [("ao.fa", "fasta"), ("ao.asn", "asn1_txt")] {
+        let out = TempDir::unique(&format!("address-order-{input_type}"));
+        let words: Vec<String> = vec![
+            "-in".into(),
+            inputs.join(input).to_string_lossy().into_owned(),
+            "-input_type".into(),
+            input_type.into(),
+            "-dbtype".into(),
+            "nucl".into(),
+            "-parse_seqids".into(),
+            "-mask_data".into(),
+            inputs.join("masks.asn").to_string_lossy().into_owned(),
+            "-title".into(),
+            "t".into(),
+            "-out".into(),
+            out.join("db").to_string_lossy().into_owned(),
+        ];
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, &[]);
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(rc, 1, "{input_type}: {stderr}");
+        assert!(
+            stderr.starts_with(
+                "losat makeblastdb: the masks of the Seq-ids gi|5 and gb|AY000005.1| "
+            ) && stderr.ends_with("LOSAT does not write this database\n"),
+            "{input_type}: {stderr}"
+        );
+        let left = files_in(&out);
+        assert!(left.is_empty(), "{input_type}: {left:?}");
+    }
+}
+
+/// LOSAT's refusals that the close raises leave no file of the build either, from FASTA and from
+/// ASN.1 input alike: a version 5 database with a GI-only sequence between sequences with other
+/// ids (makeblastdb 2.17.0 aborts in its LMDB writer's destructor after writing its volumes, the
+/// GI-mask files and the alias file; review 3 S1 `gionly_fa`, `ok_asn`), here with `-gi_mask`
+/// files on the ASN.1 input.
+#[test]
+fn a_refusal_at_the_close_leaves_no_file_from_fasta_or_asn1() {
+    let seq = |n: usize| "ACGTTGCA".repeat(n);
+    let fasta = format!(
+        ">gb|AB000001.1| one\n{}\n>gi|1006 two\n{}\n>gb|AB000003.1| three\n{}\n",
+        seq(4),
+        seq(3),
+        seq(5)
+    );
+    let bioseq = |ids: &str, title: &str, n: usize| {
+        format!(
+            "    seq {{\n      id {{ {ids} }},\n      descr {{ title \"{title}\" }},\n      inst \
+             {{ repr raw, mol dna, length {}, seq-data iupacna \"{}\" }}\n    }}",
+            8 * n,
+            seq(n)
+        )
+    };
+    let asn = format!(
+        "Bioseq-set ::= {{\n  seq-set {{\n{},\n{},\n{}\n  }}\n}}\n",
+        bioseq(
+            "gi 1001, genbank { accession \"AB000001\", version 1 }",
+            "one",
+            4
+        ),
+        bioseq("gi 1006", "two", 3),
+        bioseq(
+            "gi 1003, genbank { accession \"AB000003\", version 1 }",
+            "three",
+            5
+        )
+    );
+    let masks = "Blast-db-mask-info ::= {\n  algo-id 0,\n  algo-program dust,\n  algo-options \
+                 \"window=64; level=20; linker=1\",\n  masks {\n    masks {\n      int { from 2, \
+                 to 9, id gi 1001 }\n    },\n    more FALSE\n  }\n}\n";
+    let inputs = TempDir::unique("close-refusal-in");
+    std::fs::write(inputs.join("gionly.fa"), fasta).unwrap();
+    std::fs::write(inputs.join("gionly.asn"), asn).unwrap();
+    std::fs::write(inputs.join("masks.asn"), masks).unwrap();
+    for (input, input_type) in [("gionly.fa", "fasta"), ("gionly.asn", "asn1_txt")] {
+        let out = TempDir::unique(&format!("close-refusal-{input_type}"));
+        let path = |dir: &Path, name: &str| dir.join(name).to_string_lossy().into_owned();
+        let mut words: Vec<String> = vec![
+            "-in".into(),
+            path(&inputs, input),
+            "-input_type".into(),
+            input_type.into(),
+            "-dbtype".into(),
+            "nucl".into(),
+            "-parse_seqids".into(),
+            "-title".into(),
+            "t".into(),
+            "-out".into(),
+            path(&out, "db"),
+        ];
+        if input_type == "asn1_txt" {
+            words.extend([
+                "-mask_data".into(),
+                path(&inputs, "masks.asn"),
+                "-gi_mask".into(),
+                "-gi_mask_name".into(),
+                path(&out, "gm"),
+            ]);
+        }
+        let env = MakedbEnv {
+            skip_unverified: false,
+            scan_cfastareader: true,
+        };
+        let (rc, _, stderr) = run_case(&words, env, &[]);
+        let stderr = String::from_utf8_lossy(&stderr);
+        assert_eq!(rc, 1, "{input_type}: {stderr}");
+        assert!(
+            stderr.starts_with(
+                "LOSAT database creation error: Input id list not in ascending oid order: the \
+                 sequence gi|1006 (OID 1) has only GI ids"
+            ),
+            "{input_type}: {stderr}"
+        );
+        let left = files_in(&out);
+        assert!(left.is_empty(), "{input_type}: {left:?}");
+    }
 }
 
 #[test]
@@ -616,7 +947,7 @@ fn d3c4_unsupported_title_and_ub_cases_are_refused_cleanly() {
             "null_id",
             null_id.as_slice(),
             env_default,
-            "NULL element in Bioseq.id",
+            "an ASN.1 input object with an element stated as NULL in a list that NCBI's makeblastdb reads",
         ),
     ] {
         let dir = TempDir::unique(&format!("asn1-refuse-inline-{label}"));

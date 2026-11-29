@@ -1,7 +1,7 @@
 //! TBLASTN local-subject statistical inputs before preliminary search.
 
 use crate::algorithm::tblastx::ncbi_cutoffs::{gap_trigger_raw_score, x_drop_raw_score};
-use crate::stats::cutoffs::{cutoff_score, CutoffConversion, SumStatsCutoffs};
+use crate::stats::cutoffs::{cutoff_score, SumStatsCutoffs};
 use crate::stats::setup::SearchSpaceOverflow;
 use crate::stats::spouge::{blast_spouge_etos, BlastGumbelBlk};
 use crate::stats::tables::KarlinParams;
@@ -326,7 +326,6 @@ pub(super) fn local_parameters_for_blocks(
                 params,
                 lengths[context].eff_searchsp,
                 None,
-                CutoffConversion::PROTEIN,
             )
         };
         hit.push((max_cutoff, max_cutoff));
@@ -345,12 +344,8 @@ pub(super) fn local_parameters_for_blocks(
             - 1;
         let avg_qlen = (concat_qlen / query_contexts.len()) as i32;
         // The e-value carries from one valid context to the next (`SumStatsCutoffs`).
-        let mut sum_stats = SumStatsCutoffs::new(
-            avg_qlen,
-            hit_subject_length,
-            link_params.gap_decay_rate,
-            CutoffConversion::PROTEIN,
-        );
+        let mut sum_stats =
+            SumStatsCutoffs::new(avg_qlen, hit_subject_length, link_params.gap_decay_rate);
         for (context, (&(_, valid), params)) in query_contexts.iter().zip(gapped_params).enumerate()
         {
             if valid {
@@ -453,13 +448,7 @@ fn ungapped_word_cutoff(
     let subj_length = u64::from(subj_length as u32);
     // C's conversion of the `Uint8` product to the `Int8` argument (two's complement).
     let searchsp = (subj_length.min(query_length as u64)).wrapping_mul(subj_length) as i64;
-    cutoff_score(
-        CUTOFF_E_TBLASTN,
-        kbp,
-        searchsp,
-        Some(gap_decay_rate),
-        CutoffConversion::PROTEIN,
-    )
+    cutoff_score(CUTOFF_E_TBLASTN, kbp, searchsp, Some(gap_decay_rate))
 }
 
 #[cfg(test)]

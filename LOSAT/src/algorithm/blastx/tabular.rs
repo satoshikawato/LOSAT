@@ -305,7 +305,7 @@ fn subject_values<'a>(
         ShownSubjects::Database { reported, .. } => {
             // A subject whose load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads::thrown`): NCBI reads none of its own values.
-            if let (Some(exception), Some(subject)) =
+            if let (Some(exception), Some(parsed)) =
                 (reported.loads().thrown(oid), reported.parsed_subject(oid))
             {
                 return SubjectValues {
@@ -315,9 +315,9 @@ fn subject_values<'a>(
                     gi: 0,
                     all_ids: std::borrow::Cow::Borrowed(&[]),
                     titles: None,
-                    length: 0,
+                    length: parsed.thrown_length(subject.placement().length),
                     taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(subject, exception)),
+                    failed: Some(FailedValues::thrown(parsed, exception)),
                 };
             }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).
@@ -342,7 +342,10 @@ fn subject_values<'a>(
                         .get(oid)
                         .map_or(&[][..], |title| title)],
                 }),
-                length: subject.placement().length,
+                // `GetSequenceLength`'s, by the Seq-align id.
+                length: parsed.map_or(subject.placement().length, |parsed| {
+                    parsed.read_length(subject.placement().length)
+                }),
                 taxonomy: reported.tabular_taxonomy(oid).unwrap_or(no_taxonomy),
                 // No ids: `GetSeqIdList` throws, for the general id of a sequence without
                 // parsed Seq-ids (`TabularSubjectId::Unknown`) in `SetSubjectId` and
@@ -720,7 +723,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: mapped.q_end,
                                 s_start: mapped.s_start,
                                 s_end: mapped.s_end,
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: mapped.length(),
@@ -745,7 +750,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: 0,
                                 s_start: 0,
                                 s_end: 0,
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: 0,
@@ -790,7 +797,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: i64::from(a.qend),
                                 s_start: i64::from(a.sstart),
                                 s_end: i64::from(a.send),
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: a.qseq.len(),

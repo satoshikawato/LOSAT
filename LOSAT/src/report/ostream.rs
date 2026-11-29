@@ -2502,6 +2502,19 @@ impl<'a> NcbiOstream<'a> {
         }
     }
 
+    /// blast_formatter's `-out` stream `stream` of one archive object (`blast_formatter`'s
+    /// `StreamOut`, the object's sink): it takes the bytes, and NCBI's regions and flushes in order
+    /// with them; its own `flush` holds (only NCBI's flushes reach the sink). No report stream of
+    /// NCBI's is behind it here: the sink is that stream.
+    pub(crate) fn formatter<H: ReportWrite + Clone + 'a>(stream: H) -> Self {
+        NcbiOstream {
+            out: Box::new(stream.clone()),
+            report: None,
+            direct: None,
+            hold: Some(Box::new(stream)),
+        }
+    }
+
     /// The command line's report stream behind this one (`report`, `sink`).
     pub(crate) fn report_handle(&self) -> Option<&ReportHandle> {
         self.report.as_ref()

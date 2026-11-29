@@ -1,0 +1,521 @@
+//! The organism report (`-outfmt 18`, with or without `-html`) of an archive's object: NCBI's
+//! `CBlastFormat::PrintOneResultSet` of format 18 for each result set (the caption, the query's
+//! `Query=` block and `CTaxFormat`'s report of its Seq-aligns), made by the search programs'
+//! writer (`report::tax_report`) of the subjects that the Seq-aligns name, as the tabular and
+//! pairwise formats find them (`tabular::Subjects`, `tabular::BioseqRecords`).
+
+use std::collections::{BTreeSet, HashMap};
+use std::io::{self, Write};
+use std::ops::Range;
+use std::sync::Arc;
+
+use anyhow::Result;
+
+use super::pairwise::{PostOut, SinkCell, StreamOut};
+use super::refusals::{Refusal, ORGANISM_FORMAT};
+use super::tabular::{
+    prefetch_reads, query_sets_taxon, refused_in, set_titles, BioseqRecords, ObjectInputs,
+    QueryEntry, ReportSink, ScopeBioseqs, SubjectSource, Subjects,
+};
+use super::PROGRAM;
+use crate::algorithm::common::database::{
+    check_reported_title, prefetch_messages, prefetch_warning_of, subject_taxonomy, tabular_names,
+    ReportedHeader, TaxdbSetting, TitleReads,
+};
+use crate::report::archive::read::options::EProgram;
+use crate::report::archive::read::request::{Queries, Request};
+use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::db_subject::{joined_in_reports, ParsedSubject};
+use crate::report::defline::SourceTaxname;
+use crate::report::ostream::NcbiOstream;
+use crate::report::query_warnings::QueryWarnings;
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign_read::{read_set, ReadStop};
+use crate::report::tabular::{TabularKind, TabularNames, TabularSpec};
+use crate::report::tax_report::{
+    report_batch, write_report, TaxHsp, TaxPlain, TaxQuery, TaxReportRefusal,
+};
+use crate::seqid::defline_set::{compare, match_keys, Sic};
+use crate::seqid::ParsedSeqId;
+
+/// The refusal of a form that the organism report does not write yet.
+fn refused(what: &str) -> anyhow::Error {
+    refused_in(ORGANISM_FORMAT, what)
+}
+
+/// `error` of a reader that the organism report shares with the tabular formats
+/// (`Subjects::index_of`, `BioseqRecords::of`) as the report's own: a form the reader refuses in
+/// the tabular formats' name is refused in the organism report's; any other error is kept.
+fn in_family(error: anyhow::Error) -> anyhow::Error {
+    match error.downcast::<Refusal>() {
+        Ok(Refusal::NotCovered { what, .. }) => refused(&what),
+        Ok(other) => other.into(),
+        Err(error) => error,
+    }
+}
+
+/// The programs whose Seq-aligns the organism report reads: those of one Dense-seg or Dense-diag
+/// per HSP (blastn's tasks, blastp, PSI-BLAST, DELTA-BLAST, PHI-BLAST of a protein query,
+/// RPS-BLAST); the translated programs stay refused by name until their Std-seg support lands.
+fn covered(program: EProgram) -> bool {
+    matches!(
+        program,
+        EProgram::Blastn
+            | EProgram::Megablast
+            | EProgram::DiscMegablast
+            | EProgram::Blastp
+            | EProgram::PsiBlast
+            | EProgram::DeltaBlast
+            | EProgram::PhiBlastp
+            | EProgram::RpsBlast
+    )
+}
+
+/// Whether `program` is a translated search (Std-seg Seq-aligns).
+fn translated(program: EProgram) -> bool {
+    matches!(
+        program,
+        EProgram::Blastx
+            | EProgram::Tblastn
+            | EProgram::Tblastx
+            | EProgram::RpsTblastn
+            | EProgram::PsiTblastn
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:987-1000
+/// The end of a query's report at a Seq-align whose subject id or scores do not read (`stop`):
+/// `GetSeq_id(1)` and `GetAlnScores` are outside `x_InitTaxInfoMap`'s `try`, so NCBI's exception
+/// ends the run after the query's `Query=` block (`archive::stop_error`). A null pointer, an
+/// `abort` and a read of memory the input does not decide are refused before any byte.
+fn report_stop(stop: Stop) -> Result<Stop> {
+    match stop {
+        Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. } => Ok(stop),
+        other => Err(super::archive::stop_error(other)),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
+/// The check that LOSAT's report skips the HSPs that NCBI's skips. NCBI's skips an HSP whose
+/// Seq-align subject id matches that of the last HSP it took (`CSeq_id::Match`); LOSAT's one of
+/// the subject of the last HSP it took, or of a subject whose Seq-align id matches it
+/// (`tax_report::SubjectTable::same`: `db_subject::joined_in_reports` of the parsed subjects
+/// `parsed`). Of `pairs`, the distinct Seq-align subject ids of one query with their subjects,
+/// refused where the two can differ: two ids of one subject (an id with itself too) that do not
+/// match, or ids of two subjects that match where the subjects do not join, or the other way.
+fn check_skips(
+    pairs: &[(&ParsedSeqId, usize)],
+    parsed: &[Option<Arc<ParsedSubject>>],
+) -> Result<()> {
+    let mut by_subject: HashMap<usize, Vec<&ParsedSeqId>> = HashMap::new();
+    for &(id, subject) in pairs {
+        by_subject.entry(subject).or_default().push(id);
+    }
+    for ids in by_subject.values() {
+        for (at, a) in ids.iter().enumerate() {
+            if ids[at..].iter().any(|b| compare(a, b) != Sic::Yes) {
+                return Err(refused(
+                    "Seq-aligns of one subject under ids that do not match, which NCBI BLAST+ \
+                     takes as two subjects",
+                ));
+            }
+        }
+    }
+    // Ids that match share a key (`match_keys`), as do the Seq-align ids of subjects that join.
+    let parsed_of = |subject: usize| parsed.get(subject).and_then(Option::as_deref);
+    let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut keys = Vec::new();
+    for (at, &(id, subject)) in pairs.iter().enumerate() {
+        keys.clear();
+        match_keys(id, &mut keys);
+        if let Some(parsed) = parsed_of(subject) {
+            match_keys(parsed.alignment_id(), &mut keys);
+        }
+        keys.sort_unstable();
+        keys.dedup();
+        for &key in &keys {
+            buckets.entry(key).or_default().push(at);
+        }
+    }
+    for members in buckets.values() {
+        for (i, &a) in members.iter().enumerate() {
+            for &b in &members[i + 1..] {
+                let ((id_a, s_a), (id_b, s_b)) = (pairs[a], pairs[b]);
+                if s_a == s_b {
+                    continue;
+                }
+                let matched = compare(id_a, id_b) == Sic::Yes;
+                let joined = matches!(
+                    (parsed_of(s_a), parsed_of(s_b)),
+                    (Some(x), Some(y)) if joined_in_reports(x, y)
+                );
+                if matched != joined {
+                    return Err(refused(
+                        "Seq-aligns of two subjects whose ids match where the sequences are \
+                         not taken as one, or the other way",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The texts of the loads of the database subjects `sources` (`common::database::prefetch_messages`).
+fn load_texts_of(inputs: &ObjectInputs<'_>, sources: &[SubjectSource]) -> Result<Vec<u8>> {
+    let Some((_, db)) = inputs.database else {
+        return Ok(Vec::new());
+    };
+    prefetch_messages(
+        db,
+        inputs.taxdb,
+        sources.iter().filter_map(|source| match source {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => Some((
+                *ordinal,
+                match header {
+                    ReportedHeader::Parsed(subject) => Some(&**subject),
+                    ReportedHeader::Stored(_) => None,
+                },
+            )),
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+        }),
+        PROGRAM,
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1455-1467
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:873-902
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:452-467
+/// The object's organism report (`-html`: `html`): the prefetch (`PrintProlog` writes nothing),
+/// then each result set's `PrintOneResultSet`: the caption, `AcknowledgeBlastQuery` of the query
+/// Bioseq and `CTaxFormat`'s report of its Seq-aligns (`PrepareBlastUngappedSeqalign` where the
+/// search is ungapped; no `PruneSeqalign`: `-max_target_seqs` and `-num_alignments` change
+/// nothing). Every refusal comes before the object's first byte.
+pub(super) fn print_object(
+    inputs: &ObjectInputs<'_>,
+    html: bool,
+    request: &Request,
+    sets: &[Range<usize>],
+    alignments: &[V<'_>],
+    sink: &mut dyn ReportSink,
+) -> Result<()> {
+    let options = inputs.options;
+    if translated(options.program) {
+        return Err(refused("a translated search (Std-seg Seq-aligns)"));
+    }
+    if !covered(options.program) {
+        return Err(refused(
+            "a program other than blastn, blastp, psiblast, deltablast, PHI-BLAST of a protein \
+             query and rpsblast",
+        ));
+    }
+    if matches!(request.queries, Queries::SeqLocList(_)) {
+        return Err(refused(
+            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
+        ));
+    }
+    if set_titles(&request.queries) {
+        return Err(refused("a title on the Bioseq-set of the queries"));
+    }
+    let protein = !super::search_program::program_type(options.program).subject_nucleotide;
+    let db = inputs.database.map(|(_, db)| db);
+
+    let queries: Vec<QueryEntry<'_>> = request
+        .queries
+        .bioseqs()
+        .into_iter()
+        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
+        .collect();
+    let subject_bioseqs = request.subject.bioseqs();
+    if sets.len() > queries.len() {
+        return Err(refused("a result set without its query Bioseq"));
+    }
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+    let mut subjects = Subjects::default();
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
+    // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`): the run
+    // (`archive::Run::print`) has read `PRE_FETCH_SEQS_LIMIT` before the object (`INT_MAX` and a
+    // value that is no integer end there: format 18 has no prolog).
+    let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
+    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
+    let prefetches = match prefetch_limit {
+        None | Some(i32::MAX) => true,
+        Some(0) => false,
+        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
+    };
+    let prefetched = prefetches && prefetch_reads(sets, alignments, ORGANISM_FORMAT)?;
+    if prefetched {
+        for set in sets {
+            for &align in &alignments[set.clone()] {
+                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
+                subjects.index_of(inputs, &scope, id).map_err(in_family)?;
+            }
+        }
+    }
+    let prefetched_subjects = subjects.sources.len();
+    // The texts of the loads of the database subjects at the prefetch.
+    let load_texts = load_texts_of(inputs, &subjects.sources)?;
+    // The round of the first result set (`GetPsiNumberOfIterations`, `archive::psi_round`): a
+    // `Web_StepNumber` that is no integer throws after the prefetch, before any byte.
+    if let Err(error) = super::archive::psi_round(inputs.iteration, sets.len()) {
+        if prefetches && !prefetched {
+            sink.post(&prefetch_warning_of(None));
+        }
+        sink.post(&load_texts);
+        return Err(error);
+    }
+
+    // Each query's HSPs as `x_InitTaxInfoMap` reads them, up to a Seq-align whose subject id or
+    // scores do not read (`report_stop`): the report ends in that query's, after the queries
+    // before it.
+    let ungapped = !inputs.formatter.gapped;
+    let mut planned: Vec<Vec<TaxHsp>> = Vec::with_capacity(sets.len());
+    let mut pairs: Vec<Vec<(&ParsedSeqId, usize)>> = Vec::with_capacity(sets.len());
+    let mut stopped: Option<(usize, Stop)> = None;
+    'queries: for (q, set) in sets.iter().enumerate() {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2076-2112
+        // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
+        // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope.
+        let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
+        if !best.is_some_and(|id| scope.queries_holding(id).as_slice() == [q]) {
+            return Err(refused(
+                "a query Bioseq whose best id names another query Bioseq of the request too, \
+                 or that has none",
+            ));
+        }
+        let mut hsps: Vec<TaxHsp> = Vec::new();
+        let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
+        for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
+            if align.variant() == "disc" {
+                return Err(refused("discontinuous Seq-aligns"));
+            }
+            let id = match align.seq_id(1) {
+                Ok(id) => id,
+                Err(stop) => {
+                    stopped = Some((q, report_stop(stop)?));
+                    planned.push(hsps);
+                    pairs.push(distinct.into_iter().collect());
+                    break 'queries;
+                }
+            };
+            let subject = subjects.index_of(inputs, &scope, id).map_err(in_family)?;
+            let scores = match align.scores() {
+                Ok(scores) => scores,
+                // NCBI reads the scores of an HSP that it does not skip: of one whose id matches
+                // none of the query's before it.
+                Err(ReadStop::Stop(stop))
+                    if distinct
+                        .iter()
+                        .all(|&(earlier, _)| compare(earlier, id) != Sic::Yes) =>
+                {
+                    stopped = Some((q, report_stop(stop)?));
+                    distinct.insert((id, subject));
+                    planned.push(hsps);
+                    pairs.push(distinct.into_iter().collect());
+                    break 'queries;
+                }
+                Err(ReadStop::Stop(_)) => {
+                    return Err(refused(
+                        "a Seq-align whose scores do not read after one of a matching id, \
+                         which NCBI BLAST+ skips or reads as the Seq-aligns before it decide",
+                    ))
+                }
+                Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+            };
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+            if scores.use_this_gi {
+                return Err(refused(
+                    "use_this_gi scores (the GIs of the definition lines that the report shows)",
+                ));
+            }
+            distinct.insert((id, subject));
+            hsps.push(TaxHsp {
+                subject,
+                evalue: scores.evalue,
+                bit_score: scores.bit_score,
+            });
+        }
+        planned.push(hsps);
+        pairs.push(distinct.into_iter().collect());
+    }
+
+    // The subjects as the report shows them, checked as the search programs check the subjects
+    // that their organism reports show.
+    let records = BioseqRecords::of(
+        &subjects.sources,
+        &scope,
+        inputs.believe,
+        db.is_some(),
+        true,
+        query_sets_taxon(&request.queries),
+    )
+    .map_err(in_family)?;
+    let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::with_capacity(subjects.sources.len());
+    for (at, source) in subjects.sources.iter().enumerate() {
+        match source {
+            SubjectSource::Database {
+                ordinal, header, ..
+            } => {
+                let db = db.expect("a database subject");
+                let (replaced_bytes, subject) = match header {
+                    ReportedHeader::Stored(stored) => (stored.replaced_bytes, None),
+                    ReportedHeader::Parsed(subject) => {
+                        (subject.replaced_title_bytes(), Some(Arc::clone(subject)))
+                    }
+                };
+                check_reported_title(db, *ordinal, replaced_bytes, TitleReads::Reports, PROGRAM)?;
+                parsed.push(subject);
+            }
+            SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {
+                if records.protein[at] != protein {
+                    return Err(refused(
+                        "a subject Bioseq of another residue type than the program's subjects",
+                    ));
+                }
+                parsed.push(records.parsed[at].clone());
+            }
+        }
+    }
+    for query in &pairs {
+        check_skips(query, &parsed)?;
+    }
+    if !prefetched || subjects.sources.len() != prefetched_subjects {
+        if !load_texts_of(inputs, &subjects.sources)?.is_empty() {
+            return Err(refused(
+                "texts of the taxonomy database at the loads of the subjects, which the report \
+                 makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
+                 that NCBI BLAST+'s prefetch cannot read)",
+            ));
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
+    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
+    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
+    let spec = TabularSpec {
+        kind: TabularKind::TaxReport,
+        fields: Vec::new(),
+        delimiter: Vec::new(),
+    };
+    let names: Option<TabularNames> = match db {
+        Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
+        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec])
+            .taxdb
+            .map(|taxdb| taxdb.report_names(PROGRAM)),
+    };
+    let empty_source = SourceTaxname::default();
+    let plain = |s: usize| match &subjects.sources[s] {
+        SubjectSource::Database {
+            ordinal, header, ..
+        } => {
+            let oid = db.expect("a database subject").oid(*ordinal);
+            match header {
+                ReportedHeader::Stored(stored) => TaxPlain::Stored {
+                    oid,
+                    title: &stored.title,
+                    source: &stored.source,
+                    taxid: stored.taxid,
+                },
+                ReportedHeader::Parsed(_) => TaxPlain::Stored {
+                    oid,
+                    title: &[],
+                    source: &empty_source,
+                    taxid: 0,
+                },
+            }
+        }
+        SubjectSource::Bioseq(_) | SubjectSource::Query(_) => TaxPlain::Record {
+            local_id: records.records[s].local_id.as_bytes(),
+            title: &records.records[s].title,
+        },
+    };
+    let mut tax_queries: Vec<TaxQuery<'_>> = planned
+        .into_iter()
+        .enumerate()
+        .map(|(q, hsps)| TaxQuery {
+            title: &queries[q].title,
+            length: usize::try_from(queries[q].length).unwrap_or(0),
+            hsps: Some(hsps),
+        })
+        .collect();
+    if let Some((q, _)) = &stopped {
+        // The report of the stopped query writes its caption and `Query=` block, reads
+        // `./.ncbirc` (`x_InitTaxFormat`, whose posts come before the throw) and looks up the
+        // taxids of the HSPs before the stop (`x_InitBlastDBTaxInfo`), whose texts come before the
+        // throw too: written where neither posts anything.
+        let before = tax_queries[*q].hsps.take().unwrap_or_default();
+        let registry_posts = match crate::report::formatter_registry::read_cwd_ncbirc() {
+            Ok(Some(read)) => !crate::report::formatter_registry::registry_posts(
+                &read,
+                &PROGRAM.to_ascii_lowercase(),
+            )
+            .is_empty(),
+            Ok(None) | Err(_) => false,
+        };
+        if registry_posts || (names.is_some() && !before.is_empty()) {
+            return Err(refused(
+                "a Seq-align whose subject id or scores do not read, after the texts that NCBI \
+                 BLAST+'s report of its query posts",
+            ));
+        }
+        // The refusals of the titles that NCBI's report makes before the stop.
+        if !before.is_empty() {
+            let checked = [TaxQuery {
+                title: tax_queries[*q].title,
+                length: tax_queries[*q].length,
+                hsps: Some(before),
+            }];
+            report_batch(
+                &checked, &parsed, &plain, protein, None, None, PROGRAM, PROGRAM, html, None,
+            )?;
+        }
+    }
+    let report = report_batch(
+        &tax_queries,
+        &parsed,
+        &plain,
+        protein,
+        None,
+        names.as_ref(),
+        PROGRAM,
+        PROGRAM,
+        html,
+        None,
+    )?;
+
+    // The prefetch's warning and the texts of its loads, then each query's report.
+    let cell = SinkCell::new(sink);
+    if prefetches && !prefetched {
+        cell.post(&prefetch_warning_of(None));
+    }
+    cell.post(&load_texts);
+    let mut posts = PostOut(&cell);
+    let mut warnings = QueryWarnings::of_posts(&[], None, &mut posts);
+    let mut out = NcbiOstream::formatter(StreamOut(&cell));
+    let written = write_report(&mut out, Some(&mut warnings), &tax_queries, &report);
+    let Err(error) = written else {
+        return Ok(());
+    };
+    let error = match error.downcast::<io::Error>() {
+        Ok(error) => return Err(cell.error_of(error)),
+        Err(error) => error,
+    };
+    match stopped {
+        // The stopped query's report ends after its `Query=` block (`TaxReport::write_query` of a
+        // query without HSPs), where NCBI's exception ends the run.
+        Some((_, stop)) if error.is::<TaxReportRefusal>() => {
+            StreamOut(&cell)
+                .flush()
+                .map_err(|error| cell.error_of(error))?;
+            Err(super::archive::stop_error(stop))
+        }
+        _ => Err(error),
+    }
+}
+
+#[cfg(test)]
+#[path = "organism_tests.rs"]
+mod organism_tests;

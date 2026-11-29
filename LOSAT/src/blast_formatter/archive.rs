@@ -679,6 +679,9 @@ impl<'r, 'o> Run<'r, 'o> {
         // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
+        // The organism report has no prolog: the variable is read here, before its first byte,
+        // and again for its prefetch (`organism::print_object`).
+        let organism = formatting.choice.number == output_format::TAX_FORMAT;
         if !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
@@ -692,7 +695,7 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         };
-        if tabular || pairwise {
+        if tabular || pairwise || organism {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
@@ -713,6 +716,16 @@ impl<'r, 'o> Run<'r, 'o> {
                 output: &mut self.output,
                 diag,
             };
+            if organism {
+                return super::organism::print_object(
+                    &inputs,
+                    formatting.html,
+                    request,
+                    &sets,
+                    &alignments,
+                    &mut sink,
+                );
+            }
             if pairwise {
                 let pairwise_inputs = super::pairwise::PairwiseInputs {
                     formatting: &formatting,

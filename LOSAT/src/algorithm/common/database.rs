@@ -465,8 +465,8 @@ pub(crate) fn sequence_file_read_error(db: &SeqDb, program: &str) -> Option<anyh
 /// (`PreliminaryReadError`, `local_blast_error`).
 #[derive(Debug)]
 pub(crate) struct PsiSearchReadFailure {
-    /// SeqDB's exception of the read: the `OID not found` of OID 0 (`SeqDb::locate_oid`), or the
-    /// open of the sequence file.
+    /// SeqDB's exception of the read: the `OID not found` of OID 0, or the open of the sequence
+    /// file.
     error: SeqDbError,
     /// Whether the read is the setup's of OID 0 (`precedes_setup_checks`).
     setup: bool,
@@ -480,17 +480,19 @@ impl PsiSearchReadFailure {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/prelim_stage.cpp:142-154,304-309
     // `CPsiBlastImpl::Run` gives the preliminary search its number of threads, which runs the
     // multithreaded search (and sets the threads of `CSeqDB`, the scan's stop at a negative
-    // length) at more than one: `SeqDb::mt_stop_at_negative`, which each program sets from it.
+    // length) at more than one: `SeqDb::mt_stop_at_negative`, which each program sets from it
+    // (psiblast and deltablast, `blast_engine::open_search_database`).
     // The setup's read of OID 0 runs in the threads too: an empty database gives `Database memory
     // map file error - Database memory map file error` there (NCBI 2.17.0, rows
-    // `{psi,delta}_empty_whole_t2` and `ptn_nempty_whole_t2` of `nonasc_xprog/psi_rows.tsv`).
+    // `{psi,phi,delta}_empty_whole_t2` of `nonasc_xprog/psi_rows.tsv`; PSI-TBLASTN's too).
     /// The failure of the first read of `db`, if any.
     pub(crate) fn of(db: &SeqDb) -> Option<Self> {
         let (error, setup) = if db.first_oid_read_fails() {
-            let error = db
-                .locate_oid(0)
-                .expect_err("a database without OIDs has no OID 0");
-            (error, true)
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:53
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:425
+            // `GetSeqLength` of OID 0 throws the `CSeqDBException` `kOidNotFound`, NCBI's own
+            // error (`SeqDb::locate_oid`'s is LOSAT's, whose callers refuse it).
+            (SeqDbError::NotFound(b"OID not found".to_vec()), true)
         } else {
             (unopenable_sequence_file(db)?, false)
         };

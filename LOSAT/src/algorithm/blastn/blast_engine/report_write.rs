@@ -503,6 +503,9 @@ pub(super) fn write_structured_xml(
             db_len_overflow: report
                 .database
                 .is_some_and(|database| database.total_letters_overflow),
+            db_lines: report
+                .database
+                .map_or(&[], |database| database.reopen_cerr.as_slice()),
             positives: None,
             mask_char: b'N',
         },

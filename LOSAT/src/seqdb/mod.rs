@@ -1305,6 +1305,11 @@ pub struct NameRecord {
     /// of reading them, met only where the formatter asks for them; read with the record when
     /// the search has a database mask (`read_name_records`), `None` otherwise.
     pub mask_algorithms: Option<Result<MaskAlgorithms, SeqDbError>>,
+    /// The lines that this opening of the name writes to NCBI's standard error stream (the alias
+    /// files' id lists, where its constructor builds the OID list: `SeqDb::reopen_cerr`), which a
+    /// report that reads the record again writes again (BLAST XML's report of each query,
+    /// `PairwiseDatabase::reopen_cerr`).
+    pub open_cerr: Vec<Vec<u8>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:163-209
@@ -1700,7 +1705,7 @@ impl SeqDb {
                 // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
                 // list in its constructor only where the alias files make it scan the totals.
                 let lines = self.reopen_cerr().lines_if(false);
-                self.name_cerr.extend(lines);
+                self.name_cerr.extend(lines.iter().cloned());
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
                 // unless its alias files make it scan the totals too, where the build of its OID
@@ -1714,7 +1719,9 @@ impl SeqDb {
                         self.walk_errors(&[WalkKey::Nseq, WalkKey::Length, WalkKey::MinSeqLength])?;
                     }
                 }
-                vec![self.name_record(one, masks)]
+                let mut record = self.name_record(one, masks);
+                record.open_cerr = lines;
+                vec![record]
             }
             _ => {
                 let path = match &self.search_path {
@@ -1812,6 +1819,7 @@ impl SeqDb {
             num_seqs: self.printed_num_seqs(),
             total_length: self.printed_total_length(),
             mask_algorithms: masks.then(|| self.mask_algorithms().cloned()),
+            open_cerr: Vec::new(),
         }
     }
 

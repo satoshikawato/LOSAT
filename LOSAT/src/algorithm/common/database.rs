@@ -1229,7 +1229,7 @@ pub(crate) fn pairwise_database_masked(
             "one masking algorithm per name of the -db list"
         );
     }
-    PairwiseDatabase::new(
+    let mut database = PairwiseDatabase::new(
         records
             .iter()
             .enumerate()
@@ -1255,7 +1255,12 @@ pub(crate) fn pairwise_database_masked(
                 }
             })
             .collect(),
-    )
+    );
+    database.reopen_cerr = records
+        .iter()
+        .flat_map(|record| record.open_cerr.iter().cloned())
+        .collect();
+    database
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:513-522

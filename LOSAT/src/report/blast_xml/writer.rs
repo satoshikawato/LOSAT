@@ -445,6 +445,18 @@ impl StructuredXml for BlastXmlWriter {
         F: FnOnce(&mut HitSink<'_>) -> Result<()>,
     {
         use crate::report::ostream::{Cut, Site};
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-739
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:46-72
+        // Each query's report data (`CCmdLineBlastXMLReportData`, made by `PrintOneResultSet`
+        // before the query's report and, for the first, the document's header) opens each name of
+        // the database again (`GetBlastDbInfo`): the lines of those openings come before the
+        // report (probe O4-7 of line RG-F3, `x5q2`, `x5qn`, `x5two`).
+        if !run.db_lines.is_empty() {
+            self.posts.posts.push(DocumentPost {
+                at: out.len(),
+                text: run.db_lines.concat(),
+            });
+        }
         if self.iterations == 0 {
             // The header is written outside the `try` of the queries (`Site::Report`).
             let header = out.len();

@@ -466,7 +466,6 @@ describe.skipIf(reactors === undefined)('HSP records and the rows and sections o
     unshown: 0,
     unpointed: 0,
     parsed: 0,
-    refused: 0,
     programs: new Set<string>(),
     frozen: { bytes: 0, database: 0, none: 0 },
   };
@@ -480,18 +479,7 @@ describe.skipIf(reactors === undefined)('HSP records and the rows and sections o
         // A fresh instance now and then keeps the instance's memory small.
         if (abi === undefined || runs++ % 20 === 0) abi = (await instantiateSerial(module!)).abi;
         const fixture = group[0]!;
-        let outputs: Outputs;
-        try {
-          outputs = search(abi, fixture);
-        } catch (error) {
-          // The search of these fixtures is outfmt 0 (the fixture's other format only adds its search):
-          // LOSAT refuses outfmt 0 of a record that is both a query and a subject and has masks, as on the
-          // command line (the pd.self rows of formats other than 0).
-          const shared = /is both a query and a subject under -parse_deflines and has masks/.test(String(error));
-          if (!shared || !fixture.words.includes('-parse_deflines')) throw error;
-          summary.refused++;
-          continue;
-        }
+        const outputs = search(abi, fixture);
         if (outputs.shownSubjectIds !== undefined) summary.parsed++;
         for (const frozen of group) summary.frozen[expectFrozen(frozen, outputs)]++;
         const seen = check(fixture, outputs);
@@ -507,7 +495,7 @@ describe.skipIf(reactors === undefined)('HSP records and the rows and sections o
         `HSP correspondence: ${summary.searches} searches (${[...summary.programs].sort().join(', ')}), ${summary.hsps} HSPs, ` +
           `${summary.sections} outfmt 0 sections, ${summary.unshown} HSPs that outfmt 0 does not show; ${summary.twice} searches of two hit list sizes, ${summary.unpointed} outfmt 0 sections no record points to; fixtures equal to NCBI: ` +
           `${summary.frozen.bytes} byte for byte, ${summary.frozen.database} as the database search (-db_gencode exception), ` +
-          `${summary.frozen.none} field lists not compared; ${summary.parsed} searches with -parse_deflines, ${summary.refused} refused as on the command line`,
+          `${summary.frozen.none} field lists not compared; ${summary.parsed} searches with -parse_deflines`,
       );
       expect([...summary.programs].sort()).toEqual(['blastn', 'blastp', 'tblastn', 'tblastx']);
       expect(summary.unshown, 'the fixtures include HSPs that outfmt 0 does not show').toBeGreaterThan(0);

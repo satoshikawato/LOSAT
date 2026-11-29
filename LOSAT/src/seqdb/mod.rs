@@ -1260,6 +1260,28 @@ pub(crate) struct LocatedDatabase {
     pub alias_files: Vec<Vec<u8>>,
 }
 
+/// The lines that another `CSeqDB` of a database's name writes when it builds its OID list, and
+/// when ([`SeqDb::reopen_cerr`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ReopenCerr<'a> {
+    /// The lines (standard error), each with its line feed.
+    pub lines: &'a [Vec<u8>],
+    /// Whether its constructor builds the list (else its first use of the list does).
+    pub at_open: bool,
+}
+
+impl ReopenCerr<'_> {
+    /// The lines of such a `CSeqDB` opened now that uses its OID list where `uses` (none where
+    /// its constructor does not build the list and it does not use it).
+    pub fn lines_if(&self, uses: bool) -> Vec<Vec<u8>> {
+        if self.at_open || uses {
+            self.lines.to_vec()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:375-391
 /// What NCBI's reports read of one name of a `-db` list (`CAlignFormatUtil::SDbInfo`): the
 /// database of that name opened alone and without a list. The `Database:` lines of the
@@ -1677,8 +1699,9 @@ impl SeqDb {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
                 // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
                 // list in its constructor only where the alias files make it scan the totals.
-                if self.alias_scanned || self.oid_list_fails_scan {
-                    self.name_cerr.extend(self.alias_cerr.iter().cloned());
+                let reopened = self.reopen_cerr();
+                if reopened.at_open {
+                    self.name_cerr.extend(reopened.lines.iter().cloned());
                 }
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
@@ -1747,6 +1770,21 @@ impl SeqDb {
     /// `-input_type blastdb` reads the input through a second one).
     pub fn oid_list_cerr(&self) -> &[Vec<u8>] {
         &self.alias_cerr
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:793-803
+    /// What another `CSeqDB` of this database's name, opened without a list (the formatter's
+    /// opening of each name, the RPS search of each query batch, deltablast's PSSM input), writes
+    /// when it builds its own OID list: the lines of the alias files' id lists, at its
+    /// constructor where the alias files make it scan the totals (`at_open`), else at its first
+    /// use of the list (a read of a sequence's Seq-ids or headers, a lookup of a Seq-id, a request
+    /// of OIDs). Probes O4-5 and O4-6 of line RG-F3.
+    pub fn reopen_cerr(&self) -> ReopenCerr<'_> {
+        ReopenCerr {
+            lines: &self.alias_cerr,
+            at_open: self.alias_scanned || self.oid_list_fails_scan,
+        }
     }
 
     /// The lines of `alias_cerr` the first time, none after.

@@ -10286,8 +10286,9 @@ enum LoadBeforeStop {
 }
 
 /// The most distinct Seq-align ids that NCBI's prefetch loads in one map of Seq-id handles
-/// (`CScope_Impl::GetBioseqHandles`, cited at [`load_before_stop`]).
-const PREFETCH_ONE_MAP_IDS: usize = 200;
+/// (`CScope_Impl::GetBioseqHandles`, cited at [`load_before_stop`]; the walk's pieces,
+/// `report::db_subject::PASS_ONE_PIECE_IDS`).
+const PREFETCH_ONE_MAP_IDS: usize = crate::report::db_subject::PASS_ONE_PIECE_IDS;
 
 /// The key of the Seq-id handle of the Seq-align id of `subject` in NCBI's map of a batch's loads:
 /// its position among handles of different `m_Packed` (`seqid::mask_handle::mask_handle_order`)

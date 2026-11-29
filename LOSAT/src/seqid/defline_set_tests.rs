@@ -106,6 +106,86 @@ fn object_id_strings_are_typed_as_ncbis_get_id_type() {
     assert_eq!(object_id_number(&ObjectId::Id(-3)), Some(-3));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+// Line DBID ord-hold: `CSortableSeq_id` orders `general` ids by the parts of their database and
+// tag (numbers first and by value, texts by bytes, a shorter list first), other ids as
+// `CompareOrdered`.
+#[test]
+fn compare_sortable_orders_general_ids_by_parts() {
+    use std::cmp::Ordering;
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let text = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    let cmp = |a: &ParsedSeqId, b: &ParsedSeqId| compare_sortable(a, b);
+    // Numbers by value (`CompareOrdered` compares the texts "a.10" and "a.9" by bytes).
+    let a9 = general("db", text("a.9"));
+    let a10 = general("db", text("a.10"));
+    assert_eq!(cmp(&a9, &a10), Some(Ordering::Less));
+    assert_eq!(compare_ordered(&a9, &a10), Some(Ordering::Greater));
+    // A number before a text; a shorter list first; empty parts dropped.
+    assert_eq!(
+        cmp(&general("db", ObjectId::Id(7)), &general("db", text("x"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("db", text("a")), &general("db", text("a.1"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("db", text("a..1")), &general("db", text("a.1."))),
+        Some(Ordering::Equal)
+    );
+    // "01" and 1 are one part: different ids, one place (a tie of the sort).
+    assert_eq!(
+        cmp(&general("db", text("01")), &general("db", ObjectId::Id(1))),
+        Some(Ordering::Equal)
+    );
+    // Texts by bytes (case counts); a database of digits is a number.
+    assert_eq!(
+        cmp(&general("DB", text("x")), &general("db", text("a"))),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(&general("10", text("x")), &general("9", text("x"))),
+        Some(Ordering::Greater)
+    );
+    // A negative `int` tag is a large unsigned number.
+    assert_eq!(
+        cmp(
+            &general("db", ObjectId::Id(-1)),
+            &general("db", text("x.1"))
+        ),
+        Some(Ordering::Less)
+    );
+    assert_eq!(
+        cmp(
+            &general("db", ObjectId::Id(-1)),
+            &general("db", ObjectId::Id(5))
+        ),
+        Some(Ordering::Greater)
+    );
+    // Other ids as `CompareOrdered`.
+    let gb = |acc: &str| {
+        ParsedSeqId::Genbank(TextseqId {
+            accession: Some(acc.as_bytes().to_vec()),
+            version: Some(1),
+            ..TextseqId::default()
+        })
+    };
+    assert_eq!(
+        cmp(&gb("ZZ000001"), &gb("AA000900")),
+        Some(Ordering::Greater)
+    );
+    assert_eq!(
+        cmp(&gb("AA000001"), &general("db", text("x"))),
+        compare_ordered(&gb("AA000001"), &general("db", text("x")))
+    );
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:486-522
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
 // NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:145-161

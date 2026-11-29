@@ -908,6 +908,59 @@ pub(crate) fn compare_ordered(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::c
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:46-140
+// NCBI reference (598d8ae6): c++/include/objmgr/impl/seq_id_sort.hpp:66-103
+/// `CSortableSeq_id`'s order (`operator<`), by which `CScope_Impl::GetBioseqHandles` sorts the
+/// ids of a prefetch of more than 200 before it loads them in pieces
+/// (`report::db_subject::ScopeWalk::bulk`): two `general` ids by the parts of their database and
+/// tag ([`sortable_parts`]); any other pair as [`compare_ordered`] (`None` where that falls to
+/// addresses).
+pub(crate) fn compare_sortable(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::cmp::Ordering> {
+    match (a, b) {
+        (ParsedSeqId::General(x), ParsedSeqId::General(y)) => {
+            Some(sortable_parts(x).cmp(&sortable_parts(y)))
+        }
+        _ => compare_ordered(a, b),
+    }
+}
+
+/// A part of a `general` id in `CSortableSeq_id` (`SIdPart`): a number (a text of digits only,
+/// also an empty one, as NCBI reads it into an unsigned 64-bit number) sorts before a text; numbers
+/// by value, texts by their bytes.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum SortablePart<'a> {
+    Number(u64),
+    Text(&'a [u8]),
+}
+
+impl<'a> SortablePart<'a> {
+    fn of(text: &'a [u8]) -> Self {
+        if text.iter().all(u8::is_ascii_digit) {
+            SortablePart::Number(text.iter().fold(0u64, |value, &digit| {
+                value.wrapping_mul(10).wrapping_add(u64::from(digit - b'0'))
+            }))
+        } else {
+            SortablePart::Text(text)
+        }
+    }
+}
+
+/// The parts of a `general` id in `CSortableSeq_id`: its database, then its tag, a number (an
+/// `int` tag as an unsigned 64-bit number) or the texts between its dots (empty ones dropped); a
+/// list that is a start of another sorts first.
+fn sortable_parts(tag: &Dbtag) -> Vec<SortablePart<'_>> {
+    let mut parts = vec![SortablePart::of(&tag.db)];
+    match &tag.tag {
+        ObjectId::Id(id) => parts.push(SortablePart::Number(i64::from(*id) as u64)),
+        ObjectId::Str(text) => parts.extend(
+            text.split(|&byte| byte == b'.')
+                .filter(|part| !part.is_empty())
+                .map(SortablePart::of),
+        ),
+    }
+    parts
+}
+
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).
 fn cmp_nocase(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.iter()

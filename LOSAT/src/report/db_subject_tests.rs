@@ -4766,3 +4766,79 @@ fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
     );
     assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3340-3368
+// Line DBID ord-hold (`R/ad43/ordh/big260`, `big150`): a prefetch of more than 200 Seq-align ids
+// resolves pieces of 100 in `CSortableSeq_id` order (accession text), each in `CSeq_id_Handle`'s
+// order (packed number). H (`gb|AA000900.1|`, whose second line holds `gb|ZZ000001.1|`) is in the
+// first piece and S1 (`gb|ZZ000001.1|`) in the last: H's blob registers S1's handle before S1's
+// piece asks the loader, so S1's id gives H by its second line. With 150 fillers the pass is one
+// map, where S1's packed number 1 comes before H's 900 and its own blob answers.
+#[test]
+fn a_prefetch_of_more_than_200_ids_resolves_pieces_in_sortable_order() {
+    for (fill, holder) in [(260, true), (150, false)] {
+        let s1 = sequence(vec![gb("ZZ000001", 1)], 0);
+        let h = lines(vec![vec![gb("AA000900", 1)], vec![gb("ZZ000001", 1)]])
+            .in_database(DbSequence::of_unrestricted(1));
+        let fillers: Vec<ParsedSubject> = (0..fill)
+            .map(|i| sequence(vec![gb(&format!("AB{:06}", 100 + i), 1)], 2 + i))
+            .collect();
+        let mut subjects = vec![(0, &s1), (1, &h)];
+        subjects.extend(
+            fillers
+                .iter()
+                .enumerate()
+                .map(|(index, subject)| (2 + index, subject)),
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        let answers = walk.bulk(subjects);
+        let want = if holder {
+            shown_at(1, ShownBy::Holder, 1)
+        } else {
+            HitLoad::Loaded
+        };
+        assert_eq!(answers[&0], want, "fillers {fill}");
+        assert_eq!(answers[&1], HitLoad::Loaded, "fillers {fill}");
+    }
+}
+
+// Line DBID ord-hold: two different handles that `CSortableSeq_id` does not order (`gnl|db|01`
+// and `gnl|db|1`, one number) at the end of a piece go to either piece as NCBI's sort falls, so
+// the two pieces are one group in an order that LOSAT does not know: where one of the group's
+// blobs registers another's handle, `ShownBy::Order`.
+#[test]
+fn a_tie_of_the_sortable_order_at_a_piece_end_joins_the_pieces() {
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let text = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    // 99 fillers `gnl|db|0.<i>` before (parts db, 0, i), then the tie (db, 1), then 120 fillers
+    // `gnl|db|z<i>` (a text after every number): the tie is at places 99 and 100.
+    let before: Vec<ParsedSubject> = (0..99)
+        .map(|i| sequence(vec![general("db", text(&format!("0.{i}")))], 10 + i))
+        .collect();
+    let after: Vec<ParsedSubject> = (0..120)
+        .map(|i| sequence(vec![general("db", text(&format!("z{i:03}")))], 200 + i))
+        .collect();
+    let t0 = sequence(vec![general("db", text("01"))], 0);
+    // T1's second line holds a filler of the second piece, Z's id `gnl|db|z005`.
+    let t1 = lines(vec![
+        vec![general("db", ObjectId::Id(1))],
+        vec![general("db", text("z005"))],
+    ])
+    .in_database(DbSequence::of_unrestricted(1));
+    let mut subjects = vec![(0, &t0), (1, &t1)];
+    subjects.extend(before.iter().enumerate().map(|(i, s)| (10 + i, s)));
+    subjects.extend(after.iter().enumerate().map(|(i, s)| (200 + i, s)));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let answers = walk.bulk(subjects);
+    match answers[&205] {
+        HitLoad::Shown(shown) => assert_eq!(shown.by(), ShownBy::Order),
+        other => panic!("z005 gives {other:?}"),
+    }
+    // A filler of the first piece, which no blob holds, gives its own.
+    assert_eq!(answers[&10], HitLoad::Loaded);
+}

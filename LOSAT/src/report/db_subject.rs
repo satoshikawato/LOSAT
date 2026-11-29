@@ -264,6 +264,91 @@ pub struct ScopeResolution {
 /// small keys. Two handles share a key with a chance below 2^-100 per pair.
 type HandleKey = u128;
 
+/// A subject of a batch's prefetch ([`ScopeWalk::bulk`]): its place in NCBI's pass (the piece,
+/// then its handle's order in the piece, [`pass_places`]), its handle, its key and the subject.
+type BulkEntry<'p> = ((u32, u64), Option<HandleKey>, usize, &'p ParsedSubject);
+
+/// The most Seq-align ids that NCBI's prefetch resolves in one pass; with more it sorts them by
+/// `CSortableSeq_id` and resolves pieces of [`PASS_PIECE`] ([`pass_places`]).
+pub(crate) const PASS_ONE_PIECE_IDS: usize = 200;
+
+/// The ids of each piece of a pass of more than [`PASS_ONE_PIECE_IDS`], but the last, which takes
+/// what remains where that is at most [`PASS_LAST_PIECE`].
+const PASS_PIECE: usize = 100;
+
+/// See [`PASS_PIECE`].
+const PASS_LAST_PIECE: usize = 150;
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3299, 3340-3368
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_id_sort.cpp:144-163
+// NCBI's prefetch (`GetBioseqHandles`) sorts the batch's ids by `CSortableSeq_id` and keeps one of
+// equal handles; with more than 200 it resolves pieces of 100 in that order (the last piece takes
+// what remains where at most 150 do), each piece through one map of `CSeq_id_Handle`'s order, so
+// a blob of an earlier piece registers a later piece's handles before that piece asks the loader
+// (line DBID ord-hold, `R/ad43/ordh/big260`: NCBI gives the holder of `gb|ZZ000001.1|`, whose own
+// handle comes first in `CSeq_id_Handle`'s order).
+/// Sets the place of each subject of a batch's prefetch, `keyed` (each with its handle's order in
+/// the place's second field), in NCBI's pass: one piece where the batch has at most
+/// [`PASS_ONE_PIECE_IDS`] distinct handles; else the piece of its handle in their
+/// `CSortableSeq_id` order (`seqid::defline_set::compare_sortable`). Where that order does not
+/// decide which of two handles comes first at a piece's end (a tie of the sort, which NCBI's
+/// `std::sort` puts either way), and where LOSAT does not know how many ids NCBI's pass has (a
+/// Seq-align id without a handle that LOSAT knows: NCBI makes one for each Seq-align of a text id
+/// with neither accession nor name), the pieces that LOSAT cannot tell apart are one place: their
+/// subjects are one group in an order that LOSAT does not know (`ScopeWalk::bulk_ties`).
+fn pass_places(keyed: &mut [BulkEntry<'_>]) {
+    let mut ids: Vec<(HandleKey, &ParsedSeqId)> = keyed
+        .iter()
+        .filter_map(|&(_, handle, _, subject)| Some((handle?, &subject.alignment_id)))
+        .collect();
+    ids.sort_unstable_by_key(|&(handle, _)| handle);
+    ids.dedup_by_key(|&mut (handle, _)| handle);
+    let unnamed = keyed.iter().any(|&(_, handle, _, _)| handle.is_none());
+    if unnamed {
+        for entry in keyed.iter_mut() {
+            entry.0 = (0, 0);
+        }
+        return;
+    }
+    if ids.len() <= PASS_ONE_PIECE_IDS {
+        return;
+    }
+    let sortable = |a: &ParsedSeqId, b: &ParsedSeqId| {
+        crate::seqid::defline_set::compare_sortable(a, b).unwrap_or(std::cmp::Ordering::Equal)
+    };
+    ids.sort_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
+    // The pieces (start of each, and whether LOSAT knows their order inside).
+    let mut pieces: Vec<(usize, bool)> = Vec::new();
+    let mut pos = 0;
+    while pos < ids.len() {
+        let rest = ids.len() - pos;
+        let count = if rest > PASS_LAST_PIECE {
+            PASS_PIECE
+        } else {
+            rest
+        };
+        let tie = pos > 0 && sortable(ids[pos - 1].1, ids[pos].1) != std::cmp::Ordering::Less;
+        match pieces.last_mut() {
+            Some(last) if tie => last.1 = false,
+            _ => pieces.push((pos, true)),
+        }
+        pos += count;
+    }
+    let mut piece_of: rustc_hash::FxHashMap<HandleKey, (u32, bool)> = Default::default();
+    for (index, &(start, ordered)) in pieces.iter().enumerate() {
+        let end = pieces.get(index + 1).map_or(ids.len(), |next| next.0);
+        let piece = u32::try_from(index).unwrap_or(u32::MAX);
+        for &(handle, _) in &ids[start..end] {
+            piece_of.insert(handle, (piece, ordered));
+        }
+    }
+    for entry in keyed.iter_mut() {
+        if let Some(&(piece, ordered)) = entry.1.and_then(|handle| piece_of.get(&handle)) {
+            entry.0 = (piece, if ordered { entry.0 .1 } else { 0 });
+        }
+    }
+}
+
 /// [`HandleKey`] of the handle of `id`; `None` for an id that no handle holds again (a
 /// Textseq-id with neither accession nor name) or whose handle depends on a tree's state (a
 /// `giim` id, which NCBI's handles never take for another).
@@ -2748,7 +2833,8 @@ impl ScopeWalk {
     }
 
     /// The prefetch of a batch whose reported subjects are `subjects` (key and parsed record, in
-    /// any order): each Seq-align id resolved once, in `CSeq_id_Handle`'s order ([`IdKeys`]), by
+    /// any order): each Seq-align id resolved once, in NCBI's pass order ([`pass_places`]: in
+    /// `CSeq_id_Handle`'s order, [`IdKeys`], within each piece of a pass of more than 200 ids), by
     /// the cache, then the loader with the registrations of the ids before it, then the lookup
     /// ([`ScopeWalk`]); where two different handles have the same place in that order and the
     /// order decides what one of them gives (another's blob registers its handle),
@@ -2758,21 +2844,22 @@ impl ScopeWalk {
         &mut self,
         subjects: impl IntoIterator<Item = (usize, &'p ParsedSubject)>,
     ) -> std::collections::HashMap<usize, HitLoad> {
-        let mut keyed: Vec<(u64, Option<HandleKey>, usize, &ParsedSubject)> = subjects
+        let mut keyed: Vec<BulkEntry<'_>> = subjects
             .into_iter()
             .map(|(key, subject)| {
                 let (handle, order) = subject.id_handle_order();
-                (order, handle, key, subject)
+                ((0, order), handle, key, subject)
             })
             .collect();
-        keyed.sort_unstable_by_key(|&(order, _, key, _)| (order, key));
+        pass_places(&mut keyed);
+        keyed.sort_unstable_by_key(|&(place, _, key, _)| (place, key));
         self.bulk_sorted(&keyed)
     }
 
     /// Non-generic core of [`ScopeWalk::bulk`] over pre-keyed, sorted subjects.
     fn bulk_sorted(
         &mut self,
-        keyed: &[(u64, Option<HandleKey>, usize, &ParsedSubject)],
+        keyed: &[BulkEntry<'_>],
     ) -> std::collections::HashMap<usize, HitLoad> {
         let mut answers = std::collections::HashMap::with_capacity(keyed.len());
         let mut at = 0;
@@ -3138,7 +3225,7 @@ impl ScopeWalk {
     /// per-item clones of the walk state.
     fn bulk_ties(
         &mut self,
-        group: &[(u64, Option<HandleKey>, usize, &ParsedSubject)],
+        group: &[BulkEntry<'_>],
         answers: &mut std::collections::HashMap<usize, HitLoad>,
     ) {
         // Target handles that are not yet cached in this scope: only uses touching one of these

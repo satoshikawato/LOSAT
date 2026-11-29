@@ -11153,8 +11153,11 @@ pub(crate) fn prefetch_reads(
 /// texts; the texts are `prefetch_messages`'s), and where NCBI's places give another sequence for
 /// its Seq-align id at the prefetch (`load`, `HitLoad::Shown`: `report::db_subject::ScopeWalk`)
 /// with `taxdb.bti` on the search path, a sequence whose taxonomy texts can differ from the
-/// subject's (`lookup_texts_differ`; any where LOSAT does not name it). A lookup that fails is not
-/// refused: the batch's prefetch writes its warning ([`batch_prefetch`]).
+/// subject's (`lookup_texts_differ`; any where LOSAT does not name it). The holder that the
+/// subject's own lookup gives first (`ParsedSubject::lookup_gives_holder`) is the prefetch's read
+/// of that lookup ([`prefetch_reads`], whose texts are `prefetch_messages`'s), as before line DBID
+/// hr-2a's review 3 M2 answered it `HitLoad::Shown`. A lookup that fails is not refused: the
+/// batch's prefetch writes its warning ([`batch_prefetch`]).
 pub(crate) fn check_prefetched_parsed(
     db: &SeqDb,
     subject: &crate::report::db_subject::ParsedSubject,
@@ -11163,7 +11166,12 @@ pub(crate) fn check_prefetched_parsed(
     seen_by_scope: bool,
     program: &str,
 ) -> Result<()> {
-    if let crate::report::db_subject::HitLoad::Shown(shown) = load {
+    let shown = match load {
+        crate::report::db_subject::HitLoad::Shown(shown) => Some(shown),
+        _ => None,
+    };
+    let by_lookup = |holder| subject.lookup_gives_holder(holder);
+    if let Some(shown) = shown.filter(|shown| !shown.holder().is_some_and(by_lookup)) {
         // The holder's blob is loaded by the id: where no line of it holds the id as
         // `GetBioseqNoData`'s filter takes it, NCBI's prefetch stops (`other_bioseq`); else the
         // prefetch looks its taxids up instead.

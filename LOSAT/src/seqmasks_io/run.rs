@@ -6,6 +6,7 @@
 
 use crate::ncbi_app::files::{ends_like_sigpipe, OutputFile};
 use crate::ncbi_app::Diag;
+use crate::report::ostream::close_failure_posts;
 
 use super::fasta_reader::ios_failure_what;
 use super::writer::{writes_serial_objects, MaskWriter, WriteError};
@@ -95,20 +96,61 @@ pub(crate) fn serial_write_failure<F: RunFailure>(
         Err(_) => true,
     };
     if bad {
-        return Err(F::refused(unsupported(
-            &format!(
-                "a failed write of the -outfmt {outfmt} output (NCBI's serial stream reports it)"
-            ),
-            program,
-        )));
+        return Err(F::refused(serial_refusal(outfmt, program)));
+    }
+    Ok(())
+}
+
+/// LOSAT's refusal of a failed write of the `-outfmt` `outfmt` output in `program`.
+fn serial_refusal(outfmt: &str, program: &str) -> String {
+    unsupported(
+        &format!("a failed write of the -outfmt {outfmt} output (NCBI's serial stream reports it)"),
+        program,
+    )
+}
+
+/// The size of the first buffer of NCBI's serial stream (`KInitialBufferSize`): an object of fewer
+/// bytes reaches the file in the flush of the stream's `Close` only.
+const SERIAL_FIRST_BUFFER: usize = 4096;
+
+// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:317-354
+// NCBI reference (598d8ae6): c++/src/util/strbuffer.cpp:46, :783-790
+/// The end of the serial stream to which the writer wrote its object of `length` bytes
+/// (`MaskWriter::finish`) as the run's failure left NCBI's `Run`: the writer's destructor runs
+/// as the exception leaves the block, before the failure is reported. Where a write of `out`
+/// failed (`-out /dev/full`), `~CObjectOStream`'s `Close` posts the failed flush of an object
+/// that its first buffer holds (`report::ostream::close_failure_posts`; the masking programs'
+/// posts have no prefix); a larger object fails a write inside NCBI's destructor, which aborts:
+/// LOSAT's refusal.
+fn closed_object<F: RunFailure>(
+    out: &OutputFile<'_>,
+    length: usize,
+    diag: &mut Diag,
+    outfmt: &str,
+    program: &str,
+) -> Result<(), F> {
+    let bad = match out.bad() {
+        Ok(bad) => bad,
+        Err(error) if ends_like_sigpipe(&error) => return Err(F::closed_pipe()),
+        Err(_) => true,
+    };
+    if !bad {
+        return Ok(());
+    }
+    if length >= SERIAL_FIRST_BUFFER {
+        return Err(F::refused(serial_refusal(outfmt, program)));
+    }
+    for line in close_failure_posts("", length) {
+        diag.write_text(&line);
     }
     Ok(())
 }
 
 /// The end of the run whose masking ended with `result`: the writer writes its object (a
 /// `maskinfo_*` writer's destructor writes it also when an exception leaves NCBI's `Run`)
-/// unless the run stopped writing; then the failure, or the serial stream's report of a failed
-/// write. The diagnostics of a failure come after NCBI's writes of the output (`Diag`'s tie; a
+/// unless the run stopped writing; then, for a failure, the serial stream's posts of a failed
+/// write of that object (`closed_object`) and the failure, else the serial stream's report of a
+/// failed write. The diagnostics of a failure come after NCBI's writes of the output (`Diag`'s tie; a
 /// closed pipe ends the run there, without them), and the stream ends after the run
 /// (`OpenFiles::finish_streams`).
 pub(crate) fn finish<F: RunFailure>(
@@ -119,13 +161,18 @@ pub(crate) fn finish<F: RunFailure>(
     outfmt: &str,
     program: &str,
 ) -> Result<(), F> {
+    let mut object = None;
     if !matches!(&result, Err(failure) if failure.stops_writing()) {
-        if let Err(error) = writer.finish(out, diag) {
-            result = Err(write_failure(error, program));
+        match writer.finish(out, diag) {
+            Ok(length) => object = length,
+            Err(error) => result = Err(write_failure(error, program)),
         }
     }
     if out.closed() {
         return Err(F::closed_pipe());
+    }
+    if let (Err(_), Some(length)) = (&result, object) {
+        closed_object(out, length, diag, outfmt, program)?;
     }
     result?;
     serial_write_failure(out, outfmt, program)

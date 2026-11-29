@@ -198,23 +198,24 @@ impl MaskWriter {
     /// (`x_ConsolidateListOfMasks`, :108-136, moves the Seq-loc of each list into one list and
     /// sets its `more` to false.)
     /// (`m_OutputFormat` `eSerial_None`, the format `interval`, writes nothing either.)
+    /// The length of the object written, `None` for a writer that writes none.
     pub(crate) fn finish(
         self,
         out: &mut dyn ReportWrite,
         diag: &mut Diag,
-    ) -> Result<(), WriteError> {
+    ) -> Result<Option<usize>, WriteError> {
         let MaskWriter::MaskInfo(writer) = self else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(serial) = writer.serial else {
-            return Ok(());
+            return Ok(None);
         };
         let mut bytes = Vec::new();
         write_document(serial, &Document::MaskInfo(&writer), &mut bytes, out, diag)?;
         // The object stream's buffer, then its `Close`'s flush of the stream.
         out.write_all(&bytes)?;
         out.ncbi_flush()?;
-        Ok(())
+        Ok(Some(bytes.len()))
     }
 }
 

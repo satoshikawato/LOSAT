@@ -310,7 +310,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
             (&n1, &n2),
             Some(
                 "LOSAT query/options error: expect value or cutoff score must be greater than \
-                 zero\nPlease refer to the LOSAT user manual.",
+                 zero\nPlease refer to the LOSAT user manual.\n",
             ),
             vec![row(
                 "L",
@@ -346,7 +346,7 @@ fn a_strategy_file_on_the_log_s_file_is_the_command_lines_file() {
             (&protein, &proteins),
             Some(
                 "LOSAT query/options error: save_pssm_after_last_round option requires out_pssm \
-                 or out_ascii_pssm\nPlease refer to the LOSAT user manual.",
+                 or out_ascii_pssm\nPlease refer to the LOSAT user manual.\n",
             ),
             vec![row("X", "export_search_strategy", EMPTY)],
             format!("{START_POST_TEXT}{examining}"),

@@ -1742,6 +1742,13 @@ impl SeqDb {
         self.take_all_cerr()
     }
 
+    /// The lines that one build of this database's OID list writes, taken or not: those that
+    /// another `CSeqDB` of the same name writes again when it builds its own (makeblastdb's copy of
+    /// `-input_type blastdb` reads the input through a second one).
+    pub fn oid_list_cerr(&self) -> &[Vec<u8>] {
+        &self.alias_cerr
+    }
+
     /// The lines of `alias_cerr` the first time, none after.
     fn take_all_cerr(&self) -> Vec<Vec<u8>> {
         if self

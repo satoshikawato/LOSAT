@@ -727,6 +727,9 @@ fn verify_input_files(
 /// database's date (`None` where the platform has no clock), `platform` the
 /// platform whose makeblastdb the files follow ([`Platform::host`] for a build).
 ///
+/// `cerr` is the standard error stream itself where it is not `err` (under `-logfile`): the lines
+/// of the reader's opens of `-input_type blastdb` go there.
+///
 /// `logfile_error` is the error of a `-logfile` that could not be opened, raised where
 /// makeblastdb opens the file. `end_messages` gets the messages of `~CBuildDatabase` (no
 /// sequence matched a mask, `-taxid_map` matched no sequence), which makeblastdb posts after
@@ -746,6 +749,7 @@ fn build_database_with_log(
     out: &mut dyn Write,
     cout: Option<&mut dyn Write>,
     err: &mut dyn Write,
+    mut cerr: Option<&mut dyn Write>,
     logfile_error: Option<MakedbError>,
     end_messages: &mut Vec<Vec<u8>>,
     files: &OpenFiles,
@@ -796,7 +800,13 @@ fn build_database_with_log(
     }
     let title = match args.title.as_deref() {
         Some(title) => crate::utils::os_bytes::os_str_bytes(title).into_owned(),
-        None if blastdb_input => input_database_title(&input_bytes, is_protein, registry_blastdb)?,
+        None if blastdb_input => input_database_title(
+            &input_bytes,
+            is_protein,
+            registry_blastdb,
+            cerr.as_deref_mut(),
+            err,
+        )?,
         None => input_bytes.as_ref().to_vec(),
     };
     if title == b"-" {
@@ -916,6 +926,7 @@ fn build_database_with_log(
             registry_blastdb,
             randomize,
             err,
+            cerr,
         )
     } else if names.is_empty() {
         let what = if asn_format.is_some() {
@@ -973,11 +984,13 @@ fn build_database_with_log(
 // The names are split as the reader splits a list; with no name at all NCBI opens the first of
 // none, which LOSAT refuses.
 /// The title of `-input_type blastdb` without `-title`: the title of the one database `input`
-/// names (`GetTitle`).
+/// names (`GetTitle`). The lines of its open go to the standard error stream (`cerr_lines`).
 fn input_database_title(
     input: &[u8],
     is_protein: bool,
     registry_blastdb: Option<&[u8]>,
+    cerr: Option<&mut dyn Write>,
+    err: &mut dyn Write,
 ) -> Result<Vec<u8>, MakedbError> {
     let names = split_quoted(input);
     if names.len() > 1 {
@@ -990,8 +1003,31 @@ fn input_database_title(
         ));
     };
     let search = SearchPath::from_environment(registry_blastdb);
-    let db = SeqDb::open_in(name, seq_type(is_protein), &search).map_err(input_error)?;
-    Ok(db.title().to_vec())
+    let mut lines = Vec::new();
+    let db = SeqDb::open_in_cerr(name, seq_type(is_protein), &search, &mut lines);
+    cerr_lines(cerr, err, &lines);
+    Ok(db.map_err(input_error)?.title().to_vec())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1059-1120
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1185-1187
+// Each `CSeqDB` of the input writes the lines of the alias files' id lists when it builds its OID
+// list: the title's and each name's check in their constructors (where they scan the totals),
+// the input of the leaf taxids and the raw source's own (`CSeqDBExpert`) in theirs or at their
+// first request of OIDs (probe O4-4 of line RG-F3: 4 lines of one name whose alias file scans,
+// 2 where `NSEQ` and `LENGTH` cover it). They go to the standard error stream itself, which
+// `-logfile` does not take.
+/// Writes `lines` (the lines of the reader's opens, [`SeqDb::take_cerr`]) to the standard error
+/// stream: `cerr` under `-logfile`, else `err`.
+fn cerr_lines(cerr: Option<&mut dyn Write>, err: &mut dyn Write, lines: &[Vec<u8>]) {
+    let stream: &mut dyn Write = match cerr {
+        Some(cerr) => cerr,
+        None => err,
+    };
+    for line in lines {
+        let _ = stream.write_all(line);
+    }
+    let _ = stream.flush();
 }
 
 fn seq_type(is_protein: bool) -> SeqType {
@@ -1015,7 +1051,8 @@ fn seq_type(is_protein: bool) -> SeqType {
 // open, and `build_database_with_log` closes it after the messages, as makeblastdb's
 // destructors do. LOSAT's refusals and its own errors end the build and remove its files.
 /// `x_ProcessInputData` for `-input_type blastdb`, then `EndBuild` and the metadata file
-/// (`open_new_database`); `randomize` is the seed of `-randomize`.
+/// (`open_new_database`); `randomize` is the seed of `-randomize`. The lines of the reader's opens
+/// go to `cerr` (`cerr_lines`).
 #[allow(clippy::too_many_arguments)]
 fn copy_input_databases(
     db: &mut BuildDatabase<'_>,
@@ -1025,11 +1062,15 @@ fn copy_input_databases(
     registry_blastdb: Option<&[u8]>,
     randomize: Option<u32>,
     err: &mut dyn Write,
+    mut cerr: Option<&mut dyn Write>,
 ) -> Result<(), MakedbError> {
     let seqtype = seq_type(is_protein);
     let search = SearchPath::from_environment(registry_blastdb);
     for &name in names {
-        match SeqDb::open_in(name, seqtype, &search) {
+        let mut lines = Vec::new();
+        let opened = SeqDb::open_in_cerr(name, seqtype, &search, &mut lines);
+        cerr_lines(cerr.as_deref_mut(), err, &lines);
+        match opened {
             Ok(_) => {}
             Err(error) if error.ncbi_message().is_some() => {
                 let _ = err.write_all(
@@ -1049,12 +1090,19 @@ fn copy_input_databases(
             "No valid input FASTA file or BLAST db is found.",
         ));
     }
-    let input = SeqDb::open_in(&combine_and_quote(names), seqtype, &search).map_err(input_error)?;
+    let mut lines = Vec::new();
+    let input = SeqDb::open_in_cerr(&combine_and_quote(names), seqtype, &search, &mut lines);
+    cerr_lines(cerr.as_deref_mut(), err, &lines);
+    let input = input.map_err(input_error)?;
+    // The walk of the leaf taxids requests the OIDs first; the raw source's own `CSeqDB` builds
+    // the list again (`SeqDb::oid_list_cerr`).
+    cerr_lines(cerr.as_deref_mut(), err, &input.take_search_cerr());
     let leafs = {
         let mut warn = warn_to(err);
         scan_leaf_tax_ids(&input, &mut warn, db.utf8_once())
     };
     db.set_leaf_tax_ids(leafs.map_err(raw_copy_error)?)?;
+    cerr_lines(cerr, err, input.oid_list_cerr());
     let mut source = RawSeqDbSource::new(&input, db, randomize).map_err(raw_copy_error)?;
     let copied = {
         let mut warn = warn_to(err);
@@ -1587,6 +1635,7 @@ pub(crate) fn run_in(
                 None,
                 err,
                 None,
+                None,
                 &mut end_messages,
                 files,
             );
@@ -1604,6 +1653,7 @@ pub(crate) fn run_in(
                 out,
                 None,
                 err,
+                None,
                 None,
                 &mut end_messages,
                 files,
@@ -1666,6 +1716,7 @@ pub(crate) fn run_in(
                 &mut log,
                 Some(&mut Shared(&out)),
                 &mut diag,
+                Some(&mut Shared(&err)),
                 None,
                 &mut end_messages,
                 files,
@@ -1685,6 +1736,7 @@ pub(crate) fn run_in(
                 &mut Shared(&out),
                 None,
                 &mut diag,
+                Some(&mut Shared(&err)),
                 Some(error),
                 &mut end_messages,
                 files,

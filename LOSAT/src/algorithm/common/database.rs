@@ -3142,7 +3142,7 @@ impl<'a> HeaderReader<'a> {
         subject: &crate::report::db_subject::ParsedSubject,
         ordinal: u32,
     ) -> crate::report::db_subject::ScopeResolution {
-        use crate::report::db_subject::{FoundInstead, ScopeResolution};
+        use crate::report::db_subject::{FoundInstead, GivenBuild, ScopeResolution};
         let giim = matches!(subject.alignment_id(), crate::seqid::ParsedSeqId::Giim(_));
         let mut resolution = ScopeResolution::default();
         if giim && !self.db.is_version5() {
@@ -3219,11 +3219,14 @@ impl<'a> HeaderReader<'a> {
                             let read = other_bioseq(&set, other, subject);
                             if read.is_some_and(|read| read.throws) {
                                 match self.given_length(other) {
-                                    Ok(length) => resolution.gives_throws = Some(length),
+                                    Ok(length) => {
+                                        resolution.gives_build = GivenBuild::Throws(length);
+                                    }
                                     Err(error) => return failed(resolution, error),
                                 }
+                            } else if read.is_some_and(|read| read.bioseq) {
+                                resolution.gives_build = GivenBuild::Bioseq;
                             }
-                            resolution.gives_bioseq = read.is_some_and(|read| read.bioseq);
                         }
                         Some(FoundInstead::Sequence(sequence))
                     }
@@ -3241,7 +3244,7 @@ impl<'a> HeaderReader<'a> {
     /// The length of the sequence `ordinal` that the lookup of a Seq-align id gives
     /// (`GetSequenceLength`: `GetSeqLength` of the OID that `SeqidToOid` gives), in the database's
     /// letters: residues of a protein, bases of a nucleotide (read from the index, and for a
-    /// nucleotide the last byte of its packed bases; `ScopeResolution::gives_throws`).
+    /// nucleotide the last byte of its packed bases; `GivenBuild::Throws`).
     fn given_length(&self, ordinal: u32) -> std::result::Result<usize, SeqDbError> {
         match self.db.seqtype() {
             SeqType::Protein => self

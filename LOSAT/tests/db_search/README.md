@@ -3106,4 +3106,12 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `la_nq_r2.fna` (seven queries: letters 0-150 of `multidb/slnH`'s holder, then letters 120-400 of `multidb/nP`'s
   `ref|NM_100001.1|` on either strand with a deletion, an insertion or both; the first or the second has the id
   `ref|NM_100001.1|`; with `multidb/nP multidb/slnH`) and `la_tq_r2.faa` (the frame 1 translations of `la_nq_r2.fna`, `*` as `X`) give a held subject whose Seq-align id a query of the batch has (rows `db.hr2.*.qs.*` and
-  `db.hr2.bp.zpA.qs.6`, probe L-a of line DBID hr-2a: NCBI writes the query's record).
+  `db.hr2.bp.zpA.qs.6`, probe L-a of line DBID hr-2a: NCBI writes the query's record). `aHg` (from `aHg.fa`:
+  `gi|7003|ref|XP_700013.1| ^A ref|NP_100001.1|`, `aH3` (`ref|XP_700003.1| ^A ref|NP_100001.1|`) and `aH2`
+  (`ref|XP_700001.1| ^A ref|NP_100001.1|`) hold `multidb/pP`'s `ref|NP_100001.1|` on their second line and sort before it,
+  so its lookup gives them first: `aHg` and `aH3` are `pP`'s letters with 30 more, `aH2` other letters; `llnH2`
+  (`ref|XM_700001.1| ^A ref|NM_100001.1|`, the letters of `multidb/slnH`) holds `multidb/nP`'s `ref|NM_100001.1|`;
+  `nqh_2.fna` is `aH2`'s letters and `multidb/pq_2.faa` back-translated, `nq_LG.fna` five queries on `nP` and `llnH2`'s letters. They give a
+  holder that the lookup gives first and that `m_Ids` already holds for the subject's id (rows `db.hr2.*.aH*.*`,
+  `db.hr2.mb.lnH2.b1.6`, `db.hr2.ps.aHg.6`; review hr2br of line DBID hr-2a, H1: NCBI writes the holder's line that holds
+  the id).

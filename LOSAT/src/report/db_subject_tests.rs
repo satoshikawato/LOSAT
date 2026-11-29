@@ -5503,6 +5503,7 @@ fn a_read_of_the_length_alone_finds_the_lookups_sequence_where_nothing_was_loade
     let t = t_lines.in_database(seq(3)).resolved(ScopeResolution {
         found: Some(FoundInstead::Sequence(seq(0))),
         gives: Some(seq(0)),
+        gives_build: GivenBuild::Bioseq,
         gives_keys: Some(o_keys),
         ..Default::default()
     });

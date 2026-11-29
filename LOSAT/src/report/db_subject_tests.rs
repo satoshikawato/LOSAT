@@ -4934,6 +4934,29 @@ fn an_unsure_own_registrant_names_another_holder_in_the_words_alone() {
     assert_eq!(walk.load(&a), shown_named(1));
 }
 
+// The sequence that a refusal's words name rides in the holder's field (a `HitLoad` of 16 bytes,
+// line DBID's report of 2026-11-29: the prefetch's answers hold one per subject): only where the
+// load names no holder, and a named holder is the sequence that the words name.
+#[test]
+fn the_sequence_that_the_words_name_is_kept_only_beside_no_holder() {
+    let one = DbSequence::of_unrestricted(1);
+    let two = DbSequence::of_unrestricted(2);
+    let unnamed = ShownInstead::unlined(None, ShownBy::Order).naming(Some(one));
+    assert_eq!(
+        (unnamed.holder(), unnamed.named(), unnamed.by()),
+        (None, Some(one), ShownBy::Order)
+    );
+    assert_eq!(
+        unnamed.naming(None),
+        ShownInstead::unlined(None, ShownBy::Order)
+    );
+    assert_eq!(unnamed.naming(Some(two)).named(), Some(two));
+    let held = ShownInstead::new(Some(two), ShownBy::Holder, 3).naming(Some(one));
+    assert_eq!(held, ShownInstead::new(Some(two), ShownBy::Holder, 3));
+    assert_eq!((held.holder(), held.named()), (Some(two), None));
+    assert_eq!(std::mem::size_of::<HitLoad>(), 16);
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
@@ -5512,4 +5535,69 @@ fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order(
             (false, other) => panic!("X gives {other:?} after an unordered walk"),
         }
     }
+}
+
+// Line DBID hr2w (PR #1766's psiblast probe `R/ad49/hr2w/tmp/p1`, rows `db.hr2w.*`): H holds P's
+// and X's ids on its second and third lines, Y holds X's on its second. Batch 0 loads H, batch 1 Y
+// (X's handle -> Y). Batch 2 (the first round of a query) loads P, whose handle `m_Ids` holds for
+// H: H's new blob by P's id registers its lines again, X's handle -> H; then X, whose lookup
+// gives H: `m_Ids` gives H, the lookup's blob. Its note reads `m_Ids` before the batch (X -> Y);
+// the walk read it at the load, so the note records X's load as H's, and the second round of the
+// query (the same batch, whose scope answers X) gives H by its third line, as NCBI does.
+#[test]
+fn a_note_takes_the_walks_answer_where_a_load_before_it_in_the_batch_registered_the_handle() {
+    let seq = DbSequence::of_unrestricted;
+    let h = lines(vec![
+        vec![gb("HHH00001", 1)],
+        vec![gb("PPP00001", 1)],
+        vec![gb("XXX00001", 1)],
+    ])
+    .in_database(seq(5));
+    let y = lines(vec![vec![gb("YYY00001", 1)], vec![gb("XXX00001", 1)]]).in_database(seq(6));
+    let p = sequence(vec![gb("PPP00001", 1)], 1);
+    let x_lines = lines(vec![vec![gb("XXX00001", 1)]]);
+    let h_keys = x_lines.shown_keys(&h.set, seq(5));
+    let x = x_lines
+        .clone()
+        .in_database(seq(7))
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(seq(5))),
+            gives: Some(seq(5)),
+            gives_keys: Some(h_keys),
+            gives_build: GivenBuild::Bioseq,
+            ..Default::default()
+        });
+    let parsed = |key: usize| match key {
+        1 => Some(&p),
+        7 => Some(&x),
+        _ => None,
+    };
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let run = || FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow));
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    record.write().unwrap().note(0, [&h]);
+    record.write().unwrap().note(1, [&y]);
+    let (first, walk) = HitLoads::of_noted(
+        LoadsBefore::new(&record, Some(2), false),
+        run(),
+        [(read(2), vec![Some(1)]), (read(2), vec![Some(7)])],
+        parsed,
+        |_, _| 0,
+        &CallReads::default(),
+    );
+    assert_eq!(first.load(7), shown_at(5, ShownBy::Holder, 2));
+    let walk = walk.expect("the walk of one batch");
+    record
+        .write()
+        .unwrap()
+        .note_with(2, [&p, &x], &first.held_loads(0..2), Some(walk.order()));
+    // The second round of the query: X's id in the batch's scope gives H by its third line.
+    let mut second = ScopeWalk::new(LoadsBefore::new(&record, Some(2), false), Some(false));
+    second.enter(Some(2));
+    assert_eq!(second.load(&x), shown_at(5, ShownBy::Holder, 2));
 }

@@ -582,7 +582,7 @@ fn check_tool_in(
     });
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let status = check_in(&words, &RunFiles::Receiver(log.clone()), &mut out, &mut err);
+    let status = check_in(&words, &RunFiles::receiver(log.clone()), &mut out, &mut err);
     if status == 0 {
         return Ok(());
     }
@@ -762,17 +762,24 @@ pub fn run_makeblastdb(
 /// files of the run's working directory), NCBI's reader, LOSAT's refusals and settings, and
 /// makeblastdb's checks of the environment and the registry (LOSAT Web's validation of a tool's
 /// words, `losat_web2_validate`; line NP WW4b1, D-WW4b-3, 2026-11-27, as D-WW3-7). It opens no
-/// file for writing: the file of `-logfile` is kept in memory where the run opens one, and where
+/// file for writing: the file of `-logfile` is a file of the run's table (in memory) where the
+/// run opens one, and where
 /// the run's messages stay on its standard error (a name in a folder that the working directory
 /// does not have, a folder) they stay there, as the run reads the name (`RunFiles::log_target`;
 /// line NP WW4b1 R2, 2026-11-28). `Err` with what the command line writes for the words that it
 /// refuses: its standard error, then its standard output and the file of `-logfile`, without the
 /// last line end.
 pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
-    /// The files of a checked makeblastdb run (`run_makeblastdb`'s), which writes none.
-    struct WorkingDirectory;
+    /// The files of a checked makeblastdb run (`run_makeblastdb`'s), which writes none: what the
+    /// check wrote to the file of `-logfile` (the run's table gives it when the run's files end).
+    #[derive(Default)]
+    struct WorkingDirectory(std::sync::Mutex<Vec<u8>>);
     impl FileReceiver for WorkingDirectory {
-        fn receive(&self, _name: &[u8], _bytes: &[u8]) -> std::io::Result<()> {
+        fn receive(&self, _name: &[u8], bytes: &[u8]) -> std::io::Result<()> {
+            self.0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend_from_slice(bytes);
             Ok(())
         }
 
@@ -782,19 +789,25 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
     }
     let mut out = Vec::new();
     let mut err = Vec::new();
+    let log = std::sync::Arc::new(WorkingDirectory::default());
+    let files = RunFiles::receiver(log.clone());
     let end = crate::api::tools::makeblastdb_call(
         words,
         &mut std::io::empty(),
         &mut out,
         &mut err,
         crate::api::tools::MakeblastdbCall::WebCheck,
-        &RunFiles::Receiver(std::sync::Arc::new(WorkingDirectory)),
+        &files,
     );
     if end.status == 0 {
         return Ok(());
     }
     err.extend_from_slice(&out);
-    err.extend_from_slice(&end.log);
+    err.extend_from_slice(
+        &log.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    );
     if err.last() == Some(&b'\n') {
         err.pop();
     }

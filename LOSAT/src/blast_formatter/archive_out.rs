@@ -607,8 +607,8 @@ fn located_endpoint<'a>(
     let load_texts =
         query_load_texts(located.database, located.taxdb, &entries, entries.len())?.concat();
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
-    // `(int)` of the `TSeqPos` positions and length; the range's length taken without the
-    // overflow of NCBI's `int` (`kStop - kStart + 1`).
+    // NCBI's conversion to `int` of the `TSeqPos` positions and length; the range's length
+    // (one more than the stop less the start) taken without the overflow of NCBI's `int`.
     let required = match locs[0].choice() {
         ("int", int) => {
             let at = |m| int.field(m).int() as u32 as i32;

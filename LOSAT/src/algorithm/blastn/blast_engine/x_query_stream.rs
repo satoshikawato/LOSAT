@@ -315,7 +315,7 @@ enum Mode {
     /// One-pass serial reading directly from the open `FastaInputSource`, batch by batch, as
     /// NCBI's loop reads its batches (`blastn_app.cpp:277-279`, `blast_input.cpp:138-170`): no
     /// upfront scan pass, no second handle, and no second parse.
-    Live(Live),
+    Live(Box<Live>),
 }
 
 struct Live {
@@ -616,7 +616,7 @@ impl Store {
         let store = Store {
             on: opening.on,
             off: None,
-            mode: Some(Mode::Live(Live::new(source, range))),
+            mode: Some(Mode::Live(Box::new(Live::new(source, range)))),
         };
         Ok((store, QueryEnd::Input))
     }

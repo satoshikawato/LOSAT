@@ -5529,6 +5529,11 @@ Scheduling (each value computed by one thread with the original function; order 
   record. Without it the second reading ran on the loop's thread between the batches while the search's threads
   waited, which kept `-task megablast` out of the switch (megablast at 16 threads on the workstation, the reason
   removed: x1.10-1.15 of the time in 7 of 9 cases, NCMEM2 p1); the megablast reason went with it.
+  Since 2026-11-29 (line RG-D `xml-stream`), whenever `x_query_scan_par` does not cut the file into parts
+  (1-thread runs, files below `LOSAT_X_QSCANPARMIN`, Windows/Wasm, or files with `\r`, `>?`, or a reader
+  error), `LOSAT_X_QSTREAM` reads directly from the open `FastaInputSource` in a single pass (`Mode::Live`),
+  batch by batch inside `run_in_pool`'s loop, eliminating the upfront scan pass and second FASTA parse
+  (`scan_s=0.0000 scan_par=0`).
   With `LOSAT_X_STATS` and the switch, `[X_STATS] QSTREAM records= read= batches=
   kept= scan_s= scan_par= read_s= peak_window= off=` (kept: the searched records kept for a writer after their batch, 0 where
   `LOSAT_X_RPTSTREAM` writes each batch's reports; scan_s / read_s: the first

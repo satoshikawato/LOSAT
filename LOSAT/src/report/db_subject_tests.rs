@@ -4868,24 +4868,45 @@ fn a_load_that_one_of_two_scope_lifetimes_makes_may_not_register() {
     // that the run's scope resolved and the batch's own did not reaches the loader in one
     // lifetime only, so the lines of its blob may or may not register: a later read of one of
     // them whose lookup gives another sequence does not know which it gets.
+    // Line DBID ord-hold (hr3c's test meeting hr-2a's `held_instead`): where `m_Ids` still holds
+    // U's handle at batch 1, the load of S's id gives U's blob in either lifetime, so S's blob and
+    // `QQQ00001` never register and Q reads its own; L-A's case needs `m_Ids` to have dropped
+    // U's handle first (1,000 newer handles in batch 0), while the run's scope still holds U.
     let u = sequence(vec![gb("SSS00001", 1)], 3);
     let s = lines(vec![vec![gb("SSS00001", 1)], vec![gb("QQQ00001", 1)]])
         .in_database(DbSequence::of_unrestricted(2));
     let q = sequence(vec![gb("QQQ00001", 1)], 4);
-    for (keeps, sure) in [(None, false), (Some(false), true)] {
+    let fillers: Vec<ParsedSubject> = (0..LOADER_IDS as u32)
+        .map(|i| sequence(vec![gb(&format!("FF{:06}", i), 1)], 10 + i))
+        .collect();
+    for (fill, keeps, want) in [
+        (false, None, Some(HitLoad::Loaded)),
+        (false, Some(false), Some(HitLoad::Loaded)),
+        (true, None, None),
+        (true, Some(false), Some(shown_at(2, ShownBy::Holder, 1))),
+    ] {
         let mut record = ScopeRecord::default();
         record.set_keeps_scope(keeps);
         let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
         shared.write().unwrap().note_with(0, [&u], &[], None);
+        if fill {
+            shared
+                .write()
+                .unwrap()
+                .note_with(0, fillers.iter(), &[], None);
+        }
         shared.write().unwrap().note_with(1, [&s], &[], None);
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
         walk.enter(Some(2));
         let answer = walk.read(&q);
-        assert_eq!(
-            answer == shown(Some(2), ShownBy::Holder),
-            sure,
-            "{keeps:?} {answer:?}"
-        );
+        match want {
+            Some(want) => assert_eq!(answer, want, "{fill} {keeps:?}"),
+            // Neither Q's own blob nor S's surely: the lifetime decides.
+            None => assert!(
+                matches!(answer, HitLoad::Shown(shown) if shown.by() == ShownBy::Order),
+                "{fill} {keeps:?} {answer:?}"
+            ),
+        }
     }
 }
 

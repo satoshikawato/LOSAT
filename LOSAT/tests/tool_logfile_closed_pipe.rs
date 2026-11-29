@@ -58,9 +58,9 @@ enum Place {
     CheckCase(&'static str),
 }
 
-/// One run: NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 0), NCBI's kept stream, and
-/// the files NCBI left (name, size, FNV-1a 64; LMDB's data files by name and size only, a
-/// written `.pin` by name only: its size follows the length of the build's date).
+/// One run: its exit status, NCBI's kept stream, and the files NCBI left (name, size, FNV-1a 64;
+/// LMDB's data files by name and size only, a written `.pin` by name only: its size follows the
+/// length of the build's date).
 struct Case {
     name: &'static str,
     program: &'static str,
@@ -68,6 +68,9 @@ struct Case {
     words: &'static [&'static str],
     variables: &'static [(&'static str, &'static str)],
     log: Log,
+    /// NCBI's exit status (141 is SIGPIPE, which LOSAT gives as 0), except the argument errors
+    /// whose status is LOSAT's 1 where NCBI's is 141 (PD-LOSAT-CLI-NONSEARCH-DIFFERENCES version
+    /// 1.19: rows H10, B58, arg_dbtype and badopt).
     status: i32,
     kept: Kept,
     files: &'static [(&'static str, u64, u64)],

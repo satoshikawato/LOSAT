@@ -314,7 +314,10 @@ impl Diag<'_> {
     /// NCBI's process ignores SIGPIPE from here on (the connection library started: windowmasker's
     /// GenBank loader, `windowmasker::work::start_genbank_loader`): a later text to the file of
     /// `-logfile` or to the standard error that meets a closed pipe is dropped as any failed
-    /// write, and the run goes on.
+    /// write, and the run goes on. A run that is not the command line's process
+    /// (`OpenFiles::command_line`: a library run, a run of LOSAT Web) ignores it from the start
+    /// (`run_app_target`): no signal ends it, so its caller's writer that returns
+    /// [`std::io::ErrorKind::BrokenPipe`] drops the text and the run keeps its own result.
     pub(crate) fn ignore_sigpipe(&mut self) {
         self.sigpipe = false;
     }
@@ -951,6 +954,11 @@ fn run_app_target<'a>(
     ),
 ) -> i32 {
     let mut diag = Diag::new(&target, err, tool);
+    // A library run or a run of LOSAT Web is no process that SIGPIPE ends: a closed pipe at its
+    // caller's diagnostics writer drops the text, and the run keeps its own result.
+    if !files.command_line() {
+        diag.ignore_sigpipe();
+    }
     diag.stdout = stdout;
     diag.tie_stdout = tie_stdout;
     let (words, dryrun) = match preparse(words) {

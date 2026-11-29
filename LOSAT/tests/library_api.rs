@@ -3572,6 +3572,70 @@ fn makeblastdbs_refused_argv_is_a_tools_error() {
     }
 }
 
+/// A tool's run through the library is no process that SIGPIPE ends (line RG item T8c, review
+/// N1): a diagnostics writer that returns `BrokenPipe` gives the run's own result, the error that
+/// a `Vec` writer gives, where the command line's process with a closed standard error ends with
+/// exit status 0 at its first post.
+#[test]
+fn a_closed_pipe_at_the_diagnostics_keeps_a_library_runs_result() {
+    /// A diagnostics writer whose reader has closed.
+    struct Closed;
+    impl std::io::Write for Closed {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+    }
+    type Tool = fn(
+        &[&str],
+        &mut dyn std::io::Read,
+        &mut dyn std::io::Write,
+        &mut dyn std::io::Write,
+    ) -> Result<(), Error>;
+    let absent = temp_path("closed_pipe_absent");
+    let missing = absent.join("x");
+    let missing = missing.to_str().unwrap();
+    let runs: [(&str, Tool, Vec<&str>); 5] = [
+        ("blastdbcmd", run_blastdbcmd, vec!["-db", missing, "-info"]),
+        (
+            "dustmasker",
+            run_dustmasker,
+            vec!["-in", missing, "-infmt", "blastdb"],
+        ),
+        (
+            "segmasker",
+            run_segmasker,
+            vec!["-in", missing, "-infmt", "blastdb"],
+        ),
+        (
+            "windowmasker",
+            run_windowmasker,
+            vec!["-ustat", missing, "-in", missing],
+        ),
+        ("makembindex", run_makembindex, vec!["-input", missing]),
+    ];
+    for (name, tool, words) in runs {
+        let mut diagnostics = Vec::new();
+        let open = tool(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut diagnostics,
+        );
+        let error = open.expect_err(name);
+        assert!(!diagnostics.is_empty(), "{name}");
+        let closed = tool(
+            &words,
+            &mut std::io::empty(),
+            &mut std::io::sink(),
+            &mut Closed,
+        );
+        assert_eq!(closed, Err(error), "{name}: a closed pipe");
+    }
+}
+
 /// A message of NCBI's is its bytes with its newline (`Error`'s first rule): the engine's error
 /// of a `-query_loc` that ends before it starts (exit status 3), and the formatter's of an
 /// `-outfmt` out of range (an `Error::Argv`, exit status 255).

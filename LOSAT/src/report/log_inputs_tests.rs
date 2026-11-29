@@ -430,6 +430,24 @@ fn db_words(db: &std::path::Path, extra: &[&str]) -> Vec<OsString> {
     words
 }
 
+fn write_volume_files(dir: &std::path::Path, stem: &str, exts: &[&str]) {
+    for ext in exts {
+        std::fs::write(dir.join(format!("{stem}.{ext}")), b"x").unwrap();
+    }
+}
+
+fn assert_blastn_refused(words: &[OsString], dir: &std::path::Path, names: &[&str]) {
+    for name in names {
+        assert!(refused("blastn", words, &dir.join(name)), "{name}");
+    }
+}
+
+fn assert_blastn_allowed(words: &[OsString], dir: &std::path::Path, names: &[&str]) {
+    for name in names {
+        assert!(!refused("blastn", words, &dir.join(name)), "{name}");
+    }
+}
+
 // Line WQA D26 item 1: the `OIDLIST` path beside the first volume is read only where the path
 // beside the alias file is not a file (`compute_masks`), so it is refused only then.
 #[test]
@@ -439,9 +457,7 @@ fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
     let vol_dir = dir.join("vols");
     std::fs::create_dir_all(&alias_dir).unwrap();
     std::fs::create_dir_all(&vol_dir).unwrap();
-    for ext in ["nin", "nhr", "nsq"] {
-        std::fs::write(vol_dir.join(format!("v1.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(&vol_dir, "v1", &["nin", "nhr", "nsq"]);
     std::fs::write(
         alias_dir.join("m.nal"),
         b"TITLE m\nDBLIST v1\nOIDLIST o.msk\n",
@@ -454,11 +470,11 @@ fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
     let fallback = vol_dir.join("o.msk");
     // The primary path is missing: the run reads the fallback, and `-logfile` naming the primary
     // would create it and make the run read it instead.
-    assert!(refused("blastn", &words, &primary));
-    assert!(refused("blastn", &words, &fallback));
+    assert!(refused("blastn", &words, &primary), "missing primary");
+    assert!(refused("blastn", &words, &fallback), "fallback");
     // The primary path is a file: the run never looks beside the volume.
     std::fs::write(&primary, b"x").unwrap();
-    assert!(refused("blastn", &words, &primary));
+    assert!(refused("blastn", &words, &primary), "existing primary");
     assert!(
         !refused("blastn", &words, &fallback),
         "the fallback beside the volume is not read when the primary exists"
@@ -472,13 +488,9 @@ fn oidlist_fallback_is_refused_only_where_the_run_reads_it() {
 #[test]
 fn lookup_candidates_of_a_resolved_database_are_refused() {
     let dir = fresh_dir("d26-lookup");
-    for ext in ["nin", "nhr", "nsq"] {
-        std::fs::write(dir.join(format!("x.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(&dir, "x", &["nin", "nhr", "nsq"]);
     let words = db_words(&dir.join("x"), &[]);
-    for name in ["index.alx", "x.nal", "x.nsq"] {
-        assert!(refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_refused(&words, &dir, &["index.alx", "x.nal", "x.nsq"]);
     // The GI index is opened with a mask option only (round 1).
     assert!(!refused("blastn", &words, &dir.join("x.nog")));
     let masked = db_words(&dir.join("x"), &["-db_hard_mask", "0"]);
@@ -491,15 +503,15 @@ fn lookup_candidates_of_a_resolved_database_are_refused() {
 #[test]
 fn old_style_index_range_is_refused_whole() {
     let dir = fresh_dir("d26-index-range");
-    for ext in ["nin", "nhr", "nsq"] {
-        std::fs::write(dir.join(format!("db.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(&dir, "db", &["nin", "nhr", "nsq"]);
     let db = dir.join("db");
     let range = format!("{},,0,150", db.display());
     let words = db_words(&db, &["-use_index", "true", "-index_name", &range]);
-    for name in ["db.00.idx", "db.99.idx", "db.120.idx", "db.150.idx"] {
-        assert!(refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_refused(
+        &words,
+        &dir,
+        &["db.00.idx", "db.99.idx", "db.120.idx", "db.150.idx"],
+    );
     assert!(!refused("blastn", &words, &dir.join("db.151.idx")));
     // With `-index_name` the loader looks for no new-style index of the `-db` volumes.
     assert!(!refused("blastn", &words, &dir.join("db.shd")));
@@ -566,21 +578,25 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
     .save(shd.as_os_str().as_encoded_bytes()));
     std::fs::write(dir.join("v1.00.idx"), b"x").unwrap();
     let words = db_words(&dir.join("al"), &["-use_index", "true"]);
-    for name in [
-        "v1.shd",
-        "v1.00.idx",
-        "v1.01.idx",
-        "v2.shd",
-        "al.00.idx",
-        "al.99.idx",
-    ] {
-        assert!(refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_refused(
+        &words,
+        &dir,
+        &[
+            "v1.shd",
+            "v1.00.idx",
+            "v1.01.idx",
+            "v2.shd",
+            "al.00.idx",
+            "al.99.idx",
+        ],
+    );
     // The loader stops at the first index volume not found (v1.01.idx), and a volume without a
     // super header (v2) has no index volume that it reads.
-    for name in ["v1.02.idx", "v1.03.idx", "v2.00.idx", "v2.99.idx"] {
-        assert!(!refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_allowed(
+        &words,
+        &dir,
+        &["v1.02.idx", "v1.03.idx", "v2.00.idx", "v2.99.idx"],
+    );
     // `-filtering_db` is no index database.
     let filtering: Vec<OsString> = vec![
         "-subject".into(),
@@ -600,9 +616,7 @@ fn new_style_index_volumes_are_refused_only_where_the_run_reads_them() {
 #[test]
 fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
     let dir = fresh_dir("d26-gi-mask");
-    for ext in ["nin", "nhr", "nsq"] {
-        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(&dir, "v", &["nin", "nhr", "nsq"]);
     let mask = dir.join("mk");
     std::fs::write(
         dir.join("m.nal"),
@@ -610,14 +624,10 @@ fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
     )
     .unwrap();
     let plain = db_words(&dir.join("m"), &[]);
-    for name in ["mk.gni", "mk.gno", "mk.gnd"] {
-        assert!(!refused("blastn", &plain, &dir.join(name)), "{name}");
-    }
+    assert_blastn_allowed(&plain, &dir, &["mk.gni", "mk.gno", "mk.gnd"]);
     let words = db_words(&dir.join("m"), &["-db_soft_mask", "0"]);
     // No index: its name and the offset file's are refused, no data file.
-    for name in ["mk.gni", "mk.gno"] {
-        assert!(refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_refused(&words, &dir, &["mk.gni", "mk.gno"]);
     assert!(!refused("blastn", &words, &dir.join("mk.gnd")));
     // An index of one data volume reads `mk.gnd`.
     std::fs::write(dir.join("mk.gni"), gi_mask_index_header(1)).unwrap();
@@ -626,12 +636,8 @@ fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
     // An index of three: `mk.00.gnd`, then the first missing one, `mk.01.gnd`.
     std::fs::write(dir.join("mk.gni"), gi_mask_index_header(3)).unwrap();
     std::fs::write(dir.join("mk.00.gnd"), b"x").unwrap();
-    for name in ["mk.00.gnd", "mk.01.gnd"] {
-        assert!(refused("blastn", &words, &dir.join(name)), "{name}");
-    }
-    for name in ["mk.02.gnd", "mk.gnd"] {
-        assert!(!refused("blastn", &words, &dir.join(name)), "{name}");
-    }
+    assert_blastn_refused(&words, &dir, &["mk.00.gnd", "mk.01.gnd"]);
+    assert_blastn_allowed(&words, &dir, &["mk.02.gnd", "mk.gnd"]);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -644,11 +650,13 @@ fn gi_mask_data_files_are_refused_only_where_the_run_reads_them() {
 #[test]
 fn tools_refuse_the_database_files_that_they_read() {
     let dir = fresh_dir("d26-tools");
-    for ext in [
-        "nin", "nhr", "nsq", "nsi", "nsd", "nog", "naa", "nni", "nhd",
-    ] {
-        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
-    }
+    write_volume_files(
+        &dir,
+        "v",
+        &[
+            "nin", "nhr", "nsq", "nsi", "nsd", "nog", "naa", "nni", "nhd",
+        ],
+    );
     for ext in ["pin", "phr", "psq", "psi", "psd", "pog"] {
         std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
     }
@@ -921,9 +929,9 @@ fn cdd_delta_and_filtering_db_refuse_what_they_read() {
         }
     }
     let check = |extra: &[&str]| -> Vec<OsString> {
-        let mut words = db_words(&dir.join("w"), &["-dbtype", "prot"]);
-        words.extend(extra.iter().map(OsString::from));
-        words
+        let mut args = vec!["-dbtype", "prot"];
+        args.extend_from_slice(extra);
+        db_words(&dir.join("w"), &args)
     };
     for name in ["w.rps", "w.loo", "w.aux", "w.freq", "w.wcounts", "w.obsr"] {
         assert!(

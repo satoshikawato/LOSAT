@@ -58,7 +58,7 @@ pub(crate) struct TblastxDatabase {
     taxdb: shared::TaxdbRun,
     /// The name in LOSAT's refusals: the running application's (`Program::name`), TBLASTX's or
     /// that of the application that runs a TBLASTX strategy (`TblastxArgs::app`).
-    program: &'static str,
+    pub(crate) program: &'static str,
 }
 
 impl TblastxDatabase {

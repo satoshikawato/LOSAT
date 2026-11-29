@@ -167,6 +167,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   cell has a part ` | ncbi-first: N bytes` expects the first N bytes of NCBI's run of its own command, the
   bytes before a value that NCBI's run leaves undetermined (line RG-KB item 18b: the uninitialised `staxid`
   of a query's first row, a different number in each run, which LOSAT refuses after the bytes before it), or
+  the prolog that NCBI writes before the batch whose report LOSAT refuses (line RG item X7-1 fix round 2: the
+  batch's refusal comes after the reports of the batches before, and the first batch's after the prolog), or
   the reports of the query batches before the batch that LOSAT refuses where NCBI's run goes on (line RG series D,
   D-SO-5: tblastx's reports of a sequence that NCBI writes with other names or whose count NCBI's heap moves);
   `freeze` keeps only those N bytes (`own_cut`), and stops where NCBI wrote fewer. A rejection row whose
@@ -733,8 +735,8 @@ def near_row(row: dict[str, str]) -> tuple[str, int | None] | None:
 
 def own_cut(row: dict[str, str]) -> int | None:
     """The N of a ` | ncbi-first: N bytes` part of the covers cell: a rejection row whose stdout is the first N bytes
-    of NCBI's run of its own command (the bytes before a value that NCBI leaves undetermined, or the reports of the
-    query batches before the one that LOSAT refuses); None without it."""
+    of NCBI's run of its own command (the bytes before a value that NCBI leaves undetermined, the prolog before the
+    batch that LOSAT refuses, or the reports of the query batches before it); None without it."""
     for part in row["covers"].split(" | ")[1:]:
         words = part.split()
         if words[:1] != ["ncbi-first:"]:

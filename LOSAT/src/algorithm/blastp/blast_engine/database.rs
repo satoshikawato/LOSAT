@@ -2030,12 +2030,10 @@ pub(super) enum ListedShown {
 }
 
 impl ListedTitles<'_> {
-    /// With `-parse_deflines`, `common::database::refuse_id_of_a_query` of each subject with
-    /// parsed Seq-ids of the final hit lists `hit_lists`, with the scope of the query whose list
-    /// reaches it (`scopes`): the reports of each query batch ask for the batch's own, also of a
-    /// subject that a list of another batch reached first. Where the scope finds a query for the
-    /// subject and the reports show NCBI's bytes for it (`run`), that query is noted in `seen`
-    /// instead (`report::query_bioseq::note_or_refuse`).
+    /// With `-parse_deflines`, the check of line RG item X7 (`report::query_bioseq::check` with
+    /// `run`) of each subject with parsed Seq-ids of the final hit lists `hit_lists`, with the
+    /// scope of the query whose list reaches it (`scopes`): the reports of each query batch ask for
+    /// the batch's own, also of a subject that a list of another batch reached first.
     pub(super) fn refuse_ids_of_queries(
         &mut self,
         hit_lists: &[Option<BlastpHitList>],
@@ -2055,13 +2053,17 @@ impl ListedTitles<'_> {
                 let rank = hsp_list.oid as usize;
                 if let Some(subject) = &self.parsed[rank] {
                     let ordinal = self.listed.ordinals[rank];
-                    crate::report::query_bioseq::note_or_refuse(
+                    crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
                         || self.oids.oid(ordinal),
-                        scopes.first() + query,
-                        ordinal,
-                        scopes.run(),
+                        (scopes.first() + query, ordinal),
+                        &crate::report::query_bioseq::ReportedHsps {
+                            num_ident: 1,
+                            ranges: &Vec::<std::ops::Range<usize>>::new,
+                            minus: false,
+                        },
+                        &crate::blastinput::query_batch::BatchQueries::Shown(scopes.run()),
                         run,
                         self.program,
                     )?;
@@ -2077,51 +2079,35 @@ impl ListedTitles<'_> {
         self.seen.numbered_from(self.seen_first)
     }
 
-    /// Outfmt 1 to 4 of queries read without `-parse_deflines` (line RG T3a, review 2 D2): LOSAT's
-    /// refusal of a subject with parsed Seq-ids of the final hit lists `hit_lists` whose Seq-align
-    /// id is the generated id (`lcl|Query_N`) of a query of the batch that reports it, as NCBI's
-    /// scope finds an id (`scope_of`: that batch's scope, by query, `QueryScope::of_generated_ids`;
-    /// the keys of `refuse_id_of_a_query`). NCBI's formatter adds the batch's queries to its scope
-    /// before their reports and empties it after them (`query_batch::QueryScopeSpan::Batch`; no
-    /// outfmt 5 here) and finds such a subject there: its reports show the query's title and
-    /// letters in the subject's place, and the query-anchored merge of the query's own Bioseq can
-    /// abort (`double free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
-    /// (`QueryScopeKeys::weak`, of text Seq-ids) never meets a local id. Then the subjects whose
-    /// description lines the reports show (`described`) and whose display id is such an id
-    /// (`refuse_display_ids`; review 3 of T3a, D1: `gi|777|lcl|Query_1`): NCBI shows the query's
-    /// title in that line.
-    pub(super) fn refuse_generated_query_ids<'s>(
+    /// Queries read without `-parse_deflines` (line RG item X7; T3a review 2 D2, PS15a-1,
+    /// PS15a-2): the check of line RG item X7 (`report::query_bioseq::check` with `run`) of each
+    /// subject with parsed Seq-ids of the final hit lists `hit_lists` of the batch's searched
+    /// queries `searched`, HSP by HSP (`num_ident((query, list index, HSP index), hsp)`, the
+    /// Seq-align's identities, `EngineCounts`), against the generated ids that NCBI's scope holds
+    /// for the batch (`queries`: `lcl|Query_N`, or the local id of a PSSM query; in outfmt 5 the
+    /// run's). NCBI's formatter adds the batch's queries to its scope before their reports and
+    /// finds such a subject there: its reports show the query's title and letters in the
+    /// subject's place, and the query-anchored merge of the query's own Bioseq can abort (`double
+    /// free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
+    /// (`QueryScopeKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
+    /// stops the check; the first refusal of psiblast's next PSSM alone
+    /// (`query_bioseq::AfterRoundReport`) is held and given (`Ok(Some)`) where no report differs.
+    pub(super) fn refuse_generated_ids(
         &self,
         hit_lists: &[Option<BlastpHitList>],
-        scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
-        described: impl FnMut(usize) -> Result<Vec<u32>>,
-    ) -> Result<()> {
-        self.refuse_generated_ids(
-            hit_lists,
-            &scope_of,
-            |_, _, _| true,
-            shared::QUERY_ANCHORED_EFFECT,
-        )?;
-        self.refuse_display_ids(hit_lists, scope_of, true, described)
-    }
-
-    /// The Seq-align ids of the final hit lists `hit_lists` that are the generated id of a query
-    /// of the batch that reports them (`scope_of`, `refuse_generated_query_ids`), refused with
-    /// `effect` (what NCBI does with them in the formats asked for, `shared::XML_EFFECT` for
-    /// rpsblast's BLAST XML) where the formats differ for them: `differs(query, list index,
-    /// subject)` (the index among the query's reported lists, `EngineCounts`' key).
-    pub(super) fn refuse_generated_ids<'s>(
-        &self,
-        hit_lists: &[Option<BlastpHitList>],
-        scope_of: &impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
-        differs: impl Fn(usize, usize, &crate::report::db_subject::ParsedSubject) -> bool,
-        effect: &str,
-    ) -> Result<()> {
+        searched: std::ops::Range<usize>,
+        queries: &crate::blastinput::query_batch::BatchQueries<'_>,
+        run: &crate::report::query_bioseq::SeenRun<'_, '_>,
+        num_ident: impl Fn((u32, u32, u32), &super::super::hsp::BlastpHsp) -> usize,
+    ) -> Result<Option<anyhow::Error>> {
         if self.parsed.is_empty() {
-            return Ok(());
+            return Ok(None);
         }
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        // The generated path notes nothing (`check`).
+        let mut seen = crate::report::query_bioseq::QueryBioseqs::default();
+        let mut after_report = None;
+        for query in searched {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
             };
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
@@ -2130,19 +2116,39 @@ impl ListedTitles<'_> {
                 let Some(subject) = &self.parsed[rank] else {
                     continue;
                 };
-                if !differs(query, list_index, subject) {
-                    continue;
+                let ordinal = self.listed.ordinals[rank];
+                for (index, hsp) in hsp_list.hsps.iter().enumerate() {
+                    let range =
+                        hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end);
+                    let checked = crate::report::query_bioseq::check(
+                        &mut seen,
+                        subject,
+                        || self.oids.oid(ordinal),
+                        (query, ordinal),
+                        &crate::report::query_bioseq::ReportedHsps {
+                            num_ident: num_ident(
+                                (query as u32, list_index as u32, index as u32),
+                                hsp,
+                            ),
+                            ranges: &|| vec![range.clone()],
+                            minus: false,
+                        },
+                        queries,
+                        run,
+                        self.program,
+                    );
+                    if let Err(error) = checked {
+                        match error.downcast::<crate::report::query_bioseq::AfterRoundReport>() {
+                            Ok(held) => {
+                                after_report.get_or_insert(held.0);
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
                 }
-                shared::refuse_generated_query_id(
-                    subject,
-                    self.oids.oid(self.listed.ordinals[rank]),
-                    scope_of(query),
-                    self.program,
-                    effect,
-                )?;
             }
         }
-        Ok(())
+        Ok(after_report)
     }
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
@@ -2156,18 +2162,28 @@ impl ListedTitles<'_> {
         scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
-        self.refuse_display_ids(hit_lists, |query| scopes.of_query(query), false, described)
+        self.refuse_display_ids(
+            hit_lists,
+            0..hit_lists.len(),
+            |query| scopes.of_query(query),
+            false,
+            described,
+        )
     }
 
     /// `common::database::refuse_display_id_of_a_query` (`generated` as there) of each subject
-    /// with parsed Seq-ids of the final hit lists `hit_lists` whose description line a report
-    /// shows, with the scope `scope_of` of the query whose list reaches it: `described(query)`
+    /// with parsed Seq-ids of the final hit lists `hit_lists` of the queries `queries` whose
+    /// description line a report shows, with the scope `scope_of` of the query whose list reaches
+    /// it: `described(query)`
     /// gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryScopeKeys::display`).
-    fn refuse_display_ids<'s>(
+    /// whose display id the scope has (`QueryScopeKeys::display`). The scope is asked for only
+    /// where such a subject may be found in it (with `generated`, one with a local display id, as
+    /// `common::database::refuse_display_ids_of_queries`).
+    pub(super) fn refuse_display_ids<'s>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
+        queries: std::ops::Range<usize>,
         scope_of: impl Fn(usize) -> &'s crate::blastinput::query_batch::QueryScope,
         generated: bool,
         mut described: impl FnMut(usize) -> Result<Vec<u32>>,
@@ -2175,11 +2191,11 @@ impl ListedTitles<'_> {
         if self.parsed.is_empty() {
             return Ok(());
         }
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        for query in queries {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
             };
-            let scope = scope_of(query);
+            let mut asked = None;
             let mut shown: Option<Vec<u32>> = None;
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             for hsp_list in &hit_list.hsplist_array[..count] {
@@ -2187,6 +2203,10 @@ impl ListedTitles<'_> {
                 let Some(subject) = &self.parsed[rank] else {
                     continue;
                 };
+                if generated && !subject.display_id_is_local() {
+                    continue;
+                }
+                let scope = *asked.get_or_insert_with(|| scope_of(query));
                 if !scope.has_key(&subject.query_scope_keys().display) {
                     continue;
                 }

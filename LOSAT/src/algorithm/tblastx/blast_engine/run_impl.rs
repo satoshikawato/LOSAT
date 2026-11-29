@@ -2449,7 +2449,6 @@ fn write_tblastx_outputs(
                     run,
                     &hits,
                     seqalign_identities.as_deref(),
-                    *view,
                     view.report_sort(args.formatting.report_sort()),
                     args.report_counts.num_descriptions,
                     &records_parsed,
@@ -3566,6 +3565,144 @@ fn x_pipe_plan(
     plan
 }
 
+/// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
+/// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
+/// run's searched query records; `input_records`, its input records, whole; `ranged`: a
+/// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
+/// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
+/// scopes (`BatchReports::query_scopes`), then `refuse_tblastx_qseq_past_seen_query_len`; else the
+/// generated ids of the batch's input records (`generated`), whose refusal is held (`Ok(Some)`)
+/// for the caller to give after the batch's prefetch (`BatchQueries::held`).
+fn check_found_queries(
+    database: &super::super::database::TblastxDatabase,
+    outputs: &[crate::api::local_blast::FormatOutput<'_>],
+    reports: &BatchReports<'_>,
+    (start, end, query_records, input_records, ranged): (
+        usize,
+        usize,
+        &[FastaRecord],
+        &[FastaRecord],
+        bool,
+    ),
+    generated: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
+    ordered: &[super::TblastxHsp],
+    prefetch_format: crate::algorithm::common::database::PrefetchFormat,
+) -> Result<Option<anyhow::Error>> {
+    let query_scopes = reports.query_scopes.borrow();
+    let scopes = query_scopes.as_ref();
+    // Without `-parse_deflines`, only for a batch that reports a sequence with parsed Seq-ids.
+    if scopes.is_none()
+        && !crate::algorithm::common::database::reports_parsed(
+            &reports.titles.borrow(),
+            ordered.iter().map(|hsp| hsp.hit.s_idx),
+        )
+    {
+        return Ok(None);
+    }
+    let formats: Vec<report::TblastxOutputFormat> = outputs
+        .iter()
+        .map(|format| report::output_format(format.outfmt))
+        .collect();
+    let writers = crate::report::query_bioseq::FoundWriters {
+        program: crate::blastinput::app::Program::Tblastx,
+        writers: formats.iter().map(|format| format.found_writer()).collect(),
+        search_reads: crate::report::query_bioseq::SearchReads::None,
+    };
+    // The batch's searched queries (`start..end`), the scope's span.
+    let record = |query: usize| {
+        crate::report::query_bioseq::QueryRecordRef::of(
+            query_records.get(query).filter(|_| query < end)?,
+        )
+    };
+    // How the found query's record compares with the sequence (`compare_found`): the run's input
+    // record, whole under `-query_loc` too (the searched records are cut), as NCBI's reader adds
+    // the whole record to its scope and searches its range (`blast_fasta_input.cpp:395, 458-460`).
+    // Decoded database sequences are cached per ordinal so checking HSP by HSP stays O(length)
+    // when a generated-id subject has many HSPs; length-only checks read `SeqDb`'s stored length
+    // without decoding letters.
+    let decoded: std::cell::RefCell<std::collections::HashMap<u32, Option<Vec<u8>>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    let found = |subject: &crate::report::db_subject::ParsedSubject,
+                 ordinal: u32,
+                 ranges: &[std::ops::Range<usize>],
+                 need_letters: bool| {
+        let Some(record) = crate::report::query_bioseq::found_record(subject, input_records) else {
+            return crate::report::query_bioseq::FoundMatch::default();
+        };
+        if !need_letters {
+            return crate::report::query_bioseq::compare_found_length(
+                record.sequence.len(),
+                crate::report::query_bioseq::found_length(&database.db, ordinal),
+                ranges,
+            );
+        }
+        let mut cache = decoded.borrow_mut();
+        let letters = cache
+            .entry(ordinal)
+            .or_insert_with(|| crate::report::query_bioseq::found_letters(&database.db, ordinal));
+        crate::report::query_bioseq::compare_found_letters(
+            &record.sequence,
+            record.sequence.len(),
+            letters.as_deref(),
+            ranges,
+        )
+    };
+    let run = crate::report::query_bioseq::SeenRun {
+        shows: writers.shows_shown() && !ranged && !database.loads_write_texts(),
+        known: start..match scopes {
+            Some(scopes) if scopes.span_of(start).end != usize::MAX => end,
+            _ => usize::MAX,
+        },
+        record: &record,
+        protein: false,
+        writers: Some(&writers),
+        taxdb: database.taxdb_found(),
+        load_texts: database.loads_write_texts(),
+        found: &found,
+    };
+    let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None);
+    let held = queries.held(
+        crate::algorithm::common::database::refuse_reported_ids_of_queries(
+            &reports.titles.borrow(),
+            ordered.iter().map(|hsp| {
+                let range = hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1)
+                    ..hsp.hit.s_start.max(hsp.hit.s_end);
+                (
+                    start + hsp.hit.q_idx as usize,
+                    hsp.hit.s_idx,
+                    move || vec![range.clone()],
+                    hsp.subject_frame < 0,
+                )
+            }),
+            database.oid_map(),
+            &queries,
+            super::super::database::parsed_shown(&formats, prefetch_format),
+            &mut reports.seen.borrow_mut(),
+            &run,
+            database.program,
+        ),
+    )?;
+    let Some(scopes) = scopes else {
+        return Ok(held);
+    };
+    refuse_tblastx_qseq_past_seen_query_len(
+        &formats,
+        reports,
+        ordered.iter().map(|hsp| {
+            (
+                start + hsp.hit.q_idx as usize,
+                hsp.hit.s_idx,
+                hsp.subject_frame > 0,
+                hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
+                hsp.hit.s_start.max(hsp.hit.s_end),
+            )
+        }),
+        scopes,
+        |ordinal| database.oid_map().oid(ordinal),
+    )?;
+    Ok(held)
+}
+
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnvec.hpp:288-310
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:631-644,720-728
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-901
@@ -4233,60 +4370,30 @@ fn run_batch_loop(
         }
         if let ShownSubjects::Database { database, .. } = &subjects.shown {
             let ordered = batch.hits.as_slice();
-            if let Some(scopes) = query_scopes.borrow().as_ref() {
-                let formats: Vec<report::TblastxOutputFormat> = outputs
-                    .formats
-                    .iter()
-                    .map(|format| report::output_format(format.outfmt))
-                    .collect();
-                // The batch's searched queries (`start..end`), the scope's span.
-                let record = |query: usize| {
-                    crate::report::query_bioseq::QueryRecordRef::of(
-                        query_records.get(query).filter(|_| query < end)?,
-                    )
-                };
-                let run = crate::report::query_bioseq::SeenRun {
-                    shows: formats.iter().all(|format| format.shows_query_bioseqs())
-                        && !input.placements.ranged()
-                        && !database.loads_write_texts(),
-                    known: start..if scopes.span_of(start).end == usize::MAX {
-                        usize::MAX
+            // The refusals made now (`-parse_deflines` ids, `qseq` past the found query) come
+            // after the reports of the batches before (`refused!`, D-SO-5); a generated id's is
+            // held until after the batch's prefetch (`found_refusal`, below).
+            let found_refusal = refused!(check_found_queries(
+                database,
+                &outputs.formats,
+                reports,
+                (
+                    start,
+                    end,
+                    query_records,
+                    query_runs.input_records,
+                    input.placements.ranged(),
+                ),
+                &|| {
+                    batch_scope(if xml_scope {
+                        0..query_runs.input_records.len()
                     } else {
-                        end
-                    },
-                    record: &record,
-                    protein: false,
-                };
-                refused!(
-                    crate::algorithm::common::database::refuse_reported_ids_of_queries(
-                        &reports.titles.borrow(),
-                        ordered
-                            .iter()
-                            .map(|hsp| (start + hsp.hit.q_idx as usize, hsp.hit.s_idx)),
-                        database.oid_map(),
-                        scopes,
-                        super::super::database::parsed_shown(&formats, prefetch_format),
-                        &mut reports.seen.borrow_mut(),
-                        &run,
-                        args.app().name(),
-                    )
-                );
-                refused!(refuse_tblastx_qseq_past_seen_query_len(
-                    &formats,
-                    reports,
-                    ordered.iter().map(|hsp| {
-                        (
-                            start + hsp.hit.q_idx as usize,
-                            hsp.hit.s_idx,
-                            hsp.subject_frame > 0,
-                            hsp.hit.s_start.min(hsp.hit.s_end).saturating_sub(1),
-                            hsp.hit.s_start.max(hsp.hit.s_end),
-                        )
-                    }),
-                    scopes,
-                    |ordinal| database.oid_map().oid(ordinal),
-                ));
-            }
+                        input_start..input_end
+                    })
+                },
+                ordered,
+                prefetch_format,
+            ));
             // The sequences that the batch reports, read once each where NCBI fetches them before
             // the batch's reports (`BlastFormatter_PreFetchSequenceData`, below), when a report
             // reads their letters, else their lengths alone (the index and the last byte of each):
@@ -4560,6 +4667,15 @@ fn run_batch_loop(
                 // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:176
                 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
                 database.reset_scope();
+            }
+            // The held refusal of a sequence found by a generated id (above), after the prefetch's
+            // error or refusal: after the reports of the batches before, the batch's reader
+            // messages and its prefetch's posts (`warnings[start]`), where NCBI formats the batch
+            // (review 2 of line RG item X7-1, S4).
+            if let Some(refusal) = found_refusal {
+                reports.write_before_failed_batch(outputs, done, &warnings)?;
+                warnings[start].write(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                return Err(refusal);
             }
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the

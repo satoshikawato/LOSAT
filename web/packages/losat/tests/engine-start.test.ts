@@ -218,6 +218,76 @@ describe('the start of the engine', () => {
     }
   });
 
+  it('runs a search of more than one thread on the serial module alone where the page cannot share memory with its workers', async () => {
+    // Review R4 B1: the worker runs it serially with the reason (runtime.ts, threadedSupport), so the threaded module is not needed.
+    vi.stubGlobal('crossOriginIsolated', false);
+    try {
+      const { engine, workers, asked, settle } = setup();
+      engine.prepare({ requestedThreads: 4, inputBytes: 10 });
+      const search = engine.run(request('r1', 4), output(), () => undefined);
+      settle('serial');
+      await vi.waitFor(() => expect(workers[0]?.types).toContain('run'));
+      const worker = workers[0]!;
+      worker.send({ type: 'started', generation: 1 });
+      endSearch(worker);
+      await search;
+      expect(asked()).toEqual(['serial']);
+      expect(worker.threads).toEqual([]);
+      expect(worker.types).toEqual(['init', 'run']);
+      expect(worker.posted.find((command) => command.type === 'run')).toMatchObject({ threads: 4 });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('loads the threaded module ahead once for the page: a failed load is not tried again by the next generation', async () => {
+    const { engine, workers, asked, settle } = setup();
+    const first = engine.run(request('r1', 1), output(), () => undefined);
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('run'));
+    workers[0]!.send({ type: 'started', generation: 1 });
+    settle('threads', new Error('The engine file /threads.wasm is not the one of this release'));
+    // A cancel ends that worker; the next generation starts without a new load in the background.
+    engine.cancel('r1');
+    await expect(first).rejects.toBeInstanceOf(RunCancelledError);
+    const next = engine.run(request('r2', 1), output(), () => undefined);
+    await vi.waitFor(() => expect(workers[1]?.types).toContain('run'));
+    workers[1]!.send({ type: 'started', generation: 2 });
+    endSearch(workers[1]!);
+    await next;
+    expect(asked()).toEqual(['serial', 'threads']);
+    // A threaded command loads it again, as before.
+    engine.prepare({ requestedThreads: 4, inputBytes: 10 });
+    await tick();
+    expect(asked()).toEqual(['serial', 'threads', 'threads']);
+  });
+
+  it('takes the preparations in the order asked: a later one of one thread is not followed by an older one of more', async () => {
+    // Review R4 F1: the 4-thread preparation waits for the threaded module, the 1-thread one does not.
+    const { engine, workers, settle } = setup();
+    engine.prepare({ requestedThreads: 4, inputBytes: 10 });
+    engine.prepare({ requestedThreads: 1, inputBytes: 10 });
+    settle('serial');
+    await vi.waitFor(() => expect(workers[0]?.types).toContain('prepare'));
+    const worker = workers[0]!;
+    settle('threads');
+    await tick();
+    expect(worker.types).toEqual(['init', 'prepare']);
+    expect(worker.posted[1]).toEqual({ type: 'prepare', generation: 1, threads: 1 });
+
+    // A search asked meanwhile replaces a preparation that still waits, also after it has ended.
+    const fresh = setup();
+    fresh.engine.prepare({ requestedThreads: 4, inputBytes: 10 });
+    const search = fresh.engine.run(request('r1', 1), output(), () => undefined);
+    fresh.settle('serial');
+    await vi.waitFor(() => expect(fresh.workers[0]?.types).toContain('run'));
+    endSearch(fresh.workers[0]!);
+    await search;
+    fresh.settle('threads');
+    await tick();
+    expect(fresh.workers[0]!.types).toEqual(['init', 'run']);
+  });
+
   it('answers a check, a tool run and a search of one thread without the threaded module', async () => {
     const { engine, workers, asked, settle } = setup();
     const check = engine.validateTool(['windowmasker', '-mk_counts']);

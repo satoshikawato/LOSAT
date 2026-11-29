@@ -12,9 +12,10 @@ import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';
 
 /**
  * Loads `asset` in a new loader worker, which ends with its answer: the compiled module; the asset itself where the browser
- * cannot post a compiled module (it was checked, and the Engine worker fetches and compiles it); or the loader's error, an
- * UnavailableError again where it was one (a file that could not be downloaded or is not this release's). A loader that
- * cannot start fails with `notStarted`, as an UnavailableError.
+ * cannot post a compiled module, or the page cannot read the posted one (it was checked, and the Engine worker fetches and
+ * compiles it); or the loader's error, an UnavailableError again where it was one (a file that could not be downloaded or is
+ * not this release's). A loader whose script cannot be loaded fails with `notStarted`, as an UnavailableError; a
+ * `createWorker` that throws fails with its own error.
  */
 export function loadInWorker(asset: ReactorAsset, notStarted: string, createWorker: () => Worker = startLoader): Promise<ModuleSource> {
   return new Promise<ModuleSource>((resolve, reject) => {
@@ -40,7 +41,9 @@ export function loadInWorker(asset: ReactorAsset, notStarted: string, createWork
     };
     worker.onmessageerror = () => {
       end();
-      reject(new Error('the engine module loader sent a message that could not be read'));
+      // Only the loaded module can fail to be read here, and the loader checked its file first: as for `checked`, the
+      // Engine worker fetches and compiles it.
+      resolve({ asset });
     };
     const command: LoaderCommand = { asset };
     worker.postMessage(command);

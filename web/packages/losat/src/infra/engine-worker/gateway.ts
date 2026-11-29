@@ -17,9 +17,10 @@
 // with the worker the worker waits while the sinks are behind (tool-credit.ts, D-WW3-11). `validateTool` runs on the Engine
 // worker too, with the run's directory (D-WW3-10): the Gateway keeps the checks that are pending and posts them again to
 // the next worker when the one they went to ends. A generation starts on the serial module alone, which is all that a check,
-// a tool run and a search of one thread need; the threaded module is loaded in the background once that worker has started
-// (or for the first search or preparation of more than one thread, if that comes first), and given to a generation before
-// its first such command (modulesFor, loadAhead, giveThreads; line NP WW4k).
+// a tool run and a search of one thread need; where the page can share memory with its workers, the threaded module is
+// loaded in the background once the first worker has started (or for the first search or preparation of more than one
+// thread, if that comes first), and given to a generation before its first such command (modulesFor, loadAhead,
+// giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
@@ -88,7 +89,8 @@ export interface WasmEngineOptions {
   readonly createWorker?: () => Worker;
   /**
    * Loads one module; by default it is fetched, checked and compiled in a worker of its own (module-loader.ts; tests replace
-   * it). Each is loaded once, for the first command that needs it (modulesFor).
+   * it). Each is loaded once: the serial module for the first command, the threaded one ahead once the first worker has
+   * started (loadAhead) or for the first command that needs it (modulesFor).
    */
   readonly loadModule?: (module: EngineModule) => Promise<ModuleSource>;
   /** Told how each runtime ended (tests record it). */
@@ -182,11 +184,23 @@ interface PendingValidation {
 /** How many such ends a check survives: a worker that ends each time it is asked would otherwise be started again for good. */
 const VALIDATION_ENDS = 3;
 
+/**
+ * Whether the page can share memory with its workers: one that cannot has no SharedArrayBuffer, or cannot post one (not
+ * cross-origin isolated). Its Engine worker gets no InstanceUse and runs every search on the serial module (runtime.ts).
+ */
+function pageSharesMemory(): boolean {
+  return typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false;
+}
+
 export class WasmEngine implements EngineGateway, ToolEngine {
   private current: Generation | undefined;
   private active: ActiveRun | undefined;
   private generations = 0;
   private readonly loads = new Map<EngineModule, Promise<ModuleSource>>();
+  /** Counts the preparations and searches asked for: a preparation that waited for its modules is posted only if it is still the last (prepare). */
+  private asks = 0;
+  /** Whether the threaded module was loaded ahead (loadAhead): once for the page; after a failure, the commands that need it load it again. */
+  private aheadAsked = false;
   private readonly renewal: RenewalLimits;
   private readonly locks: LifeLocks | undefined;
   private readonly validations = new Map<string, PendingValidation>();
@@ -217,6 +231,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   run(request: EngineRunRequest, output: MessagePort, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
     if (this.active !== undefined) return Promise.reject(new Error('the engine runs one search at a time'));
+    // A preparation that still waits for its modules is older than this search (prepare).
+    this.asks += 1;
     return new Promise<RuntimeInfo>((resolve, reject) => {
       const active: ActiveRun = {
         runId: request.runId,
@@ -295,7 +311,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * Starts the runtime of a search like `hint` before it comes (EngineGateway.prepare): the
    * modules that it needs (modulesFor), the Engine worker, the instance and the thread workers that the search would
    * start, a renewal that the next search would make, and with the hint's argv the warm-up
-   * of that search (warm-up.ts). Nothing happens while a search runs.
+   * of that search (warm-up.ts). Nothing happens while a search runs. The hints are taken in the order asked: a preparation
+   * that waited for its modules (the threaded one) is dropped when a later preparation or a search was asked meanwhile, so a
+   * newer hint of one thread is not followed by the older one of more.
    */
   prepare(hint: EnginePrepareHint): void {
     if (this.active !== undefined) return;
@@ -304,10 +322,11 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       hint.inputBytes,
       this.options.hardwareConcurrency ?? navigator.hardwareConcurrency,
     );
+    const asked = ++this.asks;
     this.modulesFor(threads)
       .then((modules) => {
-        // A search that started meanwhile prepares for itself.
-        if (this.active !== undefined) return;
+        // A later hint, or a search asked meanwhile (which prepares for itself), replaces this one.
+        if (asked !== this.asks || this.active !== undefined) return;
         if (this.current?.renew !== undefined) this.retire();
         const generation = this.current ?? this.startGeneration(modules.serial);
         const prepared = [threads, ...(hint.argv ?? [])].join('\0');
@@ -462,31 +481,34 @@ export class WasmEngine implements EngineGateway, ToolEngine {
   /**
    * What a command of `threads` threads needs before it is posted: the serial module, on which every generation starts and
    * which is all that a check, a tool run and a search of one thread need, and for more than one thread also the threaded
-   * module, which the worker then starts (runtime.ts, `load`). Each is fetched, checked and compiled once, off the page's
-   * main thread (module-loader.ts): the serial module for the first command, the threaded one once a generation's worker
-   * has started (loadAhead) or for the first command that needs it, whichever comes first; a failed load is tried again by
-   * the next one (`loaded`). Loaded alone, the serial module is ready about twice as soon as beside the threaded one (line
+   * module, which the worker then starts (runtime.ts, `load`). A page that cannot share memory with its workers
+   * (pageSharesMemory) needs the serial module alone: its worker runs such a search on the serial module, with the reason
+   * (runtime.ts, `threadedSupport`). Each is fetched, checked and compiled once, off the page's main thread
+   * (module-loader.ts): the serial module for the first command, the threaded one once the first worker has started
+   * (loadAhead) or for the first command that needs it, whichever comes first; a failed load is tried again by the next one
+   * (`loaded`). Loaded alone, the serial module is ready about twice as soon as beside the threaded one (line
    * NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s against 1.61 s in WebKit), so the threaded load waits
    * for the worker's start. A command that needs both before either has loaded loads them together, which made both ready
    * no later than one after the other.
    */
   private async modulesFor(threads: number): Promise<{ readonly serial: ModuleSource; readonly threads?: ModuleSource }> {
-    if (threads <= 1) return { serial: await this.loaded('serial') };
+    if (threads <= 1 || !pageSharesMemory()) return { serial: await this.loaded('serial') };
     const [serial, threaded] = await Promise.all([this.loaded('serial'), this.loaded('threads')]);
     return { serial, threads: threaded };
   }
 
   /**
-   * Once a generation's worker has started on the serial module, loads the threaded one in the background, so that a search
+   * Once the first worker has started on the serial module, loads the threaded one in the background, so that a search
    * or preparation of more than one thread finds it loaded (modulesFor). Loaded only at the preparation of such a search
    * (the form asking for more than one thread), it came after the search was asked in Firefox, 0.26-0.43 s after the
    * preparation, and a check then a 4-thread search ended later than with both loaded at the check (line NP WW4k run 3,
-   * 2026-11-29: 2.73 s against 2.31 s). The load runs off the page's main thread (module-loader.ts), so the page answers
-   * meanwhile. A page that cannot share memory starts no threaded instance (`use`), so it does not load that module ahead.
-   * A failed load is tried again by the next command that needs it.
+   * 2026-11-29: 2.73 s against 2.31 s). The load runs off the page's main thread (module-loader.ts). A page that cannot
+   * share memory (pageSharesMemory) starts no threaded instance, so it does not load that module. Loaded ahead once for the
+   * page: a failed load is tried again by the next command that needs it, not by each new generation.
    */
-  private loadAhead(generation: Generation): void {
-    if (generation.use === undefined) return;
+  private loadAhead(): void {
+    if (this.aheadAsked || !pageSharesMemory()) return;
+    this.aheadAsked = true;
     this.loaded('threads').catch(() => undefined);
   }
 
@@ -527,8 +549,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     const worker =
       this.options.createWorker?.() ??
       new Worker(new URL('./engine-worker.js', import.meta.url), { type: 'module', name: 'losat-engine' });
-    // A page that cannot share memory with its workers has no SharedArrayBuffer, or cannot post one.
-    const use = typeof SharedArrayBuffer === 'function' && globalThis.crossOriginIsolated !== false ? InstanceUse.create() : undefined;
+    const use = pageSharesMemory() ? InstanceUse.create() : undefined;
     const generation: Generation = {
       id,
       worker,
@@ -596,7 +617,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     if (generation !== this.current) return;
     if (event.type === 'started') {
       generation.started = true;
-      this.loadAhead(generation);
+      this.loadAhead();
       return;
     }
     if (event.type === 'fault') {

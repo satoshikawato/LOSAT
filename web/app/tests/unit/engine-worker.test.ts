@@ -5,7 +5,7 @@
 // synchronous call into the engine before that. The page therefore did not wait for the lock during that search, so a
 // worker ended then left the run "Searching" for good, and an error then read as a worker that could not start. The
 // worker's searches run in the browsers in tests/e2e/unavailable.spec.ts and tests/e2e/engine.spec.ts.
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { LifeLocks } from 'losat';
 import type { ReactorArtifact } from '../../../packages/losat/src/infra/reactor/artifact';
 import type { EngineCommand, EngineEvent, EngineInit, WorkerPrepare, WorkerRun } from '../../../packages/losat/src/infra/engine-worker/protocol';
@@ -89,6 +89,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// The first import transforms the worker's module graph, which took 5 s once under load (line NP WW4k R5): it is done here,
+// with a timeout of its own, so that no test's timeout counts it.
+beforeAll(async () => {
+  await startWorker(undefined);
+  done.length = 0;
+  vi.unstubAllGlobals();
+}, 60_000);
+
 describe('Engine worker', () => {
   it('says at once that it started, and starts no search before it holds its lock and has said so', async () => {
     const locks = new LateLocks();
@@ -165,9 +173,9 @@ describe('Engine worker', () => {
     await expect(threads()).rejects.toThrow('the Engine worker was not given the threaded module');
     const compiled = { module: {} as WebAssembly.Module, artifact: { memory: {} } as unknown as ReactorArtifact };
     post({ type: 'threads', generation: 1, module: compiled });
-    expect(await threads()).toBe(compiled);
-    // A second one changes nothing: a generation gets it once.
+    // A second one changes nothing: a generation gets it once (posted before the runtime asks, so the first is kept, not cached).
     post({ type: 'threads', generation: 1, module: { module: {} as WebAssembly.Module, artifact: compiled.artifact } });
+    expect(await threads()).toBe(compiled);
     expect(await threads()).toBe(compiled);
   });
 });

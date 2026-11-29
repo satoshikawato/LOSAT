@@ -59,6 +59,14 @@ describe('the module loader', () => {
     expect(loader.terminated).toBe(true);
   });
 
+  it('gives the asset when the page cannot read the posted module (the loader checked it; the Engine worker compiles it)', async () => {
+    const { loader, loading } = start();
+    loader.onmessageerror?.();
+    await expect(loading).resolves.toEqual({ asset: ASSET });
+    expect(loader.terminated).toBe(true);
+    expect(loader.onmessageerror).toBeNull();
+  });
+
   it('fails with an UnavailableError where the worker failed with one, with its message', async () => {
     const { loader, loading } = start();
     const message = `LOSAT could not download its engine file ${ASSET.url} (network error)`;

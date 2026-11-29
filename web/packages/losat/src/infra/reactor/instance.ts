@@ -28,9 +28,12 @@ export async function compileReactor(bytes: Uint8Array): Promise<CompiledReactor
  * response checks the SHA-256: the module is returned only after the check, so nothing
  * instantiates other bytes. A browser may keep the code that it compiled from a streamed
  * response with the cached response, and a later visit then starts from that code (Chromium
- * does once V8 hands it the module's optimized code). The engine URLs carry their digest and
- * are served `immutable` (public/_headers), so the cached response stays valid until a build
- * changes the module. A file that cannot be downloaded or is not this release's is an
+ * does once V8 hands the optimized code to the context that compiled the module). Whether it
+ * does so for a module that a short-lived loader worker compiled (module-loader.ts), which
+ * has ended before the module runs, is unverified: no such cache hit was seen in Playwright's
+ * Chromium either from the page or from a worker (line NP WW4k, 2026-11-29, probes cc1-cc3).
+ * The engine URLs carry their digest and are served `immutable` (public/_headers), so the
+ * cached response stays valid until a build changes the module. A file that cannot be downloaded or is not this release's is an
  * UnavailableError that names the file and why: the browser's own words for a network error
  * ("Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed") named no
  * file and read as a fault of the inputs that the module was loaded to read (line WQA's sweep, D1,

@@ -1478,7 +1478,13 @@ fn a_blast_formatter_archive_from_a_pipe_is_read_by_the_run_with_a_logfile() {
     use std::io::Write;
     use std::process::Stdio;
     let dir = fresh_dir("d26-archive-pipe");
-    fs::write(dir.join("in.fa"), NUCL_FASTA).unwrap();
+    // Not `NUCL_FASTA`, whose repeat DUST masks: the search finds its self hit, so the report has a
+    // line to compare.
+    fs::write(
+        dir.join("in.fa"),
+        b">seq1\nATGGCAATCGTACCGGATTCAGGCTTAACGTTGCAAGTCCGATTGGCATCGAATGCCTAGGTACCATGAATTCGCGTAGGCTA\n",
+    )
+    .unwrap();
     let ok = |args: &[&str]| {
         let out = run_in(&dir, args, &[]);
         assert_eq!(

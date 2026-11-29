@@ -1023,7 +1023,14 @@ fn makeprofiledb_clean_up_removes_wcounts_and_obsr_only_for_delta() {
     for name in numbered {
         assert_eq!(fs::read(dir.join(name)).unwrap(), b"old", "{name}");
     }
-    for name in ["db.wcounts", "db.obsr", "db.00.rps", "db.00.loo", "db.00.aux", "db.00.freq"] {
+    for name in [
+        "db.wcounts",
+        "db.obsr",
+        "db.00.rps",
+        "db.00.loo",
+        "db.00.aux",
+        "db.00.freq",
+    ] {
         assert!(!dir.join(name).exists(), "unexpected {name}");
     }
     let _ = fs::remove_dir_all(&dir);
@@ -1031,7 +1038,16 @@ fn makeprofiledb_clean_up_removes_wcounts_and_obsr_only_for_delta() {
     // NCBI makeprofiledb 2.17.0 (2026-11-29): a `-dbtype delta` build whose `.wcounts` file cannot
     // be created (a directory has its name) removes `.wcounts` and `.obsr` of its volume.
     let dir = reset_fixture_dir("delta-clean-up-removes-delta-files");
-    write_old(&dir, &["db.wcounts", "db.obsr", "db.00.obsr", "db.01.wcounts", "db.01.obsr"]);
+    write_old(
+        &dir,
+        &[
+            "db.wcounts",
+            "db.obsr",
+            "db.00.obsr",
+            "db.01.wcounts",
+            "db.01.obsr",
+        ],
+    );
     fs::create_dir(dir.join("db.00.wcounts")).unwrap();
     let delta = run_makeprofiledb_in(
         &dir,

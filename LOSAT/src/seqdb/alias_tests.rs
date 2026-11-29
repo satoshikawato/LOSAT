@@ -717,9 +717,15 @@ fn database_files_follow_what_the_run_asks_for() {
         }
         let mut cbs = DbUse::of_program(program);
         cbs.note_option("comp_based_stats", Some(std::ffi::OsStr::new("1")));
-        assert!(has(&files(b"w", SeqType::Protein, cbs), "w.freq"), "{program}");
+        assert!(
+            has(&files(b"w", SeqType::Protein, cbs), "w.freq"),
+            "{program}"
+        );
         no_cbs.note_option("import_search_strategy", None);
-        assert!(has(&files(b"w", SeqType::Protein, no_cbs), "w.freq"), "{program}");
+        assert!(
+            has(&files(b"w", SeqType::Protein, no_cbs), "w.freq"),
+            "{program}"
+        );
     }
     // A tool that reads the sequences in OID order opens the alias files and each volume's
     // index, header, sequence and LMDB files only (dev's WW4c runs dustmasker and segmasker in

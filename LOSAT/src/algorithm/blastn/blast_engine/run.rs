@@ -9373,6 +9373,7 @@ fn run_in_pool(
                     database,
                     titles: &titles,
                     run: &run_loads,
+                    seen: query_bioseqs.numbered_from(0),
                     places: first_report
                         .is_some_and(crate::blastinput::app::ReportFormat::places_subject_reads),
                     rows,

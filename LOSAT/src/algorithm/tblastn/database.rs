@@ -451,7 +451,14 @@ impl TblastnDatabase {
                 reported.parsed_subject(rank),
             )
         });
-        shared::subject_read_texts(&self.db, &self.taxdb, subjects, row_lookups, PROGRAM)
+        // TBLASTN's found subjects are of the other molecule, refused (line RG item X7-4).
+        shared::subject_read_texts(
+            &self.db,
+            &self.taxdb,
+            subjects,
+            (row_lookups, &shared::nothing_found),
+            PROGRAM,
+        )
     }
 
     /// The stop of the prefetch of the batch of `queries` whose reported

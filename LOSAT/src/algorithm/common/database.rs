@@ -8471,10 +8471,17 @@ pub(crate) fn prefetch_messages<'s>(
         subjects
             .into_iter()
             .map(|(ordinal, parsed)| (0, ordinal, parsed)),
-        RowLookups::None,
+        (RowLookups::None, &nothing_found),
         program,
     )?;
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
+}
+
+/// The `found` of [`subject_read_texts`] where no subject is found as a query (a program whose
+/// found subjects are refused: BLASTX, TBLASTN, RPSTBLASTN, `query_bioseq::check`), or the
+/// caller drops them itself ([`prefetch_messages`]' callers).
+pub(crate) fn nothing_found(_: u32) -> bool {
+    false
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1113
@@ -8654,6 +8661,9 @@ fn prefetch_places(
 /// (`report::query_warnings::SubjectReads`). `rows`: which of the report's rows look their
 /// subject's taxid up themselves ([`RowLookups`]), each after it loads its subject, so the first
 /// such row opens the taxonomy database after its subject's read, where no read before did.
+/// `found(key)`: whether the scope of the report's batch finds the subject `key` as a query
+/// (`report::db_subject::HitLoads::found`; [`nothing_found`] in a program whose found subjects are
+/// refused): its read writes no text, its row still looks a taxid up ([`SubjectLoad::Found`]).
 pub(crate) fn subject_read_texts<'s>(
     db: &SeqDb,
     run: &TaxdbRun,
@@ -8664,15 +8674,20 @@ pub(crate) fn subject_read_texts<'s>(
             Option<&'s crate::report::db_subject::ParsedSubject>,
         ),
     >,
-    rows: RowLookups,
+    (rows, found): (RowLookups, &dyn Fn(u32) -> bool),
     program: &str,
 ) -> Result<crate::report::query_warnings::QueryReads> {
     load_read_texts(
         db,
         run,
-        subjects
-            .into_iter()
-            .map(|(key, ordinal, parsed)| (key, ordinal, SubjectLoad::Read(parsed))),
+        subjects.into_iter().map(|(key, ordinal, parsed)| {
+            let load = if found(key) {
+                SubjectLoad::Found(parsed)
+            } else {
+                SubjectLoad::Read(parsed)
+            };
+            (key, ordinal, load)
+        }),
         rows,
         LoadsOrder::Reads,
         program,
@@ -8847,6 +8862,11 @@ enum SubjectLoad<'s> {
     /// The read of a subject by its Seq-align id (the definition lines of one with parsed
     /// Seq-ids), or by its ordinal id (`None`).
     Read(Option<&'s crate::report::db_subject::ParsedSubject>),
+    /// A report's read of a subject whose Seq-align id the scope of the report's batch finds as a
+    /// query (`report::db_subject::HitLoads::found`): NCBI's scope gives the query's Bioseq before
+    /// its BLAST database data loader is asked, so nothing is looked up or loaded and no text is
+    /// written; the subject's row still looks a taxid up (the found query's).
+    Found(Option<&'s crate::report::db_subject::ParsedSubject>),
     /// The load of a sequence that NCBI's BLAST database data loader gives for the Seq-align id
     /// of the stopping subject `stop` (`by`) without its lookup, as an earlier load registered
     /// that id (`RegisterIds`; [`StopUnsure::instead`]): the sequence's own blob, whose taxids
@@ -8909,6 +8929,16 @@ fn load_read_texts<'s>(
         if !std::mem::replace(&mut scope_read, true) {
             run.note_scope_read();
         }
+        // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+        // `ParsedSubject::hidden_by_query`)
+        // A subject that the scope finds as a query loads nothing: no lookup, no blob, no text.
+        if let SubjectLoad::Found(parsed) = load {
+            if !row_opened && rows.asks(db, ordinal, parsed, program)? {
+                row_opened = true;
+                run.open_for_rows(db, program)?;
+            }
+            continue;
+        }
         // A subject whose lookup throws (`ParsedSubject::lookup_throws`, a report that reads one by
         // one reaches it: `HitLoads::reached`) has read the candidates' headers first, so its load
         // posts NCBI's warning of a UTF8String among them and nothing else: no blob is read, no
@@ -8929,14 +8959,14 @@ fn load_read_texts<'s>(
             instead_slot_check(db, ordinal, stop, by, last, program)?;
         }
         let by = match load {
-            SubjectLoad::Read(_) => ordinal,
+            SubjectLoad::Read(_) | SubjectLoad::Found(_) => ordinal,
             SubjectLoad::Instead { stop, .. } => stop,
         };
         if !fetched.insert((ordinal, by)) {
             continue;
         }
         let (parsed, lookups_of) = match load {
-            SubjectLoad::Read(parsed) => (parsed, None),
+            SubjectLoad::Read(parsed) | SubjectLoad::Found(parsed) => (parsed, None),
             SubjectLoad::Instead { stop, by } => (None, Some((stop, by))),
         };
         // The lookup of the Seq-align id comes before the blob's load (`x_GetOid`).
@@ -9235,7 +9265,8 @@ fn scope_utf8_reads<'s>(
     let mut fetched: std::collections::HashSet<u32> = Default::default();
     let mut reads = Vec::new();
     for (key, ordinal, load) in loads {
-        if !fetched.insert(ordinal) {
+        // A subject found as a query is not looked up (`SubjectLoad::Found`).
+        if matches!(load, SubjectLoad::Found(_)) || !fetched.insert(ordinal) {
             continue;
         }
         let SubjectLoad::Read(Some(parsed)) = load else {

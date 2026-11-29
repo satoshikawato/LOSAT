@@ -7234,6 +7234,9 @@ pub struct HitLoads {
     /// to 4; SAM, outfmt 17, still refuses such a subject), not a run whose formats refuse a throw
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
+    /// The subjects that the walk leaves out of its loads, by report and key
+    /// ([`CallReads::found`], [`HitLoads::found`]): empty where no reported subject is found.
+    found: std::collections::HashSet<(usize, usize)>,
 }
 
 /// What a call's walk ([`HitLoads::of_call`]) loads besides its reports' own subjects, by report
@@ -7412,7 +7415,10 @@ impl HitLoads {
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
     ) -> Self {
-        let mut loads = HitLoads::default();
+        let mut loads = HitLoads {
+            found: call.found.clone(),
+            ..HitLoads::default()
+        };
         let reports: Vec<(ReportRead, ReportKeys)> = reports
             .into_iter()
             .map(|(read, keys)| (read.into(), keys.into()))
@@ -8221,6 +8227,11 @@ impl HitLoads {
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
             writes_shown: self.writes_shown,
+            found: self
+                .found
+                .into_iter()
+                .filter_map(|(report, old)| Some((report, key(old)?)))
+                .collect(),
         }
     }
 
@@ -8337,6 +8348,17 @@ impl HitLoads {
     /// report, and its texts are the prefetch's or none (review 1 of line DBID pf7, H1).
     pub fn reached(&self, key: usize) -> bool {
         self.load(key) != HitLoad::Unread && !self.prefetched_only.contains(&key)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// Whether the scope of the batch of report `report` (of those given) finds the subject `key`
+    /// as a query ([`CallReads::found`]): its answer is `HitLoad::Loaded`, but NCBI's data loader
+    /// is not asked for it, so its lookup and load write no text (no warning of a UTF8String
+    /// header, no taxonomy text of a blob: `common::database::subject_read_texts`). Its rows still
+    /// look the found query's taxid up.
+    pub fn found(&self, report: usize, key: usize) -> bool {
+        !self.found.is_empty() && self.found.contains(&(report, key))
     }
 
     /// The exception that the `Hit` of the subject `key` throws (`HitLoad::Throws`).
@@ -8766,10 +8788,12 @@ impl RunLoads {
     /// where these reports end the run. The walk goes on from the reports before where the record
     /// has not grown since (the reports of one batch, which the program records after them); a
     /// record that has grown holds the loads of the reports before (as a set), and the walk starts
-    /// again from it.
+    /// again from it. `found`: the subjects of the reports (by report and key) that the scope of
+    /// their batch finds as a query ([`CallReads::found`]; empty on an ordinary run), which the
+    /// walk leaves out of its loads.
     pub fn loads<'p, R: Into<ReportRead>, K: Into<ReportKeys>>(
         &self,
-        before: LoadsBefore,
+        (before, found): (LoadsBefore, std::collections::HashSet<(usize, usize)>),
         reports: impl IntoIterator<Item = (R, K)>,
         parsed: impl Fn(usize) -> Option<&'p ParsedSubject>,
         identities: impl Fn(usize, usize) -> usize,
@@ -8778,7 +8802,13 @@ impl RunLoads {
         HitLoads::after(
             &self.ended,
             &mut walk,
-            (self.answer, &CallReads::default()),
+            (
+                self.answer,
+                &CallReads {
+                    found,
+                    ..CallReads::default()
+                },
+            ),
             reports,
             parsed,
             identities,

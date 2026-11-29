@@ -2483,12 +2483,14 @@ impl ListedTitles<'_> {
     }
 
     /// [`Self::prefetch_messages`] by subject (`shared::subject_read_texts`): the text of the
-    /// first read of each subject of rank `ranks` that writes one, with its rank.
+    /// first read of each subject of rank `ranks` that writes one, with its rank; `found(rank)`:
+    /// the scope of the report's batch finds it as a query (`HitLoads::found`), so its read writes
+    /// no text.
     pub(super) fn subject_read_texts(
         &self,
         database: &BlastpDatabase,
         ranks: impl IntoIterator<Item = usize>,
-        rows: shared::RowLookups,
+        rows: (shared::RowLookups, &dyn Fn(u32) -> bool),
     ) -> Result<crate::report::query_warnings::QueryReads> {
         shared::subject_read_texts(
             &database.db,

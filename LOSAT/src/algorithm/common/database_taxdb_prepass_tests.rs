@@ -1497,7 +1497,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
             db,
             run,
             read.iter().map(|&ordinal| (ordinal, ordinal, None)),
-            RowLookups::None,
+            (RowLookups::None, &nothing_found),
             "BLASTP",
         )
         .unwrap();
@@ -1560,8 +1560,16 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
     // A batch between whose prefetch loads `|1` (its posts before query 1's report) takes
     // them first: the stop of query 2 writes NCBI's error alone.
     let mut between = crate::report::diag_log::Posts::new();
-    between
-        .loads(subject_read_texts(&db, &run, [(1, 1, None)], RowLookups::None, "BLASTP").unwrap());
+    between.loads(
+        subject_read_texts(
+            &db,
+            &run,
+            [(1, 1, None)],
+            (RowLookups::None, &nothing_found),
+            "BLASTP",
+        )
+        .unwrap(),
+    );
     let prefetched = |query: usize| (query == 1).then_some(&between);
     let taken = XmlCuts::of(true, &cut)
         .reports_before(&reads, &prefetched)
@@ -1648,7 +1656,7 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
             (1, 1, None),
             (holder, holder, parsed[holder as usize].as_deref()),
         ],
-        RowLookups::None,
+        (RowLookups::None, &nothing_found),
         "BLASTP",
     )
     .unwrap()];
@@ -1820,7 +1828,7 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
             (1, 1, None),
             (holder, holder, parsed[holder as usize].as_deref()),
         ],
-        RowLookups::None,
+        (RowLookups::None, &nothing_found),
         "BLASTP",
     )
     .unwrap()];

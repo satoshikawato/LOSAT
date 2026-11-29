@@ -1032,13 +1032,20 @@ pub(super) fn prefetch_reported_subjects(
                                             titles.subject_read_texts(
                                                 database,
                                                 ranks,
-                                                row_lookups,
+                                                (row_lookups, &|rank| {
+                                                    hit_loads.found(query, rank as usize)
+                                                }),
                                             )?,
                                         );
                                     } else {
+                                        // A subject that the scope finds as a query loads
+                                        // nothing (`HitLoads::found`).
                                         let messages = titles.prefetch_messages(
                                             database,
-                                            query_ranks.iter().copied(),
+                                            query_ranks
+                                                .iter()
+                                                .copied()
+                                                .filter(|&rank| !hit_loads.found(query, rank)),
                                         )?;
                                         query_warning_lines[query].extend(messages);
                                     }

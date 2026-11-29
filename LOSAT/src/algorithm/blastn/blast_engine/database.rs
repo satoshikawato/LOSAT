@@ -701,7 +701,10 @@ impl BlastnDatabase {
                 &hit_list.hsplist_array[..count]
             })
             .filter(|hsp_list| !hsp_list.hsps.is_empty())
-            .filter(|hsp_list| loads.reached(hsp_list.oid as usize))
+            // A subject that the scope finds as a query loads nothing (`HitLoads::found`).
+            .filter(|hsp_list| {
+                loads.reached(hsp_list.oid as usize) && !loads.found(0, hsp_list.oid as usize)
+            })
             .map(|hsp_list| {
                 let parsed = match titles.get(&hsp_list.oid) {
                     Some(ReportedHeader::Parsed(subject)) => Some(&**subject),
@@ -763,7 +766,15 @@ impl BlastnDatabase {
             .collect(),
         };
         let subjects = ordinals.into_iter().map(|oid| (oid, oid, parsed(oid)));
-        shared::subject_read_texts(&self.db, &self.taxdb, subjects, rows, self.program)
+        // The report is the only one of `loads` (`report_loads`).
+        let found = |oid: u32| loads.found(0, oid as usize);
+        shared::subject_read_texts(
+            &self.db,
+            &self.taxdb,
+            subjects,
+            (rows, &found),
+            self.program,
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:307-308
@@ -2158,6 +2169,29 @@ fn pairwise_keys<'p>(
     ))
 }
 
+/// The subjects of the reports of `hit_lists` (report `r` of the call's query `first + r`) whose
+/// Seq-align id the scope of the query's batch finds as a query (`seen`,
+/// `FoundFrom::hides_ordinal`), by report and ordinal id: the walk leaves them out of its loads
+/// (`CallReads::found`). Empty where no reported subject is found (one test).
+fn found_keys(
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
+    hit_lists: &[Option<BlastnHitList>],
+    first: usize,
+) -> std::collections::HashSet<(usize, usize)> {
+    let mut found = std::collections::HashSet::new();
+    if !seen.any() {
+        return found;
+    }
+    for (report, hit_list) in hit_lists.iter().enumerate() {
+        for hsp_list in hit_list.iter().flat_map(|list| &list.hsplist_array) {
+            if seen.hides_ordinal([first + report], hsp_list.oid) {
+                found.insert((report, hsp_list.oid as usize));
+            }
+        }
+    }
+    found
+}
+
 /// What the reports of `hit_lists` load where their batch's reports load one by one
 /// (`RunLoads::loads` of those reports alone, by ordinal id, after the reports before them in the
 /// run, `run`): the subjects of its reads one by one (`DatabaseTitles`' texts of a batch whose
@@ -2167,9 +2201,13 @@ fn pairwise_keys<'p>(
 /// (`pairwise_keys`, with `placements` from `first_query` and `ungapped`); `before`: the loads of
 /// the run's record and of the calls before
 /// (`RunLoads::loads`), whose last report is of the batch that `before` names
-/// (`TaxdbRun::loads_before`), in whose scope these reports read.
+/// (`TaxdbRun::loads_before`), in whose scope these reports read; `seen`: the call's found
+/// subjects, which the walk leaves out (`found_keys`).
 fn report_loads(
-    run: &crate::report::db_subject::RunLoads,
+    (run, seen): (
+        &crate::report::db_subject::RunLoads,
+        crate::report::query_bioseq::FoundFrom<'_>,
+    ),
     titles: &DatabaseTitles,
     (hit_lists, prefetch_fails): (&[Option<BlastnHitList>], bool),
     (pairwise, before): (
@@ -2186,7 +2224,7 @@ fn report_loads(
         prefetch_fails,
     };
     run.loads(
-        before,
+        (before, found_keys(seen, hit_lists, first_query)),
         hit_lists.iter().enumerate().map(|(query, hit_list)| {
             let parsed = |oid: u32| titled_parsed(titles, oid as usize);
             let keys = pairwise_keys(
@@ -2222,6 +2260,8 @@ pub(super) struct QueryFetches<'a> {
     pub(super) titles: &'a DatabaseTitles,
     /// The run's record of the loads after a throw (`report_loads`).
     pub(super) run: &'a crate::report::db_subject::RunLoads,
+    /// The run's found subjects in the call's numbering (`report_loads`, `found_keys`).
+    pub(super) seen: crate::report::query_bioseq::FoundFrom<'a>,
     /// Whether the first format writes the texts where it reads each subject
     /// (`ReportFormat::places_subject_reads`), else with the query's warnings.
     pub(super) places: bool,
@@ -2301,7 +2341,7 @@ impl QueryFetches<'_> {
                 // The batch is recorded after its texts here (`BlastnDatabase::note_written`).
                 let before = self.database.taxdb.loads_before(Some(first));
                 let loads = report_loads(
-                    self.run,
+                    (self.run, self.seen),
                     self.titles,
                     (shown, prefetch_fails),
                     (self.pairwise, before),
@@ -2413,18 +2453,10 @@ pub(super) fn hit_loads<'p>(
             .as_ref()
             .map_or(&[][..], |hit_list| hit_list.hsplist_array.as_slice())
     };
-    let mut call = crate::report::db_subject::CallReads::default();
-    if seen.any() {
-        for query in 0..hit_lists.len() {
-            for hsp_list in lists(query) {
-                if let Some(ordinal) = hsp_list.hsps.first().map(|hsp| hsp.s_idx) {
-                    if seen.hides_ordinal([query], ordinal) {
-                        call.found.insert((query, ordinal as usize));
-                    }
-                }
-            }
-        }
-    }
+    let call = crate::report::db_subject::CallReads {
+        found: found_keys(seen, hit_lists, 0),
+        ..Default::default()
+    };
     HitLoads::of_noted(
         before,
         after,

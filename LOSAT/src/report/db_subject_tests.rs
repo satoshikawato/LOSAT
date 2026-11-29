@@ -1189,18 +1189,24 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     // The reports made apart, one call each, carry the end of the run.
     let run = RunLoads::new(nident);
     let [first, second] = reports();
-    let first = run.loads(LoadsBefore::none(), [first], subject, |_, entry| {
-        [5, 0, 7][entry]
-    });
+    let first = run.loads(
+        (LoadsBefore::none(), Default::default()),
+        [first],
+        subject,
+        |_, entry| [5, 0, 7][entry],
+    );
     assert!(!run.ended());
     assert_eq!(first.load(1), HitLoad::Unread);
-    let second = run.loads(LoadsBefore::none(), [second], subject, |_, entry| {
-        [2, 4][entry]
-    });
+    let second = run.loads(
+        (LoadsBefore::none(), Default::default()),
+        [second],
+        subject,
+        |_, entry| [2, 4][entry],
+    );
     assert!(run.ended());
     assert_eq!(second.load(3), HitLoad::Throws);
     let later = run.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), Default::default()),
         [(true, vec![Some(0), Some(2)])],
         subject,
         |_, _| 9,
@@ -1210,7 +1216,12 @@ fn a_throw_ends_the_run_only_at_a_row_that_reads_the_subject() {
     // A run without a throw's answer loads every subject and never ends.
     let none = RunLoads::new(None);
     assert!(none
-        .loads(LoadsBefore::none(), reports(), subject, identities)
+        .loads(
+            (LoadsBefore::none(), Default::default()),
+            reports(),
+            subject,
+            identities
+        )
         .loaded(3));
     assert!(!none.ended());
 }
@@ -1301,13 +1312,18 @@ fn the_run_reaches_no_report_after_the_one_that_ends_it() {
     // The reports made apart, one call each: a call after the end reaches none of its reports.
     let run = RunLoads::new(every(AfterThrow::EndsRun));
     let first = run.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), Default::default()),
         [(true, vec![Some(0), Some(1)])],
         subject,
         none,
     );
     assert!(first.reaches(0) && !first.reaches(1));
-    let later = run.loads(LoadsBefore::none(), [(true, vec![Some(2)])], subject, none);
+    let later = run.loads(
+        (LoadsBefore::none(), Default::default()),
+        [(true, vec![Some(2)])],
+        subject,
+        none,
+    );
     assert!(!later.reaches(0));
     // The keys renamed keep the reports reached.
     assert!(!later.renamed(Some).reaches(0));
@@ -2532,7 +2548,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         );
         let run = RunLoads::new(Some(RunThrow::every_row(after)));
         let loads = run.loads(
-            LoadsBefore::none(),
+            (LoadsBefore::none(), Default::default()),
             [(true, ReportKeys::Pairwise(reads))],
             |key| parsed.get(key),
             |_, _| 0,
@@ -2805,7 +2821,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
     // A later call's reports read nothing after the end (`RunLoads`).
     let calls = RunLoads::new(run(AfterThrow::SkipsAlignment { html: false }));
     let first = calls.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), Default::default()),
         [report(true, &[3, 4], every, every)],
         subject,
         none,
@@ -2813,7 +2829,7 @@ fn a_pairwise_report_loads_its_descriptions_then_its_alignments() {
     assert_eq!(first.load(3), HitLoad::Throws);
     assert!(calls.ended());
     let later = calls.loads(
-        LoadsBefore::none(),
+        (LoadsBefore::none(), Default::default()),
         [report(true, &[5], every, every)],
         subject,
         none,
@@ -3777,16 +3793,26 @@ fn a_failed_lookup_is_held_by_the_loader_for_the_run_and_by_the_scope_for_its_ba
     // A walk of a run's reports one at a time (`RunLoads`) keeps both places across its calls.
     for (after, held) in [(AfterThrow::WritesRow, T), (AfterThrow::WritesHit, scope)] {
         let run = RunLoads::new(FormatThrow::Writes(RunThrow::every_row(after)));
-        let first = run.loads(LoadsBefore::none(), [report(0, &[0, 1])], subject, none);
+        let first = run.loads(
+            (LoadsBefore::none(), Default::default()),
+            [report(0, &[0, 1])],
+            subject,
+            none,
+        );
         assert!(first.loaded(0) && first.loaded(1));
-        let next = run.loads(LoadsBefore::none(), [report(4, &[2, 3])], subject, none);
+        let next = run.loads(
+            (LoadsBefore::none(), Default::default()),
+            [report(4, &[2, 3])],
+            subject,
+            none,
+        );
         check(
             &format!("RunLoads, next call {after:?}"),
             &[next.load(2), next.load(3)],
             &[exact, held],
         );
         let same = run.loads(
-            LoadsBefore::none(),
+            (LoadsBefore::none(), Default::default()),
             [report(4, &[1]), report(4, &[3])],
             subject,
             none,

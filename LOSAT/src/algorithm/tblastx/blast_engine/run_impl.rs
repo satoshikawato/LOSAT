@@ -4588,8 +4588,11 @@ fn run_batch_loop(
                                 // Not a subject that no report reaches after one whose load throws
                                 // (`HitLoads::reached`; `database::report_loads`, after the reports
                                 // before it).
+                                // The scope of the batch finds a reported subject as a query
+                                // (`report::query_bioseq::FoundShown`, by the run's searched query).
+                                let seen = reports.seen.borrow();
                                 let loads = super::super::database::report_loads(
-                                    (database, &run_loads),
+                                    (database, &run_loads, seen.numbered_from(start)),
                                     &ordered[from..to],
                                     &reports.titles.borrow(),
                                     (pairwise, start, batch_read.prefetch_fails),
@@ -4633,7 +4636,7 @@ fn run_batch_loop(
                                     );
                                     let texts = super::super::database::subject_read_texts(
                                         database,
-                                        ordinals,
+                                        (ordinals, &loads),
                                         &titles,
                                         row_lookups,
                                     )?;
@@ -4646,9 +4649,13 @@ fn run_batch_loop(
                                     reads[index] = texts;
                                     Vec::new()
                                 } else {
+                                    // A subject that the scope finds as a query loads nothing
+                                    // (`HitLoads::found`).
                                     super::super::database::prefetch_messages(
                                         database,
-                                        shown,
+                                        shown.into_iter().filter(|hsp| {
+                                            !loads.found(0, hsp.hit.s_idx as usize)
+                                        }),
                                         &reports.titles.borrow(),
                                     )?
                                 });

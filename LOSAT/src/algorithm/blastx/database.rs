@@ -1382,11 +1382,12 @@ impl ReportedSubjects {
                 let subjects = ranks
                     .into_iter()
                     .map(|rank| (rank as u32, self.ordinals[rank], self.parsed_subject(rank)));
+                // BLASTX's found subjects are of the other molecule, refused (line RG item X7-4).
                 let reads = shared::subject_read_texts(
                     &database.db,
                     &database.taxdb,
                     subjects,
-                    row_lookups,
+                    (row_lookups, &shared::nothing_found),
                     database.program,
                 )?;
                 if reads.is_empty() {

@@ -1,0 +1,483 @@
+//! The SAM report (`-outfmt 17`) of one archive object: NCBI's `CBlast_SAM_Formatter` that
+//! `CBlastFormat` makes for the object, each query's Seq-aligns as the archive holds them
+//! (`PrintOneResultSet`), the document at the object's end (`PrintEpilog`). The records are
+//! `report::sam`'s, as the search writes them.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use anyhow::Result;
+
+use super::pairwise::{SinkCell, StreamOut};
+use super::refusals::{Refusal, SAM_FORMAT};
+use super::tabular::{
+    prefetch_reads, read_bioseq, refused_in, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
+    ScopeBioseqs, SubjectSource, Subjects,
+};
+use super::PROGRAM;
+use crate::algorithm::common::database::{
+    database_error, prefetch_messages, prefetch_warning_of, ReportedHeader,
+};
+use crate::report::archive::read::request::{Bioseq, Queries, Request};
+use crate::report::archive::read::{seq_align_id, Stop};
+use crate::report::db_subject::forced_accession;
+use crate::report::record::{QueryRecord, SubjectRecord};
+use crate::report::sam::{
+    SamAlign, SamDocument, SamId, SamLetters, SamRow, SamScores, SamSequence, SamSpec,
+};
+use crate::report::seqid::SeqId;
+use crate::report::serial::asn_types::view::V;
+use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadStop};
+use crate::seqdb::{NucleotideAmbiguity, SeqDb};
+use crate::seqid::ParsedSeqId;
+
+/// The refusal of a form that the SAM format does not write yet.
+fn refused(what: &str) -> anyhow::Error {
+    refused_in(SAM_FORMAT, what)
+}
+
+/// A stop of a Seq-align's read as the run's error: where NCBI's code reads undecided memory, the
+/// archive's refusal (`archive::stop_error`); where NCBI's SAM formatter throws, LOSAT's refusal
+/// (the records that NCBI's formatter flushes before such an exception are not written yet).
+fn read_stop(stop: ReadStop) -> anyhow::Error {
+    match stop {
+        ReadStop::Stop(
+            stop @ (Stop::Undefined(_) | Stop::NullPointer(_) | Stop::Abort(_) | Stop::NullElement),
+        ) => super::archive::stop_error(stop),
+        ReadStop::Stop(_) => {
+            refused("a Seq-align on which NCBI BLAST+'s SAM formatter throws an exception")
+        }
+        ReadStop::Unsupported(what) => refused(what),
+    }
+}
+
+/// One Seq-align of a query as the SAM formatter reads it: its subject's slot (`Slots`), its
+/// Dense-seg, the scores of its tags and the e-value that the sort reads.
+struct ReadRecord {
+    slot: usize,
+    dense_seg: PairDenseg,
+    scores: SamScores,
+    sort_evalue: Option<f64>,
+}
+
+/// The subjects' names of the object: one slot per distinct Seq-align subject id, its name
+/// (`forced_accession` of the id and its Bioseq's ids, owned), its subject index and its length.
+#[derive(Default)]
+struct Slots<'a> {
+    of_id: BTreeMap<&'a ParsedSeqId, usize>,
+    names: Vec<ParsedSeqId>,
+    sources: Vec<usize>,
+    lengths: Vec<i32>,
+    /// By subject index, its first slot.
+    first_of_source: Vec<Option<usize>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755, 2460-2466
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:54-104
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:178-279, 440-452
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 716-786
+/// The SAM report of one archive object (`blast_formatter -outfmt 17`): one document of the
+/// object (`@HD`, the `@SQ` lines, `@PG` with the command line `command_line` where the run is
+/// the command line's), each query whose result set has alignments (`HasAlignments`; no
+/// `PruneSeqalign`, no per-query error or warning line) through `SamDocument::query_aligns`, its
+/// Seq-aligns in the archive's order (a Dense-diag Seq-align's Dense-diags joined into one
+/// record, `CreateDensegFromDendiag`), written at the object's end. The prefetch is the tabular
+/// formats' (`BlastFormatter_PreFetchSequenceData`: SAM is a prefetch format). Every refusal
+/// comes before the object's first byte.
+pub(super) fn print_object(
+    inputs: &ObjectInputs<'_>,
+    request: &Request,
+    sets: &[Range<usize>],
+    alignments: &[V<'_>],
+    command_line: Option<Vec<u8>>,
+    sink: &mut dyn ReportSink,
+) -> Result<()> {
+    if matches!(request.queries, Queries::SeqLocList(_)) {
+        return Err(refused(
+            "queries given as locations, whose sequences NCBI BLAST+ reads from the database",
+        ));
+    }
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:430, 455
+    // The prefetch, after `PrintProlog` (which writes nothing for SAM), converts
+    // `PRE_FETCH_SEQS_LIMIT` first: a value that is no integer ends the run there.
+    let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
+
+    let queries: Vec<QueryEntry<'_>> = request
+        .queries
+        .bioseqs()
+        .into_iter()
+        .map(|bioseq| QueryEntry::new(bioseq, inputs.believe))
+        .collect();
+    let subject_bioseqs = request.subject.bioseqs();
+    if sets.len() > queries.len() {
+        return Err(refused("a result set without its query Bioseq"));
+    }
+    let scope = ScopeBioseqs::new(&queries, &subject_bioseqs);
+    let mut subjects = Subjects::default();
+
+    // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
+    let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
+    let prefetches = match prefetch_limit {
+        None | Some(i32::MAX) => true,
+        Some(0) => false,
+        Some(limit) => i64::try_from(seq_aligns).unwrap_or(i64::MAX) <= i64::from(limit),
+    };
+    let prefetched = prefetches && prefetch_reads(sets, alignments, SAM_FORMAT)?;
+    if prefetched {
+        for set in sets {
+            for &align in &alignments[set.clone()] {
+                let id = seq_align_id(align, 1).map_err(super::archive::stop_error)?;
+                subjects.index_of(inputs, &scope, id)?;
+            }
+        }
+    }
+    let prefetched_subjects = subjects.sources.len();
+
+    let spec = SamSpec::parse(&inputs.choice.spec);
+    let mut document = SamDocument::new(spec, crate::wording::LOSAT_VERSION, command_line);
+    let db = inputs.database.map(|(_, db)| db);
+    let mut slots = Slots::default();
+    let mut store = LetterStore::default();
+    let mut records: Vec<ReadRecord> = Vec::new();
+    // By slot, its index among the current query's subjects (`u32::MAX`: none).
+    let mut local_of: Vec<u32> = Vec::new();
+    let mut local_slots: Vec<usize> = Vec::new();
+    // The error of NCBI's formatter in a query (its exception), after the queries before it.
+    let mut ended: Option<anyhow::Error> = None;
+    for (q, set) in sets.iter().enumerate() {
+        let set = &alignments[set.clone()];
+        if set.is_empty() {
+            continue;
+        }
+        records.clear();
+        let all = read_set(set, false);
+        // `CBlast_SAM_Formatter::Print` converts every Seq-align where the first one is a
+        // Dense-diag Seq-align.
+        let dendiag = all[0].variant() == "dendiag";
+        let mut query_id: Option<&ParsedSeqId> = None;
+        for align in &all {
+            match align.variant() {
+                "dendiag" if dendiag => {}
+                "denseg" if !dendiag => {}
+                "std" | "disc" => {
+                    return Err(refused(
+                        "Std-seg or discontinuous Seq-aligns (those of a translated search)",
+                    ))
+                }
+                _ => {
+                    return Err(refused(
+                        "a result set of Dense-diag and other Seq-aligns, which NCBI BLAST+'s \
+                         SAM formatter converts as Dense-diags",
+                    ))
+                }
+            }
+            let id = align.seq_id(0).map_err(|stop| read_stop(stop.into()))?;
+            match query_id {
+                None => {
+                    if scope.queries_holding(id).as_slice() != [q] {
+                        return Err(refused(
+                            "a query id that names another query Bioseq of the request, or \
+                             none, or several",
+                        ));
+                    }
+                    query_id = Some(id);
+                }
+                Some(first) if first != id => {
+                    return Err(refused(
+                        "Seq-aligns of one query under different query ids, which NCBI \
+                         BLAST+'s SAM formatter lists once in @SQ",
+                    ))
+                }
+                Some(_) => {}
+            }
+            let subject_id = align.seq_id(1).map_err(|stop| read_stop(stop.into()))?;
+            let source = subjects.index_of(inputs, &scope, subject_id)?;
+            let slot = slots.slot_of(subject_id, source, &subjects, &scope, spec)?;
+            records.push(ReadRecord {
+                slot,
+                dense_seg: align.pair_dense_seg().map_err(read_stop)?,
+                scores: align.sam_tags().map_err(read_stop)?,
+                // `GetAlnScores` of the sort (`SortHspByMasterStartAscending`), which reads
+                // the scores of two records of the same start only.
+                sort_evalue: align.sam_aln_scores().ok().map(|scores| scores.evalue),
+            });
+        }
+        let query_id = query_id.expect("a result set with alignments");
+        let entry = &queries[q];
+        let bioseq = entry.bioseq().expect("no queries given as locations");
+        let length = reference_length(entry.length)?;
+        let query = SamSequence {
+            record: SamId::Query(QueryRecord {
+                id: SeqId::Db(forced_accession(query_id, bioseq.ids())),
+                searched_length: length,
+                offset: 0,
+            }),
+            key: q as u64,
+            index: q,
+            length,
+        };
+        local_of.resize(slots.names.len(), u32::MAX);
+        local_slots.clear();
+        for record in &records {
+            if local_of[record.slot] == u32::MAX {
+                local_of[record.slot] = local_slots.len() as u32;
+                local_slots.push(record.slot);
+            }
+        }
+        let local: Vec<SamSequence<'_>> = local_slots
+            .iter()
+            .map(|&slot| SamSequence {
+                record: SamId::Subject(SubjectRecord {
+                    id: SeqId::Db(&slots.names[slot]),
+                    searched_length: slots.lengths[slot],
+                    offset: 0,
+                    use_this_seqid: &[],
+                }),
+                key: slot as u64,
+                index: slots.sources[slot],
+                length: slots.lengths[slot],
+            })
+            .collect();
+        let aligns: Vec<SamAlign<'_>> = records
+            .iter()
+            .map(|record| SamAlign {
+                subject: local_of[record.slot] as usize,
+                starts: &record.dense_seg.starts,
+                lens: &record.dense_seg.lens,
+                strands: record.dense_seg.strands,
+                scores: record.scores,
+                sort_evalue: record.sort_evalue,
+            })
+            .collect();
+        let mut letters = ArchiveLetters {
+            scope: &scope,
+            sources: &subjects.sources,
+            db,
+            store: &mut store,
+        };
+        let added = document.query_aligns(&query, &local, &aligns, &mut letters);
+        for &slot in &local_slots {
+            local_of[slot] = u32::MAX;
+        }
+        match added {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(refused(
+                    "records of one start whose order NCBI BLAST+'s sort reads from a Seq-align \
+                     without scores, on which its comparator throws",
+                ))
+            }
+            Err(error) if error.downcast_ref::<Refusal>().is_some() => return Err(error),
+            Err(error) => {
+                ended = Some(error);
+                break;
+            }
+        }
+    }
+
+    // The texts of the loads of the database subjects at the prefetch (`tabular`'s rule).
+    let load_texts = match db {
+        Some(db) => prefetch_messages(
+            db,
+            inputs.taxdb,
+            subjects.sources.iter().filter_map(|source| match source {
+                SubjectSource::Database {
+                    ordinal, header, ..
+                } => Some((
+                    *ordinal,
+                    match header {
+                        ReportedHeader::Parsed(subject) => Some(&**subject),
+                        ReportedHeader::Stored(_) => None,
+                    },
+                )),
+                SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
+            }),
+            PROGRAM,
+        )?,
+        None => Vec::new(),
+    };
+    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
+        return Err(refused(
+            "texts of the taxonomy database at the loads of the subjects, which the records \
+             make where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
+             that NCBI BLAST+'s prefetch cannot read)",
+        ));
+    }
+
+    if prefetches && !prefetched {
+        sink.post(&prefetch_warning_of(None));
+    }
+    sink.post(&load_texts);
+    // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
+    // `PrintEpilog` (or `~CSAM_Formatter` where an exception of a query ends the object) writes
+    // the records of the queries before.
+    let cell = SinkCell::new(sink);
+    let mut out = StreamOut(&cell);
+    document
+        .finish(&mut out)
+        .map_err(|error| cell.error_of(error))?;
+    match ended {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// `GetBioseqLength` of a reference as the records take it (`SamSequence::length`): a length
+/// past the `int` range is refused.
+fn reference_length(length: i64) -> Result<i32> {
+    i32::try_from(length)
+        .map_err(|_| refused("a sequence of more than 2147483647 letters in a SAM record"))
+}
+
+impl<'a> Slots<'a> {
+    /// The slot of the Seq-align subject id `id` of the subject `source`, made where no Seq-align
+    /// before had it. With `SR` (the subjects are the references), a subject named by a second
+    /// id is refused: NCBI lists a reference in `@SQ` once per Bioseq within a query
+    /// (`m_KnownRefSeqs`) and once per Seq-id across the queries (`CSAM_Headers::AddSequence`).
+    fn slot_of(
+        &mut self,
+        id: &'a ParsedSeqId,
+        source: usize,
+        subjects: &Subjects<'_>,
+        scope: &ScopeBioseqs<'_, '_>,
+        spec: SamSpec,
+    ) -> Result<usize> {
+        if let Some(&slot) = self.of_id.get(id) {
+            return Ok(slot);
+        }
+        if self.first_of_source.len() <= source {
+            self.first_of_source.resize(source + 1, None);
+        }
+        if spec.subject_as_reference && self.first_of_source[source].is_some() {
+            return Err(refused(
+                "a subject named by two Seq-ids with the subjects as the references (SR), whose \
+                 @SQ lines NCBI BLAST+ keeps per Bioseq within a query and per Seq-id across \
+                 the queries",
+            ));
+        }
+        let name = match &subjects.sources[source] {
+            SubjectSource::Database { header, .. } => match header {
+                ReportedHeader::Parsed(subject) => {
+                    forced_accession(id, &subject.bioseq_defline().ids).clone()
+                }
+                ReportedHeader::Stored(_) => id.clone(),
+            },
+            SubjectSource::Bioseq(at) => forced_accession(id, scope.subjects[*at].ids()).clone(),
+            SubjectSource::Query(at) => {
+                let bioseq = scope.queries[*at]
+                    .bioseq()
+                    .expect("no queries given as locations");
+                forced_accession(id, bioseq.ids()).clone()
+            }
+        };
+        let slot = self.names.len();
+        self.of_id.insert(id, slot);
+        self.names.push(name);
+        self.sources.push(source);
+        self.lengths
+            .push(reference_length(subjects.facts[source].1)?);
+        self.first_of_source[source].get_or_insert(slot);
+        Ok(slot)
+    }
+}
+
+/// The letters that the records' `SEQ` fields read, kept across the queries: a Bioseq of the
+/// request whole (the last one read), and a database sequence's ambiguity runs (the last one).
+#[derive(Default)]
+struct LetterStore {
+    /// The Bioseq (its index, and whether it is a query's or a `-subject` Bioseq) and its
+    /// letters.
+    bioseq: Option<(usize, bool, Vec<u8>)>,
+    ambiguity: Option<(u32, NucleotideAmbiguity)>,
+}
+
+/// `SamLetters` of the archive: a query's Bioseq (`SamRow::Query`, by query index) or a
+/// subject's (`SamRow::Subject`, by subject index): a Bioseq of the request through its sequence
+/// map (`tabular::read_bioseq`), a database sequence's range (`nucleotide_iupac_range_with`).
+struct ArchiveLetters<'s, 'b, 'r> {
+    scope: &'s ScopeBioseqs<'b, 'r>,
+    sources: &'s [SubjectSource],
+    db: Option<&'s SeqDb>,
+    store: &'s mut LetterStore,
+}
+
+impl ArchiveLetters<'_, '_, '_> {
+    /// The letters `[from, to)` of the Bioseq `bioseq` (a query's when `query`, of index `at`).
+    fn bioseq_letters(
+        &mut self,
+        bioseq: Bioseq<'_>,
+        query: bool,
+        at: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let held = matches!(&self.store.bioseq, Some((index, kind, _)) if *index == at && *kind == query);
+        if !held {
+            let what = if query {
+                "a query Bioseq"
+            } else {
+                "a -subject Bioseq"
+            };
+            let letters = read_bioseq(bioseq, what).map_err(|end| match end {
+                LetterEnd::Exception(_) => refused(
+                    "letters of a Bioseq that NCBI BLAST+'s SAM formatter reads with an exception",
+                ),
+                LetterEnd::Refusal(error) => error,
+            })?;
+            self.store.bioseq = Some((at, query, letters));
+        }
+        let (_, _, letters) = self.store.bioseq.as_ref().expect("read above");
+        let range = letters
+            .get(from..to)
+            .ok_or_else(|| refused("a SAM record past the letters of its Bioseq"))?;
+        out.extend_from_slice(range);
+        Ok(())
+    }
+}
+
+impl SamLetters for ArchiveLetters<'_, '_, '_> {
+    fn letters(
+        &mut self,
+        row: SamRow,
+        index: usize,
+        from: usize,
+        to: usize,
+        out: &mut Vec<u8>,
+    ) -> Result<()> {
+        let scope = self.scope;
+        let query_bioseq = |at: usize| {
+            scope.queries[at]
+                .bioseq()
+                .expect("no queries given as locations")
+        };
+        match row {
+            SamRow::Query => self.bioseq_letters(query_bioseq(index), true, index, from, to, out),
+            SamRow::Subject => match self.sources[index] {
+                SubjectSource::Query(at) => {
+                    self.bioseq_letters(query_bioseq(at), true, at, from, to, out)
+                }
+                SubjectSource::Bioseq(at) => {
+                    self.bioseq_letters(scope.subjects[at], false, at, from, to, out)
+                }
+                SubjectSource::Database { ordinal, .. } => {
+                    let db = self.db.expect("a database subject");
+                    let held =
+                        matches!(&self.store.ambiguity, Some((at, _)) if *at == ordinal);
+                    if !held {
+                        let ambiguity = db
+                            .nucleotide_ambiguity(ordinal)
+                            .map_err(|error| database_error(error, PROGRAM))?;
+                        self.store.ambiguity = Some((ordinal, ambiguity));
+                    }
+                    let (_, ambiguity) = self.store.ambiguity.as_ref().expect("read above");
+                    out.extend_from_slice(
+                        &db.nucleotide_iupac_range_with(ordinal, from, to, ambiguity)
+                            .map_err(|error| database_error(error, PROGRAM))?,
+                    );
+                    Ok(())
+                }
+            },
+        }
+    }
+}

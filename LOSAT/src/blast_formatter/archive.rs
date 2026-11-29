@@ -679,10 +679,13 @@ impl<'r, 'o> Run<'r, 'o> {
         // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
-        // The organism report has no prolog: the variable is read here, before its first byte,
-        // and again for its prefetch (`organism::print_object`).
+        // The SAM report reads the variable after its prolog (`sam_archive::print_object`). The
+        // organism report has no prolog: the variable is read here, before its first byte, and
+        // again for its prefetch (`organism::print_object`).
+        let sam = formatting.choice.number == output_format::SAM;
         let organism = formatting.choice.number == output_format::TAX_FORMAT;
-        if !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
+        let reported = tabular || pairwise || sam || organism;
+        if !tabular && !pairwise && !sam && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
         let alignments = search.results.alignments();
@@ -695,7 +698,7 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         };
-        if tabular || pairwise || organism {
+        if reported {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
@@ -712,6 +715,11 @@ impl<'r, 'o> Run<'r, 'o> {
                 iteration,
                 subject_index: &self.subject_index,
             };
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:877-885
+            // The `@PG` line's command line: the process's arguments on the command line, none
+            // in a library or LOSAT Web run (the search programs' rule).
+            let command_line =
+                (sam && self.output.files.command_line()).then(crate::cli::command_line_bytes);
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
@@ -738,6 +746,16 @@ impl<'r, 'o> Run<'r, 'o> {
                     &search.results,
                     &sets,
                     &alignments,
+                    &mut sink,
+                );
+            }
+            if sam {
+                return super::sam_archive::print_object(
+                    &inputs,
+                    request,
+                    &sets,
+                    &alignments,
+                    command_line,
                     &mut sink,
                 );
             }

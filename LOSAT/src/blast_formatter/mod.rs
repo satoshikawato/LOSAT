@@ -12,6 +12,7 @@ mod formatting;
 mod organism;
 mod pairwise;
 pub(crate) mod refusals;
+mod sam_archive;
 mod search_program;
 mod tabular;
 

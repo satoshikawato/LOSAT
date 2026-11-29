@@ -2581,7 +2581,11 @@ impl ScopeWalk {
     /// PSSM, [`HitLoads::read_after`]): also where that is the subject's own record and the
     /// lookup gives none of it (another record, none or a failure,
     /// `ParsedSubject::lookup_gives_other_than`), which a place before the lookup gave
-    /// (`HitLoad::Shown` of the subject's own sequence, review 1 of line DBID hr-3, M3).
+    /// (`HitLoad::Shown` of the subject's own sequence, review 1 of line DBID hr-3, M3). The
+    /// holder that the subject's own lookup gives ([`ParsedSubject::lookup_gives_holder`]), whose
+    /// record the reports write, is the lookup's answer for a read (`HitLoad::Loaded`): the read
+    /// takes the letters that the lookup gives (`common::database::scope_bioseq`) and loads what
+    /// the lookup loads.
     pub fn read(&mut self, subject: &ParsedSubject) -> HitLoad {
         let resolved = self.resolve(subject, true);
         let answer = match (Self::answer(subject, resolved), resolved) {
@@ -2593,6 +2597,11 @@ impl ScopeWalk {
                     by,
                     line,
                 ))
+            }
+            (HitLoad::Shown(_), Some(Resolved::Blob(sequence, ..)))
+                if !subject.lookup_gives_other_than(sequence) =>
+            {
+                HitLoad::Loaded
             }
             (answer, _) => answer,
         };

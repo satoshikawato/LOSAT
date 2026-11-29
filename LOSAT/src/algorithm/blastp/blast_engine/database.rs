@@ -3003,14 +3003,6 @@ impl ListedTitles<'_> {
                 let Some(shown) = hit_loads.read_after(*query, rank) else {
                     continue;
                 };
-                // The holder that the subject's own lookup gives: the PSSM reads its letters
-                // (`shared::scope_bioseq`), as NCBI's scope does.
-                if shown
-                    .holder()
-                    .is_some_and(|holder| subject.lookup_gives_holder(holder))
-                {
-                    continue;
-                }
                 let refused = |reason: &str| {
                     shared::parsed_refusal(
                         self.oids.oid(self.listed.ordinals[rank]),

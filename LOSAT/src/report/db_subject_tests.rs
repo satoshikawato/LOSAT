@@ -4835,6 +4835,12 @@ fn a_lookup_that_gives_a_holder_writes_the_holder() {
     assert!(held.lookup_gives_holder(holder));
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 0));
+    // A read of the id (psiblast's PSSM) is the lookup's: it takes the letters that the lookup
+    // gives and loads what the lookup loads, no held read (`ScopeWalk::read`, merge of line DBID
+    // hr-3 into hr-2a).
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.read(&held), HitLoad::Loaded);
+    assert!(walk.take_held().is_empty());
     for (build, load) in [
         (GivenBuild::Throws(150), HitLoad::Throws),
         (GivenBuild::Null, HitLoad::Loaded),
@@ -4873,6 +4879,9 @@ fn a_lookup_holder_that_m_ids_holds_is_loaded_by_its_line_of_the_id() {
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     assert_eq!(walk.load(&record), HitLoad::Loaded);
     assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
+    // A read after them is the lookup's (`ScopeWalk::read`): `m_Ids` gives the same blob.
+    assert_eq!(walk.read(&held), HitLoad::Loaded);
+    assert!(walk.take_held().is_empty());
     // The lookup's load in one batch, then `m_Ids`'s in the next one (a new scope).
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
     walk.enter(Some(0));

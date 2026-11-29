@@ -1,0 +1,62 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kd12d blastn
+           24 sequences; 11,880 total letters
+
+
+
+Query= KCW92014 q blastn.C.bp lc
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW92014.1 kd12d blastn.C.bp subject                                  556     1e-161
+
+
+
+KCW92014    61   gtagattacccgttagaacagatgagctgcccgattcgattttcgtcctaggcatgctgt  120
+KCW92014.1  1    ............................................................  60
+
+KCW92014    121  ATGTACAAATACAACCATCCTCGCCGTAGAATCAAGTACGTCCGTTCCCTACTTTAAGTA  180
+KCW92014.1  61   ............................................................  120
+
+KCW92014    181  GGAGGTTGGCGAAGTAGGATGTAACTTGCCACCGACGTATGTTTGTACCATTGTCAGTTT  240
+KCW92014.1  121  ............................................................  180
+
+KCW92014    241  AGGGAATGGATCGAAGGTACACCTCACCGACTGCACCTCTCAACGGGACTGCCGGTCGTT  300
+KCW92014.1  181  ............................................................  240
+
+KCW92014    301  GTCTGCACGGCGTCAGCTTCTTTAGTGCACATGAACGCGAGTATCGTAGATTGACGATCA  360
+KCW92014.1  241  ............................................................  300
+
+KCW92014    361  A  361
+KCW92014.1  301  .  301
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 5011200
+
+
+  Database: kd12d blastn
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 11,880
+  Number of sequences in database:  24
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

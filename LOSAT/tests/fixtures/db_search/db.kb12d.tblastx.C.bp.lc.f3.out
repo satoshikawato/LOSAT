@@ -1,0 +1,92 @@
+TBLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: kd12d tblastx
+           24 sequences; 11,880 total letters
+
+
+
+Query= KCW92038 q tblastx.C.bp lc
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value  N
+
+KCW92038.1 kd12d tblastx.C.bp subject                                 270     2e-76  1
+
+
+
+For reading frame +1 of query sequence:
+
+KCW92038    61   hklvfwdwwgetghpagdsnQCAKVKYEIGGHYYTHSMYIYNVNCYLHCAEFCRIPFNIC  240
+KCW92038.1  1    ............................................................  180
+
+KCW92038    241  NNQEMFSEMMWGIFPQWDIASMVNNMKKLSSSNQAMNACQ  360
+KCW92038.1  181  ........................................  300
+
+For reading frame +2 of query sequence:
+
+KCW92038    62   tnwfsgtggvkpvtrlvtltSALKLNtksvvtttptlctsttltatctaLNsavsrstsa  241
+KCW92038.1  2    ..........................                                    79
+
+KCW92038    242  ttrKCSLK*CGVSSRSGTS  298
+KCW92038.1  191     .....*..........  238
+
+For reading frame +3 of query sequence:
+
+KCW92038    63   qtgflglvg*nrspgw*l*pVR*S*IRNRWSLLHPLYVHlqr*llpalr*ilpYPVQHLQ  242
+KCW92038.1  162                                                       .......  182
+KCW92038.1  3    .........*......*.*...*.*..............                       119
+
+KCW92038    243  QPGNVL*NDVGYLPAVGHRFYG*QHEKTVFF*PGYERLPGL  365
+KCW92038.1  183  ......*...............*........*.......AV  305
+
+For reading frame -1 of query sequence:
+
+KCW92038    360  LASVHSLVRRRQFFHVVNHRSDVPLREDTPHHFREHFLVVADVERDTAEFSAvqvavnvv  181
+KCW92038.1  300  ....................................................          145
+
+KCW92038    180  dvhrvgvvVTTdfvfnfsalvrvtsrvtgft  88
+KCW92038.1  93            ......................  28
+
+For reading frame -2 of query sequence:
+
+KCW92038    359  WQAFIAWLEEDSFFMLLTIEAMSHCGKIPHIISENISWLLQMLNGIRQNSAQCR*QLTL*  180
+KCW92038.1  299  ......................................................*....*  120
+
+KCW92038    179  MYIEWV***PPISYLTLAHwlespag*pvsphqsqktsL  63
+KCW92038.1  119  ......***.................*............  3
+
+For reading frame -3 of query sequence:
+
+KCW92038    358  GKRS*PG*KKTVFSCC*P*KRCPTAGRYPTSFQRTFPGCCRC*TGYGRIQrsagss*rcr  179
+KCW92038.1  298  ....*..*........*.*.......................*.......            149
+
+KCW92038    178  ct*sgcsSDHRFRI*L*RTg*shqpgdrfhptsprkpvC  62
+KCW92038.1  94           ......*.*...*..................  2
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+
+Effective search space used: 426384
+
+
+  Database: kd12d tblastx
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 11,880
+  Number of sequences in database:  24
+
+
+
+Matrix: BLOSUM62
+Neighboring words threshold: 13
+Window for multiple hits: 40

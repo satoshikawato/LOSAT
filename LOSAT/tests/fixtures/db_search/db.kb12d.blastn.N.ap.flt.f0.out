@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kd12d blastn
+           24 sequences; 11,880 total letters
+
+
+
+Query= KCW142003 q blastn.N.ap flt
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+KCW92003.1 kd12d blastn.N.ap subject                                  555     4e-161
+
+
+>KCW92003.1 kd12d blastn.N.ap subject
+Length=570
+
+ Score = 555 bits (300),  Expect = 4e-161
+ Identities = 300/300 (100%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    CCGACAACTCGTGACACCATAAGGGAGTGCCGGAGGGAGGCAATTTCTATGTTTAAGCTT  60
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  151  CCGACAACTCGTGACACCATAAGGGAGTGCCGGAGGGAGGCAATTTCTATGTTTAAGCTT  210
+
+Query  61   CTCCCATGGAAGGTCTTGAGTCGCGTCTTGCGCGGTTGGTATTTCATACTTTAAGTACGC  120
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  211  CTCCCATGGAAGGTCTTGAGTCGCGTCTTGCGCGGTTGGTATTTCATACTTTAAGTACGC  270
+
+Query  121  GATCGATTTAGAGTCGGGCGGAAGTTAATACCAAGTAGTGAAGGGTTTACAAATTGGCAA  180
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  271  GATCGATTTAGAGTCGGGCGGAAGTTAATACCAAGTAGTGAAGGGTTTACAAATTGGCAA  330
+
+Query  181  GACAGGAAATCACCTGGAGGTCCCACGGAGCTCGGATTAGTGACTTATGTGTATAGATCA  240
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  331  GACAGGAAATCACCTGGAGGTCCCACGGAGCTCGGATTAGTGACTTATGTGTATAGATCA  390
+
+Query  241  TTTTGCTGACCCGGCAAGGGAATTCCTTGCCAGTACCGTCGAAATCCCTGCGTCAACAGC  300
+            ||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||
+Sbjct  391  TTTTGCTGACCCGGCAAGGGAATTCCTTGCCAGTACCGTCGAAATCCCTGCGTCAACAGC  450
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 5011200
+
+
+  Database: kd12d blastn
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 11,880
+  Number of sequences in database:  24
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

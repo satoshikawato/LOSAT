@@ -1,0 +1,170 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "Query_1"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">kd12d q blastn.G.ap flt"
+                  }
+                }
+              },
+              title "kd12d q blastn.G.ap flt"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 450,
+              seq-data ncbi2na 'B7F5C3733F7DB1DDCAE0C25CBCFEDE6A11042B366173F3
+C4716A42328C7BB8D62B70BF6D92DF19FC3EEFE2631894BADD30017EAC8C20EA4F063428855176
+2AEC9A089468DFA9B2D4EAAFDE0000000000000000000000000000000B6D4E08D7CEADD69F1F0C
+0942FD40127467605FB28440'H
+            }
+          }
+        }
+      },
+      subject database "../db_search/kb12d/db_blastn",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -5 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 5011200
+        }
+      },
+      program-options {
+        {
+          name "LCaseMask",
+          value query-mask {
+            locations {
+              packed-int {
+                {
+                  from 300,
+                  to 361,
+                  id local str "Query_1"
+                },
+                {
+                  from 300,
+                  to 361,
+                  id local str "Query_1"
+                }
+              }
+            },
+            frame plus1
+          }
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 300
+          },
+          {
+            id str "blast_score",
+            value int 300
+          },
+          {
+            id str "e_value",
+            value real { 392300188560428, 10, -175 }
+          },
+          {
+            id str "bit_score",
+            value real { 55511518993508, 10, -11 }
+          },
+          {
+            id str "num_ident",
+            value int 300
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 671666666666667, 10, -13 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            local str "Query_1",
+            local str "Query_1"
+          },
+          starts {
+            0,
+            150
+          },
+          lens {
+            300
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 300,
+              to 361,
+              id local str "Query_1"
+            }
+          }
+        },
+        frame plus1
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 5011200",
+      "Effective search space used: 5011200",
+      "Length adjustment: 15"
+    }
+  }
+}

@@ -3123,3 +3123,32 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+## `kb12d/`: query masks beside alignment rows that name a database sequence (line RG-KB item 12d)
+
+Rows `db.kb12d.*` (`../db_search_manifest/<program>.kb12d.tsv`, 40 rows over blastn, blastp, blastx, tblastn and
+tblastx; formats `0`, `0` with `-html`, `1` and `3`) and the blast_formatter rows `kb12d_*` of
+`../blast_formatter/cases.tsv`. Made by the probe of `remaining-gaps-20261112/K/kb/i12d` (`fx_make.py`, 2026-11-28)
+and item 12c's `fx_make.py` (`K/kb/i12c/keep`), with NCBI BLAST+ 2.17.0 on ws (env_blast; databases version 5,
+`makeblastdb -parse_seqids`). They cover NCBI drawing a query's masks on a subject row whose Seq-id matches the
+query's (layout `a` puts the mask where only the subject row can show it).
+
+- `db_<program>.fa` and the database `db_<program>` (title `kd12d <program>`, 24 sequences for blastn): one subject
+  per kind and layout, `F + A + G` (layout `a`) or `A + G` (layout `b`), with ids `gb|KCW92nnn.1|`, `gb|KCW92nnn|`
+  (kind `U`) or `lcl|Query_1` (kind `G`).
+- `q_<program>_<K>_<L><S>_<M>.fa`: one query each. `K`: `V` = `gb|X|` against the database's `gb|X.1|` (another
+  version of the same sequence), `C` = `emb|X|` against `gb|X.1|` (another record of that id), `N` = an id that names
+  no database sequence (control), `G` = no id (`lcl|Query_1` generated without `-parse_deflines`; the blast_formatter
+  rows). `L`: `a` = `A + M + T` (the mask lies beside the alignment's query part), `b` = `M + A + T`. `S`: `p` = the
+  subject as written, `m` = its reverse complement (nucleotide subjects). `M`: `flt` = a low-complexity window that the
+  program's default filter masks (DUST; SEG with `-seg yes` for blastp), `lc` = lower case read with `-lcase_masking`.
+- `sdb_blastp`, `sdb_blastx` (with `sdb_*.fa` and `sdb_*.asnb`): databases with SEG masks (`segmasker -parse_seqids
+  -outfmt maskinfo_asn1_bin`, then `makeblastdb -mask_data`; algorithm id 21, read with `-db_soft_mask 21`);
+  `s_blastp_V_p.fa`, `s_blastx_V_p.fa`: their queries (`gb|X|` against `gb|X.1|`, a low-complexity window that the
+  subject's mask covers, run with `-seg no`).
+- `kcn` (with `kcn.fa`) and `qnn_ctl_rev_2.fna`: item 12c's nucleotide database (per id kind a subject and a better
+  `lcl|kcb<i>` hit) and its `ctl_rev` query at position 2 (`gb|KCW91010|`, hitting `lcl|kcb9` first and
+  `gb|KCW91010.1|` second); rows `db.kb12d.tblastx.c.ctl_rev2.*`.
+- `../blast_formatter/in/kb12d_blastn_G_ap_flt.asn`, `kb12d_blastp_G_ap_lc.asn`: NCBI `blastn` / `blastp -db
+  ../db_search/kb12d/db_<program> -query ../db_search/kb12d/q_<program>_G_ap_<M>.fa -evalue 1e-5 -outfmt 11` run in
+  `../blast_formatter` (the archive keeps that database path).

@@ -1,0 +1,71 @@
+BLASTN 2.17.0+
+
+
+Reference: Zheng Zhang, Scott Schwartz, Lukas Wagner, and Webb
+Miller (2000), "A greedy algorithm for aligning DNA sequences", J
+Comput Biol 2000; 7(1-2):203-14.
+
+
+
+Database: kd12d blastn
+           24 sequences; 11,880 total letters
+
+
+
+Query= kd12d q blastn.G.ap flt
+
+Length=450
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Query_1 kd12d q blastn.G.ap flt                                       555     4e-161
+
+
+>Query_1 kd12d q blastn.G.ap flt
+Length=450
+
+ Score = 555 bits (300),  Expect = 4e-161
+ Identities = 86/300 (29%), Gaps = 0/300 (0%)
+ Strand=Plus/Plus
+
+Query  1    GTCTTTCCTAATCTATATTTCTTCGTACTCTCTAGGTGAATAAGCCTAGTTATTTGTCTG  60
+             |      ||||     ||      |||   | ||  |  | |    |    |  ||   
+Sbjct  151  TTACGCTTTAATTGTGTTTGAGCGATACGAGCCAGTGGTCTCATAAAAACCTTGGGTAGA  210
+
+Query  61   CGGGACACAACAAGGTATCGCGACCTATTTATTACACTACCGGGCAAGATAGGATACTGT  120
+               ||     ||        | |           | | |  | | |    | ||  |   
+Sbjct  211  TAAGAATGGGCATTAACGATCAAGGAGACCCCACCTCGAGGGTGTAGCGGAAGAGCCACG  270
+
+Query  121  GTGATCCGAGGTCTAAGTTTCGTCGCAGTCttacgctttaattgtgtttgagcgatacga  180
+            |   |  |  ||      |  |      |   |      ||         |   | |  |
+Sbjct  271  GATCTTGGGCGTAGTCCATGGGGGTTTCTGAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA  330
+
+Query  181  gccagtggtctcataaaaaccttgggtagataAGAATGGGCATTAACGATCAAGGAGACC  240
+               |        | |||||        | | |    |        |   | | ||    |
+Sbjct  331  AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGTCGTCCATGAAGATCCTTATGGGTCTC  390
+
+Query  241  CCACCTCGAGGGTGTAGCGGAAGAGCCACGGATCTTGGGCGTAGTCCATGGGGGTTTCTG  300
+            |  | |      |  |||  |    |||       |     | |  | | |  |      
+Sbjct  391  CGGCTTACTTAATAAAGCCAAGTTTCCAAAACAGCTCACGCTCGAACCTTGTAGGACACA  450
+
+
+
+Lambda      K        H
+    1.33    0.621     1.12 
+
+Gapped
+Lambda      K        H
+    1.28    0.460    0.850 
+
+Effective search space used: 5011200
+
+
+  Database: kd12d blastn
+    Posted date:  Nov 29, 2026  9:50 PM
+  Number of letters in database: 11,880
+  Number of sequences in database:  24
+
+
+
+Matrix: blastn matrix 1 -2
+Gap Penalties: Existence: 0, Extension: 2.5

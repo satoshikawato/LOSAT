@@ -2573,14 +2573,18 @@ fn overlay_ambiguity_runs(
 /// the highest start is the run's own and both give the same bytes. A run writes
 /// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
 /// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
+/// `seq` holds the bases `[origin, origin + seq.len())` of the sequence (`origin` 0: all of them;
+/// the ranges lie inside it, and the whole-sequence test needs all of them).
 fn x_overlay_runs_in_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    origin: usize,
     letter: &[u8; 16],
     slices: bool,
 ) {
-    let region_end = seq.len() as i64;
+    debug_assert!(slices || origin == 0);
+    let region_end = (origin + seq.len()) as i64;
     let last_end = match ranges.last() {
         Some(&(_, to)) if slices => to as i64,
         _ => region_end,
@@ -2598,14 +2602,18 @@ fn x_overlay_runs_in_ranges(
         }
         let run_from = position.max(0);
         let run_to = row_end.min(region_end) as usize;
-        let past = (if slices { highest.max(run_from) } else { run_from }) as usize;
+        let past = (if slices {
+            highest.max(run_from)
+        } else {
+            run_from
+        }) as usize;
         let first = ranges.partition_point(|r| r.1 <= past);
         let letter = letter[usize::from(run.ncbi4na & 0xF)];
         for &(from, to) in &ranges[first..] {
             if from >= run_to {
                 break;
             }
-            seq[from.max(run_from as usize)..to.min(run_to)].fill(letter);
+            seq[from.max(run_from as usize) - origin..to.min(run_to) - origin].fill(letter);
         }
     }
 }
@@ -2620,6 +2628,22 @@ fn x_overlay_runs_in_ranges(
 pub fn na8_runs_descend(runs: &[AmbiguityRun]) -> bool {
     runs.windows(2)
         .any(|pair| (pair[1].offset as i32) < (pair[0].offset as i32))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
+/// The NCBI4na codes of the bases `[from, to)` of a stored sequence (`packed`: four bases per
+/// byte from the high bits, as `SequenceBlock::nucleotide_packed`; `runs`: its ambiguity runs in
+/// stored order, as `decode_ambiguity_runs` gives them) as one slice of NCBI's partial fetch
+/// (`GetAmbigPartialSeq`) reads them: each base `1 << p` from its two bits, then the runs with the
+/// slice's own region tests (`x_overlay_runs_in_ranges`). One byte per base, `to - from` bytes.
+pub fn na8_slice_codes(packed: &[u8], runs: &[AmbiguityRun], from: usize, to: usize) -> Vec<u8> {
+    let mut codes: Vec<u8> = (from..to)
+        .map(|position| 1 << ((packed[position >> 2] >> (6 - 2 * (position & 3))) & 3))
+        .collect();
+    if from < to {
+        x_overlay_runs_in_ranges(runs, &[(from, to)], &mut codes, from, &X_NCBI4NA, true);
+    }
+    codes
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
@@ -2694,7 +2718,7 @@ fn x_blastna_by_byte(
     for &(from, to) in ranges {
         x_blastna_bases(packed, from, to, seq);
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &NCBINA8_TO_BLASTNA8, slices);
+    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &NCBINA8_TO_BLASTNA8, slices);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:455-471
@@ -2778,7 +2802,7 @@ fn x_blastna_by_base_ranges(
             *base = 1 << code;
         }
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &X_NCBI4NA, slices);
+    x_overlay_runs_in_ranges(runs, ranges, seq, 0, &X_NCBI4NA, slices);
     for &(from, to) in ranges {
         for base in &mut seq[from..to] {
             *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];

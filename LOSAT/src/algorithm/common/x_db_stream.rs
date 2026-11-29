@@ -236,6 +236,15 @@ pub(crate) struct XDbStream<'a> {
     faults: Mutex<HashMap<usize, Arc<SeqDbError>>>,
     /// Whether `faults` holds one (read before its lock).
     any_fault: AtomicBool,
+    /// Whether NCBI fetches parts of a sequence after the preliminary stage
+    /// (`SeqDb::supports_partial_fetching`): only then are the sequences of `descending` kept.
+    partial: bool,
+    /// The sequences read whose ambiguity runs' offsets decrease (`seqdb::na8_runs_descend`, only
+    /// a damaged database), by ordinal id, with their runs as stored: the slices of NCBI's partial
+    /// fetch can have other letters than their stores (`slices`). Kept only when `partial`.
+    descending: Mutex<HashMap<usize, Arc<[AmbiguityRun]>>>,
+    /// Whether `descending` holds one (read before its lock).
+    any_descending: AtomicBool,
     /// NCBI's number of threads of the search (`common::database::ncbi_effective_threads`), which
     /// decides the error of the traceback's fetch (`traceback_fetch`).
     ncbi_threads: usize,
@@ -272,6 +281,9 @@ impl<'a> XDbStream<'a> {
             cuts: Mutex::new(Vec::new()),
             faults: Mutex::new(HashMap::new()),
             any_fault: AtomicBool::new(false),
+            partial: db.supports_partial_fetching(),
+            descending: Mutex::new(HashMap::new()),
+            any_descending: AtomicBool::new(false),
             ncbi_threads: shared::ncbi_effective_threads(threads),
             #[cfg(test)]
             block_reads: AtomicUsize::new(0),
@@ -602,13 +614,70 @@ impl<'a> XDbStream<'a> {
         #[cfg(test)]
         self.x_failed(ordinal..ordinal + 1)?;
         let oid = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
-        let (store, fault) =
-            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped)
+        let (store, fault, descending) =
+            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped, self.partial)
                 .map_err(XReadError)?;
         if let Some(fault) = fault {
             self.keep_fault(ordinal, fault);
         }
+        if let Some(runs) = descending {
+            self.descending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(ordinal, runs.into());
+            self.any_descending.store(true, Ordering::Release);
+        }
         Ok(store)
+    }
+
+    /// The stored runs of sequence `ordinal`, read before, when NCBI fetches parts of it and their
+    /// offsets decrease (`descending`), else `None`.
+    fn descending_runs(&self, ordinal: usize) -> Option<Arc<[AmbiguityRun]>> {
+        if !self.any_descending.load(Ordering::Acquire) {
+            return None;
+        }
+        self.descending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&ordinal)
+            .cloned()
+    }
+
+    /// Whether the slices of NCBI's partial fetch of sequence `ordinal`, read before, can have
+    /// other letters than its store (`slices`).
+    pub(crate) fn x_descending(&self, ordinal: usize) -> bool {
+        self.descending_runs(ordinal).is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:322-370 and
+    // c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1518-1539, 1565-1595
+    /// Sequence `ordinal` as NCBI's partial fetch of `ranges` (`common::database::x_partial_ranges`)
+    /// reads it after the preliminary stage (`read_stage`'s whole sequence otherwise): each slice
+    /// with its own region tests of the stored runs (`PackedNucleotide::x_slices`), with
+    /// `-db_hard_mask` `B` over its stored masks after them. `None` where the slices have the
+    /// store's letters: NCBI fetches it whole (`SeqDb::supports_partial_fetching` false) or its
+    /// runs' offsets do not decrease (`x_descending`).
+    pub(crate) fn slices(
+        &self,
+        ordinal: usize,
+        ranges: &[(usize, usize)],
+    ) -> Result<Option<PackedNucleotide>> {
+        if !self.partial {
+            return Ok(None);
+        }
+        let store = self.read_shared(ordinal)?;
+        let Some(runs) = self.descending_runs(ordinal) else {
+            return Ok(None);
+        };
+        let sliced = store.x_slices(&runs, ranges);
+        drop(store);
+        let Some(mask) = self.mask.filter(|mask| mask.hard()) else {
+            return Ok(Some(sliced));
+        };
+        self.with_stored_masks(ordinal, mask, false, |masks| {
+            crate::algorithm::common::db_mask_search::mask_nucleotide_store(&sliced, masks)
+        })
+        .map(Some)
     }
 
     /// The runs of sequence `ordinal` for its store or its view: none where its ambiguity data

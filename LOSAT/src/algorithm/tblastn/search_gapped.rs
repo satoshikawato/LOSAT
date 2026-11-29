@@ -3137,7 +3137,7 @@ fn full_translation_traceback_with_matrix_and_events_with_mask_mode(
     Ok(
         full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
             query,
-            SubjectNt::Letters(subject),
+            SubjectNt::Letters(subject).into(),
             db_gencode,
             &ordered,
             matrix,
@@ -3160,6 +3160,29 @@ fn full_translation_traceback_with_matrix_and_events_with_mask_mode(
     )
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+// NCBI traces a list on its partial fetch of the subject (the slices of its batch's ranges) and,
+// when an alignment meets a fence, fetches the whole subject and traces the list again.
+/// The subject letters of a traceback: `first`, those of its first pass (NCBI's partial fetch:
+/// the slices of `PackedNucleotide::x_slices`, or the whole subject where the slices have its
+/// letters), and `whole`, those of the pass after a fence (NCBI's whole fetch). Both have the
+/// subject's number of bases.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct TracebackLetters<'a> {
+    pub(super) first: SubjectNt<'a>,
+    pub(super) whole: SubjectNt<'a>,
+}
+
+impl<'a> From<SubjectNt<'a>> for TracebackLetters<'a> {
+    /// The letters of a subject whose slices have its letters: both passes read them.
+    fn from(subject: SubjectNt<'a>) -> Self {
+        Self {
+            first: subject,
+            whole: subject,
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:503-536,583-605,675-693:
 // Sorts the HSP list by score (`Blast_HSPListSortByScore`) and purges contained HSPs afterward.
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:294,425-433,717-719;
@@ -3167,7 +3190,7 @@ fn full_translation_traceback_with_matrix_and_events_with_mask_mode(
 // visiting input HSPs becomes the posttraceback statistical subject length.
 pub(super) fn full_translation_traceback_with_matrix_and_events_with_mask_mode_owned(
     query: &[u8],
-    subject: SubjectNt<'_>,
+    subject: TracebackLetters<'_>,
     db_gencode: u8,
     gapped: &[GappedHsp],
     matrix: ScoringMatrix,
@@ -3182,7 +3205,7 @@ pub(super) fn full_translation_traceback_with_matrix_and_events_with_mask_mode_o
     start_events: Option<&mut Vec<(bool, i32, i32, i32, i32, i32, i32)>>,
     containment_events: Option<&mut Vec<(bool, i8, i32, i32, i32, i32)>>,
     identity_events: Option<&mut Vec<(usize, usize)>>,
-) -> Result<(Vec<TracebackOwnedHsp>, i32)> {
+) -> Result<(Vec<TracebackOwnedHsp>, i32, bool)> {
     x_traceback_in_windows(
         query,
         subject,
@@ -3203,7 +3226,7 @@ pub(super) fn full_translation_traceback_with_matrix_and_events_with_mask_mode_o
         X_WHOLE_MARGIN,
         super::score::MatrixScore,
     )
-    .map(|(results, stat_length, _)| (results, stat_length))
+    .map(|(results, stat_length, attempts)| (results, stat_length, attempts > 0))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:429-439,509-512
@@ -3216,7 +3239,7 @@ pub(super) fn full_translation_traceback_with_matrix_and_events_with_mask_mode_o
 pub(super) fn x_pssm_traceback_owned(
     rows: &crate::algorithm::pssm_search::rows::QueryPssm,
     query: &[u8],
-    subject: SubjectNt<'_>,
+    subject: TracebackLetters<'_>,
     db_gencode: u8,
     gapped: &[GappedHsp],
     matrix: ScoringMatrix,
@@ -3226,7 +3249,7 @@ pub(super) fn x_pssm_traceback_owned(
     seg: Option<&SegParams>,
     soft_masking: bool,
     mask_lowercase: bool,
-) -> Result<(Vec<TracebackOwnedHsp>, i32)> {
+) -> Result<(Vec<TracebackOwnedHsp>, i32, bool)> {
     x_traceback_in_windows(
         query,
         subject,
@@ -3247,17 +3270,18 @@ pub(super) fn x_pssm_traceback_owned(
         X_WHOLE_MARGIN,
         super::score::PssmScore(rows),
     )
-    .map(|(results, stat_length, _)| (results, stat_length))
+    .map(|(results, stat_length, attempts)| (results, stat_length, attempts > 0))
 }
 
 /// `full_translation_traceback_with_matrix_and_events_with_mask_mode_owned` whose first windows
 /// of the whole translation after a fence hold `first_margin` residues (at least
 /// `HSP_MAX_WINDOW`) on either side of an HSP, and the number of times the list was traced in
 /// such windows (0 when no fence was read); `score` is the source of the scores (the matrix, or a
-/// PSSM query's rows).
+/// PSSM query's rows). The first pass reads `letters.first`, the passes after a fence
+/// `letters.whole`.
 fn x_traceback_in_windows<S: super::score::TbnScore>(
     query: &[u8],
-    subject: SubjectNt<'_>,
+    letters: TracebackLetters<'_>,
     db_gencode: u8,
     gapped: &[GappedHsp],
     matrix: ScoringMatrix,
@@ -3296,8 +3320,10 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
     // decides which HSP is translated last, i.e. `stat_length` (TN-2).
     let ordered = gapped.to_vec();
     let query_length = i32::try_from(query.len())?;
+    let subject = letters.whole;
+    debug_assert_eq!(letters.first.len(), subject.len());
     let subject_limit = i32::try_from(subject.len() / 3)? + 1;
-    let mut target = TargetTranslation::of(subject, &code);
+    let mut target = TargetTranslation::of(letters.first, &code);
     // After a fence (pass 1) each HSP is traced in a window of the whole translation, `margin`
     // residues on either side (`x_whole_window`).
     let mut margin = first_margin.max(HSP_MAX_WINDOW);
@@ -3542,7 +3568,7 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
         }
         pass = 1;
         attempts += 1;
-        target = TargetTranslation::of(subject, &code);
+        target = TargetTranslation::of(letters.whole, &code);
     }
 }
 

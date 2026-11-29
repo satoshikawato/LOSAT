@@ -163,7 +163,9 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
-    let mut ranged = stored.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
+    let mut ranged = stored
+        .x_nucleotide_blastna_ranges(0, &ranges, true)
+        .unwrap();
     let before = ranged.clone();
     mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
     for position in 0..length {
@@ -853,37 +855,6 @@ fn the_parallel_traceback_reuses_the_idle_scratches() {
             "{threads} threads: {made} scratches"
         );
     }
-}
-
-// blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by
-// start, merged unless it starts more than 1024 bases after the range before.
-#[test]
-fn partial_ranges_are_ncbis() {
-    assert_eq!(x_partial_ranges_padded([], 100, 1024), vec![]);
-    assert_eq!(
-        x_partial_ranges_padded([(10, 20)], 100, 1024),
-        vec![(0, 100)]
-    );
-    // 3976..7024, 5476..8024, 8976..11124: each within 1024 of the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(6500, 7000), (5000, 6000), (10000, 10100)], 20000, 1024),
-        vec![(3976, 11124)]
-    );
-    // 0..1124 and 3172..6124: 3172 > 1124 + 1024.
-    assert_eq!(
-        x_partial_ranges_padded([(4196, 5100), (0, 100)], 5500, 1024),
-        vec![(0, 1124), (3172, 5500)]
-    );
-    // 0..1124 and 2148..: exactly 1024 apart merges.
-    assert_eq!(
-        x_partial_ranges_padded([(0, 100), (3172, 3200)], 10000, 1024),
-        vec![(0, 4224)]
-    );
-    // A range inside the one before.
-    assert_eq!(
-        x_partial_ranges_padded([(5000, 9000), (6000, 6100)], 20000, 1024),
-        vec![(3976, 10024)]
-    );
 }
 
 // seqdbvol.cpp:1565-1595 (`GetAmbigPartialSeq`): the bases of the ranges as the whole

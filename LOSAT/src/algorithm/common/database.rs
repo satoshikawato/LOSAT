@@ -783,13 +783,20 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// and the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
 /// long sequence read for a while and dropped gives its pages back (a store is not given to the
 /// pool, which forgets the buffer). Without it they are read into the heap of the thread, where a
-/// dropped store's pages serve the next read.
+/// dropped store's pages serve the next read. With `keep_descending`, the runs as stored when
+/// their offsets decrease (`seqdb::na8_runs_descend`: the slices of NCBI's partial fetch can have
+/// other letters than the store, `PackedNucleotide::x_slices`), `None` otherwise.
 pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
     mapped: bool,
-) -> Result<(PackedNucleotide, Option<Arc<SeqDbError>>)> {
+    keep_descending: bool,
+) -> Result<(
+    PackedNucleotide,
+    Option<Arc<SeqDbError>>,
+    Option<Vec<crate::seqdb::AmbiguityRun>>,
+)> {
     let block = if mapped {
         db.x_read_nucleotide_search_sequence_mapped(ordinal)
     } else {
@@ -805,10 +812,9 @@ pub(crate) fn x_read_nucleotide_store(
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    Ok((
-        PackedNucleotide::x_from_stored_buffer(packed, length, &runs),
-        fault,
-    ))
+    let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
+    let descending = (keep_descending && crate::seqdb::na8_runs_descend(&runs)).then_some(runs);
+    Ok((store, fault, descending))
 }
 
 /// The length and the ambiguity runs (as stored, or the error of their read) of sequence `i` of
@@ -842,6 +848,89 @@ fn stored_parts(
         .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
         .map_err(Arc::new);
     Ok((length, runs))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519
+// (blast_seqsrc.h:203-204: BLAST_SEQSRC_MINGAP 1024, BLAST_SEQSRC_OVERHANG 1024.) The ranges
+// come from every HSP that the batch keeps of the sequence (`BLAST_SetupPartialFetching`,
+// blast_traceback.c:1320-1370); the merged ranges do not depend on the order of equal starts.
+/// NCBI's partial-fetch ranges of a sequence of `length` bases
+/// whose HSPs cover `spans` (`[from, to)`): each widened by 1024 bases on both sides within the
+/// sequence, sorted by start, and merged into the range before unless it starts more than 1024
+/// bases after that one's end. Sorted and disjoint. The traceback of a sequence whose runs'
+/// offsets decrease reads them (BLASTN's `traceback_listed`, and EXPERIMENT LOSAT_X_BNTBRANGE;
+/// TBLASTN's stages after the preliminary one, on `translated_partial_span`s).
+pub(crate) fn x_partial_ranges(
+    spans: impl IntoIterator<Item = (usize, usize)>,
+    length: usize,
+) -> Vec<(usize, usize)> {
+    x_partial_ranges_padded(spans, length, x_tb_range_pad())
+}
+
+/// EXPERIMENT (`LOSAT_X_BNTBRANGEPAD=<bases>`, a test knob): NCBI's 1024 of `x_partial_ranges`
+/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback meet
+/// fences, so that the tests reach the whole sequence's second traceback. Not below 16: the
+/// start of a gapped alignment is found by reading up to 12 bases on each side of the seed
+/// (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
+fn x_tb_range_pad() -> usize {
+    static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PAD.get_or_init(|| {
+        std::env::var("LOSAT_X_BNTBRANGEPAD")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|pad| (16..=1 << 20).contains(pad))
+            .unwrap_or(1024)
+    })
+}
+
+pub(crate) fn x_partial_ranges_padded(
+    spans: impl IntoIterator<Item = (usize, usize)>,
+    length: usize,
+    pad: usize,
+) -> Vec<(usize, usize)> {
+    #[allow(non_snake_case)]
+    let (OVERHANG, MINGAP) = (pad, pad);
+    let mut ranges: Vec<(usize, usize)> = spans
+        .into_iter()
+        .map(|(from, to)| {
+            (
+                from.saturating_sub(OVERHANG).min(length),
+                to.saturating_add(OVERHANG).min(length),
+            )
+        })
+        .collect();
+    ranges.sort_unstable_by_key(|range| range.0);
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
+    for (from, to) in ranges {
+        match merged.last_mut() {
+            Some(last) if from <= last.1.saturating_add(MINGAP) => last.1 = last.1.max(to),
+            _ => merged.push((from, to)),
+        }
+    }
+    merged
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1346-1363
+// The span may pass an end of the sequence; `BlastSeqSrcSetRangesArgAddRange` clips the widened
+// range to it (blast_seqsrc.c:466-480), so clipping the span first gives the same range.
+/// The span of the bases `[from, to)` that NCBI's partial fetch takes for a translated HSP
+/// (`BLAST_SetupPartialFetching`) of subject offsets `offset .. end` (residues in its frame) on
+/// a sequence of `length` bases: `(offset - 2) * 3 .. (end + 2) * 3`, turned over the sequence
+/// (`length - end' .. length - begin'`) for a frame below 0, clipped to `[0, length]`
+/// (`x_partial_ranges` reads it).
+pub(crate) fn translated_partial_span(
+    offset: i32,
+    end: i32,
+    frame: i32,
+    length: usize,
+) -> (usize, usize) {
+    let len = length as i64;
+    let mut begin = (i64::from(offset) - 2) * 3;
+    let mut end = (i64::from(end) + 2) * 3;
+    if frame < 0 {
+        (begin, end) = (len - end, len - begin);
+    }
+    (begin.clamp(0, len) as usize, end.clamp(0, len) as usize)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1404-1405

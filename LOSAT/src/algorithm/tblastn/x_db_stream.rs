@@ -175,6 +175,35 @@ impl<'a> XStageSubjects<'a> {
         }
     }
 
+    /// Whether the slices of NCBI's partial fetch of subject `oid` can have other letters than its
+    /// store (`XDbStream::x_descending`: only a damaged database). Valid once `held(oid)` has read it.
+    pub(super) fn damaged(&self, oid: usize) -> bool {
+        match self {
+            Self::All(_) => false,
+            Self::Read { stream, .. } => stream.x_descending(oid),
+        }
+    }
+
+    /// Subject `oid` as NCBI's partial fetch reads it (`XDbStream::slices`) on the ranges that
+    /// `ranges_of` gives for its number of bases (`common::database::x_partial_ranges`), or `None`
+    /// where its slices have its store's letters (`damaged` false; the search's own subjects).
+    pub(super) fn slices(
+        &self,
+        oid: usize,
+        ranges_of: impl FnOnce(usize) -> Vec<(usize, usize)>,
+    ) -> Result<Option<PackedNucleotide>> {
+        match self {
+            Self::All(_) => Ok(None),
+            Self::Read { stream, .. } => {
+                if !stream.x_descending(oid) {
+                    return Ok(None);
+                }
+                let length = stream.read_shared(oid)?.len();
+                stream.slices(oid, &ranges_of(length))
+            }
+        }
+    }
+
     /// A guard of one match of subject `oid` that calls `done` when it is dropped. Declared before
     /// the match's `held`, it runs after the match let the subject go.
     pub(super) fn x_match(&self, oid: usize) -> XMatchDone<'_, 'a> {

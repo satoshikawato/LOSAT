@@ -399,6 +399,54 @@ fn stored_runs_out_of_order_are_applied_as_ncbi_applies_them() {
     }
 }
 
+/// The slices of a stored sequence (`x_slices`) read inside each range the codes of NCBI's
+/// rebuild of that range alone (`seqdb::na8_slice_codes`) and outside the ranges the store's;
+/// their packed bytes are the store's and their runs in order and apart. Runs whose offsets
+/// decrease, so that a slice that ends before a run's place leaves it out.
+#[test]
+fn slices_read_each_range_as_its_own_rebuild() {
+    let letters = random_letters(3000, 11, 0);
+    let plain = PackedNucleotide::from_subject_letters(&letters).unwrap();
+    let packed = plain.packed().to_vec();
+    let run = |offset: u32, length: u32, ncbi4na: u8| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    let runs = vec![
+        run(2500, 10, 15),
+        run(100, 5, 15),
+        run(1200, 30, 10),
+        run(1210, 4, 1),
+        run(2990, 40, 6),
+        run(5, 2, 15),
+    ];
+    assert!(crate::seqdb::na8_runs_descend(&runs));
+    let store = PackedNucleotide::from_stored(&packed, letters.len(), &runs);
+    let whole = ncbi_letters(&packed, letters.len(), &runs);
+    let ranges = [(0usize, 600usize), (1100, 1205), (1220, 2600), (2980, 3000)];
+    let sliced = store.x_slices(&runs, &ranges);
+    assert_eq!(sliced.packed(), &packed[..]);
+    assert_eq!(sliced.len(), store.len());
+    assert!(sliced
+        .ambiguity_runs()
+        .windows(2)
+        .all(|pair| pair[0].offset + pair[0].length <= pair[1].offset));
+    let mut codes = Vec::new();
+    sliced.ncbi4na_into(&mut codes);
+    let mut done = 0;
+    for &(from, to) in &ranges {
+        assert_eq!(codes[done..from], whole[done..from], "outside, before {from}");
+        let slice = crate::seqdb::na8_slice_codes(&packed, &runs, from, to);
+        assert_eq!(codes[from..to], slice[..], "range {from}..{to}");
+        done = to;
+    }
+    // The first range ends before the run at 2500, which the loop stops at: the runs at 100
+    // and 5 come after it and are left out of it.
+    assert_ne!(codes[100..105], whole[100..105]);
+    assert_eq!(codes[2500..2510], whole[2500..2510]);
+}
+
 /// A view of stored bytes with the runs of `x_stored_runs` (a sequence of a database block,
 /// read in place) reads the letters and bases of the store of the same bytes and runs, which
 /// are NCBI's (`ncbi_letters`): random bytes, with random runs in order and apart (some of the

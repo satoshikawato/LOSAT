@@ -169,14 +169,29 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
         let mut whole = vec![1u8; length];
         whole_runs(&runs, &mut whole);
         let mut ranged = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, &super::X_NCBI4NA, true);
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, 0, &super::X_NCBI4NA, true);
         let mut kept = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut kept, &super::X_NCBI4NA, false);
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut kept, 0, &super::X_NCBI4NA, false);
+        // Every stored base A (code 0, NCBI4na 1), as the decodes above start.
+        let packed = vec![0u8; length / 4 + 1];
         for &(from, to) in &ranges {
-            assert_eq!(kept[from..to], whole[from..to], "case {case}, range {from}..{to}");
+            assert_eq!(
+                super::na8_slice_codes(&packed, &runs, from, to),
+                ranged[from..to],
+                "case {case}, range {from}..{to}"
+            );
+            assert_eq!(
+                kept[from..to],
+                whole[from..to],
+                "case {case}, range {from}..{to}"
+            );
             let mut slice = vec![1u8; length];
             slice_runs(&runs, from as i64, to as i64, &mut slice);
-            assert_eq!(ranged[from..to], slice[from..to], "case {case}, range {from}..{to}");
+            assert_eq!(
+                ranged[from..to],
+                slice[from..to],
+                "case {case}, range {from}..{to}"
+            );
             if !descend {
                 assert_eq!(
                     ranged[from..to],

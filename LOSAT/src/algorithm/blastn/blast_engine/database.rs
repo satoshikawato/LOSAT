@@ -1590,7 +1590,7 @@ where
             crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
         }
         if x_in_ranges {
-            let ranges = x_partial_ranges(spans(kept), length);
+            let ranges = shared::x_partial_ranges(spans(kept), length);
             let traced = in_ranges(scratch, &ranges)?;
             x_tb_range_count(length, &ranges, traced.is_none());
             if let Some(result) = traced {
@@ -1603,7 +1603,9 @@ where
         // offsets decrease (`na8_runs_descend`): only then is the traceback's first pass on the
         // slices, whose alignments are those of the whole sequence when they meet no fence.
         if partial && !x_in_ranges && crate::seqdb::na8_runs_descend(&runs) {
-            if let Some(result) = in_ranges(scratch, &x_partial_ranges(spans(kept), length))? {
+            if let Some(result) =
+                in_ranges(scratch, &shared::x_partial_ranges(spans(kept), length))?
+            {
                 x_done_block(stored);
                 return Ok(result);
             }
@@ -1700,65 +1702,6 @@ where
     let result = traceback(scratch, ordinal, subject, kept);
     x_done_bytes(blastna);
     result
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519
-// (blast_seqsrc.h:203-204: BLAST_SEQSRC_MINGAP 1024, BLAST_SEQSRC_OVERHANG 1024.) The ranges
-// come from every HSP that the batch keeps of the sequence (`BLAST_SetupPartialFetching`,
-// blast_traceback.c:1320-1370); the merged ranges do not depend on the order of equal starts.
-/// NCBI's partial-fetch ranges of a sequence of `length` bases
-/// whose HSPs cover `spans` (`[from, to)`): each widened by 1024 bases on both sides within the
-/// sequence, sorted by start, and merged into the range before unless it starts more than 1024
-/// bases after that one's end. Sorted and disjoint. The traceback of a sequence whose runs'
-/// offsets decrease reads them (`traceback_listed`), and EXPERIMENT LOSAT_X_BNTBRANGE.
-pub(super) fn x_partial_ranges(
-    spans: impl IntoIterator<Item = (usize, usize)>,
-    length: usize,
-) -> Vec<(usize, usize)> {
-    x_partial_ranges_padded(spans, length, x_tb_range_pad())
-}
-
-/// EXPERIMENT (`LOSAT_X_BNTBRANGEPAD=<bases>`, a test knob): NCBI's 1024 of `x_partial_ranges`
-/// (both the widening and the gap), 16 to 1,048,576; a small one makes the traceback meet
-/// fences, so that the tests reach the whole sequence's second traceback. Not below 16: the
-/// start of a gapped alignment is found by reading up to 12 bases on each side of the seed
-/// (`blast_get_start_for_gapped_alignment_nucl`), outside the kernels' fence tests.
-fn x_tb_range_pad() -> usize {
-    static PAD: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *PAD.get_or_init(|| {
-        std::env::var("LOSAT_X_BNTBRANGEPAD")
-            .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
-            .filter(|pad| (16..=1 << 20).contains(pad))
-            .unwrap_or(1024)
-    })
-}
-
-fn x_partial_ranges_padded(
-    spans: impl IntoIterator<Item = (usize, usize)>,
-    length: usize,
-    pad: usize,
-) -> Vec<(usize, usize)> {
-    #[allow(non_snake_case)]
-    let (OVERHANG, MINGAP) = (pad, pad);
-    let mut ranges: Vec<(usize, usize)> = spans
-        .into_iter()
-        .map(|(from, to)| {
-            (
-                from.saturating_sub(OVERHANG).min(length),
-                to.saturating_add(OVERHANG).min(length),
-            )
-        })
-        .collect();
-    ranges.sort_unstable_by_key(|range| range.0);
-    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
-    for (from, to) in ranges {
-        match merged.last_mut() {
-            Some(last) if from <= last.1.saturating_add(MINGAP) => last.1 = last.1.max(to),
-            _ => merged.push((from, to)),
-        }
-    }
-    merged
 }
 
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): sequences decoded in ranges, those traced again whole, their

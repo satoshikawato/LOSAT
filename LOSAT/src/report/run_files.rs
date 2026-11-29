@@ -1658,12 +1658,22 @@ impl Write for SharedOpening {
     }
 }
 
-impl Drop for SharedOpening {
-    fn drop(&mut self) {
+impl SharedOpening {
+    /// The run hands the file over here, as a close would (`SharedFile::closed`, the file's place
+    /// in `RunFiles::end`'s order), for an opening that stays open after its writes as NCBI's
+    /// stream does (the ASCII PSSM's `ofstream` until the next save or the run's end): the
+    /// file keeps the place where the run handed it over when written.
+    pub(crate) fn hand_over(&self) {
         let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         if file.closed.is_none() {
             file.closed = Some(file.clock.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
         }
+    }
+}
+
+impl Drop for SharedOpening {
+    fn drop(&mut self) {
+        self.hand_over();
     }
 }
 

@@ -419,10 +419,15 @@ impl RoundFiles {
                     .run_files
                     .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
                 {
+                    // The file's place among the run's files is this save's (`hand_over`),
+                    // where the run hands its PSSM files over, though its stream stays.
                     PssmTarget::File(target) => file
                         .open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
                         .ok()
-                        .map(OpenedFile::Shared),
+                        .map(|opening| {
+                            opening.hand_over();
+                            OpenedFile::Shared(opening)
+                        }),
                     PssmTarget::Discard => Some(OpenedFile::Discard),
                     PssmTarget::Full => Some(OpenedFile::Full),
                     PssmTarget::Unopened => None,

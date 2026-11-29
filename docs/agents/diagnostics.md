@@ -8456,6 +8456,23 @@ kernel tests).
 
 X-drop DP capture and replay (diagnostics, not part of the strict set):
 
+- `LOSAT_X_DPADJTABLE=1` (opt-in experiment, default off; not in `STRICT_SET`) reuses the
+  prepared row tables and maximum score of the last composition-adjusted protein matrix in
+  each `GapAlignScratch`. The exact key is all 784 signed score values, not an address or a
+  hash. An unchanged matrix can be shared by left/right extensions and subsequent HSPs;
+  sequence traversal, DP rows, trace state, gap costs, X-drop and scalar fallback are unchanged.
+  At most one entry (approximately 6.1 KiB plus allocator overhead) is retained per scratch;
+  an unused cache allocates nothing. A score below -32768 or above the existing table limit
+  keeps the original `Rows28` source. Unset, `0`, and values other than `1` select the original
+  preparation. The variable is read directly once because the experiment scripts set it.
+  With the `xstats` feature and `LOSAT_X_STATS=1`, `DP_ADJTABLE_BUILDS` counts changed keys,
+  including declined ones, `DP_ADJTABLE_HITS` counts reused usable tables, and
+  `DP_ADJTABLE_DECLINED` counts calls retaining the original source. These counters do not
+  change search output; measure performance separately without `xstats` instrumentation.
+  The `adjusted_tables_*` unit tests compare exact table contents, in-place matrix updates,
+  transposition, fallback boundaries, DP results and edit scripts against the existing source
+  and scalar reference. A speedup or complete NCBI parity is not yet established by this entry.
+
 - `LOSAT_X_DPCAPTURE=<dir>` (diagnostic build) records every Nth call of each thread that reaches the vector X-drop
   DP as a self-contained problem (residues, matrix, gap costs, x_drop, result
   and edit script) in `<dir>/xdp-<pid>-t<k>.xdp`, one file per thread, appended

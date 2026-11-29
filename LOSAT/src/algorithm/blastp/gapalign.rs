@@ -214,6 +214,10 @@ pub(crate) struct GapAlignScratch {
     // gap_align->dp_mem); it does not change any value NCBI computes.
     // EXPERIMENT: SIMD X-drop kernel state.
     fast: crate::utils::xdrop_simd::XdropScratch,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543-578,839-866
+    // No NCBI counterpart: one unchanged adjusted matrix's lookup planes, independent of the
+    // DP state reset. Empty unless the opt-in LOSAT_X_DPADJTABLE experiment reaches this caller.
+    adjusted_tables: crate::utils::xdrop_simd::Rows28TablesCache,
     dp_mem: Vec<BlastGapDp>,
     dp_mem_alloc: usize,
     trace_rows: Vec<Vec<u8>>,
@@ -232,6 +236,7 @@ impl GapAlignScratch {
         let dp_mem_alloc = 1000usize;
         Self {
             fast: crate::utils::xdrop_simd::XdropScratch::for_search(),
+            adjusted_tables: crate::utils::xdrop_simd::Rows28TablesCache::default(),
             dp_mem: vec![
                 BlastGapDp {
                     best: GAP_MININT,
@@ -851,7 +856,7 @@ fn align_ex_protein_score_only(
                 zero_from: usize::MAX,
             }
         };
-        let fast = with_x_scores(score_matrix, |scores| {
+        let fast = with_x_scores_cached(score_matrix, &mut scratch.adjusted_tables, |scores| {
             xdrop_align(
                 &q,
                 &s,
@@ -944,6 +949,37 @@ fn with_x_scores<R>(
             })
         }
     }
+}
+
+// No NCBI counterpart: an opt-in implementation experiment, read once because benchmark and
+// parity scripts set it. It changes only preparation of the same adjusted matrix's row tables;
+// unset, 0, and every value other than 1 retain the existing dispatch. No production default
+// or strict-set switch is changed by this experiment.
+fn x_dp_adjtable() -> bool {
+    use std::sync::OnceLock;
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOSAT_X_DPADJTABLE").is_some_and(|v| v == "1"))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543-578,839-866
+// No NCBI counterpart: identical adjusted matrix values may use the same lookup planes and
+// maximum. The sequence directions and all DP parameters still reach the unchanged dispatch.
+// If a value exceeds the existing table kernel's domain or would be clamped at 16 bits, keep
+// the original score source so its lazy row handling and wide-lane/scalar fallback remain.
+#[inline]
+fn with_x_scores_cached<R>(
+    score_matrix: BlastpScoreMatrix<'_>,
+    cache: &mut crate::utils::xdrop_simd::Rows28TablesCache,
+    run: impl FnOnce(&crate::utils::xdrop_simd::Scores<'_>) -> R,
+) -> R {
+    if let BlastpScoreMatrix::Adjusted(matrix) = score_matrix {
+        if x_dp_adjtable() {
+            if let Some(t) = cache.get(&matrix.scores) {
+                return run(&crate::utils::xdrop_simd::Scores::Tables { t, n: 28 });
+            }
+        }
+    }
+    with_x_scores(score_matrix, run)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:862-912
@@ -1526,7 +1562,7 @@ fn align_ex_protein(
                 zero_from: if read_end_sentinel { usize::MAX } else { len2 },
             }
         };
-        let fast = with_x_scores(score_matrix, |scores| {
+        let fast = with_x_scores_cached(score_matrix, &mut scratch.adjusted_tables, |scores| {
             xdrop_align(
                 &q,
                 &s,

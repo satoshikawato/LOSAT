@@ -286,6 +286,98 @@ pub(crate) struct StaticTables {
     max: i32,
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543-578,839-866
+// No NCBI counterpart (memory placement only): one square protein matrix and the lookup planes
+// already built from its values. The full matrix is the key, so updating a matrix in place,
+// reusing its address, or transposing it cannot return another matrix's scores. This lives
+// outside `XdropScratch`: resetting DP rows must not invalidate an unchanged score source.
+// At most one entry is retained per caller, and an unused cache allocates nothing.
+#[derive(Default)]
+pub(crate) struct Rows28TablesCache {
+    entry: Option<Box<Rows28TablesEntry>>,
+    #[cfg(test)]
+    builds: usize,
+    #[cfg(test)]
+    hits: usize,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543-578,839-866
+// No NCBI counterpart: the exact score-source key and its derived tables. A declined key is
+// retained too, so repeated calls return to `Rows28` without trying to build it again.
+struct Rows28TablesEntry {
+    scores: [[i32; 28]; 28],
+    tables: StaticTables,
+    usable: bool,
+}
+
+impl Rows28TablesCache {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:543-578,839-866
+    // No NCBI counterpart: reuse `build_row_table` and the maximum only for identical input
+    // scores. Reject a value that would be clamped below i16::MIN, or rejected above MAX_M;
+    // the caller then keeps the original `Rows28` path, including its lazy-row rejection and
+    // scalar fallback. Exact -32768 entries keep the existing 32-bit ambiguous-entry test.
+    // The key does not contain gap costs, X-drop, direction, or sequence bytes: these tables
+    // depend only on matrix[row residue][column residue], and those other inputs are still
+    // supplied independently to every DP call.
+    pub(crate) fn get(&mut self, scores: &[[i32; 28]; 28]) -> Option<&StaticTables> {
+        let same = self
+            .entry
+            .as_ref()
+            .is_some_and(|entry| entry.scores == *scores);
+        if !same {
+            let entry = self.entry.get_or_insert_with(|| {
+                Box::new(Rows28TablesEntry {
+                    scores: [[0; 28]; 28],
+                    tables: StaticTables {
+                        data: [0; 32 * TAB],
+                        max: i32::MIN,
+                    },
+                    usable: false,
+                })
+            });
+            entry.scores = *scores;
+            entry.tables.max = i32::MIN;
+            entry.usable = true;
+            for &score in scores.iter().flatten() {
+                entry.tables.max = entry.tables.max.max(score);
+                if score < i16::MIN as i32 || score > MAX_M {
+                    entry.usable = false;
+                }
+            }
+            if entry.usable {
+                for row in 0..28 {
+                    if !build_row_table(
+                        &Scores::Rows28(scores),
+                        row,
+                        &mut entry.tables.data[row * TAB..(row + 1) * TAB],
+                    ) {
+                        entry.usable = false;
+                        break;
+                    }
+                }
+            }
+            crate::utils::xstats::add(&crate::utils::xstats::DP_ADJTABLE_BUILDS, 1);
+            #[cfg(test)]
+            {
+                self.builds += 1;
+            }
+        } else if self.entry.as_ref().is_some_and(|entry| entry.usable) {
+            crate::utils::xstats::add(&crate::utils::xstats::DP_ADJTABLE_HITS, 1);
+            #[cfg(test)]
+            {
+                self.hits += 1;
+            }
+        }
+        let entry = self.entry.as_ref()?;
+        if entry.usable {
+            Some(&entry.tables)
+        } else {
+            crate::utils::xstats::add(&crate::utils::xstats::DP_ADJTABLE_DECLINED, 1);
+            None
+        }
+    }
+}
+
 impl Scores<'_> {
     /// Residues `>= ncols()` are not handled by the SIMD kernel.
     #[inline]
@@ -5201,6 +5293,10 @@ pub(crate) fn xdrop_align(
 #[cfg(test)]
 #[path = "xdrop_simd_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "xdrop_adjtable_tests.rs"]
+mod adjtable_tests;
 
 // No NCBI counterpart: the aarch64 `arch` layer against a scalar model of each operation (the x86
 // and wasm definition of the wrapper; for `pick` and `lut32`, wasm's for every index byte), on

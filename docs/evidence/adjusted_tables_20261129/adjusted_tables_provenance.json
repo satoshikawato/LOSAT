@@ -1,0 +1,81 @@
+{
+  "baseline_commit": "f58753e096b9f7e2d7021c7cec650f79d821eca6",
+  "experiment": "LOSAT_X_DPADJTABLE",
+  "default": "off",
+  "files": [
+    {
+      "path": "LOSAT/src/utils/xdrop_simd.rs",
+      "baseline_sha256": "18800de07b5148de256f34d7156ff507891fa6cc2e6b1f3b7045bca90630610e",
+      "candidate_sha256": "4046cce5d35fbb68f8da4fc05bbad5fe64a14bb555aef9104b902a55e5af10e0",
+      "baseline_bytes": 195561,
+      "candidate_bytes": 199478
+    },
+    {
+      "path": "LOSAT/src/utils/xstats.rs",
+      "baseline_sha256": "affa21a79c66ae2e70e2876fc9e94784fc24f214faef0dcb56484cdb8e078e2b",
+      "candidate_sha256": "8fd5d3b21287570f8682b7efa17fe596c4b03de8ead56e3452c1db4c14f10b3e",
+      "baseline_bytes": 1908,
+      "candidate_bytes": 1980
+    },
+    {
+      "path": "LOSAT/src/algorithm/blastp/gapalign.rs",
+      "baseline_sha256": "8ee1f2b5cb266bdf3e207b99b1fa820cd2ac7fe3161e02692050e67369484ee8",
+      "candidate_sha256": "41e3dc1533a502ec773b877d6654ec5058ec7d8ae83b9d31ec8ac0a8ddb595d0",
+      "baseline_bytes": 92413,
+      "candidate_bytes": 94436
+    },
+    {
+      "path": "LOSAT/src/utils/xdrop_adjtable_tests.rs",
+      "baseline_sha256": null,
+      "candidate_sha256": "12c9170de97676e779ba85ed1b8daea722f791241edfb7b9e218fdcb94bb6efc",
+      "baseline_bytes": 0,
+      "candidate_bytes": 13341
+    },
+    {
+      "path": "docs/agents/diagnostics.md",
+      "baseline_sha256": "bfbd81c6e896a5a9ab32d07c223063a5d766d869bc3e691bbb8ab5970df0557b",
+      "candidate_sha256": "ab3bb6f5eb26d847f3e9a3a51df62faae9576f0c7b713b243aea99bab31e76b3",
+      "baseline_bytes": 868769,
+      "candidate_bytes": 870232
+    }
+  ],
+  "patch_sha256": "fa65b8ff42e413681d0d89af13f686fdf102c697a59d66cc8e73dec26ca0fcab",
+  "patch_bytes": 24318,
+  "ncbi_reference": {
+    "repository_pin": "598d8ae6a72b923127ba2fbfaffd48e4c83bfbf4",
+    "pin_read": "HTTP 404; not obtained",
+    "actually_read_repository": "ncbi/ncbi-cxx-toolkit-public",
+    "actually_read_commit": "af393bc9ff24bdd0ac77a8d88a8adf66c887cacb",
+    "path": "src/algo/blast/core/blast_gapalign.c",
+    "sha256": "29ecad1420e7c5e507100e03def44f29f6468c405b0453eb8910c79986d80a10",
+    "local_path": "/workspace/scratch/f29384e14cff/losat_integrated_experiment_20261129/reference/blast_gapalign.af393bc.c",
+    "owner_lines": [
+      543,
+      545,
+      578,
+      841,
+      843,
+      866
+    ],
+    "whole_pin_identity_claim": false
+  },
+  "local_validation": {
+    "git_blob_identity": "pass",
+    "rust_compile": "not run; no Rust toolchain",
+    "rust_tests": "not run; no Rust toolchain",
+    "rustfmt": "pending CI",
+    "whole_search_parity": "pending",
+    "performance": "pending",
+    "bash_syntax": "pass",
+    "static_review": "independent read-only review: no value/alias/domain defect found; deterministic 8/16/32 and ambiguous fallback tests also reviewed; execution still pending",
+    "forward_patch_check": "pass",
+    "reverse_patch_check": "pass",
+    "whitespace_check": "pass"
+  },
+  "focused_tests": [
+    "adjusted_tables_cache_keys_every_score_and_stays_bounded",
+    "adjusted_tables_keep_dp_results_and_fallbacks",
+    "adjusted_tables_reach_lane_boundaries_and_preserve_lazy_fallback"
+  ],
+  "prepared_candidate_frozen": true
+}

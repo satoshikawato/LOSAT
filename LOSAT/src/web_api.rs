@@ -304,6 +304,7 @@ fn parse_blastn_args(
         progress_bar: false,
         one_query_batch: false,
         hits_only: false,
+        db_reader_one_thread: false,
         first_query_ordinal: 0,
         scope_refusal: None,
     };
@@ -584,8 +585,6 @@ fn parse_blastp_args(
         taxdb_setting: None,
         matrix_search: None,
         db_handler_posts: Vec::new(),
-        write_verification: None,
-        read_verification: Default::default(),
         inclusion_ethresh: None,
         gap_trigger: None,
         sum_stats: false,
@@ -594,6 +593,7 @@ fn parse_blastp_args(
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,
+        delta: None,
     };
 
     let mut index = 0;

@@ -12,6 +12,7 @@ use std::io::Write as _;
 use anyhow::Result;
 
 use super::rounds::SetKey;
+use crate::algorithm::blastp::args::BlastpApp;
 use crate::algorithm::pssm_search::in_pssm::{score_block, NCBISTDAA_TO_AMINOACID};
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
@@ -329,9 +330,121 @@ impl<'a> PssmAlignment<'a> {
     /// takes letters (`x_GetSubjectSequence`'s `CSeqVector` of that range, cited at `input_msa`):
     /// the end of the range; a shorter one throws, and the read gets none. The one rule of
     /// `input_msa` and of LOSAT's refusal of a read held by another sequence
-    /// (`ListedTitles::check_pssm_holds` of BLASTP; review 5 of line DBID pfoff-4, H1).
+    /// (`ListedTitles::pssm_holds` of BLASTP; review 5 of line DBID pfoff-4, H1).
     pub(crate) fn subject_end(&self) -> usize {
         self.s_start + subject_span(self)
+    }
+}
+
+/// One query's Seq-aligns as the PSSM reads them ([`PssmAlignment`], in their order), kept apart
+/// from the hit lists: psiblast makes a round's PSSMs after the round's reports, where NCBI reads
+/// the subjects' letters for them (`ComputePssmForNextIteration`, cited at
+/// `blast_engine::report_prep::report_values`), from the Seq-aligns before the formatter's cut,
+/// which the reports' hit lists no longer hold by then. Only what `input_msa` reads is kept: each
+/// included Seq-align, and of the others the last one before an included one, by its subject alone
+/// (whether the included one opens a row of the multiple alignment); one flat list of the
+/// operations, of exact size (review 1 of line DBID hr-3, M1). The call drops it once its PSSMs
+/// are made.
+#[derive(Default)]
+pub(crate) struct PssmSeqAligns {
+    kept: Vec<KeptAlignment>,
+    ops: Vec<GapEditOp>,
+    /// Whether the query has a Seq-align (a query without one makes no PSSM).
+    any: bool,
+}
+
+/// A [`PssmAlignment`] of [`PssmSeqAligns`]: its operations are `ops[start..end]` of the list
+/// (`None` for an ungapped one, and for one that is not included, of which only the subject and
+/// the E-value are kept).
+struct KeptAlignment {
+    subject: u32,
+    e_value: f64,
+    q_start: usize,
+    s_start: usize,
+    q_length: usize,
+    ops: Option<(u32, u32)>,
+}
+
+impl PssmSeqAligns {
+    /// The Seq-aligns `alignments`, in their order, of which the PSSM includes those whose
+    /// E-value is below `inclusion_ethresh` (`input_msa`'s rule).
+    pub(crate) fn of<'a, I>(alignments: I, inclusion_ethresh: f64) -> Self
+    where
+        I: IntoIterator<Item = PssmAlignment<'a>>,
+        I::IntoIter: Clone,
+    {
+        let alignments = alignments.into_iter();
+        let included = |alignment: &PssmAlignment<'_>| {
+            seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
+        };
+        // The sizes first, so that each list is allocated once, exactly.
+        let (mut kept, mut ops, mut before, mut any) = (0usize, 0usize, false, false);
+        for alignment in alignments.clone() {
+            any = true;
+            if included(&alignment) {
+                kept += 1 + usize::from(before);
+                ops += alignment.ops.map_or(0, <[GapEditOp]>::len);
+                before = false;
+            } else {
+                before = true;
+            }
+        }
+        let mut aligns = Self {
+            kept: Vec::with_capacity(kept),
+            ops: Vec::with_capacity(ops),
+            any,
+        };
+        let mut before = None;
+        for alignment in alignments {
+            if !included(&alignment) {
+                before = Some(KeptAlignment {
+                    subject: alignment.subject,
+                    e_value: alignment.e_value,
+                    q_start: 0,
+                    s_start: 0,
+                    q_length: 0,
+                    ops: None,
+                });
+                continue;
+            }
+            aligns.kept.extend(before.take());
+            let ops = alignment.ops.map(|ops| {
+                let start = aligns.ops.len() as u32;
+                aligns.ops.extend_from_slice(ops);
+                (start, aligns.ops.len() as u32)
+            });
+            aligns.kept.push(KeptAlignment {
+                subject: alignment.subject,
+                e_value: alignment.e_value,
+                q_start: alignment.q_start,
+                s_start: alignment.s_start,
+                q_length: alignment.q_length,
+                ops,
+            });
+        }
+        aligns
+    }
+
+    /// The Seq-aligns, in their order.
+    pub(crate) fn alignments(&self) -> Vec<PssmAlignment<'_>> {
+        self.kept
+            .iter()
+            .map(|kept| PssmAlignment {
+                subject: kept.subject,
+                e_value: kept.e_value,
+                q_start: kept.q_start,
+                s_start: kept.s_start,
+                q_length: kept.q_length,
+                ops: kept
+                    .ops
+                    .map(|(start, end)| &self.ops[start as usize..end as usize]),
+            })
+            .collect()
+    }
+
+    /// Whether there is no Seq-align (a query without alignments makes no PSSM).
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.any
     }
 }
 
@@ -412,7 +525,8 @@ pub(crate) struct QueryPssm {
 /// costs (`gapped`, the score block's `kbp_gap_std[0]`). `unread` receives the subject of each
 /// Seq-align whose letters cannot be read, in order (NCBI's warning `Failed to retrieve
 /// sequence`, `input_msa`), also where the PSSM then fails. `archive`: the run's archive holds the
-/// PSSM's object (`QueryPssm::object`).
+/// PSSM's object (`QueryPssm::object`). `app`: the program (psiblast, or deltablast in its rounds
+/// after the first), which LOSAT's refusals name.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast.cpp:110-150
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:380-404
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:131-148
@@ -446,6 +560,7 @@ pub(crate) fn query_pssm(
     ancillary: PssmAncillary,
     unread: &mut Vec<u32>,
     archive: bool,
+    app: BlastpApp,
 ) -> Result<QueryPssm> {
     let mut sbp = score_block(scoring.matrix, gapped)?;
     if let Some(psi_gapped) = ancillary.psi_gapped {
@@ -453,7 +568,15 @@ pub(crate) fn query_pssm(
     }
     let encoded = crate::algorithm::blastp::encoding::encode_protein_sequence(query.letters);
     let letters = &encoded.aa_seq[1..=encoded.aa_len];
-    let msa = input_msa(letters, alignments, subject, key, inclusion_ethresh, unread)?;
+    let msa = input_msa(
+        letters,
+        alignments,
+        subject,
+        key,
+        inclusion_ethresh,
+        unread,
+        app,
+    )?;
     if request.pseudocount < 0 {
         return Err(blast_options_error(
             "IPssmInputData returns invalid PSIBlastOptions: Pseudo count must be greater than or equal to 0",
@@ -465,7 +588,7 @@ pub(crate) fn query_pssm(
         ));
     }
     let pssm =
-        psi::create_pssm_with_diagnostics(&msa, request.pseudocount, &sbp, request.diagnostics())
+        psi::create_pssm_with_diagnostics(msa, request.pseudocount, &sbp, request.diagnostics())
             .map_err(|error| crate::blastinput::app::engine_error(error_code_to_string(error)))?;
     let object = (request.asn_path.is_some() || archive).then(|| {
         std::sync::Arc::new(pssm_with_parameters(
@@ -495,6 +618,107 @@ pub(crate) fn query_pssm(
         ascii,
         engine: pssm,
     })
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:632-661
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:101-130 (`s_AddSeqTitleToPssm`)
+/// The files of deltablast's PSSM of the conserved domains (`CPssmEngine::Run` of a
+/// `CCddInputData`, `x_PSIMatrix2Asn1` without the ancillary data): its ASN.1 text carries the
+/// query's Bioseq, with the descriptors `s_AddSeqTitleToPssm` adds only when `-out_pssm` is given
+/// (the FASTA reader's `DefLine` user object, `defline` as read, then the title; `CCddInputData`
+/// itself is given no title, deltablast.cpp:116-125), the pseudocount 0 and the matrix's name; the
+/// ASCII PSSM is the one of a PSSM file (`in_pssm_files::ascii_pssm`).
+pub(crate) fn cdd_query_pssm(
+    request: &PssmRequest,
+    pssm: PsiPssm,
+    letters: &[u8],
+    query: PssmQueryRecord<'_>,
+    defline: &[u8],
+    matrix_name: &str,
+) -> Result<QueryPssm> {
+    let object = (request.asn_path.is_some() || request.ascii_path.is_some()).then(|| {
+        let descr = request.asn_path.is_some().then(|| {
+            vec![
+                fasta_defline_descriptor(defline),
+                Seqdesc::Title(query.title.to_vec()),
+            ]
+        });
+        let entry = SeqEntry::Seq(Box::new(PssmQuery {
+            ids: vec![query.id.clone()],
+            descr,
+            inst: SeqInst::new(
+                ("raw", 2),
+                ("aa", 3),
+                Some(letters.len() as u32),
+                Some(SeqData::Ncbistdaa(letters.to_vec())),
+            ),
+            annot: None,
+        }));
+        msa_pssm_with_parameters(&pssm, letters.len(), Some(entry), matrix_name)
+    });
+    let (asn, asn_posts) = match (&request.asn_path, &object) {
+        (Some(_), Some(value)) => {
+            let (asn, posts) = crate::report::serial::pssm::asn_text_posting(value)
+                .map_err(|error| anyhow::anyhow!("{error}"))?;
+            (Some(asn), posts)
+        }
+        _ => (None, Vec::new()),
+    };
+    let ascii = match (&request.ascii_path, &object) {
+        (Some(_), Some(value)) => Some(super::in_pssm_files::ascii_pssm(value)),
+        _ => None,
+    };
+    Ok(QueryPssm {
+        object: object.map(std::sync::Arc::new),
+        asn,
+        asn_posts,
+        ascii,
+        engine: pssm,
+    })
+}
+
+/// The descriptor that `CFastaReader` adds to a Bioseq: a `user` object of the type
+/// `CFastaReader` with the field `DefLine` holding `NStr::PrintableString` of the definition line
+/// as read.
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:598-602
+fn fasta_defline_descriptor(defline: &[u8]) -> Seqdesc {
+    use crate::report::serial::asn_types::{member_index, members, table::named, Value};
+    let object_id_str = |text: &[u8]| {
+        Value::Choice(
+            member_index(named::OBJECT_ID, "str") as u16,
+            Box::new(Value::Str(text.to_vec())),
+        )
+    };
+    let data_type = members(named::USER_FIELD)[member_index(named::USER_FIELD, "data")].ty;
+    let field = Value::Sequence(vec![
+        (
+            member_index(named::USER_FIELD, "label") as u16,
+            object_id_str(b"DefLine"),
+        ),
+        (
+            member_index(named::USER_FIELD, "data") as u16,
+            Value::Choice(
+                member_index(data_type, "str") as u16,
+                Box::new(Value::Str(
+                    crate::ncbi_str::printable_string(defline).into_owned(),
+                )),
+            ),
+        ),
+    ]);
+    let user = Value::Sequence(vec![
+        (
+            member_index(named::USER_OBJECT, "type") as u16,
+            object_id_str(b"CFastaReader"),
+        ),
+        (
+            member_index(named::USER_OBJECT, "data") as u16,
+            Value::List(vec![field]),
+        ),
+    ]);
+    Seqdesc::Other(Value::Choice(
+        member_index(named::SEQDESC, "user") as u16,
+        Box::new(user),
+    ))
 }
 
 /// The `PssmWithParameters` of a PSSM (`x_PSIMatrix2Asn1` with its query, then
@@ -638,6 +862,7 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
         PsiError::ImpalaScoreRange => "Unknown error code returned from PSSM engine: 1",
         // makeprofiledb refuses the PSSM before this text is written.
         PsiError::ScalingUndefined => "The scaling of the PSSM leaves defined behaviour",
+        PsiError::BadProfile => "Errors in conserved domain profile",
     }
 }
 
@@ -669,6 +894,7 @@ pub(crate) fn error_code_to_string(error: PsiError) -> &'static str {
 // then ordered by score, so with an inclusion threshold below 1.0e-180 the counted subjects are
 // not shown to come first:
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1390-1395,3089-3101 and 3095-3102
+/// `app`: psiblast, or deltablast in its rounds after the first (the refusal's names).
 fn input_msa(
     query: &[u8],
     alignments: &[PssmAlignment<'_>],
@@ -676,6 +902,7 @@ fn input_msa(
     key: &dyn Fn(u32) -> SetKey,
     inclusion_ethresh: f64,
     unread: &mut Vec<u32>,
+    app: BlastpApp,
 ) -> Result<PsiMsa> {
     let qualifying: std::collections::BTreeSet<SetKey> = alignments
         .iter()
@@ -702,7 +929,9 @@ fn input_msa(
             }
             let Some(row) = msa.rows.get_mut(msa_index) else {
                 anyhow::bail!(
-                    "an alignment past the last row of the PSSM's multiple alignment (a subject included by -inclusion_ethresh after one that is not, or a copy of a record after another subject, where NCBI BLAST+'s psiblast writes out of bounds) is not supported by LOSAT's PSIBLAST"
+                    "an alignment past the last row of the PSSM's multiple alignment (a subject included by -inclusion_ethresh after one that is not, or a copy of a record after another subject, where NCBI BLAST+'s {} writes out of bounds) is not supported by LOSAT's {}",
+                    app.ncbi_name(),
+                    app.name()
                 );
             };
             match subject(alignment.subject)?
@@ -863,7 +1092,7 @@ pub(crate) fn print_ascii_pssm(pssm: &PsiPssm, query: &[u8], ancillary: PssmAnci
 /// round 1 (`in_pssm_files`) prints its two PSI blocks as the file holds them: NCBI makes that
 /// ancillary data from the PSSM's values without the check (`ExtractPssmAncillaryData`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:296-326
-fn ancillary_blocks(ancillary: &PssmAncillary) -> Vec<(&'static str, KarlinBlk)> {
+pub(crate) fn ancillary_blocks(ancillary: &PssmAncillary) -> Vec<(&'static str, KarlinBlk)> {
     [
         ("Standard Ungapped    ", Some(ancillary.ungapped)),
         ("Standard Gapped      ", Some(ancillary.gapped)),
@@ -1062,6 +1291,26 @@ impl PssmFile {
             let _ = std::fs::remove_file(&self.path);
         }
         std::fs::File::create(&self.path)
+    }
+
+    /// `open` in LOSAT Web's run (`RunFiles::open_file`), whose file of this name is `file`
+    /// (`RunFiles::pssm_target`), for `option`: with version 0 the file of the path is removed and
+    /// made again (`Opening::Replace`: a `-logfile` of the name keeps writing to the removed
+    /// file), a numbered file is made or emptied (`Opening::Create`), as `open` on the file
+    /// system (line RG item F1w-r3).
+    pub(crate) fn open_in(
+        &self,
+        run_files: &crate::report::run_files::RunFiles,
+        file: &crate::report::run_files::RunFile,
+        option: RunFileOption,
+    ) -> std::io::Result<crate::report::run_files::SharedOpening> {
+        use crate::report::run_files::Opening;
+        let opening = if self.replaced {
+            Opening::Replace
+        } else {
+            Opening::Create
+        };
+        run_files.open_file(file, opening, option)
     }
 }
 
@@ -1318,8 +1567,8 @@ enum Staged {
     InPlace(Vec<u8>),
     /// The bytes for a character device.
     Device(Vec<u8>),
-    /// The host file name and bytes for `RunFiles::Receiver` (LOSAT Web).
-    Receiver(Vec<u8>, Vec<u8>),
+    /// The file of the run and the bytes for `RunFiles::Receiver` (LOSAT Web).
+    Receiver(crate::report::run_files::RunFile, Vec<u8>),
     /// Nothing: the target is `/dev/null`.
     Null,
     /// Written, or replaced by a later query's file of the same name.
@@ -1451,7 +1700,7 @@ impl PssmFiles {
                 .run_files
                 .pssm_target(RunFileOption::OutPssm.flag(), path.as_os_str())
             {
-                PssmTarget::File(host_name) => Ok(Staged::Receiver(host_name, asn.to_vec())),
+                PssmTarget::File(target) => Ok(Staged::Receiver(target, asn.to_vec())),
                 PssmTarget::Discard => Ok(Staged::Null),
                 PssmTarget::Full => Err(cannot_write(std::io::Error::from(
                     std::io::ErrorKind::StorageFull,
@@ -1470,7 +1719,9 @@ impl PssmFiles {
                 return test_device(path, null, asn).map_err(cannot_write)
             }
             TargetKind::Unopenable => return test_device(path, false, asn).map_err(cannot_write),
-            TargetKind::Unsupported(kind) => return Err(unsupported_target(path, kind)),
+            TargetKind::Unsupported(kind) => {
+                return Err(unsupported_target(path, kind, "psiblast"))
+            }
             TargetKind::Unreachable(error) => return Err(cannot_write(error)),
         };
         if path.file_name().is_none() {
@@ -1559,14 +1810,10 @@ impl PssmFiles {
                     )
                 };
                 match std::mem::replace(staged, Staged::Done) {
-                    Staged::Receiver(host_name, bytes) => {
-                        if let crate::report::run_files::RunFiles::Receiver(receiver) =
-                            &self.run_files
-                        {
-                            receiver
-                                .receive_run_file(RunFileOption::OutPssm, &host_name, &bytes)
-                                .map_err(commit_err)?;
-                        }
+                    Staged::Receiver(target, bytes) => {
+                        file.open_in(&self.run_files, &target, RunFileOption::OutPssm)
+                            .and_then(|mut out| out.write_all(&bytes))
+                            .map_err(commit_err)?;
                     }
                     other => {
                         let bytes = match other {
@@ -1591,16 +1838,16 @@ impl PssmFiles {
             {
                 let file = stream.next_file();
                 match &self.run_files {
-                    crate::report::run_files::RunFiles::Receiver(receiver) => {
-                        if let crate::report::run_files::PssmTarget::File(host_name) = self
+                    crate::report::run_files::RunFiles::Receiver(_) => {
+                        if let crate::report::run_files::PssmTarget::File(target) = self
                             .run_files
                             .pssm_target(RunFileOption::OutAsciiPssm.flag(), file.path.as_os_str())
                         {
-                            let _ = receiver.receive_run_file(
-                                RunFileOption::OutAsciiPssm,
-                                &host_name,
-                                &ascii,
-                            );
+                            if let Ok(mut out) =
+                                file.open_in(&self.run_files, &target, RunFileOption::OutAsciiPssm)
+                            {
+                                let _ = out.write_all(&ascii);
+                            }
                         }
                     }
                     crate::report::run_files::RunFiles::Disk => {
@@ -1643,10 +1890,12 @@ fn test_device(path: &std::path::Path, null: bool, asn: &[u8]) -> std::io::Resul
     })
 }
 
-fn unsupported_target(path: &std::path::Path, kind: &str) -> anyhow::Error {
+/// `app`: the program's name (`BlastpApp::ncbi_name`), psiblast or deltablast.
+fn unsupported_target(path: &std::path::Path, kind: &str, app: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "an -out_pssm file that is {kind} ({}) is not supported by LOSAT's PSIBLAST",
-        path.display()
+        "an -out_pssm file that is {kind} ({}) is not supported by LOSAT's {}",
+        path.display(),
+        app.to_ascii_uppercase()
     )
 }
 
@@ -1667,12 +1916,13 @@ pub(crate) fn check_pssm_files(
     request: &PssmRequest,
     queries: usize,
     out: Option<&std::path::Path>,
+    app: &'static str,
 ) -> Result<()> {
     let is_receiver = matches!(
         request.run_files,
         crate::report::run_files::RunFiles::Receiver(_)
     );
-    let check = (!is_receiver).then(|| PssmFileCheck::new(out));
+    let check = (!is_receiver).then(|| PssmFileCheck::new(out, app));
     for ((option, path), first) in [
         (RunFileOption::OutPssm.flag(), request.asn_path.as_deref()),
         (
@@ -1708,15 +1958,23 @@ pub(crate) fn check_pssm_files(
 
 /// `check_pssm_files`' check of one name, also made by the round driver before each write
 /// (`rounds::RoundFiles`), whose numbered names are not known before the search.
+/// `app` is the program's name in the refusals (`BlastpApp::ncbi_name`: psiblast or deltablast).
 pub(crate) struct PssmFileCheck {
     streams: ReportStreams,
+    app: &'static str,
 }
 
 impl PssmFileCheck {
-    pub(crate) fn new(out: Option<&std::path::Path>) -> Self {
+    pub(crate) fn new(out: Option<&std::path::Path>, app: &'static str) -> Self {
         Self {
             streams: ReportStreams::new(out),
+            app,
         }
+    }
+
+    /// The program's name in the refusals.
+    pub(crate) fn app(&self) -> &'static str {
+        self.app
     }
 
     /// The refusal of the file `name` of `option` (`-out_pssm` or `-out_ascii_pssm`) where it
@@ -1725,13 +1983,14 @@ impl PssmFileCheck {
     pub(crate) fn check(&self, option: &str, name: &std::path::Path) -> Result<()> {
         if let Some(stream) = self.streams.stream_of(name) {
             anyhow::bail!(
-                "an {option} file that is also {stream} ({}) is not supported by LOSAT's PSIBLAST",
-                name.display()
+                "an {option} file that is also {stream} ({}) is not supported by LOSAT's {}",
+                name.display(),
+                self.app.to_ascii_uppercase()
             );
         }
         if option == RunFileOption::OutPssm.flag() {
             if let TargetKind::Unsupported(kind) = target_kind(name) {
-                return Err(unsupported_target(name, kind));
+                return Err(unsupported_target(name, kind, self.app));
             }
         }
         Ok(())

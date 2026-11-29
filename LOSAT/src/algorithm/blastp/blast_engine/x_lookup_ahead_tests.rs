@@ -667,8 +667,6 @@ fn test_args_of(task: &str, matrix: Option<&str>) -> ResolvedBlastpArgs {
         taxdb_setting: None,
         matrix_search: None,
         db_handler_posts: Vec::new(),
-        write_verification: None,
-        read_verification: Default::default(),
         inclusion_ethresh: None,
         gap_trigger: None,
         sum_stats: false,
@@ -677,6 +675,7 @@ fn test_args_of(task: &str, matrix: Option<&str>) -> ResolvedBlastpArgs {
         psiblast_pssm: None,
         formatting: Default::default(),
         rps: None,
+        delta: None,
     }
     .resolve()
     .expect("resolved arguments")
@@ -711,6 +710,32 @@ fn protein_records(seed: u64, count: usize) -> Vec<FastaRecord> {
         .collect()
 }
 
+/// `protein_records` with a query of 20,000 letters in their middle, which NCBI splits (19,800
+/// letters or more at the default CHUNK_SIZE, `split_protein_batch`): the table of the block holds
+/// no word of its batch (`CallTableWords`).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+fn protein_records_with_split(seed: u64, count: usize) -> Vec<FastaRecord> {
+    let letters = b"ACDEFGHIKLMNPQRSTVWY";
+    let mut records = protein_records(seed, count);
+    let mut state = seed ^ 0x5851_f42d_4c95_7f2d;
+    let sequence: Vec<u8> = (0..20_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            letters[(state % 20) as usize]
+        })
+        .collect();
+    records.insert(
+        count / 2,
+        FastaRecord::new(format!("Query_{}", count + 1), b"q", &sequence),
+    );
+    records
+}
+
 /// The table and contexts of a block as its own search builds them (`run_resolved_in_pool`):
 /// `blastp_aa_lookup` for exact blastp, `blastp_compressed_lookup` with the block's batches and
 /// lengths for blastp-fast.
@@ -727,7 +752,10 @@ fn own_build(
 ) -> (BlastpRuntimeLookup, Vec<QueryContext>) {
     match args.lookup_table_type {
         BlastpLookupTableType::AaLookupTable => {
-            super::super::blastp_aa_lookup(args, frames, false, pool)
+            let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
+            let batches = seq_range::QueryInput::whole(records).batches(batch_size);
+            let words = super::super::CallTableWords::of(args, &batches, &lengths, false).unwrap();
+            super::super::blastp_aa_lookup(args, frames, words.words(), false, pool)
         }
         BlastpLookupTableType::CompressedAaLookupTable => {
             let lengths: Vec<usize> = records.iter().map(|record| record.seq().len()).collect();
@@ -755,7 +783,8 @@ fn own_build(
 // stage (`x_make_room_flat`; the table holds its `starts` buffer): part 1 before the vectors,
 // the vectors before part 1, and both through `x_run_with_split_build_ahead`; for BLOSUM62 and
 // (item SC2d-2) for other search matrices, whose contexts have their Karlin blocks before the
-// build.
+// build. The next block holds a batch that NCBI splits, whose words neither table holds
+// (`CallTableWords`).
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
@@ -775,7 +804,15 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
         let args = test_args_of(task, matrix);
         let task = format!("{task} {matrix:?}");
         let first = protein_records(0x9e37_79b9_7f4a_7c15, 24);
-        let next = protein_records(0xd1b5_4a32_d192_ed03, 30);
+        let next = protein_records_with_split(0xd1b5_4a32_d192_ed03, 30);
+        let next_lengths: Vec<usize> = next.iter().map(|record| record.seq().len()).collect();
+        let next_batches = seq_range::QueryInput::whole(&next).batches(batch_size);
+        assert!(
+            super::super::CallTableWords::of(&args, &next_batches, &next_lengths, false)
+                .expect("split sizes")
+                .splits(),
+            "{task}: no split batch in the fixture"
+        );
         crate::utils::threading::with_search_pool(3, "blastp", |pool| {
             let subjects = XBlockSubjects::new(&[], Vec::new());
             let pool = pool.x_with_ext(&subjects);
@@ -797,7 +834,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
                         0 => {
                             let part = x_flat_ahead_appends(&args, &next, batch_size, &pool);
                             assert!(
-                                x_make_room_flat(&pool, first_table, &largest),
+                                x_make_room_flat(&pool, first_table, &largest, 0),
                                 "{no_spares}"
                             );
                             values(part.and_then(|part| x_flat_ahead_table(part, &pool)))
@@ -805,7 +842,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
                         // The vectors, then part 1 and part 2.
                         1 => {
                             assert!(
-                                x_make_room_flat(&pool, first_table, &largest),
+                                x_make_room_flat(&pool, first_table, &largest, 0),
                                 "{no_spares}"
                             );
                             let part = x_flat_ahead_appends(&args, &next, batch_size, &pool);
@@ -818,7 +855,7 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
                                 |start, vectors| {
                                     start();
                                     assert!(
-                                        x_make_room_flat(&pool, first_table, &largest),
+                                        x_make_room_flat(&pool, first_table, &largest, 0),
                                         "{no_spares}"
                                     );
                                     vectors();
@@ -832,10 +869,14 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
                 // build is spawned.
                 first_lookup => {
                     assert!(
-                        x_make_room(&pool, &first_lookup, &Cell::new(0)),
+                        x_make_room(&pool, &first_lookup, &Cell::new(0), 0),
                         "{no_spares}"
                     );
-                    x_run_with_build_ahead(|| x_build_ahead(&args, &next, &pool), |spawn| spawn()).1
+                    x_run_with_build_ahead(
+                        || x_build_ahead(&args, &next, batch_size, &pool),
+                        |spawn| spawn(),
+                    )
+                    .1
                 }
             };
             let Some(XBuilt::Values(ahead)) = built else {
@@ -923,6 +964,62 @@ fn values_built_ahead_are_the_values_the_block_builds_itself() {
         })
         .expect("pool");
     }
+}
+
+// The room that the next block's words give its exact table (`x_make_room`: `next_words`, the most
+// overflow entries the table can hold, `x_query_blocks::x_block_appends`) holds the table's
+// overflow and the zero hits that its width keeps after it (`XCell::PAD_HITS`, 24 for 16-bit hits):
+// a next table with as many overflow entries as `next_words`, more than the floor of the room and
+// twice the table before it, takes the values built ahead. Before, the room was the words alone and
+// such a build was dropped after its count pass (X-sb2p-4 gate 3, the titin's split block then 52
+// SicyWSV queries at 4 threads: 1,321,017 overflow entries of 1,321,027 words, 24 hits of padding).
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn the_room_of_the_next_words_holds_an_exact_table_and_its_padding() {
+    let batch_size = 3000;
+    let args = test_args_of("blastp", None);
+    let first = protein_records(0x9e37_79b9_7f4a_7c15, 4);
+    let next = protein_records(0xd1b5_4a32_d192_ed03, 80);
+    crate::utils::threading::with_search_pool(3, "blastp", |pool| {
+        let subjects = XBlockSubjects::new(&[], Vec::new());
+        let pool = pool.x_with_ext(&subjects);
+        let first_frames = blastp_query_frames(&args, &first);
+        let (first_lookup, _) = own_build(&args, &first, &first_frames, batch_size, &pool);
+        let next_frames = blastp_query_frames(&args, &next);
+        let (own, _) = own_build(&args, &next, &next_frames, batch_size, &pool);
+        // The overflow entries of each table, without the padding of its width.
+        let entries = |lookup: &BlastpRuntimeLookup| match lookup {
+            BlastpRuntimeLookup::Aa(table) => table.overflow.len() - BackboneCell::PAD_HITS,
+            BlastpRuntimeLookup::Aa16(table) => table.overflow.len() - BackboneCell16::PAD_HITS,
+            _ => panic!("not an exact table"),
+        };
+        let (first_entries, next_entries) = (entries(&first_lookup), entries(&own));
+        assert!(
+            next_entries > X_MIN_HITS_ROOM && next_entries > 2 * (first_entries + 24),
+            "the fixture's next table ({next_entries} overflow entries) does not pass the floor \
+             ({X_MIN_HITS_ROOM}) and twice the first ({first_entries})"
+        );
+        drop(own);
+        assert!(
+            x_make_room(&pool, &first_lookup, &Cell::new(0), next_entries),
+            "no spares in the pool (LOSAT_X_BPCLUT or LOSAT_X_BPLKPFLAT is set to 0)"
+        );
+        let built = x_run_with_build_ahead(
+            || x_build_ahead(&args, &next, batch_size, &pool),
+            |spawn| spawn(),
+        )
+        .1;
+        assert!(
+            matches!(built, Some(XBuilt::Values(_))),
+            "the next table was not built on the room of its words (LOSAT_X_BPLKPAHEAD is 0 or \
+             LOSAT_DIAGNOSTICS is set?)"
+        );
+        Ok(())
+    })
+    .expect("pool");
 }
 
 // A block's search takes values built ahead only for its own records (the same slice); others are

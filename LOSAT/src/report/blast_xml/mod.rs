@@ -53,5 +53,10 @@ pub const REFERENCE_COMP_BASED_STATS: &str = super::reference::Publication::Comp
 /// `BlastOutput_reference` of psiblast's `-phi_pattern` (`CReference::GetString` of `ePhiBlast`).
 pub const REFERENCE_PHI_BLAST: &str = super::reference::Publication::PhiBlast.string();
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:665-666
+/// `BlastOutput_reference` of deltablast, whose task is `eDeltaBlast` in every round
+/// (`CReference::GetString` of `eDeltaBlast`).
+pub const REFERENCE_DELTA_BLAST: &str = super::reference::Publication::DeltaBlast.string();
+
 #[cfg(test)]
 mod tests;

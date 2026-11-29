@@ -113,7 +113,7 @@ jobs:
       # The digest pins the image as the actions here are pinned by SHA; a bump changes the tag and
       # the digest together (the tag's multi-arch index digest, the Docker-Content-Digest header of
       # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
-      image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
       # Playwright's CI advice for Chromium in a container: a shared IPC namespace, and an init
       # process that reaps the browsers' children.
       # Firefox's sandbox makes a user namespace, which Docker's default seccomp profile refuses

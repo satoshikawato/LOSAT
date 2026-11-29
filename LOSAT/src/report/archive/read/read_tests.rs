@@ -16,7 +16,7 @@ use crate::report::serial::asn_text::AsnTextEncoder;
 use crate::report::serial::asn_text_reader::real_of_parts;
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, text_stream, Encoding};
-use crate::report::serial::asn_types::table::named;
+use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::write_document;
 use crate::report::serial::asn_types::{read_document, ReadError, Value};
@@ -179,10 +179,10 @@ fn unwrapped(text: &[u8]) -> Vec<u8> {
 /// rpsbproc's copies edited by hand (`EDITED`), the archives with a subnormal real (`CLAMPED`,
 /// whose rows freeze NCBI's writing of it), the `.merged` files of `archive_replaced` (a run's
 /// stdout and stderr in one file, with NCBI's messages inside the archive's text), and the archives
-/// that their writer cut (`cut_by_its_writer`), whose first object must end with the reader's
-/// error. An archive whose paths the tests replaced by a placeholder (`has_placeholder`) is
-/// compared without the line breaks inside its strings: NCBI broke those lines where the real path
-/// put them.
+/// that their writer cut (`cut_by_its_writer`), whose cut object (the first or a later archive in
+/// a multi-archive output) must end with the reader's error. An archive whose paths the tests
+/// replaced by a placeholder (`has_placeholder`) is compared without the line breaks inside its
+/// strings: NCBI broke those lines where the real path put them.
 #[test]
 fn every_archive_of_the_fixtures_is_written_back_as_read() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
@@ -220,7 +220,14 @@ fn every_archive_of_the_fixtures_is_written_back_as_read() {
             }
             if cut_by_its_writer(&text) {
                 let mut stream = text_stream(&text[..], b"", Names::BLAST_ARCHIVE);
-                if stream.read_object(named::BLAST4_ARCHIVE).0.is_ok() {
+                let mut failed = false;
+                while !stream.end_of_data() {
+                    if stream.read_object(named::BLAST4_ARCHIVE).0.is_err() {
+                        failed = true;
+                        break;
+                    }
+                }
+                if !failed {
                     failures.push(format!("{}: a cut archive read whole", path.display()));
                 }
                 cut += 1;
@@ -774,9 +781,10 @@ fn the_psiblast_archives_are_read() {
     let search = search_of(&archives[0]);
     let queries = &search.request.queries;
     assert_eq!(
-        queries
-            .pssm()
-            .map(|pssm| pssm.field("pssm").field("numColumns").int()),
+        queries.pssm().map(|pssm| pssm
+            .field(member::pssmwithparameters::PSSM)
+            .field(member::pssm::NUMCOLUMNS)
+            .int()),
         Some(30)
     );
     let bioseqs = queries.bioseqs();
@@ -1302,11 +1310,17 @@ fn the_stored_messages_are_read_by_their_code() {
         }]
     );
 
+    // (`true`: the archive's NULL elements are looked for, as when the reader kept one.)
     let archive = |body: &str, messages: &str| {
-        Archive::from_value(value(
-            named::BLAST4_ARCHIVE,
-            &format!("Blast4-archive ::= {{ request {{ body {body} }}, results {{ }}{messages} }}"),
-        ))
+        Archive::from_value(
+            value(
+                named::BLAST4_ARCHIVE,
+                &format!(
+                    "Blast4-archive ::= {{ request {{ body {body} }}, results {{ }}{messages} }}"
+                ),
+            ),
+            true,
+        )
     };
     let error = "get-request-info { request-id \"Error\" }";
     let coded = archive(

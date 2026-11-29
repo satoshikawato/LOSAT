@@ -72,12 +72,11 @@ authoritative, current guidance for agent behavior in LOSAT.
      Rust runtime opens before `main`, so LOSAT discards the report and exits
      as the search ends; a `-query` or `-subject` whose name ends in `.gz`,
      `.bz2` or `.zst` is inflated before it is read (NCBI reads the file as
-     text and stops at its first line; exception 8); a failed write of `losat rpsbproc`'s
-     report, where NCBI's rpsbproc drops the writes and exits 0 (a closed pipe: SIGPIPE),
-     stops LOSAT with a message and exit 4, and a failed write to its standard error
-     (NCBI: SIGPIPE) with exit 4 and no message (exception 9); a closed pipe in
+     text and stops at its first line; exception 8); exception 9 is withdrawn (PD 1.38:
+     `losat rpsbproc`'s failed writes are NCBI's); a closed pipe in
      `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, makeblastdb's
-     log, `makembindex`, `makeprofiledb`, and version/help/argument errors stops with exit 0 or
+     log, `makembindex`, `makeprofiledb`, `rpsbproc`'s report and standard error, and
+     version/help/argument errors stops with exit 0 or
      ignores the closed pipe (exception 10); on a terminal, the command line's
      `blastn` draws a progress bar on the standard error while it searches with `-num_threads` 2
      or more against two subjects or more and clears it when each batch's search ends; a standard

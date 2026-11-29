@@ -221,7 +221,7 @@ describe('the gateway and the counts file', () => {
       control: { describe: () => Promise.reject(new Error('unused')), start: () => Promise.reject(new Error('unused')), validate: () => Promise.reject(new Error('unused')) },
       hardwareConcurrency: 8,
       createWorker: () => worker as unknown as Worker,
-      loadModules: async () => ({ serial: { asset: assets.serial }, threads: { asset: assets.threads } }),
+      loadModule: async (module) => ({ asset: assets[module] }),
     });
     const file = counts();
     const input = { bytes: new Uint8Array([62, 115, 10, 65, 10]), sha256: 'f'.repeat(64), revisionIds: ['r1'], records: [{ id: 's', length: 1 }] };

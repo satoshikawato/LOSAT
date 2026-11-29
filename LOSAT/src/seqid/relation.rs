@@ -2,7 +2,7 @@
 //! questions (line RG-KB item 12d; decisions KB-12c-3 and XT-X7-split-1 of
 //! `remaining-gaps-20261112/DECISIONS.md`).
 //!
-//! - [`matches`]: `CSeq_id::Match`, `defline_set::compare` (the port of `CSeq_id::Compare`) giving
+//! - [`matches()`]: `CSeq_id::Match`, `defline_set::compare` (the port of `CSeq_id::Compare`) giving
 //!   `Sic::Yes`: a text Seq-id's accession, else its name, in any letter case, the versions
 //!   compared only where both ids have one, across the GenBank-like alternatives; every other
 //!   alternative by its own `Match`.
@@ -38,7 +38,7 @@ pub(crate) fn matches(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4305-4306
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:364-367
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2221-2238
-/// Whether the Seq-ids `a` and `b` of two reported sequences match (`CSeq_id::Match`, [`matches`]):
+/// Whether the Seq-ids `a` and `b` of two reported sequences match (`CSeq_id::Match`, [`matches()`]):
 /// a generated id (`Query_N`, `Subject_N`) as the local id of that string, a sequence of a
 /// database without parsed Seq-ids as the `general` id of the database `BL_ORD_ID` and its OID.
 pub(crate) fn row_matches(a: SeqId<'_>, b: SeqId<'_>) -> bool {

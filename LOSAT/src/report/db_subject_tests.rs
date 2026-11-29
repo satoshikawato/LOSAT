@@ -4821,7 +4821,7 @@ fn held_reads_of_one_call_register_in_the_walks_order() {
             .note_with(3, reads.iter().copied(), &held);
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
         walk.enter(Some(4));
-        assert_eq!(walk.read(&z), shown(Some(last), ShownBy::Holder));
+        assert_eq!(walk.read(&z), shown_at(last, ShownBy::Holder, 2));
         // The same held loads as ties of the prefetch's pass: their order is not known.
         let ties: Vec<HeldLoad> = held
             .iter()

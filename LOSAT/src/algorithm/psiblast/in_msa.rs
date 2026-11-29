@@ -461,7 +461,7 @@ pub(crate) fn pssm_from_msa(
     // acts on the later rounds) with the unaligned positions ignored and the structure-group mode
     // of `-ignore_msa_master`.
     let pssm = create_pssm_with_options(
-        &msa,
+        msa,
         0,
         PsiOptions {
             ignore_unaligned_positions: true,

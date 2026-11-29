@@ -2670,8 +2670,10 @@ Rebuilding less:
   builder prints its phases)) builds the next query block's query frames, lookup
   table and contexts during the block before it, as one task on the search's pool, instead of at the start
   of the next block's own search (`blastp/blast_engine/x_lookup_ahead.rs`, exactness argument in its
-  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's own
-  table is ready (at once when it was itself built ahead) the next block's build is spawned there; the next
+  header): the block loop runs each block's search in a `rayon::in_place_scope`, and when the block's table
+  is ready (at once when it was itself built ahead; for blastp-fast where a batch of the block is split, the
+  block's last table: that of the batch's last query chunk, built after the block's scan and the other
+  chunks', the call's own table freed before the chunks) the next block's build is spawned there; the next
   block's search then takes the values instead of computing them. They are the values of the same calls
   (`blastp_query_frames`, `blastp_compressed_lookup`; exact blastp: `blastp_aa_lookup`, a leaf task without
   rayon) on the same records, batches and pool, so the reports do not change. A build ahead that fails, refuses, would need the reference builder (`TooLarge`) or lacks
@@ -2680,12 +2682,15 @@ Rebuilding less:
   `panic = "abort"`, the release profile, it ends the process when it happens). Memory: one more table
   (`starts`, `hits`, PV array) and one block's frames and contexts are alive while the next block's table
   is built; every vector of that table is allocated by the block search's thread, never by a pool task:
-  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the largest
-  table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is not
-  resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
+  that thread keeps a second spare (`x_query_blocks.rs` `XBlockSubjects`) with the room for the next block's
+  table: the most hits its words can add (`x_block_appends`, counted by the block plan), and at least the
+  largest table so far plus a half (new vectors of twice its hits where they are short; untouched capacity is
+  not resident), which the build ahead takes whole (`XFlatArgs::x_ahead`). Exact blastp: one more table
   (backbone 0.44 MiB, overflow 6-8.5 MiB at 50,000-letter blocks, PV 3.5 KiB), on vectors the block search's
-  thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow;
-  each block's table is given back at the end of its search), with that thread's neighbour lists moved to the
+  thread allocates and recycles (`lookup/x_lut_direct.rs` `XAaSpares`: the same room rule for the overflow,
+  with the block's words of the standard table and the 24 zero hits a table of 16-bit hits keeps after its
+  overflow; each block's table is given back at the end of its search, unless a searched batch of the block is
+  split: then it is freed before the chunks), with that thread's neighbour lists moved to the
   builds ahead (one set; given back to it before a block that builds its own table and at the last block). At
   one thread nothing changes.
   Measured 2026-10-16 on the workstation (node 0, 16 physical cores, siblings idle; Species4 hsap x Species6 scer
@@ -2794,7 +2799,8 @@ Rebuilding less:
   `LOSAT_X_BXDIAGMIN`'s measure. With `LOSAT_TIMING=1` the `x_bpdiag` line names `mode=avx2-defer-masked`
   (the counts of every table), and a second line `[TIMING] x_bpmasked: min_hits_per_cell=<n>
   tables_masked=<a> tables_deferred=<b> hits_per_cell=<least>-<most>` gives the rule's (thread, table)
-  choices. Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
+  choices (a table without hits, that of a call whose query batches are all split into chunks, has no cell
+  to test and is not counted). Measured 2026-10-24 on the workstation (one pinned core, user-space cycles, medians of paired
   per-round ratios, every output identical in every arm), against `dev` before the switch: stage7 Blast6_6 and
   Blast0_6 (`-subject`, about 100 hits per used cell) x0.954 and x0.941 (the cell test 7.28 -> 6.32 cycles per
   hit), 300 yeast proteins x the fly proteome (`-db`) x0.955, 567 human proteins x Species4 x0.957, WSSV x
@@ -4067,8 +4073,9 @@ Scheduling (each value computed by one thread with the original function; order 
   (perf/mb-query-letters, 2026-10-25): megablast of E. coli Sakai against MG1655 `RssAnon` 131.6 -> 126.4 MiB at one
   thread and 135.2 -> 129.9 at 16, 31,168 cDNAs at one thread 219.7 -> 215.3 MiB, time x0.98-1.00, outputs identical.
   The rule (class conditional, `x_reach!("LOSAT_X_BNQPACK", store_rule_acts)` recorded in `search_cli`): every output
-  format shows no query letter (`BlastnOutputFormat::reads_query_letters`: outfmt 6, 7, 8, 9, 12 and SAM without both
-  `SQ` and `SR`; BLASTN takes no custom tabular column), no `-query_loc`, no caller takes the hits' records, and the
+  format shows no query letter (`BlastnOutputFormat::reads_query_letters`: outfmt 6, 7, 8, 9, 12 and SAM without `SQ`,
+  whose `SQ` without `SR` line RG item X7-1 compares with a query that NCBI finds for the subject, 2026-11-28; a custom
+  tabular report without the alignment rows), no `-query_loc`, no caller takes the hits' records, and the
   records are read before the search (`LOSAT_X_QSTREAM` not acting; not `run_local`, whose caller holds its records);
   the formats that show a query's letters and `-query_loc` keep the records whole. A batch split into query chunks cuts
   them from the records' letters, so it drops them after its chunks, before its traceback. The records keep their IDs,
@@ -5400,8 +5407,8 @@ Scheduling (each value computed by one thread with the original function; order 
   query of 2^30 letters or more, whose refusals come after the reports of the batches before in both
   paths since line RG series D's follow-up of D1c-1c-b PR 2b) are gone. The tabular reports with a field list or a delimiter and outfmt 10 and 20 are
   streamed too (since 2026-11-03, NCMEM1; before, `off=custom_tabular`). Outfmt 20's line of the field names
-  comes with the first batch's
-  report (or, where an error of NCBI's stops the first batch, from the call of the off path). With `LOSAT_TIMING` the `[TIMING]` blocks are printed
+  comes before the search with outfmt 0's prolog, flushed (`write_pairwise_prologs`,
+  `report::tabular::write_field_names`; since line RG F1c-2 fix 3, before which it came with the first batch's report). With `LOSAT_TIMING` the `[TIMING]` blocks are printed
   when the loop takes a batch, as before, so with the switch a block comes after the query warnings of the
   batches before it (the same lines in another order). Memory: a batch's lists, flags, masks, blocks,
   search spaces and its queries' warnings are dropped after its write; kept for the whole search, as without

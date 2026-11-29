@@ -30,19 +30,22 @@
 //!
 //! The rule (`Rule::acts`; the reach of the switch is recorded where `search_cli` decides): every
 //! output format reads no query letter after the search (`BlastnOutputFormat::reads_query_letters`:
-//! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without both `SQ` and `SR`;
-//! not outfmt 0, 5, 11, 13 to 16, nor SAM's `SQ SR`) and no caller takes the hits' records (their
-//! query rows), without `-query_loc` (its input records keep their letters), and for the records
-//! read before the search only (not a streamed search, and not `run_local`, whose caller holds its
-//! records).
+//! the tabular formats 6 and 7, the Seq-aligns of 8, 9 and 12, and SAM without `SR`; not outfmt
+//! 0, 5, 11, 13 to 16, nor SAM's `SQ SR`; nor SAM's `SQ` against a database with parsed Seq-ids
+//! without `-parse_deflines` (`Rule::found_queries`), whose subject letters line RG item X7-1
+//! compares with a query's that NCBI finds for the subject) and no caller takes the hits' records
+//! (their query rows), without `-query_loc` (its input records keep their letters), and for the
+//! records read before the search only (not a streamed search, and not `run_local`, whose caller
+//! holds its records).
 //!
 //! Why the reports are the same. The records keep their local IDs, titles and messages; every
 //! length the search and the reports read after the encoding comes from the lengths taken before
 //! it (`query_lengths` in the traceback, the loop's searched lengths for an invalid query's
 //! message, `QueryNames::searched_lengths` in the Seq-aligns), and no format of the rule reads a
 //! query letter (the HSP rows of outfmt 0 and the XML and JSON formats, the archive's Bioseqs and
-//! its DUST, and SAM's SEQ of the query with `SQ SR` do). Dropping memory changes no value that the
-//! search computes. No floating-point operation is involved.
+//! its DUST, and SAM's SEQ of the query with `SQ SR` do; X7-1's check reads the records' lengths
+//! from those lengths too). Dropping memory changes no value that the search computes. No
+//! floating-point operation is involved.
 //!
 //! Memory: the peak of a megablast batch is the scan (with BNLUTDROP, graduated), where the letters
 //! of a 5.5 Mb query (E. coli Sakai x MG1655) were 5.2 MiB beside the 10.5 MiB of the BLASTNA
@@ -128,6 +131,12 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
+    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`) without
+    /// `-parse_deflines`: a reported sequence can have a query's generated id, whose letters a
+    /// report reads in its place (`BlastnOutputFormat::reads_found_letters`). A sequence with
+    /// such an id in a volume whose first header has none finds no letters kept, and LOSAT
+    /// refuses it there (`report::query_bioseq::compare_found`).
+    pub found_queries: bool,
 }
 
 impl Rule<'_> {
@@ -136,10 +145,9 @@ impl Rule<'_> {
         !self.query_range
             && !self.hit_records
             && !self.strategy
-            && !self
-                .formats
-                .iter()
-                .any(|format| format.reads_query_letters())
+            && !self.formats.iter().any(|format| {
+                format.reads_query_letters() || (self.found_queries && format.reads_found_letters())
+            })
     }
 }
 

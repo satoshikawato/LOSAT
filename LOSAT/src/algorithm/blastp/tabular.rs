@@ -2,8 +2,9 @@
 //! other than the default `std` fields with a tab) and outfmt 10 and 20: the adapter of the shared
 //! writer (`report::tabular`, NCBI's `CBlastTabularInfo`). For each query in order it writes the
 //! query's warnings, outfmt 7's comment lines (psiblast's with its round) and one row per HSP of
-//! the query's final hit list, in the list's order; outfmt 20's header line comes before the
-//! first query of the run and outfmt 7's count of queries after the last.
+//! the query's final hit list, in the list's order; outfmt 7's count of queries comes after the
+//! last (outfmt 20's header line is the driver's, before the search,
+//! `report::tabular::write_field_names`).
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:811-834
 //! What `SetFields` reads of a BLASTP HSP is its Seq-align (a Dense-seg of two proteins): the
@@ -43,11 +44,17 @@ pub(super) struct BlastpTabular<'a> {
     pub spec: &'a TabularSpec,
     /// blastp or psiblast: NCBI's messages name it (`ncbi_name`), LOSAT's refusals too (`name`).
     pub app: BlastpApp,
+    /// The application whose formatter writes the report (`ResolvedBlastpArgs::formatter_app`):
+    /// `app`, or deltablast for a domain section of `-show_domain_hits` (an rpsblast report
+    /// that deltablast's formatter writes: its matrix counts the positives, its warnings name
+    /// deltablast).
+    pub formatter_app: BlastpApp,
     /// outfmt 7's `# BLASTP 2.17.0+` line (`# PSIBLAST 2.17.0+`).
     pub program_version: &'a str,
     /// psiblast's round (`# Iteration: 1`), `None` for blastp.
     pub iteration: Option<u32>,
-    /// The search's matrix, whose formatting matrix counts the positives of the rows.
+    /// The formatter's matrix, which counts the positives of the rows
+    /// (`ResolvedBlastpArgs::shown_matrix`).
     pub matrix: ScoringMatrix,
     /// By query: the shown id (the default outfmt 6 query id), the title (outfmt 7's
     /// `# Query:` line) and the searched length.
@@ -69,8 +76,6 @@ pub(super) struct BlastpTabular<'a> {
     /// psiblast's count of outfmt 7's `# N hits found` line by query (the HSPs of its larger
     /// traceback hit list), `None` for blastp (the HSPs of the final hit list).
     pub hits_found: Option<&'a [usize]>,
-    /// Whether outfmt 20's header line comes before the first query (the run's first report).
-    pub prolog: bool,
     /// The number of queries formatted (outfmt 7's last line), `None` without the epilog.
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
@@ -169,10 +174,12 @@ impl<'a> SubjectValues<'a> {
 
     /// The values of the database sequence `subject` whose load throws with `exception`
     /// (`common::tabular::SubjectValues::thrown`): its rows print none of its own values, and
-    /// NCBI reads none of its ids, titles or taxonomy.
+    /// NCBI reads none of its ids, titles or taxonomy; of `length`, its own length, the rows print
+    /// the length that NCBI reads after the `catch` (`ParsedSubject::thrown_length`).
     fn thrown(
         subject: &ParsedSubject,
         exception: &'a crate::ncbi_exception::NcbiException,
+        length: usize,
     ) -> Self {
         SubjectValues {
             id: &[],
@@ -181,7 +188,7 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: 0,
+            length: subject.thrown_length(length),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
             failed: Some(FailedValues::thrown(subject, exception)),
         }
@@ -391,7 +398,8 @@ impl<'a> TabularSubjects<'a> {
                     loads.thrown(s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
-                    return Ok(SubjectValues::thrown(subject, exception));
+                    let slen = if shows_length { length(s_idx) } else { 0 };
+                    return Ok(SubjectValues::thrown(subject, exception, slen));
                 }
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -435,7 +443,12 @@ impl<'a> TabularSubjects<'a> {
                                     .map(|defline| defline.title.as_deref().unwrap_or_default())
                                     .collect(),
                             ),
-                            length,
+                            // `GetSequenceLength`'s, by the Seq-align id.
+                            length: if shows_length {
+                                subject.read_length(length)
+                            } else {
+                                0
+                            },
                             taxonomy,
                             failed,
                         })
@@ -511,8 +524,8 @@ pub(super) fn custom_tabular_spec(
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
 /// writes before it reads the first query batch (`PrintProlog`, blastp_app.cpp:253): the
 /// taxonomy database's warning when the field list checks it and `taxdb.bti` is not found
-/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself comes with the first report
-/// (`write_tabular_prolog`).
+/// (`x_CheckTaxDB`, `TabularSpec::checks_taxdb`). The line itself comes with outfmt 0 to 4's
+/// prolog (`blast_engine::write_pairwise_prologs`, `report::tabular::write_field_names`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
 pub(super) fn write_tabular_prolog_warning(
@@ -531,15 +544,9 @@ pub(super) fn write_tabular_prolog_warning(
     Ok(())
 }
 
-/// Writes outfmt 20's line of the field names (`PrintProlog`; nothing for the other kinds).
-pub(super) fn write_tabular_prolog(spec: &TabularSpec, writer: &mut dyn Write) -> Result<()> {
-    TabularWriter::new(spec, crate::blastinput::app::Program::Blastp, "", None).prolog(writer)?;
-    Ok(())
-}
-
-/// The reports of a run without a query batch: outfmt 20's line of the field names
-/// (`PrintProlog`), outfmt 7's count of 0 queries with the warning of the epilog's formatter
-/// (`PrintEpilog`), nothing for outfmt 6 and 10.
+/// The reports of a run without a query batch: outfmt 7's count of 0 queries with the warning of
+/// the epilog's formatter (`PrintEpilog`), nothing for outfmt 6, 10 and 20 (outfmt 20's line of
+/// the field names came before, `report::tabular::write_field_names`).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2233-2238
 pub(super) fn write_tabular_without_queries(
@@ -549,7 +556,6 @@ pub(super) fn write_tabular_without_queries(
     writer: &mut dyn crate::report::ostream::ReportWrite,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
-    write_tabular_prolog(spec, writer)?;
     if spec.kind == TabularKind::Commented {
         if let Some(line) = spec.formatter_warning(taxdb_found, program) {
             writer.flush()?;
@@ -594,11 +600,10 @@ pub(super) fn write_tabular_round_epilog(
 }
 
 /// Writes the report of every query of `hit_lists` (indexed by query) to `writer`, each query's
-/// warnings (and the taxonomy database's warning of its formatter) before its lines, outfmt 20's
-/// header line first when `tab.prolog` and outfmt 7's last line after the last query when
-/// `tab.epilog`. `probe` marks each row (the format observer). `rows` gives the rendered
-/// alignments of each query's HSPs, in the order of its lists, when a field shows them
-/// (`TabularNeeds::rows`; rpsblast's identities, `needs_rows`).
+/// warnings (and the taxonomy database's warning of its formatter) before its lines, and outfmt 7's
+/// last line after the last query when `tab.epilog`. `probe` marks each row (the format observer).
+/// `rows` gives the rendered alignments of each query's HSPs, in the order of its lists, when a
+/// field shows them (`TabularNeeds::rows`; rpsblast's identities, `needs_rows`).
 pub(super) fn write_blastp_tabular(
     tab: &BlastpTabular<'_>,
     hit_lists: &[Option<BlastpHitList>],
@@ -746,20 +751,23 @@ fn write_tabular_rows<const RPS: bool>(
     }
     // rpsblast's options carry no matrix name (the `.aux` matrix goes to the search's options
     // only), so NCBI's formatter has no matrix and counts the identities as the positives.
+    // deltablast's formatter, which also writes the domain sections of `-show_domain_hits`, has
+    // deltablast's `-matrix` (`formatter_app`).
     //
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:238
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3552-3556
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1017-1020
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
     let table = TabularWriter::new(
         spec,
         crate::blastinput::app::Program::Blastp,
         tab.program_version,
-        (tab.app != BlastpApp::Rpsblast).then_some(tab.matrix),
+        (tab.formatter_app != BlastpApp::Rpsblast).then_some(tab.matrix),
     );
     // NCBI makes a formatter for each query's report and for outfmt 7's epilog, and each warns
     // when the field list asks for a name of the taxonomy database that it cannot find.
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:139-158
-    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.app.ncbi_name());
+    let taxdb_warning = spec.formatter_warning(tab.taxdb_found, tab.formatter_app.ncbi_name());
     let warn = |writer: &mut dyn Write, warnings: Option<&mut QueryWarnings<'_>>| -> Result<()> {
         if let (Some(line), Some(warnings)) = (taxdb_warning.as_deref(), warnings) {
             writer.flush()?;
@@ -768,9 +776,6 @@ fn write_tabular_rows<const RPS: bool>(
         }
         Ok(())
     };
-    if tab.prolog {
-        table.prolog(writer)?;
-    }
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
@@ -846,7 +851,7 @@ fn write_tabular_rows<const RPS: bool>(
                         .hsps
                         .iter()
                         .filter(|hsp| hsp.length > 0)
-                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.q_end as u64 - 1)),
+                        .map(|hsp| (hsp.q_start as u64 - 1, hsp.seqalign_ends().0 as u64 - 1)),
                 );
                 coverage_percent(union_length(&mut query_ranges), query_length)
             } else {
@@ -1015,8 +1020,9 @@ fn hsp_rows<'r>(
     }
 }
 
-/// The values of one HSP's row: its Seq-align's coordinates, scores and lengths (`SetFields`),
-/// its `qcovhsp` by its subject's rule `coverage`, `rows` when a field shows them.
+/// The values of one HSP's row: its Seq-align's coordinates (`BlastpHsp::seqalign_ends`), scores
+/// and lengths (`SetFields`), its `qcovhsp` by its subject's rule `coverage`, `rows` when a field
+/// shows them.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1071-1094
 /// The gaps are the alignment's columns that are neither identities nor mismatches
@@ -1027,28 +1033,63 @@ fn tabular_hsp<'r>(
     coverage: QueryCoveragePerHsp,
     rows: Option<(&'r [u8], &'r [u8])>,
 ) -> TabularHsp<'r> {
+    let (q_end, s_end) = hsp.seqalign_ends();
+    let ops = hsp.gap_info.as_deref().unwrap_or_default();
+    let (length, gap_opens, gaps) = if hsp.raw_score < 0 {
+        strip_trailing_both_gaps(hsp.length, hsp.gapopen, hsp.gap_letters(), ops)
+    } else {
+        (hsp.length, hsp.gapopen, hsp.gap_letters())
+    };
     TabularHsp {
         q_start: hsp.q_start as i64,
-        q_end: hsp.q_end as i64,
+        q_end: q_end as i64,
         s_start: hsp.s_start as i64,
-        s_end: hsp.s_end as i64,
-        evalue: hsp.e_value,
+        s_end: s_end as i64,
+        evalue: crate::report::serial::seqalign::seqalign_evalue_read(hsp.e_value),
         bit_score: hsp.bit_score,
         score: hsp.raw_score,
-        length: hsp.length,
-        gap_opens: hsp.gapopen,
-        gaps: hsp.gap_letters(),
+        length,
+        gap_opens,
+        gaps,
         num_ident: hsp.num_ident,
         q_frame: 1,
         s_frame: 1,
         rows,
-        ops: hsp.gap_info.as_deref().unwrap_or_default(),
-        // The HSP's query letters, in its context and in its Seq-align.
-        qcovhsp: {
-            let span = (hsp.q_end + 1 - hsp.q_start) as i32;
-            coverage.of_hsp(span, span)
-        },
+        ops,
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1222-1226
+        // The HSP's query letters, in its context (its own ends: `Blast_HSPGetQueryCoverage` of
+        // the BlastHSP) and in its Seq-align.
+        qcovhsp: coverage.of_hsp(
+            (hsp.q_end + 1 - hsp.q_start) as i32,
+            (q_end + 1 - hsp.q_start) as i32,
+        ),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:1209-1229
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1100-1122
+/// Strips any trailing all-gap segment (`length > sum(ops)`) of a remapped `-subject` PHI-BLAST
+/// HSP (`raw_score < 0`) before `TabularHsp::within_query_range` removes query end gaps in `ops`.
+#[cold]
+#[inline(never)]
+fn strip_trailing_both_gaps(
+    length: usize,
+    gap_opens: usize,
+    gaps: usize,
+    ops: &[crate::common::GapEditOp],
+) -> (usize, usize, usize) {
+    if !ops.is_empty() {
+        let ops_len: usize = ops.iter().map(|op| op.num() as usize).sum();
+        let both_gaps = length.saturating_sub(ops_len);
+        if both_gaps > 0 {
+            return (
+                length.saturating_sub(both_gaps),
+                gap_opens.saturating_sub(1),
+                gaps.saturating_sub(both_gaps),
+            );
+        }
+    }
+    (length, gap_opens, gaps)
 }
 
 #[cfg(test)]

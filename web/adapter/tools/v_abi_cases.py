@@ -798,6 +798,11 @@ OUT_PSSM_NAMES = [
     "x/" * 2100 + "p.asn", "/proc/self/root" * 21 + "/tmp/d34-loop.asn", "/etc/x.asn", "/etc/passwd", "/etc",
     "/etc/passwd/", "/tmp", "/root/x.asn", "/root/x/", "/home/x.asn", "/dev/full", "/dev/null/x", "/dev/x.asn",
     "/sys/x.asn", "/proc/self/status", "/proc/self/nonexistent", "/proc/x.asn",
+    # Review r2 (2026-11-29): folders of procfs that the user cannot search or follow, entries of procfs folders the
+    # model does not list, and components longer than NAME_MAX where a file system looks them up (or none does).
+    "/proc/1/cwd/x.asn", "/proc/1/exe/x.asn", "/proc/1/root/x.asn", "/proc/1/task/1/cwd/x.asn", "/proc/tty/driver/x.asn",
+    "/proc/sys/kernel/hostname", "/proc/net/dev", "/proc/self/net/dev", "nodir/" + "a" * 256, "a" * 256 + "/",
+    "/root/" + "a" * 256, "q1b_gi.faa/" + "a" * 256, "/proc/" + "a" * 256,
 ]
 
 

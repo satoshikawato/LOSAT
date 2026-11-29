@@ -1002,9 +1002,23 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/thread-self/x", unopened(NotFound)),
         ("/proc/1/x.asn", unopened(NotFound)),
         ("/proc/1/task/1/x", unopened(NotFound)),
-        ("/proc/sys/x.asn", unopened(NotFound)),
-        ("/proc/sys/kernel/x", unopened(NotFound)),
-        ("/proc/self/net/x", unopened(NotFound)),
+        // A name in a folder of procfs whose entries the model does not list is refused, as the
+        // command line refuses one that procfs has there (`/proc/sys/kernel/hostname`,
+        // `/proc/net/dev`); for one that procfs does not have, the command line says `ENOENT`
+        // (a known limit; line WQA D34 review r2, M1).
+        ("/proc/sys/x.asn", unopened(PermissionDenied)),
+        ("/proc/sys/kernel/x", unopened(PermissionDenied)),
+        ("/proc/self/net/x", unopened(PermissionDenied)),
+        ("/proc/sys/kernel/hostname", unopened(PermissionDenied)),
+        ("/proc/net/dev", unopened(PermissionDenied)),
+        ("/proc/self/net/dev", unopened(PermissionDenied)),
+        // A folder that the user cannot search or follow refuses the names in it before procfs
+        // tells a file from a folder: another process's links and `/proc/tty/driver` (r2, M1).
+        ("/proc/1/cwd/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/exe/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/root/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/task/1/cwd/x.asn", unopened(PermissionDenied)),
+        ("/proc/tty/driver/x.asn", unopened(PermissionDenied)),
         ("/proc/cpuinfo", unopened(PermissionDenied)),
         ("/proc/self/environ", unopened(PermissionDenied)),
         ("/proc/self/fdinfo/0", unopened(PermissionDenied)),
@@ -1035,6 +1049,16 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/dev/kmsg", unopened(PermissionDenied)),
         ("", unopened(NotFound)),
         (long.as_str(), unopened(NameTooLong)),
+        // A component longer than `NAME_MAX` fails where a file system looks it up, after the
+        // folders before it; procfs takes any length; the last component before a final `/` is
+        // not looked up (r2, L1).
+        (format!("{long}/x").as_str(), unopened(NameTooLong)),
+        (format!("sub/{long}").as_str(), unopened(NameTooLong)),
+        (format!("nodir/{long}").as_str(), unopened(NotFound)),
+        (format!("{long}/").as_str(), unopened(IsADirectory)),
+        (format!("/root/{long}").as_str(), unopened(PermissionDenied)),
+        (format!("in.fa/{long}").as_str(), unopened(NotADirectory)),
+        (format!("/proc/{long}").as_str(), unopened(NotFound)),
         ("in.fa", OutputName::Existing),
         ("sub/f", OutputName::Existing),
         ("/proc/self/cwd/in.fa", OutputName::Existing),

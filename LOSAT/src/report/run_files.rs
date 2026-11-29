@@ -2150,7 +2150,9 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     if name.is_empty() {
         return OutputName::Unopened(OpenFailure::NotFound);
     }
-    if !fits(limit_name) {
+    // The system takes no path of `PATH_MAX` bytes or more; a component longer than `NAME_MAX`
+    // fails only where a file system looks it up (`Walk::step`).
+    if limit_name.len() >= PATH_MAX {
         return OutputName::Unopened(OpenFailure::NameTooLong);
     }
     let cwd = working_directory(name);
@@ -2235,7 +2237,8 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
             OutputName::Unopened(match procfs_entry(&path) {
                 ProcEntry::Directory => OpenFailure::IsADirectory,
                 ProcEntry::File => OpenFailure::PermissionDenied,
-                ProcEntry::Missing | ProcEntry::Unlisted => OpenFailure::NotFound,
+                ProcEntry::Missing => OpenFailure::NotFound,
+                ProcEntry::Unlisted => OpenFailure::PermissionDenied,
             })
         };
     }
@@ -2740,7 +2743,8 @@ enum ProcEntry {
     /// streams'), whose lookup fails (`ENOENT`).
     Missing,
     /// A name in a directory of procfs whose entries the model does not list (`/proc/sys/kernel`,
-    /// `/proc/self/net`).
+    /// `/proc/self/net`): taken as one that the user does not write or search (`EACCES`), as a
+    /// folder of root's that the model does not list (`folder_failure`).
     Unlisted,
 }
 
@@ -2795,17 +2799,22 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
 }
 
 /// Why a name in `folder`, a path without links in `/proc`, does not open (`output_name`): procfs
-/// looks each component up, so a file on the way is no folder (`ENOTDIR`: `/proc/cpuinfo/x`), and
-/// a name that it does not have (`ProcEntry::Missing`), or one in a directory whose entries the
-/// model does not list (`ProcEntry::Unlisted`: `/proc/sys/kernel/x`), is not found (`ENOENT`).
-/// `None` where `folder` is a directory of procfs.
+/// looks each component up, so a name that it does not have is not found (`ProcEntry::Missing`:
+/// `ENOENT`); the system then follows or searches it, which a folder that the user cannot search
+/// refuses (`searchable`: `EACCES`, also another process's `cwd`, `exe` and `root` links), and a
+/// file on the way is no folder (`ENOTDIR`: `/proc/cpuinfo/x`). A name in a directory whose entries
+/// the model does not list (`ProcEntry::Unlisted`: `/proc/tty/driver`, `/proc/sys/kernel/x`) is
+/// refused (`EACCES`). `None` where `folder` is a directory of procfs.
 fn procfs_folder_failure(folder: &[u8]) -> Option<OpenFailure> {
     let mut end = b"/proc".len();
     loop {
-        match procfs_entry(&folder[..end]) {
-            ProcEntry::Directory => {}
+        let prefix = &folder[..end];
+        match procfs_entry(prefix) {
+            ProcEntry::Missing => return Some(OpenFailure::NotFound),
+            ProcEntry::Unlisted => return Some(OpenFailure::PermissionDenied),
+            _ if !searchable(prefix) => return Some(OpenFailure::PermissionDenied),
             ProcEntry::File => return Some(OpenFailure::NotADirectory),
-            ProcEntry::Missing | ProcEntry::Unlisted => return Some(OpenFailure::NotFound),
+            ProcEntry::Directory => {}
         }
         if end == folder.len() {
             return None;
@@ -2993,6 +3002,13 @@ impl<'a> Walk<'a> {
         }
         if !searchable(self.path()) {
             self.refusal = Some(OpenFailure::PermissionDenied);
+            return;
+        }
+        // The file system that looks the component up refuses one longer than `NAME_MAX`
+        // (`ENAMETOOLONG`), after the search check of its folder and before it knows whether the
+        // name is there; procfs's lookups take any length and find no such name.
+        if part.len() > NAME_MAX && !within(self.path(), b"/proc") {
+            self.refusal = Some(OpenFailure::NameTooLong);
             return;
         }
         match part {

@@ -5,7 +5,7 @@
 //! the archive's Seq-aligns as `CDisplaySeqalign` reads them (decision F3-19 of line RG, O1: the
 //! writers' `PairwiseHit`, made here from each Seq-align's Dense-seg and the letters of its query
 //! and subject). The query-anchored reports read the sequences, their labels and masks
-//! (`ArchiveSequences`), as the search programs' do.
+//! (`QueryArchiveSequences`), as the search programs' do.
 //!
 //! The object's scope is the tabular driver's (`tabular`: the request's queries, the database that
 //! the archive names or its `-subject` Bioseqs, a query Bioseq found first as NCBI's scope finds
@@ -60,7 +60,7 @@ use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers};
 use crate::report::query_anchored::{fill_seqid, pair_plus, Denseg, Mask, ReportSequences, SeqKey};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{Segments, Strand};
-use crate::report::serial::seqalign_read::{read_set, PairDenseg, ReadAlign, ReadStop};
+use crate::report::serial::seqalign_read::{read_set, AlnScores, PairDenseg, ReadAlign, ReadStop};
 use crate::report::tabular_seqalign::{GeneticCodes, RowLetters};
 use crate::seqdb::SeqType;
 use crate::seqid::defline_set::{compare, Sic};
@@ -399,7 +399,7 @@ pub(super) fn print_object(
     // or `PairwiseHit`s simultaneously (NCBI formats one query at a time in `PrintOneResultSet`).
     let query_masks = query_masks(&queries, sets, pairwise.masks, &planned)?;
     let mut letters = LetterCache::default();
-    let mut map = MapBuffers::default();
+    let mut scratch = HspScratch::new();
     let codes = GeneticCodes::new(1, 0);
     validate_object_hits(
         &planned,
@@ -411,7 +411,7 @@ pub(super) fn print_object(
         inputs,
         db,
         &mut letters,
-        &mut map,
+        &mut scratch,
         &codes,
         view,
         formatting.formatting.report_sort(),
@@ -652,7 +652,6 @@ pub(super) fn print_object(
     let mut q_html_masks: Option<Vec<crate::report::query_anchored::HspMasks>> =
         (view == PairwiseView::Pairwise && html).then(Vec::new);
     let empty_subject_masks = [HashMap::new(), HashMap::new()];
-    let mut segments = Segments::default();
 
     for (q, pq) in planned[..write_end].iter().enumerate() {
         q_subject_titles.clear();
@@ -712,8 +711,7 @@ pub(super) fn print_object(
             inputs,
             &codes,
             &mut letters,
-            &mut map,
-            &mut segments,
+            &mut scratch,
             nucleotide,
             matrix,
             view == PairwiseView::Pairwise,
@@ -942,7 +940,7 @@ fn validate_object_hits<'r>(
     inputs: &ObjectInputs<'_>,
     db: Option<&crate::seqdb::SeqDb>,
     letters: &mut LetterCache<'r>,
-    map: &mut MapBuffers,
+    scratch: &mut HspScratch,
     codes: &GeneticCodes,
     view: PairwiseView,
     report_sort: crate::report::hit_sort::ReportSort,
@@ -973,8 +971,6 @@ fn validate_object_hits<'r>(
     let db_err = |error| crate::algorithm::common::database::database_error(error, PROGRAM);
     let mut checked_prot: Vec<bool> = vec![false; sources.len()];
     let mut checked_nucl: Vec<Option<(u32, u32)>> = vec![None; sources.len()];
-    let mut scratch_ops: Vec<GapEditOp> = Vec::new();
-    let mut segments = Segments::default();
     let mut zero_len_queries: Vec<bool> = vec![false; planned.len()];
 
     for (q, pq) in planned.iter().enumerate() {
@@ -1015,22 +1011,17 @@ fn validate_object_hits<'r>(
                     }
                 }
             }
-            let length = validate_pairwise_hit(
-                align,
-                &ds,
-                q,
-                range,
-                source,
-                nucleotide,
-                scope,
-                inputs,
-                codes,
-                letters,
-                map,
-                &mut scratch_ops,
-                &mut segments,
-            )?;
-            if length == 0 {
+            let core = hsp_core(align, &ds, nucleotide, scratch).map_err(read_stop)?;
+            if core.aln.width(0) == 3 || core.aln.width(1) == 3 {
+                let plus = pair_plus(ds.strands, ds.first_minus);
+                let row_letters = letters
+                    .letters(range, Some(plus), codes, scope, inputs, source, q)
+                    .map_err(unread_letters)?;
+                for row in [0usize, 1] {
+                    read_aln_row(&core.aln, row, &row_letters).map_err(read_stop)?;
+                }
+            }
+            if core.length == 0 {
                 zero_len_queries[q] = true;
             }
         }
@@ -1069,8 +1060,7 @@ fn validate_object_hits<'r>(
                 inputs,
                 codes,
                 letters,
-                map,
-                &mut segments,
+                scratch,
                 nucleotide,
                 matrix,
                 false,
@@ -1110,8 +1100,7 @@ fn build_query_hits<'r>(
     inputs: &ObjectInputs<'_>,
     codes: &GeneticCodes,
     letters: &mut LetterCache<'r>,
-    map: &mut MapBuffers,
-    segments: &mut Segments,
+    scratch: &mut HspScratch,
     nucleotide: bool,
     matrix: ScoringMatrix,
     with_rows: bool,
@@ -1144,12 +1133,11 @@ fn build_query_hits<'r>(
                 *s_idx,
                 &context,
                 Some(&row_letters),
-                map,
-                segments,
+                scratch,
             )
             .map_err(read_stop)?
         } else {
-            pairwise_hit(align, &ds, q as u32, *s_idx, &context, None, map, segments)
+            pairwise_hit(align, &ds, q as u32, *s_idx, &context, None, scratch)
                 .map_err(read_stop)?
         };
         out.push(hit);
@@ -1674,164 +1662,73 @@ struct HitContext<'c> {
     title: &'c [u8],
 }
 
-/// Validates one Seq-align's scores, strands, Dense-seg shape, and edit-script roundtrip without
-/// allocating row strings (returning the alignment length); checks translated width-3 rows through
-/// `LetterCache` only if present.
-#[allow(clippy::too_many_arguments)]
-fn validate_pairwise_hit<'r>(
-    align: &ReadAlign<'_>,
-    ds: &PairDenseg,
-    q: usize,
-    range: Option<(u32, u32)>,
-    source: &SubjectSource,
-    nucleotide: bool,
-    scope: &ScopeBioseqs<'_, 'r>,
-    inputs: &ObjectInputs<'_>,
-    codes: &GeneticCodes,
-    letters: &mut LetterCache<'r>,
-    map: &mut MapBuffers,
-    ops: &mut Vec<GapEditOp>,
-    segments: &mut Segments,
-) -> Result<usize> {
-    let scores = align.scores().map_err(read_stop)?;
-    if scores.use_this_gi {
-        return Err(read_stop(ReadStop::Unsupported(
-            "a Seq-align with a use_this_gi score, whose GIs NCBI BLAST+ chooses the definition \
-             lines by",
-        )));
-    }
-    let minus = ds.strands.contains(&Strand::Minus);
-    if ds.strands == [Strand::Minus, Strand::Minus] || (minus && !nucleotide) {
-        return Err(read_stop(ReadStop::Unsupported(
-            "a Seq-align whose strands BLAST does not write",
-        )));
-    }
-    let raw_score = i32::try_from(scores.score)
-        .map_err(|_| read_stop(ReadStop::Unsupported("a score past the int range")))?;
-    if scores.sum_n > 0 {
-        i32::try_from(scores.sum_n)
-            .map_err(|_| read_stop(ReadStop::Unsupported("a sum_n past the int range")))?;
-    }
-    let denseg = Denseg::pair(
-        [SeqKey::Query, SeqKey::Subject(0)],
-        &ds.starts,
-        &ds.lens,
-        ds.strands,
-        ds.widths,
-        ds.first_minus,
-    );
-    let aln =
-        AlnMap::new_in(&denseg, map).map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
-    let (length, gaps, gap_opens) = aln.align_lengths();
-    if aln.width(0) == 3 || aln.width(1) == 3 {
-        let plus = pair_plus(ds.strands, ds.first_minus);
-        let row_letters = letters
-            .letters(range, Some(plus), codes, scope, inputs, source, q)
-            .map_err(unread_letters)?;
-        for row in [0usize, 1] {
-            aln.whole_aln_seq_string(row, 0, &row_letters)
-                .map_err(|_| read_stop(ReadStop::Unsupported("a translated alignment row")))?;
+/// Reusable scratch buffers for `hsp_core` (`Denseg`, `MapBuffers`, `GapEditOp`s, and `Segments`)
+/// so validation and per-query streaming avoid per-HSP scratch allocations.
+struct HspScratch {
+    denseg: Denseg,
+    map: MapBuffers,
+    ops: Vec<GapEditOp>,
+    segments: Segments,
+}
+
+impl HspScratch {
+    fn new() -> Self {
+        Self {
+            denseg: Denseg::pair(
+                [SeqKey::Query, SeqKey::Subject(0)],
+                &[],
+                &[],
+                [Strand::Plus, Strand::Plus],
+                [1, 1],
+                false,
+            ),
+            map: MapBuffers::default(),
+            ops: Vec::new(),
+            segments: Segments::default(),
         }
     }
-    let q_start = aln.seq_start(0) as usize + 1;
-    let q_end = aln.seq_stop(0) as usize + 1;
-    let (s_first, s_last) = (aln.seq_start(1) as usize + 1, aln.seq_stop(1) as usize + 1);
-    let (s_start, s_end) = if minus {
-        (s_last, s_first)
-    } else {
-        (s_first, s_last)
-    };
-    ops.clear();
-    ops.reserve(ds.lens.len());
-    for (seg, &len) in ds.lens.iter().enumerate() {
-        let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
-            (true, true) => GapEditOp::Sub(len),
-            (false, true) => GapEditOp::Del(len),
-            (true, false) => GapEditOp::Ins(len),
-            (false, false) => {
-                return Err(read_stop(ReadStop::Unsupported(
-                    "a Dense-seg segment without letters in either row",
-                )))
-            }
-        };
-        ops.push(op);
-    }
-    let mut hit = Hit {
-        identity: 0.0,
-        length: length as usize,
-        mismatch: 0,
-        gapopen: gap_opens as usize,
-        q_start,
-        q_end,
-        s_start,
-        s_end,
-        e_value: scores.evalue,
-        bit_score: scores.bit_score,
-        num_ident: 0,
-        query_frame: match (nucleotide, minus) {
-            (true, true) => -1,
-            (true, false) => 1,
-            (false, _) => 0,
-        },
-        query_length: 0,
-        q_idx: 0,
-        s_idx: 0,
-        raw_score,
-        sort_query_offset: 0,
-        sort_query_end: 0,
-        sort_subject_offset: 0,
-        sort_subject_end: 0,
-        has_sort_offsets: false,
-        gap_info: Some(std::mem::take(ops)),
-        num_positives: 0,
-    };
-    let _ = gaps;
-    if nucleotide {
-        crate::report::serial::seqalign::nucleotide_row_segments(&hit, segments);
-    } else {
-        crate::report::serial::seqalign::protein_row_segments(&hit, segments);
-    }
-    if let Some(reused) = hit.gap_info.take() {
-        *ops = reused;
-    }
-    let same = segments.starts() == ds.starts.as_slice()
-        && segments
-            .lens()
-            .iter()
-            .map(|&len| len as u32)
-            .eq(ds.lens.iter().copied());
-    if !same {
-        return Err(read_stop(ReadStop::Unsupported(
-            "a Dense-seg whose segments are not those of an edit script of BLAST's",
-        )));
-    }
-    Ok(length as usize)
+}
+
+/// The validated core of one HSP (`align` / `ds`) shared by pre-pass validation and
+/// `pairwise_hit`: scores, strands, Dense-seg `AlnMap`, alignment coordinates, and the edit-script
+/// roundtrip check (populating `scratch.ops` in place for reuse).
+struct HspCore<'s> {
+    scores: AlnScores,
+    raw_score: i32,
+    sum_n: Option<i32>,
+    aln: AlnMap<'s>,
+    length: usize,
+    gaps: usize,
+    gap_opens: usize,
+    q_start: usize,
+    q_end: usize,
+    s_start: usize,
+    s_end: usize,
+    query_frame: i32,
+}
+
+/// Decodes one row of `aln` as `CAlnVec::GetWholeAlnSeqString`, refusing translated rows.
+fn read_aln_row(
+    aln: &AlnMap<'_>,
+    row: usize,
+    letters: &RowLetters<'_>,
+) -> std::result::Result<Vec<u8>, ReadStop> {
+    aln.whole_aln_seq_string(row, 0, letters)
+        .map(|string| string.buffer)
+        .map_err(|_| ReadStop::Unsupported("a translated alignment row"))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2155
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3604
-/// The HSP of the Seq-align `align` (its Dense-seg `ds`) of the query `q_idx` and the report's
-/// subject `s_idx` as `CDisplaySeqalign` shows it (`PairwiseHit`): its scores (`GetAlnScores`:
-/// `sum_n`, `comp_adjustment_method`, `num_ident`), the rows of its Dense-seg as `CAlnVec` reads
-/// them when `letters` is `Some` (outfmt 0; query-anchored formats 1–4 read sequences through
-/// `QueryArchiveSequences` and pass `None`), the counts of the rows (identities on the letters as
-/// they are, positives with the display's matrix), and the edit script of its segments, which the
-/// writers draw the rows' coordinates from: a Dense-seg whose segments are not the script's
-/// (`seqalign::nucleotide_row_segments`, `protein_row_segments`, which BLAST's Seq-aligns are) is
-/// refused.
-#[allow(clippy::too_many_arguments)]
-fn pairwise_hit(
+/// Validates one Seq-align's scores, strands, Dense-seg `AlnMap`, edit script (`scratch.ops`),
+/// and edit-script roundtrip (`nucleotide_row_segments` / `protein_row_segments`) in one shared
+/// path used by both `validate_object_hits` and `pairwise_hit`.
+fn hsp_core<'s>(
     align: &ReadAlign<'_>,
     ds: &PairDenseg,
-    q_idx: u32,
-    s_idx: u32,
-    context: &HitContext<'_>,
-    letters: Option<&RowLetters<'_>>,
-    map: &mut MapBuffers,
-    segments: &mut Segments,
-) -> std::result::Result<PairwiseHit, ReadStop> {
+    nucleotide: bool,
+    scratch: &'s mut HspScratch,
+) -> std::result::Result<HspCore<'s>, ReadStop> {
     let scores = align.scores()?;
     if scores.use_this_gi {
         return Err(ReadStop::Unsupported(
@@ -1840,7 +1737,7 @@ fn pairwise_hit(
         ));
     }
     let minus = ds.strands.contains(&Strand::Minus);
-    if ds.strands == [Strand::Minus, Strand::Minus] || (minus && !context.nucleotide) {
+    if ds.strands == [Strand::Minus, Strand::Minus] || (minus && !nucleotide) {
         return Err(ReadStop::Unsupported(
             "a Seq-align whose strands BLAST does not write",
         ));
@@ -1853,15 +1750,14 @@ fn pairwise_hit(
         ),
         _ => None,
     };
-    let denseg = Denseg::pair(
-        [SeqKey::Query, SeqKey::Subject(0)],
+    scratch.denseg.set_pair(
         &ds.starts,
-        &ds.lens,
+        ds.lens.iter().copied(),
         ds.strands,
         ds.widths,
         ds.first_minus,
     );
-    let aln = AlnMap::new_in(&denseg, map).map_err(ReadStop::Unsupported)?;
+    let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map).map_err(ReadStop::Unsupported)?;
     let (length, gaps, gap_opens) = aln.align_lengths();
     let q_start = aln.seq_start(0) as usize + 1;
     let q_end = aln.seq_stop(0) as usize + 1;
@@ -1873,9 +1769,16 @@ fn pairwise_hit(
     };
     let length = length as usize;
     let gaps = gaps as usize;
+    let gap_opens = gap_opens as usize;
+    let query_frame = match (nucleotide, minus) {
+        (true, true) => -1,
+        (true, false) => 1,
+        (false, _) => 0,
+    };
     // The edit script of the Seq-align's segments, in their order (BLAST's: the query context's
     // for a minus-strand HSP).
-    let mut ops: Vec<GapEditOp> = Vec::with_capacity(ds.lens.len());
+    scratch.ops.clear();
+    scratch.ops.reserve(ds.lens.len());
     for (seg, &len) in ds.lens.iter().enumerate() {
         let op = match (ds.starts[seg * 2] >= 0, ds.starts[seg * 2 + 1] >= 0) {
             (true, true) => GapEditOp::Sub(len),
@@ -1887,8 +1790,89 @@ fn pairwise_hit(
                 ))
             }
         };
-        ops.push(op);
+        scratch.ops.push(op);
     }
+    // The segments that the writers make of the HSP are the Seq-align's.
+    let mut check_hit = Hit {
+        identity: 0.0,
+        length,
+        mismatch: 0,
+        gapopen: gap_opens,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        e_value: scores.evalue,
+        bit_score: scores.bit_score,
+        num_ident: 0,
+        query_frame,
+        query_length: 0,
+        q_idx: 0,
+        s_idx: 0,
+        raw_score,
+        sort_query_offset: 0,
+        sort_query_end: 0,
+        sort_subject_offset: 0,
+        sort_subject_end: 0,
+        has_sort_offsets: false,
+        gap_info: Some(std::mem::take(&mut scratch.ops)),
+        num_positives: 0,
+    };
+    if nucleotide {
+        crate::report::serial::seqalign::nucleotide_row_segments(&check_hit, &mut scratch.segments);
+    } else {
+        crate::report::serial::seqalign::protein_row_segments(&check_hit, &mut scratch.segments);
+    }
+    if let Some(reused) = check_hit.gap_info.take() {
+        scratch.ops = reused;
+    }
+    let same = scratch.segments.starts() == ds.starts.as_slice()
+        && scratch
+            .segments
+            .lens()
+            .iter()
+            .map(|&len| len as u32)
+            .eq(ds.lens.iter().copied());
+    if !same {
+        return Err(ReadStop::Unsupported(
+            "a Dense-seg whose segments are not those of an edit script of BLAST's",
+        ));
+    }
+    Ok(HspCore {
+        scores,
+        raw_score,
+        sum_n,
+        aln,
+        length,
+        gaps,
+        gap_opens,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        query_frame,
+    })
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:811-848
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1830-1862
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2120-2155
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3593-3604
+/// The HSP of the Seq-align `align` (its Dense-seg `ds`) of the query `q_idx` and the report's
+/// subject `s_idx` as `CDisplaySeqalign` shows it (`PairwiseHit`): delegates all validation and
+/// edit-script construction to `hsp_core`, then adds row strings (`CAlnVec`) and counts
+/// (identities, positives, stored gaps) when `letters` is `Some` (outfmt 0; query-anchored
+/// formats 1–4 read sequences through `QueryArchiveSequences` and pass `None`).
+fn pairwise_hit(
+    align: &ReadAlign<'_>,
+    ds: &PairDenseg,
+    q_idx: u32,
+    s_idx: u32,
+    context: &HitContext<'_>,
+    letters: Option<&RowLetters<'_>>,
+    scratch: &mut HspScratch,
+) -> std::result::Result<PairwiseHit, ReadStop> {
+    let core = hsp_core(align, ds, context.nucleotide, scratch)?;
     let (
         num_ident,
         query_case,
@@ -1898,12 +1882,10 @@ fn pairwise_hit(
         query_seq,
         subject_seq,
     ) = if let Some(letters) = letters {
-        let row = |row: usize| -> std::result::Result<Vec<u8>, ReadStop> {
-            aln.whole_aln_seq_string(row, 0, letters)
-                .map(|string| string.buffer)
-                .map_err(|_| ReadStop::Unsupported("a translated alignment row"))
-        };
-        let (query_row, subject_row) = (row(0)?, row(1)?);
+        let (query_row, subject_row) = (
+            read_aln_row(&core.aln, 0, letters)?,
+            read_aln_row(&core.aln, 1, letters)?,
+        );
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
         // The identities of the rows' letters as the Bioseqs give them.
         let num_ident = query_row
@@ -1954,6 +1936,21 @@ fn pairwise_hit(
             None,
         )
     };
+    let HspCore {
+        scores,
+        raw_score,
+        sum_n,
+        aln: _,
+        length,
+        gaps,
+        gap_opens,
+        q_start,
+        q_end,
+        s_start,
+        s_end,
+        query_frame,
+    } = core;
+    let ops = scratch.ops.clone();
     let hit = Hit {
         identity: if length > 0 {
             num_ident as f64 * 100.0 / length as f64
@@ -1962,7 +1959,7 @@ fn pairwise_hit(
         },
         length,
         mismatch: length as i64 - (num_ident + gaps) as i64,
-        gapopen: gap_opens as usize,
+        gapopen: gap_opens,
         q_start,
         q_end,
         s_start,
@@ -1970,11 +1967,7 @@ fn pairwise_hit(
         e_value: scores.evalue,
         bit_score: scores.bit_score,
         num_ident,
-        query_frame: match (context.nucleotide, minus) {
-            (true, true) => -1,
-            (true, false) => 1,
-            (false, _) => 0,
-        },
+        query_frame,
         query_length: context.query_length,
         q_idx,
         s_idx,
@@ -1987,23 +1980,6 @@ fn pairwise_hit(
         gap_info: Some(ops),
         num_positives: positives.unwrap_or(num_ident),
     };
-    // The segments that the writers make of the HSP are the Seq-align's.
-    if context.nucleotide {
-        crate::report::serial::seqalign::nucleotide_row_segments(&hit, segments);
-    } else {
-        crate::report::serial::seqalign::protein_row_segments(&hit, segments);
-    }
-    let same = segments.starts() == ds.starts.as_slice()
-        && segments
-            .lens()
-            .iter()
-            .map(|&len| len as u32)
-            .eq(ds.lens.iter().copied());
-    if !same {
-        return Err(ReadStop::Unsupported(
-            "a Dense-seg whose segments are not those of an edit script of BLAST's",
-        ));
-    }
     Ok(PairwiseHit {
         hit,
         query_seq,

@@ -1108,7 +1108,7 @@ fn each_tool_reads_what_its_options_ask_for() {
             &columns,
         );
     }
-    for outfmt in ["5", "8", "11", "12", "15", "19"] {
+    for outfmt in ["5", "8", "11", "12", "15"] {
         check(
             "blast_formatter",
             &format!("-outfmt {outfmt}"),
@@ -1117,6 +1117,15 @@ fn each_tool_reads_what_its_options_ask_for() {
             &sequences,
         );
     }
+    // A format of another program (`-outfmt 19`, igblastn's AIRR format) ends the run before the
+    // database opens (`formats_before_database`).
+    check(
+        "blast_formatter",
+        "-outfmt 19",
+        "v",
+        &[],
+        &[&["v.nin"][..], &sequences[..]].concat(),
+    );
     check("blast_formatter", "", "v", &sequences, &columns);
     let archived = |name: &str, taxid_list: bool, filtering: bool| {
         let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);

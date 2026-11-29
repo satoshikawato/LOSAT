@@ -159,6 +159,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** `deltablast -query_loc` with a part that starts after the first letter, for a query whose last domain hit kept for the PSSM ends further into the record than the part is long. Other parts, those that start at 1 included, give NCBI's output.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### Organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id
+
+- **What you see.** LOSAT writes the rows of the definition lines before the first line without a Seq-id once per subject, with its first alignment's bit score and E-value (and writes nothing for the subject if its first definition line has no Seq-id). NCBI BLAST+ 2.17.0 repeats those rows once for every alignment (HSP) of that subject.
+- **When.** `-outfmt 18` (text and `-html`) in any search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`), only on a hand-edited database containing a sequence with a definition line that has no Seq-id (`makeblastdb` and `makeprofiledb` never write one), and only when that subject has two or more alignments (HSPs). When the subject has one alignment or its first line lacks a Seq-id, LOSAT and NCBI write the same bytes.
+- **Why.** NCBI stops walking a subject's definition lines with a null-pointer exception when it reaches a line without a Seq-id, and its exception handler skips recording the subject as already shown, so the next alignment of the same subject adds the earlier lines again. LOSAT stops at the same line and marks the subject as shown, matching NCBI's output when each subject has one alignment (`-max_hsps 1`).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 - **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash on the same files.
@@ -192,6 +199,20 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **`-mt_mode`.** `-mt_mode 0`, `1` and `2` are accepted by `blastn`, `blastp`, `blastx` and `tblastn` and do not change the output, which is always that of `-num_threads 1`. NCBI's `-mt_mode 1` writes the end of an outfmt 0 report, or each XML document, once per batch of queries; LOSAT does not. With `-import_search_strategy`, NCBI's `-mt_mode 1` also writes the strategy's warnings again for each batch, after `[Query 1-2]`; LOSAT writes them once.
 - **GI-indexed masks.** With `-db_soft_mask` or `-db_hard_mask` on a database whose masks are indexed by GI (`makeblastdb -gi_mask`), NCBI's `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` on more than one thread stop with a memory-map error or crash in some runs (in one test, 1 to 18 of 60 runs at 2, 4 and 8 threads, and up to 10 of 30 at 8 threads). LOSAT writes the `-num_threads 1` output at every thread count.
 - **Record.** [The decision record on database search](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md).
+
+### Database sequence of length 0 at more than one thread
+
+- **What you see.** LOSAT writes NCBI's `-num_threads 1` output at every `-num_threads`, with no warning or error. NCBI BLAST+ 2.17.0 aborts (exit status 134, no output) at 2 or more threads.
+- **When.** `blastp`, `blastx`, `psiblast`, `blastn`, `tblastn` or `tblastx` searching a protein or nucleotide `-db` that contains a sequence of length 0 with `-num_threads` 2 or more. NCBI `makeblastdb` drops empty records and does not write such databases; they occur only when written or modified by other tools.
+- **Why.** At 2 or more threads NCBI checks a sequence out of a per-thread buffer, returns an error on length 0 without releasing the buffer, and throws `Sequence not returned.` on the next refill. LOSAT skips length-0 sequences at every thread count, as NCBI does at 1 thread.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 36.
+
+### Alias `FIRST_OID`/`LAST_OID` ranges at more than one thread
+
+- **What you see.** LOSAT searches only the OIDs inside the alias range and writes the range's valid result (NCBI's `-num_threads 1` bytes) at every `-num_threads`. NCBI BLAST+ 2.17.0 can crash (`SIGSEGV`) at 2 or more threads when an index entry at or past the range end is damaged.
+- **When.** A search at `-num_threads` 2 or more against a top-level alias file whose sole filter is `FIRST_OID`/`LAST_OID` ending inside a volume, when an OID at or past the range end in that volume has a damaged index entry (such as an ambiguity offset past the `.nsq` file). Ordinary undamaged databases give the same output in both tools.
+- **Why.** NCBI's multithreaded buffer fill reads the OID at the range end before comparing it with the end and, in volumes after the first, compares the volume-relative OID with the database-wide range end, reading past the range end as far as the chunk budget goes. LOSAT never reads at or past the range end.
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md), approved exception 38.
 
 ## Platforms
 

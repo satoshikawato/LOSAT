@@ -197,7 +197,7 @@ fn run_inner(
             )?)
         }
         (None, Some(path)) => Some(
-            crate::blastinput::input_files::open_input(path, "subject", program.upper)
+            crate::blastinput::input_files::open_input(path, "subject", program.refusal)
                 .map_err(early_archive_error)?,
         ),
         (None, None) => return Err(crate::blastinput::app::missing_subject_error()),
@@ -276,7 +276,7 @@ fn run_inner(
     let mut query_file = crate::report::archive::read::import::ImportRun::open_query(
         args.import.as_ref(),
         &args.query,
-        program.upper,
+        program.refusal,
     )
     .map_err(early_archive_error)?;
     // BLAST XML (outfmt 5) and the XML2 and JSON documents (outfmt 13 to 16): the output can
@@ -303,9 +303,11 @@ fn run_inner(
     // of standard output. Every other format's: LOSAT's buffer before the file or standard output,
     // behind the held document.
     let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt);
+    // NCBI's posts of the stream carry the running application's prefix (`SetDiagPostPrefix`),
+    // also where tblastx runs a BLASTX strategy.
     let device = crate::cli::ReportStream::of_cli(
         out_file.map(create).transpose()?,
-        program.lower,
+        program.app,
         &outfmt_bytes,
         strategy.as_ref(),
     );
@@ -392,8 +394,8 @@ fn run_inner(
                 list.as_ref(),
                 args.db_mask.option().as_ref(),
                 &mut stderr,
-                program.upper,
-                program.app,
+                program,
+                args.app(),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -430,7 +432,7 @@ fn run_inner(
                 false,
                 rps || args.searchsp.is_some_and(|space| space != 0),
                 !rps && args.dbsize.is_some_and(|size| size > 0),
-                program.upper,
+                program.refusal,
             )?;
             crate::algorithm::common::database::check_formats_report_sums(
                 || database.pairwise_database(),
@@ -439,7 +441,7 @@ fn run_inner(
                     outfmt_bytes.as_ref(),
                     &mut crate::api::local_blast::FormatRefusal::FailsCall,
                 )],
-                program.upper,
+                program.refusal,
             )?;
             Some(database)
         }
@@ -477,7 +479,7 @@ fn run_inner(
         app::ReportFormat::from_number(choice.number)
             .and_then(crate::report::serial::SerialFormat::of),
     ) {
-        crate::report::serial::seqalign::check_database(serial, database.name(), Program::Blastx)?;
+        crate::report::serial::seqalign::check_database(serial, database.name(), args.app())?;
     }
     // How the search reads the query file (`-parse_deflines`, its ids, `-strand`), which the
     // reads of the file before the search share (`QueryStreamSettings`).
@@ -510,6 +512,8 @@ fn run_inner(
     // too). Only with outfmt 5 and 13 to 16; the other formats read the file once.
     // The run stops at a batch after this many queries (`blast_xml::QueryScan::stops_after`).
     let mut stops_after = None;
+    // The run's queries that the read before the search counts (`QueryScan::queries`).
+    let mut scanned_queries = None;
     // Under `-parse_deflines`, the scopes of the batches' queries (`QueryScopes`): with outfmt 5
     // and 13 to 16 the read before the search makes them (`QueryScopes::read_ahead`), else the
     // batches add theirs where the loop takes them (`take`, `add_batch_scope`). Either way LOSAT's
@@ -524,9 +528,12 @@ fn run_inner(
             program.upper,
         )
         .map(|scopes| {
-            scopes.with_query_range(query_range).with_strand(
-                crate::algorithm::blastn::args::QueryStrand::from_option(&options.strand),
-            )
+            scopes
+                .named(program.refusal)
+                .with_query_range(query_range)
+                .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
+                    &options.strand,
+                ))
         })
     };
     let mut read_ahead_scopes = None;
@@ -566,7 +573,7 @@ fn run_inner(
                 Some(copy) => copy,
                 None => bail!(
                     "unsupported {} query input for -outfmt {}: use a regular file",
-                    program.upper,
+                    program.refusal,
                     choice.number
                 ),
             };
@@ -595,6 +602,7 @@ fn run_inner(
         )?;
         query_file = file;
         stops_after = scan.stops_after;
+        scanned_queries = Some(scan.queries);
         read_ahead_scopes = scan.query_scopes;
         // A `-db` search in which a later batch can still refuse the taxonomy database or a
         // subject with parsed Seq-ids (outfmt 5 looks the batch's subjects up in its prefetch,
@@ -696,7 +704,7 @@ fn run_inner(
     if let (Some(database), Some(mask)) = (&database, options.db_mask.as_ref()) {
         database.check_mask_limits(mask, &options)?;
     }
-    app::check_search_environment(program.upper, database.is_none())?;
+    app::check_search_environment(program.refusal, database.is_none())?;
     // RPSTBLASTN's refusals of the database's files and of its options, before the first byte
     // of the reports, as rpsblast refuses them (`args::RpsTblastnSearch::for_database`, once per
     // run).
@@ -724,9 +732,9 @@ fn run_inner(
         .map(|database| database.pairwise_database_masked(options.db_mask.as_ref()));
     let no_reported = ReportedSubjects::default();
     let records_parsed = if args.parse_deflines {
-        report::RecordsParsed::of(&subjects, args.show_gis, |parsed| {
+        report::RecordsParsed::of(&subjects, args.show_gis, args.app().name(), |parsed| {
             if options.pairwise_view().is_some() {
-                crate::report::db_subject::check_pairwise_records(parsed, true, "BLASTX")
+                crate::report::db_subject::check_pairwise_records(parsed, true, args.app().name())
             } else {
                 Ok(())
             }
@@ -795,6 +803,7 @@ fn run_inner(
                 longest,
                 scan_count,
                 allow_long,
+                database.app.name(),
             ))
         }
         _ => None,
@@ -919,7 +928,7 @@ fn run_inner(
                     &options,
                     asks,
                     results,
-                    (queries, queries_before),
+                    (queries, queries_before, scanned_queries),
                     query_scopes
                         .borrow()
                         .as_ref()
@@ -1522,7 +1531,9 @@ impl<'a> BatchScopes<'a> {
 /// prefetch does not stop is recorded in the run (`ReportedSubjects::note_loaded`), without the
 /// loads of an outfmt 5 report that NCBI's XML stream cuts before its hits (`queries`, the reader
 /// batch's records: `XmlCuts`), as the loads of the batch numbered `queries_before` (the queries
-/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`).
+/// of the run before it), in whose scope its reports read (`ReportedSubjects::for_batch`); with
+/// outfmt 5 the run's queries number `run_queries` where the caller has counted them (the check of
+/// line RG item X7-1).
 pub(super) fn reported_batch(
     database: &BlastxDatabase,
     search_subjects: Subjects<'_>,
@@ -1530,7 +1541,7 @@ pub(super) fn reported_batch(
     options: &super::args::ResolvedOptions,
     asks: ReportedAsks,
     results: &mut [BatchResults],
-    (queries, queries_before): (&[FastaRecord], usize),
+    (queries, queries_before, run_queries): (&[FastaRecord], usize, Option<usize>),
     query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     prefetch_queries: &crate::algorithm::common::database::PrefetchQueries<'_>,
     diagnostics: &mut dyn Write,
@@ -1580,10 +1591,16 @@ pub(super) fn reported_batch(
     if let Some(mask) = options.db_mask.as_ref().filter(|_| asks.pairwise) {
         reported.read_db_masks(database, mask.id)?;
     }
-    if let Some(scopes) = query_scopes {
-        // The reader batch's queries (`queries`): the scope's span, to the run's last searched
-        // query where the span is the last (`QueryScopes::span_of`).
-        let first = scopes.first();
+    // The check of line RG item X7: under `-parse_deflines` the run's scopes; else the generated
+    // ids of the reader batch's records, in outfmt 5, whose scope the formatter keeps, those of
+    // the run's queries (`run_queries`: the batches before and after this one, which the reader
+    // has not read yet; every `Query_N` where the caller has not counted them). A generated id's
+    // refusal is held until after the batch's prefetch (`BatchQueries::held`). Only for a batch
+    // that reports a sequence with parsed Seq-ids (`ReportedSubjects::parsed`).
+    let found_refusal = if reported.parsed().is_empty() {
+        None
+    } else {
+        let first = query_scopes.map_or(queries_before, |scopes| scopes.first());
         let record = |query: usize| {
             let record = queries.get(query.checked_sub(first)?)?;
             Some(crate::report::query_bioseq::QueryRecordRef {
@@ -1592,18 +1609,37 @@ pub(super) fn reported_batch(
                 length: record.sequence.len(),
             })
         };
+        let writers = super::report::found_writers(options);
         let run = crate::report::query_bioseq::SeenRun {
             shows: super::report::shows_query_bioseqs(options) && !database.loads_write_texts(),
-            known: first..if scopes.run().span_of(first).end == usize::MAX {
-                usize::MAX
-            } else {
-                first + queries.len()
+            known: first..match query_scopes {
+                Some(scopes) if scopes.run().span_of(first).end != usize::MAX => {
+                    first + queries.len()
+                }
+                _ => usize::MAX,
             },
             record: &record,
             protein: false,
+            writers: Some(&writers),
+            taxdb: database.taxdb_found(),
+            load_texts: database.loads_write_texts(),
+            // A nucleotide query is never compared with the protein sequence.
+            found: crate::report::query_bioseq::NOT_COMPARED,
         };
-        reported.refuse_ids_of_queries(results, options.gapped, scopes, &run)?;
-    }
+        // The batch's scope as its prefetch makes it (`BatchScopes::of_batch`, one producer).
+        let queries = crate::blastinput::query_batch::BatchQueries::of(
+            query_scopes.map(|scopes| scopes.run()),
+            prefetch_queries.scope(),
+            (options.outfmt == 5).then(|| 1..run_queries.map_or(usize::MAX, |queries| queries + 1)),
+        );
+        queries.held(reported.refuse_ids_of_queries(
+            results,
+            options.gapped,
+            (first, &queries),
+            &run,
+            options.app.name(),
+        ))?
+    };
     // NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:286-291
     // Before the reports of a batch NCBI fetches every subject that the batch
     // reports, and with `taxdb.bti` on the search path the taxonomy database
@@ -1625,26 +1661,33 @@ pub(super) fn reported_batch(
     let prefetch_format = options.prefetch_format();
     let mut reported = reported;
     if prefetch.fails {
-        diagnostics.write_all(&database.prefetch_warning(options.app_name))?;
+        diagnostics.write_all(&database.prefetch_warning(options.app_name()))?;
     }
     // Where the prefetch fails at a subject with parsed Seq-ids, NCBI writes its warning after
     // the taxonomy texts (`ReportedSubjects::batch_prefetch`), with or without `taxdb.bti`.
     let taxdb_found = database.taxdb_found();
-    if prefetches_subjects(Some(prefetch_format)) && (taxdb_found || database.parsed_seqids()) {
-        if !unfetched {
-            // A lookup that fails on a file stops the run here, after the reports of the
-            // batches before and this batch's reader messages (`shared::batch_prefetch`).
-            let messages = reported
-                .batch_prefetch(
-                    database,
-                    results,
-                    options.gapped,
-                    &prefetch_queries
-                        .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
-                )
-                .map_err(reported_error)?;
-            messages.write(diagnostics, None)?;
-        }
+    let prefetches =
+        prefetches_subjects(Some(prefetch_format)) && (taxdb_found || database.parsed_seqids());
+    if prefetches && !unfetched {
+        // A lookup that fails on a file stops the run here, after the reports of the batches
+        // before and this batch's reader messages (`shared::batch_prefetch`).
+        let messages = reported
+            .batch_prefetch(
+                database,
+                results,
+                options.gapped,
+                &prefetch_queries
+                    .where_reports_unchanged_by_load_throws(!asks.changed_by_load_throws),
+            )
+            .map_err(reported_error)?;
+        messages.write(diagnostics, None)?;
+    }
+    // The held refusal of a sequence found by a generated id (above), after the prefetch's error
+    // or refusal and its posts, before the batch's reports and their reads.
+    if let Some(refusal) = found_refusal {
+        return Err(refusal);
+    }
+    if prefetches {
         // Where the batch's reports load the subjects one by one (`read`, the one answer: the
         // prefetch is off, or failed, after its posts above; review 1 of line DBID pf7, H1), each
         // query's report fetches the subjects it shows, after the query's own warnings
@@ -1765,7 +1808,7 @@ fn failed_batch_reads(
     // The post's prefix is the running application's (`app_name`: BLASTX's own run names its
     // program, RPSTBLASTN's too).
     if let (Some(read), Some(db)) = (&failure.utf8, subjects.seqdb()) {
-        if let Some(posts) = read.post(db, options.app_name) {
+        if let Some(posts) = read.post(db, options.app_name()) {
             posts.write(diagnostics, None)?;
         }
     }
@@ -2612,7 +2655,7 @@ fn write_run_error_archive(
     };
     let mut report = crate::cli::ReportStream::of_cli(
         out_file,
-        args.program().lower,
+        args.program().app,
         crate::utils::os_bytes::os_str_bytes(&args.outfmt),
         None,
     );

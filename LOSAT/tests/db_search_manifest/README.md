@@ -22,8 +22,9 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   or `N`; for exception 3 the same volume with zero bytes after its last memory page; for exception 19 the hit list
   size 1073741798; for exception 27 the database with the short mask dropped and its bases stored as `N`; for
   exception 31 a PSSM file's gapped Lambda of 8e-9, in outfmt 7, which prints no Lambda; for exception 37 the letters
-  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter), where NCBI's own
-  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31 and 35);
+  of a DELTABLAST `-query_loc` range as a query of their own, in fields that read no query letter; for exception 39
+  `-max_hsps 1` in outfmt 18 for a sequence with a definition line without a Seq-id), where NCBI's own
+  run of the row reaches an approved NCBI defect (PD-LOSAT-NCBI-DEFECTS exceptions 13, 21, 3, 19, 27, 31, 35, 37 and 39);
   `freeze` copies ROW_ID's columns, and for a row with PSSM files ROW_ID's `side_sha256` and frozen PSSM files under
   the row's own names, and runs nothing.
 - `kind ncbi` with a part ` | ncbi-valgrind` of covers: the frozen bytes are NCBI's run under valgrind memcheck, where
@@ -58,6 +59,13 @@ and for the rows of outfmt 13 and 14 and psiblast's PSSM files two more, files a
   both sides; `dev_nw.fna`'s warning on a failed standard error and in one limited file with the report; a strategy
   file that LOSAT refuses on a device that fails at NCBI's prolog, in every program; and closed pipes for formats 0, 5, 6, 11 (and
   blastn's 17).
+  Line RG item T8f (2026-11-28, R2 2026-11-29) adds the rows `db.device.*.apost.*` (out-full and deltablast's
+  round-2 `Close`-only `fsize=80477`, outfmt 11, all nine search programs; `tests/db_search/apost`, README.md there)
+  and `db.dl.apost.*` (`deltablast.tsv`): a query or subject title with a byte that the archive's stream replaces,
+  whose 803.7 post the error archive holds where the archive's write throws (with a strategy, over two query batches,
+  and over psiblast's and deltablast's queries and rounds, where an archive that was written drops it except in
+  deltablast's PSSM rounds 2+, which omit messages and skip `ResetMessages`, keeping posts for a later archive or
+  trailing error archive).
 - `kind ncbi` with `ncbi-copies: PATH [NAME=VALUE ...]` in covers (a copy row; up to a ` | ` or the end): the
   expectation is made from NCBI's run on the oracle query file PATH (relative to LOSAT/) in place of the row's query
   file. With unified P-values (`blastp -comp_based_stats 1u`, `2u`, `3u`) NCBI BLAST+ 2.17.0 adjusts a query's E-values

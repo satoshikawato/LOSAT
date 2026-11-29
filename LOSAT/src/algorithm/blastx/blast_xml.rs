@@ -78,8 +78,6 @@ use crate::report::serial::seqalign::{
     read_num_ident, row_range_exception, seqalign_evalue, std_seg_lengths_not_accurate,
 };
 
-const PROGRAM: &str = "BLASTX";
-
 /// LOSAT's refusal of a title that NCBI crashes on (`names::Refusal`; not an error of NCBI's
 /// engine: the run ends with exit status 1 and the message, `native::report_error` passes it
 /// on).
@@ -140,8 +138,9 @@ pub(super) fn drops_held_document(error: &anyhow::Error) -> bool {
         || (error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(error))
 }
 
-fn refuse(refusal: names::Refusal, what: &str) -> anyhow::Error {
-    XmlRefusal(refusal.error(PROGRAM, what).to_string()).into()
+/// `refusal` of `what`, naming `program` (the running application's, `Program::name`).
+fn refuse(refusal: names::Refusal, what: &str, program: &str) -> anyhow::Error {
+    XmlRefusal(refusal.error(program, what).to_string()).into()
 }
 
 /// The masked regions of a query as NCBI hands them to the XML writer
@@ -257,18 +256,20 @@ fn query_messages(query: &FastaRecord, search_skipped: bool, filtered_empty: boo
 }
 
 /// The names of a `Hit`, for `-subject` (`Subject_N` and the generated definition line) or a
-/// database's sequence (`gnl|BL_ORD_ID|n`, the stored title as stored).
+/// database's sequence (`gnl|BL_ORD_ID|n`, the stored title as stored); a refusal names
+/// `program`.
 fn subject_names(
     shown: &ShownSubjects<'_>,
     subject: &FastaRecord,
     s_idx: usize,
+    program: &str,
 ) -> Result<SubjectNames> {
     match shown {
         ShownSubjects::Fasta { .. } => match subject.believed() {
             Some(ids) => SubjectNames::of_believed(ids, &subject.title, true),
             None => SubjectNames::of_record(subject.internal_id.as_bytes(), &subject.title, true),
         }
-        .map_err(|refusal| refuse(refusal, "a subject title")),
+        .map_err(|refusal| refuse(refusal, "a subject title", program)),
         ShownSubjects::Database { reported, .. } => Ok(match reported.parsed_subject(s_idx) {
             Some(parsed) => SubjectNames::of_parsed(parsed, reported.parsed_taxonomy(s_idx)),
             None => SubjectNames::of_database_sequence(
@@ -1143,6 +1144,10 @@ pub(super) struct QueryScan {
     /// Under `-parse_deflines`, the scopes of the queries read, in the search's batches
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    /// The queries of the batches read (every query of the run where the read ends at the end of
+    /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
+    /// the run (`native::reported_batch`, line RG item X7-1).
+    pub queries: usize,
 }
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
@@ -1307,7 +1312,7 @@ pub(super) fn scan_queries(
             } else {
                 let shown = show.label.map_or(query, |label| &batch[label - written]);
                 query_text(
-                    options.program().upper,
+                    options.program().refusal,
                     shown,
                     false,
                     false,
@@ -1331,6 +1336,7 @@ pub(super) fn scan_queries(
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
+    scan.queries = written;
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.
@@ -1527,7 +1533,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
     );
     let run = XmlRun {
         program: options.program().lower,
-        app: options.app_name,
+        app: options.app_name(),
         version: &format!(
             "{} {}",
             options.program().upper,
@@ -1573,12 +1579,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         ShownSubjects::Database { reported, .. } => reported.loads(),
         ShownSubjects::Fasta { .. } => &every_loaded,
     };
-    // RPSTBLASTN: an entry of the profile database whose Seq-align id is the generated id
-    // (`lcl|Query_N`) of a query of the batch that reports it is that query for NCBI's scope: its
-    // Seq-align conversion raises an exception after half a document. Refused before the reports
-    // (PS15a-1, followup `rps_lcl_query_title.md`), as rpsblast's XML is
-    // (`report::rps_generated_scopes`, `common::database::refuse_generated_query_id`).
-    let generated_scopes = super::report::rps_generated_scopes(options, queries, shown, batches);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-711
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
     // Every document writes the lists of each query that the cut to the hit list size keeps
@@ -1591,21 +1591,10 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 break 'batches;
             }
             let lists = batch.shown_lists(qidx, options);
-            if let Some(scopes) = &generated_scopes {
-                super::report::refuse_rps_generated_ids(
-                    scopes,
-                    shown,
-                    lists,
-                    batch.query_ordinal + qidx,
-                    options,
-                    |_, _| true,
-                    crate::algorithm::common::database::XML_EFFECT,
-                )?;
-            }
             let query = &queries[batch.query_ordinal + qidx];
             let has_hits = lists.iter().any(|list| reported(list, options.gapped));
             texts.push(query_text(
-                options.program().upper,
+                options.program().refusal,
                 query,
                 batch.search_skipped,
                 options.filtered_empty,
@@ -1632,7 +1621,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         ShownSubjects::Fasta { .. } => None,
                     };
                     slot.insert(HitNames::of(loads, list.oid, parsed, || {
-                        subject_names(shown, &subjects[list.oid], list.oid)
+                        subject_names(shown, &subjects[list.oid], list.oid, options.app.name())
                     })?);
                 }
             }
@@ -1666,7 +1655,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         Ok(CaughtException(exception)) => {
                             Some(crate::ncbi_exception::error_post_line(
                                 None,
-                                Some(options.app_name),
+                                Some(options.app_name()),
                                 &document.caught_message(&exception),
                             ))
                         }
@@ -1842,7 +1831,7 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 Err(error) => match error.downcast::<CaughtException>() {
                     Ok(CaughtException(exception)) => Some(crate::ncbi_exception::error_post_line(
                         None,
-                        Some(options.app_name),
+                        Some(options.app_name()),
                         &document.caught_message(&exception),
                     )),
                     Err(error) => return Err(error),

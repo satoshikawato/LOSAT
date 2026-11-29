@@ -1564,9 +1564,17 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         .unwrap()
     };
     let csv = |fields: &str| spec(20, ReportFormat::CommaSeparatedValuesWithHeader, fields);
-    let refuses = |fields: &str, program, ident, taxid| {
-        csv(fields).refuses_generated_id(program, ident, taxid)
+    let differs = |spec: &TabularSpec, program, ident, taxid, taxdb| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            Some(spec),
+            program,
+            ident,
+            (taxid, taxdb, true, false),
+            &crate::report::query_bioseq::FoundMatch::default,
+        )
     };
+    let refuses =
+        |fields: &str, program, ident, taxid| differs(&csv(fields), program, ident, taxid, true);
     for program in [Program::Blastp, Program::Blastx] {
         // The profile's own ids and the scores: NCBI's bytes.
         for fields in [
@@ -1589,24 +1597,48 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         ] {
             assert!(refuses(fields, program, 5, false), "{fields} {program:?}");
         }
-        // Taxonomy: only where the profile has a taxid.
+        // Taxonomy: only where the profile has a taxid; its names only with a taxonomy database
+        // (without one both print `N/A`, probe `rps.f6tx` of `x71/fix2/rps18`; review 1, N4).
         for fields in ["qseqid staxid", "qseqid ssciname", "qseqid sskingdoms"] {
             assert!(!refuses(fields, program, 5, false), "{fields} {program:?}");
             assert!(refuses(fields, program, 5, true), "{fields} {program:?}");
         }
+        assert!(differs(&csv("qseqid staxid"), program, 5, true, false));
+        for fields in ["qseqid ssciname", "qseqid sskingdoms", "qseqid scomnames"] {
+            assert!(
+                !differs(&csv(fields), program, 5, true, false),
+                "{fields} {program:?}"
+            );
+        }
         // `nident` where the block opens for it (identities).
         assert!(!refuses("qseqid nident", program, 0, false));
         assert!(refuses("qseqid nident", program, 1, false));
-        // The organism report: only a profile with a taxid; outfmt 6, 7 and 10 are line RG X7's.
+        // The organism report: only a profile with a taxid that the taxonomy database names
+        // (probe `tx.bp.qid.f18` of line RG item X7-1: without one NCBI lists neither); outfmt 6, 7
+        // and 10 as 20 (line RG item X7-1).
         let report = spec(18, ReportFormat::TaxFormat, "");
-        assert!(!report.refuses_generated_id(program, 5, false));
-        assert!(report.refuses_generated_id(program, 5, true));
+        assert!(!differs(&report, program, 5, false, true));
+        assert!(!differs(&report, program, 5, true, false));
+        assert!(differs(&report, program, 5, true, true));
         for (number, format) in [
             (6, ReportFormat::Tabular),
             (7, ReportFormat::TabularWithComments),
             (10, ReportFormat::CommaSeparatedValues),
         ] {
-            assert!(!spec(number, format, "qseqid stitle").refuses_generated_id(program, 5, true));
+            assert!(differs(
+                &spec(number, format, "qseqid stitle"),
+                program,
+                5,
+                true,
+                true
+            ));
+            assert!(!differs(
+                &spec(number, format, "qseqid sseqid"),
+                program,
+                5,
+                true,
+                true
+            ));
         }
     }
     // RPSBLAST: the query's letters and the strand; RPSTBLASTN: the alignment block throws.
@@ -1614,6 +1646,65 @@ fn an_rps_report_refuses_a_generated_id_where_ncbi_shows_the_query() {
         assert!(!refuses(fields, Program::Blastp, 5, false), "{fields}");
         assert!(refuses(fields, Program::Blastx, 5, false), "{fields}");
     }
+    // A found query whose record is the profile's sequence letter for letter (`compare_found`:
+    // `rpscol`'s query `qp1`): its letters and length are the profile's, its titles, ids and
+    // taxonomy are not; RPSTBLASTN's block still throws.
+    let both = || crate::report::query_bioseq::FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let same = |spec: Option<&TabularSpec>, program| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            spec,
+            program,
+            5,
+            (true, true, true, false),
+            &both,
+        )
+    };
+    for fields in [
+        "qseqid sseq pident mismatch btop",
+        "qseqid slen positive ppos",
+    ] {
+        assert!(!same(Some(&csv(fields)), Program::Blastp), "{fields}");
+        assert!(same(Some(&csv(fields)), Program::Blastx), "{fields}");
+    }
+    for fields in [
+        "qseqid stitle",
+        "qseqid sallseqid",
+        "qseqid staxids",
+        "qseqid ssciname",
+    ] {
+        assert!(same(Some(&csv(fields)), Program::Blastp), "{fields}");
+    }
+    assert!(!same(None, Program::Blastp));
+    assert!(same(None, Program::Blastx));
+    assert!(!same(None, Program::Blastn));
+    assert!(same(
+        Some(&spec(18, ReportFormat::TaxFormat, "")),
+        Program::Blastp
+    ));
+    // Letters over the HSPs without the length: `slen` differs, the letters do not
+    // (`bp.tail.f6slen`, `bp.tail.f6btop` of `x71/fix2/ev2`).
+    let aligned = || crate::report::query_bioseq::FoundMatch {
+        length: false,
+        aligned: true,
+        unstraddled: true,
+    };
+    let tail = |fields: &str| {
+        crate::report::query_bioseq::tabular_differs_for_generated_id(
+            Some(&csv(fields)),
+            Program::Blastp,
+            5,
+            (false, false, true, false),
+            &aligned,
+        )
+    };
+    assert!(tail("qseqid sseqid slen"));
+    assert!(!tail(
+        "qseqid sseqid sseq pident nident mismatch positive ppos btop"
+    ));
 }
 
 /// The exception of a query of the molecule `other` names the coding of its Seq-data (NCBI's

@@ -773,9 +773,8 @@ fn an_o_in_the_query_prints_as_x() {
     )
     .unwrap();
     let sbp = score_block(ScoringMatrix::Blosum62, BLOSUM62_11_1).unwrap();
-    let pssm =
-        psi::create_pssm_with_diagnostics(&msa, 0, &sbp, PsiDiagnosticsRequest::new_ex(true))
-            .unwrap();
+    let pssm = psi::create_pssm_with_diagnostics(msa, 0, &sbp, PsiDiagnosticsRequest::new_ex(true))
+        .unwrap();
     assert!(pssm.diagnostics.num_matching_seqs.as_ref().unwrap()[29] > 1);
     let text = String::from_utf8(
         run_query_pssm(&pssm_request(0), 0.002, &record, &alignments, &subject)
@@ -1447,9 +1446,12 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         received: Mutex::new(Vec::new()),
         registered: vec![b"existing.pssm".to_vec()],
     });
-    let run_files = RunFiles::Receiver(collector.clone());
+    // Each case is a run of its own: the run's table gives each file once, whole, when the run's
+    // files end (`RunFiles::end`; line RG item F1w-r3), in the order the run first closed each.
+    let run_files = RunFiles::receiver(collector.clone());
 
-    let drain = || -> Vec<(String, Vec<u8>)> {
+    let drain = |run_files: &RunFiles| -> Vec<(String, Vec<u8>)> {
+        run_files.end().unwrap();
         collector
             .received
             .lock()
@@ -1459,7 +1461,8 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
             .collect()
     };
 
-    // Single-round / PssmFiles with -save_each_pssm = false replaces earlier query's ASN.1.
+    // Single-round / PssmFiles with -save_each_pssm = false replaces earlier query's ASN.1 (and
+    // the ASCII file, one file of the path, holds the last query's).
     let req = PssmRequest {
         asn_path: Some(std::path::PathBuf::from("./out.pssm")),
         ascii_path: Some(std::path::PathBuf::from("out.ascii")),
@@ -1478,15 +1481,15 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         .unwrap();
     files.commit().unwrap();
     assert_eq!(
-        drain(),
+        drain(&run_files),
         vec![
-            ("out.ascii".to_string(), b"ascii-1".to_vec()),
-            ("out.pssm".to_string(), b"asn-2".to_vec()),
             ("out.ascii".to_string(), b"ascii-2".to_vec()),
+            ("out.pssm".to_string(), b"asn-2".to_vec()),
         ]
     );
 
     // RoundFiles with -save_each_pssm = true delivers numbered files.
+    let run_files = RunFiles::receiver(collector.clone());
     let each_req = PssmRequest {
         asn_path: Some(std::path::PathBuf::from("iter.pssm")),
         ascii_path: Some(std::path::PathBuf::from("iter.ascii")),
@@ -1499,7 +1502,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     round_files.write(Some(b"r1-asn"), Some(b"r1-asc")).unwrap();
     round_files.write(Some(b"r2-asn"), Some(b"r2-asc")).unwrap();
     assert_eq!(
-        drain(),
+        drain(&run_files),
         vec![
             ("iter.pssm.1".to_string(), b"r1-asn".to_vec()),
             ("iter.ascii.1".to_string(), b"r1-asc".to_vec()),
@@ -1510,6 +1513,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
 
     // A `..` after a link steps back from the link's target: the receiver and the *start* name the
     // file that the command line makes (`/tmp/...`; `/var/run` is `/run`), line RG item F1w-r2.
+    let run_files = RunFiles::receiver(collector.clone());
     let linked = PssmRequest {
         asn_path: Some(std::path::PathBuf::from("/var/run/../tmp/linked.pssm")),
         ascii_path: None,
@@ -1523,7 +1527,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     files.add(Some(b"asn-linked"), None).unwrap();
     files.commit().unwrap();
     assert_eq!(
-        drain(),
+        drain(&run_files),
         vec![("/tmp/linked.pssm".to_string(), b"asn-linked".to_vec())]
     );
     assert_eq!(
@@ -1532,6 +1536,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     );
 
     // Collision with an existing registered file is refused by check_pssm_files.
+    let run_files = RunFiles::receiver(collector.clone());
     let collision = PssmRequest {
         asn_path: Some(std::path::PathBuf::from("existing.pssm")),
         ascii_path: None,
@@ -1551,4 +1556,84 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         RunFiles::output_host_name(std::ffi::OsStr::new("/dev/null")),
         None
     );
+}
+
+// Review 1 of line DBID hr-3, M1: the PSSM keeps of a query's Seq-aligns what `input_msa` reads,
+// each included one and of the others the last before an included one, by its subject (whether
+// the included one opens a row); the multiple alignment is the one of all of them.
+#[test]
+fn the_kept_seq_aligns_make_the_msa_of_all_of_them() {
+    let query = [1, 2, 3, 4, 5, 6];
+    let subject = |s_idx: u32| Ok(Some(vec![10 + s_idx as u8; 8]));
+    let gapped = [GapEditOp::Sub(1), GapEditOp::Del(1), GapEditOp::Sub(1)];
+    let sets: [Vec<PssmAlignment<'_>>; 3] = [
+        vec![
+            alignment(0, 1e-10, 0, 0, 3, Some(&gapped)),
+            alignment(1, 1.0, 0, 0, 3, Some(&gapped)),
+            alignment(1, 1e-10, 3, 0, 3, None),
+            alignment(2, 1.0, 0, 0, 3, None),
+            alignment(3, 1.0, 0, 0, 3, Some(&gapped)),
+            alignment(3, 1e-9, 2, 1, 3, Some(&gapped)),
+            alignment(4, 1.0, 0, 0, 3, None),
+            alignment(5, 1.0, 0, 0, 3, Some(&gapped)),
+        ],
+        // The row of the excluded subject's second Seq-align is its included first's.
+        vec![
+            alignment(0, 1e-10, 0, 0, 3, None),
+            alignment(2, 1.0, 0, 0, 3, None),
+            alignment(0, 1e-10, 1, 0, 3, Some(&gapped)),
+        ],
+        // None included: no row but the query's, and still a PSSM.
+        vec![alignment(0, 1.0, 0, 0, 3, None)],
+    ];
+    for alignments in &sets {
+        let kept = PssmSeqAligns::of(
+            alignments.iter().map(|a| {
+                alignment(
+                    a.subject, a.e_value, a.q_start, a.s_start, a.q_length, a.ops,
+                )
+            }),
+            0.002,
+        );
+        assert!(!kept.is_empty());
+        let msa = |alignments: &[PssmAlignment<'_>]| {
+            input_msa(
+                &query,
+                alignments,
+                &subject,
+                &SetKey::Index,
+                0.002,
+                &mut Vec::new(),
+                BlastpApp::Psiblast,
+            )
+            .map(|msa| {
+                msa.rows
+                    .iter()
+                    .map(|row| row_letters(row.as_slice()))
+                    .collect::<Vec<_>>()
+            })
+            .map_err(|error| error.to_string())
+        };
+        assert_eq!(msa(&kept.alignments()), msa(alignments));
+    }
+    // Of the first set: 0; 1 (excluded, before 1's included one), 1; 3 (excluded, the last of 2 and
+    // 3 before 3's included one), 3; nothing of 4 and 5 after the last included one.
+    let kept = PssmSeqAligns::of(
+        sets[0].iter().map(|a| {
+            alignment(
+                a.subject, a.e_value, a.q_start, a.s_start, a.q_length, a.ops,
+            )
+        }),
+        0.002,
+    );
+    assert_eq!(
+        kept.alignments()
+            .iter()
+            .map(|a| a.subject)
+            .collect::<Vec<_>>(),
+        vec![0, 1, 1, 3, 3]
+    );
+    assert_eq!(kept.ops.len(), 6);
+    assert_eq!(kept.ops.capacity(), 6);
+    assert!(PssmSeqAligns::of(std::iter::empty(), 0.002).is_empty());
 }

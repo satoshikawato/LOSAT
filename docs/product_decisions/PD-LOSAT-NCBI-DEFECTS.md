@@ -1,7 +1,7 @@
 # Product Decision: NCBI BLAST+ behaviour that is a defect
 
 - Decision ID: `PD-LOSAT-NCBI-DEFECTS`
-- Version: 1.134
+- Version: 1.137
 - Date: 2026-10-02 (1.0); 1.1 the same day (the three confirmations below, Session S07+++b);
   1.2 2026-10-03 (exception 2 for TBLASTX and TBLASTN, Session S08b); 1.3 2026-10-05
   (BLASTP, TBLASTN and TBLASTX of stage E2e: exception 3 and the items below, Session S08+b);
@@ -1109,7 +1109,52 @@
   of 2026-11-24; the ranges NCBI completes keep NCBI's bytes, Owner-delegated, standing instruction
   2026-09-29, restated 2026-10-07; numbered after
   dev's 1.133 (line DBID item pf9b); first 1.125 as exception 35; then 1.130, then 1.131, then 1.133,
-  then 1.134)
+  then 1.134);
+  1.135 2026-11-27 / 2026-11-29 (rule 2's explicit rejection of a reported database sequence whose Seq-align id
+  NCBI's scope finds as the generated id `lcl|Query_N` of a query of its batch, or the id of a PSSM
+  query, widened from outfmt 1 to 4 of five programs to every format that shows that query in its
+  place in all nine search programs (`deltablast` included), and its display id to outfmt 0: 153 outputs that differed from
+  NCBI's without a refusal and 12 where NCBI throws in the design's 582-cell survey (180 and 16 in
+  the 654-cell probe, plus 67 outputs that differed from NCBI's without a refusal in the 159-cell
+  `deltablast` probe covering `#1664` and `#1745`'s output formats 0 to 12, 18 and 20, expanded
+  from 64 cells / 35 diffs in R2, plus 118 outputs that differed from NCBI's without a refusal in
+  the 385-cell R4 `deltablast` probe covering `#1748`'s `-show_domain_hits` and `-query_loc`), line RG item X7-1, decisions XT-X7-1a to
+  XT-X7-1f, Owner-delegated, standing instruction 2026-09-29, restated 2026-10-07; in its fix
+  round 2 of 2026-11-28 (review 1) the letters and the length are compared over the HSPs, SAM,
+  psiblast's saved PSSM and a damaged taxonomy database's texts refuse, the organism report only
+  with a taxonomy database found, decisions XT-X7-1n to XT-X7-1t; in its fix round 3 of
+  2026-11-28 (review 2) the found query's id in another letter case and TBLASTN's `sstrand`
+  refuse, a protein `X` counts as a letter, and BLASTN, TBLASTN, TBLASTX and psiblast's next PSSM
+  refuse after the reports before them, decisions XT-X7-1ae to XT-X7-1aj; in R2 of 2026-11-29
+  extended to `deltablast` (including its next/saved PSSMs and multi-query batches) at the merge
+  of dev 849ecff776 that brought `deltablast`'s 1.128 and 1.129 (PR #1664); in R3 of 2026-11-29
+  merged dev 1ecbc3958c (line DBID items rf-1 and rf-2's 1.131 and 1.132 and PR #1745's remaining
+  `deltablast` output formats) and dev 7e6c260730 (line DBID item pf9b's 1.133), gating
+  `load_texts` on formats that actually load subjects, holding `posts_as_made` until after X7
+  refusal, keeping TBLASTN's `found_refusal` ahead of `title_stop` and clearing `prefetch_stop`,
+  and adding 26 frozen `db.x7.dl.*` rows (50 total); in R4 of 2026-11-29 merged dev 3ba16f7f6c
+  (PR #1748, psiblast line item PS13b's 1.134 for `deltablast` `-show_domain_hits` and `-query_loc`),
+  wiring `ScopeRecords` through `DomainCall::reports` in `psi_round.rs`, verifying 0 silent
+  differences across 385 `-show_domain_hits` and `-query_loc` probe cells (544 `deltablast` probe
+  cells total), and adding 37 frozen `db.x7.dl.*` rows (87 total: 41 `ncbi`, 46 `losat-rejection`;
+  238 `db.x7.*` rows total); first 1.123, then 1.124 at the merge
+  of dev of 2026-11-27 that brought line RG-KB item 18b's 1.123, then 1.126 at the merge of dev of
+  2026-11-28 that brought line RG-D2's 1.124 and 1.125, then 1.127 at the merge of dev of
+  2026-11-28 that brought line RG item T4b-f's 1.126, then 1.128 at the merge of dev cd27a6ebc7 of
+  2026-11-28 that brought line DBID item pfoff-9's 1.127, then 1.130 at the merge of dev 849ecff776
+  of 2026-11-29, then 1.131 at the merge of dev c30edb6908 of 2026-11-29 that brought line RG item
+  RG-XTetos8b's 1.130, then 1.133 at the merge of dev 1ecbc3958c, then 1.134 after 1.133, then
+  1.135 after 1.134 at the merge of dev 3ba16f7f6c);
+  1.136 2026-11-28 / 2026-11-29 (approved exception 38, alias `FIRST_OID`/`LAST_OID` ranges
+  searched at more than one thread where NCBI's `x_FillSeqBuffer` reads at or past the range
+  end and crashes, and approved exception 36 extended to nucleotide databases with a sequence of
+  length 0 searched at more than one thread, line RG-D2 item PE; Owner 2026-11-28 14:04 JST,
+  Q-D2-PASTEND=A and Q-DBA0-NT=A);
+  1.137 2026-11-29 (approved exception 39, organism report (`-outfmt 18`) for a database sequence
+  with a definition line without a Seq-id, line RG item `d18once`: the Owner's answer of 2026-11-28
+  14:04 JST 「subject ごとに 1 回（推奨）」 to question Q-D1c1cb-18; numbered after dev's 1.136 at the
+  merge of dev 002e12d8ea that brought line RG-D2 item PE's 1.136; first 1.136 as exception 38; then
+  1.137 as exception 39)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -5525,15 +5570,18 @@ NCBI's signed wraparound; (C) refusing overflowing inputs.
     jumps past the volume to `oid 2147483657` and fails with `OID not found`, matching nearby
     `-ends -2147483638`).
 
-## Approved exception 36 (a protein database with a sequence of length 0 at more than one thread, version 1.125)
+## Approved exception 36 (a protein or nucleotide database with a sequence of length 0 at more than one thread, versions 1.125 and 1.136)
 
-Decided by the Owner on 2026-11-27 at 09:25 JST, in the Antigravity (Gemini) session that recorded it
+Decided by the Owner for protein databases on 2026-11-27 at 09:25 JST, in the Antigravity (Gemini) session that recorded it
 (`gemini-collab-20261122/DECISIONS.md` 48; `remaining-gaps-20261112/DECISIONS.md` OQ-1127), with the words
 「dev 既存の「長さ 0 protein DB の MT abort」の扱い（後続項目）：有効な出力をそのまま残す」 ("keep the valid output as it
-is"). Not taken: a refusal (rule 3) of the searches where NCBI aborts.
+is"). Extended by the Owner to nucleotide databases on 2026-11-28 at 14:04 JST (`qbatch-20261128/ANSWERS.md`,
+`remaining-gaps-20261112/D/d2/Q-DBA0-NT.md`), choosing 「A protein と同じく残す（推奨）」 — 「例外 36 を塩基にも広げる（文書と試験だけ、コード変更なし）」.
+Not taken: a refusal (rule 3) of the searches where NCBI aborts.
 
-36. **A protein database with a sequence of length 0, searched at more than one thread (Owner
-    2026-11-27 09:25 JST, Q-DBA0-MT=KEEP, version 1.125).** At `-num_threads` 2 or more NCBI BLAST+
+36. **A protein or nucleotide database with a sequence of length 0, searched at more than one thread
+    (Owner 2026-11-27 09:25 JST, Q-DBA0-MT=KEEP, version 1.125; extended to nucleotide databases by
+    Owner 2026-11-28 14:04 JST, Q-DBA0-NT=A, version 1.136).** At `-num_threads` 2 or more NCBI BLAST+
     2.17.0 reads the database through one buffer per thread. `GetSequence` checks a sequence out of the
     thread's buffer (`CSeqDBImpl::x_GetSeqBuffer`, NCBI reference (598d8ae6):
     c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:667-681). For a length of 0 the search's reader
@@ -5541,21 +5589,31 @@ is"). Not taken: a refusal (rule 3) of the searches where NCBI aborts.
     c++/src/algo/blast/api/seqsrc_seqdb.cpp:378), the engine goes on to the next sequence (NCBI
     reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1427), and the thread's next fill
     of its buffer throws `Sequence not returned.` (NCBI reference (598d8ae6):
-    c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:656-661). In our runs `blastp` (gapped and
-    `-ungapped`), `blastx` and `psiblast` at 2, 4 and 8 threads stopped in each of 3 runs on each of 8
-    databases: the sequence of length 0 first, in the middle or last of one volume of 2, 3 or 300
-    sequences, or in the first, the last or the middle volume of an alias of 2 or 3 volumes. Each printed
-    `BLAST engine error: Database memory map file error` (`psiblast`: `BLAST Database error: Sequence
-    not returned.`), then ended on the uncaught `CSeqDBException` with SIGABRT (exit 134) and no output.
-    At 1 thread each search finished with exit 0. LOSAT skips a sequence of length 0 at every thread
-    count, as NCBI does at 1 thread (`seqdb::Volume::read_protein_search_block`), and prints NCBI's
-    `-num_threads 1` output at any thread count, with no warning and no refusal. Evidence:
-    [`docs/evidence/zero_length_protein_mt/`](../evidence/zero_length_protein_mt/README.md) (the probe
-    and its rows, NCBI BLAST+ 2.17.0). Fixture rows: `LOSAT/tests/fixtures/zero_length_mt/` holds
-    NCBI's `-num_threads 1` output of `blastp`, `blastp -ungapped`, `blastx`, `blastx -ungapped` and
-    `psiblast` on `dba0` (a volume whose one sequence has length 0, then a volume of one sequence); the
-    test `a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count`
-    (`LOSAT/tests/protein_db_32bit_lengths.rs`) runs them at 1, 2 and 4 threads against those bytes.
+    c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:656-661). In our runs:
+    - Protein databases: `blastp` (gapped and `-ungapped`), `blastx` and `psiblast` at 2, 4 and 8
+      threads stopped in each of 3 runs on each of 8 databases (288/288): the sequence of length 0
+      first, in the middle or last of one volume of 2, 3 or 300 sequences, or in the first, the last
+      or the middle volume of an alias of 2 or 3 volumes. Each printed `BLAST engine error: Database
+      memory map file error` (`psiblast`: `BLAST Database error: Sequence not returned.`), then ended
+      on the uncaught `CSeqDBException` with SIGABRT (exit 134) and no output.
+    - Nucleotide databases: `blastn` (default megablast and `-task blastn`), `tblastn` and `tblastx`
+      at 2, 4 and 8 threads stopped in each of 3 runs on both `na_0s` (an alias of a length-0 volume
+      followed by a normal volume) and `ns_mid` (a single volume of 3 sequences with OID 1 of length
+      0) (72/72), printing `BLAST engine error: Database memory map file error` and ending with
+      SIGABRT (exit 134) and no output.
+    At 1 thread each search finished with exit 0. NCBI `makeblastdb` does not write length-0 sequences
+    (it drops empty records); such databases occur only when built or rewritten by other tools. LOSAT
+    skips a sequence of length 0 at every thread count, as NCBI does at 1 thread
+    (`seqdb::Volume::read_protein_search_block`, `seqdb::Volume::read_nucleotide_search_block_mt`),
+    and prints NCBI's `-num_threads 1` output at any thread count, with no warning and no refusal.
+    Evidence: [`docs/evidence/zero_length_protein_mt/`](../evidence/zero_length_protein_mt/README.md)
+    (the probe and its rows, NCBI BLAST+ 2.17.0). Fixture rows: `LOSAT/tests/fixtures/zero_length_mt/`
+    holds NCBI's `-num_threads 1` output of `blastp`, `blastp -ungapped`, `blastx`, `blastx -ungapped`
+    and `psiblast` on `dba0`, and `blastn` (megablast and `-task blastn`), `tblastn` and `tblastx` on
+    `na_0s` and `ns_mid`; the tests
+    `a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count` and
+    `a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count`
+    (`LOSAT/tests/protein_db_32bit_lengths.rs`) run them at 1, 2 and 4 threads against those bytes.
 
 ## Approved exception 37 (DELTABLAST `-query_loc`, a range whose domain hits NCBI writes past its alignment, version 1.134)
 
@@ -5630,6 +5688,87 @@ NCBI writes past its array.
     with the range (`a_batch_of_ranges_keeps_each_querys_placement`). Code:
     `rps_search::cdd_input::build_msa`.
 
+## Approved exception 38 (an alias `FIRST_OID`/`LAST_OID` range searched at more than one thread, version 1.136)
+
+Decided by the Owner on 2026-11-28 at 14:04 JST (`qbatch-20261128/ANSWERS.md`,
+`remaining-gaps-20261112/D/d2/Q-D2-PASTEND.md`), choosing 「A 範囲の正しい結果（推奨）」 —
+「落ちる所は再現せず、承認済みの例外を 1 つ足す（範囲の終わりの壊れも同じ形にそろえる）」. Not taken: (B) modelling
+NCBI's process-wide atlas state to refuse only the crashes; (C) refusing every search whose reachable
+past-range-end OIDs contain damage.
+
+38. **An alias `FIRST_OID`/`LAST_OID` range searched at more than one thread where NCBI's scan reads
+    at or past the range end (Owner 2026-11-28 14:04 JST, Q-D2-PASTEND=A, version 1.136).** When a
+    top-level alias file restricts a database solely by `FIRST_OID`/`LAST_OID` to an iteration range
+    `[begin, end)` (`m_RestrictBegin..m_RestrictEnd`), NCBI BLAST+ 2.17.0 at `-num_threads` 2 or more
+    fills each thread's sequence buffer in `CSeqDBImpl::x_FillSeqBuffer` (NCBI reference (598d8ae6):
+    `c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:684-710`):
+    - The loop calls `vol->GetSequence(vol_oid++, &seq)` before comparing `vol_oid < m_RestrictEnd`,
+      so it always reads the OID at `end` when `end` lies inside a volume.
+    - In any volume after the first, `vol_oid` is volume-relative while `m_RestrictEnd` is a
+      database-wide OID, so the loop reads past `end` up to the volume's end or the chunk's byte
+      budget `min(F, 2^30) / (4 * T) + 1`, where `F` is the largest file size the atlas has seen
+      across the process (alias files, index files, sequence files, masks, headers, caches).
+    When an OID read at or past `end` has a damaged index entry (for example an ambiguity offset
+    pointing past the `.nsq` mapping), NCBI crashes with `SIGSEGV` (`rc=-11`), and whether it crashes
+    depends on process-wide state; at `-num_threads 1` NCBI never reads at or past `end` and finishes
+    with exit 0. LOSAT's multithreaded scan (`seqdb::SeqDb::mt_check_trailing_excluded`) checks only
+    excluded OIDs strictly inside the iteration range (`from_oid..end`) and never reads the OID at
+    `end` or any OID past `end`, in one uniform form for every program that uses the multithreaded
+    scan (`blastn`, `blastp`, `blastx`, and any translated program that adopts it). On such databases
+    LOSAT writes the range's valid result (NCBI's `-num_threads 1` bytes) at every thread count.
+    Inside-range excluded OIDs and databases without an alias range stay exact to NCBI. Fixtures:
+    `n4_ambpast_blastn_range3_t1`/`n4_ambpast_blastn_range3_t4` (single volume, damaged OID at `end`)
+    and `mv3_pastend_{ate,paste}_t{1,2,4}` (multi-volume `mv3db`, `r_head` ending inside `v1`,
+    damaged OID at `end` and past `end`) in `LOSAT/tests/fixtures/blastdbcheck/nonasc_xprog/`, tested
+    in `nonasc_cross_program_parity` and `nonasc_alias_range_past_end_exception_parity`
+    (`LOSAT/tests/blastdbcheck_fixtures.rs`), and unit test
+    `mt_scan_reads_the_excluded_oids_after_the_last_included_one` (`LOSAT/src/seqdb/volume_tests.rs`).
+
+## Approved exception 39 (organism report (`-outfmt 18`) for a database sequence with a definition line without a Seq-id, version 1.137)
+
+Version 1.137, line RG (series D) item `d18once`. Decided by the Owner on 2026-11-28 at 14:04 JST
+(`qbatch-20261128/ANSWERS.md` Q-D1c1cb-18; `remaining-gaps-20261112/DECISIONS.md` OQ-1128-1), with
+the words 「subject ごとに 1 回（推奨）」, whose option text read 「最初の HSP で 1 回だけ書く（NCBI の印が働いた時の出力）。新しい承認済み例外、違いは outfmt 18 で HSP 2 個以上 + Seq-id の無い行がある subject だけ。」
+("write once, at the first HSP — NCBI's output when its mark works; new approved exception; differs
+only in outfmt 18 for a subject with 2+ HSPs and a definition line without a Seq-id"). Not taken
+(`remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §4.3): option A (reproducing NCBI's per-HSP
+duplication) and option C (formatting lineless definition lines without `catch` fallbacks across
+every output format).
+
+39. **Organism report (`-outfmt 18`) for a database sequence with a definition line without a
+    Seq-id.** In `CTaxFormat::x_InitTaxInfoMap` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:987-1035), NCBI BLAST+ 2.17.0 skips consecutive
+    HSPs of one subject by updating `previousId` after walking the sequence's definition lines. For
+    each definition line, `x_FillTaxDispParams` (NCBI reference (598d8ae6):
+    c++/src/objtools/align_format/taxFormat.cpp:944-947) passes the line's `WorstRank`-best Seq-id
+    to `MatchSeqInSeqList` before checking any positive id list; for a definition line without a
+    Seq-id (only a hand-edited database has one; `makeblastdb` and `makeprofiledb` write none) that
+    id is null and throws `CCoreException::eNullPtr`. Each line before the lineless one was already
+    added to the report's map, and the `catch` handler continues to the next HSP before setting
+    `previousId` (NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034).
+    For a sequence with one HSP, or whose first definition line lacks a Seq-id (no row added), the
+    skipped mark has no effect. For a sequence with two or more HSPs and one or more id-bearing
+    lines before a lineless line, NCBI repeats those rows once per HSP, each with that HSP's bit
+    score and E-value (for example three times for `x1` OID 6 in `blastp` and ten times for `pn`
+    OID 1 in `tblastx`, `remaining-gaps-20261112/D/SURVEY_D1c1cb.md` §1.9). LOSAT stops each
+    subject's walk before the first definition line without a Seq-id
+    (`ParsedSubject::tax_deflines`, before filtering by a positive id list, matching
+    `x_FillTaxDispParams`) and marks the subject shown after its first HSP, writing those rows once
+    per subject with its first HSP's bit score and E-value in both text and `-html` output across
+    every search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`,
+    `deltablast`, `rpsblast`, `rpstblastn`) and the library/Web path. Where a subject has one HSP
+    or a lineless first line, LOSAT's bytes equal NCBI BLAST+ 2.17.0's (`db.il.bp.x1.q3.18`,
+    `db.il.bp.x1.q4.18`, `db.il.bn.pn.qa.18`, `db.il.tbn.pn.qa.18`, `db.il.rps.ln.b.q102.18`).
+    Where a subject has two or more HSPs, LOSAT's bytes equal NCBI BLAST+ 2.17.0's run of the same
+    command with `-max_hsps 1`, which leaves each subject's first HSP intact (`ncbi-near` rows
+    `db.il.bp.x1.q1.18`, `db.il.bp.x1.q1.h18`, `db.il.bp.x1.q6.18`, `db.il.bx.ln.q1.18`,
+    `db.il.tbx.pn.qa.18`, `db.il.ps.x1.q1.18`, `db.il.rps.ln.txa.q101d.18`,
+    `db.il.rtbn.ln.txa.q101.18`). Unit tests:
+    `the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal`
+    (`LOSAT/src/report/db_subject_tests.rs`),
+    `a_subject_with_a_line_without_a_seq_id_gives_its_rows_once`
+    (`LOSAT/src/report/tax_report_tests.rs`).
+
 ## Explicit rejections of deterministic results (rule 2, version 1.10)
 
 On a database with parsed Seq-ids NCBI gives these results without failing, and they look wrong
@@ -5657,12 +5796,47 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
 - A reported sequence with the id, or the display id of its description line (outfmt 0 to 4 of
   BLASTP, PSIBLAST and RPSBLAST, 1 to 4 of BLASTN and TBLASTN since version 1.28, of BLASTX and
   TBLASTX since version 1.39), of a query read with `-parse_deflines` in the query batch that
-  reports it (with outfmt 5, in any batch), and in outfmt 1 to 4 of BLASTP, BLASTN, BLASTX, TBLASTN
-  and TBLASTX with the id or display id `lcl|Query_N` of a query read without it (TBLASTN's merge
-  then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's and
-  TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
-  `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`): NCBI shows the query's title and letters for the
-  id (its second lookup, by the display id, the query's title in that line).
+  reports it (with outfmt 5, in any batch), and with the id `lcl|Query_N` of a query read without
+  it (any letter case) or the id of a PSSM query (`-in_pssm`) in the formats that show that query
+  in its place (version 1.135, line RG item X7-1, which widened outfmt 1 to 4 of BLASTP, BLASTN,
+  BLASTX, TBLASTN and TBLASTX to every program with `-db`, `deltablast`, `rpsblast` and `rpstblastn` included):
+  as the Seq-align id in outfmt 0 to 5 and 13 to 16 (with outfmt 5, whose scope NCBI keeps for
+  the run, also the id of a later batch's query, which NCBI then searches as the database
+  sequence, probe `b1.bp.q2x.f5`), in the tables (outfmt 6, 7, 10 and 20) whose fields show what
+  NCBI finds by that id (its ids and titles; its own id, `sseqid`, `sacc` and `saccver`, the
+  default fields among them, where the sequence's id is not the query's byte for byte, as NCBI's
+  scope finds a local id in any letter case: `lcl|query_1` shows as `Query_1`; TBLASTN's
+  `sstrand`, `N/A` for the protein query; its length where the found query's is not the
+  sequence's, and so TBLASTN's and TBLASTX's frames of an HSP on the sequence's minus strand
+  where the alignment block opens, which NCBI takes from that length; its letters, the default fields outside BLASTN among them, where the found query's
+  letters differ from the sequence's over an HSP or an HSP passes its end, a protein's `X` and a
+  gap line's letters counting as letters; `staxid` of a sequence with a taxid and, with a taxonomy
+  database found, its taxonomy names), in the organism report
+  (outfmt 18) of a sequence with a taxid when a taxonomy database is found, in SAM (17) where the
+  found query's length is not the sequence's or, with `SQ` without `SR`, its letters differ over
+  an HSP (rows `db.x7.bn.tail.f17*`), in psiblast's and deltablast's PSSM of the next round or of
+  `-save_pssm_after_last_round` where its letters differ over an HSP, in deltablast's
+  `-show_domain_hits` domain sections (including `-num_iterations` other than `1` with `-outfmt 11`,
+  where NCBI formats domain results as pairwise; one-round `-outfmt 11` skips them; rows
+  `db.x7.dl.sh.*`) and under `-query_loc` (comparing against the whole input record held in NCBI's
+  scope, rows `db.x7.dl.ql.*`), and where the run's loads of
+  a sequence with a taxid write texts of a damaged taxonomy database (NCBI loads nothing of the
+  sequence, row `db.x7.bp.tax.badmagic.reject`); as the display id in outfmt 0 to 4 (TBLASTN's
+  merge then reads the protein query's letters as nucleotides, probe `tn.t3b.d.qid.f1`; BLASTX's
+  and TBLASTX's merges of the query's rows with the sequence's throw, exit 255, probes
+  `bx.t3c.d.qid.f1`, `tx.t3c.d.qid.f1`, as BLASTX's and RPSTBLASTN's tables of a field of the
+  alignment): NCBI shows the query's title and letters for the id (its second lookup, by the
+  display id, the query's title in that line). The Seq-annots (outfmt 8, 9, 11 and 12), SAM where
+  the found query has the sequence's length (and with `SQ` without `SR` its letters over the
+  HSPs), the tables of fields that read nothing of the sequence, or only its id, letters and
+  length where the found query has them (a database copy of the query with the query's id, or the
+  query with more letters after it: NCBI reads the same id and letters over the HSPs, rows
+  `db.x7.bp.qid.same.*`, `db.x7.bp.tail.*`, `db.x7.bp.qidx.same.f6`), and the organism report of
+  a sequence without a taxid, or without a taxonomy database, are NCBI's bytes. Every program
+  refuses after the reports of the query batches before (review 1 of line RG item X7-1, S5, and
+  review 2, S4), and psiblast's and deltablast's rounds refuse a difference of the next PSSM alone
+  after the round's report (deltablast's one-round `-save_pssm_after_last_round` after its batch's
+  reports, psiblast's one-round `-save_pssm_after_last_round` at its batch).
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by version 1.120 (line RG-KB item 9(b), Owner-delegated: `psiblast`, `rpsblast`
   and `rpstblastn`; a format other than `-outfmt` 8, 9, 11 and 12, or 8, 9 and 12 with

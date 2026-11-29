@@ -296,6 +296,8 @@ export interface WrittenFile {
  */
 export class RunDirectory {
   private files: readonly DirectoryFile[] = [];
+  /** The `BLASTDB` of the run (`open`; EngineRunRequest.blastdb), folders of the directory; none for most runs. */
+  private searchFolders: string | undefined;
   /** Whether a run may make, change and remove names (a tool's run; `open`). */
   private writable = false;
   /** The files, those of the list first (in its order), then those that the run made. */
@@ -338,6 +340,14 @@ export class RunDirectory {
     return this.files;
   }
 
+  /**
+   * The `BLASTDB` of the run whose files the directory holds (`open`), which the engine's environment has for that run
+   * (wasi.ts `environment`; docs/web/abi_v2.md §3); undefined when the run's command sets none, and between runs.
+   */
+  get blastdb(): string | undefined {
+    return this.searchFolders;
+  }
+
   /** The bytes of the user's files that this thread keeps from its reads (`readBase`; at most KEEP_BYTES). */
   get keptBytes(): number {
     return this.keptTotal;
@@ -354,14 +364,15 @@ export class RunDirectory {
    * Gives the directory the files of a run, and ends the descriptors and drops the files that an earlier run left (the
    * Engine worker, before a run's first call into the instance, while no thread of the instance runs). Two files of
    * one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
-   * serial one) may have.
+   * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
    */
-  open(files: readonly DirectoryFile[], options: { readonly writable?: boolean } = {}): void {
+  open(files: readonly DirectoryFile[], options: { readonly writable?: boolean; readonly blastdb?: string } = {}): void {
     const writable = options.writable === true;
     if (writable && typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
     this.take(files);
+    this.searchFolders = options.blastdb;
     this.writable = writable;
     this.slots.fill(0);
     this.positions.fill(0n);

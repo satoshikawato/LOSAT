@@ -3202,6 +3202,45 @@ pub fn sync_report() -> std::io::Result<()> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264
+/// The run waits here: a query batch's search starts, after the batch is read and its search
+/// strategy request is made. NCBI makes every write of its own at once (its only buffers are the
+/// streams'), and nothing during a search, so what is on the devices while it searches is what it
+/// wrote before: the batch's posts made before the search (`posts`: the reader's messages of the
+/// batch's records, the posts of the bytes NCBI's stream replaced in the request, and the
+/// request's mark, which writes the requests through the batch to the strategy file,
+/// `StrategyExport::release_through`), each to `diagnostics` (a whole post also a message of the
+/// archive `archive`), and the report's writes so far (`sync_report`); what NCBI's buffer holds
+/// stays held. Between two such points LOSAT may make NCBI's writes later and together
+/// (`Site::defers`): nothing observes them there. A stream of a library caller or of LOSAT Web is
+/// handed over at the run's end: there is nothing to make (`tied_report`).
+pub fn before_wait(
+    posts: &crate::report::diag_log::Posts,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> std::io::Result<()> {
+    posts.write(diagnostics, archive)?;
+    sync_report()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+/// The run waits here too: it reads its query input, which may block (a pipe or a FIFO that its
+/// writer has not filled yet), before its first batch and before each next one. NCBI's prolog is
+/// written before the first read (`IsIStreamEmpty` answers at once for a pipe: it has no
+/// position) and each batch's report before the next batch is read: those writes are made now
+/// (`sync_report`), as at `before_wait`. `-query -` is `cin` (`from_cin`), which is tied to
+/// `cout`: each of its reads makes `cout` write what it holds first, so a report on standard
+/// output is written whole there (observed: 343 B of blastx's outfmt 0 prolog before the first
+/// read of a pipe, where `-out` has 17 B), as at a post (`tie_standard_output`).
+pub fn before_read(from_cin: bool) -> std::io::Result<()> {
+    match from_cin {
+        true => tie_standard_output(),
+        false => sync_report(),
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6695-6696
 /// NCBI's `cerr` (unbuffered, tied to `cout`) as NCBI BLAST+ 2.17.0's Linux build treats a write
 /// that fails (observed: standard error on `/dev/full`, in a file at its size limit, or a pipe

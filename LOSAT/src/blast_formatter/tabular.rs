@@ -2063,9 +2063,10 @@ impl<'p> PrePass<'p, '_, '_> {
             let mut reached = 0;
             let read = row_reads(&plan, &ctx, &mut self.buffers, |row, plus, from, to| {
                 reached = row;
-                vectors
-                    .read(scope, row, plus, from, to)
-                    .map_err(|(error, key)| LetterError::Read(error, key))
+                vectors.read(scope, row, plus, from, to).map_err(|end| {
+                    let (error, key) = *end;
+                    LetterError::Read(error, key)
+                })
             });
             // `CAlnVec`'s vector of a row makes its Bioseq's sequence map.
             for key in vectors.made() {
@@ -2275,7 +2276,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
 
     /// `GetSeqString` of row `row` (0 the query, 1 the subject; on the plus strand where `plus`)
     /// from `from` to `to`; none for a row of no Bioseq of the request. The end of the read, with
-    /// the row's Bioseq.
+    /// the row's Bioseq (boxed: the end is rare, and the pair is large).
     fn read(
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
@@ -2283,7 +2284,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
         plus: bool,
         from: u32,
         to: u32,
-    ) -> std::result::Result<(), (RenderError, BioseqKey)> {
+    ) -> std::result::Result<(), Box<(RenderError, BioseqKey)>> {
         let Some(key) = self.keys[row] else {
             return Ok(());
         };
@@ -2291,10 +2292,12 @@ impl<'m, 'r> RowVectors<'m, 'r> {
             Some(vector) => vector,
             vector @ None => match self.maps.map(row) {
                 Some(map) => vector.insert(RowVector::new(map, plus)),
-                None => return Err((self.maps.error(row, scope), key)),
+                None => return Err(Box::new((self.maps.error(row, scope), key))),
             },
         };
-        vector.read(from, to).map_err(|error| (error, key))
+        vector
+            .read(from, to)
+            .map_err(|error| Box::new((error, key)))
     }
 
     /// The Bioseqs whose vector a read made (each makes its Bioseq's sequence map).
@@ -2737,7 +2740,10 @@ impl<'r> LetterCache<'r> {
         for key in vectors.made() {
             made.make(key);
         }
-        read.map_err(|(error, key)| letter_end(error, key.what()))
+        read.map_err(|end| {
+            let (error, key) = *end;
+            letter_end(error, key.what())
+        })
     }
 
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the

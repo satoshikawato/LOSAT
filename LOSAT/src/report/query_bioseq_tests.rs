@@ -13,12 +13,15 @@ fn believed(text: &str) -> BelievedIds {
     )
 }
 
-fn keys(text: &str) -> Vec<u64> {
+fn keys(text: &str) -> crate::seqid::relation::ReportedKeys {
     let mut keys = Vec::new();
     for id in &believed(text).ids {
         crate::seqid::defline_set::scope_keys(id, &mut keys);
     }
-    keys
+    crate::seqid::relation::ReportedKeys {
+        own: keys,
+        ..Default::default()
+    }
 }
 
 /// The run's searched queries `records` (ids, title, length) as `QueryBioseqs::note` reads them.
@@ -99,7 +102,10 @@ fn a_pdb_query_holds_the_chains_of_its_handle() {
     seen.note(
         0,
         3,
-        &chain_321_keys,
+        &crate::seqid::relation::ReportedKeys {
+            own: chain_321_keys,
+            ..Default::default()
+        },
         0..usize::MAX,
         0..usize::MAX,
         records(&queries),
@@ -595,8 +601,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
 
 #[test]
 fn a_generated_number_is_a_local_query_id_in_any_case() {
-    let number =
-        |text: &str| crate::blastinput::query_batch::generated_number(&believed(text).ids[0]);
+    let number = |text: &str| crate::seqid::relation::generated_number(&believed(text).ids[0]);
     assert_eq!(number("lcl|Query_1"), Some(1));
     assert_eq!(number("lcl|query_27"), Some(27));
     assert_eq!(number("lcl|QUERY_3"), Some(3));
@@ -609,8 +614,8 @@ fn a_generated_number_is_a_local_query_id_in_any_case() {
 
 #[test]
 fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
-    use crate::blastinput::query_batch::{GeneratedQueries, QueryScope};
-    let make = || QueryScope::of_generated_ids(["Query_1", "Query_2"]);
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    let make = || index_of_generated_ids(["Query_1", "Query_2"]);
     let batch = GeneratedQueries::new(&make, None);
     assert!(batch.finds(&subject("lcl|Query_2")));
     assert!(batch.finds(&subject("lcl|query_1")));
@@ -636,8 +641,8 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
 /// "pQg4 zQg4" -query gq_hq.faa`, rows `db.hr2.*.gmi.*`).
 #[test]
 fn a_generated_id_find_is_noted_for_the_holders() {
-    use crate::blastinput::query_batch::{GeneratedQueries, QueryScope};
-    let make = || QueryScope::of_generated_ids(["Query_2"]);
+    use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
+    let make = || index_of_generated_ids(["Query_2"]);
     let batch = GeneratedQueries::new(&make, None);
     let mut seen = QueryBioseqs::default();
     assert!(seen.is_empty());

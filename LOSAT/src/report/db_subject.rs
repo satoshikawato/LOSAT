@@ -87,25 +87,10 @@ pub struct ParsedSubject {
     use_this_seqid: Vec<Vec<u8>>,
     /// `tabular_saccver`, kept for the reports of later query batches.
     saccver: std::sync::OnceLock<Option<std::sync::Arc<[u8]>>>,
-    /// `query_scope_keys`, made at the first report that asks.
-    query_scope_keys: std::sync::OnceLock<QueryScopeKeys>,
+    /// `reported_keys`, made at the first report that asks.
+    reported_keys: std::sync::OnceLock<crate::seqid::relation::ReportedKeys>,
     /// `skipped_id`, made at the first line that asks.
     skipped_id: std::sync::OnceLock<Vec<u8>>,
-}
-
-/// The keys by which NCBI's scope finds a query for the Seq-align id of a reported database
-/// sequence (`ParsedSubject::query_scope_keys`; `common::database::refuse_id_of_a_query`), and
-/// for its display id, by which the description table looks its title up again
-/// (`common::database::refuse_display_id_of_a_query`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct QueryScopeKeys {
-    /// Its own keys (`defline_set::scope_keys`).
-    pub own: Vec<u64>,
-    /// The keys of the ids that it matches weakly (`id_scope::weak_keys`).
-    pub weak: Vec<u64>,
-    /// The keys of the display id (`ParsedSubject::display_id`) and of the ids that it matches
-    /// weakly, as `own` and `weak` of the Seq-align id: the same lookup of NCBI's scope.
-    pub display: Vec<u64>,
 }
 
 /// The `use_this_seqid` strings of a database subject, `subject` when it has parsed Seq-ids: a
@@ -4063,7 +4048,7 @@ impl ParsedSubject {
             local_record: false,
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         })
     }
@@ -4104,7 +4089,7 @@ impl ParsedSubject {
             local_record: false,
             use_this_seqid: holder.use_this_seqid.clone(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         })
     }
@@ -4183,7 +4168,7 @@ impl ParsedSubject {
             local_record: ids.subject_local(),
             use_this_seqid: Vec::new(),
             saccver: std::sync::OnceLock::new(),
-            query_scope_keys: std::sync::OnceLock::new(),
+            reported_keys: std::sync::OnceLock::new(),
             skipped_id: std::sync::OnceLock::new(),
         }
     }
@@ -5134,8 +5119,9 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297
     /// Whether NCBI's scope finds a query Bioseq of `scope` (the query scope at a batch's
     /// prefetch, made where asked) for this subject's Seq-align id before it calls the BLAST
-    /// database data loader, where that changes what NCBI does: a query holds the id
-    /// (`QueryScopeKeys::own`; `-parse_deflines`) and the data loader's load of it gives no Bioseq
+    /// database data loader, where that changes what NCBI does: the scope finds a query for the id,
+    /// by the id itself or weakly (`seqid::relation::QueryIndex::found`, the one answer that the
+    /// record writers and `common::database::stop_lookup_unsure` ask too) and the data loader's load of it gives no Bioseq
     /// or throws at the build of one (`scope_finds_none`, `load_throws`,
     /// `GivenBuild::Throws`; line RG-KB item 12, line DBID pfoff-9). Such a subject is
     /// neither loaded nor looked up at the prefetch: it stops nothing, and nothing of it is read
@@ -5144,12 +5130,12 @@ impl ParsedSubject {
     /// psiblast's traceback lists, BLASTX's reported subjects). Another subject whose id a query
     /// holds is refused before (`common::database::refuse_id_of_a_query`), and a stopping lookup
     /// that a query may take is `common::database::stop_lookup_unsure`'s.
-    pub fn hidden_by_query<'s>(
+    pub(crate) fn hidden_by_query<'s>(
         &self,
-        scope: impl FnOnce() -> &'s crate::blastinput::query_batch::QueryScope,
+        scope: impl FnOnce() -> &'s crate::seqid::relation::QueryIndex,
     ) -> bool {
         (self.load_throws || self.scope_finds_none || self.bioseq_load_throws())
-            && scope().has_key(&self.query_scope_keys().own)
+            && scope().found(self.reported_keys()).is_some()
     }
 
     /// LOSAT's words for why NCBI's prefetch stops at this subject ([`ParsedSubject::prefetch_stops`]),
@@ -5492,20 +5478,11 @@ impl ParsedSubject {
         self.alignment_id.gi().unwrap_or(0)
     }
 
-    /// The keys of the ids of queries that NCBI's scope would show for this sequence
-    /// (`QueryScopeKeys`), made once.
-    pub fn query_scope_keys(&self) -> &QueryScopeKeys {
-        self.query_scope_keys.get_or_init(|| {
-            let mut own = Vec::new();
-            scope_keys(self, &mut own);
-            let mut weak = Vec::new();
-            crate::seqid::id_scope::weak_keys(&self.alignment_id, &mut weak);
-            let mut display = Vec::new();
-            if let Some(id) = self.display_id() {
-                crate::seqid::defline_set::scope_keys(id, &mut display);
-                crate::seqid::id_scope::weak_keys(id, &mut display);
-            }
-            QueryScopeKeys { own, weak, display }
+    /// The keys by which NCBI's scope looks this sequence up among the queries of its scope
+    /// (`seqid::relation::ReportedKeys` of the Seq-align id and the display id), made once.
+    pub(crate) fn reported_keys(&self) -> &crate::seqid::relation::ReportedKeys {
+        self.reported_keys.get_or_init(|| {
+            crate::seqid::relation::ReportedKeys::of(&self.alignment_id, self.display_id())
         })
     }
 

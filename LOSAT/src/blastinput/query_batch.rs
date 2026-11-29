@@ -306,12 +306,16 @@ impl BatchCount {
     }
 }
 
-/// The ids of the query records of one scope (`QueryScopes`): the keys of each id
-/// (`seqid::defline_set::scope_keys`, and `id_scope::kind_keys`, by which an id that matches it
-/// weakly finds it; for generated ids also `spelling_key`) and their forms (`forms`).
+/// The ids of the query records of one scope (`QueryScopes`) as NCBI's reader meets them: the
+/// keys of each id (`seqid::defline_set::scope_keys`, and `id_scope::kind_keys`) and their forms
+/// (`forms`). What the scope finds for a reported sequence is asked of `index`
+/// (`seqid::relation::QueryIndex`, the one owner of that answer), which `QueryScopes` fills with
+/// the same ids.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueryScope {
     keys: std::collections::HashSet<u64>,
+    /// The scope's records (by their number in the scope) as NCBI's scope finds them.
+    index: crate::seqid::relation::QueryIndex,
     /// The record (its number in the scope, `records`) that is first in the scope with each key
     /// of `scope_keys`, and the letters of the whole record (`add`), by which NCBI's reader counts
     /// a later record with that id (`Meets::Repeat`).
@@ -321,16 +325,6 @@ pub(crate) struct QueryScope {
     /// The forms of the scope's ids (`id_scope::match_form`), by which an earlier id may be one of
     /// a record's in another form (`add_version_form`).
     forms: u8,
-}
-
-/// No NCBI counterpart: the key of a generated local id as a query record spells it, which
-/// `QueryScope::of_generated_ids` keeps among the scope's keys beside those by which the scope
-/// finds the id in any case (`spells`; tagged apart from `seqid::defline_set::match_keys`' keys).
-fn spelling_key(text: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::hash::DefaultHasher::new();
-    [b"spelling".as_slice(), text].hash(&mut hasher);
-    hasher.finish()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:138-170
@@ -383,8 +377,8 @@ impl QueryScope {
             return Err(refusal);
         }
         // `duplicate_id` keeps the version's kind of two BLASTN queries only. The scope keeps the
-        // `kind_keys` of every id, as `add_ids` does: by them a database sequence's id that matches
-        // a query weakly (`id_scope::weak_keys`) finds it.
+        // `kind_keys` of every id, as `add_ids` does (a database sequence's id that matches a query
+        // weakly, `id_scope::weak_keys`, finds it in `index`).
         let (mut other_form, mut kinds) = (false, Vec::new());
         for id in ids {
             other_form |= self.add_version_form(id);
@@ -462,106 +456,8 @@ impl QueryScope {
         other_form
     }
 
-    /// Adds the ids `ids` of query records (`BelievedIds`), whatever ids the scope has
-    /// (`QueryScopes::with_whole_run`): the keys that `add` keeps of an id (`scope_keys` and
-    /// `kind_keys`), which `has_key` asks.
-    pub(crate) fn add_ids_of<'r>(
-        &mut self,
-        ids: impl IntoIterator<Item = &'r crate::blastinput::fasta_reader::believed::BelievedIds>,
-    ) {
-        for believed in ids {
-            self.add_ids(&believed.ids);
-        }
-    }
-
-    /// The scope of query records read without `-parse_deflines`, by their generated local ids
-    /// `local_ids` (`Query_N`, without `lcl|`; `believed::generated_ids`): the keys that `add_ids_of`
-    /// keeps of such an id (`scope_keys`: a local string id in any case, as NCBI's scope finds
-    /// one), and the key of its spelling (`spelling_key`, which `spells` asks).
-    pub(crate) fn of_generated_ids<'r>(local_ids: impl IntoIterator<Item = &'r str>) -> Self {
-        let mut scope = Self::default();
-        let mut keys = Vec::new();
-        for local_id in local_ids {
-            for id in crate::blastinput::fasta_reader::believed::generated_ids(local_id) {
-                keys.clear();
-                crate::seqid::defline_set::scope_keys(&id, &mut keys);
-                scope.keys.extend(keys.iter().copied());
-            }
-            scope.keys.insert(spelling_key(local_id.as_bytes()));
-        }
-        scope
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the
-    // scope finds a local string id in any case)
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-840, 522-530 (the
-    // subject's ids are those of the Bioseq that the scope finds by the Seq-align id)
-    /// Whether a generated local id of the scope (`of_generated_ids`) is the local string id
-    /// `text` byte for byte (by its `spelling_key`): the reports of a sequence that the scope finds by it show the found
-    /// query's id, which is then the sequence's own (review 2 of line RG item X7-1, B1: a
-    /// sequence `lcl|query_1` shows as `Query_1`).
-    pub(crate) fn spells(&self, text: &[u8]) -> bool {
-        self.keys.contains(&spelling_key(text))
-    }
-
-    /// Whether a query of the scope has an id with one of the keys `keys`.
-    pub(crate) fn has_key(&self, keys: &[u64]) -> bool {
-        keys.iter().any(|key| self.keys.contains(key))
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:364-367
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the
-    // record joins the scope before `x_FastaToSeqLoc` checks its range, 449-452, whose exception
-    // `CBlastInput::GetNextSeqBatch` drops the record for, blast_input.cpp:146-155)
-    /// The scope of the query records `records` as NCBI's reader added them to its scope (each a
-    /// record's local id and the ids that `-parse_deflines` read, `None` without the option): the
-    /// generated local ids (`of_generated_ids`, the reader's `Query_N` of the whole input, which
-    /// the records hold) where the first record has no believed ids, else the ids of the records
-    /// (`add_ids_of`). One owner of the scope of query records: the scopes of the query-anchored
-    /// formats (`AnchoredBatchScopes`) and the scope at a batch's prefetch
-    /// (`common::database::PrefetchQueries`).
-    pub(crate) fn of_shown<'r>(
-        records: impl IntoIterator<
-            Item = (
-                &'r str,
-                Option<&'r crate::blastinput::fasta_reader::believed::BelievedIds>,
-            ),
-        >,
-    ) -> Self {
-        let mut records = records.into_iter().peekable();
-        let generated = records
-            .peek()
-            .is_none_or(|(_, believed)| believed.is_none());
-        if generated {
-            Self::of_generated_ids(records.map(|(local_id, _)| local_id))
-        } else {
-            let mut scope = Self::default();
-            scope.add_ids_of(records.filter_map(|(_, believed)| believed));
-            scope
-        }
-    }
-
-    /// `of_shown` of the query records `records` (`FastaRecord::local_id`, `FastaRecord::believed`).
-    pub(crate) fn of_shown_records(records: &[FastaRecord]) -> Self {
-        Self::of_shown(
-            records
-                .iter()
-                .map(|record| (record.local_id.as_str(), record.believed())),
-        )
-    }
-
-    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:535-537 (c++/src/app/blast/tblastn_app.cpp:
-    // 224-226 likewise)
-    /// The scope of the query of a PSSM (`-in_pssm`), whose Bioseq NCBI adds to its scope with
-    /// its Seq-ids `ids` (the keys that `add_ids_of` keeps of each): its local id too, which the
-    /// record of the PSSM's query shows without `lcl|` (`pssm_search::PsiSearch::query_record`).
-    pub(crate) fn of_bioseq_ids(ids: &[crate::seqid::ParsedSeqId]) -> Self {
-        let mut scope = Self::default();
-        scope.add_ids(ids);
-        scope
-    }
-
-    /// Adds the keys that `add_ids_of` keeps of each of the Seq-ids `ids`. Whether an earlier id
+    /// Adds the keys of each of the Seq-ids `ids` (`scope_keys` and `kind_keys`, as `add` keeps
+    /// them). Whether an earlier id
     /// of the scope may be one of `ids` in another form (`add_version_form`).
     fn add_ids(&mut self, ids: &[crate::seqid::ParsedSeqId]) -> bool {
         let mut keys = Vec::new();
@@ -596,29 +492,96 @@ impl QueryScope {
         self.keys.extend(version_key(id, true));
         other_form
     }
+}
 
-    /// Adds the keys and the forms of the queries of `other`.
-    pub(crate) fn extend(&mut self, other: &QueryScope) {
-        self.keys.extend(other.keys.iter().copied());
-        self.forms |= other.forms;
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:364-367
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the
+// record joins the scope before `x_FastaToSeqLoc` checks its range, 449-452, whose exception
+// `CBlastInput::GetNextSeqBatch` drops the record for, blast_input.cpp:146-155)
+/// The queries `records` as NCBI's reader added them to its scope, as its scope finds them
+/// (`seqid::relation::QueryIndex`; each a record's local id and the ids that `-parse_deflines`
+/// read, `None` without the option, numbered in order): the generated local ids
+/// (`index_of_generated_ids`, the reader's `Query_N` of the whole input, which the records hold)
+/// where the first record has no believed ids, else the ids of the records. One owner of the
+/// scope of query records: the scopes of the query-anchored formats (`AnchoredBatchScopes`), the
+/// scope at a batch's prefetch (`common::database::PrefetchQueries`) and the generated ids of a
+/// batch's check (`GeneratedQueries`).
+pub(crate) fn index_of_shown<'r>(
+    records: impl IntoIterator<Item = (&'r str, Option<&'r BelievedIds>)>,
+) -> crate::seqid::relation::QueryIndex {
+    let mut records = records.into_iter().peekable();
+    let generated = records
+        .peek()
+        .is_none_or(|(_, believed)| believed.is_none());
+    if generated {
+        return index_of_generated_ids(records.map(|(local_id, _)| local_id));
     }
+    let mut index = crate::seqid::relation::QueryIndex::default();
+    for (item, (_, believed)) in records.enumerate() {
+        for id in believed.iter().flat_map(|believed| &believed.ids) {
+            index.add(item, id);
+        }
+    }
+    index
+}
+
+/// `index_of_shown` of the query records `records` (`FastaRecord::local_id`,
+/// `FastaRecord::believed`).
+pub(crate) fn index_of_shown_records(
+    records: &[FastaRecord],
+) -> crate::seqid::relation::QueryIndex {
+    index_of_shown(
+        records
+            .iter()
+            .map(|record| (record.local_id.as_str(), record.believed())),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.hpp:767 (`PHashNocase`: the
+// scope finds a local string id in any case)
+/// The queries of records read without `-parse_deflines`, by their generated local ids
+/// `local_ids` (`Query_N`, without `lcl|`; `believed::generated_ids`), numbered in order: each
+/// found by its local string id in any case, as NCBI's scope finds one, with its spelling
+/// (`QueryIndex::spells`).
+pub(crate) fn index_of_generated_ids<'r>(
+    local_ids: impl IntoIterator<Item = &'r str>,
+) -> crate::seqid::relation::QueryIndex {
+    let mut index = crate::seqid::relation::QueryIndex::default();
+    for (item, local_id) in local_ids.into_iter().enumerate() {
+        for id in crate::blastinput::fasta_reader::believed::generated_ids(local_id) {
+            index.add(item, &id);
+        }
+        index.add_spelling(local_id.as_bytes());
+    }
+    index
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:535-537 (c++/src/app/blast/tblastn_app.cpp:
+// 224-226 likewise)
+/// The query of a PSSM (`-in_pssm`), whose Bioseq NCBI adds to its scope with its Seq-ids `ids`,
+/// as its scope finds it: its local id too, which the record of the PSSM's query shows without
+/// `lcl|` (`pssm_search::PsiSearch::query_record`).
+pub(crate) fn index_of_bioseq_ids(
+    ids: &[crate::seqid::ParsedSeqId],
+) -> crate::seqid::relation::QueryIndex {
+    crate::seqid::relation::QueryIndex::of_shown(ids.iter().map(|id| (0, id)))
 }
 
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
 /// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`), one owner for
 /// BLASTN's and TBLASTN's reports: the scope of each batch (`spans`: the query records, by index,
 /// that NCBI's formatter adds to its scope for the batch's reports) holds the generated local
-/// ids (`QueryScope::of_generated_ids`) of queries read without `-parse_deflines` (`generated`:
+/// ids (`index_of_generated_ids`) of queries read without `-parse_deflines` (`generated`:
 /// the first query has no `believed` ids), or the ids of the queries that the reports show
-/// (`QueryScope::add_ids_of`: `-parse_deflines`, a PSSM query shown with its ids). A batch's scope
+/// (`index_of_shown`: `-parse_deflines`, a PSSM query shown with its ids). A batch's scope
 /// is made where a refusal first asks for it (`of_query`): a report whose sequences no query can
 /// match asks for none.
 pub(crate) struct AnchoredBatchScopes<'r> {
     generated: bool,
     ids: AnchoredIds<'r>,
     spans: Vec<std::ops::Range<usize>>,
-    scopes: Vec<std::cell::OnceCell<QueryScope>>,
-    none: QueryScope,
+    scopes: Vec<std::cell::OnceCell<crate::seqid::relation::QueryIndex>>,
+    none: crate::seqid::relation::QueryIndex,
 }
 
 /// The ids of the query records of `AnchoredBatchScopes`: the records, or their local ids and
@@ -639,7 +602,7 @@ impl<'r> AnchoredBatchScopes<'r> {
 
     /// `new` of the query records whose local ids and `-parse_deflines` Seq-ids are `ids` (BLASTX's
     /// records, which have their own type): a span past the records is cut to them;
-    /// `QueryScope::of_shown` of each (every record is read with `-parse_deflines` or none is).
+    /// `index_of_shown` of each (every record is read with `-parse_deflines` or none is).
     pub(crate) fn of_ids(
         ids: &'r [(&'r str, Option<&'r BelievedIds>)],
         spans: Vec<std::ops::Range<usize>>,
@@ -654,7 +617,7 @@ impl<'r> AnchoredBatchScopes<'r> {
             ids,
             scopes: spans.iter().map(|_| std::cell::OnceCell::new()).collect(),
             spans,
-            none: QueryScope::default(),
+            none: crate::seqid::relation::QueryIndex::default(),
         }
     }
 
@@ -681,19 +644,19 @@ impl<'r> AnchoredBatchScopes<'r> {
 
     /// The scope of the batch that holds the query record `query` (empty past the batches), made
     /// at its first use.
-    pub(crate) fn of_query(&self, query: usize) -> &QueryScope {
+    pub(crate) fn of_query(&self, query: usize) -> &crate::seqid::relation::QueryIndex {
         let Some(batch) = self.spans.iter().position(|span| span.contains(&query)) else {
             return &self.none;
         };
         self.scopes[batch].get_or_init(|| {
             let span = &self.spans[batch];
             match self.ids {
-                AnchoredIds::Records(records) => QueryScope::of_shown(
+                AnchoredIds::Records(records) => index_of_shown(
                     records[span.start.min(records.len())..span.end.min(records.len())]
                         .iter()
                         .map(|record| (record.local_id.as_str(), record.believed())),
                 ),
-                AnchoredIds::Ids(ids) => QueryScope::of_shown(
+                AnchoredIds::Ids(ids) => index_of_shown(
                     ids[span.start.min(ids.len())..span.end.min(ids.len())]
                         .iter()
                         .copied(),
@@ -715,7 +678,7 @@ impl<'r> AnchoredBatchScopes<'r> {
 ///   `believed_queries`), the run's scopes (`QueryScopes`), which hold the ids that the reports
 ///   show.
 /// - `Generated`: otherwise, the local ids of the batch's records (`Query_N`, which the reader
-///   generates, or the local id of a PSSM's query; `QueryScope::of_generated_ids`).
+///   generates, or the local id of a PSSM's query; `index_of_generated_ids`).
 pub(crate) enum BatchQueries<'a> {
     Shown(&'a QueryScopes),
     Generated(GeneratedQueries<'a>),
@@ -725,7 +688,7 @@ impl<'a> BatchQueries<'a> {
     /// `Shown` of `scopes`, else `Generated` of `make` (`GeneratedQueries::new`).
     pub(crate) fn of(
         scopes: Option<&'a QueryScopes>,
-        make: &'a dyn Fn() -> QueryScope,
+        make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
     ) -> Self {
         match scopes {
@@ -766,14 +729,14 @@ impl<'a> BatchQueries<'a> {
 /// which NCBI's kept scope then searches as that sequence (probe `b1.bp.q2x.f5` of line RG item
 /// X7-1, 2026-11-27); LOSAT refuses it as a query of the scope.
 pub(crate) struct GeneratedQueries<'a> {
-    make: &'a dyn Fn() -> QueryScope,
-    scope: std::cell::OnceCell<QueryScope>,
+    make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
+    scope: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
     later: Option<std::ops::Range<usize>>,
 }
 
 impl<'a> GeneratedQueries<'a> {
     pub(crate) fn new(
-        make: &'a dyn Fn() -> QueryScope,
+        make: &'a dyn Fn() -> crate::seqid::relation::QueryIndex,
         later: Option<std::ops::Range<usize>>,
     ) -> Self {
         Self {
@@ -783,55 +746,26 @@ impl<'a> GeneratedQueries<'a> {
         }
     }
 
-    /// The scope of the batch's records, made at its first use.
-    pub(crate) fn scope(&self) -> &QueryScope {
-        self.scope.get_or_init(|| (self.make)())
+    /// The scope of the batch's records with the later batches' numbers (`later`), made at its
+    /// first use.
+    pub(crate) fn scope(&self) -> &crate::seqid::relation::QueryIndex {
+        self.scope
+            .get_or_init(|| (self.make)().with_later(self.later.clone()))
     }
 
     /// Whether the scope finds a query for the reported database sequence `subject` by its
-    /// Seq-align id (`QueryScopeKeys::own`; a local id has no weak keys).
+    /// Seq-align id (`QueryIndex::found`; a generated id is local, and a local id has no weak
+    /// keys).
     pub(crate) fn finds(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
-        if !subject.alignment_id_is_local() {
-            return false;
-        }
-        if self.scope().has_key(&subject.query_scope_keys().own) {
-            return true;
-        }
-        self.later.as_ref().is_some_and(|later| {
-            generated_number(subject.alignment_id()).is_some_and(|number| later.contains(&number))
-        })
+        subject.alignment_id_is_local() && self.scope().found(subject.reported_keys()).is_some()
     }
 
     /// Whether the query that the scope finds for `subject` (`finds`) has the Seq-align id's local
-    /// string byte for byte (`QueryScope::spells`; a later batch's query of outfmt 5 is
+    /// string byte for byte (`QueryIndex::spells`; a later batch's query of outfmt 5 is
     /// `Query_N`): the reports that show the found query's id show the sequence's own there.
     pub(crate) fn spells(&self, subject: &crate::report::db_subject::ParsedSubject) -> bool {
-        let id = subject.alignment_id();
-        let crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(text)) = id else {
-            return false;
-        };
-        self.scope().spells(text)
-            || (text.starts_with(b"Query_")
-                && self.later.as_ref().is_some_and(|later| {
-                    generated_number(id).is_some_and(|number| later.contains(&number))
-                }))
+        self.scope().spells(subject.reported_keys())
     }
-}
-
-/// The number `N` of a local Seq-id `Query_N` as NCBI's scope finds a generated id: a local string
-/// id in any case (`defline_set::scope_keys`), `N` decimal without a leading zero.
-pub(crate) fn generated_number(id: &crate::seqid::ParsedSeqId) -> Option<usize> {
-    let crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(text)) = id else {
-        return None;
-    };
-    let digits = text
-        .get(..6)
-        .filter(|prefix| prefix.eq_ignore_ascii_case(b"query_"))
-        .map(|_| &text[6..])?;
-    if digits.is_empty() || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
-        return None;
-    }
-    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 /// Whether the reports of a search show the ids of its query records `records`: under
@@ -865,7 +799,7 @@ pub(crate) struct QueryScopes {
     starts: Vec<usize>,
     /// The ids of every query of the run, for the reported database sequences where they come
     /// before the batches add theirs (`with_whole_run`).
-    whole_run: Option<QueryScope>,
+    whole_run: Option<crate::seqid::relation::QueryIndex>,
     /// Whether a read before the search added every batch (`read_ahead`).
     read_ahead: bool,
     /// The batches that the search has added, and LOSAT's refusals that a reading before the
@@ -1613,12 +1547,12 @@ impl QueryScopes {
         }
     }
 
-    /// With `QueryScopeSpan::Run`, `whole_run`: the ids of every query of the run (`QueryScope::
-    /// add_ids_of`), which `of_query` gives. A reader that gives the batches one at a time
+    /// With `QueryScopeSpan::Run`, `whole_run`: the ids of every query of the run as NCBI's scope
+    /// finds them, which `of_query` gives. A reader that gives the batches one at a time
     /// (BLASTX's) collects them before the search, where NCBI writes outfmt 5 after the last batch:
     /// its scope then holds every batch's queries for the reported database sequences of the first.
     /// The batches still add theirs, for two queries with one id.
-    pub(crate) fn with_whole_run(mut self, whole_run: QueryScope) -> Self {
+    pub(crate) fn with_whole_run(mut self, whole_run: crate::seqid::relation::QueryIndex) -> Self {
         if self.span == QueryScopeSpan::Run {
             self.whole_run = Some(whole_run);
         }
@@ -1784,6 +1718,9 @@ impl QueryScopes {
                         }
                     }
                 };
+                for id in &believed.ids {
+                    scope.index.add(record.0, id);
+                }
             }
             if is_searched {
                 let id = believed.map(|believed| &believed.best);
@@ -1840,18 +1777,24 @@ impl QueryScopes {
         if self.span != QueryScopeSpan::Run {
             return self;
         }
-        let mut whole_run = QueryScope::default();
-        whole_run.add_ids_of(records.iter().filter_map(FastaRecord::believed));
+        let whole_run = crate::seqid::relation::QueryIndex::of_shown(
+            records
+                .iter()
+                .enumerate()
+                .filter_map(|(item, record)| Some((item, record.believed()?)))
+                .flat_map(|(item, believed)| believed.ids.iter().map(move |id| (item, id))),
+        );
         self.with_whole_run(whole_run)
     }
 
-    /// The scope of the searched query `query` (of the batches added; `whole_run` if set).
-    pub(crate) fn of_query(&self, query: usize) -> &QueryScope {
+    /// The scope of the searched query `query` (of the batches added; `whole_run` if set), as
+    /// NCBI's scope finds its queries for a reported sequence.
+    pub(crate) fn of_query(&self, query: usize) -> &crate::seqid::relation::QueryIndex {
         if let Some(whole_run) = &self.whole_run {
             return whole_run;
         }
         let after = self.starts.partition_point(|&start| start <= query);
-        &self.scopes[after.saturating_sub(1)]
+        &self.scopes[after.saturating_sub(1)].index
     }
 
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
@@ -1890,7 +1833,7 @@ pub(crate) struct QueryScopesFrom<'a> {
 
 impl<'a> QueryScopesFrom<'a> {
     /// The scope of the call's query `query`.
-    pub(crate) fn of_query(&self, query: usize) -> &'a QueryScope {
+    pub(crate) fn of_query(&self, query: usize) -> &'a crate::seqid::relation::QueryIndex {
         self.scopes.of_query(self.first + query)
     }
 

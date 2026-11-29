@@ -13,11 +13,11 @@
 //! here too (lines XT X7-2, RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its
 //! callers.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::defline_set::{scope_keys, upper_part, KEY_PART};
-use super::model::ParsedSeqId;
+use super::model::{ObjectId, ParsedSeqId};
 
 /// For a text Seq-id with a name, the key of its name with its kind (with or without an accession)
 /// and the key of the other kind. NCBI's scope finds `gb|AAA00007.1|NAMEA` by `gb||NAMEA`, though
@@ -164,7 +164,7 @@ pub(crate) const MATCH_FORMS_PDB: u8 = 0b11_1100;
 /// ([`ScopeIndex::finds`]): `defline_set::scope_keys` of each id (the Bioseqs that hold the id
 /// itself: a text Seq-id's accession with its version, so `gb|X.1|` is not `gb|X|`) and
 /// `kind_keys` of each id (the Bioseqs that an id matches weakly, `weak_keys`).
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct ScopeIndex {
     own: HashMap<u64, Vec<usize>>,
     weak: HashMap<u64, Vec<usize>>,
@@ -197,15 +197,39 @@ impl ScopeIndex {
     /// Of several, NCBI takes the better weak match (`IsBetter`) or throws its conflict of TSEs;
     /// the callers refuse them.
     pub(crate) fn finds(&self, id: &ParsedSeqId) -> Vec<usize> {
-        let mut keys = Vec::new();
-        scope_keys(id, &mut keys);
-        let found = Self::found(&self.own, &keys);
-        if !found.is_empty() {
-            return found;
+        let mut own = Vec::new();
+        scope_keys(id, &mut own);
+        // The weak keys are made only where no own key finds a Bioseq (`finds_keys` asks them
+        // then alone).
+        let mut weak = Vec::new();
+        if !own.iter().any(|key| self.own.contains_key(key)) {
+            weak_keys(id, &mut weak);
         }
-        keys.clear();
-        weak_keys(id, &mut keys);
-        Self::found(&self.weak, &keys)
+        self.finds_keys(&own, &weak).0
+    }
+
+    /// `finds` of an id whose own keys (`defline_set::scope_keys`) are `own` and the keys of the
+    /// ids that it matches weakly (`weak_keys`) are `weak`, made once by the caller
+    /// ([`ReportedKeys`]): the Bioseqs found, and whether they are found weakly (no own key finds
+    /// one).
+    pub(crate) fn finds_keys(&self, own: &[u64], weak: &[u64]) -> (Vec<usize>, bool) {
+        let found = Self::found(&self.own, own);
+        if !found.is_empty() {
+            return (found, false);
+        }
+        (Self::found(&self.weak, weak), true)
+    }
+
+    /// Adds the Bioseqs of `other`, each numbered `offset` after its number there (`offset` not
+    /// below a Bioseq of this data source).
+    fn extend(&mut self, other: &ScopeIndex, offset: usize) {
+        for (map, other) in [(&mut self.own, &other.own), (&mut self.weak, &other.weak)] {
+            for (&key, items) in other {
+                for &item in items {
+                    Self::insert(map, &[key], item + offset);
+                }
+            }
+        }
     }
 
     fn found(map: &HashMap<u64, Vec<usize>>, keys: &[u64]) -> Vec<usize> {
@@ -236,3 +260,200 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     weak_keys(id, &mut id_keys);
     held_keys.iter().any(|key| id_keys.contains(key))
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395 (the reader
+// adds each query to its scope, priority 9, before the BLAST database loader, priority 80)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866 (a record writer
+// looks the reported sequence up once, by its Seq-align id)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:432-433, 497-498 (the
+// description lines look the display id up again)
+/// The keys by which NCBI's scope looks a reported sequence up among the queries of its scope
+/// ([`QueryIndex::found`], [`QueryIndex::display_found`]), made once per reported sequence
+/// (`report::db_subject::ParsedSubject::reported_keys`): its Seq-align id's own keys and the keys
+/// of the ids that it matches weakly, its display id's alike (the description lines' second
+/// lookup), and of a local string Seq-align id the number `N` of `lcl|Query_N` and its spelling.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct ReportedKeys {
+    /// The Seq-align id's own keys (`defline_set::scope_keys`).
+    pub(crate) own: Vec<u64>,
+    /// The keys of the ids that the Seq-align id matches weakly ([`weak_keys`]).
+    pub(crate) weak: Vec<u64>,
+    /// The display id's own keys.
+    pub(crate) display: Vec<u64>,
+    /// The keys of the ids that the display id matches weakly.
+    pub(crate) display_weak: Vec<u64>,
+    /// The number `N` of a Seq-align id `lcl|Query_N` in any letter case ([`generated_number`]).
+    pub(crate) generated: Option<usize>,
+    /// The key of the letters of a local string Seq-align id as they are (`spelling_key`).
+    pub(crate) spelling: Option<u64>,
+}
+
+impl ReportedKeys {
+    /// The keys of a reported sequence whose Seq-align id is `alignment` and whose display id (of
+    /// its description line) is `display`.
+    pub(crate) fn of(alignment: &ParsedSeqId, display: Option<&ParsedSeqId>) -> Self {
+        let mut keys = Self::default();
+        scope_keys(alignment, &mut keys.own);
+        weak_keys(alignment, &mut keys.weak);
+        if let Some(display) = display {
+            scope_keys(display, &mut keys.display);
+            weak_keys(display, &mut keys.display_weak);
+        }
+        if let ParsedSeqId::Local(ObjectId::Str(text)) = alignment {
+            keys.generated = generated_number(alignment);
+            keys.spelling = Some(spelling_key(text));
+        }
+        keys
+    }
+}
+
+/// What NCBI's scope finds for a reported sequence's id among the queries of its scope
+/// ([`QueryIndex::found`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// The query `item` (its number in the [`QueryIndex`]), by an id that the scope takes for the
+    /// reported one (`weak`: one that the reported id matches weakly).
+    Query { item: usize, weak: bool },
+    /// Several queries, alike (NCBI takes the better weak match or throws its conflict of TSEs;
+    /// LOSAT refuses them).
+    Several { weak: bool },
+    /// In outfmt 5 where the caller does not have the later records: the generated id of a later
+    /// batch's query, which NCBI's kept scope then searches as the reported sequence (probe
+    /// `b1.bp.q2x.f5` of line RG item X7-1, 2026-11-27).
+    Later,
+}
+
+impl Found {
+    /// Whether the scope finds the query or queries weakly (`Later`: by the id itself).
+    pub(crate) fn weak(self) -> bool {
+        match self {
+            Found::Query { weak, .. } | Found::Several { weak } => weak,
+            Found::Later => false,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
+/// The queries of one scope of NCBI's (a batch's, or in outfmt 5 the run's) as its scope finds
+/// them for a reported sequence (the one owner of that answer, line XT item X7-2a-1): their ids
+/// by their keys ([`ScopeIndex`]; under `-parse_deflines` the ids that the reports show, else the
+/// generated local ids `lcl|Query_N` of the records or a PSSM query's ids), the spellings of the
+/// generated local ids, and the numbers `N` of the later batches' generated ids (`later`).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct QueryIndex {
+    shown: ScopeIndex,
+    /// The number of the next query (`add`).
+    len: usize,
+    spellings: HashSet<u64>,
+    later: Option<std::ops::Range<usize>>,
+}
+
+impl QueryIndex {
+    /// The queries `items` (each its number, not below one before, and an id).
+    pub(crate) fn of_shown<'r>(items: impl IntoIterator<Item = (usize, &'r ParsedSeqId)>) -> Self {
+        let mut index = Self::default();
+        for (item, id) in items {
+            index.add(item, id);
+        }
+        index
+    }
+
+    /// Adds the id `id` of the query `item` (not below a query added before).
+    pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId) {
+        self.shown.add(item, id);
+        self.len = self.len.max(item + 1);
+    }
+
+    /// Adds the letters `text` of a generated local id of a query as its record spells it
+    /// (`spells`).
+    pub(crate) fn add_spelling(&mut self, text: &[u8]) {
+        self.spellings.insert(spelling_key(text));
+    }
+
+    /// These queries with the numbers `N` of the generated ids `Query_N` of the later batches'
+    /// queries `later` (outfmt 5 where the caller does not have their records; `None`: none).
+    pub(crate) fn with_later(self, later: Option<std::ops::Range<usize>>) -> Self {
+        Self { later, ..self }
+    }
+
+    /// Adds the queries of `other`, numbered after these.
+    pub(crate) fn extend(&mut self, other: &QueryIndex) {
+        self.shown.extend(&other.shown, self.len);
+        self.len += other.len;
+        self.spellings.extend(other.spellings.iter().copied());
+    }
+
+    /// What the scope finds among these queries for a reported sequence with the keys `keys` by
+    /// its Seq-align id (the record writers' lookup); `None`: the BLAST database loader answers.
+    pub(crate) fn found(&self, keys: &ReportedKeys) -> Option<Found> {
+        Self::of_items(self.shown.finds_keys(&keys.own, &keys.weak)).or_else(|| {
+            let later = self.later.as_ref()?;
+            keys.generated
+                .filter(|number| later.contains(number))
+                .map(|_| Found::Later)
+        })
+    }
+
+    /// What the scope finds among these queries by the display id of a reported sequence with the
+    /// keys `keys` (the description lines' second lookup).
+    pub(crate) fn display_found(&self, keys: &ReportedKeys) -> Option<Found> {
+        Self::of_items(self.shown.finds_keys(&keys.display, &keys.display_weak))
+    }
+
+    fn of_items((items, weak): (Vec<usize>, bool)) -> Option<Found> {
+        match items[..] {
+            [] => None,
+            [item] => Some(Found::Query { item, weak }),
+            _ => Some(Found::Several { weak }),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:828-840, 522-530 (the
+    // subject's ids are those of the Bioseq that the scope finds by the Seq-align id)
+    /// Whether a generated local id of these queries (`add_spelling`; a later batch's query, whose
+    /// record spells it `Query_N`) has the letters of the local string Seq-align id of a reported
+    /// sequence with the keys `keys` as they are: the reports that show the found query's id show
+    /// the sequence's own there (review 2 of line RG item X7-1, B1: a sequence `lcl|query_1` shows
+    /// as `Query_1`).
+    pub(crate) fn spells(&self, keys: &ReportedKeys) -> bool {
+        let Some(spelling) = keys.spelling else {
+            return false;
+        };
+        self.spellings.contains(&spelling)
+            || keys.generated.is_some_and(|number| {
+                self.later
+                    .as_ref()
+                    .is_some_and(|later| later.contains(&number))
+                    && spelling == spelling_key(format!("Query_{number}").as_bytes())
+            })
+    }
+}
+
+/// The number `N` of a local Seq-id `Query_N` as NCBI's scope finds a generated id: a local string
+/// id in any case (`defline_set::scope_keys`), `N` decimal without a leading zero.
+pub(crate) fn generated_number(id: &ParsedSeqId) -> Option<usize> {
+    let ParsedSeqId::Local(ObjectId::Str(text)) = id else {
+        return None;
+    };
+    let digits = text
+        .get(..6)
+        .filter(|prefix| prefix.eq_ignore_ascii_case(b"query_"))
+        .map(|_| &text[6..])?;
+    if digits.is_empty() || digits[0] == b'0' || !digits.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    std::str::from_utf8(digits).ok()?.parse().ok()
+}
+
+/// No NCBI counterpart: the key of the letters of a local string id as they are, by which
+/// [`QueryIndex::spells`] tells a generated id's spelling (tagged apart from
+/// `defline_set::scope_keys`' keys).
+fn spelling_key(text: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    [b"spelling".as_slice(), text].hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+#[path = "relation_tests.rs"]
+mod tests;

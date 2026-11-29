@@ -90,15 +90,13 @@ fn parsed_records(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
-/// The scope keys of the local id `id`.
-fn local_keys(id: &str) -> Vec<u64> {
+/// The keys of a reported sequence whose Seq-align id is the local id `id`.
+fn local_keys(id: &str) -> crate::seqid::relation::ReportedKeys {
     use crate::seqid::model::{ObjectId, ParsedSeqId};
-    let mut keys = Vec::new();
-    crate::seqid::defline_set::scope_keys(
+    crate::seqid::relation::ReportedKeys::of(
         &ParsedSeqId::Local(ObjectId::Str(id.as_bytes().to_vec())),
-        &mut keys,
-    );
-    keys
+        None,
+    )
 }
 
 // blast_fasta_input.cpp:364-367 and 395, blast_input.cpp:146-155 (review 2 of line DBID
@@ -107,7 +105,7 @@ fn local_keys(id: &str) -> Vec<u64> {
 // `-parse_deflines` the ids of the deflines alone.
 #[test]
 fn the_scope_of_a_batch_holds_its_input_records() {
-    use super::QueryScope;
+    use super::index_of_shown_records;
     let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false);
     let mut source = crate::blastinput::fasta_reader::FastaInputSource::from_bytes(
         b">qa\nACDEFGHIKL\n>qb\nACD\n>qc\nACDEFGHIKL\n",
@@ -126,17 +124,17 @@ fn the_scope_of_a_batch_holds_its_input_records() {
         (1..3, 1..2)
     );
     assert_eq!(cut.records[1].local_id, "Query_3");
-    let second = QueryScope::of_shown_records(&records[batches[1].input.clone()]);
-    assert!(second.has_key(&local_keys("Query_2")));
-    assert!(second.has_key(&local_keys("Query_3")));
-    assert!(!second.has_key(&local_keys("Query_1")));
+    let second = index_of_shown_records(&records[batches[1].input.clone()]);
+    assert!(second.found(&local_keys("Query_2")).is_some());
+    assert!(second.found(&local_keys("Query_3")).is_some());
+    assert!(!second.found(&local_keys("Query_1")).is_some());
     // outfmt 5: the batches before too.
-    let run = QueryScope::of_shown_records(&records[..batches[1].input.end]);
-    assert!(run.has_key(&local_keys("Query_1")));
+    let run = index_of_shown_records(&records[..batches[1].input.end]);
+    assert!(run.found(&local_keys("Query_1")).is_some());
     let believed = parsed_records(b">qa x\nAC\n>qb x\nAC\n");
-    let scope = QueryScope::of_shown_records(&believed);
-    assert!(scope.has_key(&local_keys("qa")) && scope.has_key(&local_keys("qb")));
-    assert!(!scope.has_key(&local_keys("Query_1")));
+    let scope = index_of_shown_records(&believed);
+    assert!(scope.found(&local_keys("qa")).is_some() && scope.found(&local_keys("qb")).is_some());
+    assert!(!scope.found(&local_keys("Query_1")).is_some());
 }
 
 // seq_id_tree.cpp:1385-1390 and 1480-1487 (line RG-XT probe x72l, cells a_pird/a_gbqd): a
@@ -144,8 +142,9 @@ fn the_scope_of_a_batch_holds_its_input_records() {
 // `sp||KCPIR7` (a release); a batch's scope keeps those keys as the scope of shown records does.
 #[test]
 fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
-    use super::{QueryScope, QueryScopeSpan, QueryScopes};
+    use super::{index_of_shown_records, QueryScopeSpan, QueryScopes};
     use crate::seqid::model::{ParsedSeqId, TextseqId};
+    use crate::seqid::relation::{Found, ReportedKeys};
     let pir = ParsedSeqId::Pir(TextseqId {
         name: None,
         accession: Some(b"KCPIR7".to_vec()),
@@ -154,13 +153,21 @@ fn a_batch_scope_keeps_the_keys_that_a_weak_id_finds() {
     });
     let mut weak = Vec::new();
     crate::seqid::id_scope::weak_keys(&pir, &mut weak);
+    let keys = ReportedKeys {
+        weak,
+        ..ReportedKeys::default()
+    };
     let records = parsed_records(b">pir||KCPIR7 x\nAC\n>gb||KCPIR7 x\nAC\n>sp||KCPIR7 x\nAC\n");
     for (at, finds) in [(0, true), (1, true), (2, false)] {
+        let found = finds.then_some(Found::Query {
+            item: 0,
+            weak: true,
+        });
         let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
         scopes.add_batch(&records[at..=at], &[false], 0).unwrap();
-        assert_eq!(scopes.of_query(0).has_key(&weak), finds, "batch {at}");
-        let shown = QueryScope::of_shown_records(&records[at..=at]);
-        assert_eq!(shown.has_key(&weak), finds, "shown {at}");
+        assert_eq!(scopes.of_query(0).found(&keys), found, "batch {at}");
+        let shown = index_of_shown_records(&records[at..=at]);
+        assert_eq!(shown.found(&keys), found, "shown {at}");
     }
 }
 
@@ -173,14 +180,14 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&records[..2], &[false; 2], 0).unwrap();
     scopes.add_batch(&records[2..], &[false; 2], 2).unwrap();
-    assert!(scopes.of_query(0).has_key(&local_keys("b")));
-    assert!(scopes.of_query(1).has_key(&local_keys("b")));
-    assert!(!scopes.of_query(2).has_key(&local_keys("b")));
-    assert!(scopes.of_query(3).has_key(&local_keys("c")));
-    assert!(!scopes.of_query(1).has_key(&local_keys("c")));
+    assert!(scopes.of_query(0).found(&local_keys("b")).is_some());
+    assert!(scopes.of_query(1).found(&local_keys("b")).is_some());
+    assert!(!scopes.of_query(2).found(&local_keys("b")).is_some());
+    assert!(scopes.of_query(3).found(&local_keys("c")).is_some());
+    assert!(!scopes.of_query(1).found(&local_keys("c")).is_some());
     let from = scopes.numbered_from(2);
-    assert!(from.of_query(0).has_key(&local_keys("c")));
-    assert!(!from.of_query(1).has_key(&local_keys("b")));
+    assert!(from.of_query(0).found(&local_keys("c")).is_some());
+    assert!(!from.of_query(1).found(&local_keys("b")).is_some());
     // `-subject` and outfmt 5: one scope, in which the second `a` is refused.
     let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     run.add_batch(&records[..2], &[false; 2], 0).unwrap();
@@ -194,7 +201,7 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     );
     // The ids of every query before the batches add theirs; a read ahead adds nothing again.
     let whole = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&records);
-    assert!(whole.of_query(0).has_key(&local_keys("c")));
+    assert!(whole.of_query(0).found(&local_keys("c")).is_some());
     let mut ahead = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     ahead.add_batch(&records[1..], &[false; 3], 0).unwrap();
     let mut ahead = ahead.read_ahead(Vec::new());
@@ -210,7 +217,7 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     // A batch's scope has no ids of the whole run.
     let mut batch = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP").with_whole_run_of(&records);
     batch.add_batch(&records[..2], &[false; 2], 0).unwrap();
-    assert!(!batch.of_query(0).has_key(&local_keys("c")));
+    assert!(!batch.of_query(0).found(&local_keys("c")).is_some());
 }
 
 // The refusal of two queries of one scope stops the run at the batch of the second, after the
@@ -1174,8 +1181,8 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
 /// Only an accession with and without its version, in any case, or a PDB molecule with and
 /// without its chain may be an earlier id of the scope in another form
 /// (`QueryScope::add_version_form`): two chains of one molecule, two versions or two accessions
-/// never are, nor ids of a scope that has none of the other form. A scope that takes another's
-/// ids takes their forms (`QueryScope::extend`).
+/// never are, nor ids of a scope that has none of the other form. A copy of a scope keeps its
+/// forms.
 #[test]
 fn only_another_form_of_a_scope_s_id_may_match_it() {
     let fasta: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000002.1| b\nMKV\n>ref|np_000001| c\nMKV\n>pdb|1ABC|A d\nMKV\n>pdb|1ABC|B e\nMKV\n>pdb|1ABC| f\nMKV\n>ref|NP_000002.2| g\nMKV\n>h x\nMKV\n";
@@ -1193,8 +1200,7 @@ fn only_another_form_of_a_scope_s_id_may_match_it() {
     assert!(!first.add(ids(2), (0, 3), "BLASTP", "BLASTP").unwrap());
     let mut first = super::QueryScope::default();
     first.add(ids(0), (0, 3), "BLASTP", "BLASTP").unwrap();
-    let mut whole = super::QueryScope::default();
-    whole.extend(&first);
+    let mut whole = first.clone();
     assert!(whole.add_after_refusal(ids(2), (1, 3)));
 }
 

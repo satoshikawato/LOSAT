@@ -602,15 +602,15 @@ impl BatchTitles {
     }
 }
 
-/// The records of the holders that the reports of the batch `batches` write for its subjects
+/// The records of the holders that the reports of a batch write for its subjects
 /// (`shared::ShownHolders::shown`; `parsed`: the batch's subjects with parsed Seq-ids by ordinal
 /// id, `loads` by ordinal id), by ordinal id; `holder_tables`: what the tables read of a holder
 /// besides its record (`shared::HolderTables`). The reports read the holder's letters
-/// (`read_oid`), on which every table counts its identities (from its rows,
-/// `tabular::write_tabular`), as NCBI.
+/// (`read_oid`), the gap residue past the end of a holder shorter than the aligned range
+/// (`report::row_letters::shown_subject_letter`), on which every table counts its identities
+/// (from its rows, `tabular::write_tabular`), as NCBI.
 fn shown_records(
     database: &BlastxDatabase,
-    batches: &[BatchResults],
     parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
     loads: &HitLoads,
     holder_tables: shared::HolderTables,
@@ -621,26 +621,20 @@ fn shown_records(
     }
     let holders = shared::ShownHolders::new(
         &database.db,
-        crate::blastinput::app::Program::Blastx,
+        (crate::blastinput::app::Program::Blastx, None),
         database.program,
     );
-    let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
-    for list in batches.iter().flat_map(|batch| &batch.queries).flatten() {
-        let end = ends.entry(list.oid).or_default();
-        for hsp in &list.hsps {
-            *end = (*end).max(usize::try_from(hsp.seqalign_ends().1).unwrap_or(0));
-        }
-    }
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
             loads,
             oid,
             (ordinal, subject),
-            ends.get(&oid).copied().unwrap_or(0),
-            (holder_tables, false),
+            (holder_tables, Default::default()),
             // The scope's queries are noted after the batch's subjects (`refuse_ids_of_queries`,
-            // which refuses a holder that they find).
+            // which refuses a holder that they find); the writers write the query's record for each
+            // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX
+            // does (review 2 of line DBID hr-2a phase B, L1).
             crate::report::query_bioseq::SeenFrom::default(),
         )?
         else {
@@ -1016,7 +1010,7 @@ impl ReportedSubjects {
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
-            shown_records(database, batches, &parsed, &loads, holder_tables)?
+            shown_records(database, &parsed, &loads, holder_tables)?
         } else {
             BTreeMap::new()
         };
@@ -1774,7 +1768,7 @@ impl ReportedSubjects {
 
     /// The description-table labels by rank: the title as NCBI's defline generator makes it
     /// for the description table (as BLASTP's, BLASTN's and TBLASTN's `-db` reports), or the
-    /// Seq-align id and `Unknown` of one whose load throws (`HitLoads::thrown`).
+    /// Seq-align id and `Unknown` of one whose load throws there (`HitLoads::describes_thrown`).
     pub(crate) fn descriptions(&self) -> Vec<crate::report::pairwise::DescriptionLabel> {
         self.titles
             .iter()
@@ -1785,7 +1779,7 @@ impl ReportedSubjects {
                     crate::report::pairwise::stored_source(&self.sources, rank as u32),
                     self.parsed_subject(rank),
                     true,
-                    self.loads.thrown(rank).is_some(),
+                    self.loads.describes_thrown(rank),
                 )
             })
             .collect()

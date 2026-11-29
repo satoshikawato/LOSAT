@@ -48,6 +48,16 @@ impl ShownBioseq {
         })
     }
 
+    /// This Bioseq whose description line (outfmt 0 to 4) writes the title of the holder's line
+    /// `line` ([`ParsedSubject::described_by`]). `Err` as that function's.
+    pub fn described_by(self, line: usize) -> Result<Self, String> {
+        let record = Arc::unwrap_or_clone(self.record).described_by(line)?;
+        Ok(Self {
+            record: Arc::new(record),
+            holder: self.holder,
+        })
+    }
+
     /// The ordinal id of the holder, by which the program reads its letters and length.
     pub(crate) fn ordinal(&self) -> u32 {
         self.holder.ordinal()
@@ -100,8 +110,9 @@ impl<'s> Written<'s> {
     }
 
     /// Whether a query's scope finds the written sequence's Seq-align id, of `seen` (whether it
-    /// finds the subject's): never for a holder, whose record `ShownHolders::shown` refuses where
-    /// a query's scope finds the subject's or the holder's id.
+    /// finds the subject's): never for a holder, which `ShownHolders::shown` does not give where
+    /// a query's scope finds the subject's id (the query's record is written) and refuses where
+    /// one finds the holder's.
     pub(crate) fn seen_by_scope(&self, seen: bool) -> bool {
         seen && !self.held
     }

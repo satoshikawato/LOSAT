@@ -234,9 +234,10 @@ export interface EngineRunRequest {
    */
   readonly files?: readonly DirectoryFile[];
   /**
-   * The folder that the run's `BLASTDB` names, as the command that the application shows writes it (`BLASTDB=<folder>
-   * losat ...`): a folder of `files` whose `taxdb.*` and `taxonomy4blast.sqlite3` the engine finds there, as the command
-   * line finds them, and nowhere else in the run's directory (ABI v2 §7, version 18).
+   * The `BLASTDB` of the run's command line (`BLASTDB=<folders> losat …`; docs/web/abi_v2.md §3): folders of `files`,
+   * relative to the run's working directory, `:` between them, which NCBI's search path holds after the current
+   * directory. The engine's environment has it for this run, so that the run looks up the files that NCBI finds along
+   * its search path (taxonomy files, GI masks, `DBLIST` members) as its command does. None: no `BLASTDB`.
    */
   readonly blastdb?: string;
   readonly requestedThreads: number | 'auto';

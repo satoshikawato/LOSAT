@@ -456,12 +456,15 @@ pub fn keeps_whole_records(words: &[&str]) -> bool {
 }
 
 /// Makes the process's environment the one that the host gives at this call (WASI's
-/// `environ_get`), at the start of each run (`losat_web2_run` and `losat_web2_tool`): the host may
-/// change `TZ` between runs, and a run reads it at its start, as a command line started then
-/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28). The C
-/// library reads WASI's environment once per instance, at its first use; this reads it again, and
-/// what the instance's threads read is this environment (one per instance). Variables that the
-/// host no longer gives are removed. Nothing on other targets, whose environment is the process's.
+/// `environ_get`), at the start of each call that takes an argv (`call_argv` in `lib.rs`: the
+/// `start`, `validate`, `register_inputs`, `run` and `tool` of a run): the host may change `TZ` and
+/// `BLASTDB` between runs, and a run reads them at its start, as a command line started then
+/// reads its environment (docs/web/abi_v2.md §3; line NP WW4b1 R2, finding 5, 2026-11-28; every
+/// call of the run, line WQA D35, 2026-11-30, so that `validate` finds the files along the run's
+/// search path that the run finds). The C library reads WASI's environment once per instance, at
+/// its first use; this reads it again, and what the instance's threads read is this environment
+/// (one per instance). Variables that the host no longer gives are removed. Nothing on other
+/// targets, whose environment is the process's.
 pub fn read_host_environment() {
     #[cfg(target_os = "wasi")]
     {

@@ -80,7 +80,7 @@ export interface WorkerRun {
   readonly subject?: WorkerInput;
   /** The files of the run's working directory (EngineRunRequest.files); Files are shared, not copied. */
   readonly files?: readonly DirectoryFile[];
-  /** The folder that the run's `BLASTDB` names (EngineRunRequest.blastdb). */
+  /** The `BLASTDB` of the run's command line (EngineRunRequest.blastdb). */
   readonly blastdb?: string;
   readonly windowMasker?: WorkerCounts;
   /**

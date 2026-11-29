@@ -64,56 +64,27 @@ unsafe fn text<'a>(ptr: *const u8, len: usize, name: &str) -> Result<&'a str, St
     std::str::from_utf8(bytes(ptr, len)).map_err(|error| format!("{name} is not UTF-8: {error}"))
 }
 
-/// The NUL-separated argv words (docs/web/abi_v2.md §7); a trailing NUL is allowed. The words
-/// that lead it as `BLASTDB=<folder>` are environment assignments, as the shown command writes
-/// them before `losat`: they are taken off the argv and make the process's `BLASTDB` for this call
-/// (`apply_blastdb`), so the engine finds the database's `taxdb.*` and `taxonomy4blast.sqlite3`
-/// where the command line finds them, in the folder `BLASTDB` names, and not in the run's
-/// directory (line WQA D35, 2026-11-28).
+/// The NUL-separated argv words (docs/web/abi_v2.md §7); a trailing NUL is allowed.
 fn words(argv: &str) -> Vec<&str> {
     let mut words: Vec<&str> = argv.split('\0').collect();
     if words.last() == Some(&"") {
         words.pop();
     }
-    let (blastdb, program) = split_blastdb(&words);
-    apply_blastdb(blastdb);
-    program.to_vec()
+    words
 }
 
-/// The last value of the leading `BLASTDB=<value>` words of `words`, and the words after them.
-fn split_blastdb<'a, 'b>(words: &'b [&'a str]) -> (Option<&'a str>, &'b [&'a str]) {
-    let leading = words
-        .iter()
-        .take_while(|word| word.starts_with("BLASTDB="))
-        .count();
-    let value = words[..leading]
-        .last()
-        .map(|word| &word["BLASTDB=".len()..]);
-    (value, &words[leading..])
+/// The argv words of a call that takes an argv (`start`, `validate`, `register_inputs`, `run`,
+/// `tool`), read once the process's environment is the one that the host gives at this call
+/// (`run::read_host_environment`, docs/web/abi_v2.md §3): each call of a run finds the files
+/// along the search path of the run's `BLASTDB` and reads the run's `TZ`, not those of an earlier
+/// run of the instance, so `validate` refuses what the run refuses (line WQA D35, 2026-11-30). As
+/// `text`.
+unsafe fn call_argv<'a>(ptr: *const u8, len: usize) -> Result<Vec<&'a str>, String> {
+    run::read_host_environment();
+    Ok(words(text(ptr, len, "argv")?))
 }
 
-/// Makes the process's `BLASTDB` the value that this call's argv gave, and unsets it for a call
-/// whose argv gave none after one that did: the host's environment holds no `BLASTDB`
-/// (docs/web/abi_v2.md §3), so what a call finds is what its argv says and nothing an earlier
-/// call left.
-fn apply_blastdb(value: Option<&str>) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    static SET: AtomicBool = AtomicBool::new(false);
-    match value {
-        Some(value) => {
-            std::env::set_var("BLASTDB", value);
-            SET.store(true, Ordering::Relaxed);
-        }
-        None => {
-            if SET.swap(false, Ordering::Relaxed) {
-                std::env::remove_var("BLASTDB");
-            }
-        }
-    }
-}
-
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 18 since `BLASTDB=<folder>` words may lead an
-/// argv (`words`; line WQA D35, 2026-11-28); 17 since `losat_web2_tool` and
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 17 since `losat_web2_tool` and
 /// `losat_web2_validate` run and check `makeblastdb`, which writes, reads back, renames and removes
 /// the files of its database in the run's working directory through the file system: the host gives
 /// a tool run a working directory that it can write and hands the files that the run left there to
@@ -154,7 +125,7 @@ fn apply_blastdb(value: Option<&str>) {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    18
+    17
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -206,7 +177,7 @@ pub unsafe extern "C" fn losat_web2_describe(program_ptr: *const u8, program_len
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::emit_start(&words(text(argv_ptr, argv_len, "argv")?))?;
+        run::emit_start(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
 }
@@ -225,7 +196,7 @@ pub unsafe extern "C" fn losat_web2_start(argv_ptr: *const u8, argv_len: usize) 
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_validate(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         // A tool's argv: the command line's checks before the tool opens a file, no *validation*
         // (line NP WW3a, D-WW3-7).
         if argv.first().is_some_and(|name| tool::TOOLS.contains(name)) {
@@ -310,7 +281,7 @@ pub unsafe extern "C" fn losat_web2_register_inputs(
     subject_len: usize,
 ) -> i32 {
     guarded(|| {
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let (_, _, response) = store::register_inputs(
             &argv,
             bytes(query_ptr, query_len),
@@ -534,8 +505,7 @@ pub unsafe extern "C" fn losat_web2_run(
     subject_handle: u32,
 ) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        let argv = words(text(argv_ptr, argv_len, "argv")?);
+        let argv = call_argv(argv_ptr, argv_len)?;
         let program = run::Program::parse(argv.first().copied().unwrap_or(""))?;
         // A run that prints a text in place of a search reads no input, as the command line reads
         // no file for it: its handles are not read (docs/web/abi_v2.md §4; line WQA's D14).
@@ -571,46 +541,7 @@ pub unsafe extern "C" fn losat_web2_run(
 #[no_mangle]
 pub unsafe extern "C" fn losat_web2_tool(argv_ptr: *const u8, argv_len: usize) -> i32 {
     guarded(|| {
-        run::read_host_environment();
-        tool::run(&words(text(argv_ptr, argv_len, "argv")?))?;
+        tool::run(&call_argv(argv_ptr, argv_len)?)?;
         Ok(0)
     })
-}
-
-#[cfg(test)]
-mod blastdb_words_tests {
-    use super::{split_blastdb, words};
-
-    #[test]
-    fn leading_blastdb_words_are_the_environment_of_the_call() {
-        assert_eq!(
-            split_blastdb(&["BLASTDB=nuc5", "blastn", "-db", "nuc5/nuc5"]),
-            (Some("nuc5"), &["blastn", "-db", "nuc5/nuc5"][..])
-        );
-        // The last assignment wins, as in a shell; a word of another name is the program's.
-        assert_eq!(
-            split_blastdb(&["BLASTDB=a", "BLASTDB=b", "blastn"]),
-            (Some("b"), &["blastn"][..])
-        );
-        assert_eq!(
-            split_blastdb(&["blastn", "BLASTDB=nuc5"]),
-            (None, &["blastn", "BLASTDB=nuc5"][..])
-        );
-        assert_eq!(
-            split_blastdb(&["BLASTDBX=1", "blastn"]),
-            (None, &["BLASTDBX=1", "blastn"][..])
-        );
-    }
-
-    /// The only test of this crate that reads or changes the process's `BLASTDB`.
-    #[test]
-    fn a_call_finds_the_blastdb_that_its_own_argv_gave() {
-        assert_eq!(
-            words("BLASTDB=nuc5\0blastn\0-db\0nuc5/nuc5\0"),
-            ["blastn", "-db", "nuc5/nuc5"]
-        );
-        assert_eq!(std::env::var("BLASTDB").as_deref(), Ok("nuc5"));
-        assert_eq!(words("blastn\0-version\0"), ["blastn", "-version"]);
-        assert!(std::env::var_os("BLASTDB").is_none());
-    }
 }

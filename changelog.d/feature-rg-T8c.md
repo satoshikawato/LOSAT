@@ -24,3 +24,9 @@
   progress line, or the message of a malformed `.ncbirc`). Before, LOSAT lost the messages and ran on to its end (for
   `makembindex`, a whole index where NCBI's makes none). An error in the arguments keeps exit status 1; the search
   programs and `blast_formatter` are unchanged.
+- `losat makeblastdb` without `-logfile` whose standard error is a pipe whose reader has gone now stops at the first
+  message it writes there, with exit status 0, as NCBI's makeblastdb 2.17.0 is ended there: the files written before
+  that message stay as NCBI's leave them, and nothing is written after it. Before, LOSAT lost the messages and ran on
+  to its end, making a whole database where NCBI's makes none (a missing input, a duplicate identifier with
+  `-parse_seqids`, letters of the other molecule type, an empty sequence). An error in the arguments and a refusal of
+  LOSAT's own keep exit status 1.

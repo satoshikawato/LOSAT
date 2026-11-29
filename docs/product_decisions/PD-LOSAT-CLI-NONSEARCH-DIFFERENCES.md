@@ -107,7 +107,9 @@
   closed pipe end them there too, line RG item T8c round 3, applying the Owner's rule of
   Q-T8d-W=A, Owner-delegated, the same standing instruction; blastdbcmd writes each `%d` or `%b`
   object at its end as NCBI's, its cost above dev accepted by the Owner, 2026-11-28 13:36 JST,
-  verbatim 「Q-T8d-F=A」; numbered after line RG item T8b's 1.38 and exception 16's 1.39, first 1.38)
+  verbatim 「Q-T8d-F=A」; makeblastdb's posts to a standard error that is a closed pipe end it there,
+  line RG item T8c round 4, Owner-delegated, the same standing instruction; numbered after line RG
+  item T8b's 1.38 and exception 16's 1.39, first 1.38)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++ (E2g), on the items
   that the BLASTN inventory (`docs/evidence/losat_web_e2g/INVENTORY.tsv`, moved to a release
   asset on 2026-10-23: [ARCHIVED.md](../evidence/losat_web_e2g/ARCHIVED.md); actions `S08` and
@@ -577,6 +579,31 @@ BLAST+.
    before it wrote the whole index). An argument error keeps its usage and exit status 1
    (version 1.19, `ncbi_app::Diag::refuse`). Before, LOSAT lost the messages and ran on to its
    end and exit status. The search programs and blast_formatter are not changed (exception 5).
+   Since version 1.40 the same holds for makeblastdb without `-logfile` (line RG item T8c round 4;
+   Owner-delegated, the same standing instruction, the Owner's rule of Q-T8d-W=A applied as above;
+   the option rejected is to run on, as before). NCBI's makeblastdb writes each post to `cerr` at
+   once, so its first post there ends it by SIGPIPE: 55 of the 61 runs of line RG item T8c's probe
+   (NCBI BLAST+ 2.17.0, the local official release, 2026-11-30; a standard error whose reader
+   closed it before the start, no `-logfile`; posts of the configuration, the reader's argument
+   errors, the build's checks before and after the log's head, `-max_file_sz`, `-taxid_map`,
+   `-mask_data`, the inputs' checks, the FASTA reader, the serializer's posts of a title, the
+   end's error, `~CBuildDatabase`'s messages, `-input_type blastdb` and `asn1_txt`; the other 6
+   post nothing there). LOSAT ends at that post with exit status 0 and no message
+   (`writedb::makeblastdb::Posts`, `writedb::build_db::stop_at_closed_pipe`): the files written
+   before it stay as NCBI's ended process leaves them, the bytes its file streams still held lost
+   (`writedb::ofstream::end_at_closed_pipe`), and nothing is written after it. The serializer's
+   post of a title comes before the sequence before it is written, as NCBI's
+   `ExtractBioseqDeflines` serializes the definition lines before `AddSequence` publishes the
+   previous sequence (`objtools/blast/seqdb_writer/build_db.cpp:473-485`,
+   `objtools/blast/seqdb_writer/writedb_impl.cpp:158-161`). An argument error keeps its exit
+   status 1 (version 1.19; a `-taxid_map` or `-logfile` that is not accessible among them), and
+   so does a refusal of LOSAT's own whose message meets the closed pipe, as `ncbi_app::Diag::refuse`
+   keeps it for the other tools (`writedb::makeblastdb::finish`; Owner-delegated, standing
+   instruction 2026-09-29, restated 2026-10-07, line RG item T8c; the option rejected is exit
+   status 0 for it, which would report a build that LOSAT refused as a success). Before, LOSAT
+   lost the posts and ran on to its end: a whole database where NCBI's makes none (a missing
+   input, a duplicate identifier with `-parse_seqids`, letters of the other molecule type, an
+   empty sequence).
    Functions: `ncbi_app::files::OutputFile` (one stream of `-out` for each program, the searches'
    `report::ostream::ReportStream` without an exception mask; `ends_like_sigpipe`), `ncbi_app::Diag`
    (the tie before a text), `report::run_files::OpenFiles::finish_streams` (the end of the

@@ -1915,9 +1915,15 @@ pub(crate) fn x_newton_lanes_prefetch_matches(
             continue;
         }
         if let Some(prepared) = prepared.as_mut() {
-            prepared.push(&redo_align_params.matrix_info, &query_info.composition, range.query.length,
-                &subject_composition, range.subject.length, redo_align_params.compo_adjust_mode,
-                composition_workspace);
+            prepared.push(
+                &redo_align_params.matrix_info,
+                &query_info.composition,
+                range.query.length,
+                &subject_composition,
+                range.subject.length,
+                redo_align_params.compo_adjust_mode,
+                composition_workspace,
+            );
         } else if let Some(input) = x_newton_input(
             &redo_align_params.matrix_info,
             &query_info.composition,

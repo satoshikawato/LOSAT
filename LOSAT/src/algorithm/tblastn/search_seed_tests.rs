@@ -2003,4 +2003,3 @@ fn x_scan_unit_reads_a_range_before_its_chunk_at_the_chunk_s_offsets() {
     // frame); (19, -6): none; (-8, 20): frame 2 to 27.
     assert_eq!(scan(2, 8), at_chunk(2..=27));
 }
-

@@ -2609,7 +2609,13 @@ fn build_lookup_from_prepared(
 
     (
         BlastAaLookupTable {
-            x_pair: super::x_pair_seed::build(&concat_query, &lookup_locations, threshold, matrix, word_length),
+            x_pair: super::x_pair_seed::build(
+                &concat_query,
+                &lookup_locations,
+                threshold,
+                matrix,
+                word_length,
+            ),
             backbone,
             overflow,
             pv,

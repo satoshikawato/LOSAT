@@ -711,7 +711,7 @@ fn x_word_finder_fused<K: XCell, S: BxScoring>(
     let mut hits = Vec::new();
     let counts = x_with_context_table(batch, kept, |contexts| {
         x_scan_two_hit_with_for_subject(
-                    options.db_mask.is_none() && x_bxdiag_mode() != 2,
+            options.db_mask.is_none() && x_bxdiag_mode() != 2,
             mode,
             true,
             table,

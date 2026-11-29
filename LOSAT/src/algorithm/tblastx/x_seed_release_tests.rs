@@ -285,4 +285,3 @@ fn the_holders_are_shared_between_the_threads_of_a_search() {
     fn shared<S: Send + Sync>() {}
     shared::<XSeedBatch>();
 }
-

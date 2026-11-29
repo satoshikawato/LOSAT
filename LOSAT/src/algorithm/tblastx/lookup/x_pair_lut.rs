@@ -472,7 +472,13 @@ impl XPairLutQuery {
                 q_max,
                 rank,
                 table: BlastAaLookupTable {
-                    x_pair: crate::algorithm::tblastx::lookup::x_pair_seed::build(concat_query, locations, threshold, matrix, word_length),
+                    x_pair: crate::algorithm::tblastx::lookup::x_pair_seed::build(
+                        concat_query,
+                        locations,
+                        threshold,
+                        matrix,
+                        word_length,
+                    ),
                     backbone,
                     overflow,
                     pv,
@@ -739,4 +745,3 @@ pub(crate) fn x_assert_same_contexts_as(
 #[cfg(test)]
 #[path = "x_pair_lut_tests.rs"]
 mod tests;
-

@@ -11,21 +11,35 @@ fn fixture(threshold: i32) -> (BlastAaLookupTable, Vec<u8>, Vec<(i32, i32)>, Vec
     // order stays monotone. The segments do not overlap.
     let locations = vec![(39, 71), (0, 28)];
     let context = super::super::QueryContext {
-        q_idx: 0, frame: 0, aa_seq: query.clone(), aa_seq_nomask: None,
-        aa_len: query.len(), orig_len: query.len(), frame_base: 0, is_valid: true,
+        q_idx: 0,
+        frame: 0,
+        aa_seq: query.clone(),
+        aa_seq_nomask: None,
+        aa_len: query.len(),
+        orig_len: query.len(),
+        frame_base: 0,
+        is_valid: true,
         karlin_params: crate::stats::KarlinParams::default(),
     };
     let mut encoded = query.clone();
     encoded.push(0);
     let built = super::super::build_ncbi_lookup_from_prepared(
-        encoded, locations.clone(), vec![context], threshold, false, 1, None,
+        encoded,
+        locations.clone(),
+        vec![context],
+        threshold,
+        false,
+        1,
+        None,
     );
     let mut table = match built {
         super::super::XBxTable::Wide(table) => table,
         super::super::XBxTable::Narrow(_) => panic!("fixture requested a wide table"),
     };
     table.x_pair = Some(build_inner(&query, &locations, threshold).expect("small pair index"));
-    let mut subject: Vec<u8> = (0..340).map(|i| 1 + ((i * 17 + i / 11) % 20) as u8).collect();
+    let mut subject: Vec<u8> = (0..340)
+        .map(|i| 1 + ((i * 17 + i / 11) % 20) as u8)
+        .collect();
     subject[220..292].copy_from_slice(&query);
     (table, query, locations, subject)
 }
@@ -51,7 +65,11 @@ fn retained(table: &BlastAaLookupTable, subject: &[u8]) -> Vec<(u32, u32)> {
         }
         previous[cell] = i;
     }
-    events.into_iter().zip(keep).filter_map(|(event, kept)| kept.then_some(event)).collect()
+    events
+        .into_iter()
+        .zip(keep)
+        .filter_map(|(event, kept)| kept.then_some(event))
+        .collect()
 }
 
 #[test]
@@ -60,19 +78,40 @@ fn adapter_preserves_real_lookup_order_and_compact_rank() {
     for threshold in [0, 11, 50] {
         let (mut table, _, _, subject) = fixture(threshold);
         let expected = retained(&table, &subject);
-        assert!(!expected.is_empty(), "fixture must exercise retained endpoints");
+        assert!(
+            !expected.is_empty(),
+            "fixture must exercise retained endpoints"
+        );
         let mut actual = Vec::new();
-        assert!(scan(0, &table, &[], &subject, subject.len(), 40, |q, s| actual.push((q, s))));
+        assert!(scan(0, &table, &[], &subject, subject.len(), 40, |q, s| {
+            actual.push((q, s))
+        }));
         assert_eq!(actual, expected, "ordinary table, threshold {threshold}");
         let mut total = 0;
-        let rank: Vec<u32> = table.pv.iter().map(|&bits| {
-            let before = total;
-            total += bits.count_ones();
-            before
-        }).collect();
-        table.backbone = table.backbone.into_iter().filter(|cell| cell.num_used > 0).collect();
+        let rank: Vec<u32> = table
+            .pv
+            .iter()
+            .map(|&bits| {
+                let before = total;
+                total += bits.count_ones();
+                before
+            })
+            .collect();
+        table.backbone = table
+            .backbone
+            .into_iter()
+            .filter(|cell| cell.num_used > 0)
+            .collect();
         actual.clear();
-        assert!(scan(3, &table, &rank, &subject, subject.len(), 40, |q, s| actual.push((q, s))));
+        assert!(scan(
+            3,
+            &table,
+            &rank,
+            &subject,
+            subject.len(),
+            40,
+            |q, s| actual.push((q, s))
+        ));
         assert_eq!(actual, expected, "compact table, threshold {threshold}");
     }
 }
@@ -88,4 +127,3 @@ fn adapter_declines_unrepresented_eligible_codes_and_duplicate_locations() {
     unsupported[5] = 32; // Original LUT rejects words containing this code.
     assert!(build_inner(&unsupported, &[(0, 11)], 11).is_some());
 }
-

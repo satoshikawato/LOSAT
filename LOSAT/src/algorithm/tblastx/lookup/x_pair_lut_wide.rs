@@ -1347,4 +1347,3 @@ impl XPairLutQuery {
 #[cfg(test)]
 #[path = "x_pair_lut_wide_tests.rs"]
 mod tests;
-

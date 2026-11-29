@@ -2257,10 +2257,27 @@ pub(crate) fn blast_adjust_scores(
     // No NCBI counterpart: the original call owns p-value, errors, scaling fallback and matrix
     // finalization. Only its pure preparation and Newton output may have been computed ahead.
     let _total = x_prepared_compo::Timer::start(x_prepared_compo::Phase::Adjust);
-    let prepared = x_prepared_compo::take(matrix_info, query_composition, query_length,
-        subject_composition, subject_length, composition_adjust_mode, workspace);
-    blast_adjust_scores_prepared(matrix_info, query_composition, query_length, subject_composition,
-        subject_length, composition_adjust_mode, composition_test_index, workspace, calc_lambda, prepared)
+    let prepared = x_prepared_compo::take(
+        matrix_info,
+        query_composition,
+        query_length,
+        subject_composition,
+        subject_length,
+        composition_adjust_mode,
+        workspace,
+    );
+    blast_adjust_scores_prepared(
+        matrix_info,
+        query_composition,
+        query_length,
+        subject_composition,
+        subject_length,
+        composition_adjust_mode,
+        composition_test_index,
+        workspace,
+        calc_lambda,
+        prepared,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1439-1530

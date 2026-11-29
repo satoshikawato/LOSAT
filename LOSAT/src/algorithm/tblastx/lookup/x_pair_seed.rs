@@ -7,7 +7,9 @@
 //! It is included in RSS; this experiment does not claim to have replaced its memory.
 
 use super::{BlastAaLookupTable, XCell, XHit};
-use crate::algorithm::common::x_pair_join::{Endpoint, PairIndex, PairLimits, PairScratch, INVALID_WORD};
+use crate::algorithm::common::x_pair_join::{
+    Endpoint, PairIndex, PairLimits, PairScratch, INVALID_WORD,
+};
 use crate::config::ScoringMatrix;
 use crate::utils::matrix::protein_score;
 use std::cell::{Cell, RefCell};
@@ -57,10 +59,14 @@ impl ScratchLease {
 }
 impl Deref for ScratchLease {
     type Target = PairScratch;
-    fn deref(&self) -> &Self::Target { self.0.as_ref().expect("live pair scratch lease") }
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("live pair scratch lease")
+    }
 }
 impl DerefMut for ScratchLease {
-    fn deref_mut(&mut self) -> &mut Self::Target { self.0.as_mut().expect("live pair scratch lease") }
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().expect("live pair scratch lease")
+    }
 }
 impl Drop for ScratchLease {
     fn drop(&mut self) {
@@ -99,12 +105,19 @@ struct Counts {
 impl Counts {
     const fn new() -> Self {
         Self {
-            calls: AtomicU64::new(0), blocks_ok: AtomicU64::new(0),
-            fallback_blocks: AtomicU64::new(0), raw_hits_success: AtomicU64::new(0),
-            raw_hits_fallback: AtomicU64::new(0), endpoints: AtomicU64::new(0),
-            probes: AtomicU64::new(0), nodes: AtomicU64::new(0), work: AtomicU64::new(0),
-            scan_ns: AtomicU64::new(0), scratch_peak: AtomicU64::new(0),
-            profile_hits: AtomicU64::new(0), profile_kept: AtomicU64::new(0),
+            calls: AtomicU64::new(0),
+            blocks_ok: AtomicU64::new(0),
+            fallback_blocks: AtomicU64::new(0),
+            raw_hits_success: AtomicU64::new(0),
+            raw_hits_fallback: AtomicU64::new(0),
+            endpoints: AtomicU64::new(0),
+            probes: AtomicU64::new(0),
+            nodes: AtomicU64::new(0),
+            work: AtomicU64::new(0),
+            scan_ns: AtomicU64::new(0),
+            scratch_peak: AtomicU64::new(0),
+            profile_hits: AtomicU64::new(0),
+            profile_kept: AtomicU64::new(0),
             profile_calls: AtomicU64::new(0),
         }
     }
@@ -125,7 +138,9 @@ pub(crate) fn profile_enabled() -> bool {
 
 fn diagnostic() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| profile_enabled() || std::env::var("LOSAT_TIMING").ok().as_deref() == Some("1"))
+    *ON.get_or_init(|| {
+        profile_enabled() || std::env::var("LOSAT_TIMING").ok().as_deref() == Some("1")
+    })
 }
 
 // No NCBI counterpart: a reservation bounds concurrent index construction and live indexes.
@@ -133,9 +148,11 @@ struct Reservation(u64);
 impl Reservation {
     fn new() -> Option<Self> {
         let bytes = (INDEX_BYTES + INPUT_BYTES + SCRATCH_BYTES) as u64;
-        let old = LIVE.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-            n.checked_add(bytes).filter(|&v| v <= LIVE_BYTES)
-        }).ok()?;
+        let old = LIVE
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                n.checked_add(bytes).filter(|&v| v <= LIVE_BYTES)
+            })
+            .ok()?;
         PEAK_LIVE.fetch_max(old + bytes, Ordering::Relaxed);
         Some(Self(bytes))
     }
@@ -147,7 +164,9 @@ impl Reservation {
     }
 }
 impl Drop for Reservation {
-    fn drop(&mut self) { LIVE.fetch_sub(self.0, Ordering::Relaxed); }
+    fn drop(&mut self) {
+        LIVE.fetch_sub(self.0, Ordering::Relaxed);
+    }
 }
 
 // No NCBI counterpart: shared immutable query index, with global-to-local coordinate bias.
@@ -162,8 +181,11 @@ pub(crate) struct PairLookup {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:446-543
 // Original cell order is source-word order, then insertion order within that source.
 pub(crate) fn build(
-    query: &[u8], locations: &[(i32, i32)], threshold: i32,
-    matrix: ScoringMatrix, word_length: usize,
+    query: &[u8],
+    locations: &[(i32, i32)],
+    threshold: i32,
+    matrix: ScoringMatrix,
+    word_length: usize,
 ) -> Option<Arc<PairLookup>> {
     if !enabled() || word_length != 3 || matrix != ScoringMatrix::Blosum62 || threshold < 0 {
         return None;
@@ -171,9 +193,15 @@ pub(crate) fn build(
     let start = diagnostic().then(Instant::now);
     let result = build_inner(query, locations, threshold);
     if diagnostic() {
-        BUILD_NS.fetch_add(start.unwrap().elapsed().as_nanos() as u64, Ordering::Relaxed);
-        if result.is_some() { BUILDS.fetch_add(1, Ordering::Relaxed); }
-        else { DECLINED.fetch_add(1, Ordering::Relaxed); }
+        BUILD_NS.fetch_add(
+            start.unwrap().elapsed().as_nanos() as u64,
+            Ordering::Relaxed,
+        );
+        if result.is_some() {
+            BUILDS.fetch_add(1, Ordering::Relaxed);
+        } else {
+            DECLINED.fetch_add(1, Ordering::Relaxed);
+        }
     }
     result
 }
@@ -183,17 +211,23 @@ fn build_inner(query: &[u8], locations: &[(i32, i32)], threshold: i32) -> Option
     let mut last = 0usize;
     for &(from, to) in locations {
         let (from, to) = (usize::try_from(from).ok()?, usize::try_from(to).ok()?);
-        if to >= query.len() { return None; }
+        if to >= query.len() {
+            return None;
+        }
         if to.checked_sub(from).is_some_and(|d| d >= 2) {
             first = first.min(from);
             last = last.max(to - 2);
         }
     }
-    if first == usize::MAX { return None; }
+    if first == usize::MAX {
+        return None;
+    }
     let span = last.checked_sub(first)?.checked_add(1)?;
     // words + eligible + insertion/order + sorting positions, before the core owns its copies.
     let input_bytes = span.checked_mul(11)?;
-    if input_bytes > INPUT_BYTES || last > u32::MAX as usize { return None; }
+    if input_bytes > INPUT_BYTES || last > u32::MAX as usize {
+        return None;
+    }
     let mut reservation = Reservation::new()?;
     let mut words = vec![INVALID_WORD; span];
     let mut eligible = vec![0u8; span];
@@ -202,16 +236,24 @@ fn build_inner(query: &[u8], locations: &[(i32, i32)], threshold: i32) -> Option
     let mut ordinal = 0u32;
     for &(from, to) in locations {
         let (from, to) = (from as usize, to as usize);
-        if to < from + 2 { continue; }
+        if to < from + 2 {
+            continue;
+        }
         for q in from..=to - 2 {
             let a = &query[q..q + 3];
-            if a.iter().any(|&x| x >= 32) { continue; }
+            if a.iter().any(|&x| x >= 32) {
+                continue;
+            }
             // NCBI's five-bit words allow 28..31; the 28-letter scoring index does not.
             // Decline the whole sidecar rather than silently deleting an eligible word.
-            if a.iter().any(|&x| x >= 28) { return None; }
+            if a.iter().any(|&x| x >= 28) {
+                return None;
+            }
             let local = q - first;
             // Repeated lookup locations have duplicate raw events; this prototype declines them.
-            if eligible[local] != 0 { return None; }
+            if eligible[local] != 0 {
+                return None;
+            }
             words[local] = word(a);
             eligible[local] = 1;
             insertion[local] = ordinal;
@@ -220,14 +262,19 @@ fn build_inner(query: &[u8], locations: &[(i32, i32)], threshold: i32) -> Option
         }
     }
     positions.sort_unstable_by_key(|&q| (words[q as usize], insertion[q as usize]));
-    for (rank, &q) in positions.iter().enumerate() { insertion[q as usize] = rank as u32; }
+    for (rank, &q) in positions.iter().enumerate() {
+        insertion[q as usize] = rank as u32;
+    }
     let mut matrix = [[0i32; 28]; 28];
     for (q, row) in matrix.iter_mut().enumerate() {
         for (s, cell) in row.iter_mut().enumerate() {
             *cell = protein_score(ScoringMatrix::Blosum62, q as u8, s as u8);
         }
     }
-    let index = PairIndex::build(&words, &eligible, &insertion, &matrix, threshold, WINDOW, LIMITS).ok()?;
+    let index = PairIndex::build(
+        &words, &eligible, &insertion, &matrix, threshold, WINDOW, LIMITS,
+    )
+    .ok()?;
     let stats = index.stats();
     if diagnostic() {
         BUILD_PAIRS.fetch_add(stats.query_pairs, Ordering::Relaxed);
@@ -236,7 +283,11 @@ fn build_inner(query: &[u8], locations: &[(i32, i32)], threshold: i32) -> Option
     }
     drop((words, eligible, insertion, positions));
     reservation.shrink(stats.index_payload_bytes);
-    Some(Arc::new(PairLookup { index, q_base: first as u32, _reservation: reservation }))
+    Some(Arc::new(PairLookup {
+        index,
+        q_base: first as u32,
+        _reservation: reservation,
+    }))
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:81-96
@@ -250,28 +301,44 @@ fn word(a: &[u8]) -> u16 {
 fn hits<'a, K: XCell>(lookup: &'a BlastAaLookupTable<K>, rank: &[u32], key: usize) -> &'a [K::Hit] {
     let pi = key >> 5;
     let bit = 1u32 << (key & 31);
-    if lookup.pv.get(pi).is_none_or(|&p| p & bit == 0) { return &[]; }
-    let cell = if rank.is_empty() { key }
-        else { rank[pi] as usize + (lookup.pv[pi] & (bit - 1)).count_ones() as usize };
+    if lookup.pv.get(pi).is_none_or(|&p| p & bit == 0) {
+        return &[];
+    }
+    let cell = if rank.is_empty() {
+        key
+    } else {
+        rank[pi] as usize + (lookup.pv[pi] & (bit - 1)).count_ones() as usize
+    };
     lookup.backbone[cell].hits(&lookup.overflow)
 }
 
 // No NCBI counterpart: standard integer domain of the isolation equivalence argument.
 pub(crate) fn fits(query_length: i32, length: usize, window: i32, word_size: i32) -> bool {
-    query_length > 0 && window == WINDOW as i32 && word_size == 3
-        && length >= 3 && length < (1usize << 28)
+    query_length > 0
+        && window == WINDOW as i32
+        && word_size == 3
+        && length >= 3
+        && length < (1usize << 28)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:495-512
 // Counts neighbours using the unchanged complete event stream; it changes no search state.
 pub(crate) fn profile<K: XCell>(
-    mode: usize, lookup: &BlastAaLookupTable<K>, rank: &[u32], subject: &[u8],
-    length: usize, window: i32,
+    mode: usize,
+    lookup: &BlastAaLookupTable<K>,
+    rank: &[u32],
+    subject: &[u8],
+    length: usize,
+    window: i32,
 ) {
-    if !profile_enabled() || !fits(lookup.query_length, length, window, lookup.word_length) { return; }
+    if !profile_enabled() || !fits(lookup.query_length, length, window, lookup.word_length) {
+        return;
+    }
     let cells = (lookup.query_length as usize + window as usize).next_power_of_two();
     // Diagnostic scratch is bounded too; long-query census declines rather than masking memory cost.
-    if cells > 1 << 20 { return; }
+    if cells > 1 << 20 {
+        return;
+    }
     let mut previous = vec![-1i32; cells];
     let mut kept = vec![false; cells];
     let mut total = 0u64;
@@ -299,16 +366,29 @@ pub(crate) fn profile<K: XCell>(
 // Completes each block before emitting in the reference order. The caller owns the original
 // two-hit state and extension. Full-cell fallback is used only for an uncommitted block.
 pub(crate) fn scan<K: XCell>(
-    mode: usize, lookup: &BlastAaLookupTable<K>, rank: &[u32], subject: &[u8], length: usize,
-    window: i32, mut emit: impl FnMut(u32, u32),
+    mode: usize,
+    lookup: &BlastAaLookupTable<K>,
+    rank: &[u32],
+    subject: &[u8],
+    length: usize,
+    window: i32,
+    mut emit: impl FnMut(u32, u32),
 ) -> bool {
-    if !fits(lookup.query_length, length, window, lookup.word_length) { return false; }
-    let Some(pair) = lookup.x_pair.as_ref() else { return false; };
-    if subject.len() < length || subject[..length].iter().any(|&a| a >= 28) { return false; }
+    if !fits(lookup.query_length, length, window, lookup.word_length) {
+        return false;
+    }
+    let Some(pair) = lookup.x_pair.as_ref() else {
+        return false;
+    };
+    if subject.len() < length || subject[..length].iter().any(|&a| a >= 28) {
+        return false;
+    }
     let c = &COUNTS[mode];
     let diag = diagnostic();
     let start = diag.then(Instant::now);
-    let Some(mut scratch) = ScratchLease::acquire() else { return false; };
+    let Some(mut scratch) = ScratchLease::acquire() else {
+        return false;
+    };
     let nwords = length - 2;
     let halo = window as usize - 1;
     let mut words = Vec::with_capacity(BLOCK_WORDS + 2 * halo);
@@ -322,16 +402,26 @@ pub(crate) fn scan<K: XCell>(
         eligible.clear();
         eligible.resize(words.len(), 1u8);
         let raw = if diag {
-            (begin..end).map(|s| hits(lookup, rank, word(&subject[s..s + 3]) as usize).len() as u64).sum()
-        } else { 0 };
-        match pair.index.scan_block(&words, &eligible, begin - left, end - left, &mut scratch) {
+            (begin..end)
+                .map(|s| hits(lookup, rank, word(&subject[s..s + 3]) as usize).len() as u64)
+                .sum()
+        } else {
+            0
+        };
+        match pair
+            .index
+            .scan_block(&words, &eligible, begin - left, end - left, &mut scratch)
+        {
             Ok(endpoints) => {
                 if diag {
                     c.blocks_ok.fetch_add(1, Ordering::Relaxed);
                     c.raw_hits_success.fetch_add(raw, Ordering::Relaxed);
-                    c.endpoints.fetch_add(endpoints.len() as u64, Ordering::Relaxed);
+                    c.endpoints
+                        .fetch_add(endpoints.len() as u64, Ordering::Relaxed);
                 }
-                for &Endpoint { q, s } in endpoints { emit(q + pair.q_base, s + left as u32); }
+                for &Endpoint { q, s } in endpoints {
+                    emit(q + pair.q_base, s + left as u32);
+                }
             }
             Err(_) => {
                 if diag {
@@ -347,26 +437,38 @@ pub(crate) fn scan<K: XCell>(
         }
         if diag {
             let stats = scratch.stats();
-            c.probes.fetch_add(stats.subject_pair_probes, Ordering::Relaxed);
+            c.probes
+                .fetch_add(stats.subject_pair_probes, Ordering::Relaxed);
             c.nodes.fetch_add(stats.trie_nodes, Ordering::Relaxed);
             c.work.fetch_add(stats.work_units, Ordering::Relaxed);
         }
     }
     if diag {
         c.calls.fetch_add(1, Ordering::Relaxed);
-        c.scan_ns.fetch_add(start.unwrap().elapsed().as_nanos() as u64, Ordering::Relaxed);
-        c.scratch_peak.fetch_max((scratch.payload_bytes() + words.capacity() * 2 + eligible.capacity()) as u64, Ordering::Relaxed);
+        c.scan_ns.fetch_add(
+            start.unwrap().elapsed().as_nanos() as u64,
+            Ordering::Relaxed,
+        );
+        c.scratch_peak.fetch_max(
+            (scratch.payload_bytes() + words.capacity() * 2 + eligible.capacity()) as u64,
+            Ordering::Relaxed,
+        );
     }
     true
 }
 
 // No NCBI counterpart: JSON diagnostics, never read by a search decision.
 pub(crate) fn print_summary() {
-    if !diagnostic() || !(enabled() || profile_enabled()) { return; }
+    if !diagnostic() || !(enabled() || profile_enabled()) {
+        return;
+    }
     let get = |v: &AtomicU64| v.load(Ordering::Relaxed);
     eprintln!("[PAIR_BUILD] {{\"builds\":{},\"declined\":{},\"build_ns\":{},\"query_pairs\":{},\"index_payload_peak\":{},\"input_payload_peak\":{},\"reserved_live_peak\":{}}}",
         get(&BUILDS), get(&DECLINED), get(&BUILD_NS), get(&BUILD_PAIRS), get(&BUILD_PAYLOAD), get(&BUILD_INPUT), get(&PEAK_LIVE));
-    for (name, c) in ["blastp", "blastx", "tblastn", "tblastx"].iter().zip(&COUNTS) {
+    for (name, c) in ["blastp", "blastx", "tblastn", "tblastx"]
+        .iter()
+        .zip(&COUNTS)
+    {
         if get(&c.calls) != 0 {
             eprintln!("[PAIR_JOIN] {{\"mode\":\"{}\",\"scan_calls\":{},\"blocks_ok\":{},\"fallback_blocks\":{},\"raw_hits_success\":{},\"raw_hits_fallback\":{},\"unique_endpoints\":{},\"subject_pair_probes\":{},\"trie_nodes\":{},\"work_units\":{},\"scan_ns\":{},\"scratch_payload_peak\":{}}}",
                 name, get(&c.calls), get(&c.blocks_ok), get(&c.fallback_blocks), get(&c.raw_hits_success), get(&c.raw_hits_fallback), get(&c.endpoints), get(&c.probes), get(&c.nodes), get(&c.work), get(&c.scan_ns), get(&c.scratch_peak));

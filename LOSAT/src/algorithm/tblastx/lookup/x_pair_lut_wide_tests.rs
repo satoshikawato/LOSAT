@@ -10,6 +10,8 @@ fn filtered(full: &BlastAaLookupTable, bounds: &[i32], g: usize) -> XPairLutGrou
     let lo = bounds[g];
     let hi = bounds.get(g + 1).copied().unwrap_or(i32::MAX);
     let mut table = BlastAaLookupTable {
+        // No NCBI counterpart: the reference fixture has no experimental sidecar.
+        x_pair: None,
         backbone: vec![BackboneCell::default(); full.backbone.len()],
         overflow: Vec::new(),
         pv: vec![0u32; full.pv.len()],
@@ -174,6 +176,8 @@ fn check(
             q_max: entries.iter().map(|&q| q as u32).max().unwrap_or(0),
             rank: Vec::new(),
             table: BlastAaLookupTable {
+                // No NCBI counterpart: preserve ownership of the later reference table.
+                x_pair: full.x_pair.clone(),
                 backbone: full.backbone.clone(),
                 overflow: full.overflow.clone(),
                 pv: full.pv.clone(),

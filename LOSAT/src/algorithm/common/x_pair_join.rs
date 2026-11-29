@@ -153,9 +153,15 @@ impl PairScratch {
         let mut marks = Vec::new();
         let mut touched = Vec::new();
         let mut endpoints = Vec::new();
-        marks.try_reserve_exact(slots).map_err(|_| Fallback::Allocation)?;
-        touched.try_reserve_exact(endpoint_limit).map_err(|_| Fallback::Allocation)?;
-        endpoints.try_reserve_exact(endpoint_limit).map_err(|_| Fallback::Allocation)?;
+        marks
+            .try_reserve_exact(slots)
+            .map_err(|_| Fallback::Allocation)?;
+        touched
+            .try_reserve_exact(endpoint_limit)
+            .map_err(|_| Fallback::Allocation)?;
+        endpoints
+            .try_reserve_exact(endpoint_limit)
+            .map_err(|_| Fallback::Allocation)?;
         let payload_bytes = size_of::<Self>()
             + marks.capacity() * size_of::<u64>()
             + touched.capacity() * size_of::<u32>()
@@ -199,7 +205,11 @@ impl PairScratch {
 
     // No NCBI counterpart: bound trie and hash probing even for an adverse input.
     fn work(&mut self, limit: u64) -> Result<(), Fallback> {
-        self.stats.work_units = self.stats.work_units.checked_add(1).ok_or(Fallback::WorkBudget)?;
+        self.stats.work_units = self
+            .stats
+            .work_units
+            .checked_add(1)
+            .ok_or(Fallback::WorkBudget)?;
         if self.stats.work_units > limit {
             return Err(Fallback::WorkBudget);
         }
@@ -243,13 +253,21 @@ trait Offset: Copy + Default {
 }
 
 impl Offset for u16 {
-    fn from_position(q: usize) -> Self { q as Self }
-    fn position(self) -> usize { self as usize }
+    fn from_position(q: usize) -> Self {
+        q as Self
+    }
+    fn position(self) -> usize {
+        self as usize
+    }
 }
 
 impl Offset for u32 {
-    fn from_position(q: usize) -> Self { q as Self }
-    fn position(self) -> usize { self as usize }
+    fn from_position(q: usize) -> Self {
+        q as Self
+    }
+    fn position(self) -> usize {
+        self as usize
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:429-467
@@ -265,14 +283,20 @@ fn pair_key(a: u16, b: u16) -> u32 {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:436-443
 fn letters(word: u16) -> Option<[usize; 3]> {
-    let values = [usize::from(word >> 10), usize::from((word >> 5) & 31), usize::from(word & 31)];
+    let values = [
+        usize::from(word >> 10),
+        usize::from((word >> 5) & 31),
+        usize::from(word & 31),
+    ];
     values.iter().all(|&c| c < 28).then_some(values)
 }
 
 // No NCBI counterpart: an allocation that can select the ordinary scanner on failure.
 fn reserved<T>(n: usize) -> Result<Vec<T>, Fallback> {
     let mut result = Vec::new();
-    result.try_reserve_exact(n).map_err(|_| Fallback::Allocation)?;
+    result
+        .try_reserve_exact(n)
+        .map_err(|_| Fallback::Allocation)?;
     Ok(result)
 }
 
@@ -298,7 +322,11 @@ fn radix_pass<O: Offset>(src: &[O], dst: &mut [O], words: &[u16], delta: usize, 
 }
 
 // No NCBI counterpart: build each distance with O(query span) temporary storage.
-fn build_offsets<O: Offset>(words: &[u16], distances: &[DeltaRange], total: usize) -> Result<(Vec<O>, usize), Fallback> {
+fn build_offsets<O: Offset>(
+    words: &[u16],
+    distances: &[DeltaRange],
+    total: usize,
+) -> Result<(Vec<O>, usize), Fallback> {
     let largest = distances.iter().map(|r| r.end - r.first).max().unwrap_or(0);
     let mut temporary = reserved::<O>(largest)?;
     temporary.resize(largest, O::default());
@@ -317,7 +345,10 @@ fn build_offsets<O: Offset>(words: &[u16], distances: &[DeltaRange], total: usiz
         radix_pass(values, temp, words, delta, 16);
         radix_pass(temp, values, words, delta, 24);
     }
-    Ok((result, temporary.capacity() * size_of::<O>() + size_of::<[usize; 256]>()))
+    Ok((
+        result,
+        temporary.capacity() * size_of::<O>() + size_of::<[usize; 256]>(),
+    ))
 }
 
 impl PairIndex {
@@ -338,16 +369,24 @@ impl PairIndex {
         limits: PairLimits,
     ) -> Result<Self, Fallback> {
         let n = query_words.len();
-        if n > i32::MAX as usize || eligible.len() != n || lookup_order.len() != n
-            || window <= 3 || threshold < 0
-            || matrix.iter().flatten().any(|&v| !(-32768..=32767).contains(&v))
+        if n > i32::MAX as usize
+            || eligible.len() != n
+            || lookup_order.len() != n
+            || window <= 3
+            || threshold < 0
+            || matrix
+                .iter()
+                .flatten()
+                .any(|&v| !(-32768..=32767).contains(&v))
         {
             return Err(Fallback::InvalidInput);
         }
         let distance_count = (window as usize).min(n.max(1));
-        let base_bytes = n.checked_mul(size_of::<u16>() + size_of::<u32>())
+        let base_bytes = n
+            .checked_mul(size_of::<u16>() + size_of::<u32>())
             .and_then(|v| v.checked_add(distance_count.checked_mul(size_of::<DeltaRange>())?))
-            .and_then(|v| v.checked_add(size_of::<Self>())).ok_or(Fallback::IndexMemory)?;
+            .and_then(|v| v.checked_add(size_of::<Self>()))
+            .ok_or(Fallback::IndexMemory)?;
         if base_bytes > limits.max_index_bytes || n > limits.max_scratch_bytes {
             return Err(Fallback::IndexMemory);
         }
@@ -386,29 +425,39 @@ impl PairIndex {
             }
             range.end = total;
             largest = largest.max(range.end - range.first);
-            if total.checked_mul(width).and_then(|v| v.checked_add(base_bytes))
+            if total
+                .checked_mul(width)
+                .and_then(|v| v.checked_add(base_bytes))
                 .is_none_or(|v| v > limits.max_index_bytes)
             {
                 return Err(Fallback::IndexMemory);
             }
         }
-        let radix_temp = largest.checked_mul(width)
-            .and_then(|v| v.checked_add(size_of::<[usize; 256]>())).ok_or(Fallback::ScratchMemory)?;
+        let radix_temp = largest
+            .checked_mul(width)
+            .and_then(|v| v.checked_add(size_of::<[usize; 256]>()))
+            .ok_or(Fallback::ScratchMemory)?;
         if radix_temp > limits.max_scratch_bytes {
             return Err(Fallback::ScratchMemory);
         }
         let (offsets, construction_temp_bytes, permutation_bytes) = if width == 2 {
             let (values, temporary) = build_offsets::<u16>(&words, &distances, total)?;
             let bytes = values.capacity() * size_of::<u16>();
-            (Offsets::Narrow(values), temporary.max(rank_temp_bytes), bytes)
+            (
+                Offsets::Narrow(values),
+                temporary.max(rank_temp_bytes),
+                bytes,
+            )
         } else {
             let (values, temporary) = build_offsets::<u32>(&words, &distances, total)?;
             let bytes = values.capacity() * size_of::<u32>();
             (Offsets::Wide(values), temporary.max(rank_temp_bytes), bytes)
         };
-        let index_payload_bytes = size_of::<Self>() + words.capacity() * size_of::<u16>()
+        let index_payload_bytes = size_of::<Self>()
+            + words.capacity() * size_of::<u16>()
             + order.capacity() * size_of::<u32>()
-            + distances.capacity() * size_of::<DeltaRange>() + permutation_bytes;
+            + distances.capacity() * size_of::<DeltaRange>()
+            + permutation_bytes;
         if index_payload_bytes > limits.max_index_bytes {
             return Err(Fallback::IndexMemory);
         }
@@ -422,23 +471,39 @@ impl PairIndex {
             }
         }
         Ok(Self {
-            words, order, distances, offsets, matrix: *matrix, column_max, threshold,
-            window: window as usize, limits,
+            words,
+            order,
+            distances,
+            offsets,
+            matrix: *matrix,
+            column_max,
+            threshold,
+            window: window as usize,
+            limits,
             stats: PairBuildStats {
-                eligible_positions, query_pairs: total as u64, permutation_bytes,
-                index_payload_bytes, construction_temp_bytes,
+                eligible_positions,
+                query_pairs: total as u64,
+                permutation_bytes,
+                index_payload_bytes,
+                construction_temp_bytes,
             },
         })
     }
 
     // No NCBI counterpart: explicit size/work metadata for the experiment's caller.
-    pub(crate) fn stats(&self) -> PairBuildStats { self.stats }
+    pub(crate) fn stats(&self) -> PairBuildStats {
+        self.stats
+    }
 
     // No NCBI counterpart: ordinary scan adapter's parameter guard.
-    pub(crate) fn window(&self) -> usize { self.window }
+    pub(crate) fn window(&self) -> usize {
+        self.window
+    }
 
     // No NCBI counterpart: ordinary scan adapter's ring-span guard.
-    pub(crate) fn query_span(&self) -> usize { self.words.len() }
+    pub(crate) fn query_span(&self) -> usize {
+        self.words.len()
+    }
 
     /// Return only a completed, deduplicated block in original lookup order.
     /// Subject arrays contain the word window and the complete window-1 halo on
@@ -457,53 +522,86 @@ impl PairIndex {
         scratch: &'a mut PairScratch,
     ) -> Result<&'a [Endpoint], Fallback> {
         scratch.reset();
-        let attempt = if subject_words.len() != eligible.len() || begin > end
-            || end > subject_words.len() || subject_words.len() > i32::MAX as usize
+        let attempt = if subject_words.len() != eligible.len()
+            || begin > end
+            || end > subject_words.len()
+            || subject_words.len() > i32::MAX as usize
             || scratch.payload_bytes > self.limits.max_scratch_bytes
         {
             Err(Fallback::InvalidInput)
         } else {
             match &self.offsets {
-                Offsets::Narrow(values) => self.probe_block(values, subject_words, eligible, begin, end, scratch),
-                Offsets::Wide(values) => self.probe_block(values, subject_words, eligible, begin, end, scratch),
+                Offsets::Narrow(values) => {
+                    self.probe_block(values, subject_words, eligible, begin, end, scratch)
+                }
+                Offsets::Wide(values) => {
+                    self.probe_block(values, subject_words, eligible, begin, end, scratch)
+                }
             }
         };
         if let Err(reason) = attempt {
             scratch.stats.fallback = Some(reason);
             return Err(reason);
         }
-        scratch.endpoints.sort_unstable_by_key(|p| (p.s, self.order[p.q as usize]));
+        scratch
+            .endpoints
+            .sort_unstable_by_key(|p| (p.s, self.order[p.q as usize]));
         Ok(&scratch.endpoints)
     }
 
     // No NCBI counterpart: exact endpoint discovery, with no complete raw-hit list.
     #[allow(clippy::too_many_arguments)]
     fn probe_block<O: Offset>(
-        &self, values: &[O], subject: &[u16], eligible: &[u8], begin: usize,
-        end: usize, scratch: &mut PairScratch,
+        &self,
+        values: &[O],
+        subject: &[u16],
+        eligible: &[u8],
+        begin: usize,
+        end: usize,
+        scratch: &mut PairScratch,
     ) -> Result<(), Fallback> {
-        if begin == end { return Ok(()); }
+        if begin == end {
+            return Ok(());
+        }
         for (delta, &range) in self.distances.iter().enumerate().skip(1) {
-            if range.first == range.end || delta >= subject.len() { continue; }
+            if range.first == range.end || delta >= subject.len() {
+                continue;
+            }
             // A pair can contribute its right endpoint from the left halo or its
             // left endpoint from the right halo. Neither endpoint is replayed twice.
             let first = begin.saturating_sub(delta);
             let stop = end.min(subject.len() - delta);
             for s in first..stop {
-                if eligible[s] == 0 || eligible[s + delta] == 0 { continue; }
+                if eligible[s] == 0 || eligible[s + delta] == 0 {
+                    continue;
+                }
                 scratch.work(self.limits.max_probe_steps)?;
                 scratch.stats.subject_pair_probes += 1;
-                let target = [letters(subject[s]).ok_or(Fallback::InvalidInput)?,
-                    letters(subject[s + delta]).ok_or(Fallback::InvalidInput)?];
+                let target = [
+                    letters(subject[s]).ok_or(Fallback::InvalidInput)?,
+                    letters(subject[s + delta]).ok_or(Fallback::InvalidInput)?,
+                ];
                 let mut remaining = [[0i32; 4]; 2];
                 for anchor in 0..2 {
                     for pos in (0..3).rev() {
-                        remaining[anchor][pos] = remaining[anchor][pos + 1]
-                            + self.column_max[target[anchor][pos]];
+                        remaining[anchor][pos] =
+                            remaining[anchor][pos + 1] + self.column_max[target[anchor][pos]];
                     }
                 }
-                self.probe_range(values, range, delta, 0, [0, 0], [true, true],
-                    &target, &remaining, s, begin, end, scratch)?;
+                self.probe_range(
+                    values,
+                    range,
+                    delta,
+                    0,
+                    [0, 0],
+                    [true, true],
+                    &target,
+                    &remaining,
+                    s,
+                    begin,
+                    end,
+                    scratch,
+                )?;
             }
         }
         Ok(())
@@ -514,9 +612,18 @@ impl PairIndex {
     // Each anchor keeps the exact-word exception independently of the score bound.
     #[allow(clippy::too_many_arguments)]
     fn probe_range<O: Offset>(
-        &self, values: &[O], range: DeltaRange, delta: usize, depth: usize,
-        score: [i32; 2], exact: [bool; 2], target: &[[usize; 3]; 2],
-        remaining: &[[i32; 4]; 2], s: usize, begin: usize, end: usize,
+        &self,
+        values: &[O],
+        range: DeltaRange,
+        delta: usize,
+        depth: usize,
+        score: [i32; 2],
+        exact: [bool; 2],
+        target: &[[usize; 3]; 2],
+        remaining: &[[i32; 4]; 2],
+        s: usize,
+        begin: usize,
+        end: usize,
         scratch: &mut PairScratch,
     ) -> Result<(), Fallback> {
         scratch.work(self.limits.max_probe_steps)?;
@@ -531,7 +638,11 @@ impl PairIndex {
                 }
                 let right = s + delta;
                 if begin <= right && right < end {
-                    scratch.insert((q + delta) as u32, right as u32, self.limits.max_probe_steps)?;
+                    scratch.insert(
+                        (q + delta) as u32,
+                        right as u32,
+                        self.limits.max_probe_steps,
+                    )?;
                 }
             }
             return Ok(());
@@ -560,13 +671,27 @@ impl PairIndex {
             let next_depth = depth + 1;
             let used = [next_depth.div_ceil(2), next_depth / 2];
             let allowed = (0..2).all(|a| {
-                if self.threshold == 0 { next_exact[a] }
-                else { next_exact[a] || next_score[a] + remaining[a][used[a]] >= self.threshold }
+                if self.threshold == 0 {
+                    next_exact[a]
+                } else {
+                    next_exact[a] || next_score[a] + remaining[a][used[a]] >= self.threshold
+                }
             });
             if allowed {
-                self.probe_range(values, DeltaRange { first: at, end: lo }, delta,
-                    depth + 1, next_score, next_exact, target, remaining,
-                    s, begin, end, scratch)?;
+                self.probe_range(
+                    values,
+                    DeltaRange { first: at, end: lo },
+                    delta,
+                    depth + 1,
+                    next_score,
+                    next_exact,
+                    target,
+                    remaining,
+                    s,
+                    begin,
+                    end,
+                    scratch,
+                )?;
             }
             at = lo;
         }
@@ -574,7 +699,13 @@ impl PairIndex {
     }
 
     // No NCBI counterpart: one occupied-trie digit read, charged to the work budget.
-    fn digit<O: Offset>(&self, value: O, delta: usize, shift: usize, scratch: &mut PairScratch) -> Result<usize, Fallback> {
+    fn digit<O: Offset>(
+        &self,
+        value: O,
+        delta: usize,
+        shift: usize,
+        scratch: &mut PairScratch,
+    ) -> Result<usize, Fallback> {
         scratch.work(self.limits.max_probe_steps)?;
         scratch.stats.key_reads += 1;
         let q = value.position();

@@ -4,7 +4,9 @@
 //! is accepted on a pointer or a hash; every input of the reused preparation is compared by bits.
 
 use super::*;
-use crate::core::composition_adjustment::x_newton_lanes::{self, NewtonInput, NewtonOutput, NewtonQ};
+use crate::core::composition_adjustment::x_newton_lanes::{
+    self, NewtonInput, NewtonOutput, NewtonQ,
+};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
@@ -46,8 +48,19 @@ pub(crate) enum Phase {
     Handoff,
 }
 const PHASE_NAMES: [&str; 13] = [
-    "prefetch_prepare", "redo_prepare", "range", "adjust", "lookup", "prefix", "input",
-    "newton", "matrix", "redo_dp", "trace_walk", "edit_copy", "handoff",
+    "prefetch_prepare",
+    "redo_prepare",
+    "range",
+    "adjust",
+    "lookup",
+    "prefix",
+    "input",
+    "newton",
+    "matrix",
+    "redo_dp",
+    "trace_walk",
+    "edit_copy",
+    "handoff",
 ];
 static NS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
 static CALLS: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
@@ -125,7 +138,14 @@ pub(crate) fn print() {
     );
     use std::fmt::Write;
     for (i, name) in PHASE_NAMES.iter().enumerate() {
-        let _ = write!(line, " {}_ns={} {}_calls={}", name, NS[i].load(Ordering::Relaxed), name, CALLS[i].load(Ordering::Relaxed));
+        let _ = write!(
+            line,
+            " {}_ns={} {}_calls={}",
+            name,
+            NS[i].load(Ordering::Relaxed),
+            name,
+            CALLS[i].load(Ordering::Relaxed)
+        );
     }
     eprintln!("{line}");
 }
@@ -161,7 +181,11 @@ impl Context {
             && self.position_based == matrix.position_based
             && bits_equal(&self.first, &workspace.first_standard_freq)
             && bits_equal(&self.second, &workspace.second_standard_freq)
-            && self.mat_b.iter().zip(workspace.mat_b.iter()).all(|(a, b)| bits_equal(a, b))
+            && self
+                .mat_b
+                .iter()
+                .zip(workspace.mat_b.iter())
+                .all(|(a, b)| bits_equal(a, b))
     }
 }
 
@@ -175,9 +199,17 @@ struct Key {
     mode: BlastCompoAdjustMode,
 }
 impl Key {
-    fn matches(&self, query: &BlastAminoAcidComposition, qlen: i32,
-        subject: &BlastAminoAcidComposition, slen: i32, mode: BlastCompoAdjustMode) -> bool {
-        self.query_length == qlen && self.subject_length == slen && self.mode == mode
+    fn matches(
+        &self,
+        query: &BlastAminoAcidComposition,
+        qlen: i32,
+        subject: &BlastAminoAcidComposition,
+        slen: i32,
+        mode: BlastCompoAdjustMode,
+    ) -> bool {
+        self.query_length == qlen
+            && self.subject_length == slen
+            && self.mode == mode
             && self.query.num_true_amino_acids == query.num_true_amino_acids
             && self.subject.num_true_amino_acids == subject.num_true_amino_acids
             && bits_equal(&self.query.prob, &query.prob)
@@ -209,8 +241,11 @@ impl PreparedCompoAdjust {
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1401-1408
     // Failure leaves mat_final alone and falls through to the unchanged scaling path. Success
     // installs the same final iterate before the same score conversion and integer rounding.
-    pub(super) fn finish(self, matrix: &BlastMatrixInfo, workspace: &mut BlastCompositionWorkspace)
-        -> Option<AdjustedProteinMatrix> {
+    pub(super) fn finish(
+        self,
+        matrix: &BlastMatrixInfo,
+        workspace: &mut BlastCompositionWorkspace,
+    ) -> Option<AdjustedProteinMatrix> {
         if self.output.status != 0 {
             return None;
         }
@@ -219,7 +254,12 @@ impl PreparedCompoAdjust {
                 workspace.mat_final[i][j] = self.output.x[i * COMPO_NUM_TRUE_AA + j];
             }
         }
-        Some(scores_std_alphabet(&workspace.mat_final, matrix, &self.pending.input.row, &self.pending.input.col))
+        Some(scores_std_alphabet(
+            &workspace.mat_final,
+            matrix,
+            &self.pending.input.row,
+            &self.pending.input.col,
+        ))
     }
 }
 
@@ -227,11 +267,16 @@ impl PreparedCompoAdjust {
 // vectors, their capacities, one shared q, the context, all outputs, and wrapper slots. No
 // sequence, HSP list, or whole-database result is retained here.
 fn accounted_bytes(capacity: usize) -> usize {
-    std::mem::size_of::<Context>() + std::mem::size_of::<[f64; 400]>()
-        + std::mem::size_of::<BatchBuilder>() + std::mem::size_of::<PreparedBatch>()
-        + capacity * (std::mem::size_of::<Pending>() + std::mem::size_of::<NewtonInput>()
-            + std::mem::size_of::<PreparedCompoAdjust>() + std::mem::size_of::<NewtonOutput>()
-            + 4 * std::mem::size_of::<usize>())
+    std::mem::size_of::<Context>()
+        + std::mem::size_of::<[f64; 400]>()
+        + std::mem::size_of::<BatchBuilder>()
+        + std::mem::size_of::<PreparedBatch>()
+        + capacity
+            * (std::mem::size_of::<Pending>()
+                + std::mem::size_of::<NewtonInput>()
+                + std::mem::size_of::<PreparedCompoAdjust>()
+                + std::mem::size_of::<NewtonOutput>()
+                + 4 * std::mem::size_of::<usize>())
 }
 
 pub(crate) struct BatchBuilder {
@@ -241,14 +286,21 @@ pub(crate) struct BatchBuilder {
 }
 impl BatchBuilder {
     fn new(matrix: &BlastMatrixInfo, workspace: &BlastCompositionWorkspace) -> Self {
-        Self { context: Context::new(matrix, workspace), pending: Vec::new(), shared_q: None }
+        Self {
+            context: Context::new(matrix, workspace),
+            pending: Vec::new(),
+            shared_q: None,
+        }
     }
     // No NCBI counterpart: release the previous group's leftovers before allocating the next
     // group. Keeping both while solving would double the declared memory bound.
     pub(crate) fn begin(matrix: &BlastMatrixInfo, workspace: &BlastCompositionWorkspace) -> Self {
         READY.with(|ready| {
             if let Some(old) = ready.borrow_mut().take() {
-                count(&DROPPED, old.entries.iter().filter(|entry| entry.is_some()).count());
+                count(
+                    &DROPPED,
+                    old.entries.iter().filter(|entry| entry.is_some()).count(),
+                );
             }
         });
         Self::new(matrix, workspace)
@@ -257,15 +309,33 @@ impl BatchBuilder {
     // No NCBI counterpart: keeps the existing x_newton_input result and its original inputs.
     // If the bounded group cannot hold another problem, the original call computes it later.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn push(&mut self, matrix: &BlastMatrixInfo, query: &BlastAminoAcidComposition,
-        qlen: i32, subject: &BlastAminoAcidComposition, slen: i32, mode: BlastCompoAdjustMode,
-        workspace: &BlastCompositionWorkspace) {
-        if self.pending.len() == MAX_ENTRIES || accounted_bytes(MAX_ENTRIES) > MAX_BYTES
-            || !self.context.matches(matrix, workspace) {
+    pub(crate) fn push(
+        &mut self,
+        matrix: &BlastMatrixInfo,
+        query: &BlastAminoAcidComposition,
+        qlen: i32,
+        subject: &BlastAminoAcidComposition,
+        slen: i32,
+        mode: BlastCompoAdjustMode,
+        workspace: &BlastCompositionWorkspace,
+    ) {
+        if self.pending.len() == MAX_ENTRIES
+            || accounted_bytes(MAX_ENTRIES) > MAX_BYTES
+            || !self.context.matches(matrix, workspace)
+        {
             count(&DECLINED, 1);
             return;
         }
-        let Some(input) = x_newton_input(matrix, query, qlen, subject, slen, mode, workspace, &mut self.shared_q) else {
+        let Some(input) = x_newton_input(
+            matrix,
+            query,
+            qlen,
+            subject,
+            slen,
+            mode,
+            workspace,
+            &mut self.shared_q,
+        ) else {
             count(&DECLINED, 1);
             return;
         };
@@ -277,21 +347,41 @@ impl BatchBuilder {
         gather_letter_probs(&mut permuted_query, &query.prob);
         gather_letter_probs(&mut permuted_subject, &subject.prob);
         self.pending.push(Pending {
-            key: Key { query: query.clone(), subject: subject.clone(), query_length: qlen, subject_length: slen, mode },
-            query: permuted_query, subject: permuted_subject, input,
+            key: Key {
+                query: query.clone(),
+                subject: subject.clone(),
+                query_length: qlen,
+                subject_length: slen,
+                mode,
+            },
+            query: permuted_query,
+            subject: permuted_subject,
+            input,
         });
     }
     fn solve(self) -> PreparedBatch {
         let handoff_timer = Timer::start(Phase::Handoff);
-        let inputs: Vec<_> = self.pending.iter().map(|entry| entry.input.clone()).collect();
-        let mut outputs: Vec<_> = (0..inputs.len()).map(|_| Box::new(NewtonOutput::new())).collect();
+        let inputs: Vec<_> = self
+            .pending
+            .iter()
+            .map(|entry| entry.input.clone())
+            .collect();
+        let mut outputs: Vec<_> = (0..inputs.len())
+            .map(|_| Box::new(NewtonOutput::new()))
+            .collect();
         drop(handoff_timer);
         x_newton_lanes::solve_batch(&inputs, &mut outputs);
         let _handoff_timer = Timer::start(Phase::Handoff);
-        let entries = self.pending.into_iter().zip(outputs).map(|(pending, output)| {
-            Some(PreparedCompoAdjust { pending, output })
-        }).collect();
-        PreparedBatch { context: self.context, entries }
+        let entries = self
+            .pending
+            .into_iter()
+            .zip(outputs)
+            .map(|(pending, output)| Some(PreparedCompoAdjust { pending, output }))
+            .collect();
+        PreparedBatch {
+            context: self.context,
+            entries,
+        }
     }
     pub(crate) fn install(self) {
         let count_built = self.pending.len();
@@ -304,7 +394,10 @@ impl BatchBuilder {
         READY.with(|ready| {
             let mut ready = ready.borrow_mut();
             if let Some(old) = ready.take() {
-                count(&DROPPED, old.entries.iter().filter(|entry| entry.is_some()).count());
+                count(
+                    &DROPPED,
+                    old.entries.iter().filter(|entry| entry.is_some()).count(),
+                );
             }
             *ready = Some(batch);
         });
@@ -317,16 +410,25 @@ struct PreparedBatch {
 }
 impl PreparedBatch {
     #[allow(clippy::too_many_arguments)]
-    fn take(&mut self, matrix: &BlastMatrixInfo, query: &BlastAminoAcidComposition, qlen: i32,
-        subject: &BlastAminoAcidComposition, slen: i32, mode: BlastCompoAdjustMode,
-        workspace: &BlastCompositionWorkspace) -> Option<PreparedCompoAdjust> {
+    fn take(
+        &mut self,
+        matrix: &BlastMatrixInfo,
+        query: &BlastAminoAcidComposition,
+        qlen: i32,
+        subject: &BlastAminoAcidComposition,
+        slen: i32,
+        mode: BlastCompoAdjustMode,
+        workspace: &BlastCompositionWorkspace,
+    ) -> Option<PreparedCompoAdjust> {
         // No mutation until the entire preparation context and caller input match by bits.
         if !self.context.matches(matrix, workspace) {
             return None;
         }
-        let index = self.entries.iter().position(|entry| entry.as_ref().is_some_and(|entry| {
-            entry.pending.key.matches(query, qlen, subject, slen, mode)
-        }))?;
+        let index = self.entries.iter().position(|entry| {
+            entry
+                .as_ref()
+                .is_some_and(|entry| entry.pending.key.matches(query, qlen, subject, slen, mode))
+        })?;
         self.entries[index].take()
     }
 }
@@ -334,16 +436,25 @@ impl PreparedBatch {
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1439-1530
 // No NCBI counterpart: a miss changes no workspace or search state. The original path follows.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn take(matrix: &BlastMatrixInfo, query: &BlastAminoAcidComposition, qlen: i32,
-    subject: &BlastAminoAcidComposition, slen: i32, mode: BlastCompoAdjustMode,
-    workspace: &BlastCompositionWorkspace) -> Option<PreparedCompoAdjust> {
+pub(super) fn take(
+    matrix: &BlastMatrixInfo,
+    query: &BlastAminoAcidComposition,
+    qlen: i32,
+    subject: &BlastAminoAcidComposition,
+    slen: i32,
+    mode: BlastCompoAdjustMode,
+    workspace: &BlastCompositionWorkspace,
+) -> Option<PreparedCompoAdjust> {
     if !enabled() {
         return None;
     }
     let _timer = Timer::start(Phase::Lookup);
-    let result = READY.with(|ready| ready.borrow_mut().as_mut().and_then(|batch| {
-        batch.take(matrix, query, qlen, subject, slen, mode, workspace)
-    }));
+    let result = READY.with(|ready| {
+        ready
+            .borrow_mut()
+            .as_mut()
+            .and_then(|batch| batch.take(matrix, query, qlen, subject, slen, mode, workspace))
+    });
     count(if result.is_some() { &HITS } else { &MISSES }, 1);
     result
 }

@@ -1270,237 +1270,264 @@ fn x_preliminary_protein_hsps_by_unit<
         || plan.subject.units.iter().any(|(_, _, ranges)| {
             crate::algorithm::common::translated_chunks::scan_lead(ranges) > 0
         });
-    let run_unit = |state: &mut UnitState<'_, S::Scratch>,
-                    unit: usize|
-     -> Result<Vec<(usize, GappedHsp)>> {
-        let (frame_index, chunk, ranges) = &plan.subject.units[unit];
-        let frame = &plan.subject.frames[*frame_index];
-        let chunk = *chunk;
-        // The letters before the chunk that the unit's scan reads (masks stored out of order).
-        let x_lead = crate::algorithm::common::translated_chunks::scan_lead(ranges);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812
-        // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from `x_lead` residues before the chunk's
-        // first one on: the plan's, or for a plan without residues those the unit reads,
-        // translated into a buffer of the query batch (`XUnitResiduesPool`).
-        let mut x_held = None;
-        let x_residues: &[u8] = if frame.aa_seq.is_empty() {
-            let XPrelimSubject::Nt(SubjectNt::Packed(store)) = subject else {
-                bail!("TBLASTN: a plan without residues of a subject that is not packed");
+    let run_unit =
+        |state: &mut UnitState<'_, S::Scratch>, unit: usize| -> Result<Vec<(usize, GappedHsp)>> {
+            let (frame_index, chunk, ranges) = &plan.subject.units[unit];
+            let frame = &plan.subject.frames[*frame_index];
+            let chunk = *chunk;
+            // The letters before the chunk that the unit's scan reads (masks stored out of order).
+            let x_lead = crate::algorithm::common::translated_chunks::scan_lead(ranges);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:805-812
+            // EXPERIMENT (LOSAT_X_TBNUNITXLATE): the frame from `x_lead` residues before the chunk's
+            // first one on: the plan's, or for a plan without residues those the unit reads,
+            // translated into a buffer of the query batch (`XUnitResiduesPool`).
+            let mut x_held = None;
+            let x_residues: &[u8] = if frame.aa_seq.is_empty() {
+                let XPrelimSubject::Nt(SubjectNt::Packed(store)) = subject else {
+                    bail!("TBLASTN: a plan without residues of a subject that is not packed");
+                };
+                let held = x_held.insert(x_query_side.unit_residues.take());
+                let range = super::x_subject_translate::x_unit_residues(
+                    store,
+                    db_gencode,
+                    frame,
+                    TranslatedChunk {
+                        offset: chunk.offset - x_lead,
+                        length: chunk.length + x_lead,
+                        ..chunk
+                    },
+                    &mut held.1,
+                )?;
+                &held.1[range]
+            } else {
+                &frame.aa_seq[1 + chunk.offset - x_lead..]
             };
-            let held = x_held.insert(x_query_side.unit_residues.take());
-            let range = super::x_subject_translate::x_unit_residues(
-                store,
-                db_gencode,
-                frame,
-                TranslatedChunk {
-                    offset: chunk.offset - x_lead,
-                    length: chunk.length + x_lead,
-                    ..chunk
-                },
-                &mut held.1,
-            )?;
-            &held.1[range]
-        } else {
-            &frame.aa_seq[1 + chunk.offset - x_lead..]
-        };
-        let subject_residues = &x_residues[x_lead..];
-        let subject_sequence = &subject_residues[..chunk.length];
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306
-        // The letters around the chunk for the extensions of the hits before it (a word past the
-        // chunk's last letter is never extended: `XTwoHit::pairs_on`).
-        let x_around = (x_lead > 0).then(|| ChunkLetters {
-            letters: &x_residues[..x_lead + chunk.length],
-            lead: x_lead,
-            length: chunk.length,
-        });
-        // The buffers that the one-hit word finder's HSPs of negative length read (`-window_size
-        // 0` only, in the gapped score).
-        let x_one_hit = if ONE_HIT && !UNGAPPED {
-            Some(XOneHitBuffers::new(
-                &plan.subject.frames,
-                *frame_index,
-                chunk,
-                subject,
-                db_gencode,
-            )?)
-        } else {
-            None
-        };
-        let chunk_offset = u32::try_from(chunk.offset)?;
-        let UnitState {
-            two_hit,
-            pairs,
-            hits,
-            scratch,
-        } = state;
-        hits.clear();
-        if x_around.is_some() {
-            two_hit.x_set_around(x_around);
-        }
-        #[cfg(test)]
-        probe_begin_unit(unit, frame.frame, chunk.offset);
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:214-224
-        // Dispatch point: `-window_size 0` (no `multiple_hits`, blast_extend.c:137) takes the
-        // one-hit word finder, with its own scan (no clamp of a short first range) and loop
-        // (`XTwoHit::x_pairs_one_hit`); the two-hit loops below keep their code. Then a PSSM
-        // query's walks (`score::XPssmWalks`, in a scan of their own so that the matrices keep
-        // their code), else the matrix's (BLOSUM62's or another's table).
-        // An extension that cannot run (`x_pairs_one_hit`), reported after the table's exit.
-        let mut x_one_hit_failed = None;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157,162-175
-        // Dispatch point: a window below 0 (only a hand-edited search strategy gives one) takes
-        // the one-hit word finder on the batch's one table, which every unit of the batch
-        // finds as the unit before it left it (`NegDiagonals`; the units run in NCBI's order of
-        // one thread, `parallel` below). The two-hit and the other one-hit loops keep their code.
-        if ONE_HIT && profile.window < 0 {
-            let mut carried = x_query_side
-                .negative_window
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let table = carried.get_or_insert_with(|| {
-                super::search_init::NegDiagonals::new(
-                    query_sequence.len().saturating_sub(1),
-                    profile.window,
-                )
+            let subject_residues = &x_residues[x_lead..];
+            let subject_sequence = &subject_residues[..chunk.length];
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:300-306
+            // The letters around the chunk for the extensions of the hits before it (a word past the
+            // chunk's last letter is never extended: `XTwoHit::pairs_on`).
+            let x_around = (x_lead > 0).then(|| ChunkLetters {
+                letters: &x_residues[..x_lead + chunk.length],
+                lead: x_lead,
+                length: chunk.length,
             });
-            x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
-                #[cfg(test)]
-                probe_seeds(unit, frame.frame, chunk_offset, filled);
-                if let Err(error) = two_hit.x_pairs_one_hit_negative(
-                    table,
-                    score,
-                    frame.frame,
-                    chunk_offset,
-                    subject_sequence,
-                    filled,
-                    hits,
-                ) {
-                    x_one_hit_failed.get_or_insert(error);
-                }
-            });
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:805-807:
-            table.exit(chunk.ncbi_length);
-        } else if ONE_HIT {
-            x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
-                #[cfg(test)]
-                probe_seeds(unit, frame.frame, chunk_offset, filled);
-                if let Err(error) = two_hit.x_pairs_one_hit(
-                    score,
-                    frame.frame,
-                    chunk_offset,
-                    subject_sequence,
-                    filled,
-                    hits,
-                ) {
-                    x_one_hit_failed.get_or_insert(error);
-                }
-            })
-        } else {
-            match (score.x_walks(), two_hit.x_ungap_matrix()) {
-                (Some(walks), _) => x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
+            // The buffers that the one-hit word finder's HSPs of negative length read (`-window_size
+            // 0` only, in the gapped score).
+            let x_one_hit = if ONE_HIT && !UNGAPPED {
+                Some(XOneHitBuffers::new(
+                    &plan.subject.frames,
+                    *frame_index,
+                    chunk,
+                    subject,
+                    db_gencode,
+                )?)
+            } else {
+                None
+            };
+            let chunk_offset = u32::try_from(chunk.offset)?;
+            let UnitState {
+                two_hit,
+                pairs,
+                hits,
+                scratch,
+            } = state;
+            hits.clear();
+            if x_around.is_some() {
+                two_hit.x_set_around(x_around);
+            }
+            #[cfg(test)]
+            probe_begin_unit(unit, frame.frame, chunk.offset);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:214-224
+            // Dispatch point: `-window_size 0` (no `multiple_hits`, blast_extend.c:137) takes the
+            // one-hit word finder, with its own scan (no clamp of a short first range) and loop
+            // (`XTwoHit::x_pairs_one_hit`); the two-hit loops below keep their code. Then a PSSM
+            // query's walks (`score::XPssmWalks`, in a scan of their own so that the matrices keep
+            // their code), else the matrix's (BLOSUM62's or another's table).
+            // An extension that cannot run (`x_pairs_one_hit`), reported after the table's exit.
+            let mut x_one_hit_failed = None;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:109-157,162-175
+            // Dispatch point: a window below 0 (only a hand-edited search strategy gives one) takes
+            // the one-hit word finder on the batch's one table, which every unit of the batch
+            // finds as the unit before it left it (`NegDiagonals`; the units run in NCBI's order of
+            // one thread, `parallel` below). The two-hit and the other one-hit loops keep their code.
+            if ONE_HIT && profile.window < 0 {
+                let mut carried = x_query_side
+                    .negative_window
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let table = carried.get_or_insert_with(|| {
+                    super::search_init::NegDiagonals::new(
+                        query_sequence.len().saturating_sub(1),
+                        profile.window,
+                    )
+                });
+                x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
-                    two_hit.x_pairs_bf_walks(
-                        walks,
+                    if let Err(error) = two_hit.x_pairs_one_hit_negative(
+                        table,
+                        score,
                         frame.frame,
                         chunk_offset,
                         subject_sequence,
                         filled,
                         hits,
-                    )
-                }),
-                (None, None) => x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
+                    ) {
+                        x_one_hit_failed.get_or_insert(error);
+                    }
+                });
+                // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:805-807:
+                table.exit(chunk.ncbi_length);
+            } else if ONE_HIT {
+                x_scan_unit_of::<false>(&plan, unit, x_residues, x_lead, pairs, |filled| {
                     #[cfg(test)]
                     probe_seeds(unit, frame.frame, chunk_offset, filled);
-                    // The two-hit loop of the units without a branch on the common outcomes
-                    // (tblastn/x_tbn_hitbf.rs).
-                    two_hit.x_pairs_bf(frame.frame, chunk_offset, subject_sequence, filled, hits)
-                }),
-                // Another matrix's byte-table walks (`XTwoHit::x_pairs_bf_of`), in a scan of its own
-                // so that BLOSUM62's keeps its code.
-                (None, Some(table)) => {
-                    x_scan_unit(&plan, unit, x_residues, x_lead, (!x_in_order).then_some(profile.window), pairs, |filled| {
-                        #[cfg(test)]
-                        probe_seeds(unit, frame.frame, chunk_offset, filled);
-                        two_hit.x_pairs_bf_of(
-                            table,
-                            frame.frame,
-                            chunk_offset,
-                            subject_sequence,
-                            filled,
-                            hits,
-                        )
-                    })
+                    if let Err(error) = two_hit.x_pairs_one_hit(
+                        score,
+                        frame.frame,
+                        chunk_offset,
+                        subject_sequence,
+                        filled,
+                        hits,
+                    ) {
+                        x_one_hit_failed.get_or_insert(error);
+                    }
+                })
+            } else {
+                match (score.x_walks(), two_hit.x_ungap_matrix()) {
+                    (Some(walks), _) => x_scan_unit(
+                        &plan,
+                        unit,
+                        x_residues,
+                        x_lead,
+                        (!x_in_order).then_some(profile.window),
+                        pairs,
+                        |filled| {
+                            #[cfg(test)]
+                            probe_seeds(unit, frame.frame, chunk_offset, filled);
+                            two_hit.x_pairs_bf_walks(
+                                walks,
+                                frame.frame,
+                                chunk_offset,
+                                subject_sequence,
+                                filled,
+                                hits,
+                            )
+                        },
+                    ),
+                    (None, None) => x_scan_unit(
+                        &plan,
+                        unit,
+                        x_residues,
+                        x_lead,
+                        (!x_in_order).then_some(profile.window),
+                        pairs,
+                        |filled| {
+                            #[cfg(test)]
+                            probe_seeds(unit, frame.frame, chunk_offset, filled);
+                            // The two-hit loop of the units without a branch on the common outcomes
+                            // (tblastn/x_tbn_hitbf.rs).
+                            two_hit.x_pairs_bf(
+                                frame.frame,
+                                chunk_offset,
+                                subject_sequence,
+                                filled,
+                                hits,
+                            )
+                        },
+                    ),
+                    // Another matrix's byte-table walks (`XTwoHit::x_pairs_bf_of`), in a scan of its own
+                    // so that BLOSUM62's keeps its code.
+                    (None, Some(table)) => x_scan_unit(
+                        &plan,
+                        unit,
+                        x_residues,
+                        x_lead,
+                        (!x_in_order).then_some(profile.window),
+                        pairs,
+                        |filled| {
+                            #[cfg(test)]
+                            probe_seeds(unit, frame.frame, chunk_offset, filled);
+                            two_hit.x_pairs_bf_of(
+                                table,
+                                frame.frame,
+                                chunk_offset,
+                                subject_sequence,
+                                filled,
+                                hits,
+                            )
+                        },
+                    ),
                 }
             }
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:614,807:
-        // Right after the scan, before anything that can fail, so that the table is ready for the
-        // next unit whatever this one returns.
-        if !(ONE_HIT && profile.window < 0) {
-            two_hit.exit(chunk.ncbi_length);
-        }
-        if x_around.is_some() {
-            two_hit.x_set_around(None);
-        }
-        if ONE_HIT {
-            if let Some(error) = x_one_hit_failed {
-                return Err(error);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:614,807:
+            // Right after the scan, before anything that can fail, so that the table is ready for the
+            // next unit whatever this one returns.
+            if !(ONE_HIT && profile.window < 0) {
+                two_hit.exit(chunk.ncbi_length);
             }
-        }
-        XTwoHit::sort(hits);
-        #[cfg(test)]
-        probe_event(unit, || {
-            PreliminaryEvent::Initial(frame.frame, chunk.offset, hits.to_vec())
-        });
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500:
-        if hits.is_empty() {
-            return Ok(Vec::new());
-        }
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3404,3942-3945,
-        // 4300-4333 and c++/src/algo/blast/core/blast_itree.c:822-831
-        // Every gapped alignment saved in a chunk starts in the chunk, so an initial alignment
-        // starting before it is never skipped as contained; refuse exactly the alignments on which
-        // NCBI BLAST+ crashes (`x_crashes_ncbi`), in unit order, after the scan with NCBI's table.
-        if !UNGAPPED && x_lead > 0 && hits.iter().any(x_crashes_ncbi) {
-            return Err(x_gapped_start_before_chunk(
-                subject,
-                frame.frame,
-                chunk.offset,
-            ));
-        }
-        if UNGAPPED {
-            return Ok(ungapped_chunk_hsps(context_offsets, frame.frame, hits));
-        }
-        let gapped = score_gapped_chunk::<S, ONE_HIT>(
-            queries,
-            query_frames,
-            context_offsets,
-            total_query_length,
-            frame,
-            chunk,
-            subject_sequence,
-            subject_residues,
-            hits,
-            profile.gap_open,
-            profile.gap_extend,
-            profile.gap_xdrop,
-            profile.gapped_cutoff,
-            profile.matrix,
-            scratch,
-            score,
-            x_one_hit.as_ref(),
-        )?;
-        #[cfg(test)]
-        let gapped = probe_gapped(unit, frame.frame, chunk.offset, gapped)?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:539-552,555:
-        let purged = purge_preliminary_common_endpoints(gapped);
-        #[cfg(test)]
-        probe_event(unit, || {
-            PreliminaryEvent::Purged(frame.frame, chunk.offset, purged.clone())
-        });
-        Ok(purged)
-    };
+            if x_around.is_some() {
+                two_hit.x_set_around(None);
+            }
+            if ONE_HIT {
+                if let Some(error) = x_one_hit_failed {
+                    return Err(error);
+                }
+            }
+            XTwoHit::sort(hits);
+            #[cfg(test)]
+            probe_event(unit, || {
+                PreliminaryEvent::Initial(frame.frame, chunk.offset, hits.to_vec())
+            });
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:500:
+            if hits.is_empty() {
+                return Ok(Vec::new());
+            }
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3393-3404,3942-3945,
+            // 4300-4333 and c++/src/algo/blast/core/blast_itree.c:822-831
+            // Every gapped alignment saved in a chunk starts in the chunk, so an initial alignment
+            // starting before it is never skipped as contained; refuse exactly the alignments on which
+            // NCBI BLAST+ crashes (`x_crashes_ncbi`), in unit order, after the scan with NCBI's table.
+            if !UNGAPPED && x_lead > 0 && hits.iter().any(x_crashes_ncbi) {
+                return Err(x_gapped_start_before_chunk(
+                    subject,
+                    frame.frame,
+                    chunk.offset,
+                ));
+            }
+            if UNGAPPED {
+                return Ok(ungapped_chunk_hsps(context_offsets, frame.frame, hits));
+            }
+            let gapped = score_gapped_chunk::<S, ONE_HIT>(
+                queries,
+                query_frames,
+                context_offsets,
+                total_query_length,
+                frame,
+                chunk,
+                subject_sequence,
+                subject_residues,
+                hits,
+                profile.gap_open,
+                profile.gap_extend,
+                profile.gap_xdrop,
+                profile.gapped_cutoff,
+                profile.matrix,
+                scratch,
+                score,
+                x_one_hit.as_ref(),
+            )?;
+            #[cfg(test)]
+            let gapped = probe_gapped(unit, frame.frame, chunk.offset, gapped)?;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:539-552,555:
+            let purged = purge_preliminary_common_endpoints(gapped);
+            #[cfg(test)]
+            probe_event(unit, || {
+                PreliminaryEvent::Purged(frame.frame, chunk.offset, purged.clone())
+            });
+            Ok(purged)
+        };
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:478-482,805-812
     // Dispatch point: NCBI visits the units one after another. With a pool the units run in
     // parallel (map_init gives each thread its own state); without one the loop below runs them in
@@ -3549,4 +3576,3 @@ fn x_traceback_in_windows<S: super::score::TbnScore>(
 #[cfg(test)]
 #[path = "search_gapped_tests.rs"]
 mod tests;
-

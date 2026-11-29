@@ -476,10 +476,10 @@ impl UngappedFinish<'_> {
 /// (`redo_run::run_redo`) makes them (`search_call`): psiblast `-phi_pattern`'s traceback,
 /// rpsblast's lists, psiblast `-in_pssm`'s traceback (mode 0's, or its own position-based redo of
 /// modes 1 to 3), `-ungapped`'s finish and `-comp_based_stats 0`'s ordinary traceback. Each field
-/// is `search_call`'s value of the same name (`x_drop_final`: `x_drop_gapped_final`, `pool`:
-/// `blastp_parallel_pool`).
+/// is `search_call`'s value of the same name (`phi`: `phi_call`, `x_drop_final`:
+/// `x_drop_gapped_final`, `pool`: `blastp_parallel_pool`).
 ///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1478-1722
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1478-1723
 /// `BLAST_ComputeTraceback_MT` takes RPS-BLAST's traceback, the redo (composition-based
 /// statistics or `-use_sw_tback`) or the ordinary traceback, which aligns nothing for an
 /// ungapped search (line 1526).
@@ -489,7 +489,9 @@ pub(super) struct NonRedoTraceback<'a> {
     /// Whether the redo is not the call's traceback (`-comp_based_stats 0` without `sw_c0_redo`,
     /// psiblast `-in_pssm`, rpsblast).
     pub(super) ordinary_traceback: bool,
-    /// `-comp_based_stats 0 -use_sw_tback` (item X4-c0): the redo runs (`sw_c0`).
+    /// Whether `search_call`'s redo is the Smith-Waterman redo without composition adjustment
+    /// (`-comp_based_stats 0 -use_sw_tback` of a gapped search, item X4-c0: `sw_c0`), as
+    /// `search_call` decides it.
     pub(super) sw_c0_redo: bool,
     pub(super) contexts: &'a [QueryContext],
     pub(super) total_query_span: i32,

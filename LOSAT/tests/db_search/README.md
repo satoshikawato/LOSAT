@@ -3130,3 +3130,6 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   that the lookup of `lcl|Query_2` gives the holder first. Rows `db.hr2.{bp,mb,tx,tn}.lk.*` (M1): `la_pq_SX.faa` is a query with the id `ref|NP_100001.1|`
   and a query `qx`, `la_nq_S.fna` a nucleotide query and `la_tq_S.faa` a protein query with the id `ref|NM_100001.1|`,
   searched with `aH2` or `llnH2` first, whose lookup gives the holder first (review hr2br's `qSX.faa`, `nS.fna`, `tS.faa`).
+  `gnnF` (`gnl|TDB|TAG1`) and `agnH` (`gi|8021|gnl|TDB|TAG1`, the same letters; copies of review 3 of line DBID
+  pfoff-4's fixtures) with `multidb/nU` and `multidb/nq_21.fna` (rows `db.hr2.tx.d19.*`, line DBID hr-2b) give
+  TBLASTX's second query batch a holder that only the first reported.

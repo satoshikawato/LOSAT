@@ -904,6 +904,10 @@ pub(super) struct ReportedSubjects {
     /// Whether the search is gapped: the Seq-aligns that NCBI's prefetch counts are one for each
     /// HSP, else one for each subject (`seq_aligns_of`).
     pub(super) gapped: bool,
+    /// The ranks (ascending) of the subjects whose holders' records the pairwise reports write
+    /// with other letters than the subjects' (`ShownHolders::shown`): their identities are
+    /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`).
+    pub(super) recounted: Vec<usize>,
 }
 
 impl ReportedSubjects {
@@ -1368,6 +1372,7 @@ pub(super) fn reported_subjects(
         (crate::blastinput::app::Program::Tblastn, Some(&writers)),
         PROGRAM,
     );
+    let mut recounted = Vec::new();
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1409,6 +1414,13 @@ pub(super) fn reported_subjects(
                     || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
+                // The tables print the search's identities (`HolderTables::search_identities`);
+                // outfmt 0 to 4 count them again on the holder's letters (`recounted`).
+                if let Some(bioseq) = &shown_bioseq {
+                    if shown.pairwise && !holders.same_letters(ordinal, bioseq.ordinal())? {
+                        recounted.push(rank);
+                    }
+                }
                 let facts = (ordinal, taxdb, finds.every);
                 check_parsed(database, written, shown, &reads, facts)?;
                 if parsed.is_empty() {
@@ -1483,6 +1495,7 @@ pub(super) fn reported_subjects(
         loads,
         prefetch,
         gapped,
+        recounted,
     })
 }
 

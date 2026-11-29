@@ -4658,7 +4658,13 @@ impl<'d> ShownHolders<'d> {
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
     /// letter case (`differs_in_case_only`), and a holder of other letters where a table prints
-    /// identities counted on the search's letters (`HolderTables::search_identities`).
+    /// identities counted on the search's letters (`HolderTables::search_identities`),
+    /// a subject whose Bioseq is another row's of a query's section in outfmt 1 to 4
+    /// (`HitLoads::anchored_row`), and a subject whose description line in a pairwise report writes
+    /// the title of a Bioseq that LOSAT does not know (`HitLoads::described_line`; where it knows
+    /// it, the record writes that line's title, `ShownBioseq::described_by`; where the load there
+    /// threw, the line writes the subject's Seq-align id and `Unknown`, refused as such a line,
+    /// `description_line_refusal`).
     pub(crate) fn shown(
         &self,
         loads: &crate::report::db_subject::HitLoads,
@@ -4748,6 +4754,32 @@ impl<'d> ShownHolders<'d> {
                 "where its letters differ and a table prints identities without its rows, which LOSAT counts on the subject's own letters (NCBI counts that sequence's)",
             ));
         }
+        if loads.anchored_row(key) == Some(None) {
+            return Err(refuse(
+                "in outfmt 1 to 4 where that Bioseq is another row's of a query's section, whose rows LOSAT does not merge as NCBI does",
+            ));
+        }
+        use crate::report::db_subject::Described;
+        let bioseq = match loads.described_line(key) {
+            None => bioseq,
+            Some(Some(Described::Line(line))) => bioseq
+                .described_by(line as usize)
+                .map_err(|reason| parsed_refusal(self.db.oid(ordinal), &reason, self.program))?,
+            // The description line writes the subject's Seq-align id and `Unknown`
+            // (`HitLoads::describes_thrown`), refused as a thrown load's line is.
+            Some(Some(Described::Thrown)) => {
+                let thrown = crate::report::db_subject::HitLoad::Throws;
+                if let Some(reason) = description_line_refusal(subject, thrown, self.protein()) {
+                    return Err(parsed_refusal(self.db.oid(ordinal), &reason, self.program));
+                }
+                bioseq
+            }
+            Some(None) => {
+                return Err(refuse(
+                    "in a pairwise report whose description line looks its title up again by its display id, where LOSAT does not know the Bioseq that NCBI's places give for that id",
+                ))
+            }
+        };
         Ok(Some(bioseq))
     }
 
@@ -4859,8 +4891,9 @@ impl<'d> ShownHolders<'d> {
     }
 
     /// Whether the sequences `ordinal` and `other` have the same letters (`shown`'s refusal of a
-    /// holder of other letters where a table counts the search's).
-    fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
+    /// holder of other letters where a table counts the search's; TBLASTN's pairwise reports count
+    /// such a holder's identities again, `tblastn::database::ReportedSubjects::recounted`).
+    pub(crate) fn same_letters(&self, ordinal: u32, other: u32) -> Result<bool> {
         let letters = |ordinal| {
             if self.protein() {
                 self.db

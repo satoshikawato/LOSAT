@@ -4973,7 +4973,9 @@ impl BatchReports<'_> {
                 None,
             ),
             ShownSubjects::Database {
-                database, pairwise, ..
+                database,
+                pairwise,
+                stream,
             } => {
                 let formats: Vec<report::TblastxOutputFormat> = outputs
                     .formats
@@ -5007,8 +5009,11 @@ impl BatchReports<'_> {
                     database,
                     &self.titles.borrow(),
                     &mut hits,
-                    self.reads_letters.then_some(&*self.stores.borrow()),
-                    &self.lengths.borrow(),
+                    (
+                        self.reads_letters.then_some(&*self.stores.borrow()),
+                        &self.lengths.borrow(),
+                        *stream,
+                    ),
                     (shown, prefetch_format, &found_writers(&formats)),
                     (
                         super::super::database::after_throw(

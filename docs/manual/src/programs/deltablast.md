@@ -90,7 +90,7 @@ Not yet supported:
 Also refused:
 
 - `-remote`, `-entrez_query` and `-import_search_strategy`.
-- `-use_sw_tback`.
+- With `-use_sw_tback`, a query and subject whose Smith-Waterman alignment NCBI BLAST+ never finishes, and a query batch or round on which it crashes. The results of the query batches and rounds before are written. See [Rare and pathological inputs](../refusals-edge-cases.md#deltablast).
 - A domain database of several volumes.
 - Some runs of several queries, where NCBI crashes.
 

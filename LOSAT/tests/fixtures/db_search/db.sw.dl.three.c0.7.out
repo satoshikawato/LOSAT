@@ -1,0 +1,53 @@
+# DELTABLAST 2.17.0+
+# Query: qserp mutated serpin consensus
+# Database: tests/db_search/delta/dbs
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 11 hits found
+qserp	s1	42.975	363	204	2	2	362	3	364	5.27e-138	393
+qserp	s2	33.241	361	231	7	8	364	2	356	6.52e-84	254
+qserp	BDT61653.1	22.222	45	29	1	90	134	217	255	0.026	31.4
+qserp	BDT63101.1	25.581	43	30	2	283	324	66	107	0.20	28.3
+qserp	BDT63528.1	17.978	89	53	4	106	191	749	820	1.4	26.0
+qserp	BDT63124.1	25.490	51	30	3	1	47	2730	2776	1.9	25.6
+qserp	BDU62124.1	25.000	52	26	1	285	336	275	313	2.2	25.2
+qserp	BDV50239.1	17.094	117	81	7	29	134	173	284	3.9	24.4
+qserp	BDT63553.1	20.588	34	27	0	67	100	278	311	7.1	23.7
+qserp	BDT63554.1	46.154	13	7	0	18	30	479	491	8.8	23.3
+qserp	BDV50167.1	30.000	20	14	0	28	47	883	902	9.5	23.3
+# DELTABLAST 2.17.0+
+# Query: YP_009220615.1 putative protein kinase [White spot syndrome virus]
+# Database: tests/db_search/delta/dbs
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 11 hits found
+YP_009220615.1	BDV50182.1	45.000	640	322	9	90	724	343	957	8.24e-179	531
+YP_009220615.1	BDT63551.1	42.767	636	346	6	96	722	186	812	6.02e-166	494
+YP_009220615.1	BDU62129.1	43.624	596	308	10	137	726	44	617	3.50e-154	457
+YP_009220615.1	BDT63084.1	41.402	599	311	12	139	724	360	931	9.10e-139	427
+YP_009220615.1	BDT61690.1	27.451	306	175	6	402	707	144	402	4.87e-26	106
+YP_009220615.1	BDT63142.1	31.481	54	35	2	487	540	184	235	0.72	27.7
+YP_009220615.1	BDT61736.1	30.233	43	28	1	550	592	85	125	4.3	25.4
+YP_009220615.1	BDT63577.1	40.625	32	17	1	100	131	69	98	7.7	24.6
+YP_009220615.1	BDT61745.1	32.000	25	17	0	194	218	46	70	8.1	24.6
+YP_009220615.1	BDT61661.1	38.889	36	22	0	63	98	276	311	9.0	24.3
+YP_009220615.1	BDU62219.1	40.909	22	13	0	476	497	280	301	9.5	24.3
+# DELTABLAST 2.17.0+
+# Query: qtail serpin then kinase
+# Database: tests/db_search/delta/dbs
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 15 hits found
+qtail	BDV50182.1	45.000	640	322	9	454	1088	343	957	4.29e-170	521
+qtail	BDT63551.1	42.767	636	346	6	460	1086	186	812	5.29e-158	485
+qtail	BDU62129.1	44.484	562	291	7	530	1090	76	617	2.50e-147	450
+qtail	BDT63084.1	42.349	562	292	9	535	1088	394	931	3.73e-132	420
+qtail	s1	42.779	367	207	2	2	366	3	368	5.36e-131	398
+qtail	s2	33.149	362	232	7	8	365	2	357	8.32e-79	258
+qtail	BDT61690.1	27.451	306	175	6	766	1071	144	402	4.64e-25	104
+qtail	BDT61653.1	22.222	45	29	1	90	134	217	255	0.075	31.7
+qtail	BDT63101.1	25.581	43	30	2	283	324	66	107	0.32	29.4
+qtail	BDT63142.1	31.481	54	35	2	851	904	184	235	1.3	27.5
+qtail	BDT63516.1	25.000	40	22	2	346	383	1761	1794	3.0	26.7
+qtail	BDU62124.1	25.000	52	26	1	285	336	275	313	4.6	26.0
+qtail	BDT63528.1	17.978	89	53	4	106	191	749	820	4.9	26.0
+qtail	BDT63124.1	25.490	51	30	3	1	47	2730	2776	5.2	26.0
+qtail	BDV50239.1	17.094	117	81	7	29	134	173	284	6.2	25.6
+# BLAST processed 3 queries

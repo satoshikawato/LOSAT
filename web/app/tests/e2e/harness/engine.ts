@@ -23,6 +23,7 @@ import { ENGINE_INPUT_CASES } from '../../contract/engine-input.contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
 import { answerLink } from '../../../../packages/losat/src/infra/engine-worker/link';
 import type { HighMemoryEvent, HighMemoryRequest, HighMemoryResult, HighMemorySearch, StrategySearch, StrategySearchEvent, StrategySearchResult } from './protocol';
+import { describeWorkers } from './workers';
 
 export interface SearchInput {
   /** Where the harness fetches the bytes (the test serves them). */
@@ -96,11 +97,14 @@ async function fetchFile(input: SearchInput): Promise<File> {
  * the application recorded, in milliseconds from the run's start (the coordinator's clock, Date.now). It tells a search
  * that waits for its turn or its stored inputs (queued, preparing with no `engine`), one whose Engine worker took it but
  * has not started the engine's search (`engine`, no `search`), one inside the engine's search (`search`), one whose
- * outputs the data layer commits (`commit`), and one whose stored outputs the harness reads (`read`).
+ * outputs the data layer commits (`commit`), and one whose stored outputs the harness reads (`read`). Before the run is
+ * queued, `fetchedMs` tells a search whose input files the harness was still fetching from one that the application was
+ * checking and storing (the Data worker: start, validate, import, SHA-256); `workers` (workers.ts) tells which worker
+ * had a message with no answer.
  */
 export interface SearchProgress {
   readonly id: string;
-  /** How many searches of the list have ended before this one. */
+  /** How many searches of the list have ended before this one (of the session in SearchSession.progress, of the `searches` call in `progress`). */
   readonly index: number;
   readonly elapsedMs: number;
   /** The run's status in the application; undefined until the run is queued. */
@@ -108,6 +112,10 @@ export interface SearchProgress {
   readonly steps: { readonly engine?: number; readonly search?: number; readonly commit?: number; readonly ended?: number };
   /** Milliseconds since the run's start, by the same clock. */
   readonly sinceStartMs?: number;
+  /** When the harness had fetched the input files, in milliseconds from the search's start; undefined until then. */
+  readonly fetchedMs?: number;
+  /** The page's workers, and the last messages between the page and each (workers.ts). */
+  readonly workers: readonly string[];
 }
 
 /** One application instance whose exports the harness captures. */
@@ -115,9 +123,14 @@ export class SearchSession {
   readonly app: App;
   private readonly exported = new Map<string, Uint8Array>();
   /** The search that `search` runs now (`progress`). */
-  private running: { readonly id: string; readonly started: number; runId?: string; read?: boolean } | undefined;
+  private running: { readonly id: string; readonly started: number; fetched?: number; runId?: string; read?: boolean } | undefined;
   /** How many searches of this session have ended. */
   private ended = 0;
+
+  /** How many searches of this session have ended. */
+  get endedSearches(): number {
+    return this.ended;
+  }
 
   constructor(options: SessionOptions = {}) {
     if (ENGINE_ASSETS === null) throw new Error('the harness was built without the engine (LOSAT_WEB_REACTORS)');
@@ -128,9 +141,10 @@ export class SearchSession {
     });
   }
 
-  /** Queues a search and returns its run ID (or throws the validation message). */
-  async enqueue(search: SearchCase): Promise<string> {
+  /** Queues a search and returns its run ID (or throws the validation message); `fetched` is told when its files are fetched. */
+  async enqueue(search: SearchCase, fetched?: () => void): Promise<string> {
     const [query, subject] = await Promise.all([fetchFile(search.query), fetchFile(search.subject)]);
+    fetched?.();
     const result = await this.app.coordinator.enqueue({
       program: search.program,
       query: { file: query },
@@ -171,7 +185,7 @@ export class SearchSession {
     try {
       let runId: string;
       try {
-        runId = await this.enqueue(search);
+        runId = await this.enqueue(search, () => (running.fetched = performance.now()));
       } catch (error) {
         return { id: search.id, status: 'failed', record: { error: String(error) }, sha256: {}, lengths: {}, elapsedMs: 0 };
       }
@@ -190,7 +204,13 @@ export class SearchSession {
   progress(): SearchProgress | undefined {
     const running = this.running;
     if (running === undefined) return undefined;
-    const base = { id: running.id, index: this.ended, elapsedMs: performance.now() - running.started };
+    const base = {
+      id: running.id,
+      index: this.ended,
+      elapsedMs: performance.now() - running.started,
+      ...(running.fetched === undefined ? {} : { fetchedMs: running.fetched - running.started }),
+      workers: describeWorkers(running.started),
+    };
     if (running.runId === undefined) return { ...base, steps: {} };
     const view = this.view(running.runId);
     const { startedAt, phaseTimes, endedAt } = view.record;
@@ -247,13 +267,13 @@ export class SearchSession {
 }
 
 let shared: SearchSession | undefined;
-/** The session of the `searches` call in progress (`progress`). */
-let searching: SearchSession | undefined;
+/** The session of the `searches` call in progress, and how many of its searches had ended before the call (`progress`). */
+let searching: { readonly session: SearchSession; readonly before: number } | undefined;
 
 /** Searches in order in one application (the subject is retained between them, R1). */
 export async function searches(list: readonly SearchCase[], options: SessionOptions = {}): Promise<SearchResult[]> {
   const session = options.renewal === undefined ? (shared ??= new SearchSession()) : new SearchSession(options);
-  searching = session;
+  searching = { session, before: session.endedSearches };
   const results: SearchResult[] = [];
   for (const search of list) {
     const result = await session.search(search);
@@ -265,7 +285,9 @@ export async function searches(list: readonly SearchCase[], options: SessionOpti
 
 /** Where the search of the `searches` call in progress has got to (support/harness-searches.ts reads it while it waits). */
 export function progress(): SearchProgress | undefined {
-  return searching?.progress();
+  if (searching === undefined) return undefined;
+  const progress = searching.session.progress();
+  return progress === undefined ? undefined : { ...progress, index: progress.index - searching.before };
 }
 
 /**

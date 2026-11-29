@@ -4,8 +4,8 @@
 // V-BR's 19th search, BLASTP at 1 thread, made no progress for 889 s after 18 searches in 6.3 s, where it takes about
 // 0.1 s and the whole list 21 to 32 s (line WQA's D38). The log could not tell where the search stopped, nor whether
 // the browser's threads ran or waited. Now a search that has not ended after SEARCH_STALL_MS fails the test at once
-// with the step its run had reached in the application (harness/engine.ts, SearchProgress) and what the browser's
-// threads do (browser-threads.ts).
+// with the step its run had reached in the application (harness/engine.ts, SearchProgress), the last messages between
+// the page and each of its workers (harness/workers.ts) and what the browser's threads do (browser-threads.ts).
 import type { Page } from '@playwright/test';
 import type { RenewalLimits } from 'losat';
 import type { SearchCase, SearchProgress, SearchResult } from '../harness/engine';
@@ -72,7 +72,7 @@ function stalled(total: number, progress: SearchProgress | undefined, silent: bo
     progress === undefined
       ? `No search of the ${total} ended or answered for ${seconds(waitedMs)}`
       : `Search ${progress.index + 1} of ${total}, ${progress.id}, did not end in ${seconds(waitedMs)}`;
-  const lines = [head, ...(progress === undefined ? [] : [`Its run: ${whereRun(progress)}.`])];
+  const lines = [head, ...(progress === undefined ? [] : [`Its run: ${whereRun(progress)}.`, "The page's workers:", ...progress.workers.map((line) => `  ${line}`)])];
   if (silent) lines.push(`The page did not answer the last read of the progress within ${seconds(WATCH_MS)}.`);
   if (threads !== undefined) lines.push(threads);
   return lines.join('\n');
@@ -80,10 +80,13 @@ function stalled(total: number, progress: SearchProgress | undefined, silent: bo
 
 /** Where a run had got to, from its steps (harness/engine.ts, SearchProgress). */
 function whereRun(progress: SearchProgress): string {
-  const { status, steps, sinceStartMs } = progress;
+  const { status, steps, sinceStartMs, fetchedMs } = progress;
   const at = (ms: number | undefined) => (ms === undefined ? '' : ` at +${ms} ms`);
   const started = sinceStartMs === undefined ? '' : ` (it started ${(sinceStartMs / 1000).toFixed(1)} s ago)`;
-  if (status === undefined) return 'not queued yet: the harness was reading its input files';
+  if (status === undefined && fetchedMs === undefined) return 'not queued yet: the harness was fetching its input files';
+  if (status === undefined) {
+    return `not queued yet: the harness had fetched its input files${at(Math.round(fetchedMs!))}, and the application was checking and storing them (the Data worker: start, validate, import, SHA-256)`;
+  }
   if (status === 'queued') return 'queued behind another run';
   if (status === 'read') return `ended${at(steps.ended)}; the harness was reading its stored outputs${started}`;
   if (steps.commit !== undefined) return `${status}: the engine ended its outputs${at(steps.commit)}, and the data layer had not committed them${started}`;

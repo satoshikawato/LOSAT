@@ -290,23 +290,12 @@ pub(crate) struct PsiRoundIo {
 }
 
 impl PsiRoundIo {
-    /// Whether the round makes the PSSM of the next round, or the last one that is saved
-    /// (`RoundOutcome::next`): it reads the letters of every subject of the round's Seq-aligns
-    /// before the formatter's cut, by its Seq-align id.
-    pub(crate) fn makes_next(&self) -> bool {
-        self.outcome
-            .lock()
-            .expect("the round's outcome")
-            .as_ref()
-            .is_some_and(|outcome| outcome.next.is_some())
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:384-398,507-524
     /// Whether the round can make a PSSM, whatever its inclusion set: another round can follow it
     /// (`-num_iterations` 0, or a round before the last) or the last PSSM is saved, and the call
     /// is not an extra result of a deltablast batch (`!extra_result`, whose results never build a
-    /// PSSM). Before the round's outcome (`makes_next`), a round that cannot reads no letter of
-    /// its subjects from NCBI's scope (`report::query_bioseq`).
+    /// PSSM). Before the round's outcome (whether it makes one, `RoundOutcome::next`), a round that
+    /// cannot reads no letter of its subjects from NCBI's scope (`report::query_bioseq`).
     pub(crate) fn may_make_next(&self) -> bool {
         !self.extra_result
             && (self.save_last || self.state.total == 0 || self.state.done + 1 < self.state.total)
@@ -373,12 +362,13 @@ impl RoundFiles {
     /// NCBI's unchecked `ofstream`.
     pub(crate) fn write(&mut self, asn: Option<&[u8]>, ascii: Option<&[u8]>) -> Result<()> {
         use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
-        if let RunFiles::Receiver(receiver) = &self.run_files {
+        if let RunFiles::Receiver(_) = &self.run_files {
             let deliver = |option: RunFileOption,
-                           path: &std::path::Path,
+                           file: &super::pssm::PssmFile,
                            bytes: &[u8],
                            checked: bool|
              -> Result<()> {
+                let path = &file.path;
                 let flag = option.flag();
                 let cannot_write = |error: std::io::Error| {
                     anyhow::anyhow!(
@@ -387,13 +377,12 @@ impl RoundFiles {
                         )
                 };
                 match self.run_files.pssm_target(flag, path.as_os_str()) {
-                    PssmTarget::File(host_name) => {
+                    PssmTarget::File(target) => {
+                        let written = file
+                            .open_in(&self.run_files, &target, option)
+                            .and_then(|mut out| out.write_all(bytes));
                         if checked {
-                            receiver
-                                .receive_run_file(option, &host_name, bytes)
-                                .map_err(cannot_write)?;
-                        } else {
-                            let _ = receiver.receive_run_file(option, &host_name, bytes);
+                            written.map_err(cannot_write)?;
                         }
                     }
                     PssmTarget::Discard => {}
@@ -415,11 +404,11 @@ impl RoundFiles {
             };
             if let (Some(stream), Some(bytes)) = (self.asn.as_mut(), asn) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutPssm, &file.path, bytes, true)?;
+                deliver(RunFileOption::OutPssm, &file, bytes, true)?;
             }
             if let (Some(stream), Some(bytes)) = (self.ascii.as_mut(), ascii) {
                 let file = stream.next_file();
-                deliver(RunFileOption::OutAsciiPssm, &file.path, bytes, false)?;
+                deliver(RunFileOption::OutAsciiPssm, &file, bytes, false)?;
             }
             return Ok(());
         }

@@ -1178,14 +1178,16 @@ not warn; `zunf.s1`, `zunf.r3` do the same where Y's kept definition line is `lc
 `gnl|BL_ORD_ID|0` with a text tag, whose lookup throws: NCBI writes `Error pre-fetching sequence data` (prefetch on) and
 `Failed to retrieve sequence gnl|BL_ORD_ID|0` and exits 0. `txself.pf0` (A itself with taxid 99990 by `prd_txself.map`,
 `BLASTDB=tests/seqdb/taxdb/bad_magic` and the prefetch off: NCBI's PSSM read loads the Bioseq and writes the taxonomy
-database's text after the report; a refusal until review 3 of the line). Two `losat-rejection` rows (rc 1, with the `pssm`
-files kind: no PSSM file is written): `wk5.pf0.reject` (the prefetch off, a weakly matching sequence C that NCBI's scope has
-read before: NCBI reads C's letters) and `ah4.reject` (Z holds `emb|AAA00001.1|` on its second line and both A and Z pack to
-1, so NCBI's bulk prefetch orders them by `CSeq_id_Info` heap addresses; line DBID hr-1 f1 adds the deterministic siblings
-`ids/prd_aha1` (`db.id.prd.aha1`, A packed 1 before Z packed 2: A stays unresolved in the scope and NCBI warns) and
-`ids/prd_ahz1` (`db.id.prd.ahz1.reject`, Z packed 1 before A packed 2: Z registers A's handle in `m_Ids` first and NCBI reads
-Z's letters, refused until hr-2/hr-3); `prd2.pah` is deterministic and frozen as NCBI's output). `ids/lru12x100`, `ids/lru9x100`
-and `ids/lru12x1` (query `ids/lru_q.faa`, built by `make_ids.py --lru-only`; rows `db.hr1.bp.lru*.6t*`) test
+database's text after the report; a refusal until review 3 of the line). `wk5.pf0` (the prefetch off, a weakly matching
+sequence C that NCBI's scope has read before: NCBI reads C's letters; a `losat-rejection` row until line DBID hr-3) and the
+`losat-rejection` row (rc 1, with the `pssm` files kind: no PSSM file is written) `ah4.reject` (Z holds `emb|AAA00001.1|`
+on its second line and both A and Z pack to 1, so NCBI's bulk prefetch orders them by `CSeq_id_Info` heap addresses: the
+PSSM reads Z's letters or warns; LOSAT's walk keeps such a tie's handle as unknown, so the read stays refused; line DBID
+hr-1 f1 adds the deterministic siblings `ids/prd_aha1` (`db.id.prd.aha1`, A packed 1 before Z packed 2: A stays unresolved
+in the scope and NCBI warns) and `ids/prd_ahz1` (`db.id.prd.ahz1`, Z packed 1 before A packed 2: Z registers A's handle in
+`m_Ids` first and NCBI reads Z's letters, refused until line DBID hr-3); `prd2.pah` is deterministic and frozen as NCBI's
+output). `ids/lru12x100`, `ids/lru9x100` and `ids/lru12x1` (query `ids/lru_q.faa`, built by `make_ids.py --lru-only`;
+rows `db.hr1.bp.lru*.6t*`) test
 `CBlastDbDataLoader::m_Ids`'s 1,000-entry LRU eviction: 1,202 registrations evict S's registration so T resolves to its own
 record (`lru12x100`), while 902 (`lru9x100`) and 12 (`lru12x1`) stay within 1,000 and keep the hold (refused).
 
@@ -3099,3 +3101,22 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   subject's or the holder's; `zlxpP` (from `zlxpP.fa`: `ref|XP_000061.1| ^A ref|NP_100001.1|`) with `nq_XBx.fna`
   (two proteins back-translated: `qpX` hits `zlxpP` alone, `qpB` hits `pP`'s `ref|NP_100001.1|`) gives BLASTX's loader hold of a holder reported in an earlier query batch; `nq_XBxh.fna` is
   `nq_XBx.fna` whose first query has the holder's `-parse_deflines` id `ref|XP_000061.1|`.
+
+## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
+
+Rows `db.device.*.apost.*` (`tests/db_search_manifest/<program>.device.tsv`, device `out-full`). The queries
+`nslice_qbad.fna`, `bslice_qbad.fna`, `tslice_qbad.faa`, `xslice_qbad.fna` and `p3bad.faa` are `nslice_q.fna`,
+`bslice_q.fna`, `tslice_q.faa`, `xslice_q.fna` and `p3.faa` with ` x<0x81>y` after the first title's first word;
+`q40bad.faa` and `rnqbad.fna` are `tests/fasta/rps/q40.faa` and `tests/fasta/rps/nq.fna` changed the same way.
+`nq.fna` (900 bases), `nq2.fna` (`nq.fna` twice, the second as `nq2`), `lone_bad.fna` (`Subject_9 bad x<0x81>y
+title`, 1,350 bases whose first 300 are `nq.fna`'s), `pq.faa` (`nq.fna`'s first frame translated, stops left out) and
+`ps_bad.faa` (`lone_bad.fna`'s first frame translated, the same title) are line RG-F's probe inputs of 2026-11-28.
+`blastn_nslice.ss` and `tblastx_xslice.ss` are NCBI BLAST+ 2.17.0's `-export_search_strategy` of `blastn -db nslice
+-query nslice_q.fna` and `tblastx -db xslice -query xslice_q.fna` (`-num_threads 1`). NCBI's archive stream replaces
+the byte (`Error: (803.7) [<program>] Blast4-archive...title`), its handler saves that post, and where the archive's
+write then throws the error archive holds it after the archive's messages (its write fault, `error at byte N`, counts
+it); where the archive was written (its `Close` alone failed) the post is dropped with the archive's messages — except
+in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv` and `db.dl.apost.*` in
+`deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
+argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
+archive or the trailing error archive on exit 0.

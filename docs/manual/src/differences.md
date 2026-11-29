@@ -159,6 +159,13 @@ The other items are rare cases in which NCBI BLAST+ crashes, reads outside its m
 - **When.** `deltablast -query_loc` with a part that starts after the first letter, for a query whose last domain hit kept for the PSSM ends further into the record than the part is long. Other parts, those that start at 1 included, give NCBI's output.
 - **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
 
+### Organism report (`-outfmt 18`) for a sequence with a definition line without a Seq-id
+
+- **What you see.** LOSAT writes the rows of the definition lines before the first line without a Seq-id once per subject, with its first alignment's bit score and E-value (and writes nothing for the subject if its first definition line has no Seq-id). NCBI BLAST+ 2.17.0 repeats those rows once for every alignment (HSP) of that subject.
+- **When.** `-outfmt 18` (text and `-html`) in any search program (`blastp`, `blastn`, `blastx`, `tblastn`, `tblastx`, `psiblast`, `deltablast`, `rpsblast`, `rpstblastn`), only on a hand-edited database containing a sequence with a definition line that has no Seq-id (`makeblastdb` and `makeprofiledb` never write one), and only when that subject has two or more alignments (HSPs). When the subject has one alignment or its first line lacks a Seq-id, LOSAT and NCBI write the same bytes.
+- **Why.** NCBI stops walking a subject's definition lines with a null-pointer exception when it reaches a line without a Seq-id, and its exception handler skips recording the subject as already shown, so the next alignment of the same subject adds the earlier lines again. LOSAT stops at the same line and marks the subject as shown, matching NCBI's output when each subject has one alignment (`-max_hsps 1`).
+- **Record.** [The decision record on NCBI BLAST+ defects](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md).
+
 ### A taxonomy record past NCBI's mapping of `taxdb.btd`
 
 - **What you see.** LOSAT writes what NCBI writes (apart from the version line, which names LOSAT) when NCBI completes. Whether NCBI completes depends on its memory map: it may crash on the same files.

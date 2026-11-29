@@ -1051,7 +1051,7 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
             "dustmasker/ncbi/ww4f_noin_{outfmt}_full.err"
         )))
         .unwrap();
-        let ncbi = String::from_utf8(losat::wording::losat_bytes(&ncbi).into_owned()).unwrap();
+        let ncbi = String::from_utf8(losat::web_adapter::losat_bytes(&ncbi).into_owned()).unwrap();
         assert_eq!(
             (status.as_str(), diag.as_str()),
             ("{\"status\":1}", ncbi.as_str()),

@@ -14,8 +14,8 @@ fn the_best_evalue_is_ncbis_min_from_int4_max_so_a_nan_takes_its_place() {
     assert!(best_evalue([1e-5, f64::NAN]).is_nan());
     assert_eq!(best_evalue([f64::NAN, 1e-5]), 1e-5);
     assert_eq!(best_evalue([f64::NAN, 1e12]), 1e12);
-    // `MIN(evalue, best)` is `evalue > best ? best : evalue` (ncbi_std.h:112), written out: the
-    // second argument only when the first is above it, so for equal zeros the e-value's sign.
+    // NCBI's `MIN` macro (ncbi_std.h:112) takes its second argument only when the first is above
+    // it, so for equal zeros the e-value's sign.
     for (best, evalue, min) in [
         (1.0, 2.0, 1.0),
         (2.0, 1.0, 1.0),
@@ -32,7 +32,8 @@ fn the_best_evalue_is_ncbis_min_from_int4_max_so_a_nan_takes_its_place() {
 }
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/ncbi_std.h:117
-// `MAX(a, b)` is `a >= b ? a : b`, written out: `a` for equal zeros, `b` when either is NaN.
+// NCBI's `MAX` macro takes its first argument when it is at least the second: the first for
+// equal zeros, the second when either is NaN.
 #[test]
 fn ncbis_max_takes_its_second_argument_for_a_nan() {
     for (a, b, max) in [

@@ -430,9 +430,9 @@ pub(crate) fn linked_best_evalue(evalues: impl IntoIterator<Item = f64>) -> Opti
 }
 
 /// `s_BlastUnevenGapLinkHSPs`'s test of a candidate set: whether the combined set's `evalue` is
-/// below NCBI's `MIN(best_evalue, candidate_evalue)` (`common::ncbi_min_evalue` in the macro's
-/// argument order), so that no candidate passes a NaN best e-value. The one form of BLASTX's and
-/// TBLASTN's uneven-gap linking.
+/// below NCBI's `MIN` macro of the best e-value and the candidate's (`common::ncbi_min_evalue`
+/// with the macro's arguments in its order), so that no candidate passes a NaN best e-value. The
+/// one form of BLASTX's and TBLASTN's uneven-gap linking.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1726-1730
 #[inline]

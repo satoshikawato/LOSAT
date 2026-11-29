@@ -1987,11 +1987,7 @@ fn a_cut_copy_s_row_is_the_first_of_its_bioseq_that_the_section_shows() {
             })
         })
         .collect();
-    let query_hits: Vec<_> = hits
-        .iter()
-        .enumerate()
-        .map(|(index, hit)| (index, hit))
-        .collect();
+    let query_hits: Vec<_> = hits.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = (0..7).map(|_| Arc::from(&b"t"[..])).collect();
     let group =
         crate::report::x_pairwise_par::QueryGroup::new(&query_hits, &titles, |before, s_idx| {

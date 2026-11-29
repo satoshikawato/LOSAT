@@ -1245,6 +1245,23 @@ pub(crate) fn reported_subjects(
                     || loads.load(ordinal as usize),
                 );
                 read_ordinal = written.ordinal;
+                if let Some(bioseq) = &shown_bioseq {
+                    // The reports of a query batch read the letters of its own sequences
+                    // (`read_reported`); a holder that only a batch before reported is not read.
+                    let held = match stores {
+                        Some(stores) => stores.contains_key(&read_ordinal),
+                        None => read_lengths.contains_key(&read_ordinal),
+                    };
+                    if !held {
+                        return Err(shared::shown_holder_refusal(
+                            database.db.oid(ordinal),
+                            subject,
+                            bioseq.holder,
+                            "where the reports of this query batch do not read that sequence's letters (they read those of the sequences that the batch reports; a batch before reported it)",
+                            PROGRAM,
+                        ));
+                    }
+                }
                 shared::check_reported_parsed(
                     &database.db,
                     written.record,

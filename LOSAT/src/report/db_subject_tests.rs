@@ -4452,8 +4452,9 @@ fn held_rows_join_the_row_of_their_holders_own_bioseq() {
         false,
     );
     assert_eq!(loads.anchored_row(23), Some(None));
-    // Another answer for one key in another query.
-    loads.note_row(2, Some(2));
+    // Another answer for one key in another query: the row of another subject (3's own; 2's
+    // answer `Some(2)` names its own row, 1, `row_of`).
+    loads.note_row(2, Some(3));
     assert_eq!(loads.anchored_row(2), Some(None));
     // The prefetch: one Bioseq per Seq-align id handle, whatever the line.
     let mut bulk = HitLoads::default();

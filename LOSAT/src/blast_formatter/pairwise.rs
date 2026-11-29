@@ -1635,8 +1635,9 @@ fn source_shown(
 }
 
 /// The subject letters that the rows of `ds` read: from the first to the last letter of row 1's
-/// segments (plus strand, inclusive).
-fn subject_range(ds: &PairDenseg) -> Option<(u32, u32)> {
+/// segments (plus strand, inclusive). The pairwise report and the structured ones (`structured.rs`)
+/// read a Hit's letters through it.
+pub(super) fn subject_range(ds: &PairDenseg) -> Option<(u32, u32)> {
     let mut range: Option<(u32, u32)> = None;
     for (seg, &len) in ds.lens.iter().enumerate() {
         let Ok(start) = u32::try_from(ds.starts[seg * 2 + 1]) else {

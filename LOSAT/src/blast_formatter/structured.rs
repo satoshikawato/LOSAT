@@ -21,7 +21,7 @@ use super::archive::{
     check_queries, invalid_archive, post_line, prune_seqalign, psi_round, stop_error, Output,
 };
 use super::formatter_options::FormatterOptions;
-use super::pairwise::pairwise_covered;
+use super::pairwise::{pairwise_covered, subject_range};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
@@ -1582,7 +1582,7 @@ fn group_hsp<'r>(
     letters
         .read_rows(&aln, scope, q_idx, source, made)
         .map_err(letter_failure)?;
-    let span = subject_span(&ds);
+    let span = subject_range(&ds);
     let plus = crate::report::query_anchored::pair_plus(ds.strands, ds.first_minus);
     let row_letters = letters
         .letters(span, Some(plus), codes, scope, inputs, source, q_idx)
@@ -1599,22 +1599,6 @@ fn group_hsp<'r>(
         &row_letters,
         ops,
     )
-}
-
-/// Subject 0-based inclusive span read by `ds`.
-fn subject_span(ds: &PairDenseg) -> Option<(u32, u32)> {
-    let mut range: Option<(u32, u32)> = None;
-    for (seg, &len) in ds.lens.iter().enumerate() {
-        let Ok(start) = u32::try_from(ds.starts[seg * 2 + 1]) else {
-            continue;
-        };
-        let last = start.saturating_add(len.saturating_sub(1));
-        range = Some(match range {
-            Some((from, to)) => (from.min(start), to.max(last)),
-            None => (start, last),
-        });
-    }
-    range
 }
 
 /// Owned row buffers + scalar fields of one `XmlHsp`.

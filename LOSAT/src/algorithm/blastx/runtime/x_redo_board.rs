@@ -317,6 +317,30 @@ impl XRedoBoard {
         }
     }
 
+    /// No NCBI counterpart (memory only): at the end of a batch's redo, the pooled workers still
+    /// bound to that batch drop its query information (`template`), so it is freed with the
+    /// batch as when each batch had its own workers; a later batch rebinds them.
+    pub(super) fn x_release_batch(&self, template: &XKappaTemplate) {
+        for slot in self
+            .thread_workers
+            .get()
+            .into_iter()
+            .flat_map(|slots| slots.iter())
+        {
+            if let Some(worker) = slot.lock().as_mut() {
+                worker.0.x_release_infos(template);
+            }
+        }
+        for worker in self
+            .fallback_workers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter_mut()
+        {
+            worker.0.x_release_infos(template);
+        }
+    }
+
     /// Marks one spawned query batch as waiting to start on the pool (`x_flow::spawn_search`).
     pub(crate) fn begin_starting_batch(self: &Arc<Self>) -> XStartingBatch {
         self.starting_batches.fetch_add(1, Ordering::SeqCst);
@@ -417,6 +441,9 @@ mod helper_spawn {
             self.helpers.queued.fetch_sub(1, Ordering::SeqCst);
             while self.starting_batches.load(Ordering::SeqCst) == 0 && self.run_one(None) {}
             drop(guard);
+            // Pairs with the fence in `spawn_helpers`: either the announcer sees this job gone
+            // and queues another, or this job sees the index it announced.
+            std::sync::atomic::fence(Ordering::SeqCst);
             if self.starting_batches.load(Ordering::SeqCst) == 0 && self.has_any_open() {
                 self.spawn_helper();
             }
@@ -426,6 +453,11 @@ mod helper_spawn {
         /// matches and `threads - 1`) while open matches exist and no spawned batch is waiting to
         /// start.
         pub(super) fn spawn_helpers(board: &Arc<XRedoBoard>) {
+            // The announcer's store of a new index (`Ahead::x_announce_while`, Release) comes
+            // before the loads of the helper counts below; with the fence in `run_helper` either
+            // side sees the other's write (store-buffer pattern). The fence stays on this path so
+            // the other users of `Ahead` keep a plain store per index.
+            std::sync::atomic::fence(Ordering::SeqCst);
             if rayon::current_thread_index().is_none()
                 || board.starting_batches.load(Ordering::SeqCst) > 0
             {

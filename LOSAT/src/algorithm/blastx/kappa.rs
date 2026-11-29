@@ -641,6 +641,12 @@ pub(crate) struct XKappaTemplate {
 
 #[cfg(feature = "parallel")]
 impl XKappaTemplate {
+    /// The number of holders of this batch's query information (the template's own included).
+    #[cfg(test)]
+    pub(crate) fn x_infos_holders(&self) -> usize {
+        std::sync::Arc::strong_count(&self.infos)
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3326-3338,3346-3350,3499-3502
     // Each NCBI thread owns an NRrecord (composition workspace), a redo_align_params and a matrix.
     // This builds the same per-thread objects for one more Rust thread from the owner's already-
@@ -739,6 +745,16 @@ impl KappaState {
             self.matrix = None;
         } else {
             *self = template.build();
+        }
+    }
+
+    // No NCBI counterpart (memory only): a pooled worker still bound to the batch of `template`
+    // drops that batch's query information when the batch ends (`XRedoBoard::x_release_batch`);
+    // `x_rebind` binds it again before its next match.
+    #[cfg(feature = "parallel")]
+    pub(crate) fn x_release_infos(&mut self, template: &XKappaTemplate) {
+        if std::sync::Arc::ptr_eq(&self.infos, &template.infos) {
+            self.infos = std::sync::Arc::default();
         }
     }
 

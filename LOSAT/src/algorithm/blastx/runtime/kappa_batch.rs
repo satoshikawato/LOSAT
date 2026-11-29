@@ -762,6 +762,12 @@ impl Runtime<'_> {
                 std::panic::resume_unwind(panic);
             }
         }
+        // No NCBI counterpart (memory only): the pooled workers let go of this batch's query
+        // information, which is then freed with the batch.
+        #[cfg(feature = "parallel")]
+        if let (Some(board), Some(template)) = (&x_board, &x_template) {
+            board.x_release_batch(template);
+        }
         x_walk_result?;
         #[cfg(feature = "parallel")]
         if let Some(ahead) = &x_ahead {

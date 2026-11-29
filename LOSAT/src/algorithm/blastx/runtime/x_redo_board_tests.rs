@@ -356,3 +356,74 @@ fn per_thread_slots_keep_workers_pinned_without_migration() {
         assert!(board.fallback_workers.lock().unwrap().is_empty());
     });
 }
+
+#[test]
+fn released_batch_lets_pooled_workers_drop_its_query_infos() {
+    use crate::algorithm::blastx::input::FastaRecord;
+    use crate::algorithm::blastx::kappa::KappaState;
+    use crate::algorithm::blastx::parameters::score_block;
+    use crate::algorithm::blastx::query_setup::prepare_queries;
+    use crate::algorithm::blastx::stage_c_tests::options;
+
+    let mut opts = options();
+    opts.gapped = true;
+    opts.composition = 2;
+    let rec = FastaRecord {
+        internal_id: "q0".to_string(),
+        title: b"q0".to_vec(),
+        sequence: b"ATGGCTAGCATGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG".to_vec(),
+        lowercase_masks: Vec::new(),
+        source: None,
+        around: None,
+        skipped: None,
+    };
+    let batch = prepare_queries(&[rec], &opts).unwrap();
+    let full = score_block(&batch);
+    let make_state = || KappaState::new(&batch, &full, &opts).unwrap();
+
+    let pool = test_pool(2);
+    let board = new_board();
+    // Two batches of one run: `ended` ends, `running` goes on.
+    let ended = make_state().x_template();
+    let running = make_state().x_template();
+    assert_eq!(ended.x_infos_holders(), 1);
+    pool.install(|| {
+        board.seed_thread_worker(make_state());
+        drop(board.take_worker(&ended));
+        assert_eq!(
+            ended.x_infos_holders(),
+            2,
+            "the pooled worker keeps the batch bound"
+        );
+        // A worker off the thread slots (the fallback list) is released too.
+        board
+            .fallback_workers
+            .lock()
+            .unwrap()
+            .push(super::super::XKappaWorker(Box::new(ended.build())));
+        assert_eq!(ended.x_infos_holders(), 3);
+        board
+            .fallback_workers
+            .lock()
+            .unwrap()
+            .push(super::super::XKappaWorker(Box::new(running.build())));
+        assert_eq!(running.x_infos_holders(), 2);
+
+        board.x_release_batch(&ended);
+        assert_eq!(
+            ended.x_infos_holders(),
+            1,
+            "only the batch's own template is left"
+        );
+        assert_eq!(
+            running.x_infos_holders(),
+            2,
+            "another batch's worker keeps its binding"
+        );
+
+        // The released worker is rebound before its next match.
+        let mut worker = board.take_worker(&running);
+        let _ = worker.as_mut();
+        assert_eq!(running.x_infos_holders(), 3);
+    });
+}

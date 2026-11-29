@@ -240,7 +240,7 @@ impl<R> Ahead<R> {
             // The cell's previous index is below `at`: the owner is done with it.
             *lock(self.cell(next)) = Cell { index: next, state };
             next += 1;
-            self.announced.0.store(next, Ordering::SeqCst);
+            self.announced.0.store(next, Ordering::Release);
         }
         opened
     }

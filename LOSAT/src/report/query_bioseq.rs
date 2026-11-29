@@ -15,7 +15,7 @@
 //! query whose Bioseq the scope finds ([`QueryBioseq`], the record as NCBI's scope holds it: a
 //! Bioseq of those ids without a Blast-def-line, as a `-subject` record read under
 //! `-parse_deflines`, `ParsedSubject::of_record`). The programs fill it where they check the
-//! reported sequences against the batch's scope (`note_or_refuse`), and the
+//! reported sequences against the batch's scope (`check`), and the
 //! reports that read the sequence's Bioseq ask it by the query and the ordinal id
 //! ([`SeenFrom::of`]); runs without such a sequence keep it empty and ask nothing else.
 //!
@@ -165,6 +165,13 @@ impl QueryBioseqs {
         }
     }
 
+    /// Whether the scope of some query of the run finds a query for the database sequence
+    /// `ordinal` (a noted pair of any query): NCBI's data loader may then not load it, so the
+    /// lines of its record may not hold ids for others (`common::database::ShownHolders::shown`).
+    pub fn finds(&self, ordinal: u32) -> bool {
+        !self.seen.is_empty() && self.seen.keys().any(|&(_, seen)| seen == ordinal)
+    }
+
     /// Whether every reporting query in `queries` resolves `ordinal` to a noted query Bioseq:
     /// NCBI's scope then finds the query before calling the BLAST database data loader in every
     /// batch that reports `ordinal`.
@@ -284,6 +291,12 @@ impl<'a> SeenFrom<'a> {
         self.seen.is_some()
     }
 
+    /// Whether the scope of some query of the run finds a query for the database sequence
+    /// `ordinal` (`QueryBioseqs::finds`).
+    pub fn finds(&self, ordinal: u32) -> bool {
+        self.seen.is_some_and(|seen| seen.finds(ordinal))
+    }
+
     /// Whether every reporting query (in the call's numbering) in `queries` resolves `ordinal` to
     /// a noted query Bioseq (`QueryBioseqs::hides_ordinal`).
     pub fn hides_ordinal(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> bool {
@@ -324,8 +337,291 @@ pub fn tblastx_qseq_throws(plus: bool, start0: usize, end: usize, seen_len: usiz
     plus && start0 < seen_len && seen_len < end && !(seen_len - start0).is_multiple_of(3)
 }
 
+/// One report of a run as the table of line RG item X7 sorts it: what it shows of a reported
+/// database sequence that NCBI's scope finds as a query (`FoundWriters`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum FoundWriter<'s> {
+    /// The pairwise report (outfmt 0, also with `-html`): the found query's title and letters.
+    Pairwise,
+    /// The query-anchored formats (outfmt 1 to 4): the found query's title and letters.
+    Anchored,
+    /// BLAST XML, XML2 and JSON (outfmt 5, 13 to 16): the found query's title and letters.
+    Structured,
+    /// A table (outfmt 6, 7, 10 and 20) or the organism report (outfmt 18, a `TabularSpec` of
+    /// `TabularKind::TaxReport`) of these fields (`None`: the program's default fields of outfmt
+    /// 6, 7 and 10).
+    Table(Option<&'s crate::report::tabular::TabularSpec>),
+    /// The organism report (outfmt 18) of a program that keeps no field list for it.
+    TaxReport,
+    /// SAM (outfmt 17): the target row's Bioseq, which is the subject's without `SR`, gives the
+    /// CIGAR's trailing hard clip its length and, with `SQ`, SEQ its letters; with `SR` the
+    /// subject's gives `@SQ LN:` its length (`target_letters`: `SQ` without `SR`).
+    Sam { target_letters: bool },
+    /// The Seq-annots and the archive (outfmt 8, 9, 11 and 12), which write the Seq-align id alone.
+    Annots,
+}
+
+/// Whether the search itself reads the found query Bioseq's letters to build a PSSM
+/// (`FoundWriters::search_reads`), and which program's PSSM wording applies when those letters
+/// differ from the database sequence's over an HSP.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
+/// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:391-395,521-524,571-574
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchReads {
+    /// The search does not build a PSSM from the round's alignments.
+    None,
+    /// `psiblast` builds the next round's or saved PSSM from the round's alignments.
+    Psiblast,
+    /// `deltablast` builds the next round's or saved PSSM from the round's alignments.
+    Deltablast,
+}
+
+impl SearchReads {
+    /// Whether the search reads the found query's letters for a PSSM.
+    pub(crate) fn reads(self) -> bool {
+        !matches!(self, SearchReads::None)
+    }
+
+    /// The refusal effect text when the found query's letters differ over an HSP.
+    pub(crate) fn effect(self) -> Option<&'static str> {
+        match self {
+            SearchReads::None => None,
+            SearchReads::Psiblast => Some(SEARCH_EFFECT),
+            SearchReads::Deltablast => Some(DELTA_SEARCH_EFFECT),
+        }
+    }
+}
+
+/// Whether `program`'s default tabular fields (`FoundWriter::Table(None)`) read the found query
+/// Bioseq's letters (`FoundMatch::aligned`): the single owner for both
+/// [`FoundWriters::needs_found_letters`] and [`tabular_differs_for_generated_id`].
+/// BLASTN's default fields do not fetch sequence letters; BLASTX throws before comparing letters.
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-986
+fn default_tabular_reads_letters(program: crate::blastinput::app::Program) -> bool {
+    use crate::blastinput::app::Program;
+    !matches!(program, Program::Blastn | Program::Blastx)
+}
+
+/// A run's reports as one owner of what they show for a reported database sequence that NCBI's
+/// scope finds as a query (line RG item X7, decision XT-X7-1b): by the query's Seq-align id
+/// (`query_batch::BatchQueries`) under `-parse_deflines` (`shows_shown`: KB-12's substitution,
+/// `QueryBioseqs::note`) or by a generated id (`generated_effect`).
+#[derive(Clone, Debug)]
+pub(crate) struct FoundWriters<'s> {
+    pub program: crate::blastinput::app::Program,
+    pub writers: Vec<FoundWriter<'s>>,
+    /// Whether the search itself reads the found query's letters: psiblast's and deltablast's
+    /// calls that make a PSSM of a round's alignments, whose next round then differs in every
+    /// format.
+    pub search_reads: SearchReads,
+}
+
+impl FoundWriters<'_> {
+    /// Whether any writer in `self` (or `search_reads`) reads the found query Bioseq's letters
+    /// (`FoundMatch::aligned`) for an HSP with Seq-align identities `num_ident`: `false` when only
+    /// the length (`slen`, `sframe`/`frames`, SAM without `SQ` or with `SR`) or TBLASTX `qseq`
+    /// straddling is needed, so callers can compare against `SeqDb`'s stored length without
+    /// decoding the database sequence's letters.
+    pub(crate) fn needs_found_letters(&self, num_ident: usize) -> bool {
+        self.search_reads.reads()
+            || self.writers.iter().any(|writer| match *writer {
+                FoundWriter::Sam { target_letters } => target_letters,
+                FoundWriter::Table(None) => default_tabular_reads_letters(self.program),
+                FoundWriter::Table(Some(spec)) => {
+                    spec.kind != crate::report::tabular::TabularKind::TaxReport
+                        && found_fields(spec, self.program, num_ident).letters
+                }
+                _ => false,
+            })
+    }
+}
+
+/// What NCBI does with a sequence found by a generated id in the pairwise report.
+pub(crate) const PAIRWISE_EFFECT: &str =
+    "shows that query in its place in the pairwise report (outfmt 0)";
+
+/// What NCBI does with it in the query-anchored formats.
+pub(crate) const QUERY_ANCHORED_EFFECT: &str =
+    "shows that query in its place in the query-anchored formats (outfmt 1 to 4)";
+
+/// What NCBI does with it in BLAST XML, XML2 and JSON (RPSBLAST gets the query's title for the
+/// entry, BLASTX and RPSTBLASTN an exception from the Seq-align's conversion and half a document
+/// or none; PS15a-1, PS15a-2); with outfmt 5 the formatter keeps its scope for the run, where a
+/// later batch's query with that id is searched as the database sequence (`b1.bp.q2x.f5`).
+pub(crate) const XML_EFFECT: &str = "takes that query for it in BLAST XML, XML2 and JSON (outfmt \
+     5, 13 to 16), and with outfmt 5, whose scope it keeps for the run, searches a later batch's \
+     query with that id as the database sequence";
+
+/// What NCBI does with it in the tables and the organism report where they differ
+/// (`tabular_differs_for_generated_id`).
+pub(crate) const TABLE_EFFECT: &str = "takes that query for it in the tables (outfmt 6, 7, 10 and \
+     20) whose fields show what it finds by that id and in the organism report (outfmt 18) of a \
+     sequence with a taxid where a taxonomy database is found (BLASTX's and RPSTBLASTN's tables \
+     can stop with an exception)";
+
+/// What NCBI does with it in psiblast's rounds after the first and in a saved PSSM.
+pub(crate) const SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, from \
+     that query's letters in its place (psiblast)";
+
+/// What NCBI does with it in deltablast's rounds after the first and in a saved PSSM.
+pub(crate) const DELTA_SEARCH_EFFECT: &str = "makes the next round's PSSM, or the PSSM it saves, \
+     from that query's letters in its place (deltablast)";
+
+/// What NCBI does with it in SAM where the found query's length or letters are not the sequence's.
+pub(crate) const SAM_EFFECT: &str = "takes that query's length (and with SQ its letters) for it \
+     in SAM (outfmt 17)";
+
+/// What NCBI does with it where the run's loads of a sequence with a taxid write texts of the
+/// taxonomy database (`common::database::TaxdbRun::loads_write_texts`).
+pub(crate) const LOAD_EFFECT: &str =
+    "loads nothing of it, where LOSAT's load writes the taxonomy database's messages";
+
+impl FoundWriters<'_> {
+    /// Whether every report shows NCBI's bytes for a sequence that the scope finds by its own
+    /// Seq-align id under `-parse_deflines` (KB-12, `QueryBioseqs::note`): a table that reads no
+    /// letter of the found Bioseq and the organism report (`tabular_shows`), the Seq-annots and
+    /// the archive. The callers add their programs' conditions.
+    pub(crate) fn shows_shown(&self) -> bool {
+        !self.search_reads.reads()
+            && self.writers.iter().all(|writer| match *writer {
+                FoundWriter::Annots | FoundWriter::TaxReport => true,
+                FoundWriter::Table(spec) => tabular_shows(spec, self.program),
+                _ => false,
+            })
+    }
+
+    /// What NCBI does that LOSAT does not for the reported database sequence `subject` that the
+    /// scope finds by a generated id (`query_batch::GeneratedQueries`), for an HSP with the
+    /// Seq-align's identities `num_ident` (1 where the caller does not have them: `nident` then
+    /// counts as read), with the taxonomy database found (`taxdb`), whether the found query's id is
+    /// the Seq-align id byte for byte (`spelled`, `GeneratedQueries::spells`), whether an HSP is on
+    /// the subject's minus strand (`minus`, `ReportedHsps::minus`) and `found()`, how
+    /// the found query's record compares with the sequence over the HSPs ([`FoundMatch`], asked
+    /// only where a report reads the found letters or length): the effect of the first report that
+    /// differs, then psiblast's next PSSM or the one it saves ([`SEARCH_EFFECT`], which NCBI makes
+    /// after the round's report), `None` where every report is NCBI's bytes (the Seq-annots and
+    /// the archive; SAM where the found query has the sequence's length, and with `SQ` without
+    /// `SR` its letters over the HSPs; tables of fields that read nothing of the found query, or
+    /// only its id, letters and a length that are the sequence's own there; the organism report
+    /// of a sequence without a taxid, or without a taxonomy database; psiblast's PSSM of letters
+    /// that are the sequence's over the HSPs; probes of line RG item X7, `x71/probe2`,
+    /// `x71/fix2/ev2`, `x71/review2`).
+    pub(crate) fn generated_effect(
+        &self,
+        subject: &ParsedSubject,
+        num_ident: usize,
+        (taxdb, spelled, minus): (bool, bool, bool),
+        found: &dyn Fn() -> FoundMatch,
+    ) -> Option<&'static str> {
+        let taxid = subject.first_source_taxid().is_some();
+        self.writers
+            .iter()
+            .find_map(|writer| match *writer {
+                FoundWriter::Pairwise => Some(PAIRWISE_EFFECT),
+                FoundWriter::Anchored => Some(QUERY_ANCHORED_EFFECT),
+                FoundWriter::Structured => Some(XML_EFFECT),
+                FoundWriter::Table(spec) => tabular_differs_for_generated_id(
+                    spec,
+                    self.program,
+                    num_ident,
+                    (taxid, taxdb, spelled, minus),
+                    found,
+                )
+                .then_some(TABLE_EFFECT),
+                FoundWriter::TaxReport => (taxid && taxdb).then_some(TABLE_EFFECT),
+                FoundWriter::Sam { target_letters } => {
+                    let found = found();
+                    (!found.length || (target_letters && !found.aligned)).then_some(SAM_EFFECT)
+                }
+                FoundWriter::Annots => None,
+            })
+            .or_else(|| self.search_reads.effect().filter(|_| !found().aligned))
+    }
+}
+
+/// What a table's fields read of a reported database sequence that NCBI's scope finds as a
+/// query (one field rule for both kinds of ids, `tabular_shows` and
+/// `tabular_differs_for_generated_id`).
+struct FoundFields {
+    /// Fields that show what the scope finds beyond the Seq-align id: its ids and titles
+    /// (`sallseqid`, `sallacc`, `stitle`, `salltitles`) and `staxids` (`N/A` for a query).
+    names: bool,
+    /// Fields of the found Bioseq's own id (`sseqid`, `sacc`, `saccver`): the Seq-align id where
+    /// the found query spells it so (`GeneratedQueries::spells`; `sgi` and `sallgi` are `0` and
+    /// `N/A` for both).
+    ids: bool,
+    /// TBLASTN's `sstrand`, which NCBI writes as `N/A` where the found Bioseq is a protein
+    /// (`tabular.cpp`'s `subject_is_na`; the `-parse_deflines` substitution writes it so too).
+    strand: bool,
+    /// The found Bioseq's length (`slen`).
+    length: bool,
+    /// TBLASTN's and TBLASTX's subject frames (`sframe`, `frames`) where the alignment block
+    /// opens (else NCBI writes `0`, probe `x71/fix3/p5` `tn.n_exact.f6frame`): NCBI's frame of a
+    /// minus-strand subject row reads the found Bioseq's length (`GetFrame`), a plus-strand
+    /// one only its start.
+    frames: bool,
+    /// Fields that read the found Bioseq's letters (`tabular_shows`).
+    letters: bool,
+    /// The sequence's taxid (`staxid`: `N/A` for a query).
+    taxid: bool,
+    /// Fields of the taxonomy database's names of the sequence's taxid (the names, the kingdoms:
+    /// `N/A` for a query, and without a taxonomy database for the sequence too; probe
+    /// `x71/fix2/rps18`).
+    taxonomy: bool,
+    /// In BLASTX (and RPSTBLASTN, whose driver is BLASTX's) a field that enters the alignment
+    /// block, which throws (`TabularSpec::opens_counts`).
+    throws: bool,
+}
+
+/// `FoundFields` of `spec` (`Some`) in `program`, with the Seq-align's identities `num_ident`.
+fn found_fields(
+    spec: &crate::report::tabular::TabularSpec,
+    program: crate::blastinput::app::Program,
+    num_ident: usize,
+) -> FoundFields {
+    use crate::blastinput::app::Program;
+    use crate::report::tabular::TabularField::*;
+    let frames = spec.has_any(&[SubjectFrame, Frames]) && spec.opens_counts(&num_ident);
+    FoundFields {
+        names: spec.has_any(&[
+            SubjectAllSeqIds,
+            SubjectAllAccessions,
+            SubjectTitle,
+            SubjectAllTitles,
+            SubjectTaxIds,
+        ]),
+        ids: spec.has_any(&[SubjectSeqId, SubjectAccession, SubjectAccessionVersion]),
+        strand: program == Program::Tblastn && spec.has(SubjectStrand),
+        length: spec.has(SubjectLength),
+        frames: matches!(program, Program::Tblastn | Program::Tblastx) && frames,
+        letters: spec.has_any(&[SubjectSeq, Positives, PercentPositives, Btop])
+            || (program != Program::Blastn
+                && (spec.has_any(&[Mismatches, PercentIdentical])
+                    || (spec.has(NumIdentical) && num_ident > 0)))
+            || (program == Program::Blastn
+                && spec.has(QuerySeq)
+                && spec.has_any(&[Mismatches, PercentIdentical, NumIdentical]))
+            || (program == Program::Tblastn && spec.has(QuerySeq)),
+        taxid: spec.has(SubjectTaxId),
+        taxonomy: spec.has_any(&[
+            SubjectSciName,
+            SubjectCommonName,
+            SubjectBlastName,
+            SubjectSuperKingdom,
+            SubjectSciNames,
+            SubjectCommonNames,
+            SubjectBlastNames,
+            SubjectSuperKingdoms,
+        ]),
+        throws: program == Program::Blastx && spec.opens_counts(&num_ident),
+    }
+}
+
 /// Whether `program`'s tabular report of `spec` (`None`: the default fields; the organism report
-/// too) shows NCBI's bytes for a database sequence that the scope finds as a query:
+/// too) shows NCBI's bytes for a database sequence that the scope finds as a query by its own
+/// Seq-align id under `-parse_deflines` (KB-12's substitution, `FoundWriters::shows_shown`):
 /// - In BLASTX, every field that enters the alignment block (`TabularSpec::opens_counts`:
 ///   `qstart`, `qend`, `sstart`, `send`, `length`, `gapopen`, `gaps`, `qframe`, `sstrand`, and
 ///   the letter-reading fields) converts the alignment with `CreateTranslatedDensegFromNADenseg`,
@@ -347,7 +643,6 @@ pub(crate) fn tabular_shows(
     program: crate::blastinput::app::Program,
 ) -> bool {
     use crate::blastinput::app::Program;
-    use crate::report::tabular::TabularField::*;
     let Some(spec) = spec else {
         // `6 qaccver saccver pident length mismatch ...`: BLASTN alone does not read letters.
         return program == Program::Blastn;
@@ -355,30 +650,273 @@ pub(crate) fn tabular_shows(
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         return true;
     }
+    let fields = found_fields(spec, program, 1);
     if program == Program::Blastx {
-        return !spec.opens_counts(&1);
+        return !fields.throws;
     }
-    let reads_subject_letters = spec.has_any(&[SubjectSeq, Positives, PercentPositives, Btop])
-        || (program != Program::Blastn
-            && spec.has_any(&[Mismatches, PercentIdentical, NumIdentical]))
-        || (program == Program::Blastn
-            && spec.has(QuerySeq)
-            && spec.has_any(&[Mismatches, PercentIdentical, NumIdentical]))
-        || (program == Program::Tblastn && spec.has(QuerySeq));
-    !reads_subject_letters
+    !fields.letters
 }
 
-/// What `note_or_refuse` reads of a run besides the sequence: whether its reports show NCBI's
-/// bytes for a sequence that the scope finds as a query (`shows`, `tabular_shows` of every
-/// report, and no text that the taxonomy database writes at a load,
-/// `common::database::TaxdbRun::loads_write_texts`), the queries the caller has (`known`, ends
-/// `usize::MAX` where they reach the run's last searched query) and `record(h)` of each, and
-/// whether the queries are proteins (`protein`).
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-924
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:958,985-986
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:964-968
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-1000
+/// Whether `program`'s table of `spec` (`None`: the default fields of outfmt 6, 7 and 10) or
+/// organism report differs for an HSP with the Seq-align's identities `num_ident` whose subject's
+/// Seq-align id is a generated id (`lcl|Query_N`, or a PSSM query's local id) of a query of its
+/// batch (`program` is the driver's: BLASTP for RPSBLAST and PSIBLAST, BLASTX for RPSTBLASTN).
+/// NCBI's formatter finds that query by the id, so its row differs where it shows what it found
+/// beyond the id (`FoundFields::names`), the found query's id (`ids`, and the default fields'
+/// `saccver`) unless the query spells it as the Seq-align id (`spelled`: NCBI's scope finds a
+/// local id in any case, `lcl|query_1` shows as `Query_1`; review 2 of X7-1, B1), TBLASTN's
+/// `sstrand` (`strand`: `N/A` for the protein query; B2), the found query's length (`length`), and
+/// TBLASTN's and TBLASTX's frames of a minus-strand subject row (`frames`, where an HSP is on
+/// that strand, `minus`), unless it is the sequence's length (`found().length`), the letters of the alignment's subject row (`letters`;
+/// `nident` where the block opens for it, `num_ident > 0`) unless the found query has the
+/// sequence's letters over the HSP (`found().aligned`: NCBI then reads the letters that
+/// LOSAT reads of the sequence; BLASTP `q` against its copy `lcl|Query_1`,
+/// `tests/non_utf8_names` R3_7 and R7; a found query shorter than the HSP's end reads gaps there,
+/// TBLASTX `0.000`, probe `x71/fix2/ev2` `tx.tail.f6`), TBLASTX's `qseq` where an HSP straddles
+/// the found query's end (`found().unstraddled`; it translates the found Bioseq and can throw,
+/// `tblastx_qseq_throws`), and the sequence's taxid where it has
+/// one (`subject_taxid`; a query has none: `N/A`), with a taxonomy database (`taxdb`) also its
+/// names; in BLASTX and RPSTBLASTN, whose found query is nucleotide, every row that enters the
+/// alignment block ends the run with an exception of the Seq-align's conversion. The organism
+/// report differs for a subject with a taxid where a taxonomy database is found: without one,
+/// NCBI lists neither (probe `tx.bp.qid.f18`; rows `db.x7.rps.of18coltax` and
+/// `db.x7.rpstbn.of18coltax`). `sgi`, `sallgi`, the query's letters, the scores and the
+/// coordinates are NCBI's bytes (review S1 of PS15a-2; probes of line RG item X7, `x71/probe2`:
+/// BLASTN's default fields are where the id is spelled so, its `sallseqid` and `stitle` are not).
+pub(crate) fn tabular_differs_for_generated_id(
+    spec: Option<&crate::report::tabular::TabularSpec>,
+    program: crate::blastinput::app::Program,
+    num_ident: usize,
+    (subject_taxid, taxdb, spelled, minus): (bool, bool, bool, bool),
+    found: &dyn Fn() -> FoundMatch,
+) -> bool {
+    use crate::blastinput::app::Program;
+    let Some(spec) = spec else {
+        // `saccver` shows the found query's id; `pident` and `mismatch` read the letters where
+        // `default_tabular_reads_letters` holds (not BLASTN); BLASTX's block throws.
+        return program == Program::Blastx
+            || !spelled
+            || (default_tabular_reads_letters(program) && !found().aligned);
+    };
+    if spec.kind == crate::report::tabular::TabularKind::TaxReport {
+        return subject_taxid && taxdb;
+    }
+    let fields = found_fields(spec, program, num_ident);
+    let tblastx_qseq =
+        program == Program::Tblastx && spec.has(crate::report::tabular::TabularField::QuerySeq);
+    fields.names
+        || (fields.ids && !spelled)
+        || fields.strand
+        || (subject_taxid && (fields.taxid || (taxdb && fields.taxonomy)))
+        || fields.throws
+        || ((fields.length || (fields.frames && minus)) && !found().length)
+        || (fields.letters && !found().aligned)
+        || (tblastx_qseq && !found().unstraddled)
+}
+
+/// How the query record that NCBI's scope finds by the generated id of a reported database
+/// sequence compares with that sequence (`compare_found`; `FoundMatch::default()`: neither, where
+/// the found query is not compared, as a query of the other molecule).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FoundMatch {
+    /// The record has the sequence's length (`slen`; the frames of TBLASTN and TBLASTX; SAM's
+    /// trailing hard clip and `@SQ LN:`).
+    pub length: bool,
+    /// Over the subject range of each HSP the record has the sequence's letters (the fields that
+    /// read the letters of the alignment's subject row; SAM's SEQ; psiblast's PSSM).
+    pub aligned: bool,
+    /// No HSP's subject range straddles the record's end (TBLASTX's `qseq`, which throws only
+    /// where one does, `tblastx_qseq_throws`; a range wholly past the end translates nothing).
+    pub unstraddled: bool,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:946-947 (a masked residue is
+// kept in upper case)
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1351-1448 (`AssembleSeq`: a gap
+// line's letters are residues of the record without `fNoSplit`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:343,411-452 (the PSSM
+// reads the subject over its alignment)
+/// How the query record of length `length` whose whole letters are `record` (as the FASTA reader
+/// keeps them: IUPAC, in lower case where the mask covers them; empty where the caller dropped
+/// them, BLASTN's records of a run whose reports read no query letter, `x_query_drop`, which keeps
+/// them where a report reads the found query's letters and the database has parsed Seq-ids,
+/// `Rule::found_queries`: a sequence found without them compares as not the sequence's, which
+/// LOSAT refuses) compares with the database sequence
+/// `ordinal` of `db` over the subject ranges `ranges` (0-based, end exclusive, on its plus
+/// strand) of the reported HSPs, as NCBI's formatter reads the found query's Bioseq: its residues
+/// in upper case, a protein's as ncbieaa letters (`tabular.cpp`'s `SetAaCoding`). A `>?` gap
+/// line's letters are the record's `X` (or `N`) in NCBI's Bioseq too: the BLAST input's reader
+/// makes the gap residues (`fasta.cpp`'s `AssembleSeq` without `fNoSplit`; probe `x71/fix3/gap`:
+/// `sseq` shows `XXX` there; review 2 of X7-1, S1). A range past the record's end, or past the
+/// letters kept, is not the sequence's (NCBI reads gaps there). A sequence that the database
+/// cannot read compares as neither (LOSAT refuses).
+pub(crate) fn compare_found(
+    record: &[u8],
+    length: usize,
+    db: &crate::seqdb::SeqDb,
+    ordinal: u32,
+    ranges: &[std::ops::Range<usize>],
+) -> FoundMatch {
+    compare_found_letters(
+        record,
+        length,
+        found_letters(db, ordinal).as_deref(),
+        ranges,
+    )
+}
+
+/// The stored length of the database sequence `ordinal` of `db` (`SeqDb::protein_length` or
+/// `SeqDb::nucleotide_length`), `None` where the database cannot read it: avoids decoding the
+/// sequence's letters when a report only checks the length or TBLASTX `qseq` straddling.
+pub(crate) fn found_length(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<usize> {
+    match db.seqtype() {
+        crate::seqdb::SeqType::Protein => db.protein_length(ordinal).ok().map(|len| len as usize),
+        crate::seqdb::SeqType::Nucleotide => db.nucleotide_length(ordinal).ok(),
+    }
+}
+
+/// [`compare_found`] when only the sequence's length (`subject_length`, [`found_length`]) and
+/// `unstraddled` are needed (`FoundMatch::aligned` is left `false`).
+pub(crate) fn compare_found_length(
+    length: usize,
+    subject_length: Option<usize>,
+    ranges: &[std::ops::Range<usize>],
+) -> FoundMatch {
+    let Some(subject_length) = subject_length else {
+        return FoundMatch::default();
+    };
+    FoundMatch {
+        length: subject_length == length,
+        unstraddled: ranges
+            .iter()
+            .all(|range| !(range.start < length && length < range.end)),
+        aligned: false,
+    }
+}
+
+/// The letters of the database sequence `ordinal` of `db` as `compare_found` compares them (a
+/// protein's as ncbieaa letters, a nucleotide's as IUPAC letters), `None` where the database
+/// cannot read it: a caller that compares one sequence HSP by HSP reads them once.
+pub(crate) fn found_letters(db: &crate::seqdb::SeqDb, ordinal: u32) -> Option<Vec<u8>> {
+    match db.seqtype() {
+        crate::seqdb::SeqType::Protein => db
+            .read_sequence(ordinal)
+            .ok()
+            .map(|block| crate::sequence::stdaa_letters::protein_fasta_letters(block.protein(0))),
+        crate::seqdb::SeqType::Nucleotide => db.nucleotide_iupac(ordinal).ok(),
+    }
+}
+
+/// [`compare_found`] of the sequence's letters `letters` ([`found_letters`]; `None`: neither).
+pub(crate) fn compare_found_letters(
+    record: &[u8],
+    length: usize,
+    letters: Option<&[u8]>,
+    ranges: &[std::ops::Range<usize>],
+) -> FoundMatch {
+    let Some(letters) = letters else {
+        return FoundMatch::default();
+    };
+    FoundMatch {
+        length: letters.len() == length,
+        unstraddled: ranges
+            .iter()
+            .all(|range| !(range.start < length && length < range.end)),
+        aligned: ranges.iter().all(|range| {
+            match (record.get(range.clone()), letters.get(range.clone())) {
+                (Some(found), Some(letters)) => found
+                    .iter()
+                    .zip(letters)
+                    .all(|(&residue, &letter)| residue.to_ascii_uppercase() == letter),
+                _ => false,
+            }
+        }),
+    }
+}
+
+/// The query record of `records` (a batch's input records, read without `-parse_deflines`) that
+/// NCBI's scope finds by the Seq-align id of the reported sequence `subject`: the record whose
+/// local id (`Query_N`) is that local string id, as the scope compares local ids, without case
+/// (`query_batch::GeneratedQueries::finds`).
+pub(crate) fn found_record<'r>(
+    subject: &ParsedSubject,
+    records: &'r [crate::record::FastaRecord],
+) -> Option<&'r crate::record::FastaRecord> {
+    records.get(found_index(subject, records)?)
+}
+
+/// The index in `records` of [`found_record`].
+pub(crate) fn found_index(
+    subject: &ParsedSubject,
+    records: &[crate::record::FastaRecord],
+) -> Option<usize> {
+    let crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(text)) =
+        subject.alignment_id()
+    else {
+        return None;
+    };
+    records
+        .iter()
+        .position(|record| record.local_id.as_bytes().eq_ignore_ascii_case(text))
+}
+
+/// What `check` reads of a run besides the sequence: whether its reports show NCBI's bytes for a
+/// sequence that the scope finds as a query by its `-parse_deflines` id (`shows`,
+/// `FoundWriters::shows_shown` of the run's reports, and no text that the taxonomy database
+/// writes at a load, `common::database::TaxdbRun::loads_write_texts`), the queries the caller has
+/// (`known`, ends `usize::MAX` where they reach the run's last searched query) and `record(h)` of
+/// each, whether the queries are proteins (`protein`), the run's reports (`writers`), whether
+/// its taxonomy database is found (`taxdb`), whether a load of a sequence with a taxid writes
+/// the taxonomy database's texts (`load_texts`, `loads_write_texts`) and `found(subject,
+/// ordinal, ranges)`, how the query record that the scope finds by the generated id of the
+/// sequence `subject` (ordinal id `ordinal`) compares with it over the HSPs' subject ranges
+/// `ranges` ([`compare_found`]; [`NOT_COMPARED`] where the found query's molecule is not the
+/// sequence's), for a sequence found by a generated id.
 pub(crate) struct SeenRun<'s, 'r> {
     pub shows: bool,
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     pub protein: bool,
+    pub writers: Option<&'s FoundWriters<'s>>,
+    pub taxdb: bool,
+    pub load_texts: bool,
+    pub found: &'s FoundCompare<'s>,
+}
+
+/// `SeenRun::found`: how the query record found by the generated id of a reported sequence
+/// compares with it (`compare_found`; `need_letters` is `false` when only `length` / `unstraddled`
+/// are read so the caller need not decode the sequence's letters).
+pub(crate) type FoundCompare<'s> =
+    dyn Fn(&ParsedSubject, u32, &[std::ops::Range<usize>], bool) -> FoundMatch + 's;
+
+/// `SeenRun::found` of a run whose found query is never compared: a query of the other molecule
+/// (BLASTX, RPSTBLASTN, TBLASTN), or a run whose reports keep LOSAT's refusal.
+pub(crate) fn not_compared(
+    _: &ParsedSubject,
+    _: u32,
+    _: &[std::ops::Range<usize>],
+    _: bool,
+) -> FoundMatch {
+    FoundMatch::default()
+}
+
+/// [`not_compared`] as `SeenRun::found`.
+pub(crate) const NOT_COMPARED: &FoundCompare<'static> = &not_compared;
+
+/// The HSPs of a reported sequence as `check` reads them: the Seq-align's identities
+/// (`num_ident`, 1 where the caller does not have them: `nident` then counts as read) and their
+/// subject ranges (`ranges`, 0-based on the plus strand, asked only where a report reads the found
+/// query's letters).
+pub(crate) struct ReportedHsps<'h> {
+    pub num_ident: usize,
+    pub ranges: &'h dyn Fn() -> Vec<std::ops::Range<usize>>,
+    /// Whether an HSP is on the subject's minus strand (TBLASTN's and TBLASTX's, whose frame
+    /// there reads the found query's length; `false` in the programs without subject frames).
+    pub minus: bool,
 }
 
 impl SeenRun<'static, 'static> {
@@ -388,6 +926,10 @@ impl SeenRun<'static, 'static> {
         known: 0..0,
         record: &no_record,
         protein: false,
+        writers: None,
+        taxdb: false,
+        load_texts: true,
+        found: NOT_COMPARED,
     };
 }
 
@@ -396,26 +938,90 @@ fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
     None
 }
 
-/// `common::database::refuse_id_of_a_query` of the reported database sequence `subject` (`oid`
-/// its OID, `ordinal` its ordinal id) of the run's searched query `query`, unless the scope of the
-/// query (`scopes`) finds a query of its batch for it by its own Seq-align id and the run's
-/// reports show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then
-/// noted in `seen` ([`QueryBioseqs::note`]) and the reports take its Bioseq for the sequence.
-/// LOSAT keeps its refusal where the sequence's load posts the warning of a UTF8String header
-/// (`ParsedSubject::scope_utf8_read`: NCBI loads nothing of a sequence that its scope finds as a
-/// query), where the id matches a query weakly, and where the holder is not one searched query
-/// of the scope that the caller has, or LOSAT does not write its tabular ids ([`NotNoted`]).
+/// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence
+/// `subject` (`oid` its OID, `ordinal` its ordinal id) of the run's searched query `query`, against
+/// the queries that NCBI's scope holds for the query's batch (`queries`):
+/// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query`, unless
+///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
+///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
+///   `seen` ([`QueryBioseqs::note`]) and the reports take its Bioseq for the sequence. LOSAT
+///   keeps its refusal where the sequence's load posts the warning of a UTF8String header
+///   (`ParsedSubject::scope_utf8_read`: NCBI loads nothing of a sequence that its scope finds as
+///   a query), where the id matches a query weakly, and where the holder is not one searched
+///   query of the scope that the caller has, or LOSAT does not write its tabular ids
+///   ([`NotNoted`]).
+/// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: LOSAT's
+///   refusal where a report differs for it (`FoundWriters::generated_effect`, with whether the
+///   found query spells the id so, `GeneratedQueries::spells`), where the sequence has a taxid
+///   and the run's loads write the taxonomy database's texts (`SeenRun::load_texts`: NCBI loads
+///   nothing of it; probe `bp.tax.badmagic` of `x71/fix2/ev2`), or where its load posts the
+///   warning of a UTF8String header; then [`AfterRoundReport`] where only psiblast's next PSSM
+///   differs; else nothing (every report is NCBI's bytes).
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn note_or_refuse(
+pub(crate) fn check(
     seen: &mut QueryBioseqs,
     subject: &ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
-    query: usize,
-    ordinal: u32,
-    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (query, ordinal): (usize, u32),
+    hsps: &ReportedHsps<'_>,
+    queries: &crate::blastinput::query_batch::BatchQueries<'_>,
     run: &SeenRun<'_, '_>,
     program: &str,
 ) -> anyhow::Result<()> {
+    use crate::blastinput::query_batch::BatchQueries;
+    let scopes = match queries {
+        BatchQueries::Shown(scopes) => scopes,
+        BatchQueries::Generated(generated) => {
+            if !generated.finds(subject) {
+                return Ok(());
+            }
+            let Some(writers) = run.writers else {
+                debug_assert!(
+                    false,
+                    "BatchQueries::Generated requires FoundWriters in SeenRun"
+                );
+                return Err(generated_refusal(
+                    subject,
+                    oid(),
+                    program,
+                    "takes that query for it",
+                ));
+            };
+            let need_letters = writers.needs_found_letters(hsps.num_ident);
+            let found = std::cell::OnceCell::new();
+            let effect = writers.generated_effect(
+                subject,
+                hsps.num_ident,
+                (run.taxdb, generated.spells(subject), hsps.minus),
+                &|| {
+                    *found.get_or_init(|| {
+                        (run.found)(subject, ordinal, &(hsps.ranges)(), need_letters)
+                    })
+                },
+            );
+            let search_effect = writers.search_reads.effect();
+            let report_effect = effect
+                .filter(|&effect| Some(effect) != search_effect)
+                .or_else(|| {
+                    (run.load_texts && subject.first_source_taxid().is_some())
+                        .then_some(LOAD_EFFECT)
+                })
+                .or_else(|| {
+                    subject.scope_utf8_read().is_some().then_some(
+                        "loads nothing of it where LOSAT posts the warning of its header",
+                    )
+                });
+            return match (report_effect, effect) {
+                (Some(effect), _) => Err(generated_refusal(subject, oid(), program, effect)),
+                // psiblast's / deltablast's next PSSM, or the one it saves, made after the
+                // round's report.
+                (None, Some(effect)) => {
+                    Err(AfterRoundReport(generated_refusal(subject, oid(), program, effect)).into())
+                }
+                (None, None) => Ok(()),
+            };
+        }
+    };
     let scope = scopes.of_query(query);
     let keys = &subject.query_scope_keys().own;
     if run.shows
@@ -436,6 +1042,49 @@ pub(crate) fn note_or_refuse(
         return Ok(());
     }
     crate::algorithm::common::database::refuse_id_of_a_query(subject, oid, scope, program)
+}
+
+/// What the refusals of a sequence found by a generated id call that id: the local id that LOSAT
+/// generates for a FASTA query read without `-parse_deflines` (`Query_N`), or the id of the PSSM
+/// query of `-in_pssm` that a report shows as a local id (`lcl|myprot`).
+pub(crate) const GENERATED_QUERY_ID: &str = "the id of a query (generated, or the PSSM's)";
+
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:281-310 (the round's report,
+// then `ComputePssmForNextIteration` of the query's Bioseq and the round's Seq-aligns)
+/// `check`'s refusal of a sequence found by a generated id whose only difference is psiblast's
+/// next PSSM, or the one it saves ([`SEARCH_EFFECT`]): NCBI makes that PSSM after the report of
+/// the round, so the caller writes the round's report first and gives the refusal where the
+/// PSSM is made (the round's outcome, `rounds::RoundOutcome::next`), or none where the round
+/// makes no PSSM (review 2 of line RG item X7-1, S4).
+#[derive(Debug)]
+pub(crate) struct AfterRoundReport(pub(crate) anyhow::Error);
+
+impl std::fmt::Display for AfterRoundReport {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for AfterRoundReport {}
+
+/// LOSAT's refusal of the reported database sequence `subject` (OID `oid`) whose Seq-align id
+/// NCBI's scope finds as the generated id of a query of the batch that reports it, where NCBI
+/// does `effect` with it (`FoundWriters::generated_effect`).
+pub(crate) fn generated_refusal(
+    subject: &ParsedSubject,
+    oid: crate::seqdb::Oid,
+    program: &str,
+    effect: &str,
+) -> anyhow::Error {
+    crate::algorithm::common::database::parsed_refusal(
+        oid,
+        &format!(
+            "has the Seq-id {}, {GENERATED_QUERY_ID} in the query batch that reports it: NCBI \
+             BLAST+ {effect}",
+            String::from_utf8_lossy(&subject.alignment_fasta())
+        ),
+        program,
+    )
 }
 
 #[cfg(test)]

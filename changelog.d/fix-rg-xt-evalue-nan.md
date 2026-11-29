@@ -22,3 +22,9 @@
   number's key with NCBI's two error posts and the run goes on to the document's end (exit status
   0); `-outfmt 13` ends its first side file there and the run with NCBI's error (exit status 255).
   LOSAT stopped with an error of its own (line RG, X-evalue-nan).
+- Fixed: `-outfmt 12` (Seq-align JSON) gives NCBI's output where a value of a Seq-align is NaN or
+  infinite (an `-evalue` of NaN or infinite; a PSSM whose Lambda is infinite): the search programs
+  write the bytes before the value, NCBI's error post and end the run with NCBI's error (exit
+  status 255), and `blast_formatter` writes the bytes before the value, the post and `Invalid
+  input format for BLAST Archive.` (exit status 1). LOSAT stopped with an error of its own (line
+  RG, X-evalue-nan).

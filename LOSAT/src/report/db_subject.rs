@@ -7113,7 +7113,7 @@ impl HitLoads {
             parsed,
             identities,
         );
-        let ids = (walk.other.is_none() && !unordered).then(|| WalkIds {
+        let ids = (walk.other.is_none() && !unordered).then_some(WalkIds {
             batch: walk.batch,
             start: walk.batch_start,
             ids: walk.ids,

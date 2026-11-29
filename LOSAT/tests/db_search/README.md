@@ -3114,4 +3114,10 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   `nqh_2.fna` is `aH2`'s letters and `multidb/pq_2.faa` back-translated, `nq_LG.fna` five queries on `nP` and `llnH2`'s letters. They give a
   holder that the lookup gives first and that `m_Ids` already holds for the subject's id (rows `db.hr2.*.aH*.*`,
   `db.hr2.mb.lnH2.b1.6`, `db.hr2.ps.aHg.6`; review hr2br of line DBID hr-2a, H1: NCBI writes the holder's line that holds
-  the id).
+  the id). Rows `db.hr2.{bp,ps,bn}.gmi.*`
+  (line DBID hr-2a, review 2 of phase B, H1; `makeblastdb -parse_seqids -blastdb_version 4`): `pQg4` holds `lcl|Query_2`
+  (S, 140 letters) and `lcl|sq0`, `zQg4` the holder `lcl|hq7 ^A lcl|Query_2` (150 other letters); `gq_hq.faa` is two
+  queries read without `-parse_deflines`, the holder's letters (`Query_1`, whose report loads `zQg4` by `lcl|hq7`) and
+  S's (`Query_2`, whose batch's scope finds `pQg4`'s `lcl|Query_2` as its generated id); `pQgn4`, `zQgn4` and
+  `gq_hqx.fna` are the same for nucleotides (S and the holder back-translated, 420 and 450 bases; `pQgn4`'s
+  `lcl|sx0` 420 random bases).

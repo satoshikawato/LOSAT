@@ -629,6 +629,60 @@ fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
     assert!(!kept.spells(&subject("lcl|query_4")));
 }
 
+/// A sequence that a batch's scope finds by a generated id (`note_generated_find`): the scope
+/// answers its id with the query in that batch (`hides_ordinal` with the other kind's notes, one
+/// predicate), no Bioseq is kept for it (`of`), and the holders see it (`finds`,
+/// `found_by_generated_id`; line DBID hr-2a, review 2 of phase B, H1: `BATCH_SIZE=1 blastp -db
+/// "pQg4 zQg4" -query gq_hq.faa`, rows `db.hr2.*.gmi.*`).
+#[test]
+fn a_generated_id_find_is_noted_for_the_holders() {
+    use crate::blastinput::query_batch::{GeneratedQueries, QueryScope};
+    let make = || QueryScope::of_generated_ids(["Query_2"]);
+    let batch = GeneratedQueries::new(&make, None);
+    let mut seen = QueryBioseqs::default();
+    assert!(seen.is_empty());
+    assert!(!note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_1"),
+        (0, 4),
+        &batch
+    ));
+    assert!(seen.is_empty());
+    assert!(note_generated_find(
+        &mut seen,
+        &subject("lcl|Query_2"),
+        (1, 3),
+        &batch
+    ));
+    assert!(!seen.is_empty());
+    assert!(seen.of(1, 3).is_none());
+    assert!(seen.hides_ordinal([1], 3));
+    // Query 0 (another batch, whose scope does not hold `Query_2`) reports it too: partial.
+    assert!(!seen.hides_ordinal([0, 1], 3));
+    assert!(seen.found_by_generated_id(3));
+    assert!(!seen.found_by_generated_id(4));
+    assert!(seen.finds(3));
+    assert!(seen.numbered_from(0).any());
+    assert!(seen.numbered_from(0).hides_ordinal([1], 3));
+    assert!(seen.numbered_from(1).hides_ordinal([0], 3));
+    assert!(seen.numbered_from(0).found_by_generated_id(3));
+    assert!(!SeenFrom::default().found_by_generated_id(3));
+    // A `-parse_deflines` note of query 0 and the generated one of query 1: every reporting query's
+    // scope finds a query for the sequence.
+    let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
+    seen.note(
+        0,
+        3,
+        &keys("pdb|1AB1|A"),
+        0..1,
+        0..1,
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    assert!(seen.hides_ordinal([0, 1], 3));
+}
+
 /// `compare_found`: a query record has the database sequence's length where it is as long, and
 /// its letters over the HSPs where its letters there (upper-cased, as NCBI's reader keeps them)
 /// are the sequence's; a protein's `X` is a letter as any other (a `>?` gap line's too, probe

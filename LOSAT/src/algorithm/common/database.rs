@@ -4667,8 +4667,11 @@ impl<'d> ShownHolders<'d> {
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
     /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's
-    /// load writes them where the subject's would not), a holder that the scope of a query of
-    /// `queries` finds (NCBI's data
+    /// load writes them where the subject's would not), a subject that the scope of some query
+    /// of `queries` finds by a generated id where `seen_by_scope` is not given (another reporting
+    /// query's scope does not: NCBI writes the query's record in the batches whose scopes find it
+    /// and the holder's in the others; `SeenFrom::found_by_generated_id`), a holder that the scope
+    /// of a query of `queries` finds (NCBI's data
     /// loader may not load it), the lines of `holder_lines`, the light `slen` that a report of a
     /// batch without the prefetch reads, a holder of a length that the program's rows do not
     /// write as NCBI (`HolderLength`), a holder whose own Seq-align id is the subject's in other
@@ -4695,6 +4698,15 @@ impl<'d> ShownHolders<'d> {
         if self.db.has_positive_list() {
             return Err(refuse(
                 "under a positive list (the Seq-aligns' use_this_seqid)",
+            ));
+        }
+        // Some reporting queries' scopes find the subject by a generated id (`lcl|Query_N`) and
+        // others do not: NCBI writes the query's record in the batches of the first and the
+        // holder's in the others, LOSAT one record per subject (line DBID hr-2a, review 2 of phase
+        // B, H1; the scope of every reporting query: `seen_by_scope` above).
+        if queries.found_by_generated_id(ordinal) {
+            return Err(refuse(
+                "where the scope of a query that reports the subject finds its Seq-align id as a generated query id and that of another does not (NCBI writes that query's record in the first query's batch)",
             ));
         }
         if queries.finds(holder.ordinal()) {

@@ -11479,6 +11479,19 @@ fn prefetch_call<'a>(
         ranges.query_input.range_length.is_none()
             && database.is_some_and(|database| !database.loads_write_texts()),
     )?;
+    report_prep::note_generated_ids(
+        listed_titles.as_mut(),
+        &hit_lists,
+        report_prep::BatchScopes {
+            args: &args,
+            reports,
+            ranges,
+            query_batches: &query_batches,
+            xml: crate::blastinput::query_batch::outfmts_have_xml(
+                outputs.formats.iter().map(|format| format.outfmt),
+            ),
+        },
+    );
     let record_titles = report_prep::shown_record_titles(&listed_titles);
     // The letters and titles that the reports read (`shown_of`), borrowed from the listed
     // titles' `shown` alone: the holders' records go in their `parsed` after the checks

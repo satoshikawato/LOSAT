@@ -2072,6 +2072,42 @@ impl ListedTitles<'_> {
         Ok(())
     }
 
+    /// Queries read without `-parse_deflines`: notes in `seen` each subject with parsed Seq-ids of
+    /// the final hit lists `hit_lists` of the batch's searched queries `searched` whose Seq-align
+    /// id the batch's scope finds as a generated id (`queries`,
+    /// `report::query_bioseq::note_generated_find`), before `check_parsed_reports` decides the
+    /// holders (`report_prep::note_generated_ids`).
+    pub(super) fn note_generated_ids(
+        &mut self,
+        hit_lists: &[Option<BlastpHitList>],
+        searched: std::ops::Range<usize>,
+        queries: &crate::blastinput::query_batch::BatchQueries<'_>,
+    ) {
+        let crate::blastinput::query_batch::BatchQueries::Generated(generated) = queries else {
+            return;
+        };
+        if self.parsed.is_empty() {
+            return;
+        }
+        for query in searched {
+            let Some(Some(hit_list)) = hit_lists.get(query) else {
+                continue;
+            };
+            let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+            for hsp_list in &hit_list.hsplist_array[..count] {
+                let rank = hsp_list.oid as usize;
+                if let Some(Some(subject)) = self.parsed.get(rank) {
+                    crate::report::query_bioseq::note_generated_find(
+                        &mut self.seen,
+                        subject,
+                        (query, self.listed.ordinals[rank]),
+                        generated,
+                    );
+                }
+            }
+        }
+    }
+
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
     pub(super) fn seen(&self) -> crate::report::query_bioseq::SeenFrom<'_> {

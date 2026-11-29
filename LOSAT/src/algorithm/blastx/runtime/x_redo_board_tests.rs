@@ -298,6 +298,7 @@ fn per_thread_slots_keep_workers_pinned_without_migration() {
 
     let mut opts = options();
     opts.gapped = true;
+    opts.composition = 2;
     let rec = FastaRecord {
         internal_id: "q0".to_string(),
         title: b"q0".to_vec(),

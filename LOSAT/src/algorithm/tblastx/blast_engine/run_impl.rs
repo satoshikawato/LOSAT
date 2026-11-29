@@ -2043,10 +2043,10 @@ impl TblastxReportRun<'_> {
     /// The `Length=` of the reported query `q_idx` (`searched`: its searched letters) under its
     /// `Query=` line (outfmt 0 to 4, 18: the length of the Bioseq that NCBI's scope finds for its
     /// id): its record's, also with `-query_loc`, or for a query read past its earlier record that
-    /// earlier record's (`query_batch::PastFirstQuery::first_length`).
+    /// earlier record's (`query_batch::RepeatQuery::first_length`).
     pub(crate) fn query_bioseq_length(&self, q_idx: usize, searched: usize) -> usize {
         self.query_scopes
-            .and_then(|scopes| scopes.past_first(q_idx))
+            .and_then(|scopes| scopes.repeat(q_idx))
             .map_or_else(
                 || self.ranges.input.placements.length(q_idx, searched),
                 |past_first| past_first.first_length,
@@ -3799,7 +3799,7 @@ fn unreadable_batch_error(
 /// Under `-parse_deflines`, the scopes of the run's query batches (`QueryScopes`): with outfmt 5
 /// against a database every input record's ids from the start (`with_whole_run_of`), with what
 /// NCBI's set-up of a batch reads (the run's query range, `-query_loc` or an imported strategy's;
-/// `-strand minus`: `ScopeRefusal`, `PastFirstQuery`), the run's XML failure for its matrix name
+/// `-strand minus`: `ScopeRefusal`, `RepeatQuery`), the run's XML failure for its matrix name
 /// (`xml_matrix`) and whether it writes its search strategy (`with_export`).
 fn tblastx_query_scopes(
     args: &TblastxArgs,
@@ -4153,7 +4153,7 @@ fn run_batch_loop(
                 (start..end).map(|query| {
                     super::super::blast_xml::setup_messages(
                         &query_records[query],
-                        QueryScopes::past_first(scopes.as_ref(), query),
+                        QueryScopes::repeat(scopes.as_ref(), query),
                     )
                 }),
             );
@@ -4747,7 +4747,7 @@ fn run_batch_loop(
             let index = start + offset;
             let messages = super::super::blast_xml::query_messages(
                 query,
-                QueryScopes::past_first(query_scopes.borrow().as_ref(), index),
+                QueryScopes::repeat(query_scopes.borrow().as_ref(), index),
                 batch.searched,
                 reports.filtered_empty,
             );
@@ -4932,9 +4932,9 @@ impl BatchReports<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-640
     /// NCBI's view of the run's searched queries after the add of the batch of the searched queries
     /// `batch` to the scopes, where a batch added holds a query whose set-up NCBI reads past its
-    /// earlier record (`query_batch::PastFirstQuery`; `None` in a run without one: nothing is
+    /// earlier record (`query_batch::RepeatQuery`; `None` in a run without one: nothing is
     /// copied). Where `batch` holds one, the views of the input records
-    /// (`query_batch::past_first_views`: the query takes the title of its earlier record, which
+    /// (`query_batch::repeat_views`: the query takes the title of its earlier record, which
     /// may be a record of an earlier batch where the scope spans the run, and every input record
     /// of the run stays in `query_runs`), cut again as the searched queries are (`query_range`),
     /// are made anew (`past_first`). The loop searches the batches from the first such batch in
@@ -4946,10 +4946,10 @@ impl BatchReports<'_> {
     ) -> Option<std::cell::Ref<'_, [FastaRecord]>> {
         let scopes = self.query_scopes.borrow();
         if scopes.as_ref().is_some_and(|scopes| {
-            batch.any(|query| QueryScopes::past_first(Some(scopes), query).is_some())
+            batch.any(|query| QueryScopes::repeat(Some(scopes), query).is_some())
         }) {
             let runs = self.query_runs;
-            let views = crate::blastinput::query_batch::past_first_views(
+            let views = crate::blastinput::query_batch::repeat_views(
                 scopes.as_ref(),
                 runs.input_records,
                 |query| runs.input.ordinal(query),

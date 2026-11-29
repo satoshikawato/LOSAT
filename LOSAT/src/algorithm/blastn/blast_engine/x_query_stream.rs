@@ -121,7 +121,7 @@ use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, ReaderConfig,
 };
 use crate::blastinput::input_files::InputFile;
-use crate::blastinput::query_batch::PastFirstQuery;
+use crate::blastinput::query_batch::RepeatQuery;
 use crate::blastinput::seq_range::{
     record_interval, Placements, QueryInput, RecordInterval, RecordPlacement, SequenceRange,
 };
@@ -1135,9 +1135,9 @@ impl<'a> Queries<'a> {
     /// Line RG-KB item 7d: the loop's batch `batch` (its first input record `input_start`, its
     /// first searched query `start`) as NCBI's set-up holds it where it reads queries of the batch
     /// past their earlier records in a batch that it searches (`past_first`, by query of the batch,
-    /// `query_batch::PastFirstQuery`; empty where no query does: nothing is done). Each such
+    /// `query_batch::RepeatQuery`; empty where no query does: nothing is done). Each such
     /// query's input record takes its earlier record's title and letters of `N`
-    /// (`PastFirstQuery::set_up_view`), and with `-query_loc` its searched record is cut from that
+    /// (`RepeatQuery::set_up_view`), and with `-query_loc` its searched record is cut from that
     /// again, so the search and every report read NCBI's view (an invalid query of that title).
     /// The reports after the batch read it through `kept`: records read before the search get a
     /// copy made at the first such batch (`Kept::past_first`), and the loop keeps the records of a
@@ -1145,10 +1145,10 @@ impl<'a> Queries<'a> {
     /// run (`-subject`, outfmt 5), in a batch before: read before the search, or kept by the loop.
     /// Where the loop no longer holds it (LOSAT_X_RPTSTREAM writes each batch's reports and drops
     /// its records, `run_in_pool`'s `keep`), LOSAT's refusal of the batch, which is left as it was.
-    pub(super) fn past_first_views(
+    pub(super) fn repeat_views(
         &self,
         batch: &mut BatchRecords<'a>,
-        past_first: &[Option<PastFirstQuery>],
+        past_first: &[Option<RepeatQuery>],
         kept: &mut Kept,
         query_input: &QueryInput,
         input_start: usize,
@@ -1158,8 +1158,8 @@ impl<'a> Queries<'a> {
             return Ok(());
         }
         let ranged = query_input.placements.ranged();
-        // The titles of the earlier records, all found before any record changes.
-        let mut titles: Vec<Option<Vec<u8>>> = Vec::with_capacity(past_first.len());
+        // The earlier records, all found before any record changes.
+        let mut titles: Vec<Option<FastaRecord>> = Vec::with_capacity(past_first.len());
         for (index, past) in past_first.iter().enumerate() {
             let Some(past) = past else {
                 titles.push(None);
@@ -1180,7 +1180,7 @@ impl<'a> Queries<'a> {
                     first + 1
                 );
             };
-            titles.push(Some(earlier.title.clone()));
+            titles.push(Some(earlier.clone()));
         }
         match self {
             Queries::Records { input, searched } => {
@@ -1230,13 +1230,13 @@ impl<'a> Queries<'a> {
     }
 }
 
-/// Line RG-KB item 7d: `PastFirstQuery::set_up_view` of the input records of the queries
+/// Line RG-KB item 7d: `RepeatQuery::set_up_view` of the input records of the queries
 /// `past_first` (by searched query from `start`, with the titles of their earlier records:
 /// `titles`) in `input` (whose first is input record `input_first`), and with `-query_loc` their
 /// searched records in `cut` (whose first is searched query `cut_first`) cut from those again, as
 /// `cut_queries` cuts them.
 fn set_up_views(
-    (past_first, titles): (&[Option<PastFirstQuery>], &[Option<Vec<u8>>]),
+    (past_first, titles): (&[Option<RepeatQuery>], &[Option<FastaRecord>]),
     query_input: &QueryInput,
     start: usize,
     (input, input_first): (&mut [FastaRecord], usize),
@@ -1278,12 +1278,12 @@ pub(super) struct Kept {
     pub(super) input: Vec<FastaRecord>,
     /// Line RG-KB item 7d: of records read before the search (`Queries::Records`), NCBI's view of
     /// them where a batch held a query that its set-up reads past its earlier record
-    /// (`Queries::past_first_views`); `None` in every other run.
+    /// (`Queries::repeat_views`); `None` in every other run.
     past_first: Option<PastFirstRecords>,
 }
 
 /// Line RG-KB item 7d: the records read before the search as NCBI's set-up of their batches holds
-/// them (`Queries::past_first_views`): the input records, and with `-query_loc` the searched
+/// them (`Queries::repeat_views`): the input records, and with `-query_loc` the searched
 /// records cut from them (`None`: the input records are searched).
 struct PastFirstRecords {
     input: Vec<FastaRecord>,

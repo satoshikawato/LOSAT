@@ -250,17 +250,16 @@ pub(crate) fn karlin_error(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
 /// The warning of a query whose contexts NCBI's set-up (`SetupQueries_OMF`) makes invalid: one
-/// whose read passes the end of its earlier record (`past_first`, line RG-KB item 7d:
-/// `PastFirstQuery::message`), else one without letters (`empty`: `NO_DATA_MESSAGE`); `None` for
+/// whose read passes the end of its earlier record (`repeat`, line RG-KB item 7d:
+/// `RepeatQuery::message`), else one without letters (`empty`: `NO_DATA_MESSAGE`); `None` for
 /// every other query, which its set-up leaves valid.
 pub(crate) fn setup_message(
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
     empty: bool,
 ) -> Option<String> {
-    match past_first {
-        Some(past_first) => Some(past_first.message()),
-        None => empty.then(|| NO_DATA_MESSAGE.to_string()),
-    }
+    repeat
+        .and_then(crate::blastinput::query_batch::RepeatQuery::message)
+        .or_else(|| empty.then(|| NO_DATA_MESSAGE.to_string()))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:2771-2791
@@ -268,10 +267,10 @@ pub(crate) fn setup_message(
 /// Karlin-Altschul block): its set-up's (`setup_message`), else that of its Karlin-Altschul
 /// parameters (`INVALID_QUERY_MESSAGE`).
 pub(crate) fn invalid_query_message(
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
     empty: bool,
 ) -> String {
-    setup_message(past_first, empty)
+    setup_message(repeat, empty)
         .unwrap_or_else(|| crate::report::query_warnings::INVALID_QUERY_MESSAGE.to_string())
 }
 

@@ -75,7 +75,7 @@ fn gap_costs(matrix: Option<&std::ffi::OsStr>) -> (i32, i32) {
 /// its earlier record included.
 pub(super) fn query_messages(
     query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     searched: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
@@ -92,14 +92,14 @@ pub(super) fn query_messages(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 /// The messages of a query's set-up (`SetupQueries_OMF`, kept by the query's id): the failure of
 /// the read of a query whose interval passes the end of its earlier record
-/// (`query_batch::PastFirstQuery::message`, `past_first`), else `Sequence contains no data` of a
+/// (`query_batch::RepeatQuery::message`, `past_first`), else `Sequence contains no data` of a
 /// record without letters.
 pub(super) fn setup_messages(
     query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<String> {
-    match past_first {
-        Some(past_first) => vec![past_first.message()],
+    match repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message) {
+        Some(past_first) => vec![past_first],
         None if query.seq().is_empty() => {
             vec![crate::algorithm::blastn::blast_engine::NO_DATA_MESSAGE.to_string()]
         }
@@ -263,7 +263,7 @@ pub(crate) fn write_tblastx_xml<W: StructuredXml>(
         .map(|(q_idx, query)| {
             let messages = query_messages(
                 query,
-                run.query_scopes.and_then(|scopes| scopes.past_first(q_idx)),
+                run.query_scopes.and_then(|scopes| scopes.repeat(q_idx)),
                 run.searched[q_idx],
                 run.filtered_empty,
             );

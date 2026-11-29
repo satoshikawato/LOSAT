@@ -6809,8 +6809,8 @@ fn search(
     );
     // A query whose set-up NCBI reads past its earlier record in a batch that it searches is an
     // invalid query of the earlier record's title: the run searches and reports NCBI's view of the
-    // records (`query_batch::past_first_views`; line RG-KB item 7d).
-    let past_first_records = crate::blastinput::query_batch::past_first_views(
+    // records (`query_batch::repeat_views`; line RG-KB item 7d).
+    let past_first_records = crate::blastinput::query_batch::repeat_views(
         batches.query_scopes.as_ref(),
         query_records,
         |query| query_input.ordinal(query),
@@ -10262,7 +10262,7 @@ fn ungapped_setup_failure(
                         call_in
                             .reports
                             .query_scopes
-                            .and_then(|scopes| scopes.past_first(first.searched.start + query))
+                            .and_then(|scopes| scopes.repeat(first.searched.start + query))
                     },
                 ),
             }));
@@ -12423,7 +12423,7 @@ fn report_call(
 /// `blastx::query_setup::unknown_matrix_message`)
 fn unknown_matrix_message(
     records: &[FastaRecord],
-    past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::PastFirstQuery>,
+    past_first: impl Fn(usize) -> Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> String {
     crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
         records.iter().enumerate().map(|(query, record)| {

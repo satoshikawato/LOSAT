@@ -768,9 +768,9 @@ fn write_pairwise(
             let query = &queries[absolute];
             let first = (qidx * 6..qidx * 6 + 6).find(|&c| batch.parameters[c].valid);
             let stat = first.map(|c| &batch.parameters[c]);
-            // A query read past its earlier record (`PastFirstQuery`; the scopes number the
+            // A query read past its earlier record (`RepeatQuery`; the scopes number the
             // batch's queries as `queries`).
-            let past_first = query_scopes.and_then(|scopes| scopes.past_first(absolute));
+            let past_first = query_scopes.and_then(|scopes| scopes.repeat(absolute));
             qinfo.push(BlastpPairwiseQuery {
                 // The footer's Karlin blocks (`write_translated_query_footer`).
                 valid: first.is_some(),
@@ -1504,7 +1504,7 @@ pub(crate) fn write_epilog(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:246-247
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:196-221
 /// `past_first`: a query whose set-up read passes its earlier record's end
-/// (`query_batch::PastFirstQuery`), whose message takes the place of `Sequence contains no data`.
+/// (`query_batch::RepeatQuery`), whose message takes the place of `Sequence contains no data`.
 /// A batch NCBI did not search posts the Karlin-Altschul message (id `kBlastMessageNoContext`)
 /// for every query, this one too, and it stays first: its id is below the query's, and the last
 /// sort of the query's messages, where the batch's search is skipped, meets it after the query's
@@ -1513,7 +1513,7 @@ pub(super) fn query_warning(
     options: &ResolvedOptions,
     query: &FastaRecord,
     search_skipped: bool,
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
 ) -> Vec<u8> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:173
     // RPSTBLASTN's results of a database of several volumes are merged, which keeps the
@@ -1522,6 +1522,7 @@ pub(super) fn query_warning(
         return Vec::new();
     }
     let empty_database = options.filtered_empty && !search_skipped;
+    let past_first = past_first.and_then(crate::blastinput::query_batch::RepeatQuery::message);
     if !query.sequence.is_empty() && !search_skipped && !empty_database && past_first.is_none() {
         return Vec::new();
     }
@@ -1534,7 +1535,7 @@ pub(super) fn query_warning(
         bytes.extend_from_slice(b"Could not calculate ungapped Karlin-Altschul parameters due to an invalid query sequence or its translation. Please verify the query sequence(s) and/or filtering options ");
     }
     if let Some(past_first) = past_first {
-        bytes.extend_from_slice(past_first.message().as_bytes());
+        bytes.extend_from_slice(past_first.as_bytes());
         bytes.push(b' ');
     } else if query.sequence.is_empty() {
         bytes.extend_from_slice(b"Sequence contains no data ");

@@ -1,6 +1,6 @@
 //! The reader batches of BLASTX and RPSTBLASTN as their loops search and report them
 //! (`BatchTake::deliver_views`): under `-parse_deflines`, a query whose set-up NCBI reads past
-//! the end of its earlier record in a batch that NCBI searches (`query_batch::PastFirstQuery`;
+//! the end of its earlier record in a batch that NCBI searches (`query_batch::RepeatQuery`;
 //! line RG-KB item 7d) is NCBI's view of it, an invalid query of the earlier record's title.
 //!
 //! This module is a child of `native` for the parts of `BatchTake` and `add_batch_scope` that the
@@ -10,7 +10,7 @@ use super::{add_batch_scope, BatchTake};
 use crate::algorithm::blastx::args::BlastxArgs;
 use crate::algorithm::blastx::input::{scope_records, FastaRecord};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
-use crate::blastinput::query_batch::{PastFirstQuery, QueryScopes};
+use crate::blastinput::query_batch::{RepeatQuery, QueryScopes};
 use anyhow::Result;
 
 /// What `BatchTake::deliver_views` keeps from one reader batch to the next.
@@ -30,15 +30,15 @@ pub(super) struct Delivered<'a> {
 
 impl BatchTake<'_> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652 (cited at
-    // `query_batch::PastFirstQuery`)
+    // `query_batch::RepeatQuery`)
     /// Delivers the reader batch `queries` (after the queries of the batches delivered before it)
     /// to the loop (`deliver`) as the loop searches and reports it. Under `-parse_deflines` the
     /// batch joins the scopes of the queries first (`add_batch_scope`, which the loop's `take` of
     /// the batch then finds done): BLASTX's loop takes each batch at its delivery, and
     /// RPSTBLASTN's window takes it after the batches read behind it, so LOSAT's refusal of a
     /// batch comes there, after the reports of the batches before it, as it did. A searched query
-    /// whose set-up NCBI reads past the end of its earlier record (`PastFirstQuery`) is delivered
-    /// as NCBI's set-up holds it (`PastFirstQuery::set_up_parts`, nucleotide: BLASTX's and
+    /// whose set-up NCBI reads past the end of its earlier record (`RepeatQuery`) is delivered
+    /// as NCBI's set-up holds it (`RepeatQuery::set_up_parts`, nucleotide: BLASTX's and
     /// RPSTBLASTN's queries are): the earlier record's title, whose Bioseq NCBI's scope finds for
     /// the id, and a filler of its interval's length, whose contexts are invalid as NCBI's are.
     /// Every other batch is delivered as it was read, without a copy.
@@ -85,9 +85,9 @@ impl BatchTake<'_> {
         self.delivered.keep_titles(
             queries,
             input_before,
-            QueryScopes::past_first_in(scopes.as_ref(), end..usize::MAX),
+            QueryScopes::repeats_in(scopes.as_ref(), end..usize::MAX),
         );
-        let past_first = QueryScopes::past_first_in(scopes.as_ref(), queries_before..end);
+        let past_first = QueryScopes::repeats_in(scopes.as_ref(), queries_before..end);
         if past_first.is_empty() {
             return Ok(None);
         }
@@ -108,7 +108,7 @@ impl BatchTake<'_> {
         for &(query, past) in past_first {
             let title = self.delivered.title(queries, input_before, past, program)?;
             let view = &mut views[query - queries_before];
-            past.set_up_parts(&mut view.title, &mut view.sequence, &title, true);
+            past.set_up_parts(&mut view.title, &mut view.sequence, (&title, &[]), true);
         }
         Ok(Some(views))
     }
@@ -116,13 +116,13 @@ impl BatchTake<'_> {
 
 impl Delivered<'_> {
     /// Keeps the titles of the input records of the batch `queries` (from `input_before`) that the
-    /// queries `later` of later batches show (`PastFirstQuery::first_input`); nothing where there
+    /// queries `later` of later batches show (`RepeatQuery::first_input`); nothing where there
     /// is none.
     fn keep_titles(
         &self,
         queries: &[FastaRecord],
         input_before: usize,
-        later: &[(usize, PastFirstQuery)],
+        later: &[(usize, RepeatQuery)],
     ) {
         if later.is_empty() {
             return;
@@ -147,7 +147,7 @@ impl Delivered<'_> {
         &self,
         queries: &[FastaRecord],
         input_before: usize,
-        past: PastFirstQuery,
+        past: RepeatQuery,
         program: &str,
     ) -> Result<Vec<u8>> {
         let input = past.first_input;
@@ -191,7 +191,7 @@ fn title_in_batch(queries: &[FastaRecord], at: usize) -> Option<&[u8]> {
 
 // No NCBI counterpart: NCBI's scope holds every query record of the run, LOSAT's reader one
 // batch at a time.
-/// The title of the input record `input` (`PastFirstQuery::first_input`: the records of the query
+/// The title of the input record `input` (`RepeatQuery::first_input`: the records of the query
 /// input in the order read, those that `-query_loc` skips among them) of the command line's query
 /// file `args.query`, read again from its start as the read before the search reads it
 /// (`QueryStreamSettings::stream_before_search` of `settings`, in batches of `batch_size`

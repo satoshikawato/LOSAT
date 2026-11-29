@@ -384,7 +384,7 @@ pub(super) fn write_structured_xml(
                 messages.push(crate::algorithm::blastn::scoring::invalid_query_message(
                     report
                         .query_scopes
-                        .and_then(|scopes| scopes.past_first(q_idx)),
+                        .and_then(|scopes| scopes.repeat(q_idx)),
                     query.seq().is_empty(),
                 ));
             }

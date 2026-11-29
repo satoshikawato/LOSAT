@@ -242,10 +242,10 @@ pub(super) fn observe_query_stats(
 /// The messages of a query's result (the warnings the other formats write to standard error,
 /// `report::query_warning`): the Karlin-Altschul message of a batch NCBI did not search, and
 /// the message of a record without letters, or in its place that of a query whose set-up read
-/// passes its earlier record's end (`past_first`, `query_batch::PastFirstQuery::message`).
+/// passes its earlier record's end (`past_first`, `query_batch::RepeatQuery::message`).
 fn query_messages(
     query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     search_skipped: bool,
     filtered_empty: bool,
 ) -> Vec<String> {
@@ -253,8 +253,10 @@ fn query_messages(
     if search_skipped {
         messages.push(INVALID_QUERY_MESSAGE.to_string());
     }
-    if let Some(past_first) = past_first {
-        messages.push(past_first.message());
+    if let Some(past_first) =
+        past_first.and_then(crate::blastinput::query_batch::RepeatQuery::message)
+    {
+        messages.push(past_first);
     } else if query.sequence.is_empty() {
         messages.push("Sequence contains no data".to_string());
     }
@@ -1111,7 +1113,7 @@ impl<S: Write> Write for HeldFormatWriter<S> {
 fn query_text(
     program: &str,
     query: &FastaRecord,
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    past_first: Option<crate::blastinput::query_batch::RepeatQuery>,
     search_skipped: bool,
     filtered_empty: bool,
     has_hits: bool,
@@ -1322,14 +1324,14 @@ pub(super) fn scan_queries(
             let check = if holds_back && show.joins_held {
                 Ok(())
             } else if show.label.is_none()
-                && crate::blastinput::query_batch::QueryScopes::past_first(
+                && crate::blastinput::query_batch::QueryScopes::repeat(
                     query_scopes.as_ref(),
                     written + index,
                 )
                 .is_some()
             {
                 // A query read past its earlier record shows that record's title
-                // (`PastFirstQuery`), which the batch does not hold (an earlier batch's record,
+                // (`RepeatQuery`), which the batch does not hold (an earlier batch's record,
                 // checked by its own result, or one that `-query_loc` skips).
                 Ok(())
             } else {
@@ -1620,9 +1622,9 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             texts.push(query_text(
                 options.program().refusal,
                 query,
-                // A query read past its earlier record (`PastFirstQuery`; the scopes number the
+                // A query read past its earlier record (`RepeatQuery`; the scopes number the
                 // batch's queries as `queries`).
-                query_scopes.and_then(|scopes| scopes.past_first(batch.query_ordinal + qidx)),
+                query_scopes.and_then(|scopes| scopes.repeat(batch.query_ordinal + qidx)),
                 batch.search_skipped,
                 options.filtered_empty,
                 has_hits,

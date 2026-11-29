@@ -447,10 +447,10 @@ pub(super) fn write_blastx_tabular(
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
-            // A query read past its earlier record (`PastFirstQuery`; the scopes number the
+            // A query read past its earlier record (`RepeatQuery`; the scopes number the
             // batch's queries as `queries`).
             let past_first =
-                query_scopes.and_then(|scopes| scopes.past_first(batch.query_ordinal + qidx));
+                query_scopes.and_then(|scopes| scopes.repeat(batch.query_ordinal + qidx));
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             stderr.write_all(&query_warning(
                 options,
@@ -957,9 +957,9 @@ fn write_blastx_tax_report(
             title,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
             // The length of the query's Bioseq, as outfmt 0's: of the earlier record whose Bioseq
-            // the scope finds for a query read past it (`PastFirstQuery`).
+            // the scope finds for a query read past it (`RepeatQuery`).
             length: query_scopes
-                .and_then(|scopes| scopes.past_first(ordinal))
+                .and_then(|scopes| scopes.repeat(ordinal))
                 .map_or_else(
                     || queries[ordinal].placement().length,
                     |past_first| past_first.first_length,
@@ -1047,7 +1047,7 @@ fn write_blastx_tax_report(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             // `cerr` is tied to `cout`: the report before the texts reaches the output first.
             let past_first =
-                query_scopes.and_then(|scopes| scopes.past_first(batch.query_ordinal + qidx));
+                query_scopes.and_then(|scopes| scopes.repeat(batch.query_ordinal + qidx));
             let warning = query_warning(options, query, batch.search_skipped, past_first);
             if !warning.is_empty() {
                 writer.flush()?;

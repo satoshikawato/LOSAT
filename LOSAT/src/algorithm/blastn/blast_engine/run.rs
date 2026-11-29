@@ -4995,16 +4995,16 @@ fn blastn_pairwise_report(
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
             // The length of the query's record, also where `-query_loc` searches part of it; of a
             // query read past its earlier record, the earlier record's, whose Bioseq NCBI's scope
-            // finds for the id (`PastFirstQuery::first_length`, line RG-KB item 7d).
+            // finds for the id (`RepeatQuery::first_length`, line RG-KB item 7d).
             query_length: report
                 .query_scopes
-                .and_then(|scopes| scopes.past_first(q_idx))
+                .and_then(|scopes| scopes.repeat(q_idx))
                 .map_or_else(
                     || {
                         let placements = &report.ranges.queries.placements;
                         placements.length(q_idx, query.seq().len())
                     },
-                    |past_first| past_first.first_length,
+                    |repeat| repeat.first_length,
                 ),
             karlin: context_karlin[2 * q_idx + first_context]
                 .map(|blocks| (blocks.ungapped, blocks.gapped)),
@@ -6102,7 +6102,7 @@ fn write_custom_tabular(
     };
     // Outfmt 18, the organism report: the `Query=` block shows the query record's length, also
     // with `-query_loc` (as outfmt 0's, `QueryNames`), and of a query read past its earlier record
-    // the earlier record's (`PastFirstQuery::first_length`, line RG-KB item 7d).
+    // the earlier record's (`RepeatQuery::first_length`, line RG-KB item 7d).
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
         let queries: Vec<crate::report::tax_report::TaxQuery<'_>> = hit_lists
             .iter()
@@ -6113,13 +6113,13 @@ fn write_custom_tabular(
                     .map_or(&b""[..], |title| title.as_ref()),
                 length: report
                     .query_scopes
-                    .and_then(|scopes| scopes.past_first(q_idx))
+                    .and_then(|scopes| scopes.repeat(q_idx))
                     .map_or_else(
                         || {
                             let length = query_lengths.get(q_idx).copied().unwrap_or_default();
                             report.ranges.queries.placements.length(q_idx, length)
                         },
-                        |past_first| past_first.first_length,
+                        |repeat| repeat.first_length,
                     ),
                 // A query of a batch that NCBI did not search has no Seq-align-set.
                 hsps: (!unsearched.get(q_idx).copied().unwrap_or(false)).then(|| {
@@ -8249,9 +8249,10 @@ enum BatchStage<'a> {
         masks_outside: &'a [MasksOutside],
         last: bool,
         setup_only: SetupOnly,
-        /// By query of the batch, those that NCBI's set-up reads past their earlier records
-        /// (`query_batch::PastFirstQuery`, line RG-KB item 7d): empty in every other batch.
-        past_first: &'a [Option<crate::blastinput::query_batch::PastFirstQuery>],
+        /// By query of the batch, those whose ids repeat an earlier record's, which NCBI's set-up
+        /// reads in that record (`query_batch::RepeatQuery`, line RG-KB item 7d): empty in every
+        /// other batch.
+        repeats: &'a [Option<crate::blastinput::query_batch::RepeatQuery>],
     },
     /// The preliminary search of one query chunk of a split batch
     /// (`SplitQuery_CreateChunkData`), with the masks of its query parts and the search
@@ -8351,10 +8352,10 @@ fn blastn_query_scopes(
 
 /// The batch of the input records `input` (`batch`, from `queries`) added to the run's scopes of
 /// the queries under `-parse_deflines` (`QueryScopes::add_batch`; `scopes`): LOSAT's refusal of the
-/// batch (`query_batch::ScopeRefusal`), and by query of the batch those that NCBI's set-up reads
-/// past their earlier records in a batch that it searches (`query_batch::PastFirstQuery`, line
-/// RG-KB item 7d), whose records `batch` then holds as NCBI's set-up holds them
-/// (`x_query_stream::Queries::past_first_views`, whose refusal is the batch's where it cannot make
+/// batch (`query_batch::ScopeRefusal`), and by query of the batch those whose ids repeat an
+/// earlier record's in a batch that NCBI searches (`query_batch::RepeatQuery`, line RG-KB item
+/// 7d), whose records `batch` then holds as NCBI's set-up holds them
+/// (`x_query_stream::Queries::repeat_views`, whose refusal is the batch's where it cannot make
 /// them). Empty where no query of the batch is one, as in every other run: nothing is copied.
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
@@ -8365,7 +8366,7 @@ fn add_batch_to_scopes<'a>(
     input: std::ops::Range<usize>,
 ) -> (
     Option<anyhow::Error>,
-    Vec<Option<crate::blastinput::query_batch::PastFirstQuery>>,
+    Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
     let Some(scopes) = scopes else {
         return (None, Vec::new());
@@ -8378,21 +8379,21 @@ fn add_batch_to_scopes<'a>(
     ) {
         return (Some(refusal), Vec::new());
     }
-    let past_first =
-        |query| crate::blastinput::query_batch::QueryScopes::past_first(Some(&*scopes), query);
-    if !searched.clone().any(|query| past_first(query).is_some()) {
+    let repeat =
+        |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
+    if !searched.clone().any(|query| repeat(query).is_some()) {
         return (None, Vec::new());
     }
-    let past_first: Vec<_> = searched.clone().map(past_first).collect();
-    match queries.past_first_views(
+    let repeats: Vec<_> = searched.clone().map(repeat).collect();
+    match queries.repeat_views(
         batch,
-        &past_first,
+        &repeats,
         kept,
         query_input,
         input.start,
         searched.start,
     ) {
-        Ok(()) => (None, past_first),
+        Ok(()) => (None, repeats),
         Err(refusal) => (Some(refusal), Vec::new()),
     }
 }
@@ -8754,9 +8755,9 @@ fn run_in_pool(
         // batch's checks before its set-up, where the set-up of the batch's records that are first
         // in the scope gives NCBI's error of the subjects or the refusal comes, before the search.
         // (Round 4 refused after the search, and wrote the batch's request.) Queries that NCBI's
-        // set-up reads past their earlier records leave the batch as NCBI holds it (`past_first`,
-        // by query of the batch; line RG-KB item 7d).
-        let (mut scope_refusal, past_first) = add_batch_to_scopes(
+        // set-up reads in their earlier records leave the batch as NCBI holds it (`repeats`, by
+        // query of the batch; line RG-KB item 7d).
+        let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
             &mut batch_records,
@@ -9024,7 +9025,7 @@ fn run_in_pool(
                     masks_outside: &masks_outside,
                     last,
                     setup_only: SetupOnly::No,
-                    past_first: &past_first,
+                    repeats: &repeats,
                 },
                 &mut warnings[start],
                 x_lut_keep.as_ref(),
@@ -9046,7 +9047,7 @@ fn run_in_pool(
                     masks_outside: &masks_outside,
                     last,
                     setup_only: SetupOnly::No,
-                    past_first: &past_first,
+                    repeats: &repeats,
                 },
                 &mut warnings[start],
                 x_lut_keep.as_ref(),
@@ -9661,7 +9662,7 @@ fn run_in_pool(
             let mut messages = Vec::new();
             if karlin.is_none() {
                 messages.push(super::super::scoring::invalid_query_message(
-                    past_first.get(index).copied().flatten(),
+                    repeats.get(index).copied().flatten(),
                     lengths[start + index] == 0,
                 ));
             }
@@ -9753,7 +9754,7 @@ fn run_in_pool(
                         query_eff_searchsp: &batch_searchsp,
                         batches: &[],
                         // Numbered from the batch's first (`written`): its queries read past
-                        // their earlier records (`QueryScopesFrom::past_first`).
+                        // their earlier records (`QueryScopesFrom::repeat`).
                         query_scopes: query_scopes.as_ref(),
                     },
                     false,
@@ -10026,7 +10027,7 @@ struct BatchResults<'a> {
     batches: &'a [std::ops::Range<usize>],
     /// Under `-parse_deflines`, the run's scopes of the queries (numbered from the run's first),
     /// how NCBI's XML family formats show each query's result (`QueryScopesFrom::xml_show`) and
-    /// which queries NCBI's set-up read past their earlier records (`QueryScopesFrom::past_first`:
+    /// which queries NCBI's set-up read in their earlier records (`QueryScopesFrom::repeat`:
     /// their warnings and outfmt 0's `Length=`); `None` for the reports without queries.
     query_scopes: Option<&'a crate::blastinput::query_batch::QueryScopes>,
 }
@@ -10862,7 +10863,7 @@ fn refused_batch_setup_error(
         } else {
             SetupOnly::Whole
         },
-        past_first: &[],
+        repeats: &[],
     };
     let queries = x_query_drop::BatchQueries::Shared(&records);
     let set_up = if args.ungapped {

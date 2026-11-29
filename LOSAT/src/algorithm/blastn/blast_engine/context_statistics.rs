@@ -158,22 +158,24 @@ fn karlin_blocks<const UNGAPPED: bool>(
             // query meets it; NCBI writes the results and warnings of the batches before it).
             // The contexts of a query without letters are invalid from their set-up and put
             // no message here (`context_ungapped_blocks`), nor do those of a query whose read
-            // passes its earlier record (`BatchStage::Search`'s `past_first`, line RG-KB item 7d).
+            // passes its earlier record (`BatchStage::Search`'s `repeats`, line RG-KB item 7d).
             // LOSAT's refusal comes where NCBI's search of the batch would crash: after the
             // reports of the batches before (whose queries were all invalid) in both paths of
             // LOSAT_X_RPTSTREAM, or in the first batch after the prologs (`setup_failure`).
-            let past_first = match stage {
-                BatchStage::Search { past_first, .. } => past_first,
+            let repeats = match stage {
+                BatchStage::Search { repeats, .. } => repeats,
                 BatchStage::ChunkPrelim { .. } => &[],
             };
-            let past_first_of = |query: usize| past_first.get(query).copied().flatten();
+            let past_first_of = |query: usize| repeats.get(query).copied().flatten();
             if query_contexts
                 .iter()
                 .zip(context_ungapped)
                 .any(|(context, block)| {
                     context.len != 0
                         && block.is_none()
-                        && past_first_of(context.query_idx as usize).is_none()
+                        && past_first_of(context.query_idx as usize)
+                            .and_then(crate::blastinput::query_batch::RepeatQuery::message)
+                            .is_none()
                 })
             {
                 let refusal = anyhow::anyhow!(

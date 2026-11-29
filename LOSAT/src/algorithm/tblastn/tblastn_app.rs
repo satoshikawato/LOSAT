@@ -2112,8 +2112,8 @@ fn search(
     });
     // A query whose set-up NCBI reads past its earlier record in a batch that it searches is an
     // invalid query of the earlier record's title: the run searches and reports NCBI's view of the
-    // records (`query_batch::past_first_views`; line RG-KB item 7d).
-    let past_first_records = crate::blastinput::query_batch::past_first_views(
+    // records (`query_batch::repeat_views`; line RG-KB item 7d).
+    let past_first_records = crate::blastinput::query_batch::repeat_views(
         batches.query_scopes.as_ref(),
         input_records,
         |query| query_input.ordinal(query),
@@ -2723,7 +2723,7 @@ fn search(
                 }
                 let messages = crate::report::query_warnings::query_messages(
                     query.seq(),
-                    crate::blastinput::query_batch::QueryScopes::past_first(
+                    crate::blastinput::query_batch::QueryScopes::repeat(
                         batches.query_scopes.as_ref(),
                         index,
                     ),

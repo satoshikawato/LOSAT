@@ -86,8 +86,8 @@ fn the_messages_of_a_query_follow_its_batch_and_its_letters() {
     let empty = FastaRecord::new("Query_2", b"e", b"");
     assert_eq!(query_messages(&empty, None, true, false).len(), 1);
     assert_eq!(query_messages(&empty, None, false, false).len(), 2);
-    let past_first = crate::blastinput::query_batch::PastFirstQuery {
-        pos: 30,
+    let past_first = crate::blastinput::query_batch::RepeatQuery {
+        past_end: Some(30),
         first_input: 0,
         first_length: 30,
     };

@@ -1451,17 +1451,19 @@ pub const EMPTY_DATABASE_MESSAGE: &str = "Filtering resulted in an empty databas
 /// (`IDENTITY_CBS_RESET_MESSAGE`, for the queries of the first query batch), a record without
 /// letters or else a query without a valid context (`INVALID_QUERY_MESSAGE`), and a database that
 /// a list left empty (`EMPTY_DATABASE_MESSAGE`). `query_warning` sorts them as NCBI does.
-/// `past_first`: a query whose set-up read passes its earlier record's end
-/// (`query_batch::PastFirstQuery`, whose letters NCBI never reads: no O warning), with that
-/// failure's message in place of the others of its letters.
+/// `repeat`: a query whose set-up read passes its earlier record's end
+/// (`query_batch::RepeatQuery::message`, whose letters NCBI never reads: no O warning), with that
+/// failure's message in place of the others of its letters; a query read within its earlier
+/// record's letters (`seq`: those letters) has the messages of any other.
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:615-640
 pub fn query_messages(
     seq: &[u8],
-    past_first: Option<crate::blastinput::query_batch::PastFirstQuery>,
+    repeat: Option<crate::blastinput::query_batch::RepeatQuery>,
     valid: bool,
     identity_cbs_reset: bool,
     empty_database: bool,
 ) -> Vec<String> {
+    let past_first = repeat.and_then(crate::blastinput::query_batch::RepeatQuery::message);
     let mut messages = Vec::new();
     if past_first.is_none() {
         messages.extend(replaced_o_message(seq));
@@ -1470,7 +1472,7 @@ pub fn query_messages(
         messages.push(IDENTITY_CBS_RESET_MESSAGE.to_string());
     }
     if let Some(past_first) = past_first {
-        messages.push(past_first.message());
+        messages.push(past_first);
     } else if seq.is_empty() {
         messages.push(crate::blastinput::query_batch::NO_DATA_MESSAGE.to_string());
     } else if !valid {

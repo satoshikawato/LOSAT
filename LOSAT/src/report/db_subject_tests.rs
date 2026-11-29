@@ -4594,9 +4594,17 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     }
     assert!(held.writes_any_shown());
     assert!(!held.writes_shown_records(0) && held.written_holder(0).is_none());
+    // Probe L-a of line DBID hr-2a: where the scope of every query that reports 1 finds a query
+    // for its id, NCBI's scope gives that query; the check takes 1's own load (`load_seen`).
+    assert_eq!(held.load_seen(1, true), HitLoad::Loaded);
+    assert_eq!(held.load_seen(1, false), held.load(1));
+    assert_eq!(held.load_seen(0, true), held.load(0));
     // 1 itself in an earlier batch's scope, the holder in the next: two answers, refused.
     let own_first = loads(vec![report(0, &[1]), report(1, &[0]), report(1, &[1])]);
     assert!(matches!(own_first.load(1), HitLoad::Shown(_)));
+    // Where the scope of every query that reports 1 finds a query for its id, no place's answer
+    // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
+    assert_eq!(own_first.load_seen(1, true), HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
     assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.
@@ -4959,7 +4967,7 @@ fn each_batch_of_the_record_registers_after_the_batches_before() {
 
 // Re-review of line RG series D's D-SO-5, M1 (D-SO-10): three sequences of one note hold the
 // subject's Seq-align id, and the subject's own may have registered it last. The checks that
-// decide by the holder (`common::database::check_prefetched_parsed`, `check_pssm_holds` of
+// decide by the holder (`common::database::check_prefetched_parsed`, `pssm_holds` of
 // BLASTP) see no holder, as before the words named another sequence, so they refuse the subject
 // whichever of the others NCBI's order gives; the refusal names one of them. A later load of the
 // handle (the scope's cache) gives the same.
@@ -5022,7 +5030,7 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     let other = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
         gives: Some(DbSequence::of_unrestricted(1)),
-        gives_throws: Some(220),
+        gives_build: GivenBuild::Throws(220),
         ..ScopeResolution::default()
     });
     let no_target = crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes();
@@ -5256,6 +5264,108 @@ fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
     assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
+// Review 3 of line DBID hr-2a, M2 (the `lpP pP` layout): where the Seq-align id's own lookup gives
+// another database sequence whose record holds it (`FoundInstead::Sequence`; the holder sorts
+// first in NCBI's OID order), the load gives that holder's Bioseq by its line that holds the id:
+// the writers write the holder (`HitLoad::Shown`), as for a holder that `m_Ids` keeps. Where that
+// holder's Bioseq build throws (`GivenBuild::Throws`: NCBI's prefetch stops), the load
+// throws as the lookup's (line DBID pf9b, `throws_alike_from`); where the line it builds the
+// Bioseq of does not hold the id (`GivenBuild::Null`: a null handle, rows
+// `db.id.prd2.{bn,tx}.z.rc`), the answer stays the subject's own, whose words name the lookup.
+#[test]
+fn a_lookup_that_gives_a_holder_writes_the_holder() {
+    let holder = DbSequence::of_unrestricted(0);
+    let record = lines(vec![vec![gb("AAA00009", 1), gb("AAA00001", 1)]]).in_database(holder);
+    let subject = |gives_build: GivenBuild| {
+        let own = sequence(vec![gb("AAA00001", 1)], 2);
+        let keys = own.shown_keys(&record.set, holder);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys),
+            gives_build,
+            ..ScopeResolution::default()
+        })
+    };
+    let held = subject(GivenBuild::Bioseq);
+    assert!(held.lookup_gives_holder(holder));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 0));
+    // A read of the id (psiblast's PSSM) is the lookup's: it takes the letters that the lookup
+    // gives and loads what the lookup loads, no held read (`ScopeWalk::read`, merge of line DBID
+    // hr-3 into hr-2a).
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.read(&held), HitLoad::Loaded);
+    assert!(walk.take_held().is_empty());
+    for (build, load) in [
+        (GivenBuild::Throws(150), HitLoad::Throws),
+        (GivenBuild::Null, HitLoad::Loaded),
+    ] {
+        let own = subject(build);
+        assert!(!own.lookup_gives_holder(holder));
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        assert_eq!(walk.load(&own), load, "{build:?}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-423
+// Review hr2br of line DBID hr-2a, H1 (fixture `aHg`): where `m_Ids` already holds the Seq-align
+// id's handle for the holder that its own lookup gives (the holder loaded before by its own id, or
+// the lookup's load in a batch before), the load gives the holder's Bioseq by the holder's first
+// line that holds the id, as the lookup's does (`x_GetOid` gives the same OID), never by the
+// subject's own line index; two batches whose scopes reset give the same line, so the written
+// holder stays (`HitLoads::note_shown`).
+#[test]
+fn a_lookup_holder_that_m_ids_holds_is_loaded_by_its_line_of_the_id() {
+    let holder = DbSequence::of_unrestricted(0);
+    let record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]).in_database(holder);
+    let held = {
+        let own = sequence(vec![gb("AAA00001", 1)], 2);
+        let keys = own.shown_keys(&record.set, holder);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        })
+    };
+    assert!(held.lookup_gives_holder(holder));
+    // The holder loaded first by its own id registers the handles of both of its lines.
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    assert_eq!(walk.load(&record), HitLoad::Loaded);
+    assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
+    // A read after them is the lookup's (`ScopeWalk::read`): `m_Ids` gives the same blob.
+    assert_eq!(walk.read(&held), HitLoad::Loaded);
+    assert!(walk.take_held().is_empty());
+    // The lookup's load in one batch, then `m_Ids`'s in the next one (a new scope).
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.enter(Some(0));
+    assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&held), shown_at(0, ShownBy::Holder, 1));
+    // `gb|AAA00001|` of a holder whose second line holds `gb|AAA00001.1|` (row
+    // `db.id.blastn.stream.q25.found.6`): no line holds the id's own handle, and both loads build
+    // the Bioseq of the line that holds the id (`DeflineSet::bioseq_defline`).
+    let unversioned = {
+        let own = sequence(vec![gb_unversioned("AAA00001")], 2);
+        let keys = own.shown_keys(&record.set, holder);
+        own.resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(holder)),
+            gives: Some(holder),
+            gives_keys: Some(keys),
+            gives_build: GivenBuild::Bioseq,
+            ..ScopeResolution::default()
+        })
+    };
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    walk.enter(Some(0));
+    assert_eq!(walk.load(&unversioned), shown_at(0, ShownBy::Holder, 1));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&unversioned), shown_at(0, ShownBy::Holder, 1));
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3340-3368
 // Line DBID ord-hold (`R/ad43/ordh/big260`, `big150`): a prefetch of more than 200 Seq-align ids
 // resolves pieces of 100 in `CSortableSeq_id` order (accession text), each in `CSeq_id_Handle`'s
@@ -5349,7 +5459,7 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
         .resolved(ScopeResolution {
             found: Some(FoundInstead::Sequence(given)),
             gives: Some(given),
-            gives_throws: Some(220),
+            gives_build: GivenBuild::Throws(220),
             ..ScopeResolution::default()
         })
         .in_database(own);

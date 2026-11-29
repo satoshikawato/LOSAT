@@ -496,10 +496,10 @@ fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
 /// The names that are not a tool of LOSAT Web: the searches and the tools that it does not run yet
 /// (`not available in the browser`), and an unknown name; nothing is emitted.
 #[test]
-fn a_tool_run_runs_windowmasker_alone() {
+fn a_tool_run_runs_the_tools_of_losat_web_alone() {
     emitted();
     let refused = |name: &str| Err(format!("{name} is not available in the browser (ABI v2)"));
-    assert_eq!(run(&["dustmasker", "-in", "x"]), refused("dustmasker"));
+    assert_eq!(run(&["blastdbcmd", "-entry", "x"]), refused("blastdbcmd"));
     assert_eq!(run(&["blastn"]), refused("blastn"));
     assert_eq!(validate(&["blastn"]), refused("blastn"));
     assert_eq!(
@@ -511,6 +511,430 @@ fn a_tool_run_runs_windowmasker_alone() {
         assert_eq!(run(&[program]), refused(program));
     }
     assert!(emitted().is_empty());
+}
+
+/// The library's run of the masking tool `tool` (`dustmasker`, `segmasker`, `convert2blastmask`)
+/// with `words` (after the name): its standard output and error.
+fn masking_library(tool: &str, words: &[&str]) -> (Vec<u8>, Vec<u8>) {
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let run = match tool {
+        "dustmasker" => losat::api::run_dustmasker,
+        "segmasker" => losat::api::run_segmasker,
+        "convert2blastmask" => losat::api::run_convert2blastmask,
+        other => panic!("not a masking tool: {other}"),
+    };
+    let _ = run(words, &mut io::empty(), &mut stdout, &mut stderr);
+    (stdout, stderr)
+}
+
+/// A run of each masking tool (line NP WW4c, 2026-11-28) in a maskinfo format, the files that
+/// makeblastdb's `-mask_data` reads: with `-out FILE -logfile FILE` its files go to stream 12 (the
+/// file of `-logfile` first), byte for byte as the library writes them on the disk, and nothing to
+/// the standard output; with `-out -` the standard output is the library's; the exit status 0 on
+/// stream 2 last, and nothing on the disk.
+#[test]
+fn the_masking_tools_write_the_command_line_s_files() {
+    emitted();
+    let cases: [(&str, String, &[&str]); 3] = [
+        (
+            "dustmasker",
+            fixture("dustmasker/in/basic.fa"),
+            &["-outfmt", "maskinfo_asn1_bin"],
+        ),
+        (
+            "segmasker",
+            fixture("segmasker/in/lcr.fa"),
+            &["-outfmt", "maskinfo_asn1_text"],
+        ),
+        (
+            "convert2blastmask",
+            fixture("convert2blastmask/in/lc.fa"),
+            &[
+                "-masking_algorithm",
+                "repeat",
+                "-masking_options",
+                "repeatmasker, default",
+                "-outfmt",
+                "maskinfo_xml",
+            ],
+        ),
+    ];
+    for (tool, input, options) in cases {
+        let words = [
+            &[tool, "-in", input.as_str()][..],
+            options,
+            &["-out", "ww4c-mask.out", "-logfile", "ww4c-mask.log"],
+        ]
+        .concat();
+        run(&words).unwrap();
+        let calls = emitted();
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+            "{tool}"
+        );
+        assert!(joined(&calls, STREAM_PRINTED).is_empty(), "{tool}");
+        let files = files(&frames(&calls));
+        let names: Vec<&[u8]> = files.iter().map(|(name, _)| name.as_slice()).collect();
+        assert_eq!(
+            names,
+            [b"ww4c-mask.log".as_slice(), b"ww4c-mask.out"],
+            "{tool}"
+        );
+        assert!(
+            !std::path::Path::new("ww4c-mask.out").exists(),
+            "{tool}: no file on the disk"
+        );
+        let folder = folder(&format!("ww4c-{tool}"));
+        let out = folder.join("out");
+        let log = folder.join("log");
+        let on_disk: Vec<&str> = words[1..]
+            .iter()
+            .map(|&word| match word {
+                "ww4c-mask.out" => out.to_str().unwrap(),
+                "ww4c-mask.log" => log.to_str().unwrap(),
+                other => other,
+            })
+            .collect();
+        let (stdout, stderr) = masking_library(tool, &on_disk);
+        assert!(stdout.is_empty(), "{tool}");
+        assert_eq!(joined(&calls, STREAM_DIAGNOSTICS), stderr, "{tool}");
+        let written = std::fs::read(&out).unwrap();
+        assert!(!written.is_empty(), "{tool}: the masks");
+        assert_eq!(files[1].1, written, "{tool}: -out");
+        assert_eq!(files[0].1, std::fs::read(&log).unwrap(), "{tool}: -logfile");
+        std::fs::remove_dir_all(&folder).unwrap();
+        // The standard output: the library's.
+        let words = [&[tool, "-in", input.as_str()][..], options, &["-out", "-"]].concat();
+        run(&words).unwrap();
+        let calls = emitted();
+        let (stdout, stderr) = masking_library(tool, &words[1..]);
+        assert_eq!(joined(&calls, STREAM_PRINTED), stdout, "{tool}: -out -");
+        assert_eq!(written, stdout, "{tool}: the same bytes as -out FILE");
+        assert_eq!(joined(&calls, STREAM_DIAGNOSTICS), stderr, "{tool}");
+        assert!(frames(&calls).is_empty(), "{tool}: no file");
+    }
+}
+
+/// The masking tools print and fail as the command line (line NP WW4c): `-help`, `-xmlhelp`
+/// (NCBI's XML of the tool), `-version`, and the errors of the run (a missing input, an
+/// unknown `-outfmt`) with the library's standard error and exit status; an `-out` that is a file of
+/// the run's directory is LOSAT's refusal, exit status 1, no output and no file.
+#[test]
+fn the_masking_tools_print_and_fail_as_the_command_line() {
+    emitted();
+    for tool in ["dustmasker", "segmasker", "convert2blastmask"] {
+        run(&[tool, "-help"]).unwrap();
+        let calls = emitted();
+        assert!(
+            joined(&calls, STREAM_PRINTED).starts_with(format!("USAGE\n  {tool}").as_bytes()),
+            "{tool}"
+        );
+        run(&[tool, "-xmlhelp"]).unwrap();
+        let calls = emitted();
+        let xml = joined(&calls, STREAM_PRINTED);
+        assert!(xml.starts_with(b"<?xml"), "{tool}");
+        let named = format!("<name>{tool}</name>");
+        assert!(
+            String::from_utf8_lossy(&xml).contains(&named),
+            "{tool}: its XML"
+        );
+        run(&[tool, "-version"]).unwrap();
+        let (stdout, _) = masking_library(tool, &["-version"]);
+        assert!(!stdout.is_empty());
+        assert_eq!(joined(&emitted(), STREAM_PRINTED), stdout, "{tool}");
+        let c2b: &[&str] = if tool == "convert2blastmask" {
+            &["-masking_algorithm", "dust", "-masking_options", "o"]
+        } else {
+            &[]
+        };
+        for failing in [
+            &["-in", "ww4c-missing.fa"][..],
+            &["-in", "Cargo.toml", "-outfmt", "nosuch"],
+        ] {
+            let words = [failing, c2b].concat();
+            run(&[&[tool][..], &words].concat()).unwrap();
+            let calls = emitted();
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let library = match tool {
+                "dustmasker" => losat::api::run_dustmasker,
+                "segmasker" => losat::api::run_segmasker,
+                _ => losat::api::run_convert2blastmask,
+            };
+            assert!(
+                library(&words, &mut io::empty(), &mut stdout, &mut stderr).is_err(),
+                "{tool} {failing:?}"
+            );
+            assert_eq!(joined(&calls, STREAM_PRINTED), stdout, "{tool} {failing:?}");
+            assert_eq!(
+                joined(&calls, STREAM_DIAGNOSTICS),
+                stderr,
+                "{tool} {failing:?}"
+            );
+            assert_ne!(
+                calls.last().unwrap(),
+                &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+                "{tool} {failing:?}"
+            );
+        }
+        let input = fixture(match tool {
+            "dustmasker" => "dustmasker/in/basic.fa",
+            "segmasker" => "segmasker/in/basic.fa",
+            _ => "convert2blastmask/in/lc.fa",
+        });
+        run(&[
+            &[tool, "-in", input.as_str(), "-out", "Cargo.toml"][..],
+            c2b,
+        ]
+        .concat())
+        .unwrap();
+        let calls = emitted();
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":1}".to_vec()),
+            "{tool}"
+        );
+        let refusal = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+        assert!(
+            refusal.starts_with("Error: an output file 'Cargo.toml'")
+                && refusal.ends_with(&format!(
+                    " is not supported by LOSAT's {}\n",
+                    tool.to_uppercase()
+                )),
+            "{tool}: {refusal}"
+        );
+        assert!(joined(&calls, STREAM_PRINTED).is_empty(), "{tool}");
+        assert!(frames(&calls).is_empty(), "{tool}: no file");
+    }
+}
+
+/// The validation of the masking tools' argv (line NP WW4c): the command line's checks before the
+/// tool opens a file pass a good argv (also one of a missing input, which the run opens) and a help
+/// or version word, refuse NCBI's errors of the arguments with the command line's standard error
+/// (an unknown option; convert2blastmask's mandatory `-masking_algorithm`), and refuse an `-out` that
+/// is a file of the run's directory or the standard error and a `-logfile` that is the tool's input,
+/// as the run does once it reaches `-out` (an input it opens: review of WW4c, F1); nothing emitted.
+#[test]
+fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
+    emitted();
+    let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
+    for (tool, extra) in [
+        ("dustmasker", &[][..]),
+        ("segmasker", &[]),
+        ("convert2blastmask", &c2b[..]),
+    ] {
+        let input = fixture(match tool {
+            "dustmasker" => "dustmasker/in/basic.fa",
+            "segmasker" => "segmasker/in/basic.fa",
+            _ => "convert2blastmask/in/lc.fa",
+        });
+        let input = input.as_str();
+        for passed in [
+            &["-in", "ww4c-missing.fa"][..],
+            &[
+                "-in",
+                "x.fa",
+                "-outfmt",
+                "maskinfo_asn1_bin",
+                "-out",
+                "x.asnb",
+            ],
+            &["-in", "x.fa", "-logfile", "run.log"],
+        ] {
+            let words = [&[tool][..], passed, extra].concat();
+            assert_eq!(validate(&words), Ok(()), "{tool} {passed:?}");
+        }
+        for word in ["-h", "-help", "-xmlhelp", "-version"] {
+            assert_eq!(validate(&[tool, word]), Ok(()), "{tool} {word}");
+        }
+        let unknown = [&["-in", "x.fa", "-nosuchoption"][..], extra].concat();
+        let error = validate(&[&[tool][..], &unknown].concat()).unwrap_err();
+        let (_, stderr) = masking_library(tool, &unknown);
+        assert_eq!(format!("{error}\n").as_bytes(), stderr, "{tool}");
+        assert!(error.starts_with("USAGE\n"), "{tool}: {error}");
+        let error = validate(&[&[tool, "-in", input, "-out", "Cargo.toml"][..], extra].concat())
+            .unwrap_err();
+        assert!(
+            error.starts_with("Error: an output file 'Cargo.toml'")
+                && error.ends_with(&format!(
+                    " is not supported by LOSAT's {}",
+                    tool.to_uppercase()
+                )),
+            "{tool}: {error}"
+        );
+        let error = validate(&[&[tool, "-in", "m.fa", "-logfile", "m.fa"][..], extra].concat())
+            .unwrap_err();
+        assert!(error.contains("a -logfile file 'm.fa'"), "{tool}: {error}");
+        // The standard error as -out: the run's refusal, at the check too.
+        let error = validate(&[&[tool, "-in", input, "-out", "/dev/stderr"][..], extra].concat())
+            .unwrap_err();
+        assert!(
+            error.starts_with("Error: an output file '/dev/stderr' that is the standard error"),
+            "{tool}: {error}"
+        );
+        // dustmasker opens -out before -in: an -out that names its missing -in is refused, as
+        // the command line would make -in empty; segmasker and convert2blastmask read -in first.
+        let same = validate(&[&[tool, "-in", "m.fa", "-out", "m.fa"][..], extra].concat());
+        if tool == "dustmasker" {
+            assert!(
+                same.as_ref()
+                    .is_err_and(|error| error.contains("an output file 'm.fa'")),
+                "{tool}: {same:?}"
+            );
+        } else {
+            assert_eq!(same, Ok(()), "{tool}");
+        }
+    }
+    let missing = ["-in", "x.fa", "-masking_options", "o"];
+    let error = validate(&[&["convert2blastmask"][..], &missing].concat()).unwrap_err();
+    let (_, stderr) = masking_library("convert2blastmask", &missing);
+    assert_eq!(format!("{error}\n").as_bytes(), stderr);
+    assert!(error.contains("masking_algorithm"), "{error}");
+    assert!(emitted().is_empty());
+}
+
+/// Review of WW4c, F1: a run that opens its input before `-out` (segmasker, convert2blastmask,
+/// windowmasker's masking, blast_formatter's `-archive`) ends with NCBI's error of an input that it
+/// cannot open, before it reaches `-out`; the check takes the run's steps in its order, so it leaves
+/// such an argv to the run (D-WW3-10) instead of refusing its `-out`. dustmasker opens `-out` first
+/// and refuses it there, in the check too. Where the run reaches `-out` (an input that opens), the
+/// check refuses what the run refuses (above, and `ustat missing -out same` below).
+#[test]
+fn the_check_refuses_out_only_where_the_run_reaches_it() {
+    emitted();
+    let counts = fixture("winmask/counts/dm2L_u9.binary");
+    let fasta = fixture("winmask/fasta/dm2L_3k.fa");
+    let c2b = ["-masking_algorithm", "dust", "-masking_options", "o"];
+    for out in ["/dev/stderr", "Cargo.toml"] {
+        for (label, words, status) in [
+            (
+                "segmasker",
+                vec!["segmasker", "-in", "f1-missing.fa", "-out", out],
+                1,
+            ),
+            (
+                "convert2blastmask",
+                [
+                    &["convert2blastmask", "-in", "f1-missing.fa", "-out", out][..],
+                    &c2b,
+                ]
+                .concat(),
+                1,
+            ),
+            (
+                "windowmasker",
+                vec![
+                    "windowmasker",
+                    "-ustat",
+                    &counts,
+                    "-in",
+                    "f1-missing.fa",
+                    "-out",
+                    out,
+                ],
+                3,
+            ),
+            (
+                "blast_formatter",
+                vec![
+                    "blast_formatter",
+                    "-archive",
+                    "f1-missing.asn",
+                    "-outfmt",
+                    "8",
+                    "-out",
+                    out,
+                ],
+                1,
+            ),
+        ] {
+            assert_eq!(validate(&words), Ok(()), "{label} {out}: validate");
+            run(&words).unwrap();
+            let calls = emitted();
+            assert_eq!(
+                calls.last().unwrap(),
+                &(
+                    STREAM_RESPONSE,
+                    format!("{{\"status\":{status}}}").into_bytes()
+                ),
+                "{label} {out}: status"
+            );
+            let diag = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+            assert!(
+                diag.contains("f1-missing") && !diag.contains("an output file"),
+                "{label} {out}: {diag}"
+            );
+            assert!(frames(&calls).is_empty(), "{label} {out}: no file");
+        }
+        // dustmasker opens `-out` before `-in`: its refusal, in the check and the run.
+        let words = ["dustmasker", "-in", "f1-missing.fa", "-out", out];
+        let error = validate(&words).unwrap_err();
+        run(&words).unwrap();
+        let calls = emitted();
+        assert_eq!(
+            joined(&calls, STREAM_DIAGNOSTICS),
+            format!("{error}\n").as_bytes(),
+            "dustmasker {out}"
+        );
+        // The masking with an input that opens reaches `-out`: the check refuses as the run.
+        let words = [
+            "windowmasker",
+            "-ustat",
+            &counts,
+            "-in",
+            &fasta,
+            "-out",
+            out,
+        ];
+        let error = validate(&words).unwrap_err();
+        assert!(
+            error.contains("an output file"),
+            "windowmasker {out}: {error}"
+        );
+        run(&words).unwrap();
+        let calls = emitted();
+        assert_eq!(
+            joined(&calls, STREAM_DIAGNOSTICS),
+            format!("{error}\n").as_bytes(),
+            "windowmasker {out}"
+        );
+        assert!(frames(&calls).is_empty(), "windowmasker {out}: no file");
+    }
+}
+
+/// Review of WW4c, F5: the output file names of `tests/standard_output_names.tsv`, which the app's
+/// `isStandardOutputName` reads too, are the run's standard output (the data on stream 11, no file)
+/// exactly where the list says `stdout`; else a file, lost bytes or the run's error.
+#[test]
+fn the_standard_output_names_are_the_engines() {
+    emitted();
+    let input = fixture("dustmasker/in/basic.fa");
+    let list = std::fs::read_to_string(format!(
+        "{}/tests/standard_output_names.tsv",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap();
+    let mut rows = 0;
+    for line in list.lines().filter(|line| !line.starts_with('#')) {
+        let (name, kind) = line.split_once('\t').unwrap();
+        run(&[
+            "dustmasker",
+            "-in",
+            &input,
+            "-outfmt",
+            "maskinfo_asn1_bin",
+            "-out",
+            name,
+        ])
+        .unwrap();
+        let calls = emitted();
+        let to_stdout = calls.last().unwrap() == &(STREAM_RESPONSE, b"{\"status\":0}".to_vec())
+            && !joined(&calls, STREAM_PRINTED).is_empty()
+            && frames(&calls).is_empty();
+        assert_eq!(to_stdout, kind == "stdout", "{name}");
+        rows += 1;
+    }
+    assert_eq!(rows, 24);
 }
 
 /// Tool runs and tool validation read `-logfile` against the run's real files (line WQA D19):
@@ -1023,6 +1447,904 @@ fn a_tool_run_reads_logfile_against_the_runs_files() {
     let _ = std::fs::remove_dir_all(&list_dir);
 }
 
+/// The files of `folder` (its regular files, by their names), taken out of it.
+fn taken(folder: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_file() {
+            let name = path.file_name().unwrap().to_str().unwrap().to_string();
+            files.insert(name, std::fs::read(&path).unwrap());
+            std::fs::remove_file(&path).unwrap();
+        }
+    }
+    files
+}
+
+/// The report of a makeblastdb run without what changes from one run to the next: the seconds of
+/// its time ("Building a new DB, current time: ...") and the time it took ("added N sequences in
+/// T seconds.").
+fn report_masked(report: &[u8]) -> String {
+    let text = String::from_utf8_lossy(report);
+    let mut masked = String::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("Building a new DB, current time: ") {
+            let end = line.trim_end_matches('\n');
+            masked.push_str(&end[..end.len().saturating_sub(2)]);
+            masked.push_str("##");
+            masked.push_str(&line[end.len()..]);
+        } else if let (Some(at), Some(to)) = (line.find(" sequences in "), line.rfind(" seconds."))
+        {
+            masked.push_str(&line[..at + " sequences in ".len()]);
+            masked.push('#');
+            masked.push_str(&line[to..]);
+        } else {
+            masked.push_str(line);
+        }
+    }
+    masked
+}
+
+/// The minute of makeblastdb's report (`Building a new DB, current time: 11/27/2026 13:55:02`),
+/// which its dates (the index's, the metadata's) are in.
+fn report_minute(report: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(report);
+    text.lines()
+        .find_map(|line| line.strip_prefix("Building a new DB, current time: "))
+        .map(|time| time.as_bytes()[..time.len().saturating_sub(3)].to_vec())
+        .unwrap_or_default()
+}
+
+/// A makeblastdb tool run (D-WW4b-1) builds the database as the library's run of the same words on
+/// the disk does: the same files and bytes, the same standard output (stream 11) and standard error
+/// (stream 3), the exit status 0 on stream 2 last; protein of version 5 with `-parse_seqids` and
+/// `-hash_index`, nucleotide of version 4, several volumes (`-max_file_sz`, an alias file), and a
+/// folder that the run makes (`-out sub/db`). Each in a folder of the run's working directory
+/// (the tests' working directory, web/adapter), where the run writes the files, without a frame
+/// of stream 12, and in a folder outside it (the system's temporary folder), whose files come on
+/// stream 12 under their names (`/tmp/.../db.pin`), none on the disk there (line NP WW4i,
+/// 2026-11-28; abi_v2.md §4). The two runs are made in one minute (the dates of the files; again
+/// where the minute changed between them).
+#[test]
+fn a_makeblastdb_run_builds_the_command_line_s_database() {
+    emitted();
+    let outside = folder("makeblastdb");
+    let inside =
+        std::path::PathBuf::from(format!("ww4i-adapter-makeblastdb-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&inside);
+    std::fs::create_dir_all(&inside).unwrap();
+    for case in [
+        &[
+            "-in",
+            "prot.faa",
+            "-dbtype",
+            "prot",
+            "-parse_seqids",
+            "-hash_index",
+        ][..],
+        &[
+            "-in",
+            "nucl.fna",
+            "-dbtype",
+            "nucl",
+            "-blastdb_version",
+            "4",
+        ],
+        &[
+            "-in",
+            "nucl.fna",
+            "-dbtype",
+            "nucl",
+            "-max_file_sz",
+            "1000",
+            "-parse_seqids",
+        ],
+        &["-in", "prot.faa", "-dbtype", "prot", "-out", "sub/db"],
+    ] {
+        for folder in [&inside, &outside] {
+            let in_run = folder == &inside;
+            let words: Vec<String> = case
+                .iter()
+                .enumerate()
+                .map(
+                    |(at, word)| match at.checked_sub(1).map(|before| case[before]) {
+                        Some("-in") => fixture(&format!("seqdb/{word}")),
+                        Some("-out") => folder.join(word).to_str().unwrap().to_string(),
+                        _ => (*word).to_string(),
+                    },
+                )
+                .chain(
+                    (!case.contains(&"-out"))
+                        .then(|| {
+                            [
+                                "-out".to_string(),
+                                folder.join("db").to_str().unwrap().to_string(),
+                            ]
+                        })
+                        .into_iter()
+                        .flatten(),
+                )
+                .collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let place = if case.contains(&"-out") {
+                folder.join("sub")
+            } else {
+                folder.clone()
+            };
+            let mut attempts = 0;
+            loop {
+                attempts += 1;
+                let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+                losat::api::run_makeblastdb(&words, &mut io::empty(), &mut stdout, &mut stderr)
+                    .unwrap();
+                let library = taken(&place);
+                // The tool's run makes the folder that the library's made.
+                if place != *folder {
+                    std::fs::remove_dir(&place).unwrap();
+                }
+                run(&[&["makeblastdb"][..], &words].concat()).unwrap();
+                let calls = emitted();
+                let printed = joined(&calls, STREAM_PRINTED);
+                let handed = files(&frames(&calls));
+                let tool = if in_run {
+                    assert!(handed.is_empty(), "{case:?}: no frame of stream 12");
+                    taken(&place)
+                } else {
+                    assert!(
+                        !place.exists() || taken(&place).is_empty(),
+                        "{case:?}: no file there"
+                    );
+                    let prefix = format!("{}/", place.to_str().unwrap());
+                    handed
+                        .into_iter()
+                        .map(|(name, bytes)| {
+                            let name = String::from_utf8(name).unwrap();
+                            let name = name
+                                .strip_prefix(&prefix)
+                                .unwrap_or_else(|| panic!("{case:?}: {name} is not in {prefix}"));
+                            (name.to_string(), bytes)
+                        })
+                        .collect()
+                };
+                if report_minute(&printed) != report_minute(&stdout) && attempts < 2 {
+                    continue;
+                }
+                assert_eq!(
+                    calls.last().unwrap(),
+                    &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+                    "{case:?} {folder:?}"
+                );
+                assert!(!library.is_empty(), "{case:?}");
+                assert_eq!(
+                    library.keys().collect::<Vec<_>>(),
+                    tool.keys().collect::<Vec<_>>(),
+                    "{case:?} {folder:?}"
+                );
+                for (name, bytes) in &library {
+                    assert!(
+                        tool[name] == *bytes,
+                        "{case:?} {folder:?}: the bytes of {name}"
+                    );
+                }
+                assert_eq!(
+                    report_masked(&printed),
+                    report_masked(&stdout),
+                    "{case:?} {folder:?}: stream 11"
+                );
+                assert_eq!(
+                    joined(&calls, STREAM_DIAGNOSTICS),
+                    stderr,
+                    "{case:?} {folder:?}: stream 3"
+                );
+                break;
+            }
+        }
+    }
+    std::fs::remove_dir_all(&inside).unwrap();
+    std::fs::remove_dir_all(&outside).unwrap();
+}
+
+/// A makeblastdb tool run prints and fails as the command line: the help and NCBI's XML of
+/// `-xmlhelp` on stream 11 with the exit status 0, the version, an argument error of NCBI's reader
+/// (no `-dbtype`: its usage and error on stream 3, the exit status 1), an input that is missing
+/// and mask data that is not mask data (an options error, 1; observed with the command line,
+/// 2026-11-27), as the library's run of the same words writes them.
+#[test]
+fn a_makeblastdb_run_prints_and_fails_as_the_command_line() {
+    emitted();
+    let folder = folder("makeblastdb-fail");
+    let out = folder.join("db");
+    let out = out.to_str().unwrap();
+    let prot = fixture("seqdb/prot.faa");
+    let missing = folder.join("missing.faa");
+    let missing = missing.to_str().unwrap();
+    let garbage = folder.join("garbage.asnb");
+    std::fs::write(&garbage, b"not mask data\n").unwrap();
+    let garbage = garbage.to_str().unwrap();
+    for (words, status) in [
+        (&["-h"][..], 0),
+        (&["-help"], 0),
+        (&["-version"], 0),
+        (&["-in", &prot, "-out", out], 1),
+        (&["-in", missing, "-dbtype", "prot", "-out", out], 1),
+        (
+            &[
+                "-in",
+                &prot,
+                "-dbtype",
+                "prot",
+                "-out",
+                out,
+                "-mask_data",
+                garbage,
+            ],
+            1,
+        ),
+    ] {
+        run(&[&["makeblastdb"][..], words].concat()).unwrap();
+        let calls = emitted();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let result = losat::api::run_makeblastdb(words, &mut io::empty(), &mut stdout, &mut stderr);
+        assert_eq!(result.is_ok(), status == 0, "{words:?}: {result:?}");
+        assert_eq!(
+            calls.last().unwrap(),
+            &(
+                STREAM_RESPONSE,
+                format!("{{\"status\":{status}}}").into_bytes()
+            ),
+            "{words:?}: {}",
+            String::from_utf8_lossy(&stderr)
+        );
+        assert_eq!(joined(&calls, STREAM_PRINTED), stdout, "{words:?}");
+        assert_eq!(joined(&calls, STREAM_DIAGNOSTICS), stderr, "{words:?}");
+        let _ = taken(&folder);
+        std::fs::write(folder.join("garbage.asnb"), b"not mask data\n").unwrap();
+    }
+    run(&["makeblastdb", "-xmlhelp"]).unwrap();
+    let calls = emitted();
+    let xml = joined(&calls, STREAM_PRINTED);
+    assert!(
+        xml.starts_with(b"<?xml"),
+        "{}",
+        String::from_utf8_lossy(&xml)
+    );
+    assert!(String::from_utf8_lossy(&xml).contains("makeblastdb"));
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":0}".to_vec())
+    );
+    // The library refuses -xmlhelp, whose XML only the command line and LOSAT Web write.
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    assert!(
+        losat::api::run_makeblastdb(&["-xmlhelp"], &mut io::empty(), &mut stdout, &mut stderr)
+            .is_err()
+    );
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The check of a makeblastdb argv (D-WW4b-3): what the library's run checks before the build
+/// passes (a missing input, which the build reads, too), the others are refused with the
+/// library's standard error, without the last line end; nothing is emitted and no file is made,
+/// the file of `-logfile` included, whose text follows the standard error in the message.
+#[test]
+fn a_makeblastdb_argv_is_checked_as_the_command_line_checks_it() {
+    emitted();
+    let folder = folder("makeblastdb-check");
+    let out = folder.join("db");
+    let out = out.to_str().unwrap();
+    let log = folder.join("run.log");
+    let log = log.to_str().unwrap();
+    let prot = fixture("seqdb/prot.faa");
+    for passed in [
+        &["-in", &prot, "-dbtype", "prot", "-out", out][..],
+        &["-in", "missing.faa", "-dbtype", "prot", "-out", out],
+        &[
+            "-in", &prot, "-dbtype", "prot", "-out", out, "-logfile", log,
+        ],
+        &["-h"],
+        &["-xmlhelp"],
+        &["-version"],
+    ] {
+        let words = [&["makeblastdb"][..], passed].concat();
+        assert_eq!(validate(&words), Ok(()), "{passed:?}");
+    }
+    for refused in [
+        &["-in", &prot, "-out", out][..],
+        &["-in", &prot, "-dbtype", "prot", "-nosuchoption"],
+        &["-in", &prot, "-dbtype", "nope"],
+        &["-in", &prot, "-out", out, "-logfile", log],
+    ] {
+        let words = [&["makeblastdb"][..], refused].concat();
+        let error = validate(&words).unwrap_err();
+        assert!(!error.ends_with('\n'), "{refused:?}");
+        assert!(taken(&folder).is_empty(), "{refused:?}: no file");
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let failed =
+            losat::api::run_makeblastdb(refused, &mut io::empty(), &mut stdout, &mut stderr);
+        assert!(failed.is_err(), "{refused:?}");
+        let mut written = stderr.clone();
+        if refused.contains(&"-logfile") {
+            written.extend_from_slice(&std::fs::read(log).unwrap());
+        }
+        assert_eq!(format!("{error}\n").as_bytes(), written, "{refused:?}");
+        let _ = taken(&folder);
+    }
+    assert!(emitted().is_empty());
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// The `-logfile` of a makeblastdb tool run follows the device model of docs/web/abi_v2.md §4
+/// (line NP WW4b1 R2, finding 1, 2026-11-28), as the command line writes the log of the library's
+/// run on the disk (`mk.log`): `/dev/stdout` puts it on stream 11 and `/dev/stderr` on stream 3,
+/// each line as it is written; the null device loses it; `/dev/full` fails its writes as the
+/// system's (the library's run of `-logfile /dev/full`); a file outside the working directory is a
+/// file of stream 12 under its name, with the log's bytes, and nothing is written there.
+#[test]
+fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
+    emitted();
+    let folder = folder("makeblastdb-log");
+    // The database in a folder of the run's working directory (web/adapter), whose files the run
+    // writes there (a database outside it comes on stream 12, too: line NP WW4i).
+    let inside = format!("ww4i-adapter-makeblastdb-log-{}", std::process::id());
+    let _ = std::fs::remove_dir_all(&inside);
+    std::fs::create_dir_all(&inside).unwrap();
+    let out = format!("{inside}/db");
+    let out = out.as_str();
+    let file = folder.join("mk.log");
+    let prot = fixture("seqdb/prot.faa");
+    let words = |log: &str| -> Vec<String> {
+        [
+            "-in", &prot, "-dbtype", "prot", "-out", out, "-logfile", log,
+        ]
+        .iter()
+        .map(|word| word.to_string())
+        .collect()
+    };
+    // Each run makes its database in an empty folder: no run deletes the one before (`Deleted
+    // existing ... BLAST database` in its log).
+    let emptied = || drop(taken(std::path::Path::new(&inside)));
+    let library = |log: &str| {
+        emptied();
+        let words = words(log);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let result =
+            losat::api::run_makeblastdb(&words, &mut io::empty(), &mut stdout, &mut stderr);
+        (result.is_ok(), stdout, stderr)
+    };
+    let tool = |log: &str| {
+        emptied();
+        let words = words(log);
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        run(&[&["makeblastdb"][..], &words].concat()).unwrap();
+        emitted()
+    };
+    let (ok, stdout, stderr) = library(file.to_str().unwrap());
+    assert!(ok);
+    let log = taken(&folder).remove("mk.log").unwrap();
+    assert!(String::from_utf8_lossy(&log).contains("Adding sequences from FASTA"));
+    let status = |calls: &[(u32, Vec<u8>)]| calls.last().unwrap().clone();
+    let succeeded = (STREAM_RESPONSE, b"{\"status\":0}".to_vec());
+    let outside = format!("/tmp/ww4b1-r2-adapter-{}.log", std::process::id());
+    for (name, printed, diagnostics) in [
+        (
+            "/dev/stdout",
+            report_masked(&[&stdout[..], &log].concat()),
+            report_masked(&stderr),
+        ),
+        (
+            "/dev/stderr",
+            report_masked(&stdout),
+            report_masked(&[&stderr[..], &log].concat()),
+        ),
+        ("/dev/null", report_masked(&stdout), report_masked(&stderr)),
+        (&outside, report_masked(&stdout), report_masked(&stderr)),
+    ] {
+        let calls = tool(name);
+        assert_eq!(status(&calls), succeeded, "{name}");
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_PRINTED)),
+            printed,
+            "{name}: stream 11"
+        );
+        assert_eq!(
+            report_masked(&joined(&calls, STREAM_DIAGNOSTICS)),
+            diagnostics,
+            "{name}: stream 3"
+        );
+        let files = files(&frames(&calls));
+        if name == outside {
+            assert_eq!(files.len(), 1, "{name}");
+            assert_eq!(files[0].0, name.as_bytes());
+            assert_eq!(
+                report_masked(&files[0].1),
+                report_masked(&log),
+                "{name}: stream 12"
+            );
+            assert!(
+                !std::path::Path::new(name).exists(),
+                "{name}: not on the disk"
+            );
+        } else {
+            assert!(files.is_empty(), "{name}: no frame of stream 12");
+        }
+        assert!(!taken(&folder).contains_key("mk.log"));
+    }
+    let (ok, stdout, stderr) = library("/dev/full");
+    let calls = tool("/dev/full");
+    assert_eq!(
+        status(&calls),
+        (
+            STREAM_RESPONSE,
+            format!("{{\"status\":{}}}", if ok { 0 } else { 1 }).into_bytes()
+        ),
+        "/dev/full"
+    );
+    assert_eq!(
+        joined(&calls, STREAM_PRINTED),
+        stdout,
+        "/dev/full: stream 11"
+    );
+    assert_eq!(
+        joined(&calls, STREAM_DIAGNOSTICS),
+        stderr,
+        "/dev/full: stream 3"
+    );
+    assert!(frames(&calls).is_empty());
+    std::fs::remove_dir_all(&folder).unwrap();
+    std::fs::remove_dir_all(&inside).unwrap();
+}
+
+/// A check of makeblastdb's words whose `-logfile` does not open (a name in a folder that the
+/// working directory does not have, a folder: `src` of the adapter's directory, the tests'
+/// working directory) refuses them with what the library's run writes, where the messages stay on
+/// the standard error (line NP WW4b1 R2, finding 2, 2026-11-28; the check chose a file in memory
+/// before, whose text differed), and makes nothing.
+#[test]
+fn a_makeblastdb_check_leaves_an_unopened_log_s_messages_on_the_standard_error() {
+    emitted();
+    let prot = fixture("seqdb/prot.faa");
+    for log in ["ww4b1-r2-nodir/mk.log", "src", "src/"] {
+        let refused = ["-in", &prot, "-logfile", log];
+        let error = validate(&[&["makeblastdb"][..], &refused].concat()).unwrap_err();
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let failed =
+            losat::api::run_makeblastdb(&refused, &mut io::empty(), &mut stdout, &mut stderr);
+        assert!(failed.is_err(), "{log}");
+        assert!(stdout.is_empty(), "{log}");
+        assert_eq!(format!("{error}\n").as_bytes(), stderr, "{log}");
+    }
+    assert!(!std::path::Path::new("ww4b1-r2-nodir").exists());
+    assert!(std::path::Path::new("src").is_dir());
+    assert!(emitted().is_empty());
+}
+
+/// A makeblastdb tool run whose database the model puts outside the run's working directory, in a
+/// folder where the model's user makes files (line NP WW4i, 2026-11-28; before, `-out ../db` and
+/// `-out /tmp/x/db` were written on the host's disk as typed, where LOSAT Web's host refuses them,
+/// "You do not have write permissions on '..'" and "Failed to create directory 'x'", while the
+/// command line writes the database): above it (`../`), through a folder of the run's
+/// (`src/../../`, `src` of the tests' working directory, web/adapter), and in a folder of the
+/// system's temporary folder that the command line makes (`<tmp>/nosub/`), of one and of several
+/// volumes, with a log beside it. The check passes the words; the database's files and the log
+/// come on stream 12 under the names that the command line's files have (`../db.pin`), with the
+/// bytes of the library's database of the same name on the disk, and nothing is written there;
+/// the standard output (with the database's name in the run, `New DB name:`) and error and the
+/// exit status 0 are the library's. The two runs are made in one minute (again where the minute
+/// changed between them).
+#[test]
+fn a_makeblastdb_database_outside_the_run_s_directory_comes_on_stream_12() {
+    emitted();
+    let folder = folder("makeblastdb-outside");
+    let library_folder = folder.to_str().unwrap().to_string();
+    let pid = std::process::id();
+    let above = std::env::current_dir().unwrap();
+    let above = above.parent().unwrap().to_str().unwrap().to_string();
+    let nosub = format!("{library_folder}/nosub");
+    let prot = fixture("seqdb/prot.faa");
+    let nucl = fixture("seqdb/nucl.fna");
+    // The folder as the tool's words name it, as stream 12 names its files and as the report shows
+    // it; the input and the other words; whether a log goes beside the database.
+    let nosub_folder = format!("{nosub}/");
+    type Case<'a> = (&'a str, &'a str, &'a str, &'a str, &'a [&'a str], bool);
+    let cases: [Case<'_>; 4] = [
+        ("../", "../", &above, &prot, &["-dbtype", "prot"], false),
+        (
+            "src/../../",
+            "../",
+            &above,
+            &nucl,
+            &["-dbtype", "nucl", "-blastdb_version", "4"],
+            false,
+        ),
+        (
+            "../",
+            "../",
+            &above,
+            &nucl,
+            &["-dbtype", "nucl", "-max_file_sz", "1000", "-parse_seqids"],
+            true,
+        ),
+        (
+            &nosub_folder,
+            &nosub_folder,
+            &nosub,
+            &prot,
+            &["-dbtype", "prot", "-parse_seqids", "-hash_index"],
+            true,
+        ),
+    ];
+    for (n, (typed, named, shown, input, extra, log)) in cases.into_iter().enumerate() {
+        let base = format!("ww4i-adapter-{n}-{pid}");
+        let words = |at: &str| -> Vec<String> {
+            let mut words = vec!["-in".to_string(), input.to_string()];
+            words.extend(extra.iter().map(|word| word.to_string()));
+            words.extend(["-out".to_string(), format!("{at}{base}")]);
+            if log {
+                words.extend(["-logfile".to_string(), format!("{at}{base}.log")]);
+            }
+            words
+        };
+        let (library_words, tool_words) = (words(&format!("{library_folder}/")), words(typed));
+        let library_words: Vec<&str> = library_words.iter().map(String::as_str).collect();
+        let tool_words: Vec<&str> = [
+            &["makeblastdb"][..],
+            &tool_words.iter().map(String::as_str).collect::<Vec<_>>(),
+        ]
+        .concat();
+        let label = format!("{:?}", &tool_words[1..]);
+        assert_eq!(validate(&tool_words), Ok(()), "{label}: validate");
+        let shown_name = |bytes: &[u8]| {
+            String::from_utf8_lossy(bytes)
+                .replace(&format!("{library_folder}/"), &format!("{shown}/"))
+                .into_bytes()
+        };
+        let mut attempts = 0;
+        loop {
+            attempts += 1;
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            losat::api::run_makeblastdb(&library_words, &mut io::empty(), &mut stdout, &mut stderr)
+                .unwrap();
+            let library = taken(&folder);
+            run(&tool_words).unwrap();
+            let calls = emitted();
+            let printed = joined(&calls, STREAM_PRINTED);
+            if report_minute(&printed) != report_minute(&stdout) && attempts < 2 {
+                continue;
+            }
+            assert_eq!(
+                calls.last().unwrap(),
+                &(STREAM_RESPONSE, b"{\"status\":0}".to_vec()),
+                "{label}: {}",
+                String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS))
+            );
+            let tool: std::collections::BTreeMap<String, Vec<u8>> = files(&frames(&calls))
+                .into_iter()
+                .map(|(name, bytes)| {
+                    let name = String::from_utf8(name).unwrap();
+                    let file = name
+                        .strip_prefix(named)
+                        .unwrap_or_else(|| panic!("{label}: {name} is not in {named}"));
+                    assert!(
+                        !std::path::Path::new(&name).exists(),
+                        "{label}: {name} is not on the disk"
+                    );
+                    (file.to_string(), bytes)
+                })
+                .collect();
+            assert!(library.len() >= 4, "{label}: {:?}", library.keys());
+            assert_eq!(
+                library.keys().collect::<Vec<_>>(),
+                tool.keys().collect::<Vec<_>>(),
+                "{label}: the files of stream 12"
+            );
+            for (name, bytes) in &library {
+                if name.ends_with(".log") {
+                    assert_eq!(
+                        report_masked(&tool[name]),
+                        report_masked(&shown_name(bytes)),
+                        "{label}: the log"
+                    );
+                } else {
+                    assert!(tool[name] == *bytes, "{label}: the bytes of {name}");
+                }
+            }
+            assert_eq!(
+                report_masked(&printed),
+                report_masked(&shown_name(&stdout)),
+                "{label}: stream 11"
+            );
+            assert_eq!(
+                joined(&calls, STREAM_DIAGNOSTICS),
+                stderr,
+                "{label}: stream 3"
+            );
+            assert!(
+                !std::path::Path::new(&nosub).exists(),
+                "{label}: no folder made"
+            );
+            break;
+        }
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A relocated makeblastdb whose 252-byte name exceeds Linux `NAME_MAX` when its extension is
+/// added fails as the command line: v4 reports NCBI's `m_OutputDbName` rather than the host's
+/// `/outside` folder, and v5 reports LMDB's `File name too long` (PR #1737 R2).
+#[test]
+fn a_relocated_makeblastdb_long_name_names_output_dbname_not_host_outside() {
+    emitted();
+    let nucl = fixture("seqdb/nucl.fna");
+    let cwd = std::env::current_dir().unwrap();
+    let above = cwd.parent().unwrap().to_str().unwrap().to_string();
+    let long = "A".repeat(252);
+    let out = format!("../{long}");
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "4",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    let stderr_v4 = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+    assert!(
+        stderr_v4.contains(&format!(
+            "No alias or index file found for nucleotide database [{above}/{long}]"
+        )),
+        "v4 stderr should name output_dbname, got: {stderr_v4}"
+    );
+    assert!(
+        !stderr_v4.contains("losat-web-outside") && !stderr_v4.contains("/outside/"),
+        "v4 stderr leaked host outside path: {stderr_v4}"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "5",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    // Multi-sequence input opens LMDB when publishing the first sequence (exit 2, database error).
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+        "LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+}
+
+/// A relocated makeblastdb whose NCBI absolute path + extension reaches Linux `PATH_MAX` (4096)
+/// fails as the command line even though the host's `/outside/N/` folder is short (PR #1737 R3 ①').
+#[test]
+fn a_relocated_makeblastdb_path_max_fails_as_cli() {
+    emitted();
+    let nucl = fixture("seqdb/nucl.fna");
+    let cwd = std::env::current_dir().unwrap();
+    let above = cwd.parent().unwrap().to_str().unwrap().to_string();
+    let dirs = format!(
+        "{}{}/",
+        format!("{}/", "A".repeat(250)).repeat(15),
+        "C".repeat(200)
+    );
+    let name_len = 4093 - above.len() - 1 - dirs.len();
+    let rel_x = format!("{dirs}{}", "n".repeat(name_len));
+    let out = format!("../{rel_x}");
+    assert_eq!(above.len() + 1 + rel_x.len(), 4093);
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "4",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    let stderr_v4 = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+    assert!(
+        stderr_v4.contains(&format!(
+            "No alias or index file found for nucleotide database [{above}/{rel_x}]"
+        )),
+        "v4 stderr should name output_dbname, got: {stderr_v4}"
+    );
+    assert!(
+        !stderr_v4.contains("losat-web-outside") && !stderr_v4.contains("/outside/"),
+        "v4 stderr leaked host outside path: {stderr_v4}"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &nucl,
+        "-dbtype",
+        "nucl",
+        "-blastdb_version",
+        "5",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+        "LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+}
+
+/// A relocated multi-volume makeblastdb whose 249-byte name lets `<name>.nal` (253 bytes) be
+/// created while `<name>.00.nin` (256 bytes) exceeds `NAME_MAX` reports NCBI's `m_OutputDbName` in
+/// the missing-volume alias diagnostic rather than the host's outside folder (PR #1737 R3 ②').
+#[test]
+fn a_relocated_multivolume_long_name_alias_error_names_output_dbname() {
+    emitted();
+    let ns = format!(
+        "{}/../../LOSAT/tests/dropin_corpus/ns.fna",
+        std::env::current_dir().unwrap().display()
+    );
+    let cwd = std::env::current_dir().unwrap();
+    let above = cwd.parent().unwrap().to_str().unwrap().to_string();
+    let long = "A".repeat(249);
+    let out = format!("../{long}");
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &ns,
+        "-dbtype",
+        "nucl",
+        "-parse_seqids",
+        "-blastdb_version",
+        "4",
+        "-max_file_sz",
+        "4000",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    let stderr_v4 = String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)).into_owned();
+    assert_eq!(
+        stderr_v4,
+        format!(
+            "LOSAT database error: Could not find volume or alias file ({long}.00) referenced in alias file ({above}/{long}).\n"
+        )
+    );
+    let emitted_files = files(&frames(&calls));
+    assert_eq!(emitted_files.len(), 1);
+    assert_eq!(emitted_files[0].0, format!("../{long}.nal").into_bytes());
+
+    run(&[
+        "makeblastdb",
+        "-in",
+        &ns,
+        "-dbtype",
+        "nucl",
+        "-parse_seqids",
+        "-blastdb_version",
+        "5",
+        "-max_file_sz",
+        "4000",
+        "-out",
+        &out,
+    ])
+    .unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":2}".to_vec())
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+        "LOSAT database error: LMDB runtime error: mdb_env_open: File name too long\n"
+    );
+    assert!(files(&frames(&calls)).is_empty());
+}
+
+/// A makeblastdb tool run whose database's folder the system does not reach or the user cannot
+/// write fails as the command line (line NP WW4i, 2026-11-28; the model's Linux, abi_v2.md §4): a
+/// name through a folder that the run's directory does not have (`nodir/../db`) or through a
+/// file (`Cargo.toml/../db`, in the tests' working directory) with "You do not have write
+/// permissions on '..'", as the library's run of the same words on the disk; a folder of root's
+/// that the system has (`/proc`) with that message for it; one that it does not have and the
+/// user cannot make (`/work`, `/etc/<x>`) with "Failed to create directory"; the exit status 255.
+/// The check passes the words (the command line's run fails after it starts), and no file is
+/// made.
+#[test]
+fn a_makeblastdb_database_where_the_user_cannot_write_fails_as_the_command_line() {
+    emitted();
+    let prot = fixture("seqdb/prot.faa");
+    let pid = std::process::id();
+    let nodir = format!("ww4i-nodir-{pid}/../ww4i-db-{pid}");
+    let through_file = format!("Cargo.toml/../ww4i-db-{pid}");
+    let etc = format!("/etc/ww4i-{pid}/db");
+    let etc_message = format!("Failed to create directory 'ww4i-{pid}'");
+    let cases: [(&str, &str); 5] = [
+        (&nodir, "You do not have write permissions on '..'"),
+        (&through_file, "You do not have write permissions on '..'"),
+        ("/proc/db", "You do not have write permissions on 'proc'"),
+        ("/work/db", "Failed to create directory 'work'"),
+        (&etc, &etc_message),
+    ];
+    for (out, message) in cases {
+        let words = ["-in", &prot, "-dbtype", "prot", "-out", out];
+        let tool_words = [&["makeblastdb"][..], &words].concat();
+        assert_eq!(validate(&tool_words), Ok(()), "{out}: validate");
+        run(&tool_words).unwrap();
+        let calls = emitted();
+        assert_eq!(
+            calls.last().unwrap(),
+            &(STREAM_RESPONSE, b"{\"status\":255}".to_vec()),
+            "{out}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+            format!("Error: {message}\n\n"),
+            "{out}: stream 3"
+        );
+        assert!(
+            joined(&calls, STREAM_PRINTED).is_empty(),
+            "{out}: stream 11"
+        );
+        assert!(frames(&calls).is_empty(), "{out}: no frame of stream 12");
+        if !out.starts_with('/') {
+            let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+            let result =
+                losat::api::run_makeblastdb(&words, &mut io::empty(), &mut stdout, &mut stderr);
+            assert!(result.is_err(), "{out}: the library's run");
+            assert!(stdout.is_empty(), "{out}: the library's standard output");
+            assert_eq!(
+                String::from_utf8_lossy(&stderr),
+                format!("Error: {message}\n\n"),
+                "{out}: the library's standard error"
+            );
+        }
+    }
+    assert!(!std::path::Path::new(&format!("ww4i-nodir-{pid}")).exists());
+    assert!(!std::path::Path::new(&format!("../ww4i-db-{pid}.pin")).exists());
+    assert!(!std::path::Path::new(&format!("ww4i-db-{pid}.pin")).exists());
+}
+
 #[test]
 fn blast_formatter_matches_library_for_subject_and_db_archives() {
     fn run_bf_oracle(words: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
@@ -1060,6 +2382,10 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
             vec!["-archive", &bn, "-outfmt", "12"],
         ),
         (
+            "subject outfmt 6 stdout",
+            vec!["-archive", &bn, "-outfmt", "6"],
+        ),
+        (
             "batch outfmt 8 stdout",
             vec!["-archive", &batch, "-outfmt", "8"],
         ),
@@ -1072,8 +2398,8 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
         ("version", vec!["-version"]),
         ("rid refusal", vec!["-rid", "ABCDEFGH01R"]),
         (
-            "unsupported outfmt 6",
-            vec!["-archive", &bn, "-outfmt", "6"],
+            "unsupported outfmt 5",
+            vec!["-archive", &bn, "-outfmt", "5"],
         ),
         (
             "missing archive",

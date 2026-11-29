@@ -82,6 +82,22 @@ fn each_run_has_a_diagnostic_stream_of_its_own() {
     });
 }
 
+// makeblastdb 2.17.0 after the object manager failed the stream on its ASN.1 input (line RG D3c-6a,
+// rows d3c6a_y08, y09, P_x49 of the makeblastdb ASN.1 manifest): each later post is its header
+// and its line feed.
+#[test]
+fn a_post_after_the_stream_failed_is_its_header() {
+    let diag = std::sync::Arc::new(MainDiag::new());
+    let _run = MainDiag::enter(Some(diag));
+    let header = b"Warning: [makeblastdb] ";
+    assert_eq!(
+        post_text(header, b"No sequences written"),
+        b"Warning: [makeblastdb] No sequences written"
+    );
+    set_main_diag_failbit();
+    assert_eq!(post_text(header, b"No sequences written"), header);
+}
+
 // makeblastdb 2.17.0 (the official Linux x64 release) with `MAX_LMDB_TXN_ENTRY=-1x` and two
 // sequences (probe of 2026-11-08, case txn_endptr_2seq): a report with the position.
 #[test]
@@ -100,6 +116,32 @@ fn a_string_exception_reports_its_position() {
         crate::wording::losat_text(
             "NCBI C++ Exception:\n    T0 \"/home/coremake/release_build/build/PrepareRelease_Linux64-Alma_JSID_01_170042_130.14.18.128_9008__PrepareRelease_Linux64-Alma_1751374548/c++/compilers/unix/../../src/corelib/ncbistr.cpp\", line 870: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string '-1x' to Int8 (m_Pos = 2)\n",
         )
+    );
+}
+
+// blast_formatter 2.17.0 (the official Linux x64 release) with a `-subject` delta that declares
+// 4294967295 letters (probe C of agent E3c, 2026-11-28, `of7_c_dlen`): a place that names the
+// module but no function ends with `::` (`BLAST:: - `), which LOSAT's words leave out.
+#[test]
+fn a_place_without_a_function_ends_with_its_module() {
+    let e = NcbiException::new(
+        ThrowSite {
+            file: "src/algo/blast/api/blast_objmgr_tools.cpp",
+            line: 337,
+            kind: "CBlastException::eInvalid",
+            function: Some("BLAST::"),
+        },
+        "Could not find length of query # 0 with Seq-id [lcl|Subject_1]",
+    );
+    assert_eq!(
+        String::from_utf8(e.ncbi_what()).unwrap(),
+        format!(
+            "NCBI C++ Exception:\n    T0 \"{NCBI_BUILD_ROOT}/src/algo/blast/api/blast_objmgr_tools.cpp\", line 337: Error: (CBlastException::eInvalid) BLAST:: - Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n"
+        )
+    );
+    assert_eq!(
+        String::from_utf8(e.what()).unwrap(),
+        "Could not find length of query # 0 with Seq-id [lcl|Subject_1]\n"
     );
 }
 

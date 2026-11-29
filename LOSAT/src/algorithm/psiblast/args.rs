@@ -269,6 +269,7 @@ impl PsiblastArgs {
             os_str_bytes(&self.outfmt),
             self.out.as_deref(),
             self.export_search_strategy.is_some(),
+            BlastpApp::Psiblast,
             self.phi_pattern.is_some(),
         )?;
         // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248 (cited at
@@ -345,8 +346,6 @@ impl PsiblastArgs {
             app: BlastpApp::Psiblast,
             taxdb_setting: None,
             matrix_search: None,
-            write_verification: None,
-            read_verification: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
             scope_refusal: self.scope_refusal.clone(),
@@ -375,6 +374,7 @@ impl PsiblastArgs {
             // (`BlastpArgs::check_options`) and sort nothing (`ResolvedBlastpArgs::sort`).
             formatting: self.formatting,
             rps: None,
+            delta: None,
         })
     }
 
@@ -456,13 +456,16 @@ impl PsiblastArgs {
     /// (`blastp::tabular`), without a custom delimiter, which psiblast's formatter does not get
     /// (psiblast_app.cpp:482-505, `report::tabular::TabularSpec::of_app`). `strategy`: the run
     /// writes a search strategy file (`-export_search_strategy`), before which NCBI reads no
-    /// `-outfmt`. `phi`: the run has `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's
-    /// engine error (`blast_engine/phi_hooks.rs`); its refusal of formats 5 and 11 comes after
-    /// NCBI's errors of the pattern's search (`phi_hooks::phi_limits`).
+    /// `-outfmt`. `app`: psiblast or deltablast (`deltablast::args`), both of which write
+    /// `writes_outfmt` (the refusal names `BlastpApp::name`). `phi`: the run has
+    /// `-phi_pattern`, whose formats 8, 9 and 12 end with NCBI's engine error
+    /// (`blast_engine/phi_hooks.rs`); its refusal of formats 5 and 11 comes after NCBI's errors of
+    /// the pattern's search (`phi_hooks::phi_limits`).
     pub fn check_outfmt(
         outfmt: impl AsRef<[u8]>,
         out: Option<&std::path::Path>,
         strategy: bool,
+        app: BlastpApp,
         phi: bool,
     ) -> Result<()> {
         use crate::blastinput::app::{Program, ReportFormat};
@@ -479,16 +482,18 @@ impl PsiblastArgs {
         if ReportFormat::from_number(choice.number).is_some() {
             // With a pattern: PHI-BLAST's reports (`report_write::write_phi_report`), formats
             // 8, 9 and 12 (which reach NCBI's engine error), and 5 and 11 (`phi_limits`).
-            // Without a pattern: `writes_outfmt` (0..=16, 18, 20).
+            // Without a pattern: `writes_outfmt` (psiblast 0..=16, 18, 20; deltablast 0..=12, 18,
+            // 20).
             let allowed = if phi {
                 matches!(choice.number, 0 | 5..=16 | 20)
             } else {
-                writes_outfmt(choice.number)
+                writes_outfmt(app, choice.number)
             };
             if !allowed {
                 bail!(
-                    "output format {} is not supported by LOSAT's PSIBLAST yet",
-                    choice.number
+                    "output format {} is not supported by LOSAT's {} yet",
+                    choice.number,
+                    app.name()
                 );
             }
         }
@@ -502,9 +507,13 @@ impl PsiblastArgs {
 /// line's refusal (`PsiblastArgs::check_outfmt`). NCBI writes every round through the formatter of
 /// the format (`WriteArchive`, or `PrintOneResultSet` with the round's number); LOSAT writes each
 /// of them (the XML2 and JSON documents of outfmt 13 to 16 hold a query's rounds as NCBI's
-/// formatter does, `blast_xml2::Xml2Carries`).
-pub(crate) fn writes_outfmt(number: i32) -> bool {
-    matches!(number, 0..=16 | 18 | 20)
+/// formatter does, `blast_xml2::Xml2Carries`). deltablast (`app`, `deltablast::args`) writes all
+/// but those four (item PS15b-3 of line PS).
+pub(crate) fn writes_outfmt(app: BlastpApp, number: i32) -> bool {
+    match number {
+        13..=16 => app == BlastpApp::Psiblast,
+        _ => matches!(number, 0..=12 | 18 | 20),
+    }
 }
 
 #[cfg(test)]

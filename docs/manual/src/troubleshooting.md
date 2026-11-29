@@ -10,7 +10,7 @@ Questions and answers for the problems people meet most. Each answer is based on
 Error: the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN
 ```
 
-The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (in `psiblast` or `tblastn -in_pssm`), see [Output formats](output-formats.md) and [`psiblast` refuses some `-outfmt` values](#psiblast-refuses-some--outfmt-values).
+The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (in `psiblast`, `deltablast` or `tblastn -in_pssm`), see [Output formats](output-formats.md) and [`psiblast` and `deltablast` refuse some `-outfmt` values](#psiblast-and-deltablast-refuse-some--outfmt-values).
 
 **Why?** LOSAT stops with an error for each option and value it does not implement. It never ignores an option and never runs something else in its place, so a result you get is the result you asked for.
 
@@ -101,12 +101,12 @@ These apply when you run `losat.wasm` yourself. See [Platforms and WebAssembly](
 
 First check [Differences from NCBI BLAST+](differences.md). A few differences are on purpose, for example a local `tblastx` or `tblastn` subject translated with `-db_gencode`, the last digit of some full-precision values on macOS, and the `CL:` tag of SAM output. If your case is not covered there, it is a bug: please report it.
 
-## `psiblast` refuses some `-outfmt` values
+## `psiblast` and `deltablast` refuse some `-outfmt` values
 
-`psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm` or `-in_msa`, at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
+`psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm` or `-in_msa`, at any `-num_iterations`, and `deltablast` writes `0` to `12`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
 
 - With `-phi_pattern`, a `psiblast` format other than `0`, `6`, `7`, `10`, `13` to `16` and `20` stops with LOSAT's refusal, such as `Error: output format 18 is not supported by LOSAT's PSIBLAST yet` (`8`, `9` and `12` get NCBI's own error where an alignment is found).
-- Formats `13` and `14` without `-out` get NCBI BLAST+'s own error (`Please provide a file name for outfmt 13.`).
+- A `deltablast` format `13` to `16` stops before the search with `Error: output format N is not supported by LOSAT's DELTABLAST yet`. The refusal comes before any query, PSSM or alignment file is read, so it also comes for a file that NCBI BLAST+ cannot read. Formats `13` and `14` without `-out`, and `17`, `19` and `21`, get NCBI BLAST+'s own errors instead (`Please provide a file name for outfmt 13.`).
 - `tblastn -in_pssm -outfmt 11` stops after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run.
 - Each exits with status 1.
 
@@ -120,9 +120,9 @@ Both `rpsblast` and `rpstblastn` search profile databases (`-db`, such as CDD) o
 
 `losat blastn -use_index true` searches with MegaBLAST index files built by `makembindex`. It refuses the search when an index volume is damaged or does not match the database (see [What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search without an index.
 
-## `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
+## `deltablast`, `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-In v0.2.0, `losat::api`, `pylosat`, the `losat` npm package, and LOSAT Web run the six core search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`). `losat::api` and `pylosat` wrap the eight tools (`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter`), and the `losat` npm package and LOSAT Web run `windowmasker` and `blast_formatter`. `rpsblast`, `rpstblastn` and `rpsbproc` run on the command line only (through `losat` or its installed shims).
+In v0.2.0, `losat::api`, `pylosat`, the `losat` npm package, and LOSAT Web run the six core search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`). `losat::api` and `pylosat` wrap the eight tools (`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter`), and the `losat` npm package and LOSAT Web run `windowmasker` and `blast_formatter`. `deltablast`, `rpsblast`, `rpstblastn` and `rpsbproc` run on the command line only (through `losat` or its installed shims).
 
 ## A full-precision E-value on macOS differs in the 15th digit
 

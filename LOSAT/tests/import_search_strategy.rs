@@ -79,6 +79,11 @@ fn frozen(name: &str) -> Vec<u8> {
 /// One run of the case from `LOSAT/` without LOSAT's switches and batch variables; standard
 /// input is empty.
 fn run(case: &Case, threads: Option<&str>) -> Output {
+    command(case, threads).output().expect("run losat")
+}
+
+/// The command of [`run`].
+fn command(case: &Case, threads: Option<&str>) -> Command {
     let ss = fixtures().join("ss");
     let ss = ss.to_str().expect("UTF-8 path");
     let mut command = Command::new(BIN);
@@ -100,7 +105,7 @@ fn run(case: &Case, threads: Option<&str>) -> Output {
             command.env_remove(name);
         }
     }
-    command.output().expect("run losat")
+    command
 }
 
 /// The SAM document `document` without the CL tag of its `@PG` line: the bytes from the `\tCL:`
@@ -270,6 +275,296 @@ fn a_strategy_value_that_losat_does_not_run_is_refused_in_losat_words() {
                 output.status.code(),
                 output.stdout.len(),
                 expected_stdout.len(),
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Line RG-F item F2f: where a program runs another program's strategy, LOSAT's refusal of a row
+/// that NCBI BLAST+ 2.17.0 stops at with its null pointer exception (`sacc` of a subject whose
+/// title NCBI makes a `Subject_` id from: `report::tabular::RowStop`) names the running
+/// application, as NCBI's warnings before it do (`[blastn]`: NCBI's standard error up to
+/// its exception, frozen in `bytes/`). The pairs reach the callers of three engines: TBLASTX's
+/// under blastn and blastx, BLASTN's and BLASTX's under tblastx. NCBI writes the row's first field
+/// (`nq1\t`) and exits 255; LOSAT writes the same bytes, then refuses the row and exits 1
+/// (`report::tabular::row_stop_end`).
+#[test]
+fn a_refusal_of_another_programs_strategy_names_the_running_application() {
+    let pairs = [
+        (
+            "blastn",
+            "tblastx.db.ss",
+            "lone.fna",
+            "c4e6b2aa79f91175",
+            "BLASTN",
+        ),
+        (
+            "blastx",
+            "tblastx.db.ss",
+            "lone.fna",
+            "856c01cfcde931db",
+            "BLASTX",
+        ),
+        (
+            "tblastx",
+            "blastn.db.ss",
+            "lone.fna",
+            "205753664ce9e28d",
+            "TBLASTX",
+        ),
+        (
+            "tblastx",
+            "blastx.db.ss",
+            "lone.faa",
+            "205753664ce9e28d",
+            "TBLASTX",
+        ),
+    ];
+    let mut failed = Vec::new();
+    for (program, strategy, subject, warnings, app) in pairs {
+        let case = Case {
+            name: format!("{program} running {strategy}"),
+            program: program.to_string(),
+            args: [
+                "-import_search_strategy",
+                &format!("{{ss}}/{strategy}"),
+                "-query",
+                "tests/db_search/t7/nq.fna",
+                "-subject",
+                &format!("tests/db_search/t7/{subject}"),
+                "-outfmt",
+                "6 qseqid sacc sscinames",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            rc: 1,
+            out: "-".to_string(),
+            err: warnings.to_string(),
+        };
+        let output = run(&case, None);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let want = String::from_utf8(frozen(&case.err)).expect("UTF-8 warnings");
+        let refusal = stderr.strip_prefix(want.as_str());
+        let named = refusal.is_some_and(|line| {
+            line.starts_with("Error: subject record 1 (Subject_9) has a title")
+                && line.ends_with(&format!("which is not supported by LOSAT's {app}\n"))
+                && line.matches('\n').count() == 1
+        });
+        if output.status.code() != Some(case.rc) || output.stdout != b"nq1\t" || !named {
+            failed.push(format!(
+                "{}: exit {:?}, stdout {} bytes, stderr {stderr:?}",
+                case.name,
+                output.status.code(),
+                output.stdout.len()
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Line RG-F item F2f (review1 N5): LOSAT's other refusals of a run of another program's strategy
+/// name the running application too, never the engine that runs the search. The strategy's values
+/// that LOSAT does not run (the setters of the import, `ss/s3a.*`) and an environment that LOSAT
+/// does not reproduce (`BL2SEQ_LEGACY` with `-subject`, the engines' `check_search_environment`)
+/// are refused in each engine that another application reaches: TBLASTX's under blastn and blastx,
+/// BLASTN's and BLASTX's under tblastx. NCBI never writes these texts; LOSAT exits 1 with nothing
+/// on standard output. Review 2 S2: the BLASTX engine's refusals of `-ungapped -window_size 0`'s
+/// alignments of length 0, which name the program at their start (`Error: BLASTX -ungapped ...`),
+/// name the running application too: tblastx running the strategies that NCBI's blastx exported
+/// for the rows `db.x2g.bx.f1144.subj.6` (`-subject`, an alignment at the subject's first letter),
+/// `db.x2g.bx.s1d.subj.6i` (every alignment of a subject of length 0; in the archive too) and
+/// `db.x2g.bx.of.p0127.nd0.1` (`-outfmt 1`, the query-anchored merge), with blastx's own runs of
+/// them as the control, which keep `BLASTX`.
+#[test]
+fn other_refusals_of_another_programs_strategy_name_the_running_application() {
+    const BL2SEQ: &str = "the environment variable BL2SEQ_LEGACY, which makes NCBI BLAST+ search each subject on its own and write its legacy bl2seq report, is not supported by LOSAT's";
+    const QUERY_CODE: &str =
+        "a search strategy with this query genetic code is not supported by LOSAT's";
+    let runs: &[(&str, &str, Option<&str>, &str, &str)] = &[
+        ("blastn", "s3a.tblastx_QueryGeneticCode_7", None, QUERY_CODE, "TBLASTX"),
+        ("blastx", "s3a.tblastx_QueryGeneticCode_7", None, QUERY_CODE, "TBLASTX"),
+        ("blastn", "s3a.tblastx_DbGeneticCode_7", None, "a search strategy with this database genetic code is not supported by LOSAT's", "TBLASTX"),
+        ("tblastx", "s3a.blastx_QueryGeneticCode_7", None, QUERY_CODE, "BLASTX"),
+        ("tblastx", "s3a.blastx_WordSize_1", None, "-word_size 1 (the lookup table) is not supported by LOSAT's", "BLASTX"),
+        ("tblastx", "s3a.blastx_EvalueThreshold_inf", None, "is not supported by LOSAT's", "BLASTX"),
+        ("tblastx", "s3a.blastn_GapExtnAlgorithm_0_1", None, "a search strategy with this pair of gapped extension algorithms is not supported by LOSAT's", "BLASTN"),
+        ("tblastx", "s3a.blastn_MatchReward_0", None, "is not supported by LOSAT's", "BLASTN"),
+        ("blastn", "tblastx.db", Some("lone.fna"), BL2SEQ, "TBLASTX"),
+        ("blastx", "tblastx.db", Some("lone.fna"), BL2SEQ, "TBLASTX"),
+        ("tblastx", "blastn.db", Some("lone.fna"), BL2SEQ, "BLASTN"),
+        ("tblastx", "blastx.db", Some("lone.faa"), BL2SEQ, "BLASTX"),
+    ];
+    let mut failed = Vec::new();
+    for (program, strategy, subject, words, engine) in runs {
+        let mut args = vec![
+            "-import_search_strategy".to_string(),
+            format!("{{ss}}/{strategy}.ss"),
+        ];
+        if let Some(subject) = subject {
+            args.extend(
+                [
+                    "-query",
+                    "tests/db_search/t7/nq.fna",
+                    "-subject",
+                    &format!("tests/db_search/t7/{subject}"),
+                ]
+                .map(str::to_string),
+            );
+        }
+        let case = Case {
+            name: format!("{program} running {strategy}"),
+            program: program.to_string(),
+            args,
+            rc: 1,
+            out: "-".to_string(),
+            err: "-".to_string(),
+        };
+        let mut command = command(&case, None);
+        if subject.is_some() {
+            command.env("BL2SEQ_LEGACY", "1");
+        }
+        let output = command.output().expect("run losat");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let app = program.to_ascii_uppercase();
+        // The refusal names the running application, at the line's end or before more words
+        // (`...; reward 0 needs penalty 0`).
+        let named = stderr.lines().any(|line| {
+            line.split_once(&format!("{words} {app}"))
+                .is_some_and(|(_, after)| !after.starts_with(|c: char| c.is_alphanumeric()))
+        });
+        if output.status.code() != Some(case.rc)
+            || !output.stdout.is_empty()
+            || !named
+            || stderr.contains(&format!("LOSAT's {engine}"))
+        {
+            failed.push(format!(
+                "{}: exit {:?}, stdout {} bytes, stderr {stderr:?}",
+                case.name,
+                output.status.code(),
+                output.stdout.len()
+            ));
+        }
+    }
+    let x2g: &[(&str, &[&str], &str)] = &[
+        (
+            "x2g.blastx_f1144",
+            &["-outfmt", "6"],
+            "-ungapped -window_size 0 with -subject: a one-hit ungapped alignment of length 0 at the first letter",
+        ),
+        (
+            "x2g.blastx_s1d",
+            &["-outfmt", "6 qseqid sseqid"],
+            "-ungapped -window_size 0 with -subject: a subject among the hits to report whose every one-hit ungapped alignment has length 0",
+        ),
+        (
+            "x2g.blastx_s1d",
+            &["-outfmt", "11"],
+            "-ungapped -window_size 0 with -subject: a subject among the hits to report whose every one-hit ungapped alignment has length 0",
+        ),
+        (
+            "x2g.blastx_p0127.db",
+            &["-outfmt", "1", "-num_descriptions", "0"],
+            "-ungapped -window_size 0 with -outfmt 1 to 4: a one-hit ungapped alignment of length 0",
+        ),
+    ];
+    for (strategy, more, words) in x2g {
+        for (program, other) in [("tblastx", "BLASTX"), ("blastx", "TBLASTX")] {
+            let mut args = vec![
+                "-import_search_strategy".to_string(),
+                format!("{{ss}}/{strategy}.ss"),
+            ];
+            args.extend(more.iter().map(|arg| arg.to_string()));
+            let case = Case {
+                name: format!("{program} running {strategy} {more:?}"),
+                program: program.to_string(),
+                args,
+                rc: 1,
+                out: "-".to_string(),
+                err: "-".to_string(),
+            };
+            let output = run(&case, None);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let app = program.to_ascii_uppercase();
+            let refusal = |name: &str| format!("Error: {name} {words}");
+            if output.status.code() != Some(case.rc)
+                || !stderr.lines().any(|line| line.starts_with(&refusal(&app)))
+                || stderr.contains(&refusal(other))
+            {
+                failed.push(format!(
+                    "{}: exit {:?}, stderr {stderr:?}",
+                    case.name,
+                    output.status.code()
+                ));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// Line RG-F item F2f (review 2 S1): NCBI's posts of the report stream where it fails, here an
+/// archive (`-outfmt 11`) to `/dev/full` (the archive's close and the error archive after it,
+/// `report::ostream`'s `[app]` prefix), carry the running application's prefix where it runs
+/// another program's strategy, as `SetDiagPostPrefix` gives every post of the application:
+/// blastn running a TBLASTX strategy and tblastx running a BLASTN one, against NCBI BLAST+
+/// 2.17.0's standard error (`bytes/`, probe of 2026-11-28; exit status 6, nothing on standard
+/// output). The number of `error at byte N` is masked: it is the size of the error archive, which
+/// in LOSAT lacks the `803.7` post of the replaced title byte that NCBI saves into it when the
+/// archive's write throws (`report::archive::writer`, outside this item, plain runs too).
+#[cfg(target_os = "linux")]
+#[test]
+fn ncbis_posts_of_a_failed_report_name_the_running_application() {
+    fn masked(stderr: &[u8]) -> String {
+        String::from_utf8_lossy(stderr)
+            .lines()
+            .map(|line| match line.split_once("error at byte ") {
+                Some((head, tail)) => {
+                    let digits = tail.bytes().take_while(u8::is_ascii_digit).count();
+                    format!("{head}error at byte N{}\n", &tail[digits..])
+                }
+                None => format!("{line}\n"),
+            })
+            .collect()
+    }
+    let mut failed = Vec::new();
+    for (program, strategy, err) in [
+        ("blastn", "tblastx.sub.ss", "75de90ce490a4f45"),
+        ("tblastx", "blastn.sub.ss", "13763efe5c88a89a"),
+    ] {
+        let case = Case {
+            name: format!("{program} running {strategy}"),
+            program: program.to_string(),
+            args: [
+                "-import_search_strategy",
+                &format!("{{ss}}/{strategy}"),
+                "-query",
+                "tests/db_search/t7/nq.fna",
+                "-subject",
+                "tests/db_search/t7/lone.fna",
+                "-outfmt",
+                "11",
+                "-out",
+                "/dev/full",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            rc: 6,
+            out: "-".to_string(),
+            err: err.to_string(),
+        };
+        let output = run(&case, None);
+        let want = frozen(&case.err);
+        assert!(masked(&want).contains(&format!("[{program}] CObjectOStream: error at byte N")));
+        if output.status.code() != Some(case.rc)
+            || !output.stdout.is_empty()
+            || masked(&output.stderr) != masked(&want)
+        {
+            failed.push(format!(
+                "{}: exit {:?}, stdout {} bytes, stderr {:?}",
+                case.name,
+                output.status.code(),
+                output.stdout.len(),
+                String::from_utf8_lossy(&output.stderr)
             ));
         }
     }

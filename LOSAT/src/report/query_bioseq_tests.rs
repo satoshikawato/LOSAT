@@ -287,6 +287,29 @@ fn hides_ordinal_requires_every_reporting_query() {
 }
 
 #[test]
+fn finds_any_query_that_the_scope_gives_for_a_sequence() {
+    let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
+    let mut seen = QueryBioseqs::default();
+    assert!(!seen.finds(3));
+    assert!(!seen.numbered_from(0).finds(3));
+    seen.note(
+        0,
+        3,
+        &keys("pdb|1AB1|A"),
+        0..1,
+        0..1,
+        records(&queries),
+        true,
+    )
+    .unwrap();
+    assert!(seen.finds(3));
+    assert!(!seen.finds(4));
+    // Any query of the run: the view's numbering does not matter.
+    assert!(seen.numbered_from(1).finds(3));
+    assert!(!SeenFrom::default().finds(3));
+}
+
+#[test]
 fn tblastx_qseq_throws_matches_seqvector_clipping() {
     // Inside the found query Bioseq (`end <= len`): never throws.
     assert!(!tblastx_qseq_throws(true, 0, 300, 300));
@@ -361,4 +384,497 @@ fn a_dropped_query_whose_lookup_throws_is_refused_only_where_a_database_holds_it
         ),
         "{found}"
     );
+}
+
+/// A reported database sequence with the ids `text` and no taxid (`ParsedSubject::of_record`).
+fn subject(text: &str) -> ParsedSubject {
+    ParsedSubject::of_record(&believed(text), b"db sequence")
+}
+
+// Line RG item X7-1 (probes `x71/probe2`, 2026-11-27): what each report does with a sequence that
+// NCBI's scope finds by a generated id, and `generated_number`.
+#[test]
+fn a_generated_id_is_refused_where_a_report_differs() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str, kind| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            kind,
+        )
+        .expect("a field list")
+    };
+    fn writers(program: Program, writers: Vec<FoundWriter<'_>>) -> FoundWriters<'_> {
+        FoundWriters {
+            program,
+            writers,
+            search_reads: SearchReads::None,
+        }
+    }
+    let found = subject("lcl|Query_1");
+    let differs = FoundMatch::default;
+    let effect = |program, writer| {
+        writers(program, vec![writer]).generated_effect(&found, 1, (false, true, false), &differs)
+    };
+    let same = || FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let aligned = || FoundMatch {
+        length: false,
+        aligned: true,
+        unstraddled: true,
+    };
+    let sam = |target_letters, found: &dyn Fn() -> FoundMatch| {
+        writers(Program::Blastn, vec![FoundWriter::Sam { target_letters }]).generated_effect(
+            &subject("lcl|Query_1"),
+            1,
+            (false, true, false),
+            found,
+        )
+    };
+    // SAM reads the found query's length (the target's hard clip, `@SQ LN:` with `SR`) and with
+    // `SQ` without `SR` its letters over the HSP (`bn.tail.f17`, `bn.sub.f17SQ` of `x71/fix2/ev2`).
+    assert_eq!(sam(false, &same), None);
+    assert_eq!(sam(true, &same), None);
+    assert_eq!(sam(false, &aligned), Some(SAM_EFFECT));
+    assert_eq!(
+        sam(false, &|| FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }),
+        None
+    );
+    assert_eq!(
+        sam(true, &|| FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }),
+        Some(SAM_EFFECT)
+    );
+    // Outfmt 0 to 5 and 13 to 16 show the query's title and letters (`bp.qid.f0`, `.f5`).
+    for program in [Program::Blastp, Program::Blastn, Program::Tblastx] {
+        assert_eq!(
+            effect(program, FoundWriter::Pairwise),
+            Some(PAIRWISE_EFFECT)
+        );
+        assert_eq!(
+            effect(program, FoundWriter::Anchored),
+            Some(QUERY_ANCHORED_EFFECT)
+        );
+        assert_eq!(effect(program, FoundWriter::Structured), Some(XML_EFFECT));
+        // The Seq-annots and the archive write the Seq-align id (`bp.qid.f8`).
+        assert_eq!(effect(program, FoundWriter::Annots), None);
+        // No taxid: the organism report is NCBI's (`tx.bp.qid.f18` without a taxonomy database).
+        assert_eq!(effect(program, FoundWriter::TaxReport), None);
+    }
+    // The default fields: BLASTN's read nothing of the found query (`bn.qid.f6`); `pident` does
+    // elsewhere (`bp.qid.f6`); BLASTX's alignment block throws (`bx.qid.f6`).
+    assert_eq!(effect(Program::Blastn, FoundWriter::Table(None)), None);
+    assert_eq!(
+        effect(Program::Blastp, FoundWriter::Table(None)),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(
+        effect(Program::Blastx, FoundWriter::Table(None)),
+        Some(TABLE_EFFECT)
+    );
+    // A found query with the sequence's letters over the HSP: the default fields are NCBI's
+    // (`bp.tail.f6` of `x71/fix2/ev2`), not BLASTX's.
+    let table = |program, found: &dyn Fn() -> FoundMatch| {
+        writers(program, vec![FoundWriter::Table(None)]).generated_effect(
+            &subject("lcl|Query_1"),
+            1,
+            (false, true, false),
+            found,
+        )
+    };
+    assert_eq!(table(Program::Blastp, &aligned), None);
+    assert_eq!(table(Program::Tblastx, &aligned), None);
+    assert_eq!(table(Program::Blastx, &same), Some(TABLE_EFFECT));
+    let kind = crate::report::archive::options::RequestKind::Blastn;
+    let ids = spec("6 qseqid sseqid sacc evalue", kind);
+    let titled = spec("6 qseqid sseqid stitle", kind);
+    assert_eq!(
+        effect(Program::Blastn, FoundWriter::Table(Some(&ids))),
+        None
+    );
+    assert_eq!(
+        effect(Program::Blastn, FoundWriter::Table(Some(&titled))),
+        Some(TABLE_EFFECT)
+    );
+    // A generated id in another letter case (`lcl|query_1`): the found query's id is `Query_1`,
+    // which the default fields' `saccver`, `sseqid`, `sacc` and `saccver` show (review 2 of X7-1,
+    // B1: `bn.case.f6`, `bp.case.f6id`); its letters do not change that.
+    let case = |program, writer: FoundWriter<'_>, found: &dyn Fn() -> FoundMatch| {
+        writers(program, vec![writer]).generated_effect(
+            &subject("lcl|query_1"),
+            1,
+            (false, false, false),
+            found,
+        )
+    };
+    for program in [Program::Blastn, Program::Blastp, Program::Tblastx] {
+        assert_eq!(
+            case(program, FoundWriter::Table(None), &same),
+            Some(TABLE_EFFECT)
+        );
+        assert_eq!(
+            case(program, FoundWriter::Table(Some(&ids)), &same),
+            Some(TABLE_EFFECT)
+        );
+        // The Seq-annots write the Seq-align id.
+        assert_eq!(case(program, FoundWriter::Annots, &same), None);
+    }
+    let length = spec("6 qseqid slen evalue", kind);
+    assert_eq!(
+        case(Program::Blastn, FoundWriter::Table(Some(&length)), &same),
+        None
+    );
+    // TBLASTN's `sstrand`: `N/A` for the protein query that NCBI finds (B2, `tn.sstrand`), in any
+    // case of the id; its other fields of the default form are refused as before.
+    let tn_kind = crate::report::archive::options::RequestKind::Tblastn;
+    let strand = spec("6 qseqid sseqid sstrand sstart send", tn_kind);
+    let starts = spec("6 qseqid sseqid sstart send", tn_kind);
+    assert_eq!(
+        effect(Program::Tblastn, FoundWriter::Table(Some(&strand))),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(
+        effect(Program::Tblastn, FoundWriter::Table(Some(&starts))),
+        None
+    );
+    assert_eq!(
+        effect(Program::Tblastx, FoundWriter::Table(Some(&strand))),
+        None
+    );
+    // The subject frames: a plus-strand frame reads only the HSP's start, a minus-strand one the
+    // found query's length (`GetFrame`), where the alignment block opens (`tn.n_exact.f6frame`).
+    let frame = |program, kind, minus, compared: &dyn Fn() -> FoundMatch| {
+        writers(
+            program,
+            vec![FoundWriter::Table(Some(&spec(
+                "6 qseqid sseqid sstart sframe",
+                kind,
+            )))],
+        )
+        .generated_effect(&found, 5, (false, true, minus), compared)
+    };
+    // Without a field that opens the block NCBI writes `0` (`tn.n_exact.f6frame`).
+    let closed = spec("6 qseqid sseqid sframe frames", tn_kind);
+    assert_eq!(
+        writers(Program::Tblastn, vec![FoundWriter::Table(Some(&closed))]).generated_effect(
+            &found,
+            5,
+            (false, true, true),
+            &differs
+        ),
+        None
+    );
+    let tx_kind = crate::report::archive::options::RequestKind::Tblastx;
+    assert_eq!(frame(Program::Tblastn, tn_kind, false, &differs), None);
+    assert_eq!(
+        frame(Program::Tblastn, tn_kind, true, &differs),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(frame(Program::Tblastx, tx_kind, false, &differs), None);
+    assert_eq!(
+        frame(Program::Tblastx, tx_kind, true, &differs),
+        Some(TABLE_EFFECT)
+    );
+    assert_eq!(frame(Program::Tblastx, tx_kind, true, &same), None);
+    // The first report that differs names the effect; psiblast's rounds that make a PSSM differ
+    // in every format (`it2.ps.qid`).
+    let both = writers(
+        Program::Blastp,
+        vec![FoundWriter::Annots, FoundWriter::Structured],
+    );
+    assert_eq!(
+        both.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(XML_EFFECT)
+    );
+    let rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Annots],
+        search_reads: SearchReads::Psiblast,
+    };
+    assert_eq!(
+        rounds.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(SEARCH_EFFECT)
+    );
+    let delta_rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Annots],
+        search_reads: SearchReads::Deltablast,
+    };
+    assert_eq!(
+        delta_rounds.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(DELTA_SEARCH_EFFECT)
+    );
+    assert_eq!(
+        delta_rounds.generated_effect(&found, 1, (false, true, false), &aligned),
+        None
+    );
+    assert!(!delta_rounds.shows_shown());
+    // The PSSM reads the found query's letters over the HSPs only (`ps1.ptail.save`).
+    assert_eq!(
+        rounds.generated_effect(&found, 1, (false, true, false), &aligned),
+        None
+    );
+    // A report that differs comes first: NCBI writes the round's report before its next PSSM
+    // (review 2 of X7-1, S4).
+    let reported = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Structured],
+        search_reads: SearchReads::Psiblast,
+    };
+    assert_eq!(
+        reported.generated_effect(&found, 1, (false, true, false), &differs),
+        Some(XML_EFFECT)
+    );
+    assert!(!rounds.shows_shown());
+    // KB-12's substitution of a `-parse_deflines` id: the tables of ids and the Seq-annots.
+    assert!(writers(
+        Program::Blastn,
+        vec![FoundWriter::Table(Some(&ids)), FoundWriter::Annots]
+    )
+    .shows_shown());
+    assert!(!writers(
+        Program::Blastn,
+        vec![FoundWriter::Sam {
+            target_letters: false
+        }]
+    )
+    .shows_shown());
+}
+
+#[test]
+fn a_generated_number_is_a_local_query_id_in_any_case() {
+    let number =
+        |text: &str| crate::blastinput::query_batch::generated_number(&believed(text).ids[0]);
+    assert_eq!(number("lcl|Query_1"), Some(1));
+    assert_eq!(number("lcl|query_27"), Some(27));
+    assert_eq!(number("lcl|QUERY_3"), Some(3));
+    assert_eq!(number("lcl|Query_01"), None);
+    assert_eq!(number("lcl|Query_"), None);
+    assert_eq!(number("lcl|Query_1a"), None);
+    assert_eq!(number("lcl|Subject_1"), None);
+    assert_eq!(number("ref|NP_1.1|"), None);
+}
+
+#[test]
+fn the_generated_ids_of_a_batch_find_a_local_id_of_its_queries() {
+    use crate::blastinput::query_batch::{GeneratedQueries, QueryScope};
+    let make = || QueryScope::of_generated_ids(["Query_1", "Query_2"]);
+    let batch = GeneratedQueries::new(&make, None);
+    assert!(batch.finds(&subject("lcl|Query_2")));
+    assert!(batch.finds(&subject("lcl|query_1")));
+    assert!(!batch.finds(&subject("lcl|Query_3")));
+    assert!(!batch.finds(&subject("gi|5|ref|NP_1.1|")));
+    // Outfmt 5 with records not read yet: their numbers (`b1.bp.q2x.f5`).
+    let kept = GeneratedQueries::new(&make, Some(3..5));
+    assert!(kept.finds(&subject("lcl|Query_4")));
+    assert!(!kept.finds(&subject("lcl|Query_5")));
+    // The found query's own spelling (review 2 of X7-1, B1): the reports show `Query_1` for a
+    // sequence `lcl|query_1`.
+    assert!(batch.spells(&subject("lcl|Query_2")));
+    assert!(!batch.spells(&subject("lcl|query_1")));
+    assert!(!batch.spells(&subject("lcl|QUERY_2")));
+    assert!(kept.spells(&subject("lcl|Query_4")));
+    assert!(!kept.spells(&subject("lcl|query_4")));
+}
+
+/// `compare_found`: a query record has the database sequence's length where it is as long, and
+/// its letters over the HSPs where its letters there (upper-cased, as NCBI's reader keeps them)
+/// are the sequence's; a protein's `X` is a letter as any other (a `>?` gap line's too, probe
+/// `x71/fix3/gap`), and a range past the record's end is not (`tests/non_utf8_names` R3_7 and
+/// R7: `q` against its copy `lcl|Query_1` of `q1_sq1`; `x71/fix2/ev2` `bp.tail`, `tx.tail`).
+#[test]
+fn a_query_record_has_the_database_sequence_letters_over_the_hsps() {
+    use crate::seqdb::{SeqDb, SeqType};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let protein = SeqDb::open(dir.join("q1_sq1").to_str().unwrap(), SeqType::Protein).unwrap();
+    let q = b"MVLSPADKTNVKAAWGKVGAHAGEYGAEALERMFLSFPTTKTYFPHFDLSHGSAQVKGHGKKVADALTNAWAHVDDMPNALSA\
+LSDLHAHKLRVDPVNFKLLSHCLLVTLAAHLPAEFTPAVHASLDKFLASVSTVLTSKYR";
+    let whole = [0..q.len()];
+    let both = FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    assert_eq!(compare_found(q, q.len(), &protein, 0, &whole), both);
+    assert_eq!(
+        compare_found(&q.to_ascii_lowercase(), q.len(), &protein, 0, &whole),
+        both
+    );
+    // A record cut at its start: neither the length nor the letters over the whole sequence; its
+    // letters over a range that it shares at the same place would be, here they are shifted.
+    assert_eq!(
+        compare_found(&q[1..], q.len() - 1, &protein, 0, &whole),
+        FoundMatch {
+            length: false,
+            aligned: false,
+            unstraddled: false,
+        }
+    );
+    // A record that ends early: its letters over the HSPs before its end are the sequence's.
+    assert_eq!(
+        compare_found(&q[..100], 100, &protein, 0, &[3..40, 50..100]),
+        FoundMatch {
+            length: false,
+            aligned: true,
+            unstraddled: true,
+        }
+    );
+    let past = compare_found(&q[..100], 100, &protein, 0, &[50..101]);
+    assert!(!past.aligned && !past.unstraddled);
+    // A range wholly past the record's end reads gaps (`tx.tail.f6`) but straddles nothing.
+    let beyond = compare_found(&q[..100], 100, &protein, 0, &[110..120]);
+    assert!(!beyond.aligned && beyond.unstraddled);
+    assert!(!compare_found(q, q.len(), &protein, 1, &whole).aligned);
+    // A record whose letters the caller dropped (BLASTN's `x_query_drop`) has the sequence's
+    // length, and no letters over any HSP.
+    assert_eq!(
+        compare_found(&[], q.len(), &protein, 0, &whole),
+        FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }
+    );
+    // An `X` where the sequence has another letter differs there only; where both have `X` it is
+    // the sequence's (`compare_found_letters`; review 2 of X7-1, S1: `bp.x.f6`).
+    let mut with_x = q.to_vec();
+    with_x[10] = b'X';
+    assert!(!compare_found(&with_x, with_x.len(), &protein, 0, &[5..20]).aligned);
+    assert!(compare_found(&with_x, with_x.len(), &protein, 0, &[20..60]).aligned);
+    assert!(compare_found_letters(&with_x, with_x.len(), Some(&with_x), &whole).aligned);
+    assert_eq!(
+        compare_found_letters(q, q.len(), None, &whole),
+        FoundMatch::default()
+    );
+    let nucleotide =
+        SeqDb::open(dir.join("of1/bnqid").to_str().unwrap(), SeqType::Nucleotide).unwrap();
+    let copy = std::fs::read(dir.join("of1/bnqid.fa")).unwrap();
+    let first: Vec<u8> = copy
+        .split(|&byte| byte == b'>')
+        .nth(1)
+        .unwrap()
+        .split(|&byte| byte == b'\n')
+        .skip(1)
+        .flatten()
+        .copied()
+        .collect();
+    assert_eq!(
+        compare_found(&first, first.len(), &nucleotide, 0, &[0..first.len()]),
+        both
+    );
+    assert_eq!(
+        compare_found(
+            &first[..first.len() - 1],
+            first.len() - 1,
+            &nucleotide,
+            0,
+            &[0..10]
+        ),
+        FoundMatch {
+            length: false,
+            aligned: true,
+            unstraddled: true,
+        }
+    );
+    // Length-only comparison (`found_length` + `compare_found_length`) matches `compare_found`'s
+    // `length` and `unstraddled` without decoding sequence letters.
+    assert_eq!(
+        compare_found_length(q.len(), found_length(&protein, 0), &whole),
+        FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }
+    );
+    assert_eq!(
+        compare_found_length(100, found_length(&protein, 0), &[50..101]),
+        FoundMatch {
+            length: false,
+            aligned: false,
+            unstraddled: false,
+        }
+    );
+    assert_eq!(
+        compare_found_length(first.len(), found_length(&nucleotide, 0), &[0..first.len()]),
+        FoundMatch {
+            length: true,
+            aligned: false,
+            unstraddled: true,
+        }
+    );
+    assert_eq!(
+        compare_found_length(q.len(), None, &whole),
+        FoundMatch::default()
+    );
+}
+
+#[test]
+fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
+    use crate::blastinput::app::Program;
+    let spec = |text: &str| {
+        let choice = crate::blastinput::app::parse_formatting_string(text).unwrap();
+        crate::report::tabular::TabularSpec::of_app(
+            crate::blastinput::app::ReportFormat::from_number(choice.number).unwrap(),
+            &choice,
+            crate::report::archive::options::RequestKind::Blastp,
+        )
+        .unwrap()
+    };
+    let writers = |program, writers| FoundWriters {
+        program,
+        writers,
+        search_reads: SearchReads::None,
+    };
+    let slen = spec("6 qseqid sseqid slen");
+    let sframe = spec("6 qseqid sseqid sframe");
+    let sseq = spec("6 qseqid sseqid sseq");
+    assert!(
+        !writers(Program::Blastp, vec![FoundWriter::Table(Some(&slen))]).needs_found_letters(1)
+    );
+    assert!(
+        !writers(Program::Tblastx, vec![FoundWriter::Table(Some(&sframe))]).needs_found_letters(1)
+    );
+    assert!(!writers(
+        Program::Blastn,
+        vec![FoundWriter::Sam {
+            target_letters: false
+        }]
+    )
+    .needs_found_letters(1));
+    assert!(writers(
+        Program::Blastn,
+        vec![FoundWriter::Sam {
+            target_letters: true
+        }]
+    )
+    .needs_found_letters(1));
+    assert!(writers(Program::Blastp, vec![FoundWriter::Table(Some(&sseq))]).needs_found_letters(1));
+    assert!(writers(Program::Blastp, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(!writers(Program::Blastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(!writers(Program::Blastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(writers(Program::Tblastn, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    assert!(writers(Program::Tblastx, vec![FoundWriter::Table(None)]).needs_found_letters(1));
+    let rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Table(Some(&slen))],
+        search_reads: SearchReads::Psiblast,
+    };
+    assert!(rounds.needs_found_letters(1));
+    let delta_rounds = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Table(Some(&slen))],
+        search_reads: SearchReads::Deltablast,
+    };
+    assert!(delta_rounds.needs_found_letters(1));
 }

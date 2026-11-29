@@ -803,6 +803,8 @@ OUT_PSSM_NAMES = [
     "/proc/1/cwd/x.asn", "/proc/1/exe/x.asn", "/proc/1/root/x.asn", "/proc/1/task/1/cwd/x.asn", "/proc/tty/driver/x.asn",
     "/proc/sys/kernel/hostname", "/proc/net/dev", "/proc/self/net/dev", "nodir/" + "a" * 256, "a" * 256 + "/",
     "/root/" + "a" * 256, "q1b_gi.faa/" + "a" * 256, "/proc/" + "a" * 256,
+    # Names that procfs does not have below its folders, and the namespaces of the run and of another process.
+    "/proc/sys/kernel/x.asn", "/proc/self/net/x.asn", "/proc/self/map_files/x.asn", "/proc/self/ns/net", "/proc/1/ns/net",
 ]
 
 

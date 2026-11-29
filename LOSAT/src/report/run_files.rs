@@ -1687,6 +1687,9 @@ pub(crate) enum OpenFailure {
     NameTooLong,
     /// `ELOOP`: more links than the system follows.
     TooManyLinks,
+    /// `EPERM`: a namespace of the run's process (`/proc/self/ns/net`), which the system does not
+    /// open for writing.
+    NotPermitted,
 }
 
 impl OpenFailure {
@@ -1701,6 +1704,7 @@ impl OpenFailure {
             OpenFailure::IsADirectory => 21,
             OpenFailure::NameTooLong => 36,
             OpenFailure::TooManyLinks => 40,
+            OpenFailure::NotPermitted => 1,
         })
     }
 }
@@ -2231,15 +2235,15 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     if within(&path, b"/proc") {
         // Procfs makes no file: a name that it does not have fails at its lookup (`ENOENT`), before
         // the system checks the create; a file that the user does not write is `EACCES`.
-        return if is_procfs_file(&path) {
-            OutputName::Special
-        } else {
-            OutputName::Unopened(match procfs_entry(&path) {
-                ProcEntry::Directory => OpenFailure::IsADirectory,
-                ProcEntry::File => OpenFailure::PermissionDenied,
-                ProcEntry::Missing => OpenFailure::NotFound,
-                ProcEntry::Unlisted => OpenFailure::PermissionDenied,
-            })
+        return match procfs_entry(&path) {
+            _ if is_procfs_file(&path) => OutputName::Special,
+            ProcEntry::Writable => OutputName::Special,
+            ProcEntry::Directory => OutputName::Unopened(OpenFailure::IsADirectory),
+            ProcEntry::File | ProcEntry::Uncreated => {
+                OutputName::Unopened(OpenFailure::PermissionDenied)
+            }
+            ProcEntry::Namespace => OutputName::Unopened(OpenFailure::NotPermitted),
+            ProcEntry::Missing => OutputName::Unopened(OpenFailure::NotFound),
         };
     }
     if path == b"/dev/full" {
@@ -2479,8 +2483,8 @@ const CLOSED_DIRECTORIES: [&[u8]; 39] = [
 const CLOSED_PROCESS_ENTRIES: [&[u8]; 5] = [b"cwd", b"exe", b"fd", b"map_files", b"root"];
 
 /// Whether a user looks up names in `directory`, a path without links (`Walk`): not in
-/// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES`, where the system
-/// refuses (`EACCES`), whatever the name (`.` and `..` too).
+/// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES` or links to its
+/// namespaces, where the system refuses (`EACCES`), whatever the name (`.` and `..` too).
 fn searchable(directory: &[u8]) -> bool {
     let number = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
     let closed_entry = directory.strip_prefix(b"/proc/").is_some_and(|entry| {
@@ -2495,6 +2499,15 @@ fn searchable(directory: &[u8]) -> bool {
                     && *task == b"task"
                     && number(tid)
                     && CLOSED_PROCESS_ENTRIES.contains(closed)
+            }
+            // Another process's links to its namespaces (`PROCFS_HOST`'s `n`), which only its
+            // user follows.
+            [pid, b"ns", link] => number(pid) && procfs_listed(b"ns", link) == Some(b'n'),
+            [pid, task, tid, b"ns", link] => {
+                number(pid)
+                    && *task == b"task"
+                    && number(tid)
+                    && procfs_listed(b"ns", link) == Some(b'n')
             }
             _ => false,
         }
@@ -2574,6 +2587,8 @@ const THREAD_FILES: [&[u8]; 15] = [
 /// and `/proc/<pid>`), of a thread (`THREAD` and `/proc/<pid>/task/<tid>`) and of their `attr`.
 /// The links `cwd`, `exe` and `root` are listed as files: the model's user does not follow those
 /// of another process (`CLOSED_PROCESS_ENTRIES`), and those of `SELF` are `LINKS` but `exe`.
+/// The entries below the directories of `/proc` and below a process's `net` and `ns` are
+/// `PROCFS_HOST`'s.
 const PROC_DIRECTORIES: [&[u8]; 9] = [
     b"acpi", b"bus", b"driver", b"fs", b"irq", b"net", b"sys", b"sysvipc", b"tty",
 ];
@@ -2727,25 +2742,69 @@ const ATTR_ENTRIES: [&[u8]; 6] = [
     b"sockcreate",
 ];
 
+/// The entries of procfs below the directories of `/proc` (`PROC_DIRECTORIES`) and below a
+/// process's `net` and `ns` (`net/...`, `ns/...`), measured as the model's user on the model's
+/// host by scripts/procfs_host_table.py (line WQA D34 review r2, 2026-11-29): one row
+/// `<class> <path below /proc>` each, the class `d` a directory, `m` a directory of another file
+/// system (`binfmt_misc`), `f` a file or a link to one that the user's open for writing refuses
+/// (`EACCES`), `n` a link to a namespace (`EPERM`), `w` a file that the user opens for writing.
+const PROCFS_HOST: &str = include_str!("procfs_host.txt");
+
+/// The class of `PROCFS_HOST`'s row for `name` in `folder` (`sys/kernel`, `hostname`), or `None`
+/// where the model's host has no such entry.
+fn procfs_listed(folder: &[u8], name: &[u8]) -> Option<u8> {
+    PROCFS_HOST.lines().find_map(|row| {
+        let (class, path) = row.split_once(' ')?;
+        let path = path.as_bytes();
+        let named = path.len() == folder.len() + 1 + name.len()
+            && path.starts_with(folder)
+            && path[folder.len()] == b'/'
+            && path.ends_with(name);
+        named.then(|| class.as_bytes()[0])
+    })
+}
+
+/// Whether procfs looks names up in `folder`, a path without links: a folder of `/proc`, but the
+/// directories of another file system mounted there (`PROCFS_HOST`'s `m`) and the folders below
+/// them.
+fn in_procfs(folder: &[u8]) -> bool {
+    within(folder, b"/proc")
+        && !PROCFS_HOST.lines().any(|row| {
+            row.strip_prefix("m ").is_some_and(|mount| {
+                within(folder, &[b"/proc/".as_slice(), mount.as_bytes()].concat())
+            })
+        })
+}
+
 /// What procfs has at `path`, a path without links in `/proc` (`output_name`,
 /// `procfs_folder_failure`).
 #[derive(Debug, PartialEq, Eq)]
 enum ProcEntry {
-    /// A directory: `/proc`, a process (`/proc/<pid>`, `SELF`) or a thread of it, or a directory
-    /// of their lists (`PROC_DIRECTORIES`, `PROCESS_DIRECTORIES`, `TASK_DIRECTORIES`).
+    /// A directory: `/proc`, a process (`/proc/<pid>`, `SELF`) or a thread of it, a directory of
+    /// their lists (`PROC_DIRECTORIES`, `PROCESS_DIRECTORIES`, `TASK_DIRECTORIES`) or of
+    /// `PROCFS_HOST`.
     Directory,
     /// Another entry of those lists (`PROC_ENTRIES`, `PROCESS_ENTRIES`, `TASK_ENTRIES`,
-    /// `ATTR_ENTRIES`), and the descriptors of the standard streams (`fd/0` to `fd/2`, also in
-    /// `fdinfo`): no directory.
+    /// `ATTR_ENTRIES`, `PROCFS_HOST`'s `f`), another process's link to a namespace, and the
+    /// descriptors of the standard streams (`fd/0` to `fd/2`, also in `fdinfo`): no directory,
+    /// whose open for writing the system refuses (`EACCES`).
     File,
-    /// A name of a listed directory that procfs does not have there (`/proc/x.asn`,
-    /// `/proc/self/nonexistent`, `/proc/self/fd/3`: the run's only descriptors are the standard
-    /// streams'), whose lookup fails (`ENOENT`).
+    /// A file that the user opens for writing (`PROCFS_HOST`'s `w`:
+    /// `/proc/sys/kernel/ns_last_pid`).
+    Writable,
+    /// A link of the run's process to its namespace (`PROCFS_HOST`'s `n`: `/proc/self/ns/net`),
+    /// whose open for writing the system refuses (`EPERM`).
+    Namespace,
+    /// A name that procfs does not have (`/proc/x.asn`, `/proc/self/nonexistent`,
+    /// `/proc/sys/kernel/x.asn`, `/proc/self/fd/3`: the run's only descriptors are the standard
+    /// streams'; `/proc/self/map_files/x`: the run's mappings, named by their addresses, are not
+    /// the model's), whose lookup fails (`ENOENT`) whether or not the user may make it.
     Missing,
-    /// A name in a directory of procfs whose entries the model does not list (`/proc/sys/kernel`,
-    /// `/proc/self/net`): taken as one that the user does not write or search (`EACCES`), as a
-    /// folder of root's that the model does not list (`folder_failure`).
-    Unlisted,
+    /// A name that a directory of another file system mounted in procfs does not have
+    /// (`/proc/sys/fs/binfmt_misc/x`): its lookup finds no entry, so a folder of that name is not
+    /// found (`ENOENT`) and the create of the name is refused (`EACCES`), as in a directory of
+    /// root's.
+    Uncreated,
 }
 
 /// What procfs has at `path` (`ProcEntry`), a path without links in `/proc`.
@@ -2775,6 +2834,22 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
             ProcEntry::Missing
         }
     };
+    // `PROCFS_HOST`'s entry at `parts` (`sys`, `kernel`, `hostname`; `net`, `dev`), of another
+    // process where `other`, whose links to its namespaces the user does not follow (`EACCES`).
+    let listed = |parts: &[&[u8]], other: bool| {
+        let Some((name, folder)) = parts.split_last() else {
+            return ProcEntry::Missing;
+        };
+        let folder = folder.join(b"/".as_slice());
+        match procfs_listed(&folder, name) {
+            Some(b'd' | b'm') => ProcEntry::Directory,
+            Some(b'w') => ProcEntry::Writable,
+            Some(b'n') if !other => ProcEntry::Namespace,
+            Some(_) => ProcEntry::File,
+            None if in_procfs(&[b"/proc/".as_slice(), &folder].concat()) => ProcEntry::Missing,
+            None => ProcEntry::Uncreated,
+        }
+    };
     match parts.as_slice() {
         [] => ProcEntry::Directory,
         [name] if id(name) => ProcEntry::Directory,
@@ -2794,27 +2869,34 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
         [pid, b"task", tid, b"fd" | b"fdinfo", number] if id(pid) && id(tid) => stream(number),
         [pid, b"attr", name] if id(pid) => of(&[], &ATTR_ENTRIES, name),
         [pid, b"task", tid, b"attr", name] if id(pid) && id(tid) => of(&[], &ATTR_ENTRIES, name),
-        _ => ProcEntry::Unlisted,
+        [folder, ..] if PROC_DIRECTORIES.contains(folder) => listed(&parts, false),
+        [pid, b"net" | b"ns", ..] if id(pid) => listed(&parts[1..], *pid != b"\0"),
+        [pid, b"task", tid, b"net" | b"ns", ..] if id(pid) && id(tid) => {
+            listed(&parts[3..], *pid != b"\0")
+        }
+        // Below a file, or a name of a directory whose names procfs does not have.
+        _ => ProcEntry::Missing,
     }
 }
 
-/// Why a name in `folder`, a path without links in `/proc`, does not open (`output_name`): procfs
-/// looks each component up, so a name that it does not have is not found (`ProcEntry::Missing`:
-/// `ENOENT`); the system then follows or searches it, which a folder that the user cannot search
-/// refuses (`searchable`: `EACCES`, also another process's `cwd`, `exe` and `root` links), and a
-/// file on the way is no folder (`ENOTDIR`: `/proc/cpuinfo/x`). A name in a directory whose entries
-/// the model does not list (`ProcEntry::Unlisted`: `/proc/tty/driver`, `/proc/sys/kernel/x`) is
-/// refused (`EACCES`). `None` where `folder` is a directory of procfs.
+/// Why a name in `folder`, a path without links in `/proc`, does not open (`output_name`): the
+/// system looks each component up in a folder that it searched, so a name that the folder does not
+/// have is not found (`ProcEntry::Missing`, `ProcEntry::Uncreated`: `ENOENT`,
+/// `/proc/sys/kernel/x/y`); it then follows or searches the entry, which one that the user cannot
+/// search or follow refuses (`searchable`: `EACCES`, `/proc/tty/driver/x`, another process's
+/// `cwd`, `exe` and `root` links), and a file on the way is no folder (`ENOTDIR`:
+/// `/proc/cpuinfo/x`). `None` where `folder` is a directory of procfs.
 fn procfs_folder_failure(folder: &[u8]) -> Option<OpenFailure> {
     let mut end = b"/proc".len();
     loop {
         let prefix = &folder[..end];
         match procfs_entry(prefix) {
-            ProcEntry::Missing => return Some(OpenFailure::NotFound),
-            ProcEntry::Unlisted => return Some(OpenFailure::PermissionDenied),
+            ProcEntry::Missing | ProcEntry::Uncreated => return Some(OpenFailure::NotFound),
             _ if !searchable(prefix) => return Some(OpenFailure::PermissionDenied),
-            ProcEntry::File => return Some(OpenFailure::NotADirectory),
             ProcEntry::Directory => {}
+            ProcEntry::File | ProcEntry::Writable | ProcEntry::Namespace => {
+                return Some(OpenFailure::NotADirectory)
+            }
         }
         if end == folder.len() {
             return None;
@@ -3007,7 +3089,7 @@ impl<'a> Walk<'a> {
         // The file system that looks the component up refuses one longer than `NAME_MAX`
         // (`ENAMETOOLONG`), after the search check of its folder and before it knows whether the
         // name is there; procfs's lookups take any length and find no such name.
-        if part.len() > NAME_MAX && !within(self.path(), b"/proc") {
+        if part.len() > NAME_MAX && !in_procfs(self.path()) {
             self.refusal = Some(OpenFailure::NameTooLong);
             return;
         }

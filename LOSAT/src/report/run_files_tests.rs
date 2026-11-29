@@ -1002,23 +1002,62 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/thread-self/x", unopened(NotFound)),
         ("/proc/1/x.asn", unopened(NotFound)),
         ("/proc/1/task/1/x", unopened(NotFound)),
-        // A name in a folder of procfs whose entries the model does not list is refused, as the
-        // command line refuses one that procfs has there (`/proc/sys/kernel/hostname`,
-        // `/proc/net/dev`); for one that procfs does not have, the command line says `ENOENT`
-        // (a known limit; line WQA D34 review r2, M1).
-        ("/proc/sys/x.asn", unopened(PermissionDenied)),
-        ("/proc/sys/kernel/x", unopened(PermissionDenied)),
-        ("/proc/self/net/x", unopened(PermissionDenied)),
+        // Below the directories of `/proc` and a process's `net` and `ns` (`PROCFS_HOST`): a name
+        // that procfs does not have is not found, one that it has and the user does not write is
+        // refused, a file on the way is no folder (line WQA D34 review r2, M1).
+        ("/proc/sys/x.asn", unopened(NotFound)),
+        ("/proc/sys/kernel/x", unopened(NotFound)),
+        ("/proc/sys/kernel/x/y", unopened(NotFound)),
+        ("/proc/self/net/x", unopened(NotFound)),
+        ("/proc/net/x", unopened(NotFound)),
+        ("/proc/1/net/x", unopened(NotFound)),
+        ("/proc/1/task/1/net/x", unopened(NotFound)),
+        ("/proc/self/ns/x", unopened(NotFound)),
+        ("/proc/1/ns/x/y", unopened(NotFound)),
+        ("/proc/self/map_files/x", unopened(NotFound)),
         ("/proc/sys/kernel/hostname", unopened(PermissionDenied)),
         ("/proc/net/dev", unopened(PermissionDenied)),
         ("/proc/self/net/dev", unopened(PermissionDenied)),
+        ("/proc/1/net/dev", unopened(PermissionDenied)),
+        ("/proc/thread-self/net/dev", unopened(PermissionDenied)),
+        ("/proc/sys/kernel/hostname/y", unopened(NotADirectory)),
+        ("/proc/sys/kernel/ns_last_pid", OutputName::Special),
+        ("/proc/sys/kernel/ns_last_pid/x", unopened(NotADirectory)),
+        ("/proc/sys/kernel", unopened(IsADirectory)),
+        ("/proc/net/stat", unopened(IsADirectory)),
+        // The run's links to its namespaces open for no writing (`EPERM`); another process's are
+        // not followed (`EACCES`).
+        ("/proc/self/ns/net", unopened(NotPermitted)),
+        ("/proc/thread-self/ns/net", unopened(NotPermitted)),
+        ("/proc/self/ns/net/x", unopened(NotADirectory)),
+        ("/proc/1/ns/net", unopened(PermissionDenied)),
+        ("/proc/1/ns/net/x", unopened(PermissionDenied)),
+        ("/proc/1/task/1/ns/net", unopened(PermissionDenied)),
         // A folder that the user cannot search or follow refuses the names in it before procfs
         // tells a file from a folder: another process's links and `/proc/tty/driver` (r2, M1).
         ("/proc/1/cwd/x.asn", unopened(PermissionDenied)),
         ("/proc/1/exe/x.asn", unopened(PermissionDenied)),
         ("/proc/1/root/x.asn", unopened(PermissionDenied)),
         ("/proc/1/task/1/cwd/x.asn", unopened(PermissionDenied)),
+        ("/proc/1/map_files/x", unopened(PermissionDenied)),
         ("/proc/tty/driver/x.asn", unopened(PermissionDenied)),
+        ("/proc/tty/driver/x/y", unopened(PermissionDenied)),
+        ("/proc/tty/driver", unopened(IsADirectory)),
+        // Another file system in procfs (`binfmt_misc`) refuses the create of a name that it does
+        // not have, finds no folder of that name and takes no name longer than `NAME_MAX`.
+        ("/proc/sys/fs/binfmt_misc/x", unopened(PermissionDenied)),
+        (
+            "/proc/sys/fs/binfmt_misc/status",
+            unopened(PermissionDenied),
+        ),
+        ("/proc/sys/fs/binfmt_misc/x/y", unopened(NotFound)),
+        ("/proc/sys/fs/binfmt_misc/status/x", unopened(NotADirectory)),
+        (
+            format!("/proc/sys/fs/binfmt_misc/{long}").as_str(),
+            unopened(NameTooLong),
+        ),
+        (format!("/proc/sys/{long}").as_str(), unopened(NotFound)),
+        (format!("/proc/sys/{long}/x").as_str(), unopened(NotFound)),
         ("/proc/cpuinfo", unopened(PermissionDenied)),
         ("/proc/self/environ", unopened(PermissionDenied)),
         ("/proc/self/fdinfo/0", unopened(PermissionDenied)),

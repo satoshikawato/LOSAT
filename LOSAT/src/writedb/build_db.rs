@@ -905,6 +905,7 @@ impl<'a> BuildDatabase<'a> {
                     // membership bits or leaf taxids given).
                     let mut headers = deflines::extract_bioseq_deflines(&bioseq, &mut *warn);
                     self.output_db.post_extracted_deflines(&headers);
+                    self.post_extracted(&mut *warn)?;
                     self.taxids.fix_tax_id(&mut headers);
                     if let Some(fix) = bioseq.delta_fix.take() {
                         self.delta_fix(fix, &mut bioseq, &mut *warn)?;
@@ -929,6 +930,7 @@ impl<'a> BuildDatabase<'a> {
                     // The definition line without `-parse_seqids` gets the global taxid
                     // of `-taxid` (or 0); `-taxid_map` requires `-parse_seqids`.
                     self.output_db.extract_bioseq_deflines(&bioseq);
+                    self.post_extracted(&mut *warn)?;
                     if let Some(fix) = bioseq.delta_fix.take() {
                         self.delta_fix(fix, &mut bioseq, &mut *warn)?;
                     }
@@ -952,8 +954,8 @@ impl<'a> BuildDatabase<'a> {
                     }
                 }
             }
-            // The serializer posts its diagnostics while the sequence is
-            // added, before the reader reads (and warns about) the next
+            // The serializer's posts of the publication of the sequence before this one
+            // (`AddSequence`'s `x_Publish`), before the reader reads (and warns about) the next
             // record; both go to the standard error stream in that order.
             self.post_diagnostics(warn);
             if !added {
@@ -1129,6 +1131,7 @@ impl<'a> BuildDatabase<'a> {
                     self.extract_asn_deflines(&mut bioseq, scan_cfastareader, warn)?;
                 if !binary {
                     self.output_db.post_extracted_deflines(&headers);
+                    self.post_extracted(warn)?;
                 }
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:477,1478-1512
                 // `x_EditHeaders`: `FixTaxId`, and `s_SetDeflineLeafs` with `m_KeepLeafs` false
@@ -1536,6 +1539,18 @@ impl<'a> BuildDatabase<'a> {
         };
         self.post_diagnostics(warn);
         Err(error)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:473-485
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:158-161,887-893
+    /// The posts of `ExtractBioseqDeflines`' serialization of a sequence's definition lines, at
+    /// that point: before `AddSequence` publishes the sequence before it (`x_Publish`, which makes
+    /// the database's first files and closes a full volume). A post that meets a closed pipe ends
+    /// the run there, as SIGPIPE ends NCBI's process (`stop_at_closed_pipe`): the sequence before
+    /// it is not written.
+    fn post_extracted(&mut self, warn: Warn<'_>) -> Result<(), WriteDbError> {
+        self.post_diagnostics(warn);
+        stop_at_closed_pipe()
     }
 
     /// Hands the diagnostics that the writer posted since the last call to

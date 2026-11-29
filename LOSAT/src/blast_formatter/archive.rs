@@ -66,7 +66,7 @@ use crate::report::serial::seqalign::{
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
-use crate::seqdb::{DbList, SeqDb, SeqDbError, SeqType, TaxidList};
+use crate::seqdb::{DbList, DbUse, SeqDb, SeqDbError, SeqType, TaxidList};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
 
@@ -141,41 +141,78 @@ fn each_object(
     Ok(())
 }
 
+/// The databases that a blast_formatter run of an archive file opens, with what the options of
+/// its first search object ask of them (no NCBI counterpart; line WQA D26, the files of
+/// `-logfile` that the run reads; [`archive_databases`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct ArchiveDatabases {
+    /// The database of each database search object (`Subject::Database`, with its molecule,
+    /// `db_is_protein`), as `Run::object` takes it, each once.
+    pub(crate) databases: Vec<(Vec<u8>, SeqType)>,
+    /// The first search object's options (`archive_request`, kept for every object as
+    /// `Run::search_options`) restrict each database to a taxid list (`opened_database`).
+    taxid_list: bool,
+    /// Those options name a filtering algorithm (`db_filtering_algorithm_id` other than -1),
+    /// whose description `opened_database` reads of each database.
+    filtering: bool,
+}
+
+impl ArchiveDatabases {
+    /// What the run of `run_use` (the command line's, `log_inputs::db_use`) can open of the
+    /// files of each database: that, and what the archive's options ask
+    /// (`DbUse::note_archive_options`).
+    pub(crate) fn use_of(&self, run_use: DbUse) -> DbUse {
+        let mut db_use = run_use;
+        db_use.note_archive_options(self.taxid_list, self.filtering);
+        db_use
+    }
+}
+
 /// The databases that a blast_formatter run of the archive file `path` opens (no NCBI
-/// counterpart; line WQA D26, the files of `-logfile` that the run reads): the database of each
-/// database search object (`Subject::Database`, with its molecule, `db_is_protein`), as
-/// `Run::object` takes it, each once, up to the first object that the run stops at. Only a
-/// regular file is read, which a second reading finds as the run does: the standard input (`-`),
-/// a pipe or a device is read once, by the run, and names none here (as
+/// counterpart; line WQA D26, the files of `-logfile` that the run reads), up to the first object
+/// that the run stops at, with the options of the first search object as `Run::object` builds
+/// them (`archive_request`: none when they do not build, and the run stops there; none when they
+/// give a taxid list and a negative one, which `opened_database_checked` refuses before it opens
+/// a database). Only a regular file is read, which a second reading finds as the run does: the
+/// standard input (`-`), a pipe or a device is read once, by the run, and names none here (as
 /// `log_inputs::strategy_names` reads a strategy file). None for a file that does not open.
-pub(crate) fn archive_databases(path: &OsStr) -> Vec<(Vec<u8>, SeqType)> {
+pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
+    let mut found = ArchiveDatabases::default();
     if !std::fs::metadata(Path::new(path)).is_ok_and(|metadata| metadata.is_file()) {
-        return Vec::new();
+        return found;
     }
     let Ok(mut archive) = files::open_text_file(path) else {
-        return Vec::new();
+        return found;
     };
-    let mut databases: Vec<(Vec<u8>, SeqType)> = Vec::new();
+    let mut options_read = false;
     let _ = each_object(&mut archive, &mut |read, _| {
         let Some(search) = read.map_err(read_error)?.search.map_err(stop_error)? else {
             return Ok(());
         };
+        if !options_read {
+            options_read = true;
+            let options = archive_request(&search.request).map_err(|e| exception_error(&e))?;
+            taxid_lists_checked(&options)?;
+            found.taxid_list = is_set(&options.taxid_list);
+            found.filtering = options.db_filtering_algorithm_id.is_some_and(|id| id != -1);
+        }
         if let Subject::Database(name) = &search.request.subject {
             let seqtype = if search.request.db_is_protein() {
                 SeqType::Protein
             } else {
                 SeqType::Nucleotide
             };
-            if !databases
+            if !found
+                .databases
                 .iter()
                 .any(|(known, known_type)| known == name && *known_type == seqtype)
             {
-                databases.push((name.clone(), seqtype));
+                found.databases.push((name.clone(), seqtype));
             }
         }
         Ok(())
     });
-    databases
+    found
 }
 
 /// What the loop keeps from one archive object to the next (`CRemoteBlast`'s members, and the
@@ -1359,12 +1396,25 @@ fn opened_database_checked<'d>(
     options: &BuiltOptions,
     settings: &ApplicationSettings,
 ) -> (anyhow::Result<&'d OpenedDatabase>, Vec<u8>) {
-    let set = |list: &Option<Vec<i32>>| list.as_ref().is_some_and(|list| !list.is_empty());
-    if set(&options.taxid_list) && set(&options.negative_taxid_list) {
-        let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return (Err(NativeError::exception(&exception).into()), Vec::new());
+    if let Err(refused) = taxid_lists_checked(options) {
+        return (Err(refused), Vec::new());
     }
     opened_database(opened, name, protein, options, settings)
+}
+
+/// Whether the taxid list `list` of a request's options is given and not empty.
+fn is_set(list: &Option<Vec<i32>>) -> bool {
+    list.as_ref().is_some_and(|list| !list.is_empty())
+}
+
+/// `CSearchDatabase::SetNegativeGiList`'s refusal of options that give a taxid list and a
+/// negative one, before any database is opened.
+fn taxid_lists_checked(options: &BuiltOptions) -> anyhow::Result<()> {
+    if is_set(&options.taxid_list) && is_set(&options.negative_taxid_list) {
+        let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
+        return Err(NativeError::exception(&exception).into());
+    }
+    Ok(())
 }
 
 /// Where `CSearchDatabase::SetNegativeGiList` throws.

@@ -102,6 +102,16 @@ impl FormatSpec {
         self.need_seq
     }
 
+    /// Whether a specifier writes the hash of the letters (`%h`), which reads them.
+    pub fn hashes_letters(&self) -> bool {
+        self.need_hash
+    }
+
+    /// Whether a specifier writes the length of the sequence (`%l`).
+    pub fn writes_lengths(&self) -> bool {
+        self.types.contains(&b'l')
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
     /// Writes the lines of sequence `oid` to `out`: one per definition line (the one of
     /// `target` alone with `-target_only`), or one line when no specifier reads them. The

@@ -6,9 +6,11 @@
   longer refuses the MegaBLAST index files of a search without `-use_index true` (or without a
   strategy's forced MegaBLAST index), the copy of an `OIDLIST` file beside the first volume when the
   file the alias names exists, or GI-mask data files that the run does not read. A database's files
-  that a run cannot open are no longer refused on the command line either: the GI-mask files, the GI
-  index and the mask columns of a search without `-db_soft_mask` / `-db_hard_mask` (and of
-  `-filtering_db` or `deltablast`'s `-rpsdb`), the LMDB lookup files of a search without a seqid
+  that a run cannot open are no longer refused on the command line either: the masks of a search
+  without `-db_soft_mask` / `-db_hard_mask` (and of `-filtering_db` or `deltablast`'s `-rpsdb`),
+  which are the GI-mask files and each volume's `.nog` for a database whose alias files name GI
+  masks and the mask column files for any other database (a search always reads the GI index
+  `.nni` / `.nnd`), the LMDB lookup files of a search without a seqid
   list or taxonomy option, the IPG index without `-ipglist`, the RPS files of every search but
   `rpsblast`, `rpstblastn` and `deltablast`'s `-rpsdb`, the LMDB names of a version 4 volume; for
   `dustmasker`, `segmasker`, `windowmasker`, `makembindex` and a `makeblastdb -input_type blastdb`
@@ -17,6 +19,11 @@
   `makeblastdb` and `makembindex -db_mask`, which read them. Now refused: the LMDB file that a
   version 5 volume's index file names (`big.ndb` for `-db big.00` of a database split by
   `-max_file_sz`), the files of the databases that a `blast_formatter -archive` file names, and the
-  RPS and CDD delta files with `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`). LOSAT Web
+  RPS and CDD delta files with `blastdbcheck -cdd_delta` (and `deltablast`'s `-rpsdb`).
+  `blastdbcmd`, `blastdb_aliastool`, `blastdbcheck` and `blast_formatter` refuse the files of a
+  database that their options read: `blastdbcmd` by its mode, `-outfmt` and
+  `-mask_sequence_with`, `blastdb_aliastool` the lookups of its id lists, `blastdbcheck` the
+  sequences and, without `-no_isam`, their id lookups, `blast_formatter` the sequences for the
+  formats that show them and the masks and taxonomy files that the archive's options ask for. LOSAT Web
   now refuses the same files as the command line, from the same function, and a volume's component
   files.

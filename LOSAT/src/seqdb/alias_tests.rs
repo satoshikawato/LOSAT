@@ -623,26 +623,37 @@ fn database_files_follow_what_the_run_asks_for() {
     ] {
         assert!(!has(&plain, name), "{name} in {plain:?}");
     }
-    // A mask option: the GI masks, the GI index, and each volume's columns (the data files only
-    // where the column's index file exists).
+    // A mask option (R-D26r3 M1, traced): the masks of a database whose alias files name GI
+    // masks are those GI-mask files and the GI of each OID (`.nog`), never its volumes' columns;
+    // the masks of any other database are its volumes' columns (the data files only where the
+    // column's index file exists), never the `.nog`.
     for option in ["db_soft_mask", "db_hard_mask"] {
         let masked = files(b"m", SeqType::Nucleotide, with(option));
-        for name in [
-            "mk.gni", "mk.gno", "v.nog", "v.naa", "v.nab", "v.nac", "v.nba", "v.nza",
-        ] {
+        for name in ["mk.gni", "mk.gno", "v.nog"] {
             assert!(has(&masked, name), "{option}: {name} in {masked:?}");
         }
-        for name in ["v.nbb", "v.nbc", "v.npi", "v.nos"] {
+        for name in ["v.naa", "v.nab", "v.nba", "v.nbb", "v.npi", "v.nos"] {
             assert!(!has(&masked, name), "{option}: {name} in {masked:?}");
+        }
+        let columns = files(b"v", SeqType::Nucleotide, with(option));
+        for name in ["v.naa", "v.nab", "v.nac", "v.nba", "v.nza"] {
+            assert!(has(&columns, name), "{option}: {name} in {columns:?}");
+        }
+        for name in ["v.nbb", "v.nbc", "v.nog", "mk.gni", "v.npi", "v.nos"] {
+            assert!(!has(&columns, name), "{option}: {name} in {columns:?}");
         }
     }
     // An imported search strategy may hold any of the options, so it asks for all of them.
     let imported = files(b"m", SeqType::Nucleotide, with("import_search_strategy"));
-    for name in [
-        "mk.gni", "v.nog", "v.naa", "v.nnd", "v.nos", "v.nto", "v.nti",
-    ] {
+    for name in ["mk.gni", "v.nog", "v.nnd", "v.nos", "v.nto", "v.nti"] {
         assert!(has(&imported, name), "{name} in {imported:?}");
     }
+    assert!(!has(&imported, "v.naa"), "{imported:?}");
+    let imported = files(b"v", SeqType::Nucleotide, with("import_search_strategy"));
+    assert!(
+        has(&imported, "v.naa") && !has(&imported, "v.nog"),
+        "{imported:?}"
+    );
     // An id list or a taxonomy filter: the lookup files of its kind, not the masks nor the
     // lookup files of another kind.
     for (option, asked, others) in [
@@ -767,14 +778,294 @@ fn database_files_follow_what_the_run_asks_for() {
     for name in ["w.psi", "w.psd", "w.pog", "w.rps"] {
         assert!(!has(&segmasker, name), "{name} in {segmasker:?}");
     }
-    // A tool that looks the database up by its options may open all of them, but not the RPS
-    // files.
-    assert_eq!(DbUse::of_program("blastdbcmd"), DbUse::TOOL);
+    // A tool that none of the others is may open all of them, but not the RPS files.
     let tool = files(b"m", SeqType::Nucleotide, DbUse::TOOL);
     for name in [
         "v.nsi", "v.nog", "v.naa", "v.nnd", "v.nos", "v.nhd", "v.njs", "mk.gni", "m.njs",
     ] {
         assert!(has(&tool, name), "{name} in {tool:?}");
+    }
+}
+
+#[test]
+fn each_tool_reads_what_its_options_ask_for() {
+    // R-D26r3 M1 (line WQA D26): the tools that look a database up by their options open what
+    // their options ask for, as traced (fix-d26/i26g/t1-t4), read by `log_inputs::db_use`.
+    use super::database_lookup_files;
+    let dir = crate::utils::test_dir::TempDir::unique("losat-d26-tools");
+    for ext in ["nin", "nhr", "nsq", "naa"] {
+        std::fs::write(dir.join(format!("v.{ext}")), b"x").unwrap();
+    }
+    for ext in ["pin", "phr", "psq"] {
+        std::fs::write(dir.join(format!("w.{ext}")), b"x").unwrap();
+    }
+    std::fs::write(
+        dir.join("m.nal"),
+        format!("TITLE m\nDBLIST v\nMASKLIST {}\n", dir.join("mk").display()),
+    )
+    .unwrap();
+    let files = |name: &[u8], seqtype: SeqType, db_use: DbUse| -> Vec<String> {
+        let base = dir.as_os_str().as_encoded_bytes();
+        let name = [base, b"/", name].concat();
+        database_lookup_files(&name, seqtype, Some(base), db_use)
+            .iter()
+            .map(|file| {
+                let file = String::from_utf8_lossy(file).into_owned();
+                file.strip_prefix(&format!("{}/", dir.display()))
+                    .map_or(file.clone(), str::to_string)
+            })
+            .collect()
+    };
+    let run = |program: &str, words: &str, name: &str| -> Vec<String> {
+        let words: Vec<&str> = words.split(' ').filter(|word| !word.is_empty()).collect();
+        let seqtype = if name == "w" {
+            SeqType::Protein
+        } else {
+            SeqType::Nucleotide
+        };
+        let db_use = crate::report::log_inputs::db_use(program, &words);
+        files(name.as_bytes(), seqtype, db_use)
+    };
+    let check = |program: &str, words: &str, name: &str, read: &[&str], unread: &[&str]| {
+        let opened = run(program, words, name);
+        for file in read {
+            assert!(
+                opened.iter().any(|f| f == file),
+                "{program} {words} on {name}: {file} not in {opened:?}"
+            );
+        }
+        for file in unread {
+            assert!(
+                !opened.iter().any(|f| f == file),
+                "{program} {words} on {name}: {file} in {opened:?}"
+            );
+        }
+    };
+    let ids = ["v.nsi", "v.nsd", "v.nni", "v.nnd", "v.nti", "v.ntd"];
+    let columns = ["v.naa", "v.nab", "v.nba"];
+    let gi_masks = ["mk.gni", "mk.gno", "v.nog"];
+    let taxids = ["v.ntf", "v.nto", "v.not"];
+    let every_kind = [&ids[..], &columns, &gi_masks, &taxids, &["v.npi", "v.nos"]].concat();
+
+    // blastdbcmd: the retrieval reads what its -outfmt writes, the lookups of its ids, and the
+    // masks that its -outfmt and -mask_sequence_with ask for.
+    let opening = ["m.nal", "v.nin", "v.ndb"];
+    check(
+        "blastdbcmd",
+        "-entry all",
+        "m",
+        &[&opening[..], &["v.nhr", "v.nsq"]].concat(),
+        &every_kind,
+    );
+    check(
+        "blastdbcmd",
+        "-db m",
+        "m",
+        &opening,
+        &[&every_kind[..], &["v.nhr", "v.nsq"]].concat(),
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %l",
+        "v",
+        &["v.nsq"],
+        &["v.nhr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %l",
+        "w",
+        &["w.pin"],
+        &["w.psq", "w.phr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %h",
+        "v",
+        &["v.nsq"],
+        &["v.nhr"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %a",
+        "v",
+        &["v.nhr"],
+        &["v.nsq"],
+    );
+    check("blastdbcmd", "-entry n3", "v", &ids, &taxids);
+    check("blastdbcmd", "-entry_batch b.txt", "v", &ids, &taxids);
+    check("blastdbcmd", "-ipg 7", "v", &["v.npi", "v.npd"], &ids);
+    check(
+        "blastdbcmd",
+        "-taxids 9606",
+        "v",
+        &["v.ntf", "v.nto"],
+        &["v.not", "v.nsi"],
+    );
+    check(
+        "blastdbcmd",
+        "-tax_info",
+        "v",
+        &["v.ntf"],
+        &["v.nto", "v.not", "v.nhr", "v.nsq"],
+    );
+    // -mask_sequence_with checks its id against the algorithms of a column database; it reads
+    // the masks where the format writes letters (FASTA, %s), not with %b.
+    let mask = "-mask_sequence_with 0";
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %b {mask}"),
+        "m",
+        &["v.nhr", "v.nsq"],
+        &[&columns[..], &gi_masks].concat(),
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %b {mask}"),
+        "v",
+        &columns,
+        &["v.nog"],
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all -outfmt %s {mask}"),
+        "m",
+        &gi_masks,
+        &columns,
+    );
+    check(
+        "blastdbcmd",
+        &format!("-entry all {mask}"),
+        "v",
+        &columns,
+        &["v.nog"],
+    );
+    check(
+        "blastdbcmd",
+        "-entry all -outfmt %m",
+        "m",
+        &gi_masks,
+        &columns,
+    );
+    // -info reads the algorithms: the GI-mask files (no .nog), or the columns.
+    check(
+        "blastdbcmd",
+        "-info",
+        "m",
+        &["mk.gni", "mk.gno"],
+        &[&columns[..], &["v.nog", "v.nhr", "v.nsq"]].concat(),
+    );
+    check("blastdbcmd", "-info", "v", &columns, &["v.nog"]);
+    // NCBI's Run reads -info before -metadata and the retrieval.
+    check(
+        "blastdbcmd",
+        "-info -entry all -metadata",
+        "v",
+        &columns,
+        &["v.nhr", "v.nsq", "v.njs"],
+    );
+    // -metadata lists every file of each volume and the alias files' metadata, not the GI masks.
+    check(
+        "blastdbcmd",
+        "-metadata",
+        "m",
+        &["m.njs", "v.nhr", "v.nsq", "v.nsi", "v.naa", "v.nog"],
+        &["mk.gni", "v.ndb-lock"],
+    );
+
+    // blastdb_aliastool: the lookups of its lists' ids, and the lengths of the sequences.
+    check(
+        "blastdb_aliastool",
+        "-gilist g.txt -db v",
+        "v",
+        &["v.nni", "v.nnd", "v.nsq"],
+        &["v.nhr", "v.nsi", "v.ntf", "v.naa"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-seqidlist s.txt -db v",
+        "v",
+        &["v.nsi", "v.nsd", "v.nsq"],
+        &["v.nhr", "v.nni", "v.naa"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-taxidlist t.txt -db v",
+        "v",
+        &["v.ntf", "v.nto", "v.nsq"],
+        &["v.not", "v.nhr", "v.nni"],
+    );
+    check(
+        "blastdb_aliastool",
+        "-dblist v -out a",
+        "v",
+        &["v.nin"],
+        &[&every_kind[..], &["v.nhr", "v.nsq"]].concat(),
+    );
+
+    // blastdbcheck: the sequences and the lookups of their ids (-no_isam: none).
+    check(
+        "blastdbcheck",
+        "-db v",
+        "v",
+        &[&ids[..], &["v.nhr", "v.nsq"]].concat(),
+        &[&columns[..], &taxids].concat(),
+    );
+    check(
+        "blastdbcheck",
+        "-db v -no_isam",
+        "v",
+        &["v.nhr", "v.nsq"],
+        &[&ids[..], &columns].concat(),
+    );
+
+    // blast_formatter: the sequences and their lookups for the formats that show them, and what
+    // the archive's options ask (a taxid list, the filtering algorithm's descriptions).
+    let sequences = [&ids[..], &["v.nhr", "v.nsq"]].concat();
+    for outfmt in ["0", "4", "6", "7 qseqid", "10", "20"] {
+        check(
+            "blast_formatter",
+            &format!("-outfmt {outfmt}"),
+            "v",
+            &sequences,
+            &columns,
+        );
+    }
+    for outfmt in ["5", "8", "11", "12", "15", "19"] {
+        check(
+            "blast_formatter",
+            &format!("-outfmt {outfmt}"),
+            "v",
+            &["v.nin"],
+            &sequences,
+        );
+    }
+    check("blast_formatter", "", "v", &sequences, &columns);
+    let archived = |name: &str, taxid_list: bool, filtering: bool| {
+        let mut db_use = crate::report::log_inputs::db_use("blast_formatter", &["-outfmt", "8"]);
+        db_use.note_archive_options(taxid_list, filtering);
+        files(name.as_bytes(), SeqType::Nucleotide, db_use)
+    };
+    let plain = archived("m", false, false);
+    let filtered = archived("m", false, true);
+    let restricted = archived("v", true, false);
+    let columned = archived("v", false, true);
+    for file in ["mk.gni", "mk.gno"] {
+        assert!(
+            !plain.iter().any(|f| f == file) && filtered.iter().any(|f| f == file),
+            "{file}"
+        );
+    }
+    assert!(
+        !filtered.iter().any(|f| f == "v.nog" || f == "v.naa"),
+        "{filtered:?}"
+    );
+    assert!(columned.iter().any(|f| f == "v.naa"), "{columned:?}");
+    for file in taxids {
+        assert!(
+            restricted.iter().any(|f| f == file),
+            "{file} not in {restricted:?}"
+        );
     }
 }
 

@@ -120,7 +120,8 @@ pub(crate) fn check_in(
     )
 }
 
-pub(crate) use archive::archive_databases;
+pub(crate) use archive::{archive_databases, ArchiveDatabases};
+pub(crate) use formatting::reads_subject_sequences;
 
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
@@ -133,19 +134,21 @@ pub(crate) use archive::archive_databases;
 /// (`log_inputs::check_disk_logfile`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut for_logfile = Vec::new();
-    let mut databases = Vec::new();
+    let mut archive = ArchiveDatabases::default();
     crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| {
         if name == "archive" {
             if let Some(path) = value.filter(|v| !v.is_empty() && *v != OsStr::new("-")) {
                 for_logfile.push(path.as_encoded_bytes().to_vec());
-                databases.extend(archive_databases(path));
+                archive = archive_databases(path);
             }
         }
     });
+    let archive_use = archive.use_of(crate::report::log_inputs::db_use(TOOL.program, words));
     for_logfile.extend(crate::report::log_inputs::tool_database_files(
         TOOL.program,
         words,
-        &databases,
+        &archive.databases,
+        archive_use,
     ));
     (for_logfile, Vec::new())
 }

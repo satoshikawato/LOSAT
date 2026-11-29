@@ -1862,8 +1862,10 @@ impl SeqDb {
     }
 
     /// The files of the resolved alias tree `tree` that [`SeqDb::read_paths`] adds to what the
-    /// resolution recorded and that a run of `db_use` can open: the alias files' metadata, the
-    /// `MASKLIST` GI-mask files, and the component files of each of `volumes`. The id lists of
+    /// resolution recorded and that a run of `db_use` can open ([`DbUse::resolved`]): the alias
+    /// files' metadata, the masks ([`db_use::MaskUse::files`]: the `MASKLIST` GI-mask files and
+    /// each volume's `.nog`, or each volume's columns), and the component files of each of
+    /// `volumes`. The id lists of
     /// the alias files (`GILIST`, `TILIST`, `SEQIDLIST`, `TAXIDLIST`) add the files that look
     /// their ids up ([`DbUse::note_list`]), for every volume of the tree. The LMDB file of a
     /// version 5 volume is the one that its index file names ([`SeqDb::volume_lmdb_file`]), with
@@ -1877,7 +1879,9 @@ impl SeqDb {
         mut db_use: DbUse,
     ) -> std::collections::BTreeSet<Vec<u8>> {
         use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
+        db_use = db_use.resolved();
         alias::for_each_list_kind(&tree.root, &mut |kind| db_use.note_list(kind));
+        let (columns, gi_mask_files, gi_of_oids) = db_use.masks().files(tree.gi_masks.is_some());
         let mut alias_files = std::collections::BTreeSet::new();
         alias::collect_alias_files(&tree.root, &mut alias_files);
         let mut files = std::collections::BTreeSet::new();
@@ -1890,7 +1894,7 @@ impl SeqDb {
             extensions
                 .iter()
                 .copied()
-                .filter(|ext| db_use.reads_extension(ext))
+                .filter(|ext| db_use.reads_extension(ext, seqtype))
                 .collect()
         };
         for alias in &alias_files {
@@ -1901,7 +1905,7 @@ impl SeqDb {
                 }
             }
         }
-        if db_use.reads_masks() {
+        if gi_mask_files {
             for mask_name in tree.gi_masks.iter().flatten() {
                 gi_mask::read_paths(mask_name, path, &mut files);
             }
@@ -1918,8 +1922,11 @@ impl SeqDb {
                 Ok(None) => {}
                 Err(_) => push_mol_extensions(&mut files, volume, mol, &lmdb_read),
             }
-            if db_use.reads_masks() {
+            if columns {
                 column::read_paths(&path_of_bytes(volume), seqtype, &mut files);
+            }
+            if gi_of_oids {
+                push_mol_extensions(&mut files, volume, mol, &["og"]);
             }
             for ext in rps::RPS_EXTENSIONS {
                 if db_use.reads_rps_file(ext) {

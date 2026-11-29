@@ -517,19 +517,20 @@ fn run_blastdb<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Option<Ve
 }
 
 /// The files that reading each of `databases` (a name and its molecule) checks or opens for a
-/// tool's run of `program` with `words` in LOSAT Web, for the run's use ([`db_use`],
+/// tool's run of `program` with `words` in LOSAT Web, for the use `use_of_run` (the run's
+/// [`db_use`] with what the tool reads besides, `blast_formatter::ArchiveDatabases::use_of`;
 /// `seqdb::alias::database_lookup_files`, in the search path of the run's `BLASTDB` setting): the
 /// command line's files of `-logfile` ([`check_disk_logfile`], `RunInputs::named_databases`).
 pub(crate) fn tool_database_files<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
     databases: &[(Vec<u8>, SeqType)],
+    use_of_run: DbUse,
 ) -> Vec<Vec<u8>> {
     if databases.is_empty() {
         return Vec::new();
     }
     let blastdb = run_blastdb(program, words);
-    let use_of_run = db_use(program, words);
     databases
         .iter()
         .flat_map(|(name, seqtype)| {
@@ -605,8 +606,9 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
                 && !value.is_empty()
                 && value != "-"
             {
-                let archive_use = inputs.db_use;
-                for (db_name, seqtype) in crate::blast_formatter::archive_databases(value) {
+                let archive = crate::blast_formatter::archive_databases(value);
+                let archive_use = archive.use_of(inputs.db_use);
+                for (db_name, seqtype) in archive.databases {
                     push_named_database(
                         &mut inputs.named_databases,
                         &crate::utils::os_bytes::os_string_from_bytes(db_name),

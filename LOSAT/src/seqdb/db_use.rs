@@ -3,27 +3,170 @@
 //!
 //! No NCBI counterpart: `-logfile` must not name a file that the run reads
 //! ([`SeqDb::read_paths`](super::SeqDb::read_paths)), and which of a database's files a run can
-//! open depends on what it is asked to do and on what the database holds. A search opens the
-//! sequence, header and index files, and the id indexes of each volume (the string index, the GI
-//! index and the trace-id index), where it looks its hits and its id lists up: which of them it
-//! opens depends on the ids that the database holds, which the check does not read, so all of them
-//! are counted. The LMDB lookup files of a version 5 volume are counted with an option or an alias
-//! file's list that asks for their kind, the masks with a mask option, the RPS files for the RPS
-//! searches (their frequency ratios only with composition-based statistics) and `blastdbcheck
-//! -cdd_delta`. A tool that reads the sequences in OID order
-//! (dustmasker, segmasker, windowmasker, makembindex) opens no more than the sequence, header and
-//! index files and the id indexes that the database's alias files' lists ask for, and
-//! makeblastdb's copy of a database adds its masks. A name that the run cannot open is not a file
-//! it reads, so it is not refused (it is the run's log).
+//! open depends on what it is asked to do and on what the database holds. Every run that opens a
+//! database opens its alias files, the index file of each volume and the LMDB file of a version 5
+//! volume. A search also opens the sequence and header files, and the id indexes of each volume
+//! (the string index, the GI index and the trace-id index), where it looks its hits and its id
+//! lists up: which of them it opens depends on the ids that the database holds, which the check
+//! does not read, so all of them are counted. The LMDB lookup files of a version 5 volume are
+//! counted with an option or an alias file's list that asks for their kind, the masks with a mask
+//! option ([`MaskUse`]), the RPS files for the RPS searches (their frequency ratios only with
+//! composition-based statistics) and `blastdbcheck -cdd_delta`. A tool that reads the sequences
+//! in OID order (dustmasker, segmasker, windowmasker, makembindex) opens no more than the sequence,
+//! header and index files and the id indexes that the database's alias files' lists ask for, and
+//! makeblastdb's copy of a database adds its masks. The tools that look a database up by their
+//! options open what their options ask for, as traced (`blastdbcmd`: its mode and its `-outfmt`,
+//! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
+//! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
+//! for the formats that show them, `blast_formatter::reads_subject_sequences`, and what the
+//! archive's options ask, `blast_formatter::ArchiveDatabases`); any other tool may open every
+//! file. A name that the run cannot open is not a file it reads, so it is not refused (it is the
+//! run's log).
 
 use std::ffi::OsStr;
 
 use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
+use super::SeqType;
+
+/// How much of a database's masks a run reads (traced, line WQA D26). The masks of a database
+/// whose alias files name GI masks are those (`SeqDb::open_search_in`): its GI-mask files, and the
+/// GI of each OID (`.nog`) for the ranges; its volumes' columns are not read. The masks of any
+/// other database are its volumes' columns (`column::read_paths`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum MaskUse {
+    /// No mask.
+    None,
+    /// The check of a filtering algorithm's id (`blastdbcmd -mask_sequence_with`): the columns
+    /// (a database with GI masks has the ids of its alias files).
+    AlgorithmIds,
+    /// The filtering algorithms with their descriptions (`blastdbcmd -info`, the filtering
+    /// algorithm of a blast_formatter archive): the columns, or the GI-mask files.
+    Algorithms,
+    /// The masks of the sequences (a search's mask option, `blastdbcmd`'s `%m` and the letters
+    /// that `-mask_sequence_with` masks): the columns, or the GI-mask files and the `.nog`.
+    Ranges,
+    /// The columns, and the GI-mask files and the `.nog` of a database with GI masks:
+    /// makeblastdb's copy of a database, which copies its columns too, makembindex's
+    /// `-db_mask`, and any other tool.
+    Every,
+}
+
+impl MaskUse {
+    /// The mask files that this use reads of a database with GI masks (`gi_masks`) or without:
+    /// `(the volumes' columns, the GI-mask files, the volumes' .nog)`.
+    pub(super) fn files(self, gi_masks: bool) -> (bool, bool, bool) {
+        match (self, gi_masks) {
+            (MaskUse::None, _) => (false, false, false),
+            (MaskUse::Every, gi_masks) => (true, gi_masks, gi_masks),
+            (_, false) => (true, false, false),
+            (MaskUse::AlgorithmIds, true) => (false, false, false),
+            (MaskUse::Algorithms, true) => (false, true, false),
+            (MaskUse::Ranges, true) => (false, true, true),
+        }
+    }
+}
+
+/// The program whose options a [`DbUse`] reads, for the options whose meaning differs between
+/// programs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reader {
+    /// A search, or a tool that reads the sequences of a database (the maskers, makembindex,
+    /// makeblastdb's copy).
+    Search,
+    /// `blastdbcmd`, with what its options ask for.
+    BlastDbCmd(CmdRequest),
+    /// `blastdb_aliastool`.
+    AliasTool,
+    /// `blastdbcheck`.
+    BlastDbCheck,
+    /// `blast_formatter`.
+    BlastFormatter,
+    /// Any other tool that is not a search: every file of the database.
+    Tool,
+}
+
+/// What the options of a `blastdbcmd` run ask for, of which its mode decides
+/// ([`DbUse::resolved`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CmdRequest {
+    /// What `-outfmt` reads of each sequence written (the FASTA formatter without it).
+    output: crate::blastdbcmd::OutputReads,
+    /// `-entry` other than `all`, `-entry_batch`: the lookups of ids.
+    entries: bool,
+    /// `-ipg`, `-ipg_batch`: the lookups of PIGs.
+    pigs: bool,
+    /// `-taxids`, `-taxidlist`: the OIDs of taxids.
+    taxids: bool,
+    /// One of `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`, `-taxids` and `-taxidlist`: the
+    /// retrieval of sequences.
+    retrieves: bool,
+    /// `-mask_sequence_with`.
+    mask_with: bool,
+    /// `-info`, `-metadata`, `-tax_info`.
+    info: bool,
+    metadata: bool,
+    tax_info: bool,
+}
+
+impl CmdRequest {
+    const NONE: Self = Self {
+        output: crate::blastdbcmd::OutputReads::FASTA,
+        entries: false,
+        pigs: false,
+        taxids: false,
+        retrieves: false,
+        mask_with: false,
+        info: false,
+        metadata: false,
+        tax_info: false,
+    };
+
+    fn note(&mut self, name: &str, value: Option<&OsStr>) {
+        let value = value.map(OsStr::as_encoded_bytes);
+        match name {
+            "outfmt" => {
+                if let Some(value) = value {
+                    self.output = crate::blastdbcmd::OutputReads::of_outfmt(value);
+                }
+            }
+            "entry" => {
+                self.retrieves = true;
+                self.entries |= value != Some(b"all".as_slice());
+            }
+            "entry_batch" => {
+                self.retrieves = true;
+                self.entries = true;
+            }
+            "ipg" | "ipg_batch" => {
+                self.retrieves = true;
+                self.pigs = true;
+            }
+            "taxids" | "taxidlist" => {
+                self.retrieves = true;
+                self.taxids = true;
+            }
+            "mask_sequence_with" => self.mask_with = true,
+            "info" => self.info = true,
+            "metadata" => self.metadata = true,
+            "tax_info" => self.tax_info = true,
+            _ => {}
+        }
+    }
+}
 
 /// What a run can open of the files of a database (see the module).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct DbUse {
+    /// The program whose options are read.
+    reader: Reader,
+    /// The header files of the volumes (`.nhr`): the definition lines.
+    headers: bool,
+    /// The sequence files of the volumes (`.nsq`): the letters.
+    letters: bool,
+    /// The lengths of the sequences, which a nucleotide volume reads from its sequence file (a
+    /// protein volume from its index file).
+    lengths: bool,
     /// The string index of a version 4 volume (`.nsi`/`.nsd`): a search's lookups, a string id
     /// of an id list.
     string_index: bool,
@@ -33,20 +176,24 @@ pub(crate) struct DbUse {
     /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
     /// trace-id list.
     trace_index: bool,
-    /// The IPG index (`.npi`/`.npd`): `-ipglist` or `-negative_ipglist`.
+    /// The IPG index (`.npi`/`.npd`): `-ipglist` or `-negative_ipglist`, `blastdbcmd -ipg`.
     ipg_index: bool,
     /// The LMDB file of the sequence ids of a version 5 volume that a negative seqid list reads
     /// (`.nos`): `-seqidlist` or `-negative_seqidlist`, an alias file's `SEQIDLIST`.
     seqid_lmdb: bool,
-    /// The LMDB files of the taxonomy ids of a version 5 volume (`.not`, `.ntf`, `.nto`):
-    /// `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist`, an alias file's
-    /// `TAXIDLIST`.
-    taxid_lmdb: bool,
-    /// The run is asked for a database mask (`-db_soft_mask`, `-db_hard_mask`, an imported
-    /// search strategy, which may hold either, or makembindex's `-db_mask`), or copies the
-    /// database's masks (makeblastdb's `-input_type blastdb`): the column files of the volumes,
-    /// their GI index and the GI-mask files.
-    masks: bool,
+    /// The LMDB files of the taxonomy ids of a version 5 volume: the taxids of the database
+    /// (`.ntf`), the OIDs of each (`.nto`) and the taxids of each OID (`.not`). A search's
+    /// `-taxids`, `-negative_taxids`, `-taxidlist`, `-negative_taxidlist` and an alias file's
+    /// `TAXIDLIST` open all three; `blastdbcmd -taxids` and `blastdb_aliastool -taxidlist` the
+    /// first two, `blastdbcmd -tax_info` the first.
+    taxids: bool,
+    taxid_oids: bool,
+    oid_taxids: bool,
+    /// The masks that the run reads.
+    masks: MaskUse,
+    /// The run lists the files of the database (`blastdbcmd -metadata`): every file of each
+    /// volume (`VOLUME_EXTENSIONS`, LMDB files but the lock files) and the alias files' metadata.
+    listing: bool,
     /// The run is an RPS search, or `blastdbcheck -cdd_delta`: the four RPS files of each volume.
     rps: bool,
     /// The command line's `-comp_based_stats` asks for no composition-based statistics (a value
@@ -59,42 +206,28 @@ pub(crate) struct DbUse {
     /// `blastdbcheck -cdd_delta`: the two files of the CDD delta search of each volume
     /// (`.wcounts`, `.obsr`) besides the RPS files.
     cdd_delta: bool,
-    /// The run is a tool that is not a search and looks the database up by its options
-    /// (`blastdbcmd`, `blastdb_aliastool`, `blastdbcheck`, `blast_formatter`, ...): every file of
-    /// the database that a tool of its kind may open, whatever its options say.
+    /// The run is a tool that none of the others is: the lock files of the LMDB files too.
     tool: bool,
 }
 
 impl DbUse {
-    /// The use of a tool that is not a search and looks the database up by its options: the
-    /// database's files that any such tool opens.
-    pub(crate) const TOOL: Self = Self {
-        string_index: true,
-        gi_index: true,
-        trace_index: true,
-        ipg_index: true,
-        seqid_lmdb: true,
-        taxid_lmdb: true,
-        masks: true,
-        rps: false,
-        no_composition_stats: false,
-        imports_strategy: false,
-        cdd_delta: false,
-        tool: true,
-    };
-
-    /// The use of a tool that reads every sequence and its definition line in OID order
-    /// (`seqmasks_io::bdb_reader::MaskBdbReader`: dustmasker, segmasker, windowmasker and
-    /// makembindex with a database input) before its options and the database's alias files are
-    /// read: the alias files and each volume's index, header and sequence files and LMDB file.
-    pub(crate) const SEQUENCES: Self = Self {
+    /// The use of a run that opens the database and reads none of its sequences: the alias
+    /// files, and the index file and the LMDB file of each volume.
+    const OPENING: Self = Self {
+        reader: Reader::Search,
+        headers: false,
+        letters: false,
+        lengths: false,
         string_index: false,
         gi_index: false,
         trace_index: false,
         ipg_index: false,
         seqid_lmdb: false,
-        taxid_lmdb: false,
-        masks: false,
+        taxids: false,
+        taxid_oids: false,
+        oid_taxids: false,
+        masks: MaskUse::None,
+        listing: false,
         rps: false,
         no_composition_stats: false,
         imports_strategy: false,
@@ -102,52 +235,154 @@ impl DbUse {
         tool: false,
     };
 
+    /// The use of a tool that none of [`DbUse::of_program`]'s programs is: every file of the
+    /// database that a tool may open, whatever its options say, but the RPS files.
+    pub(crate) const TOOL: Self = Self {
+        reader: Reader::Tool,
+        headers: true,
+        letters: true,
+        lengths: true,
+        string_index: true,
+        gi_index: true,
+        trace_index: true,
+        ipg_index: true,
+        seqid_lmdb: true,
+        taxids: true,
+        taxid_oids: true,
+        oid_taxids: true,
+        masks: MaskUse::Every,
+        listing: true,
+        tool: true,
+        ..Self::OPENING
+    };
+
+    /// The use of a tool that reads every sequence and its definition line in OID order
+    /// (`seqmasks_io::bdb_reader::MaskBdbReader`: dustmasker, segmasker, windowmasker and
+    /// makembindex with a database input) before its options and the database's alias files are
+    /// read: the alias files and each volume's index, header and sequence files and LMDB file.
+    pub(crate) const SEQUENCES: Self = Self {
+        headers: true,
+        letters: true,
+        ..Self::OPENING
+    };
+
+    /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes.
+    const SEARCH: Self = Self {
+        string_index: true,
+        gi_index: true,
+        trace_index: true,
+        ..Self::SEQUENCES
+    };
+
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
     /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
     /// filter or mask options.
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
-        string_index: true,
-        gi_index: true,
-        trace_index: true,
         rps: true,
         cdd_delta: true,
-        ..Self::SEQUENCES
+        ..Self::SEARCH
     };
 
     /// The use of `program` before its options are read: a search opens its sequence, header and
     /// index files and the id indexes, and the RPS files for `rpsblast` and `rpstblastn`; a tool
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
-    /// database's sequences with their masks (`-input_type blastdb`), those and the masks; any
-    /// other tool [`DbUse::TOOL`].
+    /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
+    /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
+    /// sequences of its default format and their ids' lookups; `blastdbcmd` the FASTA of the
+    /// sequences that its options ask for; `blastdb_aliastool` the opening; any other tool
+    /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
-        let search = Self {
-            string_index: true,
-            gi_index: true,
-            trace_index: true,
-            ..Self::SEQUENCES
-        };
         match program {
             "blastn" | "blastp" | "blastx" | "tblastn" | "tblastx" | "psiblast" | "deltablast" => {
-                search
+                Self::SEARCH
             }
             "rpsblast" | "rpstblastn" => Self {
                 rps: true,
-                ..search
+                ..Self::SEARCH
             },
             "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
             "makeblastdb" => Self {
-                masks: true,
+                masks: MaskUse::Every,
                 ..Self::SEQUENCES
+            },
+            "blastdbcheck" => Self {
+                reader: Reader::BlastDbCheck,
+                ..Self::SEARCH
+            },
+            "blast_formatter" => Self {
+                reader: Reader::BlastFormatter,
+                ..Self::SEARCH
+            },
+            "blastdbcmd" => Self {
+                reader: Reader::BlastDbCmd(CmdRequest::NONE),
+                ..Self::OPENING
+            },
+            "blastdb_aliastool" => Self {
+                reader: Reader::AliasTool,
+                ..Self::OPENING
             },
             _ => Self::TOOL,
         }
     }
 
     /// Takes in the option `name` (its canonical name) of the run's arguments, with its `value`
-    /// (`None` for a flag), when it was given a value or is a flag that was given.
+    /// (`None` for a flag), when it was given a value or is a flag that was given, as the run's
+    /// program reads it.
     pub(crate) fn note_option(&mut self, name: &str, value: Option<&OsStr>) {
+        match &mut self.reader {
+            Reader::BlastDbCmd(request) => request.note(name, value),
+            Reader::AliasTool => match name {
+                // The lists of a new alias file: their ids are looked up, and the lengths of the
+                // sequences of an empty one read (traced).
+                "gilist" => {
+                    self.gi_index = true;
+                    self.lengths = true;
+                }
+                "seqidlist" => {
+                    self.string_index = true;
+                    self.lengths = true;
+                }
+                "taxidlist" => {
+                    self.taxids = true;
+                    self.taxid_oids = true;
+                    self.lengths = true;
+                }
+                _ => {}
+            },
+            Reader::BlastDbCheck => match name {
+                "no_isam" => {
+                    self.string_index = false;
+                    self.gi_index = false;
+                    self.trace_index = false;
+                }
+                "cdd_delta" => {
+                    self.rps = true;
+                    self.cdd_delta = true;
+                }
+                _ => {}
+            },
+            Reader::BlastFormatter => {
+                if name == "outfmt" {
+                    let shows = value.is_some_and(|value| {
+                        crate::blast_formatter::reads_subject_sequences(value.as_encoded_bytes())
+                    });
+                    self.headers = shows;
+                    self.letters = shows;
+                    self.string_index = shows;
+                    self.gi_index = shows;
+                    self.trace_index = shows;
+                }
+            }
+            Reader::Search | Reader::Tool => self.note_search_option(name, value),
+        }
+    }
+
+    /// [`DbUse::note_option`] of a search, of a tool that reads the sequences and of any other
+    /// tool.
+    fn note_search_option(&mut self, name: &str, value: Option<&OsStr>) {
         match name {
-            "db_soft_mask" | "db_hard_mask" | "db_mask" => self.masks = true,
+            "db_soft_mask" | "db_hard_mask" => self.masks = self.masks.max(MaskUse::Ranges),
+            "db_mask" => self.masks = MaskUse::Every,
             "gilist" | "negative_gilist" => self.note_list(IdListKind::Gi),
             "ipglist" | "negative_ipglist" => self.ipg_index = true,
             "seqidlist" | "negative_seqidlist" => self.note_list(IdListKind::Si),
@@ -165,7 +400,7 @@ impl DbUse {
             // The strategy file may hold any of the options above.
             "import_search_strategy" => {
                 self.imports_strategy = true;
-                self.masks = true;
+                self.masks = self.masks.max(MaskUse::Ranges);
                 self.ipg_index = true;
                 for kind in IdListKind::ALL {
                     self.note_list(kind);
@@ -176,6 +411,19 @@ impl DbUse {
                 self.cdd_delta = true;
             }
             _ => {}
+        }
+    }
+
+    /// Takes in what the options of a blast_formatter archive's first search object ask
+    /// (`blast_formatter::ArchiveDatabases`): a taxid list, to which each database is restricted
+    /// as a search's `-taxids` restricts it, and a filtering algorithm, whose description each
+    /// database's names read.
+    pub(crate) fn note_archive_options(&mut self, taxid_list: bool, filtering: bool) {
+        if taxid_list {
+            self.note_list(IdListKind::TaxId);
+        }
+        if filtering {
+            self.masks = self.masks.max(MaskUse::Algorithms);
         }
     }
 
@@ -193,37 +441,97 @@ impl DbUse {
                 self.trace_index = true;
                 self.seqid_lmdb = true;
             }
-            IdListKind::TaxId => self.taxid_lmdb = true,
+            IdListKind::TaxId => {
+                self.taxids = true;
+                self.taxid_oids = true;
+                self.oid_taxids = true;
+            }
         }
     }
 
-    /// Whether the run can open the GI-mask files of the database's `MASKLIST` and the column
-    /// files of its volumes (`column::read_paths`).
-    pub(super) fn reads_masks(self) -> bool {
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1214
+    /// The use that the run's options make, once they are all read: `blastdbcmd`'s mode, in
+    /// the order of NCBI's `Run` (`-info`, then `-metadata`, then `-tax_info`, then the
+    /// retrieval of what `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`, `-taxids` or
+    /// `-taxidlist` asks, which reads what its `-outfmt` and `-mask_sequence_with` ask of each
+    /// sequence; traced); this use for any other program.
+    pub(super) fn resolved(self) -> Self {
+        let Reader::BlastDbCmd(request) = self.reader else {
+            return self;
+        };
+        if request.info {
+            return Self {
+                masks: MaskUse::Algorithms,
+                ..self
+            };
+        }
+        if request.metadata {
+            return Self {
+                listing: true,
+                ..self
+            };
+        }
+        if request.tax_info {
+            return Self {
+                taxids: true,
+                ..self
+            };
+        }
+        if !request.retrieves {
+            return self;
+        }
+        let output = request.output;
+        let masks = if output.masks || (request.mask_with && output.masked_letters) {
+            MaskUse::Ranges
+        } else if request.mask_with {
+            MaskUse::AlgorithmIds
+        } else {
+            MaskUse::None
+        };
+        Self {
+            headers: output.headers,
+            letters: output.letters,
+            lengths: output.lengths,
+            string_index: request.entries,
+            gi_index: request.entries,
+            trace_index: request.entries,
+            ipg_index: request.pigs,
+            taxids: request.taxids,
+            taxid_oids: request.taxids,
+            masks,
+            ..self
+        }
+    }
+
+    /// The masks that the run reads ([`MaskUse::files`]).
+    pub(super) fn masks(self) -> MaskUse {
         self.masks
     }
 
-    /// Whether the run can open the file `.<mol><ext>` of a volume (`ext` of
+    /// Whether the run can open the file `.<mol><ext>` of a volume of `seqtype` (`ext` of
     /// `VOLUME_EXTENSIONS`) or the file `ext` beside a version 5 volume's LMDB file (`ext` of
-    /// `LMDB_EXTENSIONS`, `filter::lmdb_file_beside`). The column files `aa`, `ab` and `ac` are
-    /// the columns' producer's (`column::read_paths`).
-    pub(super) fn reads_extension(self, ext: &str) -> bool {
-        match ext {
-            // Opened by every run that reads a database: the volume's index, header and sequence
-            // files, the alias file, and the LMDB file of a version 5 volume.
-            "al" | "in" | "hr" | "sq" | "db" => true,
+    /// `LMDB_EXTENSIONS`, `filter::lmdb_file_beside`). The columns (`aa`, `ab`, `ac`) and the
+    /// GI of each OID (`og`) are also the masks' ([`MaskUse::files`]).
+    pub(super) fn reads_extension(self, ext: &str, seqtype: SeqType) -> bool {
+        let read = match ext {
+            // Opened by every run that opens a database: the alias file, the volume's index file,
+            // and the LMDB file of a version 5 volume.
+            "al" | "in" | "db" => true,
+            "hr" => self.headers,
+            "sq" => self.letters || (self.lengths && seqtype == SeqType::Nucleotide),
             "si" | "sd" => self.string_index,
             "ni" | "nd" => self.gi_index,
             "ti" | "td" => self.trace_index,
             "pi" | "pd" => self.ipg_index,
             "os" => self.seqid_lmdb,
-            "ot" | "tf" | "to" => self.taxid_lmdb,
-            // The GI index of a volume, opened with its GI masks.
-            "og" => self.masks,
-            "aa" | "ab" | "ac" => false,
-            // The hash index, the metadata, the lock files: no search opens them.
-            _ => self.tool,
-        }
+            "tf" => self.taxids,
+            "to" => self.taxid_oids,
+            "ot" => self.oid_taxids,
+            "db-lock" | "tf-lock" => self.tool,
+            // The columns, the GI of each OID, the hash index, the metadata.
+            _ => false,
+        };
+        read || (self.listing && !ext.ends_with("-lock"))
     }
 
     /// Whether the run can open the RPS file `ext` (one of `rps::RPS_EXTENSIONS`) of a volume:
@@ -242,6 +550,6 @@ impl DbUse {
 
     /// Whether the run can open the metadata file `.<mol>js` of an alias file.
     pub(super) fn reads_alias_metadata(self) -> bool {
-        self.tool
+        self.listing
     }
 }

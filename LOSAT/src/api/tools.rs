@@ -347,7 +347,12 @@ pub(crate) fn makeblastdb_call(
             return Err(reason);
         }
         match call {
-            MakeblastdbCall::WebCheck => files.log_target_for(argv, start, name),
+            MakeblastdbCall::WebCheck => files.log_target_for(
+                argv,
+                crate::report::log_inputs::Supplied::default(),
+                start,
+                name,
+            ),
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
                 match opened_files.log_target_for(argv, start, name)? {
                     ToolLog::Target(target) => Ok(target),

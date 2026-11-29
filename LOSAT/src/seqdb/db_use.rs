@@ -202,7 +202,7 @@ impl DbUse {
         }
     }
 
-    /// Whether the run can open the four RPS files of a volume (`rps::RPS_EXTENSIONS`).
+    /// Whether the run can open the four RPS files of a volume (`rps::RPS_SEARCH_EXTENSIONS`).
     pub(super) fn reads_rps(self) -> bool {
         self.rps
     }

@@ -847,9 +847,10 @@ fn searches_and_alias_lists_refuse_the_id_indexes() {
         // LOSAT Web's segmasker run reads the same files.
         let (for_log, _) = crate::segmasker::read_files(&words);
         let has = |name: &str| {
+            let want = db(name);
             for_log
                 .iter()
-                .any(|file| file.as_slice() == db(name).as_os_str().as_encoded_bytes())
+                .any(|file| same_file_target(&crate::utils::os_bytes::path_of_bytes(file), &want))
         };
         for name in read {
             assert!(has(name), "Web {alias}: {name} in {for_log:?}");
@@ -1114,7 +1115,7 @@ fn deltablast_rpsdb_components_including_wcounts_and_obsr_are_refused() {
 fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
     let dir = fresh_dir("deltablast-db-rpsdb");
     for base in ["prot_db", "cdd_sub"] {
-        for ext in ["pin", "phr", "psq", "rps", "wcounts", "obsr", "paa"] {
+        for ext in ["pin", "phr", "psq", "rps", "wcounts", "obsr", "ptf", "pto"] {
             std::fs::write(dir.join(format!("{base}.{ext}")), b"x").unwrap();
         }
     }
@@ -1123,13 +1124,14 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
         dir.join("prot_db").into_os_string(),
         "-rpsdb".into(),
         dir.join("cdd_sub").into_os_string(),
-        "-db_soft_mask".into(),
-        "11".into(),
+        "-taxids".into(),
+        "9606".into(),
     ];
     for name in [
         "prot_db.pin",
         "prot_db.pni",
-        "prot_db.paa",
+        "prot_db.ptf",
+        "prot_db.pto",
         "cdd_sub.pin",
         "cdd_sub.rps",
         "cdd_sub.wcounts",
@@ -1141,7 +1143,8 @@ fn deltablast_db_and_rpsdb_uses_are_kept_apart() {
         "prot_db.rps",
         "prot_db.wcounts",
         "prot_db.obsr",
-        "cdd_sub.paa",
+        "cdd_sub.ptf",
+        "cdd_sub.pto",
     ] {
         assert!(!refused("deltablast", &words, &dir.join(name)), "{name}");
     }

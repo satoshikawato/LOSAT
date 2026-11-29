@@ -33,6 +33,10 @@ pub(crate) use cd_data::CdProfileFiles;
 /// RPS-BLAST and DELTA-BLAST profile database file extensions beyond the protein BLAST volume files.
 pub(crate) const RPS_EXTENSIONS: [&str; 6] = ["rps", "loo", "aux", "freq", "wcounts", "obsr"];
 
+/// The four RPS-BLAST profile database file extensions opened by `rpsblast` and `rpstblastn`
+/// (excluding DELTA-BLAST's `.wcounts` and `.obsr`, `CddFreqsKind`).
+pub(crate) const RPS_SEARCH_EXTENSIONS: [&str; 4] = ["rps", "loo", "aux", "freq"];
+
 /// `RPS_MAGIC_NUM`: the files of a 26-letter alphabet.
 ///
 /// NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_rps.h:43-44

@@ -641,25 +641,28 @@ fn collect_general_inputs<S: AsRef<OsStr>>(
         }
         if kind == Kind::InputFile {
             push_non_stdin_file(&mut inputs.files, value);
+            if name == "archive"
+                && program == "blast_formatter"
+                && !value.is_empty()
+                && value != "-"
+            {
+                let archive_use = inputs.db_use;
+                for (db_name, seqtype) in crate::blast_formatter::archive_databases(value) {
+                    push_named_database(
+                        &mut inputs.named_databases,
+                        &crate::utils::os_bytes::os_string_from_bytes(db_name),
+                        seqtype_slice(seqtype),
+                        archive_use,
+                    );
+                }
+            }
             return;
         }
         match name {
             "gilist" | "negative_gilist" | "ipglist" | "negative_ipglist" | "seqidlist"
-            | "negative_seqidlist" | "taxidlist" | "negative_taxidlist" | "seqid_file_info" => {
+            | "negative_seqidlist" | "taxidlist" | "negative_taxidlist" | "seqid_file_info"
+            | "archive" => {
                 inputs.add_file(value);
-            }
-            "archive" => {
-                inputs.add_file(value);
-                if program == "blast_formatter" && !value.is_empty() && value != "-" {
-                    let archive_use = inputs.db_use;
-                    for (name, seqtype) in crate::blast_formatter::archive_databases(value) {
-                        inputs.named_databases.push(NamedDatabase {
-                            name: crate::utils::os_bytes::os_string_from_bytes(name),
-                            seqtypes: seqtype_slice(seqtype),
-                            db_use: archive_use,
-                        });
-                    }
-                }
             }
             "window_masker_db" if is_blastn => {
                 inputs.add_file(value);

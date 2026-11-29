@@ -1922,7 +1922,7 @@ impl SeqDb {
                 column::read_paths(&path_of_bytes(volume), seqtype, &mut files);
             }
             if db_use.reads_rps() {
-                for ext in rps::RPS_EXTENSIONS {
+                for ext in rps::RPS_SEARCH_EXTENSIONS {
                     files.insert([volume.as_slice(), b".", ext.as_bytes()].concat());
                 }
             }

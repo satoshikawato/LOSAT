@@ -788,10 +788,10 @@ fn out_counts_only_the_files_that_a_database_looks_up() {
             .iter()
             .any(|p| p.as_slice() == want.as_os_str().as_encoded_bytes())
     };
-    for name in ["m.nal", "index.alx"] {
+    for name in ["m.nal", "index.alx", "v.nin"] {
         assert!(has(&for_log, name) && has(&for_out, name), "{name}");
     }
-    for name in ["v.nin", "v.nhr", "v.nsq", "v.ndb"] {
+    for name in ["v.nhr", "v.nsq", "v.ndb"] {
         assert!(has(&for_log, name), "{name} in {for_log:?}");
         assert!(!has(&for_out, name), "{name} in {for_out:?}");
     }

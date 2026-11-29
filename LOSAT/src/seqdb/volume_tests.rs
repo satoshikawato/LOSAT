@@ -95,9 +95,34 @@ fn whole_runs(runs: &[AmbiguityRun], seq: &mut [u8]) {
     }
 }
 
-// LOSAT_X_BNTBRANGE: the runs over ranges give the whole decode's bytes inside the ranges,
-// for ordered runs, shuffled and overlapping ones, offsets of 2^31 and more (negative as
-// NCBI's Int4), and runs past the end (which stop the whole decode's loop).
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+/// NCBI's rebuild of one region `[begin, end)` of `seq`: the runs in stored order, a run that
+/// ends at or before `begin` skipped, the first that starts at or after `end` stopping the loop.
+fn slice_runs(runs: &[AmbiguityRun], begin: i64, end: i64, seq: &mut [u8]) {
+    for run in runs {
+        let mut position = i64::from(run.offset as i32);
+        let row_len = i64::from(run.length);
+        if position + row_len <= begin {
+            continue;
+        }
+        if position >= end {
+            break;
+        }
+        for _ in 0..row_len {
+            if position >= begin && position < end {
+                seq[position as usize] = run.ncbi4na;
+            }
+            position += 1;
+        }
+    }
+}
+
+// The runs over ranges give NCBI's rebuild of each range as its own region (`slice_runs`), for
+// ordered runs, shuffled and overlapping ones, offsets of 2^31 and more (negative as NCBI's
+// Int4), runs past the end, and ranges that touch (the formatter's chunks); and, whenever the
+// runs' offsets do not decrease (`na8_runs_descend` false: every case sorted by its Int4
+// offset), the whole decode's bytes inside every range: the equivalence that lets the readers
+// of the whole sequence keep its decode for intact databases.
 #[test]
 fn runs_over_ranges_equal_the_whole_decode_inside_them() {
     let mut rng = Rng(0x2545_F491_4F6C_DD1D);
@@ -118,8 +143,14 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
                 ncbi4na: rng.next(16) as u8,
             });
         }
-        if case % 2 == 0 {
-            runs.sort_by_key(|run| run.offset);
+        match case % 3 {
+            0 => runs.sort_by_key(|run| run.offset as i32),
+            1 => runs.sort_by_key(|run| run.offset),
+            _ => {}
+        }
+        let descend = super::na8_runs_descend(&runs);
+        if case % 3 == 0 {
+            assert!(!descend, "case {case}");
         }
         let mut ranges = Vec::new();
         let mut at = 0usize;
@@ -129,18 +160,30 @@ fn runs_over_ranges_equal_the_whole_decode_inside_them() {
             if from < to {
                 ranges.push((from, to));
             }
-            at = to + 1 + rng.next(100) as usize;
+            at = if case % 4 == 0 {
+                to.max(at + 1)
+            } else {
+                to + 1 + rng.next(100) as usize
+            };
         }
         let mut whole = vec![1u8; length];
         whole_runs(&runs, &mut whole);
         let mut ranged = vec![1u8; length];
-        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, &super::X_NCBI4NA);
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut ranged, &super::X_NCBI4NA, true);
+        let mut kept = vec![1u8; length];
+        super::x_overlay_runs_in_ranges(&runs, &ranges, &mut kept, &super::X_NCBI4NA, false);
         for &(from, to) in &ranges {
-            assert_eq!(
-                ranged[from..to],
-                whole[from..to],
-                "case {case}, range {from}..{to}"
-            );
+            assert_eq!(kept[from..to], whole[from..to], "case {case}, range {from}..{to}");
+            let mut slice = vec![1u8; length];
+            slice_runs(&runs, from as i64, to as i64, &mut slice);
+            assert_eq!(ranged[from..to], slice[from..to], "case {case}, range {from}..{to}");
+            if !descend {
+                assert_eq!(
+                    ranged[from..to],
+                    whole[from..to],
+                    "case {case}, range {from}..{to}"
+                );
+            }
         }
     }
 }
@@ -242,7 +285,7 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
         let mut by_base = vec![0u8; length];
         super::x_blastna_by_base(&packed, &runs, &mut by_base);
         let mut by_byte = vec![0u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &[(0, length)], &mut by_byte);
+        super::x_blastna_by_byte(&packed, &runs, &[(0, length)], &mut by_byte, false);
         assert_eq!(by_byte, by_base, "case {case}, whole");
         let mut ranges = Vec::new();
         let mut at = rng.next(7) as usize;
@@ -252,9 +295,9 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
             at = to + rng.next(12) as usize;
         }
         let mut by_base = vec![201u8; length];
-        super::x_blastna_by_base_ranges(&packed, &runs, &ranges, &mut by_base);
+        super::x_blastna_by_base_ranges(&packed, &runs, &ranges, &mut by_base, true);
         let mut by_byte = vec![201u8; length];
-        super::x_blastna_by_byte(&packed, &runs, &ranges, &mut by_byte);
+        super::x_blastna_by_byte(&packed, &runs, &ranges, &mut by_byte, true);
         assert_eq!(by_byte, by_base, "case {case}, ranges {ranges:?}");
     }
 }

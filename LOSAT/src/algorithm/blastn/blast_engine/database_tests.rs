@@ -163,7 +163,7 @@ fn hard_masked_letters_are_b_in_each_decoded_part() {
     }
     // The ranged decode: slices across both masks and between them, fences kept.
     let ranges = [(900usize, 1050usize), (1080, 1500), (1990, 2010)];
-    let mut ranged = stored.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+    let mut ranged = stored.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
     let before = ranged.clone();
     mask_hard_letters(&mut ranged, &[(1000, 1100), (2000, 2024)], &ranges);
     for position in 0..length {
@@ -910,7 +910,7 @@ fn blastna_in_ranges_is_the_whole_decode_inside_them() {
         }
         for ranges in lists {
             let ranges: Vec<(usize, usize)> = ranges.into_iter().filter(|r| r.0 < r.1).collect();
-            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges).unwrap();
+            let ranged = block.x_nucleotide_blastna_ranges(0, &ranges, true).unwrap();
             assert_eq!(ranged.len(), length + 2);
             let mut expected = vec![0u8; length + 2];
             for &(from, to) in &ranges {

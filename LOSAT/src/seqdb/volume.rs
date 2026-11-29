@@ -2560,13 +2560,17 @@ fn overlay_ambiguity_runs(
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1574-1589
-/// The ambiguity codes of `runs` over the bases of `ranges` (sorted, disjoint) in `seq` (the
-/// whole sequence's bases), as NCBI's partial fetch rebuilds each slice in turn with the slice
-/// as its region: the runs in stored order, a run that ends at or before the slice's start
-/// skipped, the first one that starts at or after the slice's end stopping that slice's loop,
-/// each run written over the slice's bases it covers. So a slice's bytes are the whole decode's
-/// when the runs' offsets do not decrease (`na8_runs_descend`; makeblastdb writes them so), and
-/// may be the 2-bit bases where a run after a later-starting one is not read. A run writes
+// NCBI's loop over a region skips a run that ends at or before the region's start and stops at
+// the first run that starts at or after its end; a skipped run starts before the end, so the loop
+// of region `[begin, end)` writes run `j` exactly when the highest start of runs `0..=j` is below
+// `end` and the run overlaps the region. One pass over the runs in stored order applies each to
+// the ranges that pass that test (later runs overwrite earlier ones, as in each region's loop).
+/// The ambiguity codes of `runs` (in stored order) over the bases of `ranges` (sorted, disjoint,
+/// non-empty) in `seq` (the whole sequence's bases), with NCBI's region tests: each range is its
+/// own region when `slices` (the slices of NCBI's partial fetch, `GetAmbigPartialSeq`; the chunks
+/// of its formatter's reads), the whole sequence otherwise (NCBI's whole fetch, kept in `ranges`).
+/// When the runs' offsets do not decrease (`na8_runs_descend` false; makeblastdb writes them so),
+/// the highest start is the run's own and both give the same bytes. A run writes
 /// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
 /// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
 fn x_overlay_runs_in_ranges(
@@ -2574,20 +2578,34 @@ fn x_overlay_runs_in_ranges(
     ranges: &[(usize, usize)],
     seq: &mut [u8],
     letter: &[u8; 16],
+    slices: bool,
 ) {
-    for &(from, to) in ranges {
-        let (begin, end) = (from as i64, to as i64);
-        for run in runs {
-            let position = i64::from(run.offset as i32);
-            let row_end = position + i64::from(run.length);
-            if row_end <= begin {
-                continue;
-            }
-            if position >= end {
+    let region_end = seq.len() as i64;
+    let last_end = match ranges.last() {
+        Some(&(_, to)) if slices => to as i64,
+        _ => region_end,
+    };
+    let mut highest = i64::MIN;
+    for run in runs {
+        let position = i64::from(run.offset as i32);
+        highest = highest.max(position);
+        if highest >= last_end {
+            break;
+        }
+        let row_end = position + i64::from(run.length);
+        if row_end <= 0 {
+            continue;
+        }
+        let run_from = position.max(0);
+        let run_to = row_end.min(region_end) as usize;
+        let past = (if slices { highest.max(run_from) } else { run_from }) as usize;
+        let first = ranges.partition_point(|r| r.1 <= past);
+        let letter = letter[usize::from(run.ncbi4na & 0xF)];
+        for &(from, to) in &ranges[first..] {
+            if from >= run_to {
                 break;
             }
-            let letter = letter[usize::from(run.ncbi4na & 0xF)];
-            seq[position.max(begin) as usize..row_end.min(end) as usize].fill(letter);
+            seq[from.max(run_from as usize)..to.min(run_to)].fill(letter);
         }
     }
 }
@@ -2671,11 +2689,12 @@ fn x_blastna_by_byte(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    slices: bool,
 ) {
     for &(from, to) in ranges {
         x_blastna_bases(packed, from, to, seq);
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &NCBINA8_TO_BLASTNA8);
+    x_overlay_runs_in_ranges(runs, ranges, seq, &NCBINA8_TO_BLASTNA8, slices);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:455-471
@@ -2750,6 +2769,7 @@ fn x_blastna_by_base_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
+    slices: bool,
 ) {
     for &(from, to) in ranges {
         for (position, base) in seq[from..to].iter_mut().enumerate() {
@@ -2758,7 +2778,7 @@ fn x_blastna_by_base_ranges(
             *base = 1 << code;
         }
     }
-    x_overlay_runs_in_ranges(runs, ranges, seq, &X_NCBI4NA);
+    x_overlay_runs_in_ranges(runs, ranges, seq, &X_NCBI4NA, slices);
     for &(from, to) in ranges {
         for base in &mut seq[from..to] {
             *base = NCBINA8_TO_BLASTNA8[usize::from(*base & 0xF)];
@@ -3300,6 +3320,7 @@ impl SequenceBlock {
         &self,
         i: usize,
         ranges: &[(usize, usize)],
+        slices: bool,
     ) -> Result<Vec<u8>, SeqDbError> {
         debug_assert!(ranges.windows(2).all(|pair| pair[0].1 <= pair[1].0));
         let packed = self.nucleotide_packed(i);
@@ -3322,14 +3343,18 @@ impl SequenceBlock {
                     seq[to] = FENCE_SENTRY;
                 }
             }
-            // The runs up to the last range's end; each range's loop stops at its own.
-            let end = ranges.clone().map(|r| r.1).max().unwrap_or(0);
+            // NCBI's slices read the runs up to the last range's end, each range's loop stopping
+            // at its own; its whole fetch reads them up to the sequence's end.
+            let end = match slices {
+                true => ranges.clone().map(|r| r.1).max().unwrap_or(0),
+                false => base_length,
+            };
             let ranges: Vec<(usize, usize)> = ranges.filter(|r| r.0 < r.1).collect();
             let runs = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &ranges, seq);
+                x_blastna_by_byte(packed, &runs, &ranges, seq, slices);
             } else {
-                x_blastna_by_base_ranges(packed, &runs, &ranges, seq);
+                x_blastna_by_base_ranges(packed, &runs, &ranges, seq, slices);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;
@@ -3364,7 +3389,7 @@ impl SequenceBlock {
         {
             let seq = &mut buffer[1..=base_length];
             if x_bn_decode() {
-                x_blastna_by_byte(packed, runs, &[(0, base_length)], seq);
+                x_blastna_by_byte(packed, runs, &[(0, base_length)], seq, false);
             } else {
                 x_blastna_by_base(packed, runs, seq);
             }

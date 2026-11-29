@@ -1561,10 +1561,12 @@ where
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
         // The traceback on NCBI's partial fetch of `ranges` (with fences), or `None` when an
-        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again. Where
+        // NCBI fetches whole (`partial` false; EXPERIMENT LOSAT_X_BNTBRANGE) the ranges keep the
+        // whole sequence's letters.
         let in_ranges = |scratch: &mut T, ranges: &[(usize, usize)]| -> Result<Option<Option<R>>> {
             let mut blastna = stored
-                .x_nucleotide_blastna_ranges(0, ranges)
+                .x_nucleotide_blastna_ranges(0, ranges, partial)
                 .map_err(fetch_error)?;
             if let Some(masks) = &masks {
                 mask_hard_letters(&mut blastna, masks, ranges);

@@ -697,7 +697,13 @@ pub(crate) fn batch_prefetch(
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
 /// hits number them (`q_idx`, from 0 in the batch), `start` its first query in the call (the
-/// record's name of the batch).
+/// record's name of the batch). Without the walk's order and held loads (as BLASTX's and
+/// psiblast's notes take them, `TaxdbRun::note_loaded_with`): the note comes before the walk of
+/// the call's reports, and only where the run writes one pairwise or tabular format
+/// (`report_stream::check`), whose record keeps no scope across batches
+/// (`FormatThrow::record_keeps_scope` `Some(false)`), so a handle that the note keeps unknown for
+/// want of an order (`ScopeRecord::note_with`) is in the batch's own recorded scope alone, which
+/// no later batch reads (line DBID hr2w2 review, F2).
 pub(crate) fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],

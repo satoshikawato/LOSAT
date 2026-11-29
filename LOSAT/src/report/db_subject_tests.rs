@@ -5758,3 +5758,148 @@ fn a_note_without_an_order_keeps_a_handle_that_another_load_registers_unknown() 
         other => panic!("X gives {other:?} in the second round"),
     }
 }
+
+// Line DBID hr2w2 review, F2 (BLASTX and TBLASTX outfmt 5 notes without the walk's order): A's
+// Seq-align id is on B's second line too. Batch 0 loads A, then B; outfmt 5 keeps one scope for
+// the run, whose cache answers A's id with A, and a later batch's load of A by it gets A, as NCBI
+// writes it. A note of the batch without the walk's order does not know that A's load came first
+// (B's lines register A's handle), so the later batch refuses there; BLASTX's note takes the
+// walk's order and held loads (`ReportedSubjects::note_loaded`), whose answer for A's id is A.
+#[test]
+fn a_blastx_note_with_the_walks_order_keeps_the_answer_that_a_note_without_it_does_not_know() {
+    let a = sequence(vec![gb("AAA00001", 1)], 1);
+    let b = lines(vec![vec![gb("BBB00001", 1)], vec![gb("AAA00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let parsed = |key: usize| match key {
+        1 => Some(&a),
+        2 => Some(&b),
+        _ => None,
+    };
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let xml = || {
+        FormatThrow::Writes(RunThrow {
+            keeps_scope: true,
+            ..RunThrow::every_row(AfterThrow::WritesHit)
+        })
+    };
+    let later_load = |ordered: bool| {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(true));
+        let (first, walk) = HitLoads::of_noted(
+            LoadsBefore::new(&record, Some(0), false),
+            xml(),
+            [(read(0), vec![Some(1), Some(2)])],
+            parsed,
+            |_, _| 0,
+            &CallReads::default(),
+        );
+        let walk = walk.expect("the walk of one batch");
+        let (held, order) = if ordered {
+            (first.held_loads(0..1), Some(walk.order()))
+        } else {
+            (Vec::new(), None)
+        };
+        record.write().unwrap().note_with(0, [&a, &b], &held, order);
+        let mut later = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(true));
+        later.enter(Some(1));
+        later.load(&a)
+    };
+    match later_load(false) {
+        HitLoad::Shown(shown) => assert_eq!(shown.by(), ShownBy::Order),
+        other => panic!("A gives {other:?} without the walk's order"),
+    }
+    assert_eq!(later_load(true), HitLoad::Loaded);
+}
+
+// Line DBID hr2w2 review, F1: `NoteOthers::other_than` answers from the note's `maybe` uses
+// indexed once as the scan of them at each load did (the first other sequence in any order, or
+// perhaps).
+#[test]
+fn a_notes_indexed_maybe_uses_answer_as_their_scan() {
+    let seq = DbSequence::of_unrestricted;
+    let mut uses = NoteUses::default();
+    uses.add(NoteUse::Unordered, 1, seq(1));
+    uses.add(NoteUse::Unordered, 1, seq(2));
+    uses.add(NoteUse::Ordered, 2, seq(3));
+    for (handle, sequence) in [
+        (3, 1),
+        (3, 1),
+        (3, 2),
+        (3, 4),
+        (4, 2),
+        (2, 1),
+        (5, 5),
+        (5, 5),
+    ] {
+        uses.add(NoteUse::Maybe, handle, seq(sequence));
+    }
+    let scan = |handle: HandleKey, sequence: DbSequence| {
+        let merged = uses
+            .merged
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
+        let ambiguous = uses
+            .extra_ambiguous
+            .get(&handle)
+            .into_iter()
+            .flatten()
+            .copied();
+        let ordered = uses
+            .ordered
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
+        let maybe = uses
+            .maybe
+            .iter()
+            .filter(|&&(used, _)| used == handle)
+            .map(|&(_, registrant)| registrant.sequence);
+        merged
+            .into_iter()
+            .chain(ambiguous)
+            .chain(ordered)
+            .chain(maybe)
+            .find(|&other| other != sequence)
+    };
+    let others = uses.others();
+    for handle in 0..=6 {
+        for sequence in 0..=6 {
+            assert_eq!(
+                others.other_than(handle, seq(sequence)),
+                scan(handle, seq(sequence)),
+                "handle {handle}, sequence {sequence}"
+            );
+        }
+    }
+    assert_eq!(others.other_than(3, seq(1)), Some(seq(2)));
+    assert_eq!(others.other_than(3, seq(2)), Some(seq(1)));
+    assert_eq!(others.other_than(5, seq(5)), None);
+}
+
+// Line DBID hr2w2 review, F4: a handle that a recorded scope holds only as unknown (a throwing
+// load where `m_Ids` may hold another sequence) may or may not have been resolved there: a later
+// load by it may reach the loader (`None`, a use that may not have happened), where a handle that
+// the scope resolved does not, and one that it never saw does.
+#[test]
+fn a_handle_only_unknown_in_the_recorded_scope_is_perhaps_resolved() {
+    let unknown = Resolved::Unknown(Some(DbSequence::of_unrestricted(2)), ShownBy::Order, None);
+    let mut scope = RecordedBatchScope {
+        batch: 0,
+        ..RecordedBatchScope::default()
+    };
+    scope.add_unknown(0, &[(7, unknown)]);
+    scope.unresolved.entry(8).or_default().push(0);
+    for keeps in [Some(true), Some(false), None] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(keeps);
+        record.current_batch = Some(std::sync::Arc::new(scope.clone()));
+        record.all_scope = Some(scope.clone());
+        assert_eq!(record.scope_resolved(0, 7), None, "{keeps:?}");
+        assert_eq!(record.scope_resolved(0, 8), Some(true), "{keeps:?}");
+        assert_eq!(record.scope_resolved(0, 9), Some(false), "{keeps:?}");
+    }
+}

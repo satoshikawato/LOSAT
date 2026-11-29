@@ -1538,6 +1538,50 @@ impl RecordedBatchScope {
     }
 }
 
+/// The uses of one note ([`NoteUses`]) with its `maybe` uses by handle: the first sequence that
+/// they register the handle with, and the first other one ([`NoteUses::others`]).
+struct NoteOthers<'u> {
+    uses: &'u NoteUses,
+    maybe: rustc_hash::FxHashMap<HandleKey, (DbSequence, Option<DbSequence>)>,
+}
+
+impl NoteOthers<'_> {
+    /// Another sequence than `sequence` that a use of the note registers `handle` with (in any
+    /// order, or perhaps), where one does: a load of the note by that handle may have come after
+    /// it and given its blob, where LOSAT does not know the order of the note's loads. Of the
+    /// `maybe` uses, the first in the note's order whose sequence is not `sequence`.
+    fn other_than(&self, handle: HandleKey, sequence: DbSequence) -> Option<DbSequence> {
+        let uses = self.uses;
+        let merged = uses
+            .merged
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
+        let ambiguous = uses
+            .extra_ambiguous
+            .get(&handle)
+            .into_iter()
+            .flatten()
+            .copied();
+        let ordered = uses
+            .ordered
+            .get(&handle)
+            .map(|registrant| registrant.sequence);
+        let maybe = self.maybe.get(&handle).and_then(|&(first, other)| {
+            if first != sequence {
+                Some(first)
+            } else {
+                other
+            }
+        });
+        merged
+            .into_iter()
+            .chain(ambiguous)
+            .chain(ordered)
+            .chain(maybe)
+            .find(|&other| other != sequence)
+    }
+}
+
 /// How a load of one note of [`ScopeRecord::note_with`] uses the loader's `m_Ids`
 /// ([`NoteUses`]): in an order that LOSAT does not know (the note's own loads, a tie of the
 /// prefetch's pass), in the walk's order (a held load that the walk made one at a time), or
@@ -1600,35 +1644,24 @@ impl NoteUses {
             .or_insert(registrant);
     }
 
-    /// Another sequence than `sequence` that a use of the note registers `handle` with (in any
-    /// order, or perhaps), where one does: a load of the note by that handle may have come after
-    /// it and given its blob, where LOSAT does not know the order of the note's loads.
-    fn other_than(&self, handle: HandleKey, sequence: DbSequence) -> Option<DbSequence> {
-        let merged = self
-            .merged
-            .get(&handle)
-            .map(|registrant| registrant.sequence);
-        let ambiguous = self
-            .extra_ambiguous
-            .get(&handle)
-            .into_iter()
-            .flatten()
-            .copied();
-        let ordered = self
-            .ordered
-            .get(&handle)
-            .map(|registrant| registrant.sequence);
-        let maybe = self
-            .maybe
-            .iter()
-            .filter(|&&(used, _)| used == handle)
-            .map(|&(_, registrant)| registrant.sequence);
-        merged
-            .into_iter()
-            .chain(ambiguous)
-            .chain(ordered)
-            .chain(maybe)
-            .find(|&other| other != sequence)
+    /// The note's uses indexed by handle for [`NoteOthers::other_than`] (line DBID hr2w2 review,
+    /// F1: its `maybe` uses, which a run of many blob ids makes for every handle of a blob that is
+    /// not new, are indexed once, not scanned at each load of the note).
+    fn others(&self) -> NoteOthers<'_> {
+        let mut maybe: rustc_hash::FxHashMap<HandleKey, (DbSequence, Option<DbSequence>)> =
+            rustc_hash::FxHashMap::default();
+        for &(handle, registrant) in &self.maybe {
+            let sequence = registrant.sequence;
+            maybe
+                .entry(handle)
+                .and_modify(|(first, other)| {
+                    if other.is_none() && *first != sequence {
+                        *other = Some(sequence);
+                    }
+                })
+                .or_insert((sequence, None));
+        }
+        NoteOthers { uses: self, maybe }
     }
 
     /// Enters the uses into `ids`: the held loads' in the walk's order join the unordered ones as
@@ -1854,12 +1887,13 @@ impl ScopeRecord {
         }
         self.held_uses(note, batch, held, &mut uses);
         if order.is_none() {
+            let others = uses.others();
             let answers = loads
                 .iter()
                 .filter_map(|(subject, blob)| Some((subject.id_handle()?, blob.sequence())))
                 .chain(held.iter().map(|load| (load.requested, load.sequence)));
             for (handle, sequence) in answers {
-                if let Some(other) = uses.other_than(handle, sequence) {
+                if let Some(other) = others.other_than(handle, sequence) {
                     unknown.push(unknown_of((handle, other)));
                 }
             }
@@ -1956,22 +1990,30 @@ impl ScopeRecord {
     /// loader. Where LOSAT does not know whether the run keeps one scope (`keeps_scope` `None`),
     /// `None` where the two lifetimes differ in it (the run's scope resolved it and the batch's own
     /// did not): the load asks the loader in one of them only (review 2 of line DBID hr-3, L-A).
+    /// `None` too where the scope holds the handle only as unknown (`RecordedBatchScope::unknown`:
+    /// a load whose Bioseq's build throws, where `m_Ids` may hold another sequence, gave that
+    /// sequence's Bioseq or threw; line DBID hr2w2 review, F4).
     fn scope_resolved(&self, batch: usize, handle: HandleKey) -> Option<bool> {
         let resolved = |scope: &RecordedBatchScope| {
-            scope.by_id.contains_key(&handle) || scope.unresolved.contains_key(&handle)
+            if scope.by_id.contains_key(&handle) || scope.unresolved.contains_key(&handle) {
+                Some(true)
+            } else {
+                (!scope.unknown.contains_key(&handle)).then_some(false)
+            }
         };
-        let run = || self.all_scope.as_ref().is_some_and(resolved);
+        let run = || self.all_scope.as_ref().map_or(Some(false), resolved);
         let own = || {
             self.current_batch
                 .as_deref()
-                .is_some_and(|current| current.batch == batch && resolved(current))
+                .filter(|current| current.batch == batch)
+                .map_or(Some(false), resolved)
         };
         match self.keeps_scope {
-            Some(true) => Some(run()),
-            Some(false) => Some(own()),
+            Some(true) => run(),
+            Some(false) => own(),
             None => {
                 let (run, own) = (run(), own());
-                (run == own).then_some(run)
+                run.filter(|_| run == own)
             }
         }
     }

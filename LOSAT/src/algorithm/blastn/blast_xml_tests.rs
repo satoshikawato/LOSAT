@@ -92,6 +92,7 @@ fn call<W: StructuredXml>(
     let lengths = vec![LETTERS.len(); queries.len()];
     let length = |_: usize| LETTERS.len();
     let xml = BlastnXml {
+        app: crate::blastinput::app::Program::Blastn,
         run: run(),
         queries,
         query_records: crate::algorithm::blastn::pairwise::QueryRecords::new(

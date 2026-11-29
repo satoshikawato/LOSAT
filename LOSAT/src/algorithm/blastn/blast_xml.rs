@@ -27,9 +27,6 @@ use crate::report::blast_xml::{
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::serial::seqalign::{read_num_ident, seqalign_evalue};
 
-/// The program that BLASTN's documents and refusals name.
-const PROGRAM: &str = "BLASTN";
-
 /// What the BLASTN document needs besides the final hit lists.
 pub(crate) struct BlastnXml<'a> {
     pub run: XmlRun<'a>,
@@ -68,6 +65,8 @@ pub(crate) struct BlastnXml<'a> {
     /// Under `-parse_deflines`, the scopes of the call's queries, which say how each result is
     /// shown (`query_batch::xml_show_of`); `None` otherwise.
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
+    /// The running application (`BlastnArgs::app`), which LOSAT's refusals of the document name.
+    pub app: crate::blastinput::app::Program,
 }
 
 /// Writes the document of every query of `hit_lists` (indexed by query) through `document`
@@ -83,6 +82,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     writer: &mut dyn crate::report::ostream::ReportWrite,
     mut warnings: Option<&mut QueryWarnings<'_>>,
 ) -> Result<()> {
+    let program = xml.app.name();
     // A title NCBI crashes on (`names::Refusal`) is refused where NCBI makes the report that
     // shows it, after only the bytes that NCBI has flushed by then (remaining-gaps DECISIONS D-SO-6
     // and D-SO-8, Owner-delegated 2026-11-27 and 2026-11-28; OWNER_DECISIONS 44 + D-SO-2/D-SO-6, the
@@ -123,7 +123,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     // The texts of query `q_idx` (its refusal: `names::Refusal`).
     let text_of = |q_idx: usize| {
         names::query_texts(
-            PROGRAM,
+            program,
             &xml.queries[q_idx..=q_idx],
             false,
             &xml.messages[q_idx..=q_idx],
@@ -139,14 +139,18 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         // The names of the subjects with hits in the written reports are made once each; a title
         // NCBI crashes on is refused here, before the first byte.
         let texts = names::query_texts(
-            PROGRAM,
+            program,
             &xml.queries[..reports],
             false,
             &xml.messages[..reports],
             has_hits,
             unshown,
         )?;
-        name_subjects(subjects, &hit_lists[..reports.min(hit_lists.len())])?;
+        name_subjects(
+            subjects,
+            &hit_lists[..reports.min(hit_lists.len())],
+            program,
+        )?;
         texts.into_iter().map(Ok).collect()
     };
     let mut taxdb_printer = xml.taxdb_notes.printer();
@@ -213,7 +217,12 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             let refusal = match (&texts[label], &texts[q_idx]) {
                 (Err(_), _) => text_of(label).err(),
                 (_, Err(_)) => text_of(q_idx).err(),
-                _ => name_subjects(subjects, hit_lists.get(q_idx..=q_idx).unwrap_or(&[])).err(),
+                _ => name_subjects(
+                    subjects,
+                    hit_lists.get(q_idx..=q_idx).unwrap_or(&[]),
+                    program,
+                )
+                .err(),
             };
             if let Some(refusal) = refusal {
                 let written = document.hold_refused(&mut buf, show.joins_held, refusal);
@@ -266,7 +275,7 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
             );
             for range in ranges {
                 let s_idx = lists[range.start].hsps[0].s_idx as usize;
-                let subject = subjects.get(s_idx, PROGRAM)?.names()?;
+                let subject = subjects.get(s_idx, program)?.names()?;
                 let hit = XmlHit::of(subject, xml.subjects.length(s_idx));
                 // NCBI's messages about the taxonomy database: opening and the volume's lookup
                 // at the first `Hit` that needs them, the lookup of the `Hit` every time.
@@ -501,11 +510,12 @@ impl crate::report::ostream::ReportWrite for StartFirst<'_> {
 fn name_subjects(
     subjects: &mut SubjectNameCache<'_, '_>,
     hit_lists: &[Option<BlastnHitList>],
+    program: &str,
 ) -> Result<()> {
     for hit_list in hit_lists.iter().flatten() {
         for hsp_list in &hit_list.hsplist_array {
             if let Some(hsp) = hsp_list.hsps.first() {
-                subjects.get(hsp.s_idx as usize, PROGRAM)?;
+                subjects.get(hsp.s_idx as usize, program)?;
             }
         }
     }

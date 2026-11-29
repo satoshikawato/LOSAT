@@ -860,6 +860,171 @@ fn a_protein_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
     }
 }
 
+fn make_nucl_db(dir: &Path, name: &str, fasta: &str) {
+    let fa = dir.join(format!("{name}.fa"));
+    fs::write(&fa, fasta).unwrap();
+    let out = losat(
+        dir,
+        &[
+            "makeblastdb",
+            "-dbtype",
+            "nucl",
+            "-in",
+            fa.to_str().unwrap(),
+            "-out",
+            name,
+            "-title",
+            name,
+        ],
+    );
+    assert!(out.status.success(), "{name}: {out:?}");
+}
+
+/// Rewrites a version 5 nucleotide volume (`.nin` and `.nsq`) so sequence `zero_oid` has length 0
+/// (1 packed byte `0x00`, empty ambiguity data), matching `docs/evidence/zero_length_protein_mt/probe.py`.
+fn patch_nucl_db_zero_len(dir: &Path, name: &str, zero_oid: usize) {
+    let nin_path = dir.join(format!("{name}.nin"));
+    let nsq_path = dir.join(format!("{name}.nsq"));
+    let mut nin = fs::read(&nin_path).unwrap();
+    let nsq = fs::read(&nsq_path).unwrap();
+    let be = |buf: &[u8], at: usize| u32::from_be_bytes(buf[at..at + 4].try_into().unwrap());
+    assert_eq!(be(&nin, 0), 5, "{name}: expected v5 .nin");
+    let mut p = 12usize;
+    for _ in 0..3 {
+        p += 4 + be(&nin, p) as usize;
+    }
+    let num = be(&nin, p) as usize;
+    let t = p + 16;
+    assert_eq!(nin.len(), t + 3 * 4 * (num + 1), "{name}: unexpected .nin");
+    assert!(zero_oid < num);
+    let so = t + 4 * (num + 1);
+    let ao = so + 4 * (num + 1);
+    let seq: Vec<usize> = (0..=num).map(|i| be(&nin, so + 4 * i) as usize).collect();
+    let amb: Vec<usize> = (0..=num).map(|i| be(&nin, ao + 4 * i) as usize).collect();
+
+    let mut out = nsq[..seq[0]].to_vec();
+    let mut new_seq = Vec::with_capacity(num + 1);
+    let mut new_amb = Vec::with_capacity(num + 1);
+    let mut total = 0i64;
+    let mut max_len = 0u32;
+    for i in 0..num {
+        let (pk, am): (&[u8], &[u8]) = if i == zero_oid {
+            (&[0u8], &[])
+        } else {
+            (&nsq[seq[i]..amb[i]], &nsq[amb[i]..seq[i + 1]])
+        };
+        let len = (pk.len() - 1) * 4 + usize::from(pk[pk.len() - 1] & 3);
+        total += len as i64;
+        max_len = max_len.max(len as u32);
+        new_seq.push(out.len() as u32);
+        out.extend_from_slice(pk);
+        new_amb.push(out.len() as u32);
+        out.extend_from_slice(am);
+    }
+    new_seq.push(out.len() as u32);
+    new_amb.push(out.len() as u32);
+
+    nin[t - 12..t - 4].copy_from_slice(&total.to_le_bytes());
+    nin[t - 4..t].copy_from_slice(&max_len.to_be_bytes());
+    for (i, (&s, &a)) in new_seq.iter().zip(&new_amb).enumerate() {
+        nin[so + 4 * i..so + 4 * i + 4].copy_from_slice(&s.to_be_bytes());
+        nin[ao + 4 * i..ao + 4 * i + 4].copy_from_slice(&a.to_be_bytes());
+    }
+    fs::write(&nin_path, nin).unwrap();
+    fs::write(&nsq_path, out).unwrap();
+}
+
+/// PD-LOSAT-NCBI-DEFECTS approved exception 36 extended to nucleotide databases (Owner 2026-11-28
+/// 14:04 JST, Q-DBA0-NT=A): on a nucleotide database with a sequence of length 0 (`na_0s` alias of
+/// 2 volumes and `ns_mid` single volume of 3 sequences), NCBI BLAST+ 2.17.0 aborts at 2 or more
+/// threads (`Sequence not returned.`) and LOSAT prints NCBI's `-num_threads 1` output at any
+/// thread count. `tests/fixtures/zero_length_mt` holds NCBI's `-num_threads 1` bytes
+/// (`docs/evidence/zero_length_protein_mt/`). Rows above the host's `available_parallelism` are
+/// skipped with a ran-guard.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:656-681
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:378
+#[test]
+fn a_nucleotide_of_length_0_keeps_the_one_thread_output_at_any_thread_count() {
+    let dir = TempDir::new("zero-mt-nucl");
+    let big = dna_for_protein(&AA_PATTERN.repeat(15));
+    let small = dna_for_protein(&format!(
+        "{}{}{}",
+        AA_PATTERN.repeat(15),
+        "Q".repeat(40),
+        AA_PATTERN.repeat(3)
+    ));
+    let small2 = dna_for_protein(&format!(
+        "{}{}{}",
+        "W".repeat(10),
+        AA_PATTERN.repeat(12),
+        "K".repeat(30)
+    ));
+    let query = AA_PATTERN.repeat(3);
+    fs::write(dir.0.join("q.fa"), format!(">q\n{query}\n")).unwrap();
+    fs::write(
+        dir.0.join("qn.fa"),
+        format!(">qn\n{}\n", dna_for_protein(&query)),
+    )
+    .unwrap();
+    make_nucl_db(&dir.0, "n0", &format!(">big\n{big}\n"));
+    patch_nucl_db_zero_len(&dir.0, "n0", 0);
+    make_nucl_db(&dir.0, "ns", &format!(">small\n{small}\n"));
+    fs::write(dir.0.join("na_0s.nal"), "TITLE na_0s\nDBLIST n0 ns\n").unwrap();
+    make_nucl_db(
+        &dir.0,
+        "ns_mid",
+        &format!(">small\n{small}\n>big\n{big}\n>small2\n{small2}\n"),
+    );
+    patch_nucl_db_zero_len(&dir.0, "ns_mid", 1);
+
+    let frozen = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/zero_length_mt");
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let mut ran = 0usize;
+    let mut runnable = 0usize;
+    let searches: [(&str, &str, &str, &[&str]); 4] = [
+        ("blastn_mega", "blastn", "qn.fa", &[]),
+        ("blastn", "blastn", "qn.fa", &["-task", "blastn"]),
+        ("tblastn", "tblastn", "q.fa", &[]),
+        ("tblastx", "tblastx", "qn.fa", &[]),
+    ];
+    for db in ["na_0s", "ns_mid"] {
+        for (name, prog, query, extra) in searches {
+            let expected = losat::wording::losat_output_bytes(
+                &fs::read(frozen.join(format!("{name}.{db}.out"))).unwrap(),
+            )
+            .into_owned();
+            let expected_err = losat::wording::losat_bytes(
+                &fs::read(frozen.join(format!("{name}.{db}.err"))).unwrap(),
+            )
+            .into_owned();
+            for threads in [1usize, 2, 4] {
+                if threads <= cpus {
+                    runnable += 1;
+                } else {
+                    continue;
+                }
+                let t_str = threads.to_string();
+                let mut args = vec![prog, "-query", query, "-db", db];
+                args.extend_from_slice(extra);
+                args.extend(["-num_threads", &t_str, "-outfmt", "6 std slen"]);
+                let out = losat(&dir.0, &args);
+                assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+                assert_eq!(
+                    (out_str(&out.stdout), out_str(&out.stderr)),
+                    (out_str(&expected), out_str(&expected_err)),
+                    "{args:?}: NCBI's -num_threads 1 bytes"
+                );
+                ran += 1;
+            }
+        }
+    }
+    assert_eq!(
+        ran, runnable,
+        "ran {ran} of {runnable} runnable rows on {cpus} CPUs"
+    );
+    assert!(ran > 0, "no row ran");
+}
+
 #[test]
 fn makeblastdb_raw_copy_matches_ncbi_errors_and_partial_close() {
     let Some(fx) = Fixture::build("remk") else {

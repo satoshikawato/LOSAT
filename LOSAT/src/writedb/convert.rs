@@ -180,19 +180,20 @@ const fn ncbi2na_code_of_base(base: u8) -> u8 {
     (base >> 1) - (base >> 3)
 }
 
-/// The body of `WriteDB_Ncbi4naToBinary`'s loop for the input byte `i` (`inp`): the half of its
+/// The body of `WriteDB_Ncbi4naToBinary`'s loop for the input byte `i` (`buf[i]`): the half of its
 /// two bases, by `NA4_TO_NA2` where both are `A`, `C`, `G` or `T`, otherwise by
-/// [`ncbi4na_ambiguous_half`], ORed into the output byte `i / 2`.
+/// [`ncbi4na_ambiguous_half`], written in place into output byte `i / 2` (since `i / 2 <= i` for
+/// every `i`, no unread input byte is overwritten).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
 #[inline(always)]
 fn ncbi4na_byte_to_binary(
-    seq: &mut [u8],
+    buf: &mut [u8],
     ambiguities: &mut AmbigDataBuilder,
     i: usize,
-    inp: u8,
     base_length: u32,
 ) {
+    let inp = buf[i];
     let c1 = NA4_TO_NA2[usize::from(inp >> 4)];
     let c2 = NA4_TO_NA2[usize::from(inp & 0xF)];
     let half = if (c1 | c2) & 0x80 == 0 {
@@ -200,7 +201,7 @@ fn ncbi4na_byte_to_binary(
     } else {
         ncbi4na_ambiguous_half(ambiguities, i, inp, base_length)
     };
-    or_half(seq, i, half);
+    write_half(buf, i, half);
 }
 
 /// The arm of `WriteDB_Ncbi4naToBinary`'s loop for an input byte `i` (`inp`) with a base that is
@@ -228,18 +229,26 @@ fn ncbi4na_ambiguous_half(
     (ambiguities.check(b1, second - 1) << 2) | ambiguities.check(b2, second)
 }
 
-/// ORs the half of the input byte `i` into its output byte `i / 2`: an even byte's in the high
-/// four bits, an odd byte's below them.
+/// Writes the half of input byte `i` into output byte `i / 2`: an even byte replaces `seq[i / 2]`
+/// with its half in the high four bits (clearing the old input byte's low bits); an odd byte ORs
+/// its half below it.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
 #[inline(always)]
-fn or_half(seq: &mut [u8], i: usize, half: u8) {
-    seq[i / 2] |= if i & 1 == 1 { half } else { half << 4 };
+fn write_half(seq: &mut [u8], i: usize, half: u8) {
+    if i & 1 == 1 {
+        seq[i / 2] |= half;
+    } else {
+        seq[i / 2] = half << 4;
+    }
 }
 
-/// `WriteDB_Ncbi4naToBinary`'s loop over the input bytes `read` ([`NCBI4NA_BLOCK`] or more), a
-/// block of [`NCBI4NA_BLOCK`] bytes at a time (LOSAT's speed). Every block takes one pass of
-/// arithmetic: the half of each of its bytes whose two bases are `A`, `C`, `G` or `T`
+/// `WriteDB_Ncbi4naToBinary`'s loop over the first `read_len` bytes of `buf` ([`NCBI4NA_BLOCK`]
+/// or more), converting in place a block of [`NCBI4NA_BLOCK`] bytes at a time (LOSAT's speed).
+/// Each block is copied into a local array before its `NCBI4NA_BLOCK / 2` output bytes are written
+/// to `buf[start / 2..]`, so block 0 does not clobber its own unread input and later blocks write
+/// strictly below their read window (`start / 2 + NCBI4NA_BLOCK / 2 <= start`). Every block takes
+/// one pass of arithmetic: the half of each of its bytes whose two bases are `A`, `C`, `G` or `T`
 /// ([`ncbi2na_code_of_base`]), and a flag for each of its other bytes. A block without a flag
 /// writes its output bytes from these halves ([`pair_byte`]) without a branch a byte. A block
 /// with a flag writes each output byte once, from its two input bytes in order: a flagged byte's
@@ -253,18 +262,21 @@ fn or_half(seq: &mut [u8], i: usize, half: u8) {
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:444-518
 #[inline(never)]
 fn ncbi4na_blocks_to_binary(
-    read: &[u8],
-    seq: &mut [u8],
+    buf: &mut [u8],
+    read_len: usize,
     ambiguities: &mut AmbigDataBuilder,
     base_length: u32,
 ) {
-    let (blocks, _) = read.as_chunks::<NCBI4NA_BLOCK>();
+    let num_blocks = read_len / NCBI4NA_BLOCK;
     let mut halves = [0u8; NCBI4NA_BLOCK];
     let mut ambiguous = [0u8; NCBI4NA_BLOCK];
-    for (index, block) in blocks.iter().enumerate() {
+    for index in 0..num_blocks {
         let start = index * NCBI4NA_BLOCK;
+        let block: [u8; NCBI4NA_BLOCK] = buf[start..start + NCBI4NA_BLOCK]
+            .try_into()
+            .expect("block fits in read_len");
         let mut any = 0u8;
-        for ((half, flag), &inp) in halves.iter_mut().zip(ambiguous.iter_mut()).zip(block) {
+        for ((half, flag), &inp) in halves.iter_mut().zip(ambiguous.iter_mut()).zip(&block) {
             let bits = ambiguity_bits(inp >> 4) | ambiguity_bits(inp & 0xF);
             *flag = bits;
             any |= bits;
@@ -272,7 +284,7 @@ fn ncbi4na_blocks_to_binary(
             *half = if bits == 0 { codes } else { 0 };
         }
         // The half of the even byte in the high four bits, that of the odd byte below it.
-        let out = &mut seq[start / 2..(start + NCBI4NA_BLOCK) / 2];
+        let out = &mut buf[start / 2..(start + NCBI4NA_BLOCK) / 2];
         if any == 0 {
             for (byte, &two) in out.iter_mut().zip(halves.as_chunks::<2>().0) {
                 *byte = pair_byte(two);
@@ -302,8 +314,8 @@ fn ncbi4na_blocks_to_binary(
             }
         }
     }
-    for (i, &inp) in read.iter().enumerate().skip(blocks.len() * NCBI4NA_BLOCK) {
-        ncbi4na_byte_to_binary(seq, ambiguities, i, inp, base_length);
+    for i in num_blocks * NCBI4NA_BLOCK..read_len {
+        ncbi4na_byte_to_binary(buf, ambiguities, i, base_length);
     }
 }
 
@@ -325,9 +337,14 @@ pub struct BinarySequence {
 // before the debug-only assertion); the loop then reads the bytes it reads, and fewer than that is
 // a read past the data, which makeprofiledb refuses (`short_nucleotide_data`; here the loop stops
 // at the end of `ncbi4na`). The Seq-data of the FASTA source always has its bytes.
-/// `WriteDB_Ncbi4naToBinary`, with its line on the standard output appended to `cout`.
+//
+// Converting in place inside the owned `ncbi4na` buffer avoids allocating a second `blast_bytes`
+// buffer alongside it during publication (LOSAT's speed and peak memory; for every non-empty
+// sequence with enough input bytes, `blast_bytes = base_length / 4 + 1 <= ceil(base_length / 2)`).
+/// `WriteDB_Ncbi4naToBinary`, converting `ncbi4na` in place with its line on the standard output
+/// appended to `cout`.
 pub(crate) fn ncbi4na_to_binary(
-    ncbi4na: &[u8],
+    mut ncbi4na: Vec<u8>,
     byte_length: usize,
     base_length: u32,
     cout: &mut Vec<u8>,
@@ -340,21 +357,28 @@ pub(crate) fn ncbi4na_to_binary(
     if inp_bytes != byte_length {
         cout.extend_from_slice(format!("ib={inp_bytes},n4sz={byte_length}\n").as_bytes());
     }
-    let mut seq = vec![0u8; blast_bytes];
-    let read = &ncbi4na[..inp_bytes.min(ncbi4na.len())];
+    let read_len = inp_bytes.min(ncbi4na.len());
+    if ncbi4na.len() < blast_bytes {
+        ncbi4na.resize(blast_bytes, 0);
+    }
     // A sequence shorter than a block runs the loop's body for each byte (the blocks' loop would
     // take none of its bytes).
-    if read.len() < NCBI4NA_BLOCK {
-        for (i, &inp) in read.iter().enumerate() {
-            ncbi4na_byte_to_binary(&mut seq, &mut ambiguities, i, inp, base_length);
+    if read_len < NCBI4NA_BLOCK {
+        for i in 0..read_len {
+            ncbi4na_byte_to_binary(&mut ncbi4na, &mut ambiguities, i, base_length);
         }
     } else {
-        ncbi4na_blocks_to_binary(read, &mut seq, &mut ambiguities, base_length);
+        ncbi4na_blocks_to_binary(&mut ncbi4na, read_len, &mut ambiguities, base_length);
     }
-    seq[last_byte] &= 255 - 3;
-    seq[last_byte] |= remainder;
+    let written = read_len.div_ceil(2);
+    if written < blast_bytes {
+        ncbi4na[written..blast_bytes].fill(0);
+    }
+    ncbi4na[last_byte] &= 255 - 3;
+    ncbi4na[last_byte] |= remainder;
+    ncbi4na.truncate(blast_bytes);
     BinarySequence {
-        seq,
+        seq: ncbi4na,
         ambig: ambiguities.get_ambig(),
     }
 }
@@ -362,19 +386,18 @@ pub(crate) fn ncbi4na_to_binary(
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:569-588
 // The first `ceil(base_length / 4)` bytes of the data are copied (bytes past them are not read);
 // fewer bytes is a read past the data, which makeprofiledb refuses (`short_nucleotide_data`).
-/// `WriteDB_Ncbi2naToBinary`: no ambiguity data.
-pub(crate) fn ncbi2na_to_binary(ncbi2na: &[u8], base_length: u32) -> BinarySequence {
+/// `WriteDB_Ncbi2naToBinary`: no ambiguity data, reusing `ncbi2na` in place.
+pub(crate) fn ncbi2na_to_binary(mut ncbi2na: Vec<u8>, base_length: u32) -> BinarySequence {
     let data_bytes = base_length.div_ceil(4) as usize;
     let blast_bytes = (base_length / 4 + 1) as usize;
     let remainder = (base_length & 3) as u8;
     let last_byte = blast_bytes - 1;
-    let mut seq = Vec::with_capacity(blast_bytes);
-    seq.extend_from_slice(&ncbi2na[..data_bytes.min(ncbi2na.len())]);
-    seq.resize(blast_bytes, 0);
-    seq[last_byte] &= 255 - 3;
-    seq[last_byte] |= remainder;
+    ncbi2na.truncate(data_bytes);
+    ncbi2na.resize(blast_bytes, 0);
+    ncbi2na[last_byte] &= 255 - 3;
+    ncbi2na[last_byte] |= remainder;
     BinarySequence {
-        seq,
+        seq: ncbi2na,
         ambig: Vec::new(),
     }
 }
@@ -419,12 +442,18 @@ const IUPACAA_TO_NCBISTDAA: [u8; 256] = iupacaa_to_ncbistdaa_table();
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:530-567
 /// The NCBIstdaa codes of a protein's `Seq-data` as CWriteDB writes them
 /// (`WriteDB_StdaaToBinary`, `WriteDB_EaaToBinary`, `WriteDB_IupacaaToBinary`: every letter of
-/// the data, whatever `Seq-inst.length` says), `None` for another coding.
-pub(crate) fn protein_codes(seq_data: &SeqData) -> Option<Vec<u8>> {
+/// the data, whatever `Seq-inst.length` says), converted in place; `None` for another coding.
+pub(crate) fn protein_codes(seq_data: SeqData) -> Option<Vec<u8>> {
     match seq_data {
-        SeqData::Ncbieaa(v) => Some(ncbieaa_codes(v)),
-        SeqData::Iupacaa(v) => Some(iupacaa_codes(v)),
-        SeqData::Ncbistdaa(v) => Some(v.clone()),
+        SeqData::Ncbieaa(mut v) => {
+            convert_1_to_1_in_place(&mut v, &NCBIEAA_TO_NCBISTDAA);
+            Some(v)
+        }
+        SeqData::Iupacaa(mut v) => {
+            convert_1_to_1_in_place(&mut v, &IUPACAA_TO_NCBISTDAA);
+            Some(v)
+        }
+        SeqData::Ncbistdaa(v) => Some(v),
         SeqData::Ncbi2na(_) | SeqData::Ncbi4na(_) | SeqData::Iupacna(_) | SeqData::Other => None,
     }
 }
@@ -442,6 +471,12 @@ pub(crate) fn iupacaa_codes(letters: &[u8]) -> Vec<u8> {
 
 fn convert_1_to_1(src: &[u8], table: &[u8; 256]) -> Vec<u8> {
     src.iter().map(|&byte| table[usize::from(byte)]).collect()
+}
+
+fn convert_1_to_1_in_place(bytes: &mut [u8], table: &[u8; 256]) {
+    for byte in bytes {
+        *byte = table[usize::from(*byte)];
+    }
 }
 
 /// `CSeqConvert`'s exception for a conversion that no function covers (`CSeqUtilException`,
@@ -634,10 +669,11 @@ pub struct UnprocessableSequence;
 // of a nucleotide coding, without its ambiguity data: `volume::write_sequence`); the others stop
 // the publication.
 /// `CWriteDB_Impl::x_CookSequence` for a `CBioseq` with `Seq-data`: the sequence bytes and the
-/// ambiguity data of a sequence of `length` letters, and the line that the conversion of NCBI4na
-/// writes on the standard output, appended to `cout`.
+/// ambiguity data of a sequence of `length` letters (converting the owned buffer in place where
+/// its coding fits), and the line that the conversion of NCBI4na writes on the standard output,
+/// appended to `cout`.
 pub(crate) fn seq_data_to_binary(
-    seq_data: &SeqData,
+    seq_data: SeqData,
     length: u32,
     cout: &mut Vec<u8>,
 ) -> Result<BinarySequence, UnprocessableSequence> {
@@ -650,16 +686,19 @@ pub(crate) fn seq_data_to_binary(
             protein(protein_codes(seq_data).expect("a protein coding"))
         }
         SeqData::Ncbi2na(v) => ncbi2na_to_binary(v, length),
-        SeqData::Ncbi4na(v) => ncbi4na_to_binary(v, v.len(), length, cout),
+        SeqData::Ncbi4na(v) => {
+            let byte_length = v.len();
+            ncbi4na_to_binary(v, byte_length, length, cout)
+        }
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:590-610
         // Every letter converts (none for empty data: `CSeqConvert`'s template returns before
         // the conversion), and the conversion of the length reads the NCBI4na string through
         // its `c_str()`: its bytes, then the terminating zero.
         SeqData::Iupacna(v) => {
-            let mut na4 = iupacna_to_ncbi4na(v);
+            let mut na4 = iupacna_to_ncbi4na(&v);
             let byte_length = na4.len();
             na4.push(0);
-            ncbi4na_to_binary(&na4, byte_length, length, cout)
+            ncbi4na_to_binary(na4, byte_length, length, cout)
         }
         SeqData::Other => return Err(UnprocessableSequence),
     })

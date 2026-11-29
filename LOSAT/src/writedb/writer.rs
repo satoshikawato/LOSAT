@@ -661,7 +661,7 @@ impl WriteDb {
     }
 
     fn publish_inner(&mut self, cout: Option<&mut Cout<'_>>) -> Result<(), WriteDbError> {
-        let Some(pending) = self.pending.take() else {
+        let Some(mut pending) = self.pending.take() else {
             return Ok(());
         };
         if self.version == DbVersion::V5 && self.lmdb.is_none() {
@@ -691,19 +691,18 @@ impl WriteDb {
         {
             return Err(WriteDbError::OrdinalIdWithoutIds);
         }
-        let title: &[u8] = match &pending {
-            Pending::Bioseq(bioseq) => &bioseq.title,
-            Pending::Raw(_) => &[],
-        };
         let mut binhdr = if self.indices.full {
             self.cook_parsed_header()?
         } else {
+            let title: &[u8] = match &pending {
+                Pending::Bioseq(bioseq) => &bioseq.title,
+                Pending::Raw(_) => &[],
+            };
             self.cook_header(title)?
         };
-        let cooked;
-        let binary = match &pending {
+        let cooked = match &mut pending {
             Pending::Bioseq(bioseq) => {
-                cooked = cook_sequence(bioseq, &mut self.stdout)?;
+                let cooked = cook_sequence(bioseq, &mut self.stdout)?;
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_convert.cpp:464-466
                 // `WriteDB_Ncbi4naToBinary` writes `ib=...,n4sz=...` to `cout` with `endl` before
                 // the volume is opened or written: on a closed pipe, SIGPIPE ends NCBI right here.
@@ -718,9 +717,14 @@ impl WriteDb {
                         }
                     }
                 }
-                &cooked
+                Some(cooked)
             }
-            Pending::Raw(binary) => binary,
+            Pending::Raw(_) => None,
+        };
+        let binary = match (&pending, &cooked) {
+            (_, Some(cooked)) => cooked,
+            (Pending::Raw(binary), None) => binary,
+            (Pending::Bioseq(_), None) => unreachable!("Bioseq was cooked"),
         };
 
         let mut done = false;
@@ -770,6 +774,10 @@ impl WriteDb {
                 }
             }
             if !self.indices.full {
+                let title: &[u8] = match &pending {
+                    Pending::Bioseq(bioseq) => &bioseq.title,
+                    Pending::Raw(_) => &[],
+                };
                 binhdr = self.cook_header(title)?;
             }
             done = self.write_to_volume(binary, &binhdr)?;
@@ -1373,9 +1381,10 @@ impl WriteDb {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1032-1041
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/writedb_impl.cpp:1042-1048
-/// `x_CookSequence`, with the conversion's text on the standard output appended to `cout`.
-fn cook_sequence(bioseq: &Bioseq, cout: &mut Vec<u8>) -> Result<BinarySequence, WriteDbError> {
-    let Some(seq_data) = &bioseq.seq_data else {
+/// `x_CookSequence`, taking the pending sequence data to convert it in place with the
+/// conversion's text on the standard output appended to `cout`.
+fn cook_sequence(bioseq: &mut Bioseq, cout: &mut Vec<u8>) -> Result<BinarySequence, WriteDbError> {
+    let Some(seq_data) = bioseq.seq_data.take() else {
         return Err(WriteDbError::Creation(
             "No sequence data in Bioseq, and no Bioseq_Handle available.".to_string(),
         ));

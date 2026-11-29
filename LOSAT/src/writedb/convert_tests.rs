@@ -2,7 +2,7 @@ use super::*;
 
 fn iupacna(letters: &[u8]) -> BinarySequence {
     seq_data_to_binary(
-        &SeqData::Ncbi4na(iupacna_to_ncbi4na(letters)),
+        SeqData::Ncbi4na(iupacna_to_ncbi4na(letters)),
         letters.len() as u32,
         &mut Vec::new(),
     )
@@ -92,8 +92,8 @@ fn ncbi2na_has_no_ambiguity_data() {
         (&[0x8d, 0x8d, 0x80], 9, "8d8d81"),
     ];
     for (packed, length, seq) in cases {
-        let b = seq_data_to_binary(&SeqData::Ncbi2na(packed.to_vec()), length, &mut Vec::new())
-            .unwrap();
+        let b =
+            seq_data_to_binary(SeqData::Ncbi2na(packed.to_vec()), length, &mut Vec::new()).unwrap();
         assert_eq!(hex(&b.seq), seq);
         assert!(b.ambig.is_empty());
         assert_eq!(find_sequence_length(false, &b.seq), length);
@@ -119,10 +119,10 @@ fn runs_use_the_old_format_up_to_15_and_split_at_4095() {
 
 #[test]
 fn protein_letters_become_ncbistdaa() {
-    let b = seq_data_to_binary(&SeqData::Ncbieaa(b"MK*V-L*".to_vec()), 7, &mut Vec::new()).unwrap();
+    let b = seq_data_to_binary(SeqData::Ncbieaa(b"MK*V-L*".to_vec()), 7, &mut Vec::new()).unwrap();
     assert_eq!(hex(&b.seq), "0c0a1913000b19");
     let b = seq_data_to_binary(
-        &SeqData::Ncbieaa(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec()),
+        SeqData::Ncbieaa(b"ABCDEFGHIJKLMNOPQRSTUVWXYZ".to_vec()),
         26,
         &mut Vec::new(),
     )
@@ -137,7 +137,7 @@ fn protein_letters_become_ncbistdaa() {
 #[test]
 fn other_seq_data_is_not_processable() {
     assert_eq!(
-        seq_data_to_binary(&SeqData::Other, 10, &mut Vec::new()),
+        seq_data_to_binary(SeqData::Other, 10, &mut Vec::new()),
         Err(UnprocessableSequence)
     );
 }
@@ -157,7 +157,7 @@ fn sequence_hashes_are_makeblastdb_s() {
             Ok(Some(expected))
         );
         // The hash runs over the ncbistdaa codes of the sequence file.
-        let stdaa = seq_data_to_binary(&data, letters.len() as u32, &mut Vec::new())
+        let stdaa = seq_data_to_binary(data, letters.len() as u32, &mut Vec::new())
             .unwrap()
             .seq;
         let over_codes = stdaa.iter().fold(0u32, |h, &code| {
@@ -237,7 +237,7 @@ fn unhex(text: &str) -> Vec<u8> {
 /// The sequence bytes and the standard output of `x_CookSequence` of `data` and `length`.
 fn cooked(data: SeqData, length: u32) -> (String, String) {
     let mut cout = Vec::new();
-    let binary = seq_data_to_binary(&data, length, &mut cout).unwrap();
+    let binary = seq_data_to_binary(data, length, &mut cout).unwrap();
     (hex(&binary.seq), String::from_utf8(cout).unwrap())
 }
 
@@ -539,7 +539,7 @@ fn ncbi4na_blocks_are_the_byte_by_byte_loop() {
     let check = |ncbi4na: &[u8], base_length: u32| {
         let byte_length = base_length.div_ceil(2) as usize;
         assert_eq!(
-            ncbi4na_to_binary(ncbi4na, byte_length, base_length, &mut Vec::new()),
+            ncbi4na_to_binary(ncbi4na.to_vec(), byte_length, base_length, &mut Vec::new()),
             ncbi4na_to_binary_byte_by_byte(ncbi4na, base_length),
             "{ncbi4na:02x?} of {base_length} bases"
         );
@@ -662,4 +662,41 @@ fn iupacna_high_byte_finds_only_pair_positions() {
     assert_eq!(iupacna_high_byte(&SeqData::Ncbi2na(vec![0x80, 0xff])), None);
     assert_eq!(iupacna_high_byte(&SeqData::Ncbi4na(vec![0x80, 0xff])), None);
     assert_eq!(iupacna_high_byte(&SeqData::Other), None);
+}
+
+#[test]
+fn in_place_conversion_reuses_sequence_buffer() {
+    // NCBI4na: `blast_bytes <= inp_bytes` for every non-empty sequence, so conversion stays in
+    // place without allocating a second sequence buffer.
+    for len in [1usize, 4, 63, 64, 65, 256, 259] {
+        let mut letters = vec![b'A'; len];
+        letters[len / 2] = b'N';
+        let na4 = iupacna_to_ncbi4na(&letters);
+        let ptr = na4.as_ptr();
+        let expected = ncbi4na_to_binary_byte_by_byte(&na4, len as u32);
+        let got = seq_data_to_binary(SeqData::Ncbi4na(na4), len as u32, &mut Vec::new()).unwrap();
+        assert_eq!(got.seq.as_ptr(), ptr, "Ncbi4na len={len}");
+        assert_eq!(got, expected, "Ncbi4na len={len}");
+    }
+    // NCBI2na with `len % 4 != 0`: `data_bytes == blast_bytes`, so no reallocation occurs.
+    let na2 = vec![0x8d, 0x8d, 0x80];
+    let ptr = na2.as_ptr();
+    let got = seq_data_to_binary(SeqData::Ncbi2na(na2), 9, &mut Vec::new()).unwrap();
+    assert_eq!(got.seq.as_ptr(), ptr);
+    assert_eq!(hex(&got.seq), "8d8d81");
+    // Protein codings convert 1-to-1 in place.
+    for data in [
+        SeqData::Ncbieaa(b"MK*V-L*".to_vec()),
+        SeqData::Iupacaa(b"MKVL".to_vec()),
+        SeqData::Ncbistdaa(vec![12, 10, 19, 11]),
+    ] {
+        let (ptr, len) = match &data {
+            SeqData::Ncbieaa(v) | SeqData::Iupacaa(v) | SeqData::Ncbistdaa(v) => {
+                (v.as_ptr(), v.len() as u32)
+            }
+            _ => unreachable!(),
+        };
+        let got = seq_data_to_binary(data, len, &mut Vec::new()).unwrap();
+        assert_eq!(got.seq.as_ptr(), ptr);
+    }
 }

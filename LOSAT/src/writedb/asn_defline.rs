@@ -19,7 +19,6 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::fasta_source::{post_seq_id_warning, Warn};
 use super::WriteDbError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
-use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::report::defline::flags::{
     apply_keyword_clauses, apply_molinfo_tech, compute_use_pdb_compound, genome, orgmod, seq_repr,
     subsource, topology, unreviewed_prefix_from_unannotated, unverified_prefix_from_types,
@@ -30,6 +29,7 @@ use crate::report::defline::titles::cds_except_is_low_quality;
 use crate::report::defline::{classify_seq_ids_full, generate_defline_core};
 use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::Value;
+use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::defline_set::{compare, object_id_number, Sic};
 use crate::seqid::label;
 use crate::seqid::mask_handle::{
@@ -3936,8 +3936,9 @@ fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, L
                             zero_ref: false,
                             no_points: false,
                             minus: minus_of(pt, member::seq_point::STRAND.index()),
-                            start: int_of(pt, member::seq_point::POINT.index()).unwrap_or(0).max(0)
-                                as u64,
+                            start: int_of(pt, member::seq_point::POINT.index())
+                                .unwrap_or(0)
+                                .max(0) as u64,
                             len: Some(1),
                             points: None,
                         },
@@ -4479,7 +4480,13 @@ impl BioseqFeatureView<'_> {
         if let Some(&t) = index.map_throws.get(&(b as usize)) {
             return Err(Thrown::SeqMap(t));
         }
-        if index.bioseq_lengths.get(b as usize).copied().flatten().is_none() {
+        if index
+            .bioseq_lengths
+            .get(b as usize)
+            .copied()
+            .flatten()
+            .is_none()
+        {
             self.map_uses.borrow_mut().push((b, false));
         }
         Ok(index.map_pieces.get(&(b as usize)).map(|m| &**m))
@@ -4491,7 +4498,9 @@ impl BioseqFeatureView<'_> {
     ///
     /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:882-892
     fn has_ref_map(&self, b: u32) -> Result<bool, Thrown> {
-        Ok(self.seq_map(b)?.is_some_and(|m| m.iter().any(MapPiece::is_ref)))
+        Ok(self
+            .seq_map(b)?
+            .is_some_and(|m| m.iter().any(MapPiece::is_ref)))
     }
 
     fn walk_levels(&self, starts: &[WalkStart]) -> Result<Vec<u32>, Thrown> {
@@ -4657,7 +4666,9 @@ impl BioseqFeatureView<'_> {
                 pos: 0,
             });
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:462-470
-            if stack.len().is_multiple_of(64) && stack[..stack.len() - 1].iter().any(|f| f.bio == sub) {
+            if stack.len().is_multiple_of(64)
+                && stack[..stack.len() - 1].iter().any(|f| f.bio == sub)
+            {
                 return Err(Thrown::SelfReference);
             }
         }
@@ -4761,7 +4772,12 @@ impl BioseqFeatureView<'_> {
         // (`walk_levels` asks again), in the order of the handles.
         let starts: Vec<WalkStart> = groups
             .into_iter()
-            .filter_map(|(r, range)| Some(WalkStart { bio: scope.bio(r)?, range }))
+            .filter_map(|(r, range)| {
+                Some(WalkStart {
+                    bio: scope.bio(r)?,
+                    range,
+                })
+            })
             .filter(|s| self.has_ref_map(s.bio) != Ok(false))
             .collect();
         if starts.len() > 1 {
@@ -5162,7 +5178,8 @@ const WALK_MAYBE_KEPT: &str =
     "resolves the length of a whole segment that an earlier title may have resolved";
 const WALK_BACKWARD: &str = "goes backward through a sequence map with more than one reference";
 const WALK_ZERO_REF: &str = "reaches a reference of length zero";
-const WALK_UNSET_LENGTH: &str = "resolves the length of a whole segment whose Bioseq has unset length";
+const WALK_UNSET_LENGTH: &str =
+    "resolves the length of a whole segment whose Bioseq has unset length";
 const WALK_HANDLE_ORDER: &str = "starts on more than one segmented Bioseq (NCBI walks them in the \
      order of Seq-id handles in memory)";
 const WALK_UNMAPPED: &str = "reaches features below the first level of the sequence map, which \

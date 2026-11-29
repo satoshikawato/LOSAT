@@ -1396,7 +1396,10 @@ fn nonasc_cross_program_parity() {
         let want = load_nonasc_expected(name);
         assert_eq!(got, want, "{name}");
     }
-    // OID 3's header range [0, 334) decodes OID 0's gi|101 -> existing lookup-mismatch refusal.
+    // OID 3's header range [0, 334) decodes OID 0's gi|101: the lookup of that Seq-align id gives
+    // OID 0 first, whose Bioseq holds it, so NCBI writes OID 0's names (and OID 3's alignment, at
+    // 0.000 % identity in OID 0's letters), as LOSAT does since line DBID hr-2a (the holder that
+    // the subject's own lookup gives).
     for t in ["1", "4"] {
         let got = run_losat_sub(
             &root,
@@ -1413,7 +1416,8 @@ fn nonasc_cross_program_parity() {
                 t,
             ],
         );
-        assert_refused(&format!("nonasc_hdr_blastp_q3_t{t}"), got);
+        let want = load_nonasc_expected("nonasc_hdr_blastp_q3_t1");
+        assert_eq!(got, want, "nonasc_hdr_blastp_q3_t{t}");
     }
 
     // 3. n4_amb_eq_start (n4.nin@100 = 00000020 -> amb[1] = seq[1] = 32; length = -4 inside mapping).

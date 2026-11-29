@@ -616,8 +616,7 @@ fn located_endpoint<'a>(
     for entry in &entries {
         load_located(&mut walk, entry, ARCHIVE_FORMATS)?;
     }
-    let load_texts =
-        query_load_texts(located.database, located.taxdb, &entries)?.concat();
+    let load_texts = query_load_texts(located.database, located.taxdb, &entries)?.concat();
     let locs: Vec<V<'a>> = queries.seq_locs().collect();
     // NCBI's conversion to `int` of the `TSeqPos` positions and length; the range's length
     // (one more than the stop less the start) taken without the overflow of NCBI's `int`.

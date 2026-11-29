@@ -1652,13 +1652,8 @@ pub(super) fn print_object(
             let read = super::archive::prune_seqalign(&all, inputs.hitlist)
                 .map_err(ReadStop::Stop)
                 .and_then(|pruned| {
-                    let scores = subject_scores(
-                        &pruned,
-                        query_length,
-                        &spec,
-                        &inputs.choice.spec,
-                        blastn,
-                    )?;
+                    let scores =
+                        subject_scores(&pruned, query_length, &spec, &inputs.choice.spec, blastn)?;
                     Ok((pruned, scores))
                 });
             match read.map_err(end_of) {

@@ -907,8 +907,8 @@ pub struct ShownInstead {
     line: u32,
 }
 
-/// The sequence of a [`ShownInstead`] (`Unnamed` where LOSAT does not name it) and how the load
-/// came to it.
+/// The sequence of a [`ShownInstead`] (`Unnamed` or `UnnamedNaming` where LOSAT does not name it)
+/// and how the load came to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ShownHolder {
     Named(DbSequence, ShownBy),
@@ -3383,7 +3383,8 @@ impl ScopeWalk {
             // for it, so a later read of the handle in the scope gets either (`ShownBy::Order`;
             // line DBID hr-3: `db.id.prd.ah4.reject`, whose PSSM reads Z or warns by memory
             // layout). A lookup that throws is never kept: a later read asks the loader, which
-            // holds the other's registration then.
+            // holds the other's registration then. The sequence that the words name comes along
+            // only beside no holder (a named holder is the sequence that they name).
             let kept = match alone.resolved {
                 Some(Resolved::Throws) => None,
                 _ if moved[index] => Some(match answers.get(&key) {

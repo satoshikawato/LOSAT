@@ -3664,7 +3664,14 @@ impl ParsedSubject {
     /// its lookup gives ([`ParsedSubject::lookup_gives_holder`]), whose blob registers and shows
     /// its own lines (`ScopeWalk::holder_keys`; review hr2br of line DBID hr-2a, H1). The
     /// subject's own record is `HitLoad::Loaded` (or refused by the lookup's answer); another
-    /// sequence's is a holder, by its first line that holds the Seq-align id's handle.
+    /// sequence's is a holder, by its first line that holds the Seq-align id's handle. Two paths
+    /// keep `mine` on purpose (review 2 of line DBID hr-2a phase B, L2): the scope's match by a
+    /// failed prefetch's load alone (`ScopeWalk::resolve`), which takes the scope's answer only
+    /// where the loader's is the same answer, line included, so the lookup's holder is checked
+    /// there too; and the batch-set note of the subjects whose order LOSAT cannot list
+    /// (`HitLoads::unordered`), where `own` would count the lookup's holder among the other sequences that
+    /// hold the id and refuse an order that the lookup decides (the holder is the subject's
+    /// answer by the same line whichever place gives it).
     fn own(&self, sequence: DbSequence) -> bool {
         self.mine(sequence) && !self.lookup_gives_holder(sequence)
     }
@@ -4199,10 +4206,10 @@ impl ParsedSubject {
         self.fetched_with_scope(taxonomy, load, false)
     }
 
-    /// `fetched` with `seen_by_scope`: whether every reporting query's scope resolves this subject
-    /// to a noted query Bioseq (`report::query_bioseq::QueryBioseqs::hides_ordinal`), in which
-    /// case NCBI's scope returns the query Bioseq before calling the BLAST database data loader
-    /// (`bioseq_load_throws` does not apply).
+    /// `fetched` with `seen_by_scope`: whether every reporting query's scope finds a query for this
+    /// subject's Seq-align id (`report::query_bioseq::QueryBioseqs::hides_ordinal`: a noted query
+    /// Bioseq or a generated id), in which case NCBI's scope returns the query Bioseq before
+    /// calling the BLAST database data loader (nothing that the id's lookup finds applies).
     pub fn fetched_with_scope(
         &self,
         taxonomy: bool,
@@ -4331,15 +4338,17 @@ impl ParsedSubject {
         refused: Option<ThrowRefusal>,
         seen_by_scope: bool,
     ) -> Result<(), String> {
-        // Where a query of the scope takes the place of a load whose Bioseq's build throws, NCBI
-        // makes no lookup of the id: X7's refusal speaks for this record and for one whose lookup
-        // gives such a sequence alike (review of line DBID pf9b, L1).
+        // Where the scope of every query that reports the subject finds a query for its Seq-align
+        // id (a `-parse_deflines` id or a generated one), NCBI's scope gives that query's Bioseq
+        // and makes no lookup of the id: nothing that the lookup finds is read (a load whose
+        // Bioseq's build throws, review of line DBID pf9b, L1; another sequence that the lookup
+        // gives first, review 2 of line DBID hr-2a phase B, M1), and X7's check speaks for the
+        // record (`report::query_bioseq::check`).
+        if seen_by_scope {
+            return Ok(());
+        }
         if self.bioseq_load_throws() {
-            return if seen_by_scope {
-                Ok(())
-            } else {
-                Err(self.bioseq_load_throws_reason(refused))
-            };
+            return Err(self.bioseq_load_throws_reason(refused));
         }
         if self.unfetchable {
             return Err(format!(
@@ -7373,13 +7382,16 @@ impl HitLoads {
     }
 
     /// [`HitLoads::load`] of the subject `key` where `seen_by_scope`: the scope of every query
-    /// that reports it finds a query for its Seq-align id (`report::query_bioseq`), whose Bioseq
-    /// NCBI's scope gives before its data loader is asked. The other sequence whose record the
-    /// writers would write ([`HitLoads::written_holder`]) is then not loaded: the subject's place
-    /// is the query's, checked as any subject's (`ParsedSubject::fetched_with_scope`; probe L-a of
-    /// line DBID hr-2a: NCBI's BLASTP, BLASTN, TBLASTN and TBLASTX write the query's record).
+    /// that reports it finds a query for its Seq-align id (`report::query_bioseq`: a
+    /// `-parse_deflines` id or a generated one), whose Bioseq NCBI's scope gives before its data
+    /// loader is asked. No other sequence that NCBI's places would give for the id is then
+    /// loaded (the holder whose record the writers would write, [`HitLoads::written_holder`], and
+    /// one that the walk's loads give in some place only, which `note_shown` cleared): the
+    /// subject's place is the query's, checked as any subject's
+    /// (`ParsedSubject::fetched_with_scope`; probe L-a of line DBID hr-2a: NCBI's BLASTP, BLASTN,
+    /// TBLASTN and TBLASTX write the query's record; review 2 of phase B, M2).
     pub fn load_seen(&self, key: usize, seen_by_scope: bool) -> HitLoad {
-        if seen_by_scope && self.written_holder(key).is_some() {
+        if seen_by_scope {
             self.own_load(key)
         } else {
             self.load(key)

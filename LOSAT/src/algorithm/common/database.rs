@@ -4663,7 +4663,13 @@ impl<'d> ShownHolders<'d> {
     /// (`seen_by_scope`): NCBI's scope then gives that query's Bioseq before its data loader is
     /// asked, so the writers write the query's record or LOSAT refuses it as for any subject
     /// (`report::query_bioseq`; BLASTP, BLASTN, TBLASTN and TBLASTX, probe L-a of line DBID
-    /// hr-2a; BLASTX, whose NCBI writes the holder there, passes `false`). LOSAT's
+    /// hr-2a, by a `-parse_deflines` id or a generated id). BLASTX passes `false`: it notes its
+    /// scopes' queries after its holders (`blastx::database::ReportedSubjects::refuse_ids_of_queries`),
+    /// its writers then write the query's record for each query whose scope finds the subject
+    /// (`ReportedSubjects::seen_of`), as NCBI's BLASTX does too (review 2 of phase B, L1: `slen`
+    /// the nucleotide query's length, `stitle` `N/A`), and LOSAT also checks the holder, which can
+    /// refuse a subject though NCBI never reads it; a generated id refuses every BLASTX table
+    /// (`report::query_bioseq::FoundWriters::generated_effect`). LOSAT's
     /// refusals: a database with a positive list (its Seq-aligns' `use_this_seqid`), a header read
     /// with a UTF8String or a taxonomy database whose lookups write texts where the subject's or
     /// the holder's record has a taxid that they look up (`LookupTexts::written_at`: the holder's

@@ -619,7 +619,9 @@ fn shown_records(
             (ordinal, subject),
             (holder_tables, false),
             // The scope's queries are noted after the batch's subjects (`refuse_ids_of_queries`,
-            // which refuses a holder that they find).
+            // which refuses a holder that they find); the writers write the query's record for each
+            // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX
+            // does (review 2 of line DBID hr-2a phase B, L1).
             crate::report::query_bioseq::SeenFrom::default(),
         )?
         else {

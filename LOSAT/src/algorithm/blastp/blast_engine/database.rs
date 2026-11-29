@@ -2803,6 +2803,20 @@ impl ListedTitles<'_> {
                     continue;
                 };
                 let ordinal = self.listed.ordinals[rank];
+                if let Some(found) = self.pssm_found_by_scope(&reads, rank) {
+                    // NCBI's scope gives the query's Bioseq for the id and makes no lookup: the
+                    // read takes the query's letters, which X7's check compares with the
+                    // subject's own over the included ranges, and loads nothing.
+                    if let Err(reason) = found {
+                        reads
+                            .refused
+                            .get_or_insert((self.oids.oid(ordinal), reason, self.program));
+                    }
+                    if any_loads {
+                        reads.other_blobs.insert(rank, None);
+                    }
+                    continue;
+                }
                 // A lookup that fails on a file with NCBI's exception (a list of version 5
                 // databases with and without the accession table), that throws on the id itself
                 // (`gnl|PIG|abc`, line DBID pfoff-7), or that gives a sequence whose Bioseq's
@@ -2889,6 +2903,41 @@ impl ListedTitles<'_> {
         Ok(reads)
     }
 
+    /// Whether the scope of the queries whose PSSM reads the subject of rank `rank` (`reads`'
+    /// order) finds a query for its Seq-align id (`report::query_bioseq::SeenFrom::hides_ordinal`:
+    /// a `-parse_deflines` id or a generated one): `None` where no such query's scope finds it,
+    /// `Some(Ok(()))` where every one does (NCBI's scope gives the query's Bioseq, whose letters
+    /// the read takes), `Some(Err)` with the reason of LOSAT's refusal where only some do (NCBI
+    /// reads the query's letters for those and the lookup's for the others; review 2 of line DBID
+    /// hr-2a phase B, M1).
+    fn pssm_found_by_scope(&self, reads: &PssmReads, rank: usize) -> Option<Result<(), String>> {
+        let seen = self.seen();
+        if !seen.any() {
+            return None;
+        }
+        let ordinal = self.listed.ordinals[rank];
+        let readers = || {
+            reads
+                .order
+                .iter()
+                .filter(move |(_, order)| order.iter().any(|&(read, _)| read == rank))
+                .map(|&(query, _)| query)
+        };
+        if seen.hides_ordinal(readers(), ordinal) {
+            return Some(Ok(()));
+        }
+        if !readers().any(|query| seen.hides_ordinal([query], ordinal)) {
+            return None;
+        }
+        let id = self
+            .parsed_subject(rank)
+            .map(|subject| String::from_utf8_lossy(&subject.alignment_fasta()).into_owned())
+            .unwrap_or_default();
+        Some(Err(format!(
+            "has the Seq-align id {id}, which the scope of a query whose PSSM reads it finds as a query and that of another does not (NCBI BLAST+ reads that query's letters for the first)"
+        )))
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-299 (cited at
     // `report_prep::report_values`: a round's reports, then the PSSM for the next round)
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:411-451
@@ -2926,6 +2975,14 @@ impl ListedTitles<'_> {
                 let Some(subject) = self.parsed_subject(rank) else {
                     continue;
                 };
+                // The query's scope gives a query for the id (`pssm_found_by_scope`): no place's
+                // sequence is read.
+                if self
+                    .seen()
+                    .hides_ordinal([*query], self.listed.ordinals[rank])
+                {
+                    continue;
+                }
                 let Some(shown) = hit_loads.read_after(*query, rank) else {
                     continue;
                 };

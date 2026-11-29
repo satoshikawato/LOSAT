@@ -4343,6 +4343,9 @@ fn the_writers_take_the_holder_where_every_load_gives_it_by_one_line() {
     // 1 itself in an earlier batch's scope, the holder in the next: two answers, refused.
     let own_first = loads(vec![report(0, &[1]), report(1, &[0]), report(1, &[1])]);
     assert!(matches!(own_first.load(1), HitLoad::Shown(_)));
+    // Where the scope of every query that reports 1 finds a query for its id, no place's answer
+    // is read: its own load (review 2 of line DBID hr-2a phase B, M2).
+    assert_eq!(own_first.load_seen(1, true), HitLoad::Loaded);
     assert!(!own_first.writes_shown_records(1) && !own_first.loaded(1));
     assert!(!own_first.writes_any_shown());
     // 2's lookup throws in one report and finds the holder in a later one of the same scope.

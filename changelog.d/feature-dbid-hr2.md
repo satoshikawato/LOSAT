@@ -18,6 +18,7 @@
   `-parse_deflines` query's or a generated query id (`lcl|Query_N` of a query read without `-parse_deflines`), a holder whose lines do not hold the subject's id or hold it only as an id of another type
   of the same accession, and an id that differs from the holder's in letter case only. Where the subject's own Seq-id
   is a query's in every query batch that reports it (a `-parse_deflines` id, or the generated id `lcl|Query_N` of a
-  query read without `-parse_deflines`), BLASTP, BLASTN, TBLASTN and TBLASTX write that query's record for it, as NCBI
-  BLAST+ does (BLASTX writes the holder's, as NCBI BLAST+ does); where only some query batches' generated ids find it,
-  LOSAT refuses it (NCBI BLAST+ writes the query's record in those batches and the holder's in the others).
+  query read without `-parse_deflines`), BLASTP, BLASTN, TBLASTN and TBLASTX (BLASTX for a `-parse_deflines` id) write that query's record
+  for it, as NCBI BLAST+ does, without refusing it for what the subject's own lookup finds (psiblast's next PSSM reads that query's letters for it); where only some query
+  batches' generated ids find it, LOSAT refuses it (NCBI BLAST+ writes the query's record in those batches and the
+  holder's in the others).

@@ -248,6 +248,96 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
     std::fs::remove_dir_all(&cwd).unwrap();
 }
 
+// Line DBID bx-walk (ad-DBID-48, 2026-11-29): BLASTX's record of a query batch takes the walk
+// of the batch's loads (`HitLoads::of_noted`, `TaxdbRun::note_loaded_with`), as the other
+// programs' records do. `bxw/pa` (A, gi 7001, and E), `bxw/pb` (B, A's Seq-ids on its second
+// line) and `bxw/pc` (C, taxid 99990, A's Seq-ids on its second line; D, taxid 150, the slot of
+// 99990 in the volume's 256-slot taxonomy cache) with `offset_last_past_end` (99990's entry is
+// past the end of `taxdb.btd`): the first batch's prefetch loads A, B, C and D in the order of
+// their gis, so C registers gi 7001 last and D's 150 takes the slot after C's 99990; the second
+// batch's lookup of A's gi 7001 is answered by C, whose load fetches 99990 again and writes the
+// offset error again (rows `db.bxw.*`, frozen from NCBI BLAST+ 2.17.0). Without the walk the
+// record did not know which of A, B and C registered gi 7001 last.
+#[test]
+fn the_next_batch_reads_the_sequence_that_the_walk_registered_last() {
+    let cwd = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-blastx-db-walk-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&cwd).unwrap();
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/bxw");
+    let list = ["pa", "pb", "pc"].map(|name| tests.join(name).display().to_string());
+    let mut database = open_with_taxdb(&list.join(" "), Some("offset_last_past_end"), &cwd);
+    database.parsed_seqids = true;
+    let longest = database.x_check_stores().unwrap();
+    let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
+    // Each batch's prefetch texts, then its record (`native::reported_batch`'s order).
+    let batch = |batch: usize, lists: &[(usize, i32)]| -> String {
+        let mut batches = one_query(lists);
+        batches[0].query_ordinal = batch;
+        let titles = ReportedSubjects::read_titles(
+            &database,
+            &batches,
+            true,
+            (false, Default::default()),
+            Default::default(),
+        )
+        .unwrap();
+        let mut reported = ReportedSubjects::for_batch(
+            &database,
+            Subjects::Stream(super::super::x_db_stream::XStream {
+                db: &stream,
+                block: None,
+            }),
+            &mut batches,
+            titles,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            false,
+            crate::report::tabular::PrintedIds::default(),
+            true,
+            crate::report::db_subject::ReportRead {
+                one_by_one: false,
+                batch: Some(batch),
+                prefetch_fails: false,
+            },
+            usize::MAX,
+            (crate::report::db_subject::FormatThrow::Unread, None),
+            crate::algorithm::common::database::HolderTables::default(),
+            &crate::blastinput::query_batch::QueryScope::default,
+        )
+        .unwrap();
+        let scope = crate::blastinput::query_batch::QueryScope::default;
+        let messages = reported
+            .batch_prefetch(
+                &database,
+                &batches,
+                true,
+                &shared::PrefetchQueries::new(0, &scope),
+            )
+            .unwrap();
+        reported.note_loaded(
+            (&database, batch),
+            &batches,
+            true,
+            shared::BatchLoads::Prefetched,
+            shared::XmlCuts::NONE,
+        );
+        String::from_utf8(messages.text()).unwrap()
+    };
+    let offset = "Error: [blastx] Error: Offset error at end of taxdb file.\n";
+    // A (ordinal 0), B (2), C (3) and D (4).
+    assert_eq!(batch(0, &[(2, 50), (0, 50), (3, 50), (4, 50)]), offset);
+    assert_eq!(batch(1, &[(0, 50)]), offset);
+    std::fs::remove_dir_all(&cwd).unwrap();
+}
+
 // DBID P2: where `PRE_FETCH_SEQS_LIMIT` turns a batch's prefetch off, each query's report
 // fetches the sequences it shows: the messages are kept by query ordinal (the writers write
 // them after the query's warnings), once per volume and taxid over the run; a report whose

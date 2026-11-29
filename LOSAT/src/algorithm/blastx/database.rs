@@ -529,6 +529,11 @@ pub(crate) struct ReportedSubjects {
     /// answer: a subject whose `Hit` throws, one that no report loads), which the refusals, the
     /// names, the taxonomy reads and the run's record of the loads take.
     loads: HitLoads,
+    /// The loader's `m_Ids` after the walk of the batch's loads (`HitLoads::of_noted`), which
+    /// tells the run's record which of the batch's sequences registered a handle last
+    /// (`WalkIds::order`; line DBID ord-hold), kept only until that record (`note_loaded`, which
+    /// takes it; line DBID bx-walk).
+    walk: Option<crate::report::db_subject::WalkIds>,
     /// The sequences with parsed Seq-ids by rank (empty when the batch reports none): their
     /// ids and titles come from their definition lines (`report::db_subject`), and `titles`
     /// holds the title of their first definition line.
@@ -975,8 +980,9 @@ impl ReportedSubjects {
             }
         }
         let mut pairwise_reads = pairwise_reads.into_iter();
-        // The reports of one query batch, in its scope.
-        let loads = HitLoads::of(
+        // The reports of one query batch, in its scope, with the walk's `m_Ids` for the run's
+        // record of the batch (`note_loaded`).
+        let (loads, walk) = HitLoads::of_noted(
             database.taxdb.loads_before(read.batch),
             after,
             report_lists.iter().map(|lists| {
@@ -1003,6 +1009,7 @@ impl ReportedSubjects {
                     .max()
                     .unwrap_or(0)
             },
+            &crate::report::db_subject::CallReads::default(),
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
@@ -1016,6 +1023,7 @@ impl ReportedSubjects {
         };
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
+            walk,
             ..ReportedSubjects::default()
         };
         for (&oid, title) in &listed {
@@ -1254,42 +1262,81 @@ impl ReportedSubjects {
     /// the prefetch fails at an empty subject row with the prefetch on, which the Seq-aligns'
     /// count that `subjects` asks cannot tell), and the lists nest in `BatchResults` by query
     /// of each search batch, not one slice by query of the call (review 7, L2). `batch`: the
-    /// reader batch's number in the run (`for_batch`).
+    /// reader batch's number in the run (`for_batch`). The note is the other programs' one
+    /// (`TaxdbRun::note_loaded_with`): with the loads of these reports that NCBI's places
+    /// answered with another sequence than the lookup's (`HitLoads::held_loads`), which the
+    /// record takes instead of the subjects' own, and the order of the walk of the batch's loads
+    /// (`WalkIds::order`, taken here), which tells which of the batch's sequences registered a
+    /// handle last (line DBID bx-walk: without it, the next batch's lookup by such a handle was
+    /// answered by another sequence than NCBI's, and its texts of the taxonomy database differed).
     pub(crate) fn note_loaded(
-        &self,
+        &mut self,
         (database, batch): (&BlastxDatabase, usize),
         batches: &[BatchResults],
         gapped: bool,
         loads: shared::BatchLoads,
         cuts: shared::XmlCuts<'_>,
     ) {
+        let walk = self.walk.take();
+        let this = &*self;
         if database.parsed_seqids() {
             let rows = loads.reported_rows();
-            database.taxdb.note_loaded(batch, || {
-                batches
-                    .iter()
-                    .flat_map(move |batch| {
-                        let first = batch.query_ordinal;
-                        loads
-                            .report_spans(cuts, first..first + batch.queries.len())
-                            .flat_map(move |queries| {
-                                &batch.queries[queries.start - first..queries.end - first]
-                            })
-                    })
-                    .flatten()
-                    // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
-                    // throws, or that is shown only after it).
-                    .filter(move |list| {
-                        super::report::reads_list(list, gapped, rows) && self.loads.loaded(list.oid)
-                    })
-                    .map(|list| {
-                        shared::PrefetchSubject::unflipped(
-                            self.ordinals[list.oid],
-                            self.parsed_subject(list.oid),
-                        )
-                    })
-            });
+            let held = this.held_loads(batches, loads, cuts);
+            let order = walk.as_ref().map(crate::report::db_subject::WalkIds::order);
+            database.taxdb.note_loaded_with(
+                batch,
+                || {
+                    batches
+                        .iter()
+                        .flat_map(move |batch| {
+                            let first = batch.query_ordinal;
+                            loads
+                                .report_spans(cuts, first..first + batch.queries.len())
+                                .flat_map(move |queries| {
+                                    &batch.queries[queries.start - first..queries.end - first]
+                                })
+                        })
+                        .flatten()
+                        // Not a subject that no report loads (`HitLoads::loaded`: one whose `Hit`
+                        // throws, or that is shown only after it).
+                        .filter(move |list| {
+                            super::report::reads_list(list, gapped, rows)
+                                && this.loads.loaded(list.oid)
+                        })
+                        .map(|list| {
+                            shared::PrefetchSubject::unflipped(
+                                this.ordinals[list.oid],
+                                this.parsed_subject(list.oid),
+                            )
+                        })
+                },
+                (&held, order),
+            );
         }
+    }
+
+    /// The loads of the reports of `note_loaded`'s note (`BatchLoads::report_spans`, by query of
+    /// the call as `HitLoads` numbers the reports, `for_batch`'s `report_lists`) that NCBI's
+    /// places answered with another sequence than the lookup's (`HitLoads::held_loads`).
+    fn held_loads(
+        &self,
+        batches: &[BatchResults],
+        loads: shared::BatchLoads,
+        cuts: shared::XmlCuts<'_>,
+    ) -> Vec<&crate::report::db_subject::HeldLoad> {
+        let mut held = Vec::new();
+        let mut report = 0;
+        for batch in batches {
+            let first = batch.query_ordinal;
+            for queries in loads.report_spans(cuts, first..first + batch.queries.len()) {
+                held.extend(
+                    self.loads
+                        .held_loads(report + queries.start - first..report + queries.end - first),
+                );
+            }
+            report += batch.queries.len();
+        }
+        held
     }
 
     /// The sequences that the prefetch of the query batch whose hit lists are `batches` reads: of

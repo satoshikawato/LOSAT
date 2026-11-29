@@ -23,6 +23,7 @@ use std::io::{Read, Write};
 use std::path::Path;
 
 use super::archive_out;
+use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal};
 use super::search_program::{blast_type, program_type};
@@ -49,26 +50,25 @@ use crate::report::archive::read::{
     seq_align_id, Archive, ArchiveReader, Message, Search, Severity, Stop,
 };
 use crate::report::archive::writer::FLUSH_BYTES;
-use crate::report::run_files::{OpenFiles, OpenedFile};
+use crate::report::ostream::{ReportStream, ReportWrite, Site};
+use crate::report::run_files::OpenFiles;
 use crate::report::serial::asn_input::Names;
 use crate::report::serial::asn_types::read_xml::XmlStyle;
 use crate::report::serial::asn_types::stream::{guess_encoding, Encoding, GuessStop};
+use crate::report::serial::asn_types::table::member;
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
 use crate::report::serial::encoder::{Encoder, SerialError};
 use crate::report::serial::seqalign::{
-    write_document, write_document_posting, AnnotDesc, DatabaseDesc, SeqAlignError,
-    SeqAnnotDocument, SerialFormat,
+    document_pieces, write_document, write_document_posting, AnnotDesc, DatabaseDesc,
+    SeqAlignError, SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
 use crate::seqdb::{DbList, SeqDb, SeqDbError, SeqType, TaxidList};
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::ParsedSeqId;
-use crate::writedb::cout::CoutBuf;
-use crate::writedb::metadata::{OStreamBuffer, ObjectOStream};
-use crate::writedb::ofstream::{BasicStream, FileBuf, IoState, StreamBuf};
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
 /// The formatting of the archive `archive` with the command line's `options` and the
@@ -94,15 +94,17 @@ pub(crate) fn format_archive(
             files,
             stream: None,
             formatting: false,
+            posts: Posts::default(),
         },
         search_options: None,
         algorithm_options: None,
         hitlist: 0,
         database: None,
         opened: None,
-        matrix_name: None,
+        formatter_options: None,
         psi_step: Ok(0),
         taxdb: TaxdbRun::default(),
+        subject_index: std::cell::Cell::new(0),
         buf: Vec::new(),
     };
     match run.objects(archive, diag) {
@@ -131,96 +133,103 @@ struct Run<'r, 'o> {
     database: Option<(Vec<u8>, bool)>,
     /// The database opened for an earlier object (`opened_database`).
     opened: Option<OpenedDatabase>,
-    /// The matrix name of the first object's options as the next object's formatter takes it
-    /// (`opts.GetMatrixName()`, `tabular::options_matrix_name`; `None` before the first search
-    /// object): an `rpsblast` or `rpstblastn` object's `GetResultSet` sets the matrix of its
-    /// search statistics on those options after its formatter is made, for the objects after
-    /// it (`Run::print`, with the remote options' `MatrixName`).
-    matrix_name: Option<Option<Vec<u8>>>,
+    /// The values of the first object's options that the reports print (`FormatterOptions`,
+    /// built once with `search_options`; `None` before the first search object), with the
+    /// matrix name as the next object's formatter takes it (`opts.GetMatrixName()`): an
+    /// `rpsblast` or `rpstblastn` object's `GetResultSet` sets the matrix of its search
+    /// statistics on those options after its formatter is made, for the objects after it
+    /// (`Run::print`, with the remote options' `MatrixName`).
+    formatter_options: Option<FormatterOptions>,
     /// `GetPsiNumberOfIterations`: the `Web_StepNumber` of the format options that the last
     /// object of the `psi` service read (`m_FormatOpts`; 0 without one), `Err` for a value that
     /// is no integer.
     psi_step: Result<u32, ()>,
     /// The run's record of the taxonomy database (`tabular::ObjectInputs::taxdb`).
     taxdb: TaxdbRun,
+    /// The run's index of the subject that outfmt 7's next header names
+    /// (`tabular::ObjectInputs::subject_index`).
+    subject_index: std::cell::Cell<u32>,
     /// The encoder's buffer of one output document.
     buf: Vec<u8>,
 }
 
 /// The `-out` stream: the standard output until `-out` is opened (`AsOutputFile`, at the first
-/// formatted object), then `cout` or the file's `ofstream` as the release's C++ runtime has them
-/// (`writedb::ofstream`, `writedb::cout`: what they hold, when a write fails, their state and its
-/// exceptions).
+/// formatted object), then NCBI's stream of it, the search programs' report stream
+/// (`ReportStream::formatter_output`: the command line's standard output or the file, which each
+/// object's formatter sets to throw while it lives, `begin_object`, `end_object`), or the
+/// caller's writer of a library run's or LOSAT Web's standard output, the tools' caller stream
+/// that throws (`files::formatter_standard_output`).
 pub(super) struct Output<'o> {
     /// The standard output until `-out` is opened.
     stdout: Option<&'o mut dyn Write>,
     /// The run's files, where `-out` is opened (`OpenFiles::create`).
     files: &'o OpenFiles,
     /// The opened stream.
-    stream: Option<BasicStream<OutBuf<'o>>>,
+    stream: Option<OutStream<'o>>,
     /// Whether an object's formatter holds the stream (`begin_object`, `end_object`).
     formatting: bool,
+    /// The stream's own posts (`Core::post`'s 802.4), which go where the diagnostics go
+    /// (`drain_posts`).
+    posts: Posts,
 }
 
-/// The buffer of the `-out` stream: the file's (`writedb::ofstream::FileBuf`, the `ofstream` of
-/// an `eOutputFile` argument) or the standard output's (`writedb::cout::CoutBuf`, NCBI's `cout`:
-/// the C library's `stdout`, whose block is the device's, 4096 bytes on a pipe or `/dev/full`;
-/// observed with blast_formatter 2.17.0, a Seq-annot of 2390 bytes failing at its close and one
-/// of 4845 bytes in its write, line RG item F3, agent C6, 2026-11-23,
-/// `remaining-gaps-20261112/F/f3/tmp/c6/pc`). Its stream can be set to throw (`exceptions`).
-enum OutBuf<'o> {
-    File(FileBuf<OpenedFile>),
-    Cout(CoutBuf<'o>),
+/// The opened `-out` stream (`Output`).
+enum OutStream<'o> {
+    /// NCBI's stream: the command line's standard output, or a file.
+    Report(ReportStream),
+    /// The caller's writer of a library run's or LOSAT Web's standard output
+    /// (`files::formatter_standard_output`: each insertion written at once, a flush of NCBI's
+    /// flushes the writer; a failed write fails every later one, and a failure while a formatter
+    /// lives ends the run with "BLAST failed to write output", exit status 6, `CATCH_ALL`'s: the
+    /// caller's writers are tied by nothing, so no `std::terminate`).
+    Caller(files::OutputFile<'o>),
 }
 
-impl StreamBuf for OutBuf<'_> {
-    const MASKABLE: bool = true;
+/// The posts of the stream (`ReportStream::formatter_output`), kept until the run writes them
+/// with its diagnostics (`Output::drain_posts`).
+#[derive(Clone, Default)]
+struct Posts(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
 
-    fn put_bytes(&mut self, data: &[u8]) -> bool {
-        match self {
-            OutBuf::File(buf) => StreamBuf::put_bytes(buf, data),
-            OutBuf::Cout(buf) => StreamBuf::put_bytes(buf, data),
-        }
-    }
-
-    fn put_byte(&mut self, byte: u8) -> bool {
-        match self {
-            OutBuf::File(buf) => StreamBuf::put_byte(buf, byte),
-            OutBuf::Cout(buf) => StreamBuf::put_byte(buf, byte),
-        }
-    }
-
-    fn sync(&mut self) -> bool {
-        match self {
-            OutBuf::File(buf) => StreamBuf::sync(buf),
-            OutBuf::Cout(buf) => StreamBuf::sync(buf),
-        }
-    }
-
-    /// Never: blast_formatter links NCBI's connection library, which masks SIGPIPE
-    /// (ncbi_socket.c:865-873), so a write to a closed pipe is a failed write like the others
-    /// (observed: blast_formatter 2.17.0 aborts on a closed standard output as on `/dev/full`;
-    /// line RG item F3, agent C6, 2026-11-23).
-    fn closed_pipe(&self) -> bool {
-        false
+impl Posts {
+    /// The posts kept so far, which are forgotten.
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(
+            &mut *self
+                .0
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     }
 }
 
-impl Drop for OutBuf<'_> {
-    /// At the program's end the C library writes what `stdout` holds, whatever `cout`'s state
-    /// (the file of `-out` is closed by its buffer's own destructor).
-    fn drop(&mut self) {
-        if let OutBuf::Cout(buf) = self {
-            StreamBuf::sync(buf);
-        }
+impl Write for Posts {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend_from_slice(buf);
+        Ok(buf.len())
     }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Whether `error` is the report stream's failed write of an object that it took whole
+/// (`is_undecided_report_write_failure`): NCBI's pieces of the object decide NCBI's end.
+fn is_undecided(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<std::io::Error>()
+        .is_some_and(crate::report::ostream::is_undecided_report_write_failure)
 }
 
 impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:335
     /// `args[kArgOutput].AsOutputFile()` of `-out` `value`: opened the first time (NCBI's
-    /// `Argument "out". File is not accessible` there), the same stream after.
-    fn open(&mut self, value: &OsStr) -> anyhow::Result<()> {
+    /// `Argument "out". File is not accessible` there), the same stream after. `tied`: the
+    /// diagnostics go to `cerr` (`Diag::is_cerr`), whose posts flush standard output first.
+    fn open(&mut self, value: &OsStr, tied: bool) -> anyhow::Result<()> {
         if self.stream.is_some() {
             return Ok(());
         }
@@ -230,11 +239,19 @@ impl<'o> Output<'o> {
             .expect("the standard output until -out is opened");
         let file = files::open_output_device("out", value, stdout, self.files)
             .map_err(|error| command_line_argument_error(error.message()))?;
-        let buf = match file {
-            OutputDevice::Stdout(out) => {
-                OutBuf::Cout(CoutBuf::new(out, crate::cli::NcbiStdio::cout()))
+        let posts = Box::new(self.posts.clone());
+        let stream = match file {
+            OutputDevice::Stdout(out) if !self.files.command_line() => {
+                OutStream::Caller(files::formatter_standard_output(out, self.files))
             }
-            OutputDevice::File(file) => OutBuf::File(FileBuf::of_file(file)),
+            OutputDevice::Stdout(_) => {
+                OutStream::Report(ReportStream::formatter_output(None, posts, !tied))
+            }
+            OutputDevice::File(file) => OutStream::Report(ReportStream::formatter_output(
+                Some(Box::new(file)),
+                posts,
+                !tied,
+            )),
             // LOSAT Web's refusal of a name that it does not write, in blastdbcmd's words
             // (`OutputDevice::Refused`); the command line and the library open every name.
             OutputDevice::Refused(reason) => {
@@ -243,106 +260,140 @@ impl<'o> Output<'o> {
                 )))
             }
         };
-        self.stream = Some(BasicStream::with_buf(buf));
+        if let OutStream::Report(stream) = &stream {
+            if self.files.command_line() {
+                stream.tie_to_process();
+            }
+        }
+        self.stream = Some(stream);
         Ok(())
     }
 
-    /// The opened stream and whether it is `cout`.
-    fn opened(&mut self) -> (&mut BasicStream<OutBuf<'o>>, bool) {
-        let stream = self
+    /// The opened stream as the formatter writes it (`ReportWrite`: NCBI's insertions, flushes and
+    /// regions); an error of a write is NCBI's failed write, which `end_object` ends as NCBI does.
+    fn writer(&mut self) -> &mut dyn ReportWrite {
+        match self
             .stream
             .as_mut()
-            .expect("-out opened at the object's start");
-        let is_stdout = matches!(stream.rdbuf(), OutBuf::Cout(_));
-        (stream, is_stdout)
+            .expect("-out opened at the object's start")
+        {
+            OutStream::Report(stream) => stream,
+            OutStream::Caller(caller) => caller,
+        }
+    }
+
+    /// The report stream of the command line or of a file (`None` for the caller's writer), with
+    /// the state of `cerr` that `diag` saw (`ReportStream::note_cerr_failed`).
+    fn report(&self, diag: &Diag) -> Option<ReportStream> {
+        match &self.stream {
+            Some(OutStream::Report(stream)) => {
+                if diag.cerr_failed() {
+                    stream.note_cerr_failed();
+                }
+                Some(stream.share())
+            }
+            _ => None,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:118-119
-    /// The constructor of the object's formatter (`CBlastFormat`): the stream set to throw on
-    /// `badbit`, which throws at once on a stream that failed before (`BLAST failed to write
-    /// output`; the destructor of a formatter whose constructor threw does not run).
-    fn begin_object(&mut self) -> anyhow::Result<()> {
-        let (stream, _) = self.opened();
-        stream.set_exceptions(IoState::BAD);
-        if stream.take_thrown() {
-            return Err(NativeError::write_failure().into());
-        }
+    /// The constructor of the object's formatter (`CBlastFormat`) for a report that starts in
+    /// `site` (`Site::of_format`): the stream set to throw on `badbit`, which throws at once on a
+    /// stream that failed before (`BLAST failed to write output` at `end_object`; the destructor
+    /// of a formatter whose constructor threw does not run, and its flush would write nothing).
+    fn begin_object(&mut self, site: Site, diag: &Diag) -> anyhow::Result<()> {
         self.formatting = true;
+        if let Some(stream) = self.report(diag) {
+            stream.begin_formatter(site)?;
+        } else if let Some(OutStream::Caller(caller)) = &self.stream {
+            if caller.bad().unwrap_or(true) {
+                return Err(files::caller_failure().into());
+            }
+        }
         Ok(())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
-    /// The formatter's destructor, at the object's end or on an error that leaves it: the
-    /// stream's former mask (none) restored, then `flush`.
-    fn end_object(&mut self) {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
+    /// The formatter's destructor after the object's `result` (the stream's former mask, none,
+    /// restored, then `flush`) and, for a failure of the stream while the formatter lived, the
+    /// application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed to write output", exit
+    /// status 6, after the posts of the region, or `std::terminate`); otherwise `result`.
+    fn end_object(&mut self, result: anyhow::Result<()>, diag: &mut Diag) -> anyhow::Result<()> {
         if !std::mem::take(&mut self.formatting) {
-            return;
+            return result;
         }
-        let (stream, _) = self.opened();
-        stream.set_exceptions(IoState::GOOD);
-        stream.flush();
+        let ended = match self.report(diag) {
+            Some(mut stream) => stream.finish(result),
+            None => {
+                if let Some(OutStream::Caller(caller)) = &mut self.stream {
+                    // The destructor's flush with the mask restored: a failure sets `badbit`
+                    // alone, which the next formatter's constructor throws on.
+                    let _ = ReportWrite::ncbi_flush(caller);
+                }
+                result.map_err(|error| {
+                    if files::is_caller_failure(&error) {
+                        NativeError::write_failure().into()
+                    } else {
+                        error
+                    }
+                })
+            }
+        };
+        self.drain_posts(diag);
+        ended
     }
 
-    /// `cerr`'s tie to `cout` before a diagnostic line where the diagnostics go to `cerr`
-    /// (`tied`): `cout` writes what it holds first (a file of `-out` does not). The posts of the
-    /// loop come between objects, where the stream throws on nothing.
-    fn before_diagnostic(&mut self, tied: bool) {
-        if let Some(stream) = &mut self.stream {
-            if tied && matches!(stream.rdbuf(), OutBuf::Cout(_)) {
-                stream.flush();
-                let _ = stream.take_thrown();
-            }
+    /// Writes the stream's own posts (`Posts`) where the diagnostics go, in the order of NCBI's
+    /// (each was made where NCBI makes it, after the stream's writes before it).
+    fn drain_posts(&mut self, diag: &mut Diag) {
+        let posts = self.posts.take();
+        if !posts.is_empty() {
+            diag.write_text(&posts);
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:689-698
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1051-1063
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:310-323
     // NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:559-564
-    /// Writes one serialized object (a Seq-annot or a Blast4-archive) into the stream through a
-    /// fresh `ObjectOStream` (`writedb::metadata::ObjectOStream`, no diagnostic prefix): `write`
-    /// receives the buffered sink and diagnostics stream, then `EndOfWrite`, and the destructor
-    /// closes it. A close that fails posts `802.4` (`ObjectOStream::destroy`); a write that threw
-    /// ends the run (`BLAST failed to write output`, exit status 6). Where the posts go to `cerr`
-    /// and the stream is `cout`, the post's flush of `cout` (the tie) throws again inside the
-    /// destructor: `std::terminate` (`NativeError::ios_failure_abort`), without the post.
+    /// The insertion of one serial object (a query's Seq-annot, `write_annot`, or the
+    /// Blast4-archive of the format 11, `archive_out::write_archive`) into the stream, as the
+    /// search programs insert theirs (`report::serial::seqalign::write_query_to`,
+    /// `report::archive::writer::write_archive`): one object of NCBI's object stream
+    /// (`Site::Serial`), its bytes (`write`, given the stream and the diagnostics, in parts of
+    /// LOSAT's), then `~CObjectOStream`'s flush. Where a device write fails, NCBI's pieces of the
+    /// object (`pieces`, a second encoding through `Traced`) decide NCBI's end: `Close`'s 802.4
+    /// and the end of the run, or the 802.4 alone where only `Close`'s flush fails (the run goes
+    /// on with the failed stream, whose next formatter throws); on standard output tied to
+    /// `cerr`, `std::terminate`.
     pub(super) fn write_object(
         &mut self,
         diag: &mut Diag,
         write: impl FnOnce(&mut dyn Write, &mut dyn Write) -> anyhow::Result<()>,
+        pieces: impl FnOnce() -> Vec<usize>,
     ) -> anyhow::Result<()> {
-        // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6492,7570-7610
-        let tied = diag.is_cerr();
-        let (stream, is_stdout) = self.opened();
-        let tie = tied && is_stdout;
-        let mut object = ObjectOStream::new(OStreamBuffer::new(stream), None);
-        let mut sink = AnnotSink {
-            buffer: &mut object.output,
-            tie,
+        let report = self.report(diag);
+        let writer = self.writer();
+        writer.site(Site::Serial { whole: true })?;
+        let mut diagnostics = DiagWriter {
+            diag: &mut *diag,
+            report: report.as_ref(),
         };
-        let written = write(&mut sink, &mut DiagWriter(&mut *diag)).and_then(|()| {
-            object
-                .output
-                .end_of_write()
-                .map_err(|_| anyhow::Error::from(thrown()))
-        });
-        let mut posts = Vec::new();
-        object.destroy(&mut posts);
-        if !posts.is_empty() {
-            if tie {
-                return Err(NativeError::ios_failure_abort().into());
+        let written = write(&mut *writer, &mut diagnostics).and_then(|()| Ok(writer.ncbi_flush()?));
+        let ended = match written {
+            Err(error) if is_undecided(&error) => {
+                writer.resolve_object(&pieces()).map_err(Into::into)
             }
-            diag.write_text(&posts);
+            written => written,
         }
-        written.map_err(|error| {
-            if is_thrown(&error) {
-                NativeError::write_failure().into()
-            } else {
-                error
-            }
-        })
+        .and_then(|()| Ok(writer.site(Site::Report)?));
+        self.drain_posts(diag);
+        ended
     }
 
-    /// The insertion of the Seq-annot of `desc` and `aligns` in `format` into the stream.
+    /// The insertion of the Seq-annot of `desc` and `aligns` in `format` into the stream (it
+    /// takes the format, then the Seq-annot; `write_object`).
     fn write_annot(
         &mut self,
         format: SerialFormat,
@@ -351,71 +402,35 @@ impl<'o> Output<'o> {
         buf: &mut Vec<u8>,
         diag: &mut Diag,
     ) -> anyhow::Result<()> {
-        self.write_object(diag, |sink, diagnostics| {
-            write_streamed(format, desc, aligns, buf, sink, diagnostics)
-        })
-    }
-}
-
-/// The `ios_base::failure` of the stream (a state change that met its exceptions mask), as the
-/// I/O error of the writes of a Seq-annot (`AnnotSink`).
-#[derive(Debug)]
-struct Thrown;
-
-impl std::fmt::Display for Thrown {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(crate::writedb::ofstream::IOS_FAILURE_WHAT)
-    }
-}
-
-impl std::error::Error for Thrown {}
-
-fn thrown() -> std::io::Error {
-    std::io::Error::other(Thrown)
-}
-
-/// Whether `error` is the stream's throw (`thrown`).
-fn is_thrown(error: &anyhow::Error) -> bool {
-    error
-        .downcast_ref::<std::io::Error>()
-        .and_then(|error| error.get_ref())
-        .is_some_and(|inner| inner.is::<Thrown>())
-}
-
-/// The bytes of a Seq-annot as its object stream's buffer takes them (`COStreamBuffer::Write`);
-/// a throw of the stream is `thrown`. `flush` is `cerr`'s tie to `cout` before a post of a
-/// replaced byte (`tie`): what the buffer and `cout` hold is written; otherwise nothing.
-struct AnnotSink<'b, 'a, 'o> {
-    buffer: &'b mut OStreamBuffer<'a, OutBuf<'o>>,
-    tie: bool,
-}
-
-impl Write for AnnotSink<'_, '_, '_> {
-    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-        self.buffer.write_bytes(data).map_err(|_| thrown())?;
-        Ok(data.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        if self.tie {
-            self.buffer.end_of_write().map_err(|_| thrown())?;
-            let stream = self.buffer.output();
-            stream.flush();
-            if stream.take_thrown() {
-                return Err(thrown());
-            }
-        }
-        Ok(())
+        self.write_object(
+            diag,
+            |out, diagnostics| write_streamed(format, desc, aligns, buf, out, diagnostics),
+            || {
+                let document = ArchiveDocument {
+                    desc,
+                    aligns,
+                    spill: None,
+                };
+                document_pieces(format, &document)
+            },
+        )
     }
 }
 
 /// The diagnostics as a stream, for the posts of the bytes that NCBI's object stream replaces
-/// while it writes a Seq-annot (`write_document_posting`).
-struct DiagWriter<'d, 'a>(&'d mut Diag<'a>);
+/// while it writes a Seq-annot (`write_document_posting`): after each, the state of `cerr` for the
+/// report stream `report` (`ReportStream::note_cerr_failed`).
+struct DiagWriter<'d, 'a> {
+    diag: &'d mut Diag<'a>,
+    report: Option<&'d ReportStream>,
+}
 
 impl Write for DiagWriter<'_, '_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write_text(buf);
+        self.diag.write_text(buf);
+        if let (Some(report), true) = (self.report, self.diag.cerr_failed()) {
+            report.note_cerr_failed();
+        }
         Ok(buf.len())
     }
 
@@ -494,13 +509,12 @@ impl<'r, 'o> Run<'r, 'o> {
         if self.search_options.is_none() {
             let options = archive_request(&search.request).map_err(|e| exception_error(&e))?;
             self.hitlist = options.hitlist_size();
-            self.matrix_name = Some(super::tabular::options_matrix_name(&options));
+            self.formatter_options = Some(FormatterOptions::of(&options));
             self.algorithm_options = Some(RemoteOptions::built(&options));
             self.search_options = Some(options);
         }
         let printed = self.print(&search, diag);
-        self.output.end_object();
-        printed
+        self.output.end_object(printed, diag)
     }
 
     /// The stored messages as `LoadFromArchive` posts them at the diagnostic level `Warning`:
@@ -555,7 +569,7 @@ impl<'r, 'o> Run<'r, 'o> {
     /// (`x_PrintStructuredReport`, `Output::write_annot`) or the tabular report of the object
     /// (`tabular::print_object`).
     fn print(&mut self, search: &Search, diag: &mut Diag) -> anyhow::Result<()> {
-        self.output.open(&self.options.out)?;
+        self.output.open(&self.options.out, diag.is_cerr())?;
         // A negative hit list size (an archive that NCBI's searches do not write, probes
         // P9.005, P9.009): `ExtractAlgorithmOptions` keeps it where no option sets the size, and
         // posts its warning (`hitlist_size < 5`) as for 0, which the handler reads in its place.
@@ -595,7 +609,8 @@ impl<'r, 'o> Run<'r, 'o> {
             None => None,
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:402-422
-        self.output.begin_object()?;
+        self.output
+            .begin_object(Site::of_format(formatting.choice.number), diag)?;
         if database.is_none() {
             let (warnings, end) = setup_subjects(&request.subject, search_options.program)?;
             post_line(&mut self.output, diag, &warnings);
@@ -608,7 +623,10 @@ impl<'r, 'o> Run<'r, 'o> {
             return Err(refusal.into());
         }
         // The options' matrix name when this object's formatter was made, before `GetResultSet`.
-        let matrix_name = self.matrix_name.clone().flatten();
+        let matrix_name = self
+            .formatter_options
+            .as_ref()
+            .and_then(|options| options.matrix_name.clone());
         let algo = self
             .algorithm_options
             .as_mut()
@@ -623,7 +641,10 @@ impl<'r, 'o> Run<'r, 'o> {
         // 11 writes of this object, and the name that the formatters of the objects after it take.
         if let Some(matrix) = search.results.search_stats(&request.service).matrix {
             algo.set(fields::MATRIX_NAME, ParamValue::Str(matrix.clone()));
-            self.matrix_name = Some(Some(matrix));
+            self.formatter_options
+                .as_mut()
+                .expect("the options of the first search object")
+                .matrix_name = Some(matrix);
         }
         if formatting.choice.number == output_format::ARCHIVE_FORMAT {
             let database = self.database.as_ref().map(|(name, _)| name.as_slice());
@@ -642,7 +663,7 @@ impl<'r, 'o> Run<'r, 'o> {
             .results
             .alignment_sets(&request.queries)
             .map_err(stop_error)?;
-        search
+        let masks = search
             .results
             .masks(request.queries.num_queries(), || {
                 request.query_is_translated()
@@ -655,7 +676,10 @@ impl<'r, 'o> Run<'r, 'o> {
         // which NCBI loads each subject through its data loaders: refused (decision C3-1). Their
         // `PrintProlog` writes nothing; the tabular driver reads the variable after its prolog.
         let tabular = TabularSpec::of_formatter(&formatting.choice).is_some();
-        if !tabular && prefetch_seqs_limit()? == Some(i32::MAX) {
+        // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
+        let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
+            .contains(&formatting.choice.number);
+        if !tabular && !pairwise && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
         let alignments = search.results.alignments();
@@ -668,22 +692,42 @@ impl<'r, 'o> Run<'r, 'o> {
         } else {
             Ok(None)
         };
-        if tabular {
+        if tabular || pairwise {
             let inputs = super::tabular::ObjectInputs {
                 settings: self.settings,
                 options: search_options,
                 believe: self.options.parse_deflines,
                 choice: &formatting.choice,
+                formatter: self
+                    .formatter_options
+                    .as_ref()
+                    .expect("the options of the first search object"),
                 matrix_name: matrix_name.as_deref(),
                 hitlist: self.hitlist as u32,
                 database: database.map(|database| (database.name.as_slice(), &database.db)),
                 taxdb: &self.taxdb,
                 iteration,
+                subject_index: &self.subject_index,
             };
             let mut sink = TabularSink {
                 output: &mut self.output,
                 diag,
             };
+            if pairwise {
+                let pairwise_inputs = super::pairwise::PairwiseInputs {
+                    formatting: &formatting,
+                    masks: &masks,
+                };
+                return super::pairwise::print_object(
+                    &inputs,
+                    &pairwise_inputs,
+                    request,
+                    &search.results,
+                    &sets,
+                    &alignments,
+                    &mut sink,
+                );
+            }
             return super::tabular::print_object(&inputs, request, &sets, &alignments, &mut sink);
         }
         psi_round(iteration, sets.len())?;
@@ -721,9 +765,10 @@ impl<'r, 'o> Run<'r, 'o> {
     }
 }
 
-/// The `-out` stream and the diagnostics of a tabular report (`tabular::ReportSink`): the bytes
-/// inserted into the stream, whose failure (`badbit`, which throws) ends the run with `BLAST
-/// failed to write output`.
+/// The `-out` stream and the diagnostics of a tabular or pairwise report (`tabular::ReportSink`):
+/// the bytes inserted into the stream (`Output::writer`), its regions (`Site`) and flushes; an
+/// error of any of them is NCBI's failed write, which the object's end decides
+/// (`Output::end_object`, in `Site::of_format` or the writer's declared region).
 struct TabularSink<'x, 'o, 'd> {
     output: &'x mut Output<'o>,
     diag: &'x mut Diag<'d>,
@@ -731,37 +776,41 @@ struct TabularSink<'x, 'o, 'd> {
 
 impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
     fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        let (stream, _) = self.output.opened();
-        stream.insert(bytes);
-        if stream.take_thrown() {
-            return Err(NativeError::write_failure().into());
-        }
-        Ok(())
+        Ok(self.output.writer().write_all(bytes)?)
     }
 
     fn flush(&mut self) -> anyhow::Result<()> {
-        let (stream, _) = self.output.opened();
-        stream.flush();
-        if stream.take_thrown() {
-            return Err(NativeError::write_failure().into());
-        }
-        Ok(())
+        Ok(self.output.writer().ncbi_flush()?)
+    }
+
+    fn site(&mut self, site: Site) -> anyhow::Result<()> {
+        Ok(self.output.writer().site(site)?)
     }
 
     fn post(&mut self, lines: &[u8]) {
         post_line(self.output, self.diag, lines);
     }
+
+    fn badbit(&mut self) -> anyhow::Result<()> {
+        Ok(self.output.writer().badbit()?)
+    }
 }
 
-/// Posts `text` (whole diagnostic lines, none when empty) after the standard output written
-/// before it (`Output::before_diagnostic`).
+/// Posts `text` (whole diagnostic lines, none when empty) after the stream's own posts before it
+/// (`Output::drain_posts`); on the command line `Diag` makes the stream's writes before the text
+/// (`cerr`'s tie to standard output, `report::ostream::tie_standard_output`).
 fn post_line(output: &mut Output<'_>, diag: &mut Diag, text: &[u8]) {
     if text.is_empty() {
         return;
     }
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6492,7570-7610
-    output.before_diagnostic(diag.is_cerr());
+    output.drain_posts(diag);
     diag.write_text(text);
+    if diag.cerr_failed() {
+        if let Some(OutStream::Report(stream)) = &output.stream {
+            stream.note_cerr_failed();
+        }
+    }
 }
 
 /// The Seq-annot of one query of an archive: the program's type and database in its `desc`, and
@@ -810,7 +859,7 @@ pub(super) struct Spill<'w> {
 }
 
 /// The bytes that `Spill` keeps back for the ASN.1 text and binary formats.
-pub(super) const SPILL_LAG: usize = 2 * crate::writedb::ofstream::BUFSIZ;
+pub(super) const SPILL_LAG: usize = 2 * crate::cli::NCBI_BUFSIZ;
 
 impl<'w> Spill<'w> {
     pub(super) fn new(out: &'w mut dyn Write, lag: usize) -> Self {
@@ -1010,7 +1059,7 @@ pub(super) trait Pruned<'a>: Copy {
 
 impl<'a> Pruned<'a> for V<'a> {
     fn disc(self) -> bool {
-        self.field("segs").choice().0 == "disc"
+        self.field(member::seq_align::SEGS).choice().0 == "disc"
     }
 
     fn subject_id(self) -> Result<&'a ParsedSeqId, Stop> {
@@ -1040,14 +1089,15 @@ impl<'a> Pruned<'a> for ReadAlign<'a> {
 fn check_queries(queries: &Queries) -> anyhow::Result<()> {
     let count = match queries {
         Queries::Pssm(_) => {
-            let query = queries
-                .pssm()
-                .and_then(|pssm| pssm.field("pssm").get("query"));
+            let query = queries.pssm().and_then(|pssm| {
+                pssm.field(member::pssmwithparameters::PSSM)
+                    .get(member::pssm::QUERY)
+            });
             let Some(query) = query else {
                 return Err(NativeError::std_exception("PSSM has no query").into());
             };
             match query.choice() {
-                ("seq", bioseq) if bioseq.field("id").item(0).is_none() => {
+                ("seq", bioseq) if bioseq.field(member::bioseq::ID).item(0).is_none() => {
                     return Err(Refusal::Undecided(QUERY_WITHOUT_ID).into())
                 }
                 ("seq", _) => 1,

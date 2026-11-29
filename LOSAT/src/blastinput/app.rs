@@ -92,11 +92,15 @@ pub const TRACEBACK_FAILED: &str = "Traceback failed";
 ///
 /// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:225-227
 pub fn engine_error(message: impl AsRef<[u8]>) -> anyhow::Error {
+    engine_native_error(message.as_ref()).into()
+}
+
+/// `engine_error` as the `NativeError` itself.
+pub(crate) fn engine_native_error(message: &[u8]) -> NativeError {
     NativeError {
         exit: 3,
-        message: [ENGINE_ERROR.as_bytes(), b" ", message.as_ref(), b"\n"].concat(),
+        message: [ENGINE_ERROR.as_bytes(), b" ", message, b"\n"].concat(),
     }
-    .into()
 }
 
 /// An error of a reader of NCBI's objtools (`CObjReaderParseException`: the FASTA reader's, the
@@ -125,7 +129,9 @@ pub fn query_error(message: &str) -> anyhow::Error {
 /// `-use_sw_tback` redo whose batch's last redone match fails, `Traceback failed`) or LOSAT's
 /// refusal of a step where NCBI crashes, does not finish or stops (exit 1: a fetch of a header
 /// that cannot be read under a negative seqid list, a Smith-Waterman redo without end, a query
-/// chunk split again or without a query, a compressed table that fills NCBI's overflow banks).
+/// chunk split again or without a query, a compressed table that fills NCBI's overflow banks, a
+/// lookup of a batch's loads that reads a record of an empty `taxdb.btd`,
+/// `common::database::batch_loads_error`).
 /// The batch loop that meets it writes those reports (for the first batch, the prologs), then the
 /// failing batch's reader messages and search strategy posts, then NCBI's warning of `utf8` where
 /// the run has not posted it, and returns the error it holds, its message unchanged: TBLASTX's
@@ -863,7 +869,7 @@ pub fn formatting_handler_check_of_run(
 /// none of the run's formats `formats` links ids: the `./.ncbirc` of the prolog's references and
 /// of each query's description table and alignments (`FormatterNcbirc::read`) and NCBI's
 /// formatter registry (`InitConfig::read`:
-/// `FMTCFG`, `NCBI`, `GETURL_DEBUG` and the file), read once per run where each program checks
+/// `FMTCFG`, `NCBI` and the file), read once per run where each program checks
 /// its formats (`formatting_handler_check`), so that LOSAT's refusal of the file comes before
 /// the first byte; `database` is the `-db` value as NCBI keeps it (`database_name()`, `None` for
 /// `-subject`). One function for every search program: `app` is the running application whose
@@ -882,10 +888,30 @@ pub(crate) fn html_links(
     database: Option<&[u8]>,
     formats: &[i32],
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
-    html_links_with(
+    html_links_of(
         html,
-        app,
-        engine,
+        app.application(),
+        engine.subject_is_nucleotide(),
+        database,
+        formats,
+    )
+}
+
+/// [`html_links`] of the application named `application` (in lower case: the name of its
+/// registry posts and, in upper case, of its refusals) whose subjects are nucleotides where
+/// `nucleotide` (`RequestKind::subject_is_nucleotide` of the engine; blast_formatter's of the
+/// archive's program).
+pub(crate) fn html_links_of(
+    html: bool,
+    application: &str,
+    nucleotide: bool,
+    database: Option<&[u8]>,
+    formats: &[i32],
+) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
+    html_links_named_with(
+        html,
+        application,
+        nucleotide,
         database,
         formats,
         crate::report::formatter_registry::FormatterNcbirc::read,
@@ -894,6 +920,7 @@ pub(crate) fn html_links(
 }
 
 /// [`html_links`] with the `./.ncbirc` and `InitConfig` readers supplied by the caller.
+#[cfg(test)]
 fn html_links_with(
     html: bool,
     app: RequestKind,
@@ -903,10 +930,30 @@ fn html_links_with(
     read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
     read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
 ) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
+    html_links_named_with(
+        html,
+        app.application(),
+        engine.subject_is_nucleotide(),
+        database,
+        formats,
+        read_ncbirc,
+        read_registry,
+    )
+}
+
+/// [`html_links_of`] with the `./.ncbirc` and `InitConfig` readers supplied by the caller.
+fn html_links_named_with(
+    html: bool,
+    lower: &str,
+    nucleotide: bool,
+    database: Option<&[u8]>,
+    formats: &[i32],
+    read_ncbirc: impl FnOnce(&str) -> Result<crate::report::formatter_registry::FormatterNcbirc, String>,
+    read_registry: impl FnOnce(&str) -> Result<crate::report::formatter_registry::InitConfig, String>,
+) -> anyhow::Result<Option<std::sync::Arc<crate::report::html_ids::HtmlLinks>>> {
     if !html || !formats_link_ids(formats) {
         return Ok(None);
     }
-    let lower = app.application();
     let upper = lower.to_ascii_uppercase();
     // The prolog's references read `./.ncbirc` before the first id link reads InitConfig's file.
     let ncbirc = read_ncbirc(lower).map_err(|what| anyhow::anyhow!("{what}'s {upper}"))?;
@@ -919,7 +966,7 @@ fn html_links_with(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:225
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_program.c:53-54
             // `m_IsDbNa` (whether the subject database is nucleotide, `Blast_SubjectIsNucleotide`).
-            nucleotide: engine.subject_is_nucleotide(),
+            nucleotide,
         },
     )))
 }

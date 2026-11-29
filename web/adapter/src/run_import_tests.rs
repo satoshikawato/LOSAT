@@ -320,3 +320,191 @@ fn a_run_imports_its_strategy_once() {
     }
     files::release(handle).unwrap();
 }
+
+/// A `-logfile` that names a file which the imported strategy makes the run read is refused at
+/// both `validate` and `run`, as the command line refuses it before it opens the file (line RG-F
+/// item F2f: D23's inputs through the search's file receiver, D19b): the lookup files of the
+/// strategy's database, typed by the strategy's program (BLASTX running a TBLASTX strategy reads a
+/// nucleotide database, so its `.pin` is no file of the run), the taxonomy lookup of `-outfmt 15`
+/// against that database, and those of the repeat filter's database of a BLASTN strategy (as of
+/// BLASTN's `-filtering_db`). The argv's
+/// `-subject` replaces the strategy's database, and `-logfile run.log` runs.
+#[test]
+fn a_logfile_naming_what_the_strategy_reads_is_refused() {
+    let refusal = |program: &str, name: &str| {
+        format!(
+            "a -logfile file '{name}' that is a file of the run's directory (LOSAT Web reads the \
+             run's files and writes none of them) is not supported by LOSAT's {}",
+            program.to_ascii_uppercase()
+        )
+    };
+    // The databases of the strategies, relative to the test's working directory (`web/adapter`).
+    let root = "../../LOSAT/tests/db_search/";
+    let register = |name: &str, file: &str| {
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        assert!(text.contains("\"tests/db_search/"), "{file}");
+        let text = text.replace("\"tests/db_search/", &format!("\"{root}"));
+        register_strategy(name, text.as_bytes())
+    };
+    let handles = [
+        register("f2f_tbx.ss", "tblastx.db.ss"),
+        register("f2f_bp.ss", "blastp.db.ss"),
+        register("f2f_rpt.ss", "bn_rpt.ss"),
+    ];
+    fn words<'a>(program: &'a str, strategy: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+        let mut words = vec![program, "-import_search_strategy", strategy];
+        words.extend_from_slice(more);
+        words
+    }
+    let nin = format!("{root}arch_tbx_snucl.nin");
+    let pin = format!("{root}arch_sprot.pin");
+    let rpt = format!("{root}rpt_d4.nin");
+    for (program, strategy, more, named) in [
+        ("blastx", "f2f_tbx.ss", vec![], nin.as_str()),
+        ("blastp", "f2f_bp.ss", vec![], pin.as_str()),
+        ("blastp", "f2f_bp.ss", vec!["-outfmt", "15"], "taxdb.bti"),
+        ("blastn", "f2f_rpt.ss", vec![], rpt.as_str()),
+    ] {
+        let mut argv = words(program, strategy, &more);
+        argv.extend(["-logfile", named]);
+        let want = Some(refusal(program, named));
+        assert_eq!(
+            crate::run::validate(&argv).err(),
+            want,
+            "{strategy} {more:?}: validate"
+        );
+        assert_eq!(
+            run_imported(&argv, b"", b"").err(),
+            want,
+            "{strategy} {more:?}: run"
+        );
+    }
+    // Not files of the run: the protein files of BLASTX's nucleotide database, the strategy's
+    // database where `-subject` replaces it, and a log of its own.
+    let tbx_pin = format!("{root}arch_tbx_snucl.pin");
+    crate::run::validate(&words("blastx", "f2f_tbx.ss", &["-logfile", &tbx_pin])).unwrap();
+    crate::run::validate(&words(
+        "blastp",
+        "f2f_bp.ss",
+        &["-subject", "s.fa", "-logfile", &pin],
+    ))
+    .unwrap();
+    let control = words("blastp", "f2f_bp.ss", &["-logfile", "run.log"]);
+    crate::run::validate(&control).unwrap();
+    run_imported(&control, b"", b"").unwrap();
+    for handle in handles {
+        files::release(handle).unwrap();
+    }
+}
+
+/// A run that imports a strategy reads of its argv only what the import keeps (line RG-F item
+/// F2f, fix round 1: `losat::web_adapter::strategy_run_reads`, as on the command line): a
+/// `-logfile` naming a lookup file of BLASTN's `-filtering_db` is no file of the run there. psiblast, whose command line does not import strategies (its
+/// parser refuses the option), reads no strategy: a `-logfile` naming a file of the strategy's
+/// database gets psiblast's own refusal of the option, not the refusal of a file of the run.
+#[test]
+fn a_logfile_naming_what_a_strategy_run_ignores_is_not_refused() {
+    let root = "../../LOSAT/tests/db_search/";
+    let register = |name: &str, file: &str| {
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let text = text.replace("\"tests/db_search/", &format!("\"{root}"));
+        register_strategy(name, text.as_bytes())
+    };
+    let handles = [
+        register("f2f_ign_rpt.ss", "bn_rpt.ss"),
+        register("f2f_ign_bp.ss", "blastp.db.ss"),
+    ];
+    let filtering_db = format!("{root}arch_snucl");
+    let nin = format!("{root}arch_snucl.nin");
+    let argv = [
+        "blastn",
+        "-import_search_strategy",
+        "f2f_ign_rpt.ss",
+        "-filtering_db",
+        &filtering_db,
+        "-logfile",
+        &nin,
+    ];
+    crate::run::validate(&argv).unwrap();
+    // The same `-filtering_db` without a strategy is read: its lookup file is refused.
+    let error = crate::run::validate(&[
+        "blastn",
+        "-query",
+        "q.fa",
+        "-subject",
+        "s.fa",
+        "-filtering_db",
+        &filtering_db,
+        "-logfile",
+        &nin,
+    ])
+    .unwrap_err();
+    assert!(
+        error.contains("that is a file of the run's directory"),
+        "{error}"
+    );
+    let pin = format!("{root}arch_sprot.pin");
+    let psiblast = [
+        "psiblast",
+        "-import_search_strategy",
+        "f2f_ign_bp.ss",
+        "-logfile",
+        &pin,
+    ];
+    let error = crate::run::validate(&psiblast).unwrap_err();
+    assert!(
+        !error.contains("that is a file of the run's directory"),
+        "psiblast: {error}"
+    );
+    for handle in handles {
+        files::release(handle).unwrap();
+    }
+}
+
+/// Review 2 N2 (line RG-F item F2f): a strategy's window masker database (a `FilterString`'s
+/// `W -d`), which the run reads in the place of its taxid's counts, counts on LOSAT Web as on the
+/// command line (`report::log_inputs`): a counts file that the host registered under its name is a
+/// file of the run (`search_run_files`' `registered`), whose `-logfile` is refused at `validate`.
+/// LOSAT's import later refuses the `FilterString` itself; the names are read before.
+#[test]
+fn a_strategys_window_masker_database_is_a_file_of_the_run() {
+    let name = "f2f_wm/u9.obinary";
+    let counts = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/winmask/counts/mg1655_u9.obinary"
+    ))
+    .unwrap();
+    let counts_handle = files::begin(files::KIND_WINDOW_MASKER_COUNTS, name, counts.len()).unwrap();
+    files::chunk(counts_handle, &counts).unwrap();
+    files::end(counts_handle).unwrap();
+    let text = std::fs::read_to_string(format!("{}/ss/bn_rpt.ss", fixtures())).unwrap();
+    let at = "{\n        name \"UngappedMode\",";
+    assert!(text.contains(at));
+    let param = format!(
+        "{{\n        name \"FilterString\",\n        value string \"L;W -d {name};\"\n      }},\n      {at}"
+    );
+    let handle = register_strategy("f2f_wm.ss", text.replacen(at, &param, 1).as_bytes());
+    let registry = files::registry_files();
+    let words = |log: &'static str| {
+        [
+            "blastn",
+            "-import_search_strategy",
+            "f2f_wm.ss",
+            "-logfile",
+            log,
+        ]
+    };
+    assert!(
+        registered_run_files(&words("run.log"), &registry).contains(&name.as_bytes().to_vec()),
+        "registered"
+    );
+    let error = crate::run::validate(&words(name)).unwrap_err();
+    assert!(
+        error.contains(&format!(
+            "a -logfile file '{name}' that is a file of the run's directory"
+        )),
+        "{error}"
+    );
+    files::release(handle).unwrap();
+    files::release(counts_handle).unwrap();
+}

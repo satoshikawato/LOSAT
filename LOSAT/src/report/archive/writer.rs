@@ -154,6 +154,11 @@ pub struct ArchiveRound {
     pub number: i32,
     /// The `CompositionBasedStats` option of a PSSM search (`None`: the command line's).
     pub comp_based_stats: Option<i32>,
+    /// Whether the archive takes the messages saved since the last archive: psiblast's rounds
+    /// and deltablast's round 1 (`WriteArchive` with the handler's messages, then
+    /// `ResetMessages`); deltablast's later rounds write none and leave them saved for the next
+    /// archive or the error archive (`write_error_archive`).
+    pub takes_messages: bool,
 }
 
 /// What the `EffectiveSearchSpace` option of a searched batch reads of the batch's context 0
@@ -536,8 +541,14 @@ struct BatchRequest<'a> {
 }
 
 impl RequestSource for BatchRequest<'_> {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:536-561
+    // A PSSM request switches `service` (including deltablast's `"delta_blast"`) to `"psi"`.
     fn program_and_service(&self) -> (&str, &str) {
-        (self.request.program, self.request.service)
+        if matches!(self.batch.queries, RequestQueries::Pssm(_)) {
+            (self.request.program, "psi")
+        } else {
+            (self.request.program, self.request.service)
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:609-617,648-655
@@ -907,7 +918,12 @@ pub fn write_archive<A: AlignSource>(
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     use crate::report::ostream::Site;
-    let messages = handle.take_messages();
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
+    let messages = if batch.round.is_none_or(|round| round.takes_messages) {
+        handle.take_messages()
+    } else {
+        Vec::new()
+    };
     sink.site(Site::Serial { whole: true })?;
     // The object and `Close`'s flush: where a device write of either fails, NCBI's pieces of the
     // object decide NCBI's end (LOSAT writes the archive in pieces of its own).
@@ -1010,8 +1026,14 @@ fn write_archive_object<A: AlignSource>(
                 ));
             }
             let request = handle.request();
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1074-1099
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:360-362,492-496
+            // `WriteArchive` sets `Web_StepNumber` only for a database search with a non-zero
+            // iteration number (deltablast passes 0 for one round, and the iteration number when
+            // running multiple iterations).
             round_request = super::ArchiveRequest {
-                step_number: request.database.is_some().then_some(round.number),
+                step_number: (request.database.is_some() && round.number != 0)
+                    .then_some(round.number),
                 ..request.clone()
             };
             &round_request

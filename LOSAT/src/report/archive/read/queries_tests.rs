@@ -219,9 +219,13 @@ fn a_declared_length_past_the_data_reserves_the_letters_held() {
     // passes them (probe `of6_qlen_big` of agent E3, 2026-11-27).
     let value = read(&raw(u32::MAX - 1));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let bioseq = Bioseq::of(entry.choice().1);
-    let pieces = sequence_map(bioseq.value().field("inst"), u32::MAX - 1).expect("a map");
+    let pieces =
+        sequence_map(bioseq.value().field(member::bioseq::INST), u32::MAX - 1).expect("a map");
     assert_eq!(written_letters(&pieces, u32::MAX - 1), 8);
     let out_of_range = b"reference out of range of Seq-inst data: 1024".to_vec();
     assert_eq!(message(bioseq), out_of_range);
@@ -233,9 +237,12 @@ fn a_declared_length_past_the_data_reserves_the_letters_held() {
     // (`of6_qlen_huge`).
     let value = read(&raw(u32::MAX));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let bioseq = Bioseq::of(entry.choice().1);
-    let pieces = sequence_map(bioseq.value().field("inst"), u32::MAX).expect("a map");
+    let pieces = sequence_map(bioseq.value().field(member::bioseq::INST), u32::MAX).expect("a map");
     assert_eq!(written_letters(&pieces, u32::MAX), 0);
     assert_eq!(message(bioseq), b"Invalid sequence length");
     // A gap of 5 and a literal that holds 1500 of its 3000 letters: the room of 1505; a literal
@@ -250,14 +257,20 @@ fn a_declared_length_past_the_data_reserves_the_letters_held() {
     };
     let value = read(&delta(3000, 1500));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let bioseq = Bioseq::of(entry.choice().1);
-    let pieces = sequence_map(bioseq.value().field("inst"), 1600).expect("a map");
+    let pieces = sequence_map(bioseq.value().field(member::bioseq::INST), 1600).expect("a map");
     assert_eq!(written_letters(&pieces, 1600), 5 + 1500);
     // A delta that reads: its letters, and the read that only checks passes.
     let value = read(&delta(1596, 1596));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let bioseq = Bioseq::of(entry.choice().1);
     let letters = bioseq_letters(bioseq).unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(
@@ -267,9 +280,12 @@ fn a_declared_length_past_the_data_reserves_the_letters_held() {
     assert!(check_bioseq_letters(bioseq).is_ok());
     let value = read(&delta(u32::MAX, 8));
     let set = V::new(named::BIOSEQ_SET, &value);
-    let entry = set.field("seq-set").item(0).expect("one entry");
+    let entry = set
+        .field(member::bioseq_set::SEQ_SET)
+        .item(0)
+        .expect("one entry");
     let bioseq = Bioseq::of(entry.choice().1);
-    let pieces = sequence_map(bioseq.value().field("inst"), 1600).expect("a map");
+    let pieces = sequence_map(bioseq.value().field(member::bioseq::INST), 1600).expect("a map");
     assert_eq!(written_letters(&pieces, 1600), 5);
     assert_eq!(
         message(bioseq),
@@ -299,7 +315,10 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
     let check = |inst: &str, protein: bool| {
         let value = bioseq_of(inst);
         let set = V::new(named::BIOSEQ_SET, &value);
-        let entry = set.field("seq-set").item(0).expect("one entry");
+        let entry = set
+            .field(member::bioseq_set::SEQ_SET)
+            .item(0)
+            .expect("one entry");
         let bioseq = Bioseq::of(entry.choice().1);
         let setup = match check_setup_letters(bioseq, protein) {
             Ok(SubjectSetup::Read) => "ok".to_string(),

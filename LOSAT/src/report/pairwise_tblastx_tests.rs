@@ -16,6 +16,81 @@ fn thresholds_are_written_as_a_cpp_stream_writes_a_double() {
     }
 }
 
+/// `g_of_shortest` gives the digits of the exact conversion (`g_exact`) wherever it decides:
+/// random doubles of every exponent, decimals of 1 to 17 digits and their neighbours, the
+/// midpoints of 6-digit decimals (7 digits, left to `g_exact`) and theirs, powers of ten and the
+/// rounding carries (999999.5).
+#[test]
+fn the_shortest_decimal_gives_the_exact_g_of_a_double() {
+    fn check(value: f64, decided: &mut usize) {
+        if !value.is_finite() {
+            return;
+        }
+        let exact = g_exact(value);
+        if let Some(text) = g_of_shortest(value) {
+            assert_eq!(text, exact, "{value:e}");
+            *decided += 1;
+        }
+        assert_eq!(cpp_default_double(value), exact, "{value:e}");
+    }
+    let neighbours = |value: f64| {
+        let bits = value.to_bits();
+        [f64::from_bits(bits - 1), value, f64::from_bits(bits + 1)]
+    };
+    let mut decided = 0;
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..50_000 {
+        let value = f64::from_bits(next());
+        if value.is_finite() && value != 0.0 {
+            check(value, &mut decided);
+        }
+    }
+    for _ in 0..50_000 {
+        let digits = 1 + (next() % 17) as usize;
+        let mantissa = next() % 10u64.pow(digits as u32);
+        let exponent = (next() % 60) as i32 - 30;
+        let value: f64 = format!("{mantissa}e{exponent}").parse().unwrap();
+        if value != 0.0 {
+            for value in neighbours(value) {
+                check(value, &mut decided);
+                check(-value, &mut decided);
+            }
+        }
+    }
+    for text in [
+        "1.234565",
+        "9.999995",
+        "0.0001234565",
+        "123456.5",
+        "999999.5",
+        "1e-5",
+        "1e-4",
+        "1e5",
+        "1e6",
+        "9.99999e5",
+        "9.999995e5",
+        "1.5e-300",
+        "2.2250738585072014e-308",
+        "1.7976931348623157e308",
+        "0.5",
+        "35.5",
+        "2.5e-10",
+        "1.000005",
+        "1.0000050000000001",
+    ] {
+        for value in neighbours(text.parse().unwrap()) {
+            check(value, &mut decided);
+        }
+    }
+    assert!(decided > 150_000, "{decided}");
+}
+
 /// The rows of a protein alignment `query` x `subject` (`-` gaps) from (`q_start`, `s_start`),
 /// with the edit script of their columns (`gap_info`: a gap in the subject is an insertion,
 /// one in the query a deletion), from which the report makes the HSP's Dense-seg.
@@ -405,7 +480,6 @@ fn html_description_rows_are_ncbis() {
         let registry = crate::report::formatter_registry::InitConfig::of(
             "blastp",
             file.map(|bytes| (".ncbirc".into(), bytes.to_vec())),
-            false,
         )
         .unwrap();
         let links = Arc::new(crate::report::html_ids::HtmlLinks {
@@ -846,6 +920,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
         show_linked_set_size: false,
         num_descriptions: usize::MAX,
         num_alignments: usize::MAX,
+        ancillary: None,
     };
     let options = BlastxPairwiseOptions {
         word_threshold: 12.0,
@@ -1200,8 +1275,7 @@ fn a_subject_whose_load_throws_is_unknown_and_its_alignments_are_skipped() {
     );
     // With `-html` the row's link loads the subject again in the `catch` (`HtmlRows::end`):
     // the run ends at the second row with the load's exception, after the first row.
-    let registry =
-        crate::report::formatter_registry::InitConfig::of("blastn", None, false).unwrap();
+    let registry = crate::report::formatter_registry::InitConfig::of("blastn", None).unwrap();
     let links = Arc::new(crate::report::html_ids::HtmlLinks {
         registry,
         db_name: Vec::new(),
@@ -1335,6 +1409,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         line_length: 60,
@@ -1345,6 +1420,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
         view: PairwiseView::Pairwise,
         unreadable_query: None,
         html: None,
+        section: None,
     };
     let gapped_k = [0.041, 0.047, 0.041, 0.041];
     let write = |range: std::ops::Range<usize>, rows: &[PairwiseHit], out: &mut Vec<u8>| {
@@ -1514,6 +1590,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let write = |unreadable_query: Option<UnreadableQuery>, number: u32| {
         let config = PairwiseConfig {
@@ -1672,6 +1749,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let config = PairwiseConfig {
         program: "psiblast".to_string(),
@@ -1819,16 +1897,13 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 0,
+        ancillary: None,
     };
     let repeated = b"[BLASTFMTUTIL]\nPROTOCOL=https:\nPROTOCOL=https:\n";
     let run_round = |found_before: &[bool]| -> (String, usize) {
         let links = Arc::new(HtmlLinks {
-            registry: InitConfig::of(
-                "psiblast",
-                Some((".ncbirc".into(), repeated.to_vec())),
-                false,
-            )
-            .unwrap(),
+            registry: InitConfig::of("psiblast", Some((".ncbirc".into(), repeated.to_vec())))
+                .unwrap(),
             db_name: b"db".to_vec(),
             nucleotide: false,
             ncbirc: FormatterNcbirc::of("psiblast", Some(repeated.to_vec())).unwrap(),

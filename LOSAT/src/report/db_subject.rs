@@ -2859,22 +2859,26 @@ impl ScopeWalk {
     /// before (the record's and the walk's): the lookup's sequence. `None` where a blob was
     /// loaded (NCBI's data source keeps it while it is locked or among its cached unlocked ones,
     /// which LOSAT does not follow), where LOSAT has no record of the calls before, and where the
-    /// lookup throws or gives no blob: the caller loads the subject as before.
+    /// lookup throws or gives no blob: the caller loads the subject as before. A run whose scope
+    /// lifetime LOSAT does not know (the walk that keeps one scope, `other`) has the same answer
+    /// where neither walk loaded a blob: no scope holds a Bioseq then.
     fn light(&self, subject: &ParsedSubject) -> Option<HitLoad> {
-        let loaded = self.before.unrecorded
-            || self.before.blobs > 0
-            || !self.blob_ids.is_empty()
-            || !self.maybe_blobs.is_empty();
-        if loaded
-            || self.other.is_some()
-            || subject.lookup_throws().is_some()
-            || subject.load_throws_by_id()
-        {
+        if self.loaded_any() || subject.lookup_throws().is_some() || subject.load_throws_by_id() {
             return None;
         }
         let blob = subject.loaded_blob_ref()?;
         let resolved = Resolved::Blob(blob.sequence(), ShownBy::Holder, line_number(blob.line()));
         Some(Self::answer(subject, Some(resolved)))
+    }
+
+    /// Whether a blob may have been loaded before this point of the walk ([`ScopeWalk::light`]):
+    /// by the record's loads, the calls before, or this walk's or the other scope lifetime's.
+    fn loaded_any(&self) -> bool {
+        self.before.unrecorded
+            || self.before.blobs > 0
+            || !self.blob_ids.is_empty()
+            || !self.maybe_blobs.is_empty()
+            || self.other.as_ref().is_some_and(|other| other.loaded_any())
     }
 
     /// Resolves the Seq-align id of `subject` at a load by a report that reads it (steps 1 to 4,
@@ -7655,6 +7659,11 @@ impl HitLoads {
                     || range.clone().any(|entry| {
                         subjects[entry].is_some() && row_fetch.reads(identities(report, entry))
                     });
+                if std::env::var_os("LOSAT_HR2C3_DBG").is_some() {
+                    eprintln!(
+                        "hr2c3dbg hit key={first} loads_it={loads_it} bioseq_only={bioseq_only}"
+                    );
+                }
                 if !loads_it {
                     // No row reads the subject: no load, so nothing is held or thrown; a subject
                     // whose lookup throws is passed, another counts as loaded (its rows read
@@ -7681,6 +7690,17 @@ impl HitLoads {
                             && run.bioseq_rows.reads(identities(report, entry))
                     });
                 let range_keys = subjects[range.clone()].iter().flatten().copied();
+                if std::env::var_os("LOSAT_HR2C3_DBG").is_some() {
+                    eprintln!(
+                        "hr2c3dbg key={first} light={light} bioseq_rows={:?} answer={:?} found={:?} gives={:?} build={:?} keys={}",
+                        run.bioseq_rows,
+                        walk.light(subject),
+                        subject.resolution.found,
+                        subject.resolution.gives,
+                        subject.resolution.gives_build,
+                        subject.resolution.gives_keys.is_some()
+                    );
+                }
                 if let Some(answer) = light.then(|| walk.light(subject)).flatten() {
                     match answer {
                         HitLoad::Shown(shown) => {

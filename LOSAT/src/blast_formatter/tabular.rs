@@ -740,12 +740,16 @@ impl<'r> QueryLookups<'r> {
         Ok(at)
     }
 
-    /// The row's query that the database's loader gave since `before` loads (`database`), by
-    /// its index in `rows`: the load whose taxonomy texts the row writes (`row_load_texts`).
-    fn row_load_since(&self, before: usize) -> Option<usize> {
-        self.loaded[before..].iter().find_map(|from| match from {
-            LoadedFrom::Row(at) => Some(*at),
-            LoadedFrom::Query(_) | LoadedFrom::Subject(_) => None,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-768
+    /// The sequence that the database's loader gave for a row's query id since `before` loads
+    /// (`database`), as an index of `entry` of the queries `queries`: a row's query that no
+    /// query is, or a query's sequence that a block loads later or never (its block then finds
+    /// it loaded): the one load of the row, whose taxonomy texts the row writes.
+    fn row_load_since(&self, queries: usize, before: usize) -> Option<usize> {
+        self.loaded[before..].iter().find_map(|from| match *from {
+            LoadedFrom::Query(at) => Some(at),
+            LoadedFrom::Row(at) => Some(queries + at),
+            LoadedFrom::Subject(_) => None,
         })
     }
 
@@ -1717,6 +1721,7 @@ pub(super) fn print_object(
                 scores: Vec::new(),
                 rows: Vec::new(),
                 loads: Vec::new(),
+                found: vec![subjects.sources.len()],
             };
             let read = super::archive::prune_seqalign(&all, inputs.hitlist)
                 .map_err(ReadStop::Stop)
@@ -1740,9 +1745,10 @@ pub(super) fn print_object(
             for align in &plan.aligns {
                 let before = checks.lookups.loaded.len();
                 let row = checks.row(align, &mut subjects);
-                if let Some(at) = checks.lookups.row_load_since(before) {
+                if let Some(at) = checks.lookups.row_load_since(queries.len(), before) {
                     plan.loads.push((plan.rows.len(), at));
                 }
+                plan.found.push(subjects.sources.len());
                 match row {
                     Ok(row) => plan.rows.push(row),
                     Err(RowEnd::Refusal(error)) => return Err(error),
@@ -1803,17 +1809,17 @@ pub(super) fn print_object(
             None => TabularTaxonomy::default(),
         })
         .collect();
-    let names: Option<TabularNames> = match inputs.database {
-        Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
-        None => None,
-    };
-    // The texts of the loads of the database subjects: at the prefetch where it loads them all,
-    // else at the rows, which LOSAT does not write.
-    let load_texts = match db {
-        Some(db) => prefetch_messages(
-            db,
-            inputs.taxdb,
-            subjects.sources.iter().filter_map(|source| match source {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1306-1473
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:669-695
+    // The texts of the taxonomy database in NCBI's order of what asks it (the prefetch's loads,
+    // then each block's query, then at each row its query that the database's loader gives,
+    // its name lookups and its subjects that the prefetch does not load): the texts of opening
+    // go to the first of them (`CSeqDBVol::x_GetTaxonomy` at a load, `GetTaxNames` at a row's
+    // name), and a load writes the lookups that the run has not made before.
+    let db_subjects = |range: std::ops::Range<usize>| {
+        subjects.sources[range]
+            .iter()
+            .filter_map(|source| match source {
                 SubjectSource::Database {
                     ordinal, header, ..
                 } => Some((
@@ -1824,36 +1830,73 @@ pub(super) fn print_object(
                     },
                 )),
                 SubjectSource::Bioseq(_) | SubjectSource::Query(_) => None,
-            }),
-            PROGRAM,
-        )?,
-        None => Vec::new(),
+            })
+            .collect::<Vec<_>>()
     };
-    if !load_texts.is_empty() && (!prefetched || subjects.sources.len() != prefetched_subjects) {
-        return Err(refused(
+    let subject_texts = |range: std::ops::Range<usize>| match db {
+        Some(db) => prefetch_messages(db, inputs.taxdb, db_subjects(range), PROGRAM),
+        None => Ok(Vec::new()),
+    };
+    // The rows load subjects that the prefetch does not: texts at those loads are refused.
+    let rows_load = !prefetched || subjects.sources.len() != prefetched_subjects;
+    let loads_at_rows = || {
+        refused(
             "texts of the taxonomy database at the loads of the subjects, which the rows make \
              where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns that \
              NCBI BLAST+'s prefetch cannot read)",
-        ));
+        )
+    };
+    let load_texts = subject_texts(if rows_load {
+        0..prefetched_subjects
+    } else {
+        0..subjects.sources.len()
+    })?;
+    if !load_texts.is_empty() && rows_load {
+        return Err(loads_at_rows());
     }
-
-    // The texts of the loads of each block's query, then of its rows' queries that the
-    // database's loader gives at their row, in the run's order of the loads.
+    // The first row that looks a name up, before which no load opened the database, opens it
+    // (`TaxdbRun::open_for_rows`).
+    let mut names_open = db.filter(|_| spec.needs().taxonomy_names);
     let mut query_texts = Vec::with_capacity(plans.len());
     let mut row_load_texts: Vec<Vec<(usize, Vec<u8>)>> = Vec::with_capacity(plans.len());
     for (q, plan) in plans.iter().enumerate() {
         let block = checks.lookups.block(&queries, q);
         query_texts.extend(query_load_texts(inputs.database, inputs.taxdb, [block])?);
         let mut texts = Vec::new();
-        for &(n, at) in &plan.loads {
-            let row = &checks.lookups.rows[at];
-            let text = query_load_texts(inputs.database, inputs.taxdb, [row])?.concat();
-            if !text.is_empty() {
-                texts.push((n, text));
+        for n in 0..plan.found.len() - 1 {
+            for &(_, at) in plan.loads.iter().filter(|(row, _)| *row == n) {
+                let query = checks.lookups.entry(&queries, at);
+                let text = query_load_texts(inputs.database, inputs.taxdb, [query])?.concat();
+                if !text.is_empty() {
+                    texts.push((n, text));
+                }
+            }
+            // The row's subject, or the subject of NCBI's exception at the row whose letters
+            // throw (its values are read first).
+            let looked_up = match plan.rows.get(n) {
+                Some(row) => Some((row.subject as usize, row.length_throws)),
+                None => stop
+                    .as_ref()
+                    .and_then(|stop| stop.subject)
+                    .map(|s| (s, false)),
+            };
+            if let (Some(db), Some((s_idx, length_throws))) = (names_open, looked_up) {
+                let entry = entry_of(&entries, s_idx);
+                if row_looks_up_names(&spec, &writer, entry, length_throws) {
+                    inputs.taxdb.open_for_rows(db, PROGRAM)?;
+                    names_open = None;
+                }
+            }
+            if rows_load && !subject_texts(plan.found[n]..plan.found[n + 1])?.is_empty() {
+                return Err(loads_at_rows());
             }
         }
         row_load_texts.push(texts);
     }
+    let names: Option<TabularNames> = match inputs.database {
+        Some((_, db)) => tabular_names(db, inputs.taxdb, &spec, &taxonomies, PROGRAM)?,
+        None => None,
+    };
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
     let subject_headers =
@@ -1968,12 +2011,8 @@ pub(super) fn print_object(
                     tabular_id(std::slice::from_ref(id), kind, &mut out);
                     out
                 });
-                subject.lookup = SubjectLookup::MapLength(MapLengthLookup {
-                    full: &pushed[0],
-                    gi: id.gi().unwrap_or(0),
-                    accession: &pushed[1],
-                    subject_id: matches!(subject.lookup, SubjectLookup::Failed(f) if f.subject_id),
-                });
+                subject.lookup =
+                    caught_lookup(subject.lookup, &pushed[0], id.gi().unwrap_or(0), &pushed[1]);
             }
             let mut query_row = query.query();
             if let Some(length) = row.query_length {
@@ -2371,6 +2410,40 @@ fn subject_header_texts(
     Ok(texts)
 }
 
+/// The lookup of a row's subject whose length throws in its subject block (`GetBioseqLength`):
+/// the catch's (`MapLengthLookup`), which pushes the row's Seq-align id (`full`, `gi`,
+/// `accession`), after the subject's own lookup `own` (whether its `SetSubjectId` throws).
+fn caught_lookup<'a>(
+    own: SubjectLookup<'_>,
+    full: &'a [u8],
+    gi: i64,
+    accession: &'a [u8],
+) -> SubjectLookup<'a> {
+    SubjectLookup::MapLength(MapLengthLookup {
+        full,
+        gi,
+        accession,
+        subject_id: matches!(own, SubjectLookup::Failed(f) if f.subject_id),
+    })
+}
+
+/// Whether a row of the subject `entry` asks the taxonomy database for a name, where
+/// `post_row_texts` writes the texts of its lookups: a row that sets its subject
+/// (`TabularWriter::sets_subject`; the catch's lookup where the subject's length throws in the
+/// subject block, `length_throws`) and looks a taxid up (`TabularNames::row_lookups`).
+fn row_looks_up_names(
+    spec: &TabularSpec,
+    writer: &TabularWriter,
+    entry: &SubjectEntry<'_>,
+    length_throws: bool,
+) -> bool {
+    let mut subject = entry.values.subject(None, entry.nucleotide, -1, -1);
+    if length_throws {
+        subject.lookup = caught_lookup(subject.lookup, b"", 0, b"");
+    }
+    writer.sets_subject(&subject) && !TabularNames::row_lookups(spec, subject.taxonomy).is_empty()
+}
+
 /// The entry of the printed subject `s_idx`.
 fn entry_of<'e, 'd>(entries: &'e [Option<SubjectEntry<'d>>], s_idx: usize) -> &'e SubjectEntry<'d> {
     entries[s_idx].as_ref().expect("a printed subject")
@@ -2495,8 +2568,13 @@ struct QueryPlan<'a> {
     scores: SubjectScores,
     rows: Vec<PlannedRow>,
     /// The rows (by their place in the block, the row of NCBI's exception last) whose query id
-    /// the database's loader gave as a row's query, with its index in `QueryLookups::rows`.
+    /// the database's loader gave a sequence for, with its index of `QueryLookups::entry`
+    /// (`QueryLookups::row_load_since`).
     loads: Vec<(usize, usize)>,
+    /// The count of the object's subjects found (`Subjects::sources`) before the block's rows,
+    /// then after each row (the row of NCBI's exception last): the subjects that a row finds are
+    /// its loads where the prefetch does not load them.
+    found: Vec<usize>,
 }
 
 /// A row that NCBI prints: its query and subject index, and what its `SetFields` reads of their

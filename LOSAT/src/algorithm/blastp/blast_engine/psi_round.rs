@@ -1415,7 +1415,7 @@ fn search_delta_batch(
     // `PrintOneResultSet` (`deltablast_app.cpp:360-362`).
     let mut domain_sections = domain_prefetched.into_iter().peekable();
     if !one_round {
-        while let Some((call, searched, done)) = domain_sections.next() {
+        for (call, searched, done) in domain_sections.by_ref() {
             let domain = domain_reports.as_ref().expect("the domain sections' calls");
             let reported = report_call(
                 searched,

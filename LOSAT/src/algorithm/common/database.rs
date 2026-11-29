@@ -11314,8 +11314,9 @@ pub(crate) fn prefetch_reads(
 /// texts; the texts are `prefetch_messages`'s), and where NCBI's places give another sequence for
 /// its Seq-align id at the prefetch (`load`, `HitLoad::Shown`: `report::db_subject::ScopeWalk`)
 /// with `taxdb.bti` on the search path, a sequence whose taxonomy texts can differ from the
-/// subject's (`lookup_texts_differ`; any where LOSAT does not name it). A lookup that fails is not
-/// refused: the batch's prefetch writes its warning ([`batch_prefetch`]).
+/// subject's (`lookup_texts_differ`; any where LOSAT does not name it), unless its lookups in the
+/// subject's volume write as the subject's own ([`holder_looks_up_alike`]). A lookup that fails is
+/// not refused: the batch's prefetch writes its warning ([`batch_prefetch`]).
 pub(crate) fn check_prefetched_parsed(
     db: &SeqDb,
     subject: &crate::report::db_subject::ParsedSubject,
@@ -11342,7 +11343,8 @@ pub(crate) fn check_prefetched_parsed(
             || (db.taxdb_found()
                 && other.as_ref().is_none_or(|set| {
                     lookup_texts_differ(db, &[&subject.volume_taxids(), &defline_set_taxids(set)])
-                }));
+                })
+                && !holder_looks_up_alike(db, subject, ordinal, shown, program)?);
         if differs {
             let reason = subject.shown_reason(shown);
             let reason = if stops {
@@ -11373,6 +11375,101 @@ pub(crate) fn check_prefetched_parsed(
             program,
         )),
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1129-1140
+// `CSeqDBVol::x_GetTaxonomy` asks the cache of the volume that holds the loaded blob for each
+// positive taxid of its lines, in the order of `x_GetTaxDefline`: what a lookup writes depends on
+// that volume's cache and the taxid alone (`LookupTexts`: the texts of opening at the run's first
+// lookup, the offset error where the last entry misses its slot, which only the taxids of that
+// slot change). A blob of the subject's volume whose lookups write as the subject's own writes
+// what the subject's own blob writes, loaded now or before (an earlier load of either changed the
+// cache as the other would), whichever of the two NCBI's places give.
+/// Whether the sequence that NCBI's places give for the Seq-align id of the subject `ordinal`
+/// (`subject`) at a batch's prefetch (`shown`, `HitLoad::Shown`) makes the volume's taxonomy cache
+/// write what the subject's own blob writes: its holder is in the subject's volume, a definition
+/// line of it holds the Seq-align id, and its lookups for that id ([`blob_taxids`]) write as the
+/// subject's own (`ParsedSubject::volume_lookups`): a taxid where the database writes texts of
+/// opening, and the same lookups of the offset error's slot but a repeat of the taxid that holds
+/// it (a hit; `LookupTexts`). That holder is the one sequence besides the
+/// subject that NCBI can give where LOSAT knows that NCBI's places reach it (`ShownBy::Holder`,
+/// `ShownBy::Weak`); where LOSAT does not know the order (`ShownBy::Order`: a tie of the bulk
+/// load, whether `m_Ids` still holds a handle), every other sequence that the database's lookup
+/// finds for the id, in any letter case (the sequences whose blobs register its handle), must be
+/// such a sequence too, as in a tie of the subject and the holder alone. `false` for an unnamed
+/// holder, for the calls before this one and the description table's lookup (`ShownBy::Calls`,
+/// `ShownBy::Display`), and where the lookup fails.
+fn holder_looks_up_alike(
+    db: &SeqDb,
+    subject: &crate::report::db_subject::ParsedSubject,
+    ordinal: u32,
+    shown: crate::report::db_subject::ShownInstead,
+    program: &str,
+) -> Result<bool> {
+    use crate::report::db_subject::ShownBy;
+    let Some(holder) = shown.holder() else {
+        return Ok(false);
+    };
+    let id = subject.alignment_id();
+    let others = match shown.by() {
+        ShownBy::Holder | ShownBy::Weak => Vec::new(),
+        ShownBy::Order => {
+            let listed = db.seqid_lookup().and_then(|lookup| {
+                if lookup.throws_on_id(id).is_some() {
+                    return Ok(None);
+                }
+                let mut oids = lookup.seqid_to_oids(id, true)?;
+                oids.extend(lookup.case_folded_oids(id)?);
+                oids.extend(lookup.case_variant_oids(id)?);
+                Ok(Some(oids))
+            });
+            match listed {
+                Ok(Some(oids)) => oids,
+                _ => return Ok(false),
+            }
+        }
+        ShownBy::Calls | ShownBy::Display => return Ok(false),
+    };
+    let texts = LookupTexts::of(db);
+    if texts.unknown {
+        return Ok(false);
+    }
+    let written = |lookups: Vec<i32>| {
+        let mut slot: Vec<i32> = Vec::new();
+        for &taxid in &lookups {
+            let in_slot = texts
+                .offset_error_taxid
+                .is_some_and(|last| taxid & 255 == last & 255);
+            if in_slot && slot.last() != Some(&taxid) {
+                slot.push(taxid);
+            }
+        }
+        (texts.open && !lookups.is_empty(), slot)
+    };
+    let volume = db
+        .volume_index(ordinal)
+        .map_err(|error| database_error(error, program))?;
+    let own = written(subject.volume_lookups());
+    let others = others.into_iter().map(|oid| db.ordinal_of(oid));
+    for other in std::iter::once(holder.ordinal()).chain(others) {
+        if other == ordinal {
+            continue;
+        }
+        let alike = db
+            .volume_index(other)
+            .map_err(|error| database_error(error, program))?
+            == volume
+            && db
+                .defline_set(other)
+                .map_err(|error| database_error(error, program))?
+                .bioseq_defline(id)
+                .is_some()
+            && written(blob_taxids(db, ordinal, Some(subject), other, program)?) == own;
+        if !alike {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1113-1134

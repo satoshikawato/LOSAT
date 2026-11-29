@@ -554,6 +554,83 @@ fn the_prefetch_reads_a_subject_by_its_seq_align_id_as_ncbis_loader_does() {
             .expect_err(&format!("pshare_cd {ordinal}: {load:?}"));
         assert!(format!("{error:#}").contains(stops), "{error:#}");
     }
+    // Line RG series D, item bp-taxgate: `lcl|555` of pshare_t5 is held by its sequences 0 and 1
+    // (a second definition line), of one volume and both of taxid 99990, whose lookups write the
+    // offset error of `offset_last_past_end` once in each volume (`lookup_texts_differ`).
+    // Prefetched with the text tag of sequence 2, the tie of the bulk load can give sequence 1's
+    // blob for sequence 0 (`ShownBy::Order`), and with sequence 1 its blob (`ShownBy::Holder`);
+    // both look the same taxids up in the same volume's cache, so NCBI writes the subject's own
+    // texts (rows db.o4b2_10.bp.pshare.6qe*): passed (`holder_looks_up_alike`). Refused: that holder in an order LOSAT does not know where
+    // pshare_v5's sequences in another volume also hold the id, and a holder of another volume
+    // and other taxids (C of bptg/pc for A of bptg/pa, rows db.bptg.*).
+    {
+        use crate::report::db_subject::{HitLoad, LoadsBefore, ScopeWalk, ShownBy, ShownInstead};
+        let taxdb = root().join("seqdb/taxdb/offset_last_past_end");
+        let open = |names: &[&str]| {
+            let names = names
+                .iter()
+                .map(|name| {
+                    root()
+                        .join("db_search")
+                        .join(name)
+                        .to_str()
+                        .unwrap()
+                        .to_owned()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            let search = SearchPath::new(&cwd, Some(taxdb.as_os_str()), None);
+            let db = SeqDb::open_in(names.as_bytes(), SeqType::Protein, &search).unwrap();
+            assert!(db.taxdb_found(), "{names}");
+            db
+        };
+        let parsed = |db: &SeqDb, ordinal: u32| {
+            let headers = HeaderReader::new(db, false);
+            match read_header(&headers, ordinal, 0, "BLASTP").unwrap() {
+                ReportedHeader::Parsed(subject) => subject,
+                _ => panic!("{ordinal}: a sequence with parsed Seq-ids"),
+            }
+        };
+        let held = |db: &SeqDb, ordinal: u32, holder: u32, by: ShownBy| {
+            let load = HitLoad::Shown(ShownInstead::unlined(Some(db.sequence(holder)), by));
+            check_prefetched_parsed(db, &parsed(db, ordinal), load, ordinal, false, "BLASTP")
+        };
+        let db = open(&["ids/pshare_t5"]);
+        let subjects: Vec<_> = (0..db.num_seqs())
+            .map(|ordinal| (ordinal, parsed(&db, ordinal)))
+            .collect();
+        let mut shown = Vec::new();
+        for batch in [
+            &[0, 2][..],
+            &[0, 1, 2][..],
+            &(0..db.num_seqs()).collect::<Vec<_>>()[..],
+        ] {
+            let loads = ScopeWalk::new(LoadsBefore::none(), Some(false)).bulk(
+                batch
+                    .iter()
+                    .map(|&ordinal| (ordinal as usize, &*subjects[ordinal as usize].1)),
+            );
+            for &ordinal in batch {
+                let load = loads[&(ordinal as usize)];
+                if let HitLoad::Shown(_) = load {
+                    shown.push((batch.len(), ordinal, load));
+                    let subject = &subjects[ordinal as usize].1;
+                    check_prefetched_parsed(&db, subject, load, ordinal, false, "BLASTP")
+                        .unwrap_or_else(|error| panic!("pshare_t5 {ordinal} {load:?}: {error:#}"));
+                }
+            }
+        }
+        assert!(!shown.is_empty(), "pshare_t5: no other sequence given");
+        held(&db, 0, 1, ShownBy::Holder).unwrap();
+        held(&db, 0, 1, ShownBy::Order).unwrap();
+        let db = open(&["ids/pshare_t5", "ids/pshare_v5"]);
+        held(&db, 0, 1, ShownBy::Holder).unwrap();
+        let error = held(&db, 0, 1, ShownBy::Order).unwrap_err();
+        assert!(format!("{error:#}").contains("lcl|555"), "{error:#}");
+        let db = open(&["bptg/pa", "bptg/pc"]);
+        let error = held(&db, 0, 2, ShownBy::Holder).unwrap_err();
+        assert!(format!("{error:#}").contains("7001"), "{error:#}");
+    }
     // `lcl|777` before `gi|777`: the formatters do not find the Bioseq, which the prefetch
     // reads as itself; it fails where it asks for the length (a minus-strand alignment).
     let search = SearchPath::new(&cwd, None, None);

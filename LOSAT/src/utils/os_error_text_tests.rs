@@ -40,6 +40,7 @@ fn an_oracle_error_prints_the_text_and_the_linux_code() {
         (13, "Permission denied (os error 13)"),
         (20, "Not a directory (os error 20)"),
         (21, "Is a directory (os error 21)"),
+        (26, "Text file busy (os error 26)"),
         (28, "No space left on device (os error 28)"),
         (36, "File name too long (os error 36)"),
         (40, "Too many levels of symbolic links (os error 40)"),

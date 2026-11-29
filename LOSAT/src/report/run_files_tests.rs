@@ -293,6 +293,12 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/proc/thread-self/comm",
         "/proc/self/oom_score_adj",
         "/proc/self/attr/current",
+        // Procfs files that the user opens for writing in another process and in `/proc/sys`
+        // (`PROCFS_FIXED`'s `w`): the system opens them, so the log goes nowhere (line WQA D34
+        // review r3, L-d; before D34 these were unopened).
+        "/proc/1/attr/current",
+        "/proc/1/timerslack_ns",
+        "/proc/sys/kernel/ns_last_pid",
         "/dev/random",
         "/dev/urandom",
         "/dev/ptmx",
@@ -1132,6 +1138,28 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         (format!("/root/{long}").as_str(), unopened(PermissionDenied)),
         (format!("in.fa/{long}").as_str(), unopened(NotADirectory)),
         (format!("/proc/{long}").as_str(), unopened(NotFound)),
+        // Sysfs takes any length too (kernfs; its cgroup2 at `/sys/fs/cgroup` as well): a name
+        // that it does not have in a directory of root's (line WQA D34 review r3, M-a).
+        (format!("/sys/{long}").as_str(), unopened(PermissionDenied)),
+        (
+            format!("/sys/kernel/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        (
+            format!("/sys/fs/cgroup/{long}").as_str(),
+            unopened(PermissionDenied),
+        ),
+        (
+            format!("/sys/{long}/x").as_str(),
+            unopened(PermissionDenied),
+        ),
+        // The run's own binary runs (`ETXTBSY`); another process's `exe` is not followed (r3, M-b).
+        ("/proc/self/exe", unopened(TextFileBusy)),
+        ("/proc/thread-self/exe", unopened(TextFileBusy)),
+        ("/proc/self/root/proc/self/exe", unopened(TextFileBusy)),
+        ("/proc/self/exe/x", unopened(NotADirectory)),
+        ("/proc/1/exe", unopened(PermissionDenied)),
+        ("/proc/1/task/1/exe", unopened(PermissionDenied)),
         ("in.fa", OutputName::Existing),
         ("sub/f", OutputName::Existing),
         ("/proc/self/cwd/in.fa", OutputName::Existing),

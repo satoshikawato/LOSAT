@@ -36,14 +36,22 @@ have no rows. The classes:
         (`[pid]/mem`); another's refuses it (`EACCES`)
     n   a link to a namespace, whose open for writing the system refuses (`EPERM`) in the user's
         own process; another's refuses its lookup (`EACCES`)
+    l   a link of procfs, `l <path> <target>` with the target as the kernel gives it (relative to
+        the link's folder, or from `/`): `l net self/net`, `l mounts self/mounts`. It is a row
+        besides the class row of what the link leads to, and the one producer of the model's
+        procfs links (run_files.rs, `procfs_link`; line WQA DECISIONS 77, D34 review r3, M-c). The
+        links of `/proc` to the run's process and thread (`self`, `thread-self`) and a process's
+        `cwd`, `exe`, `root` and `ns` are the model's own (run_files.rs, `LINKS`, `SELF`, `THREAD`)
+        and have no `l` row.
 
 The class is the system's open of the entry (O_WRONLY | O_CREAT | O_TRUNC), as the command line
 opens an output file. Only files of procfs (and of `binfmt_misc`) are opened, never a name below a
 process's `cwd`, `exe`, `root`, `fd` or `map_files`, and the script does not run as root.
 
 `combine` keeps a row that every measurement has; where the kernels give the row different
-classes, the newest kernel's (`kernel-dependent`, counted). It then drops the names that host
-state makes (`DROP_RULES`):
+classes, the newest kernel's (`kernel-dependent`, counted); a link only where every measurement
+has it with one target. It refuses a measurement without links (one made before links were
+recorded). It then drops the names that host state makes (`DROP_RULES`):
 
     interface   a network interface of a measured host other than `lo` (`eth0`, `docker0`), in
                 any folder (`net/dev_snmp6/eth0`, `sys/net/ipv4/conf/eth0`)
@@ -121,11 +129,16 @@ def measure_rows() -> list[str]:
     mount_points = mounts()
     out: list[str] = []
 
+    def link(path: str, key: str) -> None:
+        if os.path.islink(path):
+            out.append(f"l {key} {os.readlink(path)}")
+
     def walk(directory: str, key: str) -> None:
         for name in sorted(os.listdir(directory)):
             path = f"{directory}/{name}"
             kind = entry_class(path, mount_points)
             out.append(f"{kind} {key}/{name}")
+            link(path, f"{key}/{name}")
             if kind in "dm" and not os.path.islink(path) and searchable(path):
                 walk(path, f"{key}/{name}")
 
@@ -174,6 +187,7 @@ def measure_rows() -> list[str]:
         path = f"/proc/{name}"
         kind = entry_class(path, mount_points)
         out.append(f"{kind} {name}")
+        link(path, name)
         if kind in "dm" and not os.path.islink(path) and searchable(path):
             walk(path, name)
     walk("/proc/self/net", "net")
@@ -199,19 +213,27 @@ def measure(path: str) -> int:
     return 0
 
 
-def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]]]:
+def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]], dict[str, str]]:
+    """A measurement's rows (key: class), facts (`# kernel`, `# interfaces`, `# devices`) and links
+    (key: target)."""
     rows: dict[str, str] = {}
     facts: dict[str, list[str]] = {}
+    links: dict[str, str] = {}
     with open(path, encoding="utf-8") as text:
         for line in text:
             line = line.rstrip("\n")
             if line.startswith("# "):
                 name, _, value = line[2:].partition(" ")
                 facts[name] = value.split()
+            elif line.startswith("l "):
+                key, target = line[2:].split(" ", 1)
+                links[key] = target
             elif line:
                 kind, key = line.split(" ", 1)
                 rows[key] = kind
-    return rows, facts
+    if not links:
+        raise SystemExit(f"{path}: records no links (measured before links were recorded): measure again")
+    return rows, facts, links
 
 
 def kernel_version(facts: dict[str, list[str]]) -> tuple[int, ...]:
@@ -249,14 +271,17 @@ DROP_RULES = ["interface", "format", "device", "mount"]
 
 def combine(out_path: str, paths: list[str]) -> int:
     measured = [read_measurement(path) for path in paths]
-    interfaces = {name for _, facts in measured for name in facts.get("interfaces", [])} - {"lo"}
-    devices = {name for _, facts in measured for name in facts.get("devices", [])}
+    interfaces = {name for _, facts, _ in measured for name in facts.get("interfaces", [])} - {"lo"}
+    devices = {name for _, facts, _ in measured for name in facts.get("devices", [])}
     # The newest kernel's class where the kernels differ (`kernel-dependent`).
     newest = max(range(len(measured)), key=lambda at: kernel_version(measured[at][1]))
     first = measured[0][0]
-    common = {key: measured[newest][0][key] for key in first if all(key in rows for rows, _ in measured)}
-    dependent = sum(1 for key in common if any(rows[key] != common[key] for rows, _ in measured))
-    for path, (rows, facts) in zip(paths, measured):
+    common = {key: measured[newest][0][key] for key in first if all(key in rows for rows, _, _ in measured)}
+    dependent = sum(1 for key in common if any(rows[key] != common[key] for rows, _, _ in measured))
+    # A link that every measurement has with one target.
+    links = {key: target for key, target in measured[0][2].items()
+             if key in common and all(found.get(key) == target for _, _, found in measured)}
+    for path, (rows, facts, _) in zip(paths, measured):
         alone = sum(1 for key in rows if key not in common)
         print(f"{' '.join(facts.get('kernel', ['?']))} ({path}): {len(rows)} rows, {alone} not on every kernel",
               file=sys.stderr)
@@ -270,8 +295,11 @@ def combine(out_path: str, paths: list[str]) -> int:
             dropped[rule] += 1
         else:
             kept.append(f"{kind} {key}")
+            if key in links:
+                kept.append(f"l {key} {links[key]}")
     print(f"on every kernel: {len(common)} rows; dropped " + ", ".join(f"{rule} {count}" for rule, count in
-          dropped.items()) + f"; kept {len(kept)}", file=sys.stderr)
+          dropped.items()) + f"; kept {len(kept)}, of which links "
+          + " ".join(row[2:] for row in kept if row.startswith("l ")), file=sys.stderr)
     with open(out_path, "w", encoding="utf-8", newline="\n") as out:
         out.write("\n".join(kept) + "\n")
     return 0

@@ -805,6 +805,9 @@ OUT_PSSM_NAMES = [
     "/root/" + "a" * 256, "q1b_gi.faa/" + "a" * 256, "/proc/" + "a" * 256,
     # Names that procfs does not have below its folders, and the namespaces of the run and of another process.
     "/proc/sys/kernel/x.asn", "/proc/self/net/x.asn", "/proc/self/map_files/x.asn", "/proc/self/ns/net", "/proc/1/ns/net",
+    # Review r3 (2026-11-30): sysfs takes a component of any length (M-a); the run's own binary, which the user who
+    # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
+    "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
 ]
 
 

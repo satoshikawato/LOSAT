@@ -1690,6 +1690,8 @@ pub(crate) enum OpenFailure {
     /// `EPERM`: a namespace of the run's process (`/proc/self/ns/net`), which the system does not
     /// open for writing.
     NotPermitted,
+    /// `ETXTBSY`: the binary of the run's process (`/proc/self/exe`), which runs.
+    TextFileBusy,
 }
 
 impl OpenFailure {
@@ -1705,6 +1707,7 @@ impl OpenFailure {
             OpenFailure::NameTooLong => 36,
             OpenFailure::TooManyLinks => 40,
             OpenFailure::NotPermitted => 1,
+            OpenFailure::TextFileBusy => 26,
         })
     }
 }
@@ -2242,6 +2245,7 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
                 OutputName::Unopened(OpenFailure::PermissionDenied)
             }
             ProcEntry::Namespace => OutputName::Unopened(OpenFailure::NotPermitted),
+            ProcEntry::Running => OutputName::Unopened(OpenFailure::TextFileBusy),
             ProcEntry::Missing => OutputName::Unopened(OpenFailure::NotFound),
         };
     }
@@ -2549,7 +2553,8 @@ const LOST_DEVICES: [&[u8]; 8] = [
 /// thread's below `[pid]/task/[tid]` (`THREAD`, `/proc/1/task/1`) and those of their network
 /// namespace below `net` (`/proc/net` leads there); the class `d` a directory, `m` a directory of
 /// another file system (`binfmt_misc`), `f` a file or a link to one that the user's open for
-/// writing refuses (`EACCES`; a process's links `cwd`, `exe` and `root` too), `w` a file that the
+/// writing refuses (`EACCES`; a process's links `cwd`, `exe` and `root` too, but the run's own
+/// `exe`, `ProcEntry::Running`), `w` a file that the
 /// user opens for writing (in the run's process and in another's: `[pid]/attr/current`), `o` a
 /// file of a process that the user opens for writing in the run's own only (`[pid]/mem`), `n` a
 /// link to a namespace (`EPERM` in the run's process; another's refuses its lookup). The run's
@@ -2599,6 +2604,11 @@ enum ProcEntry {
     /// A link of the run's process to its namespace (`PROCFS_FIXED`'s `n`: `/proc/self/ns/net`),
     /// whose open for writing the system refuses (`EPERM`).
     Namespace,
+    /// The run's own binary, the link `exe` of the run's process and thread (`/proc/self/exe`,
+    /// `/proc/thread-self/exe`): a file of the user who installed LOSAT (with pip, cargo or a
+    /// download), whose open for writing the system refuses while it runs (`ETXTBSY`; line WQA
+    /// DECISIONS 77, D34 review r3, M-b). Another process's `exe` is `File`.
+    Running,
     /// A name that procfs does not have (`/proc/x.asn`, `/proc/self/nonexistent`,
     /// `/proc/sys/kernel/x.asn`, `/proc/2`: no process; `/proc/self/fd/3`: the run's only
     /// descriptors are the standard streams'; `/proc/self/map_files/x`: the run's mappings, named
@@ -2660,6 +2670,9 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
     };
     let descriptor = match key.as_slice() {
         [] => return ProcEntry::Directory,
+        [b"[pid]", b"exe"] | [b"[pid]", b"task", b"[tid]", b"exe"] if !other => {
+            return ProcEntry::Running
+        }
         [b"[pid]", b"fd" | b"fdinfo", number] => Some(number),
         [b"[pid]", b"task", b"[tid]", b"fd" | b"fdinfo", number] => Some(number),
         _ => None,
@@ -2705,7 +2718,7 @@ fn procfs_folder_failure(folder: &[u8]) -> Option<OpenFailure> {
             ProcEntry::Missing | ProcEntry::Uncreated => return Some(OpenFailure::NotFound),
             _ if !searchable(prefix) => return Some(OpenFailure::PermissionDenied),
             ProcEntry::Directory => {}
-            ProcEntry::File | ProcEntry::Writable | ProcEntry::Namespace => {
+            ProcEntry::File | ProcEntry::Writable | ProcEntry::Namespace | ProcEntry::Running => {
                 return Some(OpenFailure::NotADirectory)
             }
         }
@@ -2731,6 +2744,15 @@ fn fits(path: &[u8]) -> bool {
         && path
             .split(|byte| *byte == b'/')
             .all(|part| part.len() <= NAME_MAX)
+}
+
+/// Whether the file system that looks names up in `folder`, a path without links, takes a name
+/// of any length (`Walk::step`): the kernel's own trees, procfs (`in_procfs`) and sysfs (`/sys`,
+/// whose cgroup2 at `/sys/fs/cgroup` is of that kind too), which find no such name (line WQA
+/// DECISIONS 77, D34 review r3, M-a). Another file system that a host mounts in `/sys` (a tmpfs
+/// at `/sys/fs/cgroup`, fusectl's `/sys/fs/fuse/connections`) is that host's state.
+fn takes_any_length(folder: &[u8]) -> bool {
+    in_procfs(folder) || within(folder, b"/sys")
 }
 
 /// Whether `path` is `directory` or a directory in it, component by component.
@@ -2917,8 +2939,8 @@ impl<'a> Walk<'a> {
         }
         // The file system that looks the component up refuses one longer than `NAME_MAX`
         // (`ENAMETOOLONG`), after the search check of its folder and before it knows whether the
-        // name is there; procfs's lookups take any length and find no such name.
-        if part.len() > NAME_MAX && !in_procfs(self.path()) {
+        // name is there; procfs's and sysfs's lookups take any length and find no such name.
+        if part.len() > NAME_MAX && !takes_any_length(self.path()) {
             self.refusal = Some(OpenFailure::NameTooLong);
             return;
         }

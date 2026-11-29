@@ -48,7 +48,7 @@ fn system_text(_error: &std::io::Error, _code: i32) -> Option<Cow<'static, str>>
 /// (`wasi_snapshot_preview1.witx`), which wasi-libc's `errno` and so std's `raw_os_error` give.
 /// ENOSPC (a write to `/dev/full`) is the one code here that only a write gives. Each entry: the WASI code, the Linux code (the tests check the text against the system's on
 /// Linux), the text.
-pub(crate) const ORACLE_TEXTS: [(i32, i32, &str); 12] = [
+pub(crate) const ORACLE_TEXTS: [(i32, i32, &str); 13] = [
     (63, 1, "Operation not permitted"),
     (44, 2, "No such file or directory"),
     (29, 5, "Input/output error"),
@@ -59,6 +59,7 @@ pub(crate) const ORACLE_TEXTS: [(i32, i32, &str); 12] = [
     (31, 21, "Is a directory"),
     (41, 23, "Too many open files in system"),
     (33, 24, "Too many open files"),
+    (74, 26, "Text file busy"),
     (37, 36, "File name too long"),
     (32, 40, "Too many levels of symbolic links"),
 ];

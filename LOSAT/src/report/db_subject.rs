@@ -1697,8 +1697,11 @@ impl ScopeRecord {
                 !held_handles.contains(&handle) && self.scope_resolved(batch, handle) != Some(true)
             })
         }) {
+            let walked = order
+                .zip(subject.id_handle())
+                .and_then(|(order, handle)| order.answered(batch, handle));
             match subject.loaded_blob_ref() {
-                Some(blob) => match self.held_instead(subject, blob.sequence()) {
+                Some(blob) => match self.held_instead(subject, blob.sequence(), walked) {
                     Ok(held) => loads.push((subject, held.unwrap_or(blob))),
                     Err(other) => {
                         unsure.push(other);
@@ -1709,18 +1712,21 @@ impl ScopeRecord {
                 // again where `m_Ids` holds it for a copy of this record; for another sequence,
                 // the load gives that sequence's blob.
                 None => match subject.id_handle().zip(subject.throwing_blob()) {
-                    Some((handle, looked_up)) => match self.held_instead(subject, looked_up) {
-                        Ok(Some(held)) if !subject.own(held.sequence()) => {
-                            loads.push((subject, held));
+                    Some((handle, looked_up)) => {
+                        match self.held_instead(subject, looked_up, walked) {
+                            Ok(Some(held)) if !subject.own(held.sequence()) => {
+                                loads.push((subject, held));
+                            }
+                            Ok(held) => {
+                                throwing
+                                    .push((handle, held.map_or(looked_up, |held| held.sequence())));
+                            }
+                            Err(other) => {
+                                unsure.push(other);
+                                throwing.push((handle, looked_up));
+                            }
                         }
-                        Ok(held) => {
-                            throwing.push((handle, held.map_or(looked_up, |held| held.sequence())));
-                        }
-                        Err(other) => {
-                            unsure.push(other);
-                            throwing.push((handle, looked_up));
-                        }
-                    },
+                    }
                     None if !subject.load_throws_by_id() => {
                         unresolved.extend(subject.id_handle());
                     }
@@ -1921,14 +1927,26 @@ impl ScopeRecord {
     /// the reports of the later batches write too: line DBID hr2c2, rows `db.hr2.mb.slH.*`);
     /// `Err` the handle with that sequence where LOSAT does not know whether the load gives it;
     /// `Ok(None)` where the lookup answers.
+    ///
+    /// `walked`: the sequence that the walk of the note's batch gave at this load
+    /// ([`WalkOrder::answered`]). The walk read `m_Ids` at the load, after the batch's loads
+    /// before it, whose new blobs register their lines again (`RegisterIds` overwrites); this
+    /// note reads it before the batch. Where the walk gave the lookup's blob, the load gave it
+    /// (line DBID hr2w: psiblast's first round of a query loads a holder's new blob by another
+    /// id, whose lines register the subject's handle back to the lookup's sequence before the
+    /// subject's load; its second round reads the scope that this note records).
     fn held_instead(
         &self,
         subject: &ParsedSubject,
         looked_up: DbSequence,
+        walked: Option<DbSequence>,
     ) -> Result<Option<LoadedBlobRef>, (HandleKey, DbSequence)> {
         let Some(handle) = subject.id_handle() else {
             return Ok(None);
         };
+        if walked == Some(looked_up) {
+            return Ok(None);
+        }
         let held = self.ids.held(handle);
         let (Held::Present(registrant) | Held::Maybe(registrant)) = held else {
             return Ok(None);
@@ -2226,6 +2244,8 @@ struct AloneBlobLoad {
 #[derive(Clone, Copy, Debug)]
 pub struct WalkOrder<'w> {
     ids: &'w LoaderIds,
+    /// The walk's answers by Seq-align id handle (its scope's cache, `m_Seq_idMap`).
+    answers: &'w rustc_hash::FxHashMap<HandleKey, Resolved>,
     /// The walk's query batch, and the loader's clock at its start.
     batch: Option<usize>,
     start: u64,
@@ -2240,6 +2260,16 @@ impl WalkOrder<'_> {
         (self.batch == Some(batch) && entry.registrant.sure && entry.lo > self.start)
             .then_some(entry.registrant.sequence)
     }
+
+    /// The sequence whose Bioseq the walk's load by `handle` gave in the query batch `batch`,
+    /// where the walk knows it (its scope's cache: the first load of the id in the batch's
+    /// scope; `None` for an unknown answer, a throw, no Bioseq, or a walk of another batch).
+    fn answered(&self, batch: usize, handle: HandleKey) -> Option<DbSequence> {
+        match self.answers.get(&handle) {
+            Some(&Resolved::Blob(sequence, ..)) if self.batch == Some(batch) => Some(sequence),
+            _ => None,
+        }
+    }
 }
 
 /// The loader's `m_Ids` after a call's walk ([`HitLoads::of_noted`]), moved out of the walk, which
@@ -2250,6 +2280,7 @@ pub struct WalkIds {
     batch: Option<usize>,
     start: u64,
     ids: LoaderIds,
+    answers: rustc_hash::FxHashMap<HandleKey, Resolved>,
 }
 
 impl WalkIds {
@@ -2257,6 +2288,7 @@ impl WalkIds {
     pub fn order(&self) -> WalkOrder<'_> {
         WalkOrder {
             ids: &self.ids,
+            answers: &self.answers,
             batch: self.batch,
             start: self.start,
         }
@@ -2382,6 +2414,7 @@ impl ScopeWalk {
     pub fn order(&self) -> Option<WalkOrder<'_>> {
         self.other.is_none().then_some(WalkOrder {
             ids: &self.ids,
+            answers: &self.scope.cache,
             batch: self.batch,
             start: self.batch_start,
         })
@@ -7424,6 +7457,7 @@ impl HitLoads {
             batch: walk.batch,
             start: walk.batch_start,
             ids: walk.ids,
+            answers: walk.scope.cache,
         });
         (loads, ids)
     }

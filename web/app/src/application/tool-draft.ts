@@ -8,7 +8,7 @@ import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import { countsName } from '../domain/counts';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildWindowMaskerArgv, handedOverName, namesOption, runFileNames } from '../domain/tool-argv';
+import { buildWindowMaskerArgv, checkArgvWithoutInput, handedOverName, namesOption, runFileNames } from '../domain/tool-argv';
 import {
   defaultCountsOutName,
   stageOptionParameters,
@@ -17,14 +17,11 @@ import {
 } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
-import { EMPTY_FASTA_INPUT, FastaToolDraft, withoutInfmt, type CheckInput, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
+import { EMPTY_FASTA_INPUT, FastaToolDraft, type FastaInputState, type FastaToolDraftDeps } from './fasta-tool-draft';
 
 import type { DatabaseOption } from './tool-draft-core';
 export type { ToolExtraFile } from './tool-draft-core';
 export type { ToolInputFile } from './fasta-tool-draft';
-
-/** The name under which the check stands in for counts not chosen yet (`-ustat`, Convert's `-in`; `checkInputs`). */
-const COUNTS_STAND_IN = 'counts.ascii';
 
 /** Counts file selected for Mask (`-ustat`) or Convert counts (`-in`). */
 export type ToolCountsChoice =
@@ -267,13 +264,23 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   }
 
   /**
-   * The argv of the check: the stage's inputs, or the stand-ins of those not chosen yet (`checkInputs`). A database of the
-   * files of the run that `-in` cannot name (`databaseRefusal`) is the check's refusal, unless the words print help or the
-   * version.
+   * The argv of the check: the run's, with the stage's inputs (`previewInputName`), and those not chosen yet named as the
+   * check's first steps take them without a file (line NP WW4f R2, D-WW4f-R2-1): no FASTA `-in` (`fastaInputName`,
+   * `checkArgvWithoutInput`), and counts not chosen yet by the empty name (`-ustat ''`, Convert's `-in ''` unless the words
+   * name `-in`), which the masking opens only after `-out` and Convert's check does not open (`-in -` is its refusal), and
+   * which names no file of the run's directory. A database of the files of the run that `-in` cannot name
+   * (`databaseRefusal`) is the check's refusal, unless the words print help or the version.
    */
   protected validationArgv(state: ToolDraftState, extra: readonly string[]): readonly string[] {
-    const { input, ustatName } = this.checkInputs(state, extra);
-    const argv = this.buildArgv(state, extra, { inputName: input.name, ustatName }, input.asFasta);
+    const unnamed = (choice: ToolCountsChoice) => (choice.kind === 'none' ? '' : choice.name);
+    const inputName =
+      state.stage !== 'convert'
+        ? this.fastaInputName(state)
+        : state.convertSource.kind === 'none' && namesOption(extra, '-in')
+          ? undefined
+          : unnamed(state.convertSource);
+    const ustatName = state.stage === 'mask' ? unnamed(state.ustatSource) : undefined;
+    const argv = checkArgvWithoutInput(this.buildArgv(state, extra, { inputName, ustatName }));
     const refusal = this.databaseRefusal(state);
     if (refusal !== undefined && this.printsKindOf(state, extra) === null) throw new Error(refusal);
     return argv;
@@ -293,13 +300,17 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
   }
 
   /**
-   * The check's directory holds the inputs that the run reads, under their names (review of WW4c, F2), or their
-   * stand-ins (`checkInputs`): the FASTA input and, for Mask, the `-ustat` counts; for Convert the counts.
+   * The check's directory holds the inputs that the run reads, under their names (review of WW4c, F2): the FASTA input
+   * and, for Mask, the `-ustat` counts; for Convert the counts; none not chosen yet (`validationArgv`). A counts file
+   * that the form reads only when the run starts (saved or made in the session) stands in by its name, as the check does
+   * not read the counts.
    */
   protected override validationInputs(state: ToolDraftState): readonly DirectoryFile[] {
-    const extra = this.parseExtra(state);
-    if (this.printsKindOf(state, extra) !== null) return [];
-    return this.checkInputs(state, extra).files;
+    if (this.printsKindOf(state, this.parseExtra(state)) !== null) return [];
+    const counts = (choice: ToolCountsChoice): readonly DirectoryFile[] =>
+      choice.kind === 'none' ? [] : [{ name: choice.name, file: choice.kind === 'file' ? choice.file : new Blob([]) }];
+    if (state.stage === 'convert') return counts(state.convertSource);
+    return [...this.fastaCheckInputs(state), ...(state.stage === 'mask' ? counts(state.ustatSource) : [])];
   }
 
   /**
@@ -324,12 +335,10 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
 
   // --- internals --------------------------------------------------------------------------
 
-  /** The stage's argv; `asFasta` leaves the form's `-infmt` out (the check's stand-in, `checkInput`). */
   private buildArgv(
     state: ToolDraftState,
     extra: readonly string[],
     names: { readonly inputName?: string | undefined; readonly ustatName?: string | undefined } = {},
-    asFasta = false,
   ): readonly string[] {
     const { stage, outNames, values, description } = state;
     return buildWindowMaskerArgv({
@@ -337,7 +346,7 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
       ...(names.inputName === undefined ? {} : { inputName: names.inputName }),
       ...(names.ustatName === undefined ? {} : { ustatName: names.ustatName }),
       outName: outNames[stage],
-      values: asFasta ? withoutInfmt(values[stage]) : values[stage],
+      values: values[stage],
       ...(description === undefined ? {} : { description }),
       extra,
       fileNames: runFileNames(state.runFiles),
@@ -396,28 +405,6 @@ export class ToolDraft extends FastaToolDraft<ToolDraftState> {
     }
     const file = await this.deps.data.getToolOutputFile(choice.runId, choice.key, choice.name);
     return { name: choice.name, file, origin: { kind: 'made', runNumber: choice.runNumber } };
-  }
-
-  /**
-   * The inputs of the check of the stage and the files of its directory: the FASTA input or its stand-in (`checkInput`),
-   * for Convert the counts (`counts.ascii` until chosen; none where the words name `-in`), and for Mask the `-ustat` counts
-   * (`counts.ascii` until chosen). A counts file not chosen yet, or that the form reads only when the run starts (saved or
-   * made in the session), stands in as an empty file under its name (`standIns`), as the check does not read the counts.
-   */
-  private checkInputs(state: ToolDraftState, extra: readonly string[]): { readonly input: CheckInput; readonly ustatName?: string; readonly files: readonly DirectoryFile[] } {
-    const counts = (choice: ToolCountsChoice): readonly DirectoryFile[] =>
-      choice.kind === 'none'
-        ? this.standIns(state, [COUNTS_STAND_IN])
-        : [{ name: choice.name, file: choice.kind === 'file' ? choice.file : new Blob([]) }];
-    const countsFile = (choice: ToolCountsChoice) => (choice.kind === 'none' ? COUNTS_STAND_IN : choice.name);
-    if (state.stage === 'convert') {
-      const none = state.convertSource.kind === 'none' && namesOption(extra, '-in');
-      const input: CheckInput = { name: none ? undefined : countsFile(state.convertSource), files: [], asFasta: false };
-      return { input, files: none ? [] : counts(state.convertSource) };
-    }
-    const input = this.checkInput(state, extra);
-    if (state.stage !== 'mask') return { input, files: input.files };
-    return { input, ustatName: countsFile(state.ustatSource), files: [...input.files, ...counts(state.ustatSource)] };
   }
 
   private previewInputName(state: ToolDraftState): string | undefined {

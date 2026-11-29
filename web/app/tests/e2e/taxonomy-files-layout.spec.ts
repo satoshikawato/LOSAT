@@ -98,9 +98,13 @@ test.describe('the folder picked for -db: its taxonomy files stay where the user
         }
         await openParameters(page);
         await page.getByTestId('param-extra').fill(`-logfile ${name}`);
+        // The form refuses it before a run is made (the engine's wording), as it refuses any option the engine refuses.
+        const validation = page.getByTestId('argv-validation');
+        await expect(validation).toHaveAttribute('data-state', 'invalid');
+        await expect(validation).toContainText(`a -logfile file '${name}' that is`);
         await submit(page);
-        await waitStatus(page, 1, 'failed');
-        expect(await runMessage(page, 1)).toContain(`a -logfile file '${name}' that is`);
+        await expect(page.getByTestId('search-message')).toContainText(`a -logfile file '${name}' that is`);
+        await expect(page.getByTestId('run-1-option')).toHaveCount(0);
         // The shown command on the command line: refused before the file is made.
         const args = ['blastp', '-query', queryPath, '-db', 'protdb/tfp', ...(taxids ? ['-taxids', taxids] : []), '-logfile', name];
         const cli = native(args, work, 6);

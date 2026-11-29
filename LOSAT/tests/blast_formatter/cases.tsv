@@ -974,3 +974,17 @@ of6_bx_qlen274	-archive in/bx_qlen274.asn -outfmt '6 qseqid sseqid qstart qend s
 of6_bx_qlen275	-archive in/bx_qlen275.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_bx_qlen270	-archive in/bx_qlen270.asn -outfmt '6 qseqid sseqid qstart qend sstart send qframe frames qseq sseq btop'
 of6_tn_slen396	-archive in/tn_slen396.asn -outfmt '6 qseqid sseqid qstart qend sstart send sframe frames qseq sseq btop'
+# Rows from aff_g4_6 on (line RG-F3 item O-4, agent O4-10 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0, the official release build on the local machine (ws was down), every NCBI run under unshare -rn, twice identical. The archives by NCBI's blastp and blastn -outfmt 11 with the alias files of ../db_search/idlist whose SEQIDLIST holds a token NCBI drops (make_idlist.py): in/aff_g4.asn (q.faa against g4_sqff, the totals scan), in/aff_g4n.asn (g4_sqffn, NSEQ and LENGTH), in/aff_g4x2.asn (-db with g4_sqff twice), in/aff_gnbad.asn (qbad.faa against g_sqffn), in/aff_n4.asn (blastn, nq.fna against n4_sqff), in/aff_g4nohit.asn (g4_sqff at -evalue 1e-300), each -evalue 1e-10 otherwise. blast_formatter writes the line at its open of the database and at each reopen of a name where that builds the OID list (BLAST XML before each query's report).
+aff_g4_6	-archive in/aff_g4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4_0	-archive in/aff_g4.asn -outfmt 0
+aff_g4_5	-archive in/aff_g4.asn -outfmt 5
+aff_g4n_6	-archive in/aff_g4n.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4n_0	-archive in/aff_g4n.asn -outfmt 0
+aff_g4n_5	-archive in/aff_g4n.asn -outfmt 5
+aff_g4x2_6	-archive in/aff_g4x2.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4x2_0	-archive in/aff_g4x2.asn -outfmt 0
+aff_gnbad_6	-archive in/aff_gnbad.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_6	-archive in/aff_n4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_n4_0	-archive in/aff_n4.asn -outfmt 0
+aff_g4nohit_6	-archive in/aff_g4nohit.asn -outfmt '6 qseqid sallseqid evalue bitscore'
+aff_g4nohit_0	-archive in/aff_g4nohit.asn -outfmt 0

@@ -1123,10 +1123,10 @@ pub(crate) fn parsed_shown(
 /// The length and, where a report reads letters (`stores`), the store of database sequence
 /// `ordinal`, whose letters and length the reports of a subject read (`reported_subjects`: the
 /// subject's own, or the holder whose record NCBI writes for it): the call's reads
-/// (`read_reported`, `read_reported_lengths`: the sequences that its batches report), else, given
-/// `stream`, a read of it now, as those read it: a holder that only a query batch before reported,
-/// where each batch's reports are a call of their own whose reads the loop drops after it
-/// (`report_stream`; NCBI reads the holder by its ordinal id in any batch, as
+/// (`read_reported`, `read_reported_lengths`: the sequences that its batches report), else, where a
+/// report reads letters and given `stream`, a read of it now, as those read it: a holder that only a
+/// query batch before reported, where each batch's reports are a call of their own whose reads the
+/// loop drops after it (`report_stream`; NCBI reads the holder by its ordinal id in any batch, as
 /// `shared::ShownHolders::shown` does for the other programs).
 fn written_letters(
     database: &TblastxDatabase,
@@ -1153,13 +1153,12 @@ fn written_letters(
             };
             Ok((fits(store.shown.len()), Some(store)))
         }
-        None => match read_lengths.get(&ordinal) {
-            Some(&length) => Ok((length, None)),
-            None => Ok((
-                fits(stream.with_context(unread)?.read_length(ordinal as usize)?),
-                None,
-            )),
-        },
+        // Without stores no report reads letters: every format is a field list, which is never
+        // streamed (`report_stream`), so its one call after the batches holds every length.
+        None => read_lengths
+            .get(&ordinal)
+            .map(|&length| (length, None))
+            .with_context(unread),
     }
 }
 

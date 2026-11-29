@@ -5037,13 +5037,17 @@ pub fn check_options(args: &BlastpArgs) -> Result<()> {
 
 /// What `search_cli` and `run_local_database` do after the options are processed and before the
 /// query: the opening of the database of `-db` (`list`: its taxid or seqid list, `None` for a
-/// search without `-db`), and what the requested reports ask of it.
+/// search without `-db`), and what the requested reports ask of it. The open's lines that NCBI
+/// writes to its standard error stream are no messages of the run's BLAST archive
+/// (`diagnostics_archive`, the handle that saves what `outputs.diagnostics` writes: the run's,
+/// also for deltablast's domain database).
 fn open_search_database(
     args: &BlastpArgs,
     resolved: &mut ResolvedBlastpArgs,
     list: Option<&crate::seqdb::DbList>,
     settings: &crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
+    diagnostics_archive: Option<&crate::report::archive::ArchiveHandle>,
 ) -> Result<Option<database::BlastpDatabase>> {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:194-199
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:213-219
@@ -5066,7 +5070,7 @@ fn open_search_database(
                 resolved.db_mask.as_ref(),
                 &mut crate::report::archive::RunDiagnostics::new(
                     &mut *outputs.diagnostics,
-                    args.archive.as_ref(),
+                    diagnostics_archive,
                 ),
                 !resolved
                     .rps_search
@@ -5277,7 +5281,14 @@ fn search_cli(
     if resolved.rps_search.is_some() {
         rps_hooks::check_freq_ratio_file(&mut resolved, &settings, outputs.diagnostics)?;
     }
-    let database = open_search_database(&args, &mut resolved, list.as_ref(), &settings, outputs)?;
+    let database = open_search_database(
+        &args,
+        &mut resolved,
+        list.as_ref(),
+        &settings,
+        outputs,
+        args.archive.as_ref(),
+    )?;
     // rpsblast `-num_threads 0`: one thread for each volume of the database.
     if let (Some(rps), Some(database)) = (resolved.rps_search.as_deref(), database.as_ref()) {
         if rps.auto_threads {
@@ -5816,8 +5827,15 @@ fn search_database(
     outputs.open_out()?;
     args.matrix_search = Some(settings.matrix_search.clone());
     let mut resolved = resolve_for_formats(&args, outputs)?;
-    let database = open_search_database(&args, &mut resolved, list.as_ref(), &settings, outputs)?
-        .ok_or_else(crate::blastinput::app::missing_subject_error)?;
+    let database = open_search_database(
+        &args,
+        &mut resolved,
+        list.as_ref(),
+        &settings,
+        outputs,
+        args.archive.as_ref(),
+    )?
+    .ok_or_else(crate::blastinput::app::missing_subject_error)?;
     let xinclude = xinclude_format(&args, outputs)?;
     let no_subjects = SubjectSet {
         records: std::borrow::Cow::Borrowed(&[]),

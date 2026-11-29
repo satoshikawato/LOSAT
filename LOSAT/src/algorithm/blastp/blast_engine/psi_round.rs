@@ -120,7 +120,7 @@ pub(super) fn search_rounds(
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
-                delta.open_domain_side(&mut *outputs.diagnostics)?;
+                delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?;
                 return Err(batches.stop.expect("stop").1);
             }
             // The prologs of the first report, then the request of a batch that NCBI made a query

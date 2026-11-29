@@ -380,13 +380,20 @@ impl DeltaRun {
     pub(super) fn open_domain_side(
         &self,
         diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
-        let _ = self.side(diagnostics)?;
+        let _ = self.side(diagnostics, archive)?;
         Ok(())
     }
 
-    /// The domain search's side, opened by the first query.
-    fn side(&self, diagnostics: &mut (dyn std::io::Write + Send)) -> Result<Arc<DomainSide>> {
+    /// The domain search's side, opened by the first query. The lines of the open that NCBI
+    /// writes to its standard error stream are no messages of the run's BLAST archive
+    /// (`archive`, whose handle saves what `diagnostics` writes).
+    fn side(
+        &self,
+        diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> Result<Arc<DomainSide>> {
         let mut side = self.side.lock().expect("deltablast's domain database");
         if let Some(side) = side.as_ref() {
             return Ok(Arc::clone(side));
@@ -399,7 +406,7 @@ impl DeltaRun {
             .ok_or_else(|| {
                 anyhow!("LOSAT internal error: deltablast has no application settings")
             })?;
-        let opened = Arc::new(self.open_side(&settings, diagnostics)?);
+        let opened = Arc::new(self.open_side(&settings, diagnostics, archive)?);
         *side = Some(Arc::clone(&opened));
         Ok(opened)
     }
@@ -410,6 +417,7 @@ impl DeltaRun {
         &self,
         settings: &ApplicationSettings,
         diagnostics: &mut (dyn std::io::Write + Send),
+        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<DomainSide> {
         // deltablast made the domain search's arguments (`DeltaOptions::domain`). A threshold of 0
         // or less is NCBI's options error of the domain search, which comes after the domain
@@ -431,8 +439,11 @@ impl DeltaRun {
             other_outfmts: &[],
             html_posts: None,
         };
-        let database = open_search_database(&args, &mut resolved, None, settings, &mut outputs)?
-            .ok_or_else(|| anyhow!("LOSAT internal error: deltablast opened no domain database"))?;
+        let database =
+            open_search_database(&args, &mut resolved, None, settings, &mut outputs, archive)?
+                .ok_or_else(|| {
+                    anyhow!("LOSAT internal error: deltablast opened no domain database")
+                })?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {
             return Err(crate::algorithm::psiblast::pssm::blast_options_error(
@@ -463,7 +474,7 @@ impl DeltaRun {
         archive: Option<&crate::report::archive::ArchiveHandle>,
         main_database: Option<&database::BlastpDatabase>,
     ) -> Result<Vec<CddDomains>> {
-        let side = self.side(&mut *diagnostics)?;
+        let side = self.side(&mut *diagnostics, archive)?;
         // LOSAT's refusal of a domain database of several volumes (NCBI 2.17.0 searches one,
         // probes `delta2`, `delta2_0` of PS13a's fix round 2a), where NCBI's domain search starts
         // reading them: after the open and the options' check (`open_side`), so NCBI's errors of
@@ -608,7 +619,7 @@ impl DeltaRun {
             crate::report::diag_log::Posts::cerr(
                 side.database.seqdb().reopen_cerr().lines_if(false),
             )
-            .write(&mut *diagnostics, None)?;
+            .write(&mut *diagnostics, args.archive.as_ref())?;
             bail!(
                 "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
             );
@@ -630,7 +641,7 @@ impl DeltaRun {
                 .reopen_cerr()
                 .lines_if(!hits.is_empty()),
         )
-        .write(&mut *diagnostics, None)?;
+        .write(&mut *diagnostics, args.archive.as_ref())?;
         // The files open after the domain search, also for a query without a hit.
         let files = side.profile_files()?;
         let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;

@@ -9,44 +9,41 @@
 //! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-170
 //!
 //! Without the switch `search_cli` reads every record of the query file before the search
-//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (only when
-//! `LOSAT_X_RPTSTREAM` is not refused before reading and `-parse_deflines` is off), there are two
-//! modes:
-//! - one-pass serial reading (`Mode::Live`, the default whenever `x_query_scan_par` does not cut
-//!   the file into parts: 1-thread runs, files below `LOSAT_X_QSCANPARMIN`, Windows/Wasm, or files
-//!   with `\r`, `>?`, or a reader error): keeps the open `FastaInputSource` and reads records
-//!   directly batch by batch inside `run_in_pool`'s loop (`LiveState::next_batch`), cutting each
-//!   record by `-query_loc` as it is read and returning any `eEOF` or reader error in the batch
-//!   that meets it — one pass, no upfront scan, no second file handle or re-parse;
-//! - parallel parts reading (`Mode::Parts`, unix + `parallel`, `threads >= 2`, regular file >=
-//!   `LOSAT_X_QSCANPARMIN` without `\r`/`>?`/errors): `x_query_scan_par::lengths` scans the parts'
-//!   lengths up front on the search's threads and `State::read_parts` reads the same parts on
-//!   demand on the search's threads (`x_query_scan_par::read_again`), checking every record's
-//!   length against the first reading.
+//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (where
+//! `LOSAT_X_RPTSTREAM` is not refused before the reading and `-parse_deflines` is off, on a regular
+//! file of the rule's size: below), the records are read in one of two ways (`Mode`):
+//! - in one pass (`Mode::Live`), wherever `x_query_scan_par` does not read the file in parts (one
+//!   thread, a file of fewer than `LOSAT_X_QSCANPARMIN` bytes, a target without unix and the
+//!   `parallel` feature, a file with a `\r` or a reader error): the reader that `search_cli` made of
+//!   the file reads each batch's records when the loop takes the batch (`LiveState::next_batch`),
+//!   as NCBI's loop reads them (`End()`, then `GetNextSequence`, while the batch is below its size:
+//!   `seq_range::read_counted_batch`, the loop of `next_ranged_batch`), each record cut to its
+//!   `-query_loc` interval as it is read (`seq_range::searched_letters`, that of `cut_queries`),
+//!   and an `eEOF` or a reader error comes in the batch that meets it. Nothing is read before the
+//!   first batch: what the loop needs of the batches it learns from each batch as it is read (the
+//!   one-batch check of LOSAT_X_RPTSTREAM, `x_rpt_stream::Stream::note_first_batch`);
+//! - in parts (`Mode::Parts`, a file of `LOSAT_X_QSCANPARMIN` bytes or more on two threads or more):
+//!   a first reading in parts on the search's threads (`x_query_scan_par::lengths`) keeps each
+//!   record's length, and the loop cuts its batches from those lengths (`next_ranged_batch`); when
+//!   it takes a batch, the parts up to the one that holds the batch's last record, and at least one
+//!   per thread, are read again, each by a reader of its own on the search's threads
+//!   (`State::read_parts`, `x_query_scan_par::read_again`); the records of those parts after the
+//!   batch wait in a window of chunks for the next batches.
 //!
-//! Why the records are the same: the reader is a function of the bytes it reads and of its
-//! configuration (the same `ReaderConfig`; the local-ID counter starts at 1 in a new reader and
-//! moves one per record read, so the second reading numbers the records as the first). The second
-//! reading starts at the same byte, with the same calls per record (`End()`, then
-//! `GetNextSequence`), so its line reader refills its buffers at the same bytes (the in-avail
-//! window of a regular file depends only on the file's size and the position) and reads the same
-//! lines. The first reading's `IsIStreamEmpty` leaves no state but the position (it seeks back and
-//! drops its buffered bytes), which the second source starts at. It reads only the records the
-//! first reading read without an error, so it never meets the error or the `eEOF`. In parts, each
-//! part's reader starts at a record start with the line number and the local-ID counter that the
-//! one reader has there (`FastaInputSource::x_from_reader_at`), the only state a reader carries
-//! from record to record in a file without `\r` (`x_query_scan_par.rs`, "Why the lengths are the
-//! first reading's"), so it reads the same records, the line numbers of their messages included.
-//! Each record's length is compared with the first reading's: a record whose length changed, a file
-//! that ends early or a reader error (the file changed between the two readings) ends the search
-//! with LOSAT's error, and every later reading of the search returns it (`State::failed`); a change
-//! that keeps every record's length is read as the new content (as NCBI, which reads per batch,
-//! would read it). In parts the change must also keep where each part starts and ends and its
-//! lines, or the reading of that part is the error; the parts are read whole, so an error found
-//! ahead of the loop's batch waits for the batch that needs its record (`State::pending`), as the
-//! one reader finds it only there. The batches are cut from the first reading's lengths by the same
-//! code as before (`next_ranged_batch`), so they have the same boundaries, the same records in the
-//! same order, the same cut letters (`FastaRecord::cut` at the placement of `query_input_of`), the
+//! Why the records are the same: in one pass they are the records of `read_queries`' reader (the
+//! same source, `ReaderConfig` and calls per record), read in the same order; only when they are
+//! read changes. In parts, each part's reader starts at a record start with the line number and
+//! the local-ID counter that the one reader has there (`FastaInputSource::x_from_reader_at`), the
+//! only state a reader carries from record to record in a file without `\r` (`x_query_scan_par.rs`,
+//! "Why the lengths are the first reading's"), so it reads the same records, the line numbers of
+//! their messages included. Each record's length is compared with the first reading's: a record
+//! whose length changed, a file that ends early or a reader error (the file changed between the two
+//! readings) ends the search with LOSAT's error, and every later reading of the search returns it
+//! (`State::failed`); the change must also keep where each part starts and ends and its lines, or
+//! the reading of that part is the error; the parts are read whole, so an error found ahead of the
+//! loop's batch waits for the batch that needs its record (`State::pending`), as the one reader
+//! finds it only there. Either way the batches have the same boundaries, the same records in the
+//! same order, the same cut letters (`FastaRecord::cut` at the interval of `searched_letters`), the
 //! same lower case letters (the `-lcase_masking` masks), the same local ids and titles (every
 //! outfmt's ids and titles are made from them), and the same reader warnings per record (written
 //! per batch, as before). DUST and the rest of the search read only the batch's records.
@@ -75,24 +72,24 @@
 //! threads 1.052 and 1.037 of the time); it went when the second reading was read in parts.
 //!
 //! Elsewhere the second reading saved 3-77 MiB at 0.994-1.006 of the time (blastn and
-//! dc-megablast).
+//! dc-megablast). Since 2026-11-29 (line RG series D, item xml-stream) a file that is not read in
+//! parts is read once (`Mode::Live`), not first in full for its lengths and then again batch by
+//! batch: one reading of the file fewer, and nothing kept for the queries before the first batch.
 //!
-//! What is kept for every query (`query_input_of`): the length of each input record, whether it is
-//! skipped, the input position and placement of each searched query and its searched length
-//! (about 33 bytes per record without `-query_loc`). The records of every batch are kept as well
-//! (cloned when the loop takes them) where a writer reads them after their batch: LOSAT_X_RPTSTREAM
-//! on but not acting for the search for a reason it finds after the reading (one of the refusals
-//! of `x_rpt_stream::check` that read the queries' lengths or the subjects); there the memory is
-//! that of the records read before the search. With LOSAT_X_RPTSTREAM acting they are not kept.
+//! What is kept for every query in parts (`query_input_of`): the length of each input record,
+//! whether it is skipped, the input position and placement of each searched query and its searched
+//! length (about 33 bytes per record without `-query_loc`); in one pass, the batch's alone. The
+//! records of a batch leave the store with the batch: LOSAT_X_RPTSTREAM acts wherever the switch
+//! acts, and writes each batch's reports when the loop has searched it.
 //!
 //! With `LOSAT_X_STATS` and the switch, `[X_STATS] QSTREAM records= read= batches= kept= scan_s=
-//! scan_par= read_s= peak_window= off=` (records: the input records; read: the records read again;
-//! off: why the switch did not act, `none` when it did; kept: the searched records the loop kept for
-//! a writer after their batch, 0 where LOSAT_X_RPTSTREAM writes each batch's reports; scan_s: the
-//! first reading; scan_par: 1 where it was read in parts on the search's threads,
-//! `x_query_scan_par.rs`, and the second reading reads those parts, else 0; read_s: the second, on
-//! the loop's clock; peak_window: the most records read ahead of the loop at once). The line is
-//! printed for searches of the command line only.
+//! scan_par= read_s= peak_window= off=` (records: the input records; read: the records read by the
+//! batches; off: why the switch did not act, `none` when it did; kept: the searched records the
+//! loop kept for a writer after their batch, 0 where LOSAT_X_RPTSTREAM writes each batch's reports;
+//! scan_s: the first reading in parts, 0 in one pass; scan_par: 1 where the file was read in parts
+//! on the search's threads, `x_query_scan_par.rs`, else 0; read_s: the batches' readings, on the
+//! loop's clock; peak_window: the most records read ahead of the loop at once, in one pass the
+//! largest batch). The line is printed for searches of the command line only.
 
 #[cfg(all(unix, feature = "parallel"))]
 use std::collections::VecDeque;
@@ -112,7 +109,7 @@ use crate::blastinput::fasta_reader::{
 };
 use crate::blastinput::input_files::InputFile;
 use crate::blastinput::seq_range::{
-    record_interval, Placements, QueryInput, RecordInterval, RecordPlacement, SequenceRange,
+    read_counted_batch, searched_letters, Placements, QueryInput, RecordPlacement, SequenceRange,
 };
 
 // No NCBI counterpart: reads the switch once (LOSAT_X_QSTREAM is in the strict set). It chooses
@@ -311,7 +308,7 @@ enum Mode {
     /// or more: the first reading scanned the parts' lengths, and the second reads the same parts
     /// on the search's threads.
     #[cfg(all(unix, feature = "parallel"))]
-    Parts(Acting),
+    Parts(Box<Acting>),
     /// One-pass serial reading directly from the open `FastaInputSource`, batch by batch, as
     /// NCBI's loop reads its batches (`blastn_app.cpp:277-279`, `blast_input.cpp:138-170`): no
     /// upfront scan pass, no second handle, and no second parse.
@@ -386,63 +383,60 @@ impl LiveState {
         let mut placements = Vec::new();
         let mut ordinals = Vec::new();
         let mut error = None;
-        let mut size_read: u32 = 0;
-
-        while size_read < batch_size {
+        read_counted_batch(batch_size, &mut || {
             if self.source.end() {
                 self.ended = true;
-                break;
+                return None;
             }
             let mut warnings = Vec::new();
-            match self.source.next_sequence(&mut |message: &[u8]| {
+            let record = match self.source.next_sequence(&mut |message: &[u8]| {
                 warnings.extend_from_slice(message);
                 Ok(())
             }) {
-                Ok(record) => {
-                    let ordinal = self.read_input;
-                    self.read_input += 1;
-                    let length = record.sequence.len();
-                    input_lengths.push(length);
-                    if let Some(range) = &self.range {
-                        let (from, to_exclusive) = match record_interval(range, length) {
-                            RecordInterval::Letters { from, to } => (from, to + 1),
-                            RecordInterval::Empty => (length, length),
-                            RecordInterval::PastEnd => {
-                                input.push(record);
-                                continue;
-                            }
-                        };
-                        let cut_record = record.cut(from, to_exclusive);
-                        cut.as_mut().expect("ranged").push(cut_record);
-                        searched_lengths.push(to_exclusive - from);
-                        placements.push(RecordPlacement {
-                            offset: from,
-                            length,
-                        });
-                        ordinals.push(ordinal);
-                        self.read_searched += 1;
-                    } else {
-                        searched_lengths.push(length);
-                        ordinals.push(ordinal);
-                        self.read_searched += 1;
-                    }
-                    size_read = size_read.wrapping_add(length as u32);
-                    input.push(record);
-                }
+                Ok(record) => record,
                 Err(ReadError::Parse {
                     code: ParseErrorCode::Eof,
                     ..
                 }) => {
                     self.ended = true;
-                    break;
+                    return None;
                 }
                 Err(read_error) => {
                     self.ended = true;
                     error = Some((read_error, warnings));
-                    break;
+                    return None;
                 }
-            }
-        }
+            };
+            let ordinal = self.read_input;
+            self.read_input += 1;
+            let length = record.sequence.len();
+            input_lengths.push(length);
+            // A record that `-query_loc` skips counts nothing (`cut_queries`).
+            let searched = match &self.range {
+                Some(range) => match searched_letters(range, length) {
+                    Some((from, to_exclusive)) => {
+                        cut.as_mut()
+                            .expect("ranged")
+                            .push(record.cut(from, to_exclusive));
+                        placements.push(RecordPlacement {
+                            offset: from,
+                            length,
+                        });
+                        Some(to_exclusive - from)
+                    }
+                    None => None,
+                },
+                None => Some(length),
+            };
+            input.push(record);
+            let Some(searched) = searched else {
+                return Some(0);
+            };
+            searched_lengths.push(searched);
+            ordinals.push(ordinal);
+            self.read_searched += 1;
+            Some(length)
+        });
         if !self.ended && self.source.end() {
             self.ended = true;
         }
@@ -587,7 +581,7 @@ impl Store {
                 let store = Store {
                     on: opening.on,
                     off: None,
-                    mode: Some(Mode::Parts(Acting {
+                    mode: Some(Mode::Parts(Box::new(Acting {
                         ranged: range.is_some(),
                         query_input,
                         lengths,
@@ -606,7 +600,7 @@ impl Store {
                             pending: None,
                             stats: Stats::default(),
                         }),
-                    })),
+                    }))),
                 };
                 return Ok((store, QueryEnd::Input));
             }
@@ -1316,13 +1310,9 @@ fn query_input_of(
     let mut lengths = Vec::with_capacity(count);
     for (ordinal, length) in input_lengths.into_iter().enumerate() {
         input.input_lengths.push(length);
-        let (from, to_exclusive) = match record_interval(range, length) {
-            RecordInterval::Letters { from, to } => (from, to + 1),
-            RecordInterval::Empty => (length, length),
-            RecordInterval::PastEnd => {
-                input.skipped.push(true);
-                continue;
-            }
+        let Some((from, to_exclusive)) = searched_letters(range, length) else {
+            input.skipped.push(true);
+            continue;
         };
         input.skipped.push(false);
         lengths.push(to_exclusive - from);

@@ -1134,7 +1134,7 @@ fn an_input_name_ending_in_a_separator_is_the_file_to_cfile() {
         ]);
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let now = time_of("Nov 10, 2026 12:00 PM");
+        let now = time_of("Nov 10, 2026  12:00 PM");
         let status = run_with(
             &args,
             &ApplicationSettings::default(),

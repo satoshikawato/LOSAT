@@ -256,8 +256,10 @@ fn the_prefetch_looks_up_the_reported_sequences_once_per_run() {
 // past the end of `taxdb.btd`): the first batch's prefetch loads A, B, C and D in the order of
 // their gis, so C registers gi 7001 last and D's 150 takes the slot after C's 99990; the second
 // batch's lookup of A's gi 7001 is answered by C, whose load fetches 99990 again and writes the
-// offset error again (rows `db.bxw.*`, frozen from NCBI BLAST+ 2.17.0). Without the walk the
-// record did not know which of A, B and C registered gi 7001 last.
+// offset error again (NCBI BLAST+ 2.17.0's runs of rows `db.bxw.*`). Without the walk the
+// record did not know which of A, B and C registered gi 7001 last; with it the second batch
+// knows C, and refuses where C's load writes texts of the taxonomy database that the prefetch's
+// check does not yet take from the run's state (`check_prefetched_parsed`; line DBID item pcnc).
 #[test]
 fn the_next_batch_reads_the_sequence_that_the_walk_registered_last() {
     let cwd = crate::utils::test_dir::temp_dir().join(format!(
@@ -272,8 +274,9 @@ fn the_next_batch_reads_the_sequence_that_the_walk_registered_last() {
     database.parsed_seqids = true;
     let longest = database.x_check_stores().unwrap();
     let stream = super::super::x_db_stream::XStreamDb::new(&database.db, longest);
-    // Each batch's prefetch texts, then its record (`native::reported_batch`'s order).
-    let batch = |batch: usize, lists: &[(usize, i32)]| -> String {
+    // Each batch's prefetch texts, then its record (`native::reported_batch`'s order), or the
+    // batch's refusal.
+    let batch = |batch: usize, lists: &[(usize, i32)]| -> Result<String, String> {
         let mut batches = one_query(lists);
         batches[0].query_ordinal = batch;
         let titles = ReportedSubjects::read_titles(
@@ -312,7 +315,7 @@ fn the_next_batch_reads_the_sequence_that_the_walk_registered_last() {
             crate::algorithm::common::database::HolderTables::default(),
             &crate::blastinput::query_batch::QueryScope::default,
         )
-        .unwrap();
+        .map_err(|error| format!("{error:#}"))?;
         let scope = crate::blastinput::query_batch::QueryScope::default;
         let messages = reported
             .batch_prefetch(
@@ -329,12 +332,20 @@ fn the_next_batch_reads_the_sequence_that_the_walk_registered_last() {
             shared::BatchLoads::Prefetched,
             shared::XmlCuts::NONE,
         );
-        String::from_utf8(messages.text()).unwrap()
+        Ok(String::from_utf8(messages.text()).unwrap())
     };
     let offset = "Error: [blastx] Error: Offset error at end of taxdb file.\n";
     // A (ordinal 0), B (2), C (3) and D (4).
-    assert_eq!(batch(0, &[(2, 50), (0, 50), (3, 50), (4, 50)]), offset);
-    assert_eq!(batch(1, &[(0, 50)]), offset);
+    assert_eq!(
+        batch(0, &[(2, 50), (0, 50), (3, 50), (4, 50)]).unwrap(),
+        offset
+    );
+    // The walk's last registrant of gi 7001 is C (database sequence 3), not B.
+    let refused = batch(1, &[(0, 50)]).unwrap_err();
+    assert!(
+        refused.contains("the Seq-align id gi|7001, which database sequence 3 also holds"),
+        "{refused}"
+    );
     std::fs::remove_dir_all(&cwd).unwrap();
 }
 

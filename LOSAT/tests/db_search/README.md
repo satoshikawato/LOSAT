@@ -3153,3 +3153,17 @@ in deltablast's PSSM rounds 2+ (`db.device.dl.apost.*` in `deltablast.device.tsv
 `deltablast.tsv`, using `delta/q_latin.faa`, `apost/p3bad.faa`, and `ids/txr_q.faa`), where NCBI omits the messages
 argument and skips `ResetMessages`, so posts before and during rounds 2+ accumulate into the next query's round 1
 archive or the trailing error archive on exit 0.
+
+## `bxw/`: a handle registered last by the batch before (line DBID item bx-walk)
+
+Built with official NCBI BLAST+ 2.17.0 `makeblastdb -dbtype prot -parse_seqids` from the `.faa` files beside them: `pa`
+and `pb` with `-taxid 9606`, `pc` with `-taxid_map pc.taxmap` (from RG-D's probe layouts L1 and, in `l2/`, L2). `pa`
+holds A `gi|7001|ref|XA_000001.1|` and E `gi|7005|ref|XE_000001.1|`; `pb` holds B with A's ids on a second definition
+line; `pc` holds C (taxid 99990) with A's ids on a second line and D `gi|7004|ref|XD_000001.1|` (taxid 150). In `bxw/`
+B is `gi|7002` and C `gi|7003`; in `l2/` C is `gi|7002` and B `gi|7003`. `q1B.fna` (RG-D's `in_L1/q1B.fna`: `q1_Bbest`
+hits B, A, C and D, `q2_A` hits A and E), `q1B_1.fna` (its first query) and `q1A.fna` (RG-D's `in_L2/q1A.fna`). The
+rows `db.bxw.*` (`../db_search_manifest/blastx.bxw.tsv`) run them with `BATCH_SIZE=1` and the damaged taxonomy database
+`../seqdb/taxdb/offset_last_past_end`, where taxids 99990 and 150 share slot 150 of NCBI's cache: the first batch's
+prefetch loads the sequences in gi order, so the one with the highest gi among A, B and C registers `gi|7001` last and
+answers the second batch's lookup of A's `gi|7001`: C in `bxw/` (staxids 99990, and a second `Offset error at end of
+taxdb file.`, which LOSAT refuses: line DBID item pcnc), B in `l2/` (taxid 9606, no text).

@@ -2183,7 +2183,7 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     // the way is no folder, also before a `..`, `/proc/mounts/../x`). Whether a name of `log_name`
     // walks through a folder stays `folder_present`'s: the model carries no list of the system's
     // directories for that (line WQA DECISIONS 39, Q-D11 = B, the Owner's choice of 2026-11-21).
-    let failure = |path: &[u8], final_dir: bool| {
+    let folder_refusal = |path: &[u8], final_dir: bool| {
         if within(path, b"/proc") {
             procfs_folder_failure(path)
         } else {
@@ -2194,14 +2194,14 @@ fn output_name_with_limit(name: &[u8], limit_name: &[u8], entry: EntryLookup<'_>
     let mut walk = Walk::at(name, &cwd);
     for part in folders.split(|byte| *byte == b'/') {
         walk.step(part);
-        if let Some(failure) = walk.refusal.or_else(|| failure(walk.path(), false)) {
+        if let Some(failure) = walk.refusal.or_else(|| folder_refusal(walk.path(), false)) {
             return OutputName::Unopened(failure);
         }
         if directories.last().map(Vec::as_slice) != Some(walk.path()) {
             directories.push(walk.path().to_vec());
         }
     }
-    if let Some(failure) = failure(walk.path(), true) {
+    if let Some(failure) = folder_refusal(walk.path(), true) {
         return OutputName::Unopened(failure);
     }
     // The system looks the last component up in that folder whatever it is (`x`, `.`, `..`, or a

@@ -1561,15 +1561,19 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     // D19b: `-db` missing alias file `.nal` refused at validate and run (CLI creates and reads it back).
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
-    // alike (one producer): the string index of a volume (the run opens it), the group alias file, a lookup candidate
-    // of a database that does not resolve, and the GI-mask index of the alias file's MASKLIST with a mask option. A
-    // file of the database that this run cannot open (the GI index and the GI-mask files without a mask option) or
-    // of the database's folder that the run does not read is the run's log (round 1: only the files that the run opens).
-    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd", expect: "refusal", cliRefuses: "db/x.nsd" },
+    // alike (one producer): the string index that the volume has (part 2, R4: a search opens the id indexes that the
+    // volume has), the group alias file, a lookup candidate of a database that does not resolve, with a mask option
+    // the columns of a database without GI masks, and the GI-mask index of the alias file's MASKLIST and the GI of
+    // each OID (`.nog`) of a database with GI masks. A file of the database that this run cannot open (an id index
+    // that the volume does not have, the `.nog` and the GI-mask files without a mask option) or of the database's
+    // folder that the run does not read is the run's log (round 1: only the files that the run opens).
+    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliRefuses: "db/x.nsd" },
+    { id: "s0-db-component-absent", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd" },
     { id: "s2-db-group-alias", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/index.alx", expect: "refusal", cliRefuses: "db/index.alx" },
     { id: "s2-db-unresolved", program: "blastn", query: ["q.fa", Q], db: "db/none", work: DBX, logfile: "db/none.nal", expect: "refusal", cliRefuses: "db/none.nal" },
     { id: "s2-db-gi-mask", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, extra: ["-db_soft_mask", "0"], logfile: "mk.gni", expect: "refusal", cliRefuses: "mk.gni" },
-    { id: "s2-db-gi-index", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, extra: ["-db_hard_mask", "0"], logfile: "db/x.nog", expect: "refusal", cliRefuses: "db/x.nog" },
+    { id: "s2-db-column", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, extra: ["-db_hard_mask", "0"], logfile: "db/x.naa", expect: "refusal", cliRefuses: "db/x.naa" },
+    { id: "s2-db-gi-index", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, extra: ["-db_hard_mask", "0"], logfile: "db/x.nog", expect: "refusal", cliRefuses: "db/x.nog" },
     { id: "s0-db-gi-index-unasked", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nog" },
     { id: "s0-db-gi-mask-unasked", program: "blastn", query: ["q.fa", Q], db: "db/m", work: { ...DBX, "db/m.nal": Buffer.from("TITLE m\nDBLIST x\nMASKLIST mk\n") }, logfile: "mk.gni" },
     { id: "s0-db-log", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/run.log" },

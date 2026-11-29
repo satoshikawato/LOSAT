@@ -1583,10 +1583,28 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
              run's files and writes none of them) is not supported by LOSAT's BLASTN"
         )
     };
-    // The files that a search of the sequences opens, found or not, are refused as the command
-    // line refuses them (line WQA D26: string, GI and trace-id indexes are content-dependent and
-    // refused for every search; a version 4 volume has no LMDB file).
-    for name in ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"] {
+    // A search opens the id indexes that the volume has, for the lookups of the ids that the
+    // database holds (line WQA D26 part 2, R4): the string and GI indexes where the volume has
+    // them, the trace-id index where it has a trace-id or a string index (a version 4 volume has
+    // no LMDB file). v has none of them, so these names are the run's log.
+    let id_indexes = ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"];
+    for name in id_indexes {
+        let path = tmp_dir.join(name);
+        let path = path.to_str().unwrap();
+        let owned = words(path);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{name} without the index: {error}"));
+        run_db_of(&words)
+            .0
+            .unwrap_or_else(|error| panic!("{name} without the index: run: {error}"));
+    }
+    // With a string and a GI index beside v (the check reads only that the volume has the file),
+    // the run opens all six, and they are refused as the command line refuses them.
+    let placeholders = ["v.nsi", "v.nsd", "v.nni", "v.nnd"];
+    for name in placeholders {
+        std::fs::write(tmp_dir.join(name), b"x").unwrap();
+    }
+    for name in id_indexes {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
@@ -1597,6 +1615,9 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             "{name}: validate"
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
+    }
+    for name in placeholders {
+        std::fs::remove_file(tmp_dir.join(name)).unwrap();
     }
     let plain_validate = |path: &str, name: &str| {
         let owned = words(path);

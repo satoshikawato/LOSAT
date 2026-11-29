@@ -682,14 +682,19 @@ fn tools_refuse_self_referencing_logfile() {
         "blastdbcmd -entry_batch",
     );
 
+    // `blastdbcmd -info` opens the volume's index file (and a version 5 volume's LMDB file), not
+    // its headers (traced, as NCBI): the headers are the run's log
+    // (`database_files_that_the_run_cannot_open_are_the_log`).
+    let nin = dir.join("mydb.nin");
+    let nin_snap = snapshot(&nin);
     let out_bdc_db = run_in(
         &dir,
-        &["blastdbcmd", "-db", "mydb", "-info", "-logfile", "mydb.nhr"],
+        &["blastdbcmd", "-db", "mydb", "-info", "-logfile", "mydb.nin"],
         &[],
     );
     assert_refused_and_unchanged(
         &out_bdc_db,
-        &[(&nhr, &nhr_snap)],
+        &[(&nin, &nin_snap)],
         "blastdbcmd -db component",
     );
 
@@ -783,9 +788,10 @@ fn tools_refuse_self_referencing_logfile() {
 
 // Line WQA D26 round 1: a name that the run cannot open is the run's log, as NCBI writes it. The
 // mask column of a masked database is read with `-db_soft_mask` only, the id-lookup files with an
-// id list or a taxonomy option, the RPS files by `rpsblast` and `rpstblastn`: a plain `blastn` or
-// `blastp` search may name them as its `-logfile` (the refusals with the option are the tests
-// above).
+// id list or a taxonomy option, an id index only where the volume has it (part 2, R4: the lookups
+// of the ids that the database holds), the RPS files by `rpsblast` and `rpstblastn`: a plain
+// `blastn` or `blastp` search of a database made without `-parse_seqids` may name them as its
+// `-logfile` (the refusals with the option are the tests above).
 #[test]
 fn database_files_that_the_run_cannot_open_are_the_log() {
     let dir = fresh_dir("d26-unopened");
@@ -825,9 +831,42 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ],
         "makeblastdb prot",
     );
-    // Not opened by this search: the mask column and the GI index of the database, the IPG index,
-    // the LMDB lookup files without id/taxid options, the metadata.
-    for name in ["nd.naa", "nd.nog", "nd.npd", "nd.nos", "nd.nto"] {
+    // Databases with GI indexes (`-parse_seqids` of GI ids writes `.nni`/`.nnd`, `.pni`/`.pnd`).
+    fs::write(
+        dir.join("gi.fa"),
+        b">gi|1234|gb|AB000001.1| seq1\nATGCGTACGTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("gp.fa"),
+        b">gi|5678|gb|AAA00001.1| prot1\nMKTLLLTLVVVTIVCLDLGYTLKGSQATQVVGGVTGVTGVTGVTGVTGVTGVTGVTGVTG\n",
+    )
+    .unwrap();
+    for (input, dbtype, db) in [("gi.fa", "nucl", "gd"), ("gp.fa", "prot", "gp")] {
+        let log = format!("{db}.mk");
+        ok(
+            &[
+                "makeblastdb",
+                "-in",
+                input,
+                "-dbtype",
+                dbtype,
+                "-parse_seqids",
+                "-out",
+                db,
+                "-logfile",
+                log.as_str(),
+            ],
+            &format!("makeblastdb {dbtype} -parse_seqids"),
+        );
+    }
+    for name in ["gd.nni", "gd.nnd", "gp.pni", "gp.pnd"] {
+        assert!(dir.join(name).is_file(), "makeblastdb wrote {name}");
+    }
+    // Not opened by this search: the mask column, the GI of each OID and the GI index of a
+    // database without one, the IPG index, the LMDB lookup files without id/taxid options, the
+    // metadata.
+    for name in ["nd.naa", "nd.nog", "nd.nnd", "nd.npd", "nd.nos", "nd.nto"] {
         ok(
             &[
                 "blastn", "-query", "in.fa", "-db", "nd", "-outfmt", "6", "-logfile", name,
@@ -835,8 +874,8 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`.
-    for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd"] {
+    // The RPS files belong to the RPS searches; the IPG index needs `-ipglist`; pd has no GI index.
+    for name in ["pd.rps", "pd.loo", "pd.aux", "pd.freq", "pd.ppd", "pd.pnd"] {
         ok(
             &[
                 "blastp", "-query", "prot.fa", "-db", "pd", "-outfmt", "6", "-logfile", name,
@@ -844,8 +883,9 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             name,
         );
     }
-    // The files that the same searches do open (including GI indexes, opened by content for GI
-    // databases) stay refused.
+    // The files that the same searches do open stay refused, and the GI index of a database that
+    // has one (part 2, R4: the lookups of the ids that the database holds open the id indexes that
+    // the volume has, by content).
     for (args, name) in [
         (
             [
@@ -855,9 +895,9 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "blastn", "-query", "in.fa", "-db", "nd", "-logfile", "nd.nnd",
+                "blastn", "-query", "in.fa", "-db", "gd", "-logfile", "gd.nnd",
             ],
-            "nd.nnd",
+            "gd.nnd",
         ),
         (
             [
@@ -867,9 +907,9 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
         ),
         (
             [
-                "blastp", "-query", "prot.fa", "-db", "pd", "-logfile", "pd.pnd",
+                "blastp", "-query", "prot.fa", "-db", "gp", "-logfile", "gp.pnd",
             ],
-            "pd.pnd",
+            "gp.pnd",
         ),
     ] {
         let target = dir.join(name);
@@ -882,6 +922,11 @@ fn database_files_that_the_run_cannot_open_are_the_log() {
             "{name}"
         );
     }
+    // `blastdbcmd -info` opens no headers (traced, as NCBI); last, for the log lands in nd.nhr.
+    ok(
+        &["blastdbcmd", "-db", "nd", "-info", "-logfile", "nd.nhr"],
+        "blastdbcmd -info nd.nhr",
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

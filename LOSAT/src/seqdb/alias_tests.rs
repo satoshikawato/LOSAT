@@ -570,12 +570,12 @@ fn database_lookup_files_hold_the_volume_and_gi_mask_files() {
 
 // Line WQA D26 rounds 1 and 2: the files of a database that a run can open follow its program and
 // its options (`DbUse`): a search of the sequences opens the volume's index, header and sequence
-// files, the LMDB file and the id indexes (string, GI and trace ids: which of them it opens depends
-// on the ids that the database holds); the LMDB lookup files of an id list or a taxonomy filter
-// only with that option, the IPG index only with an IPG list, the column files and GI-mask files
-// only with a mask option, the RPS files only for the RPS searches; a name that none of these can
-// open is not a file the run reads. The volumes here are no real volumes: their index files do
-// not read, so the LMDB names beside them are counted (`SeqDb::volume_lmdb_file`).
+// files, the LMDB file and the id indexes that the volume has (string, GI and trace ids: which of
+// them it opens depends on the ids of its hits, part 2, R4); the LMDB lookup files of an id list or
+// a taxonomy filter only with that option, the IPG index only with an IPG list, the column files
+// and GI-mask files only with a mask option, the RPS files only for the RPS searches; a name that
+// none of these can open is not a file the run reads. The volumes here are no real volumes: their
+// index files do not read, so the LMDB names beside them are counted (`SeqDb::volume_lmdb_file`).
 #[test]
 fn database_files_follow_what_the_run_asks_for() {
     use super::database_lookup_files;

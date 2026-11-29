@@ -1925,7 +1925,7 @@ impl SeqDb {
             };
             let id_indexes: Vec<&str> = ["si", "sd", "ni", "nd", "ti", "td"]
                 .into_iter()
-                .filter(|ext| db_use.reads_id_index(ext, version5, &has))
+                .filter(|ext| db_use.reads_id_index(ext, version5, has))
                 .collect();
             push_mol_extensions(&mut files, volume, mol, &id_indexes);
             match lmdb_file {

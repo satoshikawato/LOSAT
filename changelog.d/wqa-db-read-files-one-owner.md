@@ -9,10 +9,12 @@
   that a run cannot open are no longer refused on the command line either: the masks of a search
   without `-db_soft_mask` / `-db_hard_mask` (and of `-filtering_db` or `deltablast`'s `-rpsdb`),
   which are the GI-mask files and each volume's `.nog` for a database whose alias files name GI
-  masks and the mask column files for any other database (a search always reads the GI index
-  `.nni` / `.nnd`), the LMDB lookup files of a search without a seqid
-  list or taxonomy option, the IPG index without `-ipglist`, the RPS files of every search but
-  `rpsblast`, `rpstblastn` and `deltablast`'s `-rpsdb`, the LMDB names of a version 4 volume; for
+  masks and the mask column files for any other database (a search reads the GI index
+  `.nni` / `.nnd` where the volume has one), the id indexes (string, GI, trace id) that a volume
+  does not have, unless an id list or an option looks ids up in them, the LMDB lookup files of a
+  search without a seqid list or taxonomy option, the IPG index without `-ipglist`, the RPS files
+  of every search but `rpsblast`, `rpstblastn` and `deltablast`'s `-rpsdb`, the LMDB names of a
+  version 4 volume; for
   `dustmasker`, `segmasker`, `windowmasker`, `makembindex` and a `makeblastdb -input_type blastdb`
   copy, which read the sequences in order, a volume's id-lookup files other than those that the
   database's alias files' id lists read, its metadata files, and the mask files except for

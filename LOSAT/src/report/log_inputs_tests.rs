@@ -907,10 +907,11 @@ fn idlist_fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/idlist")
 }
 
-// Line WQA D26 review r2 (H1, M1): a search looks its hits up in the id indexes of the volumes,
-// which it opens on a database that holds such ids whatever its options, so `-logfile` refuses
-// them for every search; the id lists of an alias file add the files that look their ids up, also
-// for a tool that reads the sequences in order. A version 4 volume has no LMDB file.
+// Line WQA D26 review r2 (H1, M1), part 2 (R4): a search looks its hits up in the id indexes that
+// the volumes have (makeblastdb writes one for each kind of id that a volume holds), whatever its
+// options, so `-logfile` refuses those of a database that holds such ids; the id lists of an alias
+// file add the files that look their ids up, also for a tool that reads the sequences in order. A
+// version 4 volume has no LMDB file.
 #[test]
 fn searches_and_alias_lists_refuse_the_id_indexes() {
     let dir = idlist_fixtures();

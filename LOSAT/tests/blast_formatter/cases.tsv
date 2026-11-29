@@ -1120,3 +1120,10 @@ of6_loc_db_unv_p_qseq	-archive in/loc_db_unv_p.asn -outfmt "6 qaccver qseq"
 of6_ver_db_q1_s	-archive in/ver_db_q1.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
 of7_ver_db_q1	-archive in/ver_db_q1.asn -outfmt 7
 of6_ver_db_q1_qseq	-archive in/ver_db_q1.asn -outfmt "6 qaccver qseq"
+# Rows from of6_loc_db_rowtax_c on (line RG item F3 PR 6c, agent 6D9 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d9/tools/probe6d9.py. New database in/db/s3gt (official makeblastdb -parse_seqids -blastdb_version 5 -taxid_map in/s3gt.map from in/s3gt.fa: gb AB000011.1 with s1's letters, gi 900012 + gb AB000011.2 with s2's letters and taxid 10090 by its gi, the only taxid, AB000012.1, AB000013.2) and in/loc_db_rowtax.asn (in/loc_db_dup_gb.asn on in/db/s3gt, one location gb AB000011.1, Seq-align query ids gb AB000011, gb AB000011.2, gb AB000011). The second row's query is the database's AB000011.2, which no query location or subject is: its load at that row writes the taxonomy database's texts after the row before it (2>&1 shows the text between rows 1 and 2), the run's first lookup.
+of6_loc_db_rowtax_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rowtax.asn -outfmt 6
+of7_loc_db_rowtax_c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_rowtax.asn -outfmt 7
+of6_loc_db_rowtax_c_p0	BLASTDB=in/taxdb_count_larger PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt 6
+of6_loc_db_rowtax_tx_g	BLASTDB=in/taxdb_good -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of6_loc_db_rowtax_tx_b_p0	BLASTDB=in/taxdb_bad_magic PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_rowtax.asn -outfmt "6 qseqid qaccver saccver qlen staxid ssciname"
+of7_loc_db_rowtax	-archive in/loc_db_rowtax.asn -outfmt 7

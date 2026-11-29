@@ -713,6 +713,15 @@ impl<'r> QueryLookups<'r> {
         Ok(at)
     }
 
+    /// The row's query that the database's loader gave since `before` loads (`database`), by
+    /// its index in `rows`: the load whose taxonomy texts the row writes (`row_load_texts`).
+    fn row_load_since(&self, before: usize) -> Option<usize> {
+        self.loaded[before..].iter().find_map(|from| match from {
+            LoadedFrom::Row(at) => Some(*at),
+            LoadedFrom::Query(_) | LoadedFrom::Subject(_) => None,
+        })
+    }
+
     /// The query of the block of query `q` (`block_query`), of the queries `queries`.
     fn block<'s>(&'s self, queries: &'s [QueryEntry<'r>], q: usize) -> &'s QueryEntry<'r> {
         self.entry(queries, self.blocks[q])
@@ -805,17 +814,6 @@ impl<'r> QueryLookups<'r> {
             return Ok(q);
         }
         let entry = make(&source)?;
-        if entry
-            .loaded
-            .as_ref()
-            .is_some_and(|subject| !subject.volume_lookups().is_empty())
-        {
-            return Err(refused(
-                "a query id that the database's loader gives at its row as a sequence with \
-                 taxids that no query location or subject is (the taxonomy database's texts \
-                 of that load)",
-            ));
-        }
         let row = self.rows.len();
         self.load(&entry.located_ids, sequence.clone(), LoadedFrom::Row(row));
         self.row_of.insert(sequence, row);
@@ -1649,6 +1647,7 @@ pub(super) fn print_object(
                 aligns: Vec::new(),
                 scores: Vec::new(),
                 rows: Vec::new(),
+                loads: Vec::new(),
             };
             let read = super::archive::prune_seqalign(&all, inputs.hitlist)
                 .map_err(ReadStop::Stop)
@@ -1675,7 +1674,12 @@ pub(super) fn print_object(
                 }
             }
             for align in &plan.aligns {
-                match checks.row(align, &mut subjects) {
+                let before = checks.lookups.loaded.len();
+                let row = checks.row(align, &mut subjects);
+                if let Some(at) = checks.lookups.row_load_since(before) {
+                    plan.loads.push((plan.rows.len(), at));
+                }
+                match row {
                     Ok(row) => plan.rows.push(row),
                     Err(RowEnd::Refusal(error)) => return Err(error),
                     Err(RowEnd::Ncbi(found)) => {
@@ -1769,11 +1773,23 @@ pub(super) fn print_object(
         ));
     }
 
-    let query_texts = query_load_texts(
-        inputs.database,
-        inputs.taxdb,
-        (0..plans.len()).map(|q| checks.lookups.block(&queries, q)),
-    )?;
+    // The texts of the loads of each block's query, then of its rows' queries that the
+    // database's loader gives at their row, in the run's order of the loads.
+    let mut query_texts = Vec::with_capacity(plans.len());
+    let mut row_load_texts: Vec<Vec<(usize, Vec<u8>)>> = Vec::with_capacity(plans.len());
+    for (q, plan) in plans.iter().enumerate() {
+        let block = checks.lookups.block(&queries, q);
+        query_texts.extend(query_load_texts(inputs.database, inputs.taxdb, [block])?);
+        let mut texts = Vec::new();
+        for &(n, at) in &plan.loads {
+            let row = &checks.lookups.rows[at];
+            let text = query_load_texts(inputs.database, inputs.taxdb, [row])?.concat();
+            if !text.is_empty() {
+                texts.push((n, text));
+            }
+        }
+        row_load_texts.push(texts);
+    }
 
     // outfmt 7's `# Subject:` line of each query where the formatter has no database name.
     let subject_headers =
@@ -1824,7 +1840,19 @@ pub(super) fn print_object(
             Some(plan.count),
         )?;
         let mut rows = TabularRows::default();
+        let load_texts_of = |n: usize| {
+            row_load_texts[q]
+                .iter()
+                .filter(move |(at, _)| *at == n)
+                .map(|(_, text)| text)
+        };
         for (n, row) in plan.rows.iter().enumerate() {
+            // The texts of the load of the row's query, after the rows before it.
+            for text in load_texts_of(n) {
+                sink.write(&out)?;
+                out.clear();
+                sink.post(text);
+            }
             let (q_idx, s_idx) = (row.query as usize, row.subject as usize);
             let (qcovs, qcovus) = plan.scores.get(n).copied().unwrap_or((-1, -1));
             let align = &plan.aligns[n];
@@ -1942,6 +1970,11 @@ pub(super) fn print_object(
         }
         if q == last {
             if let Some(NcbiStop { error, subject }) = stop.take() {
+                for text in load_texts_of(plan.rows.len()) {
+                    sink.write(&out)?;
+                    out.clear();
+                    sink.post(text);
+                }
                 // The row whose letters throw read its subject's values first.
                 if let Some(s_idx) = subject {
                     let entry = entry_of(&entries, s_idx);
@@ -2366,6 +2399,9 @@ struct QueryPlan<'a> {
     aligns: Vec<ReadAlign<'a>>,
     scores: SubjectScores,
     rows: Vec<PlannedRow>,
+    /// The rows (by their place in the block, the row of NCBI's exception last) whose query id
+    /// the database's loader gave as a row's query, with its index in `QueryLookups::rows`.
+    loads: Vec<(usize, usize)>,
 }
 
 /// A row that NCBI prints: its query and subject index, and what its `SetFields` reads of their

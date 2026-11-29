@@ -228,6 +228,9 @@ fn genetic_codes(options: &BuiltOptions) -> GeneticCodes {
 enum QuerySequence<'r> {
     Bioseq(Bioseq<'r>),
     Database(u32),
+    /// A query location of a local id that neither the database nor the `-subject` Bioseqs hold:
+    /// the scope's last loader (NCBI's servers) gives no Bioseq for a local id.
+    Unresolved,
 }
 
 /// One query of the request as the rows show it: its Bioseq, or the database's Bioseq of a query
@@ -300,7 +303,7 @@ impl<'r> QueryEntry<'r> {
     pub(super) fn bioseq(&self) -> Option<Bioseq<'r>> {
         match self.sequence {
             QuerySequence::Bioseq(bioseq) => Some(bioseq),
-            QuerySequence::Database(_) => None,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => None,
         }
     }
 
@@ -311,6 +314,35 @@ impl<'r> QueryEntry<'r> {
             (QuerySequence::Database(ordinal), Some(subject)) => Some((ordinal, subject)),
             _ => None,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/seq_loc_util.cpp:71-85
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2972-3006
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_loader.cpp:471-478
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:336-343
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/gbnative.cpp:783-788
+    /// The query location of the local id `id` that neither the database nor the `-subject`
+    /// Bioseqs hold (`QuerySequence::Unresolved`), of a formatter whose `-parse_deflines` is
+    /// `believe`: found by its rows' query ids as `id`, its length `GetLength`'s of an id without
+    /// a Bioseq (`GetSequenceLength` gives `kInvalidSeqPos`). Its residue type (`GetSequenceType`)
+    /// is `nucleotide`: a database's loader gives the database's for any Seq-id, which the scope
+    /// takes as found; without a database no place knows the id (`eMol_not_set`, not nucleotide).
+    fn unresolved(id: &ParsedSeqId, believe: bool, nucleotide: bool) -> Self {
+        let ids = std::slice::from_ref(id);
+        QueryEntry {
+            sequence: QuerySequence::Unresolved,
+            located_ids: ids.to_vec(),
+            ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
+            length: i64::from(u32::MAX),
+            nucleotide,
+            title: acknowledged_text(ids, [], believe),
+            loaded: None,
+        }
+    }
+
+    /// Whether NCBI's scope gives the query's Bioseq (not `QuerySequence::Unresolved`).
+    pub(super) fn found(&self) -> bool {
+        !matches!(self.sequence, QuerySequence::Unresolved)
     }
 
     fn query(&self) -> TabularQuery<'_> {
@@ -1110,9 +1142,9 @@ pub(super) fn print_object(
         Queries::SeqLocList(_) => {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
             // A location that no place holds: NCBI's load asks its servers (refused). For a local
-            // id they give nothing: outfmt 7's header follows the null Bioseq handle, the other
-            // formats write the query's rows without its sequence (refused; probe 6B2
-            // probe_lcl6, tests/blast_formatter rows refused_tabular_locations_lcl*).
+            // id they give nothing: outfmt 7's header follows the null Bioseq handle (refused),
+            // the other formats write the query's rows without its sequence (the rows of
+            // tests/blast_formatter from of10_loc_lcl_c on, and of6_loc_lcl_c).
             match located_queries(
                 inputs.database,
                 &request.subject.bioseqs(),
@@ -1121,12 +1153,11 @@ pub(super) fn print_object(
                 &request.queries,
                 super::refusals::TABULAR_FORMATS,
             )? {
-                Located::Found(queries) => queries,
-                Located::Elsewhere { local: false } => return Err(refused(LOCATED_ELSEWHERE)),
-                Located::Elsewhere { local: true } if commented => {
+                Located::Found(queries) if commented && !queries.iter().all(QueryEntry::found) => {
                     return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into())
                 }
-                Located::Elsewhere { local: true } => return Err(refused(LOCAL_ELSEWHERE_ROWS)),
+                Located::Found(queries) => queries,
+                Located::Elsewhere => return Err(refused(LOCATED_ELSEWHERE)),
             }
         }
         _ => request
@@ -1210,7 +1241,7 @@ pub(super) fn print_object(
                 .and_then(|pruned| {
                     let scores = subject_scores(
                         &pruned,
-                        Some(queries[q].length),
+                        queries[q].found().then_some(queries[q].length),
                         &spec,
                         &inputs.choice.spec,
                         blastn,
@@ -1460,7 +1491,8 @@ pub(super) fn print_object(
                     accession: &caught.tabular[1],
                     accession_version: &caught.tabular[2],
                     gi: caught.gi,
-                    length: query_row.length,
+                    // A query without a Bioseq throws before its length is set.
+                    length: if query.found() { query_row.length } else { 0 },
                 }
             } else {
                 query_row
@@ -1532,20 +1564,39 @@ pub(super) const LOCAL_ELSEWHERE: &str =
     "the Bioseq of a query location of a local id that neither the database nor the subjects \
      hold";
 
-/// The refusal of the rows of such a query in outfmt 6, 10 and 20, which NCBI BLAST+ writes
-/// without the query's sequence.
-const LOCAL_ELSEWHERE_ROWS: &str =
-    "a query location of a local id that neither the database nor the subjects hold, whose \
-     rows NCBI BLAST+ writes without the query's sequence";
+/// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where such a query's row
+/// prints its frame on the minus strand of a translated alignment: the length of its null Bioseq
+/// handle (`GetFrame`).
+const UNRESOLVED_FRAME: &str =
+    "the query frame on the minus strand of a query location of a local id that neither the \
+     database nor the subjects hold";
+
+/// Where `CAlnVec::GetBioseqHandle` throws for a row whose Seq-id the scope does not resolve.
+const UNRESOLVED_ROW_SITE: crate::ncbi_exception::ThrowSite = crate::ncbi_exception::ThrowSite {
+    file: "src/objtools/alnmgr/alnvec.cpp",
+    line: 102,
+    kind: "CAlnException::eInvalidSeqId",
+    function: None,
+};
+
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+/// `CAlnVec::GetBioseqHandle`'s exception for the row of the Seq-id `id`, which the scope does
+/// not resolve: its FASTA label in the message (`AsFastaString`).
+fn unresolved_row(id: &ParsedSeqId) -> crate::ncbi_exception::NcbiException {
+    let mut message = b"CAlnVec::GetBioseqHandle(): Seq-id cannot be resolved: ".to_vec();
+    crate::seqid::label::fasta(id, &mut message);
+    crate::ncbi_exception::NcbiException::new(UNRESOLVED_ROW_SITE, message)
+}
 
 /// What NCBI's scope gives for the queries of a `seq-loc-list` (`located_queries`).
 pub(super) enum Located<'r> {
-    /// The sequence of each location, in order.
+    /// The sequence of each location, in order; a location of a local id that neither the
+    /// database nor the `-subject` Bioseqs hold has none (`QueryEntry::unresolved`): NCBI's
+    /// scope asks its last loader (GenBank's) for it, which gives nothing for a local id.
     Found(Vec<QueryEntry<'r>>),
-    /// A location whose Seq-id neither the database nor the `-subject` Bioseqs hold: NCBI's
-    /// scope asks its last loader, NCBI's servers (GenBank's loader), for it; for a local id
-    /// (`local`) that loader gives nothing, and NCBI follows the null Bioseq handle.
-    Elsewhere { local: bool },
+    /// A location of another Seq-id that neither holds: NCBI's scope asks its last loader,
+    /// NCBI's servers, for it.
+    Elsewhere,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:180-221
@@ -1589,11 +1640,10 @@ pub(super) fn located_queries<'r>(
             let id = id?;
             match index.finds(id).as_slice() {
                 [at] => out.push(QueryEntry::new(subjects[*at], believe)),
-                [] => {
-                    return Ok(Located::Elsewhere {
-                        local: matches!(id, ParsedSeqId::Local(_)),
-                    })
+                [] if matches!(id, ParsedSeqId::Local(_)) => {
+                    out.push(QueryEntry::unresolved(id, believe, false))
                 }
+                [] => return Ok(Located::Elsewhere),
                 _ => {
                     return Err(refused_in(
                         format,
@@ -1613,9 +1663,11 @@ pub(super) fn located_queries<'r>(
     for id in ids {
         let id = id?;
         if !matches!(lookup.seqid_to_oid(id), Ok(Some(_))) {
-            return Ok(Located::Elsewhere {
-                local: matches!(id, ParsedSeqId::Local(_)),
-            });
+            if !matches!(id, ParsedSeqId::Local(_)) {
+                return Ok(Located::Elsewhere);
+            }
+            out.push(QueryEntry::unresolved(id, believe, !protein));
+            continue;
         }
         let SubjectSource::Database {
             ordinal, header, ..
@@ -2041,6 +2093,15 @@ impl<'p> PrePass<'p, '_, '_> {
                 row.subject_length = read_length(key)?;
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:86-103
+        // `CAlnVec` reads the query row's letters first: a query that the scope does not give
+        // throws there, unless the row has left at the query block's catch (`RowPlan::leaves`).
+        if !query.found() && !plan.leaves && reads_letters(spec, self.blastn) {
+            let exception = unresolved_row(query_id);
+            return Err(at_row(
+                crate::cli::NativeError::exception(&exception).into(),
+            ));
+        }
         if reads_letters(spec, self.blastn) {
             // A query location's letters are its database sequence's, read at the row.
             let keys = [query_key, subject_key];
@@ -2111,6 +2172,11 @@ impl<'p> PrePass<'p, '_, '_> {
             ];
             for (i, key) in [query_key, subject_key].into_iter().enumerate() {
                 if need[i] && strands[i] == Strand::Minus {
+                    // `GetBioseqLength` of the null Bioseq handle of a query that the scope does
+                    // not give.
+                    if i == 0 && !query.found() {
+                        return Err(RowEnd::Refusal(Refusal::Undecided(UNRESOLVED_FRAME).into()));
+                    }
                     if let Some(key) = key {
                         row.frame_lengths[i] =
                             match self.made.map_length(key, key.bioseq(self.scope)) {
@@ -2155,6 +2221,7 @@ fn row_context<'s>(
         subject_length,
         nucleotide: [query.nucleotide, subject_nucleotide],
         codes,
+        query_found: query.found(),
     }
 }
 

@@ -1,0 +1,1 @@
+Error: a BLAST archive on which NCBI BLAST+ has no defined result (the query frame on the minus strand of a query location of a local id that neither the database nor the subjects hold) is not supported by LOSAT's BLAST_FORMATTER

@@ -88,10 +88,10 @@ pub(crate) enum Refusal {
     /// letters NCBI's formatter reads in its search setup in a way that LOSAT does not reproduce
     /// (`archive::setup_subjects`): what it holds.
     SubjectSetup(String),
-    /// `-outfmt 11` of an archive whose queries are a `seq-loc-list` with a location whose Seq-id
-    /// neither the archive's database nor its `-subject` sequences hold: NCBI's scope then asks
-    /// NCBI's servers for it (`tabular::Located::Elsewhere`; the queries that they hold are
-    /// written as NCBI writes them).
+    /// `-outfmt 11` of an archive whose queries are a `seq-loc-list` with a location whose Seq-id,
+    /// not a local id, neither the archive's database nor its `-subject` sequences hold: NCBI's
+    /// scope then asks NCBI's servers for it (`tabular::Located::Elsewhere`; the queries that
+    /// they hold are written as NCBI writes them; such a local id is `Refusal::Undecided`).
     SeqLocQuery,
 }
 

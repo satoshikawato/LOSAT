@@ -101,7 +101,10 @@ impl LoaderBioseq {
         let length = entry.length as u32;
         let data = if length <= FAST_LOAD_LENGTH {
             Some(if protein {
-                db.read_sequence(ordinal).map_err(failed)?.protein(0).to_vec()
+                db.read_sequence(ordinal)
+                    .map_err(failed)?
+                    .protein(0)
+                    .to_vec()
             } else {
                 pack_ncbi4na(&database_letters(db, ordinal).map_err(failed)?)
             })

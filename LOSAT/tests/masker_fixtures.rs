@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 27] = [
+const REFUSED_ROWS: [RefusedRow; 29] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -637,17 +637,10 @@ const REFUSED_ROWS: [RefusedRow; 27] = [
         ncbi_err: "www.ncbi.nlm.nih.gov",
         losat_err: "has no definition line that holds its Seq-align id",
     },
-    // A local id that neither holds: NCBI writes its rows without the query's sequence (outfmt
-    // 6, zero in the fields of the alignment's extent) and follows the null Bioseq handle in
-    // outfmt 7's header (its exception with a stack trace of its own binary).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_tabular_locations_lcl",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "whose rows NCBI BLAST+ writes without the query's sequence",
-    },
+    // A local id that neither holds: NCBI follows the null Bioseq handle of the query (its
+    // exception with a stack trace of its own binary) in outfmt 7's header, where it computes
+    // qcovs or qcovus, and where it reads the query frame on the minus strand of a translated
+    // alignment (qframe; frames with the alignment's fields).
     RefusedRow {
         program: "blast_formatter",
         name: "refused_tabular_locations_lcl7",
@@ -655,6 +648,30 @@ const REFUSED_ROWS: [RefusedRow; 27] = [
         ncbi_status: 255,
         ncbi_err: "x_PrintTabularReport",
         losat_err: "a query location of a local id that neither the database nor the subjects hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_qcovs",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "InsertSubjectScores",
+        losat_err: "qcovs and qcovus of a query location of a local id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_qframe",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetFrame",
+        losat_err: "the query frame on the minus strand of a query location of a local id",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_tabular_locations_lcl_frames",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "GetFrame",
+        losat_err: "the query frame on the minus strand of a query location of a local id",
     },
     // The pairwise report (outfmt 0) of a translated search's archive (PR 4c of line RG-F3): NCBI
     // writes it.

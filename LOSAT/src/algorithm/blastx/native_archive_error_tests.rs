@@ -155,6 +155,7 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
         show_linked_set_size: false,
         num_descriptions: 500,
         num_alignments: 250,
+        ancillary: None,
     };
     let write = |hits: Option<u8>| {
         let mut out = Vec::new();

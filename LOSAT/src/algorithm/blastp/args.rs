@@ -45,23 +45,33 @@ pub enum BlastpApp {
     Blastp,
     Psiblast,
     Rpsblast,
+    /// deltablast (`algorithm/deltablast`): psiblast's rounds (`is_psi`) whose round 1 searches
+    /// the PSSM of the conserved domains that an RPS search of the query found.
+    Deltablast,
 }
 
 impl BlastpApp {
+    /// Whether the app runs psiblast's rounds and PSSM searches: psiblast and deltablast.
+    pub fn is_psi(self) -> bool {
+        matches!(self, BlastpApp::Psiblast | BlastpApp::Deltablast)
+    }
+
     /// The program's name in NCBI's messages (`Warning: [psiblast] ...`) and reports
     /// (`# PSIBLAST 2.17.0+` in upper case): its application's name
-    /// (`options::RequestKind::application`, the one table of the names).
+    /// (`options::RequestKind::application`, the table of the names).
     pub fn ncbi_name(self) -> &'static str {
         self.request_kind().application()
     }
 
     /// The program type of the app's Seq-aligns where BLASTP does not name it
-    /// (`RunRecord::program_type`): psiblast's (every round) and rpsblast's.
+    /// (`RunRecord::program_type`): psiblast's (every round), deltablast's (every round), and
+    /// rpsblast's.
     pub fn program_type(self) -> Option<crate::report::record::ProgramType> {
         use crate::report::record::ProgramType;
         match self {
             BlastpApp::Blastp => None,
             BlastpApp::Psiblast => Some(ProgramType::PsiBlast),
+            BlastpApp::Deltablast => Some(ProgramType::DeltaBlast),
             BlastpApp::Rpsblast => Some(ProgramType::RpsBlast),
         }
     }
@@ -72,6 +82,7 @@ impl BlastpApp {
         match self {
             BlastpApp::Blastp => RequestKind::Blastp,
             BlastpApp::Psiblast => RequestKind::Psiblast,
+            BlastpApp::Deltablast => RequestKind::Deltablast,
             BlastpApp::Rpsblast => RequestKind::Rpsblast,
         }
     }
@@ -80,7 +91,10 @@ impl BlastpApp {
     /// that the formatter then cuts (`PruneSeqalign`): psiblast's larger lists, and rpsblast's
     /// merged volumes. `# N hits found` of outfmt 7 counts before the cut.
     pub fn prunes_after_traceback(self) -> bool {
-        matches!(self, BlastpApp::Psiblast | BlastpApp::Rpsblast)
+        matches!(
+            self,
+            BlastpApp::Psiblast | BlastpApp::Rpsblast | BlastpApp::Deltablast
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1133
@@ -103,7 +117,9 @@ impl BlastpApp {
         match (self, outfmt) {
             _ if !self.prunes_after_traceback() => ListCut::Uncut,
             (_, ARCHIVE_FORMAT | TAX_FORMAT) => ListCut::Uncut,
-            (BlastpApp::Psiblast, XML | JSON..=XML2_S) => ListCut::BeforePssm,
+            (BlastpApp::Psiblast | BlastpApp::Deltablast, XML | JSON..=XML2_S) => {
+                ListCut::BeforePssm
+            }
             _ => ListCut::AfterPssm,
         }
     }
@@ -114,6 +130,7 @@ impl BlastpApp {
             BlastpApp::Blastp => "BLASTP",
             BlastpApp::Psiblast => "PSIBLAST",
             BlastpApp::Rpsblast => "RPSBLAST",
+            BlastpApp::Deltablast => "DELTABLAST",
         }
     }
 
@@ -123,6 +140,7 @@ impl BlastpApp {
             BlastpApp::Blastp => "blastp",
             BlastpApp::Psiblast => "psiblast",
             BlastpApp::Rpsblast => "rpsblast",
+            BlastpApp::Deltablast => "deltablast",
         }
     }
 }
@@ -363,16 +381,6 @@ pub struct BlastpArgs {
     /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
     /// has no file system. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
-    /// `SERIAL_VERIFY_DATA_WRITE` of the run's application settings when it changes what NCBI
-    /// writes (`ncbi_environment::WriteVerification`), set with the settings by the command line's
-    /// `run` and the library's entries; `-in_pssm`'s reader refuses a PSSM that the run would write
-    /// otherwise (`in_pssm::PssmReader::write_verification`). Not a public option.
-    pub write_verification: Option<crate::blastinput::ncbi_environment::WriteVerification>,
-    /// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` of the run's application settings
-    /// (`ncbi_environment::ReadVerification`), set with them as `write_verification` is;
-    /// `-in_pssm`'s reader refuses a PSSM that fails a check they turn off
-    /// (`in_pssm::PssmReader::read_verification`). Not a public option.
-    pub read_verification: crate::blastinput::ncbi_environment::ReadVerification,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
@@ -405,6 +413,23 @@ pub struct BlastpArgs {
     /// rpsblast's options that its RPS engine applies (`algorithm::rps_search`); `None` for
     /// blastp and psiblast.
     pub rps: Option<crate::algorithm::rps_search::engine::RpsSearch>,
+    /// deltablast's options besides psiblast's (made by `algorithm::deltablast`); `None` for the
+    /// others.
+    pub delta: Option<DeltaOptions>,
+}
+
+/// deltablast's options besides psiblast's (`BlastpArgs::delta`), made by `algorithm::deltablast`
+/// and read by blastp's domain search (`blast_engine::delta_hooks`).
+#[derive(Debug, Clone)]
+pub struct DeltaOptions {
+    /// `-domain_inclusion_ethresh`: the E-value below which a domain hit joins the PSSM.
+    pub domain_inclusion_ethresh: f64,
+    /// `-show_domain_hits`: each query's domain search results are reported before its results
+    /// (`blast_engine::delta_hooks::DomainFormatter`, item PS13b).
+    pub show_domain_hits: bool,
+    /// The domain search's arguments: rpsblast's on `-rpsdb`, with the E-value of the domain
+    /// search and the query's lower-case masking.
+    pub domain: Box<BlastpArgs>,
 }
 
 impl BlastpArgs {
@@ -472,8 +497,6 @@ impl BlastpArgs {
             app: Default::default(),
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
-            write_verification: Default::default(),
-            read_verification: Default::default(),
             inclusion_ethresh: Default::default(),
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
@@ -481,6 +504,7 @@ impl BlastpArgs {
             scope_refusal: Default::default(),
             psiblast_pssm: Default::default(),
             rps: Default::default(),
+            delta: Default::default(),
         })
     }
 }
@@ -699,6 +723,18 @@ pub struct ResolvedBlastpArgs {
     /// psiblast `-num_iterations` other than 1 for FASTA queries: the rounds that the round
     /// driver runs (`algorithm::psiblast::rounds`), with the PSSM files it writes.
     pub psi_rounds: Option<std::sync::Arc<crate::algorithm::psiblast::rounds::PsiRoundPlan>>,
+    /// deltablast: its options (`BlastpArgs::delta`) and, once the command line has opened them,
+    /// the domain database and its files (`blast_engine::delta_hooks`); `None` for the others.
+    pub(crate) delta: Option<std::sync::Arc<super::blast_engine::DeltaRun>>,
+    /// deltablast's round 1 of `-subject` (`CPsiBl2Seq`): the call searches one subject of the set
+    /// and reads the statistics of the whole set: its letters and its number of sequences
+    /// (`blast_engine::psi_round::run_queries`). `None` for every other call.
+    pub(crate) whole_subject_set: Option<(i64, i32)>,
+    /// deltablast `-show_domain_hits`: the report of a query's domain search (an rpsblast call of
+    /// the domain database on the domain search's results) is made by deltablast's formatter,
+    /// whose side this is (`blast_engine::delta_hooks::DomainFormatter`): the program the report
+    /// names, the `-db` it names and the matrix of its positives. `None` for every other call.
+    pub(crate) domain_formatter: Option<std::sync::Arc<super::blast_engine::DomainFormatter>>,
     /// psiblast `-phi_pattern` (item PS8a): round 1's pattern as compiled
     /// (`phi_search::pattern::PhiPattern::compile`), or why it does not compile: NCBI's error,
     /// which NCBI's engine raises after the prolog (`blast_engine/phi_hooks.rs`), or LOSAT's
@@ -707,7 +743,7 @@ pub struct ResolvedBlastpArgs {
     pub(crate) phi: Option<
         std::sync::Arc<
             Result<
-                crate::algorithm::phi_search::pattern::PhiPattern,
+                std::sync::Arc<crate::algorithm::phi_search::pattern::PhiPattern>,
                 crate::algorithm::phi_search::pattern::PhiError,
             >,
         >,
@@ -726,6 +762,14 @@ pub struct ResolvedBlastpArgs {
 }
 
 impl ResolvedBlastpArgs {
+    /// Program name for LOSAT's refusal messages: `"DELTABLAST"` during `deltablast`'s domain
+    /// search (`RpsSearch::domain_search`), otherwise `self.app.name()`.
+    pub(crate) fn program_name(&self) -> &'static str {
+        self.rps_search
+            .as_deref()
+            .map_or_else(|| self.app.name(), |rps| rps.program())
+    }
+
     /// Whether the search has a Gumbel block (the finite-size correction): not with `-searchsp`
     /// or `OLD_FSC` (`old_fsc`), and not in an ungapped search, whose score block frees it.
     ///
@@ -786,12 +830,50 @@ impl ResolvedBlastpArgs {
     /// The program that the reports name (the formatter's program): the application's, or
     /// `phiblastp` for psiblast's `-phi_pattern` (`PHIBLASTP` in the prolog and in outfmt 7's
     /// header, item PS8a).
+    ///
+    /// A domain section of deltablast's `-show_domain_hits` (`domain_formatter`) is deltablast's
+    /// formatter's: `deltablast` (outfmt 7's `# DELTABLAST` line).
     pub(crate) fn report_program(&self) -> &'static str {
         if self.phi.is_some() {
             "phiblastp"
         } else {
-            self.app.ncbi_name()
+            self.formatter_app().ncbi_name()
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The application whose formatter writes the call's reports: deltablast for a domain
+    /// section of `-show_domain_hits` (`domain_formatter`, an rpsblast call that deltablast's
+    /// formatter reports), the call's application otherwise.
+    pub(crate) fn formatter_app(&self) -> BlastpApp {
+        if self.domain_formatter.is_some() {
+            BlastpApp::Deltablast
+        } else {
+            self.app
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    /// The matrix that the reports count the positives with and show the middle line of: the
+    /// formatter's, which is deltablast's `-matrix` for a domain section of `-show_domain_hits`
+    /// (`domain_formatter`; the domain search's own matrix is BLOSUM62), the search's otherwise.
+    pub(crate) fn shown_matrix(&self) -> ScoringMatrix {
+        self.domain_formatter
+            .as_deref()
+            .map_or(self.scoring.matrix, |formatter| formatter.matrix)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218
+    /// The matrix name as typed for the reports (outfmt 5 `<Parameters_matrix>` and its score
+    /// matrix lookup): deltablast's `-matrix` for a domain section of `-show_domain_hits`
+    /// (`domain_formatter`), the search's otherwise.
+    pub(crate) fn shown_matrix_name(&self) -> &str {
+        self.domain_formatter
+            .as_deref()
+            .map_or(self.matrix_name.as_str(), |formatter| {
+                formatter.matrix_name.as_str()
+            })
     }
 
     fn compute_traceback_hitlist_size(&self) -> usize {
@@ -803,11 +885,13 @@ impl ResolvedBlastpArgs {
             // PHI-BLAST's handle is not psiblast's (`CPHIBlastProtOptionsHandle`): its traceback
             // keeps `hitlist_size` lists, as blastp's.
             BlastpApp::Psiblast if self.phi.is_some() => self.max_target_seqs,
-            BlastpApp::Psiblast => crate::algorithm::blastn::hsp::get_prelim_hitlist_size(
-                self.max_target_seqs,
-                self.comp_based_stats.is_enabled(),
-                true,
-            ),
+            BlastpApp::Psiblast | BlastpApp::Deltablast => {
+                crate::algorithm::blastn::hsp::get_prelim_hitlist_size(
+                    self.max_target_seqs,
+                    self.comp_based_stats.is_enabled(),
+                    true,
+                )
+            }
         }
     }
 
@@ -819,9 +903,35 @@ impl ResolvedBlastpArgs {
         match self.app {
             BlastpApp::Blastp => crate::blastinput::app::query_batch_size(10000),
             BlastpApp::Psiblast => Ok(1),
+            // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:236-242
+            // deltablast reads `BATCH_SIZE` (an error of its value stops every run) and searches
+            // batches of one query only with more than one round (`-num_iterations` 0 too reads
+            // batches of the size).
+            BlastpApp::Deltablast => {
+                let size = crate::blastinput::app::query_batch_size(10000)?;
+                Ok(match self.psi_rounds.as_ref() {
+                    Some(plan) if plan.num_iterations > 1 => 1,
+                    _ => size,
+                })
+            }
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/rpsblast_args.cpp:141-144
             // (`eRPSBlast` takes the default of `GetQueryBatchSize`, 10000, or `BATCH_SIZE`.)
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:351-365,490-497,538-544
+    /// Whether this run calls `BlastFormatter_PreFetchSequenceData` before `WriteArchive`: always
+    /// in `psiblast`, and in `deltablast` when `-num_iterations` is not 1 (`DoPsiBlastIterations`).
+    pub(crate) fn archive_after_prefetch(&self) -> bool {
+        match self.app {
+            BlastpApp::Psiblast => true,
+            BlastpApp::Deltablast => self
+                .psi_rounds
+                .as_ref()
+                .is_some_and(|plan| plan.num_iterations != 1),
+            BlastpApp::Blastp | BlastpApp::Rpsblast => false,
         }
     }
 }
@@ -954,15 +1064,14 @@ impl BlastpArgs {
             None => options.matrix_name.as_bytes().to_vec(),
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:586-623
-        // psiblast's programs (`ePSIBlast`, and `ePHIBlastp` with `-phi_pattern`) are not among
-        // those whose threshold away from 11 counts as set (`s_IsDefaultWordThreshold`): theirs is
-        // the matrix's suggestion, also after a word size above 4 (PHI-BLAST, probe `op.ws8.0`;
-        // psiblast's other searches refuse such a word size).
+        // psiblast's programs (`ePSIBlast`, and `ePHIBlastp` with `-phi_pattern`) and deltablast's
+        // (`eDeltaBlast`) are not among those whose threshold away from 11 counts as set
+        // (`s_IsDefaultWordThreshold`): theirs is the matrix's suggestion, also after a word size
+        // above 4 (PHI-BLAST, probe `op.ws8.0`; psiblast's other searches and deltablast refuse
+        // such a word size).
         if let Some(threshold) = self.threshold {
             options.threshold = threshold;
-        } else if command_line
-            && (options.threshold as i32 == 11 || self.app == BlastpApp::Psiblast)
-        {
+        } else if command_line && (options.threshold as i32 == 11 || self.app.is_psi()) {
             options.threshold = suggested_threshold(SuggestionProgram::Protein, &matrix_name_bytes);
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:485-497
@@ -995,12 +1104,31 @@ impl BlastpArgs {
             crate::seqdb::db_argument_name_bytes(&crate::utils::os_bytes::os_str_bytes(db)).to_vec()
         });
         let request_kind = self.app.request_kind();
+        // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:409-418
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1470-1589
+        // With `-show_domain_hits` and `-num_iterations` other than 1, `-outfmt 11` falls through
+        // to pairwise formatting for the domain section, so `-html` builds HTML links.
+        let domain_pairwise_html = self.delta.as_ref().is_some_and(|d| d.show_domain_hits)
+            && self
+                .psiblast_pssm
+                .as_ref()
+                .and_then(|p| p.rounds)
+                .is_some_and(|rounds| rounds != 1)
+            && choice.number == crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+        let html_formats: &[i32] = if domain_pairwise_html {
+            &[
+                choice.number,
+                crate::blastinput::app::output_format::PAIRWISE,
+            ]
+        } else {
+            &[choice.number]
+        };
         let html = crate::blastinput::app::html_links(
             self.html,
             request_kind,
             request_kind,
             db_name_bytes.as_deref(),
-            &[choice.number],
+            html_formats,
         )?;
         // The hit list size and the counts of the pairwise report
         // (`blastinput::report_counts`), with the handler's warnings.
@@ -1052,12 +1180,6 @@ impl BlastpArgs {
             strategy: self.export_search_strategy.is_some(),
             database: self.db.is_some(),
             archive: self.archive.as_ref(),
-            write_verification: self.write_verification.as_ref(),
-            read_verification: Some(&self.read_verification),
-            out_pssm: self
-                .psiblast_pssm
-                .as_ref()
-                .is_some_and(|pssm| pssm.out_pssm.is_some()),
             ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328
@@ -1126,7 +1248,7 @@ impl BlastpArgs {
                 // holds (the `CPsiBlast` constructor keeps the application's reference to it): after the
                 // constructor's scores, with the round's K/A written back
                 // (`blastp::archive::PsiArchive`).
-                if self.app == BlastpApp::Psiblast && self.archive.is_some() && file.valid {
+                if self.app.is_psi() && self.archive.is_some() && file.valid {
                     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:246-248
                     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:385-396
                     // With `-out_pssm` NCBI writes the object in ASN.1 text as round 1 starts
@@ -1179,7 +1301,8 @@ impl BlastpArgs {
                 let raw = crate::algorithm::phi_search::file::read_pattern(&bytes)
                     .map_err(crate::algorithm::phi_search::file::PatternFileError::into_error)?;
                 Some(std::sync::Arc::new(
-                    crate::algorithm::phi_search::pattern::PhiPattern::compile(&raw),
+                    crate::algorithm::phi_search::pattern::PhiPattern::compile(&raw)
+                        .map(std::sync::Arc::new),
                 ))
             }
             None => None,
@@ -1224,7 +1347,7 @@ impl BlastpArgs {
                 == BlastpLookupTableType::CompressedAaLookupTable,
             hitlist_size: counts.hitlist_size,
             evalue: options.evalue,
-            psiblast: self.app == BlastpApp::Psiblast,
+            psiblast: self.app.is_psi(),
             psi_tblastn: false,
             phi: has_phi,
             // blastp's and psiblast's `-xdrop_ungap`, or rpsblast's (`RpsSearch`).
@@ -1288,6 +1411,13 @@ impl BlastpArgs {
             }
             None => None,
         };
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:922-923
+        // `-searchsp` sets OLD_FSC (blast_args.cpp:303-307); every app reads the variable, and
+        // every search of the run: deltablast's domain search too (`DeltaRun::old_fsc`).
+        let old_fsc = crate::report::archive::read::import::ImportRun::old_fsc(
+            self.import.as_ref(),
+            self.searchsp,
+        );
         let mut resolved = ResolvedBlastpArgs {
             query: self.query.clone(),
             subject: self.subject.clone().unwrap_or_default(),
@@ -1306,12 +1436,7 @@ impl BlastpArgs {
             // (blast_prot_options.cpp:150-156, `SetDbLength` of 0).
             dbsize: self.dbsize.unwrap_or(0),
             searchsp: self.searchsp,
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:922-923
-            // `-searchsp` sets OLD_FSC (blast_args.cpp:303-307); every app reads the variable.
-            old_fsc: crate::report::archive::read::import::ImportRun::old_fsc(
-                self.import.as_ref(),
-                self.searchsp,
-            ),
+            old_fsc,
             task: self.task.clone(),
             evalue: options.evalue,
             threshold: options.threshold,
@@ -1330,7 +1455,9 @@ impl BlastpArgs {
             // (rpsblast_app.cpp:187 sets the line length only, as psiblast_app.cpp does.)
             sort: match self.app {
                 BlastpApp::Blastp => self.formatting.report_sort(),
-                BlastpApp::Psiblast | BlastpApp::Rpsblast => Default::default(),
+                BlastpApp::Psiblast | BlastpApp::Deltablast | BlastpApp::Rpsblast => {
+                    Default::default()
+                }
             },
             // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:317-318
             max_hsps_per_subject: self.max_hsps_per_subject.unwrap_or(0),
@@ -1396,11 +1523,20 @@ impl BlastpArgs {
             psi_search,
             rps_search: self.rps.clone().map(std::sync::Arc::new),
             psi_rounds,
+            delta: self.delta.clone().map(|options| {
+                std::sync::Arc::new(super::blast_engine::DeltaRun::new(
+                    options,
+                    self.lcase_masking,
+                    old_fsc,
+                ))
+            }),
             phi,
             app: self.app,
             inclusion_ethresh: self
                 .inclusion_ethresh
                 .unwrap_or(super::blast_engine::PSI_INCLUSION_ETHRESH),
+            whole_subject_set: None,
+            domain_formatter: None,
             traceback_hitlist: 0,
             subject_taxdb_found: false,
             subject_taxdb: None,

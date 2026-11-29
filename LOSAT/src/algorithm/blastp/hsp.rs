@@ -38,6 +38,12 @@ pub(crate) struct BlastpHsp {
     /// statistics) or 2 (compositional matrix adjustment), set from the redone
     /// alignment's matrix adjustment rule (`kappa.rs`).
     pub comp_adjustment_method: u8,
+    /// Whether this HSP's Seq-align ends (`q_start - 1`/`s_start - 1` plus `gap_info`) can differ
+    /// from `(q_end, s_end)`. True only for a PHI-BLAST HSP from a merged long subject whose
+    /// pattern starts came from another occurrence (`phi_hooks::phi_final_hsp`), so non-PHI HSPs
+    /// skip scanning `gap_info` in [`Self::seqalign_ends`]. Fits in existing struct padding
+    /// (struct stays 168 bytes).
+    pub(crate) seqalign_ends_from_ops: bool,
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:135-138
     /// The size of the HSP's linked set with sum statistics (psiblast's `-sum_stats true`,
     /// `core::link_hsps`), 1 otherwise; above 1 the report shows it in parentheses after `Expect`.
@@ -70,6 +76,30 @@ impl PhiOccurrenceIndex {
     pub(crate) fn index(self) -> usize {
         self.0
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:168-246
+/// The 0-based ends (exclusive) that the edit script `ops` reaches from the 0-based starts
+/// `q_offset` and `s_offset`: `Sub` and `Ins` take query letters, `Sub` and `Del` subject letters
+/// (`BlastpHsp::seqalign_ends`).
+#[inline]
+pub(crate) fn edit_script_ends(
+    q_offset: usize,
+    s_offset: usize,
+    ops: &[GapEditOp],
+) -> (usize, usize) {
+    let (mut q, mut s) = (q_offset, s_offset);
+    for op in ops {
+        match *op {
+            GapEditOp::Sub(n) => {
+                q += n as usize;
+                s += n as usize;
+            }
+            GapEditOp::Ins(n) => q += n as usize,
+            GapEditOp::Del(n) => s += n as usize,
+        }
+    }
+    (q, s)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1464-1537
@@ -133,9 +163,11 @@ impl BlastpHsp {
     /// - `BlastpHsp::into_hit` does not copy `subject_frame`.
     /// - `kappa`, `x_redo_par`, `query_split`, ordinary `traceback`, and the merge of a hard-masked
     ///   sequence's chunks (`ChunkMergeHsp::merge_subject_frame` in `db_masked.rs`; psiblast takes
-    ///   no `-db_hard_mask`, and PHI-BLAST refuses a subject longer than `MAX_DBSEQ_LEN`) never run
-    ///   on PHI-BLAST lists, and [`Self::take_phi_occurrence`] resets `subject_frame` back to `0` in
-    ///   `split_occurrences` before any reporting runs.
+    ///   no `-db_hard_mask`, and PHI-BLAST merges long-subject parts in
+    ///   `phi_hooks::long_subject_prelim` on preliminary HSPs before `with_phi_occurrence`, never
+    ///   passing through `ChunkMergeHsp::merge_subject_frame`) never run on PHI-BLAST lists, and
+    ///   [`Self::take_phi_occurrence`] resets `subject_frame` back to `0` in `split_occurrences`
+    ///   before any reporting runs.
     #[inline]
     pub(crate) fn with_phi_occurrence(mut self, occurrence: PhiOccurrenceIndex) -> Self {
         self.subject_frame = (occurrence.0 + 1) as i32;
@@ -159,6 +191,37 @@ impl BlastpHsp {
     #[inline]
     pub(crate) fn gap_letters(&self) -> usize {
         usize::try_from(self.length as i64 - self.num_ident as i64 - self.mismatch).unwrap_or(0)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:168-246
+    /// The ends (1-based, inclusive) of the HSP's Seq-align, which every report prints: its
+    /// starts plus the letters of its edit script (`Sub` and `Ins` on the query, `Sub` and `Del`
+    /// on the subject), or its own ends without one (blastx's `Hsp::seqalign_ends`). Every step on
+    /// the HSP reads its own ends (`q_end`, `s_end`: the sorts, culling, `-qcov_hsp_perc`, and
+    /// `qcovhsp`, NCBI's `hsp_percent_coverage` of the BlastHSP). The two differ only for a
+    /// PHI-BLAST HSP that the merge of a long subject's parts gave the pattern starts of another
+    /// query occurrence (`phi_hooks::long_subject_prelim`): its pattern region's operations read
+    /// other letters than its own occurrence's length, so its Seq-align ends before or after its
+    /// own ends, past the end of the query too (shown as gaps, `alignment::sequence_letter`).
+    #[inline(always)]
+    pub(crate) fn seqalign_ends(&self) -> (usize, usize) {
+        if self.seqalign_ends_from_ops {
+            return self.seqalign_ends_from_edit_script();
+        }
+        (self.q_end, self.s_end)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn seqalign_ends_from_edit_script(&self) -> (usize, usize) {
+        match self.gap_info.as_deref() {
+            Some(ops) if !ops.is_empty() => edit_script_ends(
+                self.q_start.saturating_sub(1),
+                self.s_start.saturating_sub(1),
+                ops,
+            ),
+            _ => (self.q_end, self.s_end),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
@@ -210,21 +273,24 @@ impl BlastpHsp {
             gap_info,
             num_positives,
             comp_adjustment_method: 0,
+            seqalign_ends_from_ops: false,
             num: 1,
         }
     }
 
     // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
+    /// The reports' hit of the HSP: its Seq-align's ends (`seqalign_ends`).
     pub(crate) fn into_hit(self) -> Hit {
+        let (q_end, s_end) = self.seqalign_ends();
         Hit {
             identity: self.identity,
             length: self.length,
             mismatch: self.mismatch,
             gapopen: self.gapopen,
             q_start: self.q_start,
-            q_end: self.q_end,
+            q_end,
             s_start: self.s_start,
-            s_end: self.s_end,
+            s_end,
             e_value: self.e_value,
             bit_score: self.bit_score,
             num_ident: self.num_ident,

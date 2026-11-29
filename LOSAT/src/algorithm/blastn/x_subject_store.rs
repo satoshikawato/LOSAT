@@ -35,6 +35,10 @@ pub(crate) struct SubjectLetters<'a> {
     /// The letters of every record, packed (the records keep none): EXPERIMENT (LOSAT_X_BNSTORE)
     /// for a subject set, and a database's reported sequences.
     stores: Option<&'a [PackedNucleotide]>,
+    /// The records whose letters are another sequence's, whose record the writers write for a
+    /// reported database sequence (`database::ReportedSubjects::held`, ascending; line DBID
+    /// hr-2): its ranges may pass that sequence's end (`pairwise::context_rows_into`).
+    held: &'a [u32],
 }
 
 impl<'a> SubjectLetters<'a> {
@@ -44,7 +48,21 @@ impl<'a> SubjectLetters<'a> {
         if let Some(stores) = stores {
             assert_eq!(records.len(), stores.len(), "one packed subject per record");
         }
-        Self { records, stores }
+        Self {
+            records,
+            stores,
+            held: &[],
+        }
+    }
+
+    /// These letters, where those of the records `held` (ascending) are another sequence's.
+    pub(crate) fn with_held(self, held: &'a [u32]) -> Self {
+        Self { held, ..self }
+    }
+
+    /// Whether the letters of subject `index` are another sequence's (`with_held`).
+    pub(crate) fn held(&self, index: usize) -> bool {
+        u32::try_from(index).is_ok_and(|index| self.held.binary_search(&index).is_ok())
     }
 
     /// The records.

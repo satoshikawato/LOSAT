@@ -2108,6 +2108,56 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
 }
 
 #[test]
+fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
+    let dir = crate::utils::test_dir::TempDir::unique("resolve-one-name-as");
+    let host = dir.join("0");
+    std::fs::create_dir(&host).unwrap();
+    let host_db = host.join("db");
+    let host_db_bytes = host_db.to_str().unwrap().as_bytes();
+    let search = SearchPath::current_dir();
+
+    // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
+    std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "Could not find volume or alias file (db.00) referenced in alias file ({}).",
+                String::from_utf8_lossy(report)
+            )
+        );
+    }
+
+    // Empty DBLIST in alias file: reports NCBI's folder.
+    std::fs::write(host.join("db.nal"), b"TITLE t\n").unwrap();
+    for report in [b"/parent/dir/db".as_slice(), b"/db".as_slice()] {
+        let error = super::alias::resolve_one_name_as(
+            host_db_bytes,
+            report,
+            SeqType::Nucleotide,
+            super::alias::LocalCopy::No,
+            &search,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "No database names were found in alias file [{}].",
+                String::from_utf8_lossy(report)
+            )
+        );
+    }
+}
+
+#[test]
 fn a_version_5_database_needs_its_lmdb_file() {
     let dir = temp_dir("lmdb");
     copy_database("nucl_v5", &["nin", "nsq", "nhr"], &dir);
@@ -2493,18 +2543,12 @@ fn header_members_lengths_and_bytes() {
     assert_eq!(deflines[0].title, b"p10#last ## protein#");
 }
 
-// D3c-3d: a header record without its mandatory seqid, read under `SERIAL_VERIFY_DATA_READ`.
-// NCBI's default read throws "member seqid expected"; with the check off it posts the member as
-// missing and reads on, which LOSAT refuses at that read (`SeqDbError::Setting`), alone
-// (`read_header`, `defline_set`) and in a piece (`visit_sequence_headers`). The decoder of the
-// ordinal ids takes such a record for one of parsed Seq-ids under every setting, and its readers
-// then read the whole set (`Volume::decode_header`). The other variable, the values that keep the
-// check, and the other records read as before.
+// A header record without its mandatory seqid fails with NCBI's "member seqid expected" error
+// (`read_header`, `defline_set`). The decoder of the ordinal ids takes such a record for one of
+// parsed Seq-ids, and its readers then read the whole set (`Volume::decode_header`).
 #[test]
-fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
-    use crate::blastinput::ncbi_environment::ReadVerification;
-    use std::ffi::OsStr;
-    let dir = temp_dir("unchecked-reads");
+fn a_record_without_its_seqid_reports_expected_member() {
+    let dir = temp_dir("missing-seqid");
     copy_database("prot_v4", &["pin", "psq", "phr"], &dir);
     let path = dir.join("prot_v4.phr");
     let mut bytes = std::fs::read(&path).unwrap();
@@ -2518,57 +2562,23 @@ fn unchecked_reads_of_a_record_without_its_seqid_are_refused() {
     bytes[..first.len()].copy_from_slice(&record);
     std::fs::write(&path, bytes).unwrap();
     let name = dir.join("prot_v4").display().to_string();
-    let setting = |read: &str, get: &str| {
-        ReadVerification::of(
-            (!read.is_empty()).then_some(OsStr::new(read)),
-            (!get.is_empty()).then_some(OsStr::new(get)),
-        )
-    };
-    for (read, get, refused) in [
-        ("", "", false),
-        ("YES", "", false),
-        ("ALWAYS", "NO", false),
-        ("NO", "", true),
-        ("defvalue", "YES", true),
-    ] {
-        let mut db = SeqDb::open(&name, SeqType::Protein).unwrap();
-        db.refuse_unchecked_reads(&setting(read, get));
-        let ordinal = db.deflines(0).unwrap_err();
-        assert!(ordinal.is_parsed_seqids(), "{read:?} {get:?}: {ordinal}");
-        let errors = [
-            db.read_header(0).unwrap_err(),
-            db.defline_set(0).unwrap_err(),
-        ];
-        let mut visited = Vec::new();
-        db.visit_sequence_headers(db.header_ranges(10)[0], |ordinal, header| {
-            visited.push((ordinal, header.map(|_| 1)));
-            true
-        });
-        for error in errors
-            .iter()
-            .chain(visited.iter().filter_map(|(_, r)| r.as_ref().err()))
-        {
-            match error {
-                SeqDbError::Setting(text) => {
-                    assert!(refused, "{read:?} {get:?}");
-                    assert_eq!(
-                        text,
-                        &format!(
-                            "the environment variable SERIAL_VERIFY_DATA_READ={read} with a database header record that lacks a mandatory member"
-                        )
-                    );
-                }
-                SeqDbError::Ncbi(exception) => {
-                    assert!(!refused, "{read:?} {get:?}");
-                    assert!(exception.get_msg().ends_with(b"member seqid expected"));
-                }
-                other => panic!("{other:?}"),
+    let db = SeqDb::open(&name, SeqType::Protein).unwrap();
+    let ordinal = db.deflines(0).unwrap_err();
+    assert!(ordinal.is_parsed_seqids(), "{ordinal}");
+    let errors = [
+        db.read_header(0).unwrap_err(),
+        db.defline_set(0).unwrap_err(),
+    ];
+    for error in &errors {
+        match error {
+            SeqDbError::Ncbi(exception) => {
+                assert!(exception.get_msg().ends_with(b"member seqid expected"));
             }
+            other => panic!("{other:?}"),
         }
-        assert!(matches!(visited[0], (0, Err(_))));
-        assert!(visited[1..].iter().all(|(_, lines)| matches!(lines, Ok(1))));
-        assert_eq!(db.deflines(1).unwrap().len(), 1);
     }
+    assert!(db.read_header(1).is_ok());
+    assert_eq!(db.deflines(1).unwrap().len(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

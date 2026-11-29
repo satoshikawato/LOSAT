@@ -305,7 +305,7 @@ fn subject_values<'a>(
         ShownSubjects::Database { reported, .. } => {
             // A subject whose load throws where the query's batch has its prefetch off
             // (`report::db_subject::HitLoads::thrown`): NCBI reads none of its own values.
-            if let (Some(exception), Some(subject)) =
+            if let (Some(exception), Some(parsed)) =
                 (reported.loads().thrown(oid), reported.parsed_subject(oid))
             {
                 return SubjectValues {
@@ -315,9 +315,9 @@ fn subject_values<'a>(
                     gi: 0,
                     all_ids: std::borrow::Cow::Borrowed(&[]),
                     titles: None,
-                    length: 0,
+                    length: parsed.thrown_length(subject.placement().length),
                     taxonomy: no_taxonomy,
-                    failed: Some(FailedValues::thrown(subject, exception)),
+                    failed: Some(FailedValues::thrown(parsed, exception)),
                 };
             }
             // No ids where the lookup fails (`ReportedSubjects::tabular_ids`).
@@ -342,7 +342,10 @@ fn subject_values<'a>(
                         .get(oid)
                         .map_or(&[][..], |title| title)],
                 }),
-                length: subject.placement().length,
+                // `GetSequenceLength`'s, by the Seq-align id.
+                length: parsed.map_or(subject.placement().length, |parsed| {
+                    parsed.read_length(subject.placement().length)
+                }),
                 taxonomy: reported.tabular_taxonomy(oid).unwrap_or(no_taxonomy),
                 // No ids: `GetSeqIdList` throws, for the general id of a sequence without
                 // parsed Seq-ids (`TabularSubjectId::Unknown`) in `SetSubjectId` and
@@ -446,7 +449,7 @@ pub(super) fn write_blastx_tabular(
             // asks for a plural name of the taxonomy database that it cannot find
             // (tabular.cpp:139-158, `x_CheckTaxDB`).
             write_taxdb_warning(
-                options.app_name,
+                options.app_name(),
                 spec,
                 options.taxdb_found,
                 &mut *writer,
@@ -708,7 +711,9 @@ pub(super) fn write_blastx_tabular(
                             // does not map (`empty_rows::refuse_mapped_without_scores`).
                             let Some(MappedRows::Letters(mapped)) = &mapped else {
                                 return Err(EmptyRowsRefusal(
-                                    super::empty_rows::UNPORTED_SUBJECT_ALL_EMPTY.to_string(),
+                                    super::empty_rows::unported_subject_all_empty(
+                                        options.app.name(),
+                                    ),
                                 )
                                 .into());
                             };
@@ -720,7 +725,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: mapped.q_end,
                                 s_start: mapped.s_start,
                                 s_end: mapped.s_end,
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: mapped.length(),
@@ -745,7 +752,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: 0,
                                 s_start: 0,
                                 s_end: 0,
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: 0,
@@ -790,7 +799,9 @@ pub(super) fn write_blastx_tabular(
                                 q_end: i64::from(a.qend),
                                 s_start: i64::from(a.sstart),
                                 s_end: i64::from(a.send),
-                                evalue,
+                                evalue: crate::report::serial::seqalign::seqalign_evalue_read(
+                                    evalue,
+                                ),
                                 bit_score,
                                 score,
                                 length: a.qseq.len(),
@@ -843,7 +854,7 @@ pub(super) fn write_blastx_tabular(
                                     stop.subject,
                                     stop.lineless,
                                 ),
-                                options.program().upper,
+                                options.program().refusal,
                                 || {
                                     if let Some(reads) = reads.as_mut() {
                                         reads.end_run();
@@ -894,7 +905,7 @@ fn write_blastx_tax_report(
     batches: &[BatchResults],
 ) -> Result<()> {
     use crate::report::tax_report::{report_batch, TaxHsp, TaxPlain, TaxQuery};
-    let program = options.program().upper;
+    let program = options.program().refusal;
     let titles: Vec<Vec<u8>> = batches
         .iter()
         .flat_map(|batch| {
@@ -970,7 +981,7 @@ fn write_blastx_tax_report(
     let subject_names = options
         .subject_taxdb
         .as_ref()
-        .map(|taxdb| taxdb.report_names(options.app_name));
+        .map(|taxdb| taxdb.report_names(options.app_name()));
     let names = match shown {
         ShownSubjects::Database { reported, .. } => reported.tabular_names(),
         ShownSubjects::Fasta { .. } => subject_names.as_ref(),
@@ -997,7 +1008,7 @@ fn write_blastx_tax_report(
         loads,
         names,
         program,
-        options.app_name,
+        options.app_name(),
         options.is_html,
         Some(&seen),
     )?;

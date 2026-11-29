@@ -97,11 +97,11 @@ impl std::error::Error for XmlRefusal {}
 impl XmlRefusal {
     /// The error of the taxonomy lookups of outfmt 15 and 16 (`ReportedSubjects::for_batch`): a
     /// [`TaxonomyRefusal`] becomes a refusal that carries its message (it drops what the run
-    /// holds); any other error, such as a header or taxonomy file that cannot be read, is
-    /// returned as it is, so that the run writes what it holds, as NCBI writes what it has
-    /// before a reader error.
+    /// holds), but one where NCBI crashes (`TaxonomyRefusal::fails_its_batch`); any other error,
+    /// such as a header or taxonomy file that cannot be read, is returned as it is, so that the
+    /// run writes what it holds, as NCBI writes what it has before a reader error.
     pub(super) fn of_taxonomy(error: anyhow::Error) -> anyhow::Error {
-        if error.is::<TaxonomyRefusal>() {
+        if error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(&error) {
             XmlRefusal(format!("{error:#}")).into()
         } else {
             error
@@ -128,14 +128,16 @@ impl XmlRefusal {
 /// JSON document drops what it holds, so that the refusal follows no byte: a title NCBI crashes
 /// on (`XmlRefusal`), the database counts of the reports that NCBI's sums overflow
 /// (`ReportSumRefusal`), a reported database sequence with parsed Seq-ids
-/// (`ParsedRefusal`), or a taxonomy database name or record (`TaxonomyRefusal`). After any other
-/// error the run writes what it holds, the bytes of the batches before it, as the run without a
-/// hold does (the command line's `HeldOutput`; a library call's `HeldFormats`).
+/// (`ParsedRefusal`), or a taxonomy database name or record (`TaxonomyRefusal`), but a lookup
+/// where NCBI crashes, which fails its batch after the reports of the batches before
+/// (`TaxonomyRefusal::fails_its_batch`, line DBID rf-1). After any other error the run writes
+/// what it holds, the bytes of the batches before it, as the run without a hold does (the
+/// command line's `HeldOutput`; a library call's `HeldFormats`).
 pub(super) fn drops_held_document(error: &anyhow::Error) -> bool {
     error.is::<XmlRefusal>()
         || error.is::<crate::algorithm::common::database::ReportSumRefusal>()
         || error.is::<crate::algorithm::common::database::ParsedRefusal>()
-        || error.is::<TaxonomyRefusal>()
+        || (error.is::<TaxonomyRefusal>() && !TaxonomyRefusal::fails_its_batch(error))
 }
 
 fn refuse(refusal: names::Refusal, what: &str) -> anyhow::Error {
@@ -600,6 +602,14 @@ impl HeldOutput {
         state.drain_stderr_on_discard();
     }
 
+    /// Writes what the run held when it ends with an error (`HeldState::write_unless_discarded`),
+    /// before the run's search strategy ends (`strategy::end_run`, which drops the requests that
+    /// no post released): NCBI wrote the requests of the batches whose posts are queued here
+    /// (`push_posts`) before the error.
+    pub(super) fn end_with_error(&self) {
+        self.0.borrow_mut().write_unless_discarded();
+    }
+
     /// Writes what is held and passes the bytes on again: the side files first (in order), then
     /// the master file. A side file that cannot be opened stops the run there, as NCBI's does
     /// (`Cannot open output file`, exit status 1): the side files before it stay and the master
@@ -690,8 +700,12 @@ impl crate::report::ostream::ReportWrite for HeldOutput {
     }
 }
 
-impl Drop for HeldState {
-    fn drop(&mut self) {
+impl HeldState {
+    /// Writes what is held, with the texts and the search strategy posts queued with it, unless
+    /// the run dropped it (`HeldOutput::discard`): a run that ends with any other error leaves the
+    /// bytes of the batches before it, as NCBI's run does. A failure to write is the report
+    /// stream's own (`ReportStream::finish`).
+    fn write_unless_discarded(&mut self) {
         let texts = self
             .stderr
             .as_ref()
@@ -699,6 +713,12 @@ impl Drop for HeldState {
         if !self.discarded && (!self.held.is_empty() || texts) {
             let _ = self.write_held();
         }
+    }
+}
+
+impl Drop for HeldState {
+    fn drop(&mut self) {
+        self.write_unless_discarded();
     }
 }
 
@@ -1123,6 +1143,10 @@ pub(super) struct QueryScan {
     /// Under `-parse_deflines`, the scopes of the queries read, in the search's batches
     /// (`prescan_queries`; `QueryScopes::read_ahead`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopes>,
+    /// The queries of the batches read (every query of the run where the read ends at the end of
+    /// the file): with outfmt 5 NCBI's scope keeps their generated ids `Query_1` to `Query_N` for
+    /// the run (`native::reported_batch`, line RG item X7-1).
+    pub queries: usize,
 }
 
 /// Reads the query file once before the search (`scan_queries`), with the search's reader
@@ -1311,6 +1335,7 @@ pub(super) fn scan_queries(
         Ok(())
     });
     scan.query_scopes = query_scopes.map(|scopes| scopes.read_ahead(refusals));
+    scan.queries = written;
     match scanned {
         Err(error) if error.is::<XmlRefusal>() => Err(error),
         // The end of the queries: the epilog writes the held report.
@@ -1553,12 +1578,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
         ShownSubjects::Database { reported, .. } => reported.loads(),
         ShownSubjects::Fasta { .. } => &every_loaded,
     };
-    // RPSTBLASTN: an entry of the profile database whose Seq-align id is the generated id
-    // (`lcl|Query_N`) of a query of the batch that reports it is that query for NCBI's scope: its
-    // Seq-align conversion raises an exception after half a document. Refused before the reports
-    // (PS15a-1, followup `rps_lcl_query_title.md`), as rpsblast's XML is
-    // (`report::rps_generated_scopes`, `common::database::refuse_generated_query_id`).
-    let generated_scopes = super::report::rps_generated_scopes(options, queries, shown, batches);
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:708-711
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2362
     // Every document writes the lists of each query that the cut to the hit list size keeps
@@ -1571,17 +1590,6 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                 break 'batches;
             }
             let lists = batch.shown_lists(qidx, options);
-            if let Some(scopes) = &generated_scopes {
-                super::report::refuse_rps_generated_ids(
-                    scopes,
-                    shown,
-                    lists,
-                    batch.query_ordinal + qidx,
-                    options,
-                    |_, _| true,
-                    crate::algorithm::common::database::XML_EFFECT,
-                )?;
-            }
             let query = &queries[batch.query_ordinal + qidx];
             let has_hits = lists.iter().any(|list| reported(list, options.gapped));
             texts.push(query_text(

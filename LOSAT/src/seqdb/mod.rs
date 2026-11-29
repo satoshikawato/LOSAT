@@ -290,6 +290,12 @@ pub enum SeqDbError {
     /// writer's catch of any exception, `writedb::alias_file`) takes it for NCBI's failure
     /// ([`SeqDbError::ncbi_throws`]).
     NcbiThrows { path: PathBuf, message: String },
+    /// A lookup that reads a record of an empty `taxdb.btd` (`taxdb::TaxDb::lookup`), which NCBI
+    /// BLAST+ maps as a null pointer and crashes reading: LOSAT's refusal in the words of an
+    /// `Unsupported` database. The variant, not the text, says that NCBI crashes there, so that a
+    /// search program refuses the lookup of a query batch's loads where NCBI's run ends, after
+    /// the reports of the batches before (`algorithm::common::database::batch_loads_error`).
+    TaxdbNullMap { path: PathBuf, message: String },
     /// A `CSeqDBException` of the code `eMemoryMappingFailure` whose message is NCBI's (an OID
     /// list file of an alias file's `OIDLIST` that is not a file, `oid_list::OidListError`; the
     /// GI-mask data file of a volume that is not found, `gi_mask::GiMaskFiles::open`): a
@@ -320,11 +326,6 @@ pub enum SeqDbError {
         reason: String,
         exception: Box<crate::ncbi_exception::NcbiException>,
     },
-    /// A header record that fails a check of NCBI's reader that the run's settings turn off,
-    /// after which NCBI reads on (`SeqDb::refuse_unchecked_reads`): what LOSAT refuses, a noun
-    /// phrase (`ReadVerification::refused`), which the program's refusal names
-    /// (`algorithm::common::database::losat_reader_error`).
-    Setting(String),
 }
 
 impl std::fmt::Display for SeqDbError {
@@ -334,7 +335,6 @@ impl std::fmt::Display for SeqDbError {
                 f.write_str(&String::from_utf8_lossy(message))
             }
             SeqDbError::Range(message) | SeqDbError::Internal(message) => f.write_str(message),
-            SeqDbError::Setting(refused) => write!(f, "{refused} is not supported by LOSAT"),
             SeqDbError::Open { path, source } | SeqDbError::Io { path, source } => {
                 write!(f, "{}: {}", path.display(), source)
             }
@@ -348,6 +348,7 @@ impl std::fmt::Display for SeqDbError {
                 write!(f, "{}: {MIXED_VERSIONS}", path.display())
             }
             SeqDbError::Unsupported { path, message }
+            | SeqDbError::TaxdbNullMap { path, message }
             | SeqDbError::NcbiThrows { path, message } => {
                 if path.as_os_str().is_empty() {
                     write!(f, "unsupported database: {message}")
@@ -376,6 +377,103 @@ impl std::fmt::Display for SeqDbError {
 pub const NCBI_CRASHES_ON_IT: &str = "(NCBI crashes on it)";
 
 impl SeqDbError {
+    /// Replaces the host folder prefix `host` with NCBI's database folder prefix `shown` in any
+    /// path or diagnostic text carried by this error (used when locating a host-placed database in
+    /// LOSAT Web so diagnostics name NCBI's `m_OutputDbName` folder rather than `/outside/N/`).
+    pub(super) fn replace_path_prefix(self, host: &[u8], shown: &[u8]) -> Self {
+        if host.is_empty() || host == shown {
+            return self;
+        }
+        let map_path = |path: PathBuf| -> PathBuf {
+            let bytes = crate::utils::os_bytes::path_bytes(&path);
+            match bytes.strip_prefix(host) {
+                Some(rest) => path_from_bytes([shown, rest].concat()),
+                None => path,
+            }
+        };
+        let map_bytes = |text: Vec<u8>| -> Vec<u8> {
+            let mut out = Vec::with_capacity(text.len());
+            let mut i = 0;
+            while i < text.len() {
+                if text[i..].starts_with(host) {
+                    out.extend_from_slice(shown);
+                    i += host.len();
+                } else {
+                    out.push(text[i]);
+                    i += 1;
+                }
+            }
+            out
+        };
+        match self {
+            SeqDbError::NotFound(message) => SeqDbError::NotFound(map_bytes(message)),
+            SeqDbError::MemoryMap(message) => SeqDbError::MemoryMap(map_bytes(message)),
+            SeqDbError::Open { path, source } => SeqDbError::Open {
+                path: map_path(path),
+                source,
+            },
+            SeqDbError::Io { path, source } => SeqDbError::Io {
+                path: map_path(path),
+                source,
+            },
+            SeqDbError::Map { path, len, source } => SeqDbError::Map {
+                path: map_path(path),
+                len,
+                source,
+            },
+            SeqDbError::Read { path, source } => SeqDbError::Read {
+                path: map_path(path),
+                source,
+            },
+            SeqDbError::Format { path, message } => SeqDbError::Format {
+                path: map_path(path),
+                message,
+            },
+            SeqDbError::MixedVersions {
+                path,
+                version4_after_version5,
+            } => SeqDbError::MixedVersions {
+                path: map_path(path),
+                version4_after_version5,
+            },
+            SeqDbError::Integrity {
+                path,
+                message,
+                assert,
+            } => SeqDbError::Integrity {
+                path: map_path(path),
+                message,
+                assert,
+            },
+            SeqDbError::Unsupported { path, message } => SeqDbError::Unsupported {
+                path: map_path(path),
+                message,
+            },
+            SeqDbError::NcbiThrows { path, message } => SeqDbError::NcbiThrows {
+                path: map_path(path),
+                message,
+            },
+            SeqDbError::NcbiCrashes { path, message } => SeqDbError::NcbiCrashes {
+                path: map_path(path),
+                message,
+            },
+            SeqDbError::TaxdbThrows {
+                path,
+                reason,
+                exception,
+            } => SeqDbError::TaxdbThrows {
+                path: map_path(path),
+                reason,
+                exception,
+            },
+            SeqDbError::TaxdbNullMap { path, message } => SeqDbError::TaxdbNullMap {
+                path: map_path(path),
+                message,
+            },
+            other @ (SeqDbError::Range(_) | SeqDbError::Internal(_) | SeqDbError::Ncbi(_)) => other,
+        }
+    }
+
     /// A copy of the error, met again later (`oid_list::OidListError::Reader`): the system's
     /// error of an I/O failure is copied as its code, else as its kind and text.
     pub(super) fn duplicate(&self) -> SeqDbError {
@@ -431,13 +529,16 @@ impl SeqDbError {
                 path: path.clone(),
                 message: message.clone(),
             },
+            SeqDbError::TaxdbNullMap { path, message } => SeqDbError::TaxdbNullMap {
+                path: path.clone(),
+                message: message.clone(),
+            },
             SeqDbError::NcbiThrows { path, message } => SeqDbError::NcbiThrows {
                 path: path.clone(),
                 message: message.clone(),
             },
             SeqDbError::Range(message) => SeqDbError::Range(message.clone()),
             SeqDbError::Internal(message) => SeqDbError::Internal(message.clone()),
-            SeqDbError::Setting(refused) => SeqDbError::Setting(refused.clone()),
             SeqDbError::Ncbi(exception) => SeqDbError::Ncbi(exception.clone()),
             SeqDbError::TaxdbThrows {
                 path,
@@ -636,13 +737,13 @@ impl SeqDbError {
             | SeqDbError::Read { .. }
             | SeqDbError::Integrity { .. }
             | SeqDbError::Unsupported { .. }
+            | SeqDbError::TaxdbNullMap { .. }
             | SeqDbError::NcbiCrashes { .. }
             | SeqDbError::NcbiThrows { .. }
             | SeqDbError::Range(_)
             | SeqDbError::Internal(_)
             | SeqDbError::Ncbi(_)
-            | SeqDbError::TaxdbThrows { .. }
-            | SeqDbError::Setting(_) => None,
+            | SeqDbError::TaxdbThrows { .. } => None,
         }
     }
 
@@ -1048,6 +1149,20 @@ impl SeqDbError {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1352-1355
+/// The message of the `CSeqDBException` that `CSeqDBVol::GetBioseq` throws where no definition
+/// line of the OID holds an id that matches the target Seq-id (`blastdbcmd -target_only`, the
+/// data loader's Bioseq of a search's subject, `report::db_subject::ParsedSubject::
+/// bioseq_load_throws`), at [`GET_BIOSEQ_SITE`].
+pub(crate) const NO_TARGET_IN_HEADERS: &str = "Error: oid headers do not contain target gi/seq_id.";
+
+/// The place of the throw of [`NO_TARGET_IN_HEADERS`].
+pub(crate) const GET_BIOSEQ_SITE: ThrowSite = seqdb_site(
+    "src/objtools/blast/seqdb_reader/seqdbvol.cpp",
+    1353,
+    "BLASTDB::ncbi::CSeqDBVol::GetBioseq",
+);
+
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:167-172
 /// The place of NCBI's throw where its lookup of a Seq-align id fails with the message `message`
 /// (a text of `report::db_subject::LookupFailure::ncbi_message`), for the texts that NCBI's
@@ -1301,6 +1416,9 @@ pub struct SeqDb {
     /// totals without a list (`oid_list_fails_scan`): the reports' database, opened again without
     /// the list, meets it (`SeqDb::read_name_records`).
     unlisted_oid_list_error: Option<oid_list::OidListError>,
+    /// Whether the volumes' reads meet `oid_list_error` (a search's database,
+    /// `SeqDb::fail_search_reads_with_oid_list`): each change of it is given to them.
+    search_reads_meet_oid_list: bool,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
     filter: Option<Box<filter::OidFilter>>,
@@ -1818,18 +1936,31 @@ impl SeqDb {
     /// files' `TITLE`, else the volumes' titles), the date, the volume paths with their totals
     /// and the paths of the alias files (`FindVolumePaths` with `paths`, `alias` and true).
     /// `search` is the search path that the message of a database which is not there names; only
-    /// `name` itself is looked for.
+    /// `name` itself is looked for, while `report_name` is the database name named in NCBI's
+    /// not-found diagnostic (NCBI's `m_OutputDbName` when files are placed at a host folder).
     pub(crate) fn locate_one_name_metadata(
         name: &[u8],
+        report_name: &[u8],
         seqtype: SeqType,
         search: &SearchPath,
     ) -> Result<LocatedDatabase, SeqDbError> {
-        let tree = alias::resolve_one_name(name, seqtype, alias::LocalCopy::CurrentDir, search)?;
+        let tree = alias::resolve_one_name_as(
+            name,
+            report_name,
+            seqtype,
+            alias::LocalCopy::CurrentDir,
+            search,
+        )?;
+        let display_dir = alias::host_display_dir(name, report_name);
+        let map_error = |error: SeqDbError| match &display_dir {
+            Some((host, shown)) => error.replace_path_prefix(host, shown),
+            None => error,
+        };
         let mut headers = Vec::with_capacity(tree.volumes.len());
         for volume_name in &tree.volumes {
             let index_path = volume::with_extension(&path_of_bytes(volume_name), seqtype, "in");
-            let file = file::DbFile::open(&index_path)?;
-            headers.push(index::IndexFile::read_mapped_header(&file, seqtype)?);
+            let file = file::DbFile::open(&index_path).map_err(&map_error)?;
+            headers.push(index::IndexFile::read_mapped_header(&file, seqtype).map_err(&map_error)?);
         }
         let bases: Vec<(PathBuf, Option<&[u8]>)> = tree
             .volumes
@@ -1842,7 +1973,7 @@ impl SeqDb {
                 )
             })
             .collect();
-        check_lmdb_names(&bases)?;
+        check_lmdb_names(&bases).map_err(&map_error)?;
         let mut title = Vec::new();
         alias::walk_title(
             &tree.root,
@@ -2006,6 +2137,7 @@ impl SeqDb {
             oid_list_fails_scan: false,
             listed_tree: None,
             unlisted_oid_list_error: None,
+            search_reads_meet_oid_list: false,
             filter: None,
             search_path: None,
             reports_show_gis: false,
@@ -2219,6 +2351,7 @@ impl SeqDb {
             }
             Err(failure) => self.oid_list_error = Some(failure),
         }
+        self.x_give_search_reads_oid_list_error();
         self.listed_tree = Some(tree);
     }
 
@@ -3535,8 +3668,7 @@ impl SeqDb {
 
     /// Notes that a reader read a title that holds a byte outside ' ' ..= '~' (a reported
     /// sequence's, `algorithm::common::database::HeaderReader`; a failed read's,
-    /// `ErrorAfterBatchReports::title_posts`; any sequence's in the check before a search,
-    /// `reports_may_refuse`): the reads of NCBI's cache of header records are modelled from here
+    /// `ErrorAfterBatchReports::title_posts`): the reads of NCBI's cache of header records are modelled from here
     /// on (`read_header_record`).
     #[cold]
     #[inline(never)]
@@ -4016,39 +4148,6 @@ impl SeqDb {
             header_piece_bytes(),
             &mut |oid, taxids| match self.range_ordinal(range, oid) {
                 Some(ordinal) => visit(ordinal, taxids),
-                None => true,
-            },
-        )
-    }
-
-    /// `visit(ordinal, self.read_header(ordinal))` for the sequences of `range` in order until
-    /// `visit` returns false; returns whether every call returned true. The headers of the range
-    /// are read as [`SeqDb::visit_deflines`] reads them (one read of the index file and one read
-    /// of the header file per MiB).
-    pub fn visit_sequence_headers(
-        &self,
-        range: BlockRange,
-        mut visit: impl FnMut(u32, Result<SequenceHeader, SeqDbError>) -> bool,
-    ) -> bool {
-        let Some(vol) = self.volumes.get(range.volume) else {
-            return if range.is_empty() {
-                true
-            } else {
-                visit(range.first_ordinal, Err(volume_range_error(range, self)))
-            };
-        };
-        if self.excludes_all(range) {
-            return true;
-        }
-        vol.visit_sequence_headers(
-            range.first,
-            range.end,
-            header_piece_bytes(),
-            &mut |oid, header| match self.range_ordinal(range, oid) {
-                Some(ordinal) => {
-                    let oid = self.volume_starts[range.volume] + oid;
-                    visit(ordinal, self.sequence_header(range.volume, oid, header))
-                }
                 None => true,
             },
         )

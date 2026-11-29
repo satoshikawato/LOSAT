@@ -5,9 +5,7 @@
   PHI-BLAST of a protein query (`psiblast -phi_pattern`) and `rpsblast`, for both `-db` and
   `-subject` searches, batch archives, and `-max_target_seqs`, `-parse_deflines` and `-out`,
   matching NCBI BLAST+ 2.17.0 bytes, messages and exit statuses (apart from the LOSAT version line
-  and error prefixes). Archives of translated searches (`blastx`, `tblastn`, `tblastx`,
-  `rpstblastn`), queries stored as `seq-loc-list`, and `-subject` with `BL2SEQ_LEGACY` in
-  `-outfmt 7` remain refused by name.
+  and error prefixes).
 - `losat blast_formatter`: in every output format, an archive of `-subject` sequences (without
   `BL2SEQ_LEGACY`) whose subject sequence does not read (more letters declared than held, a protein
   residue outside NCBIstdaa's 28 codes, a sequence coding that does not convert), or reads but

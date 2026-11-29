@@ -7,7 +7,9 @@
 
 mod archive;
 mod archive_out;
+mod formatter_options;
 mod formatting;
+mod pairwise;
 pub(crate) mod refusals;
 mod search_program;
 mod tabular;
@@ -56,14 +58,13 @@ static TOOL: Tool = Tool {
     components: &[],
     help_full: None,
     short_description: None,
-    write_failure: None,
     dry_run: None,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
 /// Runs `blast_formatter` with `words` (the command line after `losat blast_formatter`), after
 /// its application start `start`, on the process's standard streams; the exit status. A negative
-/// status is NCBI's `std::terminate` (`cli::NativeError::ios_failure_abort`, its report already
+/// status is NCBI's `std::terminate` (`report::ostream::ReportStream::finish`, its report already
 /// written): the process aborts, as NCBI's does (SIGABRT).
 pub(crate) fn run(
     words: &[OsString],
@@ -274,8 +275,14 @@ fn rid(args: &Args, diag: &mut Diag) -> i32 {
 /// `CATCH_ALL` of `Run` for `error`: the text of a `NativeError` (made by the shared producers:
 /// `cli::command_line_argument_error`, `blastinput::app::options_error`, `engine_error`) posted
 /// where the diagnostics go (`-logfile`), and its exit status; any other error is LOSAT's refusal.
+/// A negative status is `std::terminate` (`report::ostream::ReportStream::finish`), whose text the
+/// C++ runtime writes to the standard error itself (`Diag::runtime_text`).
 fn catch_all(diag: &mut Diag, error: anyhow::Error) -> i32 {
     match error.downcast_ref::<NativeError>() {
+        Some(native) if native.exit < 0 => {
+            diag.runtime_text(&native.message);
+            native.exit
+        }
         Some(native) => {
             diag.write_text(&native.message);
             native.exit

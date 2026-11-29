@@ -1,0 +1,185 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "dommain",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 94
+        },
+        {
+          id str "blast_score",
+          value int 94
+        },
+        {
+          id str "e_value",
+          value real { 914598915054321, 10, -27 }
+        },
+        {
+          id str "bit_score",
+          value real { 399065428558342, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 21
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 21
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          local str "Query_1"
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          22
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "deltablast",
+          data int 14
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "dommain",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 88
+        },
+        {
+          id str "blast_score",
+          value int 88
+        },
+        {
+          id str "e_value",
+          value real { 476006750030565, 10, -26 }
+        },
+        {
+          id str "bit_score",
+          value real { 382370639822329, 10, -13 }
+        },
+        {
+          id str "num_ident",
+          value int 21
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 1
+        },
+        {
+          id str "num_positives",
+          value int 21
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 1, 10, 2 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "Query_1",
+          swissprot {
+            name "MAIN1",
+            accession "P00001",
+            release "reviewed",
+            version 1
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          22
+        },
+        strands {
+          unknown,
+          unknown
+        }
+      }
+    }
+  }
+}

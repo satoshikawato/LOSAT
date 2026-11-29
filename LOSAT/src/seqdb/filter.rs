@@ -81,7 +81,7 @@ pub enum DbList {
 /// A warning NCBI writes while it applies the list, to be written as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListWarning {
-    /// `LOG_POST` of `text` as a `Warning` or a line written to `cerr`: the text alone.
+    /// `LOG_POST` of `text` as a `Warning`: the text alone.
     Log(Vec<u8>),
     /// `ERR_POST` of `text` as a `Warning`: with the diagnostic prefix of the program.
     Posted(String),
@@ -1559,31 +1559,29 @@ impl SeqDb {
     // review A of line RG D1b-1).
     /// Makes every read of a sequence fail with the failure of NCBI's build of its OID list
     /// ([`SeqDb::build_oid_list`]), as the reads of a search follow its first request of OIDs:
-    /// the database's opening for a search (`common::database::open_search_database`).
+    /// the database's opening for a search (`common::database::open_search_database`). The
+    /// reads follow the failure as the search's list changes it
+    /// (`SeqDb::x_give_search_reads_oid_list_error`).
     pub fn fail_search_reads_with_oid_list(&mut self) {
-        if let Some(failure) = &self.oid_list_error {
-            for volume in &mut self.volumes {
-                volume.fail_sequence_reads(failure.clone());
-            }
-        }
+        self.search_reads_meet_oid_list = true;
+        self.x_give_search_reads_oid_list_error();
     }
 
-    // NCBI reference (598d8ae6): c++/src/serial/objistr.cpp:1032-1045
-    /// Reads the header records under the run's `SERIAL_VERIFY_DATA_READ` (`setting`): where a
-    /// record fails NCBI's check of a mandatory member (NCBI's exception, `SeqDbError::Ncbi`) and
-    /// the setting turns the check off, NCBI posts the member as missing and reads on, which LOSAT
-    /// refuses at that read (`SeqDbError::Setting`, `ReadVerification::refused`). Every program
-    /// that reads the definition lines of a database calls it after the open.
-    pub fn refuse_unchecked_reads(
-        &mut self,
-        setting: &crate::blastinput::ncbi_environment::ReadVerification,
-    ) {
-        if !setting.turns_read_check_off() {
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbgilistset.cpp:394-466
+    // NCBI builds its OID list once, under the search's list: the alias files' id lists that a
+    // build without the list fails to translate (a GI list over a volume without a GI ISAM) are
+    // not translated under a list without Seq-ids or taxids (an emptied `-seqidlist`), so the
+    // search's reads, also those of its multithreaded scan, meet no failure (NCBI 2.17.0, row
+    // `db.il.bp.gul.sgi.6` of `blastp.il.tsv` at 1, 2 and 4 threads).
+    /// Gives the volumes of a search's database the failure of NCBI's build of its OID list as
+    /// it stands (`oid_list_error`), none where the build succeeds: at the open, and again where
+    /// the search's list translates the alias files' id lists (`SeqDb::translate_alias_lists`).
+    pub(super) fn x_give_search_reads_oid_list_error(&mut self) {
+        if !self.search_reads_meet_oid_list {
             return;
         }
-        let setting = Arc::new(setting.clone());
         for volume in &mut self.volumes {
-            volume.refuse_unchecked_reads(Arc::clone(&setting));
+            volume.set_sequence_read_failure(self.oid_list_error.clone());
         }
     }
 
@@ -2137,7 +2135,7 @@ impl SeqDb {
     /// Whether the database's reads may keep a sequence without any of its lines (a list of any
     /// kind, or the alias files' erasure of model lines): such a sequence is
     /// searched and counts in the statistics, and its hits that reach NCBI's Seq-aligns leave the
-    /// reports there (`keeps_line`, `algorithm::common::database::SeqAligned`).
+    /// reports there (`line_read`, `algorithm::common::database::SeqAligned`).
     pub fn drops_lineless_hits(&self) -> bool {
         self.volumes.iter().any(|volume| volume.filters_lines())
     }
@@ -2165,7 +2163,7 @@ impl SeqDb {
     // protein subject of an ungapped search is fetched by none of them and reaches the
     // Seq-align (`drops_lineless_hits`).
     /// Whether NCBI's fetches with `check_oid_exclusion` exclude the sequences that keep no
-    /// line (`keeps_line`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
+    /// line (`line_read`): the database's rule fills NCBI's `CSeqDBIdSet` (`x_InitIdSet`: a
     /// negative seqid list, a positive GI list, or a negative GI list;
     /// `algorithm::common::database::FetchExcluded`).
     pub fn excludes_lineless_at_fetch(&self) -> bool {
@@ -2174,18 +2172,13 @@ impl SeqDb {
             .any(|volume| volume.has_fetch_exclusion_list())
     }
 
-    /// Whether NCBI turns a hit on `ordinal` into a Seq-align: false where the database's list
-    /// or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but none of its
-    /// definition lines, and where no line it keeps holds a Seq-id (an edited header; the lists
-    /// erase such lines); the reader's error where a tag cannot be read as NCBI's header read
-    /// adjusts it.
-    pub fn keeps_line(&self, ordinal: u32) -> Result<bool, SeqDbError> {
-        self.line_read(ordinal).map(|(kept, _)| kept)
-    }
-
-    /// [`SeqDb::keeps_line`], read as NCBI's `GetSeqIDs` reads the header, with whether the
-    /// record holds a UTF8String where a VisibleString is expected (NCBI's read then posts its
-    /// warning, `Utf8Reads`): false where the volume filters no line, whose walk of the record
+    /// Whether NCBI turns a hit on `ordinal` into a Seq-align (the first answer): false where the
+    /// database's list or its erasure of model lines (`OID_MASK_TYPE`) keeps the sequence but
+    /// none of its definition lines, and where no line it keeps holds a Seq-id (an edited header;
+    /// the lists erase such lines); the reader's error where a tag cannot be read as NCBI's header
+    /// read adjusts it. Read as NCBI's `GetSeqIDs` reads the header, with whether the record holds
+    /// a UTF8String where a VisibleString is expected (the second answer: NCBI's read then posts
+    /// its warning, `Utf8Reads`): false where the volume filters no line, whose walk of the record
     /// reads no string (`Volume::line_read`).
     pub fn line_read(&self, ordinal: u32) -> Result<(bool, bool), SeqDbError> {
         let at = self.find_volume(ordinal)?;
@@ -2202,8 +2195,8 @@ impl SeqDb {
         Some(file.path().to_path_buf())
     }
 
-    /// [`SeqDb::keeps_line`] of the sequence of OID `oid`, included or not (the Seq-aligns of an
-    /// RPS search read their profiles' headers by OID).
+    /// [`SeqDb::line_read`]'s first answer of the sequence of OID `oid`, included or not (the
+    /// Seq-aligns of an RPS search read their profiles' headers by OID).
     pub fn keeps_line_of_oid(&self, oid: u32) -> Result<bool, SeqDbError> {
         let at = self.locate_oid(oid)?;
         self.volumes[at.volume]

@@ -552,12 +552,6 @@ pub(crate) struct ReportedSubjects {
     seen: crate::report::query_bioseq::QueryBioseqs,
     /// The run's searched query of the reader batch's first query (`refuse_ids_of_queries`).
     seen_first: usize,
-    /// Whether `check_handle_loads` checks `ParsedSubject::handle_load_refusal` after
-    /// `refuse_ids_of_queries` (`reports && (reads || prefetched)` in `for_batch`).
-    checks_handle_loads: bool,
-    /// Whether the batch's reports read only through the prefetch (`reports && !reads && prefetched`),
-    /// for `check_handle_loads`'s refusal suffix (`PREFETCH_READS_IT`).
-    handle_loads_prefetch_only: bool,
 }
 
 /// The values of a custom tabular report's fields that read more of the reported sequences than
@@ -593,6 +587,55 @@ impl BatchTitles {
     pub(crate) fn parsed_subjects(&self) -> impl Iterator<Item = &ParsedSubject> {
         self.parsed.values().map(Arc::as_ref)
     }
+}
+
+/// The records of the holders that the reports of the batch `batches` write for its subjects
+/// (`shared::ShownHolders::shown`; `parsed`: the batch's subjects with parsed Seq-ids by ordinal
+/// id, `loads` by ordinal id), by ordinal id; `holder_tables`: what the tables read of a holder
+/// besides its record (`shared::HolderTables`). The reports read the holder's letters
+/// (`read_oid`), on which every table counts its identities (from its rows,
+/// `tabular::write_tabular`), as NCBI.
+fn shown_records(
+    database: &BlastxDatabase,
+    batches: &[BatchResults],
+    parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
+    loads: &HitLoads,
+    holder_tables: shared::HolderTables,
+) -> Result<BTreeMap<usize, crate::report::shown_bioseq::ShownBioseq>> {
+    let mut records = BTreeMap::new();
+    if !loads.writes_any_shown() {
+        return Ok(records);
+    }
+    let holders = shared::ShownHolders::new(
+        &database.db,
+        crate::blastinput::app::Program::Blastx,
+        database.program,
+    );
+    let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
+    for list in batches.iter().flat_map(|batch| &batch.queries).flatten() {
+        let end = ends.entry(list.oid).or_default();
+        for hsp in &list.hsps {
+            *end = (*end).max(usize::try_from(hsp.seqalign_ends().1).unwrap_or(0));
+        }
+    }
+    for (&oid, subject) in parsed {
+        let ordinal = u32::try_from(oid)?;
+        let Some(bioseq) = holders.shown(
+            loads,
+            oid,
+            (ordinal, subject),
+            ends.get(&oid).copied().unwrap_or(0),
+            (holder_tables, false),
+            // The scope's queries are noted after the batch's subjects (`refuse_ids_of_queries`,
+            // which refuses a holder that they find).
+            crate::report::query_bioseq::SeenFrom::default(),
+        )?
+        else {
+            continue;
+        };
+        records.insert(oid, bioseq);
+    }
+    Ok(records)
 }
 
 /// What one query's pairwise report (outfmt 0 to 4) of the hit lists `lists` reads, by the key
@@ -785,7 +828,9 @@ impl ReportedSubjects {
     /// tables' rows, the taxonomy reads and the run's record of the loads, `note_loaded`, take that
     /// one answer), with how a pairwise report reads the subjects (`pairwise_read_order`): the
     /// batch's reports come after the loads of the record (the batches before and the calls
-    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of`).
+    /// before, `TaxdbRun::loads_before`), in the batch's scope (`HitLoads::of`). `holder_tables`:
+    /// what the tables read of a holder besides its record (`shared::HolderTables`), which
+    /// decides whether the reports write the record of a holder (`shown_records`).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn for_batch(
         database: &BlastxDatabase,
@@ -808,6 +853,8 @@ impl ReportedSubjects {
             crate::report::db_subject::FormatThrow,
             Option<crate::report::pairwise::PairwiseReading>,
         ),
+        holder_tables: shared::HolderTables,
+        prefetch_scope: &dyn Fn() -> crate::blastinput::query_batch::QueryScope,
     ) -> Result<Self> {
         let BatchTitles {
             listed,
@@ -815,13 +862,27 @@ impl ReportedSubjects {
             mut sources,
             utf8: _,
         } = titles;
-        // A batch whose prefetch looks up a Seq-align id whose lookup fails on a file stops the
-        // run there (`shared::batch_prefetch`), before any of its reports: none of their checks
-        // and reads is made.
+        // A batch whose prefetch looks up a Seq-align id whose lookup or Bioseq load fails stops
+        // the run there (`shared::batch_prefetch`; the batch's one answer, `shared::batch_stops`,
+        // of the subjects that its prefetch reads, `prefetch_subjects`), before any of its
+        // reports: none of their checks and reads is made.
+        let scope = std::cell::OnceCell::new();
         let reports = !(prefetched
-            && parsed
-                .values()
-                .any(|subject| subject.prefetch_stops().is_some()));
+            && !parsed.is_empty()
+            && shared::batch_stops(
+                &database.db,
+                batches
+                    .iter()
+                    .flat_map(|batch| batch.queries.iter().flatten())
+                    .filter(|list| super::report::reported(list, gapped))
+                    .filter_map(|list| {
+                        Some(shared::PrefetchSubject::unflipped(
+                            u32::try_from(list.oid).ok()?,
+                            parsed.get(&list.oid).map(Arc::as_ref),
+                        ))
+                    }),
+                &shared::PrefetchQueries::new(0, prefetch_scope),
+            ));
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
@@ -940,10 +1001,14 @@ impl ReportedSubjects {
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
         // Seq-align id alone.
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
+        // The holders' records that the reports write for subjects (`shared::ShownHolders`).
+        let shown_records = if reports {
+            shown_records(database, batches, &parsed, &loads, holder_tables)?
+        } else {
+            BTreeMap::new()
+        };
         let mut reported = ReportedSubjects {
             resolves_subjects: reads || prefetched,
-            checks_handle_loads: reports && (reads || prefetched),
-            handle_loads_prefetch_only: reports && !reads && prefetched,
             ..ReportedSubjects::default()
         };
         for (&oid, title) in &listed {
@@ -958,12 +1023,30 @@ impl ReportedSubjects {
                     database.program,
                 )?;
             }
-            if let Some(subject) = parsed.get(&oid) {
+            // The record, letters and title that the reports write: the subject's, or those of
+            // its holder (`shown_records`).
+            let written = parsed.get(&oid).map(|subject| {
+                crate::report::shown_bioseq::Written::of(
+                    shown_records.get(&oid),
+                    (ordinal, subject),
+                    || loads.load(oid),
+                )
+            });
+            let read_oid = written.map_or(oid, |written| written.ordinal as usize);
+            let title = match written {
+                Some(written) if written.held => Arc::from(written.record.first_title()),
+                _ => title,
+            };
+            if let Some(written) = written {
+                let (subject, load) = (written.record, written.load);
+                // A query of the batch's scope takes the subject's place
+                // (`ParsedSubject::hidden_by_query`); never a holder's (`Written::seen_by_scope`).
+                let seen_by_scope = written.seen_by_scope(
+                    parsed[&oid].hidden_by_query(|| scope.get_or_init(prefetch_scope)),
+                );
                 if reports && reads {
-                    // `handle_load_refusal` is checked in `check_handle_loads` after
-                    // `refuse_ids_of_queries` has populated `seen`.
                     subject
-                        .fetched_with_scope(taxonomy, loads.load(oid), true)
+                        .fetched_with_scope(taxonomy, load, seen_by_scope)
                         .map_err(|reason| {
                             shared::parsed_refusal(
                                 database.db.oid(ordinal),
@@ -975,9 +1058,9 @@ impl ReportedSubjects {
                     shared::check_prefetched_parsed(
                         &database.db,
                         subject,
-                        loads.load(oid),
+                        load,
                         ordinal,
-                        subject.load_throws(),
+                        seen_by_scope,
                         database.program,
                     )?;
                 }
@@ -1055,7 +1138,7 @@ impl ReportedSubjects {
                         Some([accession.clone(), accession]);
                 }
             }
-            let encoded = subjects.read_encoded(oid)?;
+            let encoded = subjects.read_encoded(read_oid)?;
             // A taxid list's ordinal ids are its included OIDs in order; NCBI prints the OID
             // (line DI-8).
             let db_oid = database.db.oid(ordinal);
@@ -1571,25 +1654,24 @@ impl ReportedSubjects {
         )
     }
 
-    /// With `-parse_deflines`, `common::database::refuse_id_of_a_query` of each reported sequence
-    /// with parsed Seq-ids of the batches `batches` of one reader batch (their hit lists named by
-    /// their ranks, `for_batch`), with the scope that `scopes` (numbered from the reader batch's
-    /// first query) gives the query of its report (`BatchResults::query_ordinal`, which counts
-    /// from the reader batch, and the query's index), where the reports resolve the subjects'
-    /// Seq-align ids (`resolves_subjects`). Where the scope finds a query for the sequence and the
-    /// reports show NCBI's bytes for it (`run`), that query is noted in `seen` instead
-    /// (`report::query_bioseq::note_or_refuse`).
+    /// The check of line RG item X7 (`report::query_bioseq::check` with `run`) of each reported
+    /// sequence with parsed Seq-ids of the batches `batches` of one reader batch (their hit lists
+    /// named by their ranks, `for_batch`), against the queries that NCBI's scope holds for the
+    /// batch (`queries`, with the run's number of the reader batch's first query `first`; the
+    /// query of a report is `BatchResults::query_ordinal`, which counts from the reader batch, and
+    /// the query's index), where the reports resolve the subjects' Seq-align ids
+    /// (`resolves_subjects`).
     pub(crate) fn refuse_ids_of_queries(
         &mut self,
         batches: &[BatchResults],
         gapped: bool,
-        scopes: crate::blastinput::query_batch::QueryScopesFrom<'_>,
+        (first, queries): (usize, &crate::blastinput::query_batch::BatchQueries<'_>),
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
     ) -> Result<()> {
         if self.parsed.is_empty() || !self.resolves_subjects {
             return Ok(());
         }
-        self.seen_first = scopes.first();
+        self.seen_first = first;
         for batch in batches {
             for (qidx, lists) in batch.queries.iter().enumerate() {
                 for list in lists {
@@ -1600,87 +1682,39 @@ impl ReportedSubjects {
                         continue;
                     };
                     let oid = self.oids[list.oid];
-                    crate::report::query_bioseq::note_or_refuse(
+                    crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
                         || oid,
-                        scopes.first() + batch.query_ordinal + qidx,
-                        self.ordinals[list.oid],
-                        scopes.run(),
+                        (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
+                        // A nucleotide query is never compared with the protein sequence.
+                        &crate::report::query_bioseq::ReportedHsps {
+                            num_ident: 1,
+                            ranges: &Vec::<std::ops::Range<usize>>::new,
+                            minus: false,
+                        },
+                        queries,
                         run,
                         PROGRAM,
                     )?;
                 }
             }
         }
-        Ok(())
-    }
-
-    /// Checks `ParsedSubject::handle_load_refusal` after `refuse_ids_of_queries` has populated
-    /// `self.seen`: a subject resolved to a noted query Bioseq by every reporting query in
-    /// `batches` never reaches the BLAST database data loader (`scope_impl.cpp:3288-3297`).
-    pub(crate) fn check_handle_loads(
-        &self,
-        database: &BlastxDatabase,
-        batches: &[BatchResults],
-        gapped: bool,
-    ) -> Result<()> {
-        if !self.checks_handle_loads || self.parsed.is_empty() {
-            return Ok(());
-        }
-        for (rank, subject) in self.parsed.iter().enumerate() {
-            let Some(subject) = subject.as_deref() else {
+        // A holder whose record the reports write for a subject (`shown_records`) and whose
+        // Seq-align id a query's scope finds (`shared::ShownHolders::shown`'s refusal, which
+        // BLASTX makes here, where `seen` is filled).
+        for (rank, record) in self.parsed.iter().enumerate() {
+            let Some(record) = record.as_deref() else {
                 continue;
             };
-            if !subject.load_throws() {
-                continue;
-            }
-            if !self.handle_loads_prefetch_only
-                && matches!(
-                    self.loads.load(rank),
-                    crate::report::db_subject::HitLoad::Unread
-                        | crate::report::db_subject::HitLoad::Throws
-                )
-            {
-                continue;
-            }
-            let ordinal = self.ordinals[rank];
-            let seen_by_scope = !self.seen.is_empty()
-                && self.seen.hides_ordinal(
-                    batches.iter().flat_map(|batch| {
-                        batch
-                            .queries
-                            .iter()
-                            .enumerate()
-                            .filter_map(move |(qidx, lists)| {
-                                lists
-                                    .iter()
-                                    .any(|list| {
-                                        list.oid == rank && super::report::reported(list, gapped)
-                                    })
-                                    .then_some(self.seen_first + batch.query_ordinal + qidx)
-                            })
-                    }),
-                    ordinal,
-                );
-            if seen_by_scope {
-                continue;
-            }
-            if let Some(reason) = subject.handle_load_refusal() {
-                if self.handle_loads_prefetch_only {
-                    shared::check_prefetched_parsed(
-                        &database.db,
-                        subject,
-                        crate::report::db_subject::HitLoad::Loaded,
-                        ordinal,
-                        false,
-                        database.program,
-                    )?;
-                } else {
-                    return Err(shared::parsed_refusal(
+            if let Some(holder) = record.database_sequence() {
+                if holder.ordinal() != self.ordinals[rank] && self.seen.finds(holder.ordinal()) {
+                    return Err(shared::shown_holder_refusal(
                         self.oids[rank],
-                        &reason,
-                        database.program,
+                        record,
+                        holder,
+                        shared::HOLDER_FOUND_BY_QUERY,
+                        PROGRAM,
                     ));
                 }
             }

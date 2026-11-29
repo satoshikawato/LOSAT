@@ -2,7 +2,7 @@
 //! sequences read by position.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use super::column::{self, Column, MASK_DATA_TITLE};
 use super::file::DbFile;
@@ -12,7 +12,6 @@ use super::header::{
 };
 use super::index::IndexFile;
 use super::{SeqBlockResult, SeqDbError, SeqType, XDbIdxRead};
-use crate::blastinput::ncbi_environment::ReadVerification;
 
 /// One volume of a database (`NAME.pin` / `.psq` / `.phr`, or the `n` files).
 #[derive(Debug)]
@@ -41,31 +40,8 @@ pub struct Volume {
     /// The column files (`.?xa`...), opened on first use (`m_HaveColumns`).
     columns: OnceLock<Vec<Column>>,
     /// The failure of NCBI's OID list that a search meets at its first read of a sequence
-    /// (`Volume::fail_sequence_reads`), none when the list can be built.
+    /// (`Volume::set_sequence_read_failure`), none when the list can be built.
     read_failure: Option<super::oid_list::OidListError>,
-    /// The run's settings of NCBI's checks of what it reads (`SeqDb::refuse_unchecked_reads`),
-    /// none for NCBI's default.
-    read_verification: Option<Arc<ReadVerification>>,
-}
-
-/// A header record in LOSAT's refusal of a setting that turns a check of NCBI's reader off
-/// (`ReadVerification::refused`).
-const HEADER_RECORD: &str = "a database header record";
-
-/// `error` of a decode of a header record under `setting` (`SeqDb::refuse_unchecked_reads`):
-/// NCBI's exception of a check that the setting turns off is LOSAT's refusal, any other error
-/// stays. The one place of that choice for every read of a volume's records
-/// (`Volume::with_header_record`, `Volume::visit_headers`).
-#[cold]
-#[inline(never)]
-fn refused_read(setting: &ReadVerification, error: SeqDbError) -> SeqDbError {
-    match &error {
-        SeqDbError::Ncbi(exception) => match setting.refused(exception, HEADER_RECORD) {
-            Some(refused) => SeqDbError::Setting(refused),
-            None => error,
-        },
-        _ => error,
-    }
 }
 
 /// A list's rule for the definition lines of a volume's sequences, with the volume's first OID in
@@ -183,7 +159,6 @@ impl Volume {
             memb_bit: 0,
             columns: OnceLock::new(),
             read_failure: None,
-            read_verification: None,
         })
     }
 
@@ -244,10 +219,13 @@ impl Volume {
     }
 
     /// Makes every read of the sequence file fail with `failure`, the failure of NCBI's OID
-    /// list of the database, before which a search reads no sequence
-    /// (`SeqDb::fail_search_reads_with_oid_list`).
-    pub(super) fn fail_sequence_reads(&mut self, failure: super::oid_list::OidListError) {
-        self.read_failure = Some(failure);
+    /// list of the database, before which a search reads no sequence, or no read fail where
+    /// the list is built (`None`; `SeqDb::fail_search_reads_with_oid_list`).
+    pub(super) fn set_sequence_read_failure(
+        &mut self,
+        failure: Option<super::oid_list::OidListError>,
+    ) {
+        self.read_failure = failure;
     }
 
     /// Opens the sequence file, as the first read of a sequence does (`seq_file`): its error
@@ -1329,20 +1307,12 @@ impl Volume {
     /// path of the header file, which the messages of its decode name: the open file's own, not a
     /// name built again for each record. The record is lent from the thread's buffer of the reads
     /// of a range (`DbFile::with_range`): a read of one header per sequence allocates no record.
-    /// Under a setting that turns a check of NCBI's reader off, `read`'s error is the one
-    /// `refused_read` makes; NCBI's default reads with `read` itself, so that a record that
-    /// decodes costs nothing more than the test of the setting.
     fn with_header_record<T>(
         &self,
         oid: u32,
         read: impl FnOnce(&[u8], &Path) -> Result<T, SeqDbError>,
     ) -> Result<T, SeqDbError> {
-        match self.read_verification.as_deref() {
-            None => self.read_header_record(oid, read),
-            Some(setting) => self.read_header_record(oid, |record, path| {
-                read(record, path).map_err(|error| refused_read(setting, error))
-            }),
-        }
+        self.read_header_record(oid, read)
     }
 
     /// `with_header_record`'s read of the record.
@@ -1387,11 +1357,6 @@ impl Volume {
         };
         file.with_range(start, end, crate::seqid::ber::replaced_char_posts)
             .unwrap_or_default()
-    }
-
-    /// Sets the run's settings of NCBI's checks of what it reads (`SeqDb::refuse_unchecked_reads`).
-    pub(super) fn refuse_unchecked_reads(&mut self, setting: Arc<ReadVerification>) {
-        self.read_verification = Some(setting);
     }
 
     /// The header of the sequence `oid` (volume-relative) from one read of its record
@@ -1615,13 +1580,13 @@ impl Volume {
     // `MEMB_BIT` runs first, then the lists' tests on the lines it keeps, and the erasure of model
     // lines last on the lines they keep; a line whose every test passes is kept. A sequence whose
     // every line is erased is read with none, as NCBI's `GetHdr` gives it (probes A2, A7a of line
-    // RG D1b): its hits get no Seq-align (`keeps_line`), and `GetBioseq` gives none. The accession
-    // guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's header
-    // reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a cache
-    // of the main thread): LOSAT does not count those reads and refuses such an id. NCBI decodes
-    // the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its decoder
-    // writes an error for each byte it reads as '#' in a line it then removes too (probe b1 of
-    // line RG D1b-2): refused as the bytes of a kept line are where they are read.
+    // RG D1b): its hits get no Seq-align (`SeqDb::line_read`), and `GetBioseq` gives none. The
+    // accession guide's warning about an id (`oid_mask::is_predicted`) is posted at each of NCBI's
+    // header reads that is not served by its cache of filtered headers (seqdbvol.cpp:1977-1988, a
+    // cache of the main thread): LOSAT does not count those reads and refuses such an id. NCBI
+    // decodes the whole header before it removes a line (seqdbvol.cpp:1993, then 2057), and its
+    // decoder writes an error for each byte it reads as '#' in a line it then removes too (probe b1
+    // of line RG D1b-2): refused as the bytes of a kept line are where they are read.
     /// Which definition lines of the sequence `oid` (volume-relative), decoded as `set`, the reads
     /// keep, as NCBI's filtered header read tests them (`MEMB_BIT`, then the search's list rule
     /// and the alias files' id lists, `list_mask`, then the erasure of model lines): `None` where
@@ -2247,24 +2212,6 @@ impl Volume {
         )
     }
 
-    /// `visit_deflines` for `header`: the same pieces and fallbacks, with its decoder.
-    pub(super) fn visit_sequence_headers(
-        &self,
-        first: u32,
-        end: u32,
-        piece_bytes: u64,
-        visit: &mut dyn FnMut(u32, Result<VolumeHeader, SeqDbError>) -> bool,
-    ) -> bool {
-        self.visit_headers(
-            first,
-            end,
-            piece_bytes,
-            &|oid| self.header(oid),
-            &|oid, record, path| self.decode_header(oid, record, path),
-            visit,
-        )
-    }
-
     /// The shared walk of `visit_deflines` and `visit_defline_taxids`: `single(oid)` is the
     /// one-sequence read that gives the result for a sequence that is not read in a piece,
     /// `decode(oid, record, path)` decodes a record read in a piece.
@@ -2277,19 +2224,6 @@ impl Volume {
         decode: &dyn Fn(u32, &[u8], &Path) -> Result<T, SeqDbError>,
         visit: &mut dyn FnMut(u32, Result<T, SeqDbError>) -> bool,
     ) -> bool {
-        // As `with_header_record`: under a setting that turns a check of NCBI's reader off, the
-        // records read in a piece decode with `refused_read`'s errors (`single` reads through
-        // `with_header_record`).
-        let refusing;
-        let decode = match self.read_verification.as_deref() {
-            None => decode,
-            Some(setting) => {
-                refusing = move |oid: u32, record: &[u8], path: &Path| {
-                    decode(oid, record, path).map_err(|error| refused_read(setting, error))
-                };
-                &refusing as &dyn Fn(u32, &[u8], &Path) -> Result<T, SeqDbError>
-            }
-        };
         let one_by_one =
             |oids: std::ops::Range<u32>,
              visit: &mut dyn FnMut(u32, Result<T, SeqDbError>) -> bool| {

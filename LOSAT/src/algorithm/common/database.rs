@@ -4222,9 +4222,13 @@ pub(crate) fn check_shown_parsed_subject(
     Ok(())
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1580-1588
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:394-402
 /// The refusal of a description line whose `-show_gis` GI NCBI never sets
-/// (`ParsedSubject::description_gi_unset`, `description_line_refusal`).
-const UNSET_DESCRIPTION_GI: &str = "has a Seq-align id by which NCBI BLAST+'s scope gets no Bioseq, whose outfmt 0 to 4 description line with -show_gis prints a GI that NCBI BLAST+ 2.17.0 never sets (a different number in each run)";
+/// (`ParsedSubject::description_gi_unset`, `description_line_refusal`): `new SDeflineInfo` leaves
+/// the GI uninitialised and an empty Bioseq handle returns before it is set (valgrind memcheck of
+/// NCBI BLAST+ 2.17.0: a conditional jump on that heap value, line RG-F3 5A2-6).
+const UNSET_DESCRIPTION_GI: &str = "has a Seq-align id by which NCBI BLAST+'s scope gets no Bioseq, whose outfmt 0 to 4 description line with -show_gis prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises (a different number, or none, from run to run)";
 
 /// [`check_shown_parsed_subject`] of a subject whose load in the pairwise reports is `load`
 /// (`HitLoads::load`): one whose load throws, or whose Bioseq the scope does not get

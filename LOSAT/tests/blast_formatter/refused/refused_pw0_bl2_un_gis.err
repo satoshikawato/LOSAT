@@ -1,0 +1,1 @@
+Error: the BLAST archive's subject lcl|Subject_9, which none of its subject sequences holds, has a Seq-align id by which NCBI BLAST+'s scope gets no Bioseq, whose outfmt 0 to 4 description line with -show_gis prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises (a different number, or none, from run to run), which is not supported by LOSAT's BLAST_FORMATTER

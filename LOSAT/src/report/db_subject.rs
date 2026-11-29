@@ -4234,8 +4234,15 @@ impl ParsedSubject {
     }
 
     /// LOSAT's refusal of this `-subject` record (`of_record`) for `reason`, which names the
-    /// record by its description id (`description_start`) and `program`.
+    /// record by its description id (`description_start`) and `program`; a Seq-align id that no
+    /// record holds (`of_unheld_id`, whose description id may be empty) by its FASTA form.
     pub fn record_refusal(&self, reason: &str, program: &str) -> anyhow::Error {
+        if !self.record {
+            return anyhow::anyhow!(
+                "the BLAST archive's subject {}, which none of its subject sequences holds, {reason}, which is not supported by LOSAT's {program}",
+                String::from_utf8_lossy(&self.alignment_fasta())
+            );
+        }
         anyhow::anyhow!(
             "the subject record {} {reason}, which is not supported by LOSAT's {program}",
             String::from_utf8_lossy(&self.description_start()).trim_end()

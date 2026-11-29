@@ -3253,7 +3253,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
     let unserved = unserved.showing_gis(true);
     assert!(description_line_refusal(&unserved, HitLoad::Loaded, true)
         .unwrap()
-        .contains("prints a GI that NCBI BLAST+ 2.17.0 never sets"));
+        .contains("prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises"));
     let long = lines(vec![vec![ParsedSeqId::Local(ObjectId::Str(
         "x".repeat(70).into_bytes(),
     ))]]);

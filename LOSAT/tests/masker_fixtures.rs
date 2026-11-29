@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 28] = [
+const REFUSED_ROWS: [RefusedRow; 29] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -837,6 +837,18 @@ const REFUSED_ROWS: [RefusedRow; 28] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a query location of a local or general id that the database holds",
+    },
+    // A Seq-align id that no subject sequence of a `-subject` archive holds, at outfmt 0 with
+    // `-show_gis`: NCBI's description line tests a GI that `new SDeflineInfo` leaves uninitialised
+    // (showdefline.cpp:1580, 394, 887; valgrind memcheck: a conditional jump on that heap value),
+    // so it prints whatever the heap held (none in the frozen run).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw0_bl2_un_gis",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises",
     },
 ];
 

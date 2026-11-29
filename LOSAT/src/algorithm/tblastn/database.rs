@@ -109,7 +109,13 @@ impl TblastnDatabase {
     /// such (`DatabaseNumbers::total_length`) on every target.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(name.as_ref(), settings, None, None, &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None))
+        Self::open_restricted(
+            name.as_ref(),
+            settings,
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command

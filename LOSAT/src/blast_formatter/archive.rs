@@ -1333,7 +1333,10 @@ fn opened_database_checked<'d>(
     let set = |list: &Option<Vec<i32>>| list.as_ref().is_some_and(|list| !list.is_empty());
     if set(&options.taxid_list) && set(&options.negative_taxid_list) {
         let exception = NcbiException::new(SET_NEGATIVE_GI_LIST, ID_LISTS);
-        return (Err(NativeError::exception(&exception).into()), OpenTexts::default());
+        return (
+            Err(NativeError::exception(&exception).into()),
+            OpenTexts::default(),
+        );
     }
     opened_database(opened, name, protein, options, settings)
 }

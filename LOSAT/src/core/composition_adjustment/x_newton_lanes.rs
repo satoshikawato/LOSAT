@@ -83,6 +83,7 @@ static BUSY_LANE_ROUNDS: AtomicU64 = AtomicU64::new(0);
 static BATCHES8: AtomicU64 = AtomicU64::new(0);
 static ROUNDS8: AtomicU64 = AtomicU64::new(0);
 static TAIL_ROUNDS: AtomicU64 = AtomicU64::new(0);
+static WORKSPACE_BATCHES: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 static KEPT: AtomicU64 = AtomicU64::new(0);
 
@@ -111,6 +112,12 @@ pub(crate) fn print_stats() {
                 KEPT.load(Ordering::Relaxed)
             );
         }
+        eprintln!(
+            "[X_STATS] NEWTONWORKSPACE enabled={} pooled4_batches={} workspace_payload_cap_bytes={}",
+            u8::from(x_newton_workspace()),
+            WORKSPACE_BATCHES.load(Ordering::Relaxed),
+            f4_workspace_payload_cap(),
+        );
         if eight_lanes() {
             eprintln!(
                 "[X_STATS] NEWTONLANES8 batches8={} rounds8={} tail_rounds={}",
@@ -1135,6 +1142,10 @@ fn solve_batch_with<O: BorrowMut<NewtonOutput>>(
         }
         return;
     }
+    if x_newton_workspace() {
+        solve_batch4_pooled(inputs, outputs);
+        return;
+    }
     let mut st = new_lane_state();
     #[cfg(target_arch = "x86_64")]
     let (rounds, busy) = if super::x_newton_exact::x86_level() >= 1 {
@@ -1148,6 +1159,56 @@ fn solve_batch_with<O: BorrowMut<NewtonOutput>>(
     BATCHES.fetch_add(1, Ordering::Relaxed);
     LANE_ROUNDS.fetch_add(rounds * LANES as u64, Ordering::Relaxed);
     BUSY_LANE_ROUNDS.fetch_add(busy, Ordering::Relaxed);
+}
+
+// No NCBI counterpart: an experimental allocation-only switch, explicitly enabled by =1.
+// It is read once per process; unset, =0 and other values retain the fresh-F4 path. Tests call
+// the pooled helper directly, and the CLI comparison sets this variable in separate processes.
+fn x_newton_workspace() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("LOSAT_X_NEWTON_WORKSPACE").ok().as_deref() == Some("1"))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:703-748,752-758,762-768
+// No NCBI counterpart: retain at most one F4 state per participating worker. The existing
+// load/mirror and scratch writes initialize every value before it is read in the next batch;
+// the same four-lane body performs the same operations on the same current inputs. The existing
+// eight-lane container and scalar small-batch path are unchanged.
+thread_local! {
+    static LANES4_STATE: RefCell<Option<Box<LaneState<F4>>>> = const { RefCell::new(None) };
+}
+
+// No NCBI counterpart: a bound for this experiment's retained F4 payload and its RefCell slot.
+// Allocator metadata, TLS runtime storage, inputs/results, the solver stack and the pre-existing
+// aarch64 F8/tail workspace are additional; this is not a process-memory bound.
+fn f4_workspace_payload_cap() -> usize {
+    std::mem::size_of::<LaneState<F4>>()
+        + std::mem::size_of::<RefCell<Option<Box<LaneState<F4>>>>>()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:686-687,693-696,752-758,762-768
+// No NCBI counterpart: the same F4 batch and result order with an existing state allocation.
+// AVX2 and plain targets share their unchanged bodies with the fresh-state path.
+fn solve_batch4_pooled<O: BorrowMut<NewtonOutput>>(inputs: &[NewtonInput], outputs: &mut [O]) {
+    LANES4_STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        let st = state.get_or_insert_with(new_lane_state);
+        #[cfg(target_arch = "x86_64")]
+        let (rounds, busy) = if super::x_newton_exact::x86_level() >= 1
+            && std::is_x86_feature_detected!("avx2")
+        {
+            // SAFETY: this branch explicitly checks AVX2 before calling the existing kernel.
+            unsafe { solve_lanes_avx2(inputs, outputs, st) }
+        } else {
+            solve_lanes_plain(inputs, outputs, st)
+        };
+        #[cfg(not(target_arch = "x86_64"))]
+        let (rounds, busy) = solve_lanes_plain(inputs, outputs, st);
+        BATCHES.fetch_add(1, Ordering::Relaxed);
+        LANE_ROUNDS.fetch_add(rounds * LANES as u64, Ordering::Relaxed);
+        BUSY_LANE_ROUNDS.fetch_add(busy, Ordering::Relaxed);
+        WORKSPACE_BATCHES.fetch_add(1, Ordering::Relaxed);
+    });
 }
 
 // No NCBI counterpart: the working states of the eight-lane batches of this thread, allocated on the

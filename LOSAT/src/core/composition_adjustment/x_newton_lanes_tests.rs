@@ -481,3 +481,135 @@ fn x_bench_newton_lanes() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:703-748
+// No NCBI counterpart: poison all reusable cells, including persistent and scratch arrays.
+// A subsequent result must depend only on that call's inputs, never on a preceding batch.
+fn poison_f4_workspace(state: &mut LaneState<F4>, bits: u64) {
+    let poison = F4::splat(f64::from_bits(bits));
+    state.x.fill(poison);
+    state.q.fill(poison);
+    state.scores.fill(poison);
+    state.logs.fill(poison);
+    state.grads1.fill(poison);
+    state.dinv.fill(poison);
+    state.resids_x.fill(poison);
+    state.z.fill(poison);
+    state.resids_z.fill(poison);
+    state.row.fill(poison);
+    state.col.fill(poison);
+    state.re = poison;
+    state.d.fill(poison);
+    for row in &mut state.lsp {
+        row.fill(poison);
+    }
+    for row in &mut state.c {
+        row.fill(poison);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/optimize_target_freq.c:703-748,752-758,762-768,789-797
+// No NCBI counterpart: compare fresh and retained F4 storage with the same reference inputs.
+// Alternating sizes, NaN/negative-zero poison and forced literal factors expose stale storage.
+// The runtime-selected pooled helper, direct plain body and direct AVX2 body retain four lanes.
+#[test]
+fn x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise() {
+    let problems = test_problems();
+    let want = expected(&problems);
+    LANES4_STATE.with(|state| *state.borrow_mut() = None);
+    let mut retained_plain = new_lane_state::<F4>();
+    #[cfg(target_arch = "x86_64")]
+    let mut retained_avx2 = new_lane_state::<F4>();
+    #[cfg(target_arch = "x86_64")]
+    let avx2_available = std::is_x86_feature_detected!("avx2");
+    #[cfg(not(target_arch = "x86_64"))]
+    let avx2_available = false;
+    let mut address = None;
+    let mut checked = 0;
+    for (turn, size) in [0usize, 1, 2, 3, 4, 5, 7, 16, 33, 3]
+        .into_iter()
+        .enumerate()
+    {
+        let batch: Vec<usize> = (0..size)
+            .map(|i| (turn * 5 + i * 11) % problems.len())
+            .collect();
+        let inputs: Vec<NewtonInput> = batch.iter().map(|&p| problems[p].clone()).collect();
+        let bits = if turn % 2 == 0 {
+            0x7ff8_0000_0000_51a7
+        } else {
+            (-0.0f64).to_bits()
+        };
+        let mut fresh = vec![NewtonOutput::new(); size];
+        let mut fresh_state = new_lane_state::<F4>();
+        solve_lanes_plain(&inputs, &mut fresh, &mut fresh_state);
+        check_batch("fresh plain F4", &batch, &fresh, &want);
+
+        let mut plain = vec![NewtonOutput::new(); size];
+        poison_f4_workspace(&mut retained_plain, bits);
+        solve_lanes_plain(&inputs, &mut plain, &mut retained_plain);
+        check_batch("retained plain F4", &batch, &plain, &want);
+
+        LANES4_STATE.with(|state| {
+            if let Some(st) = state.borrow_mut().as_mut() {
+                poison_f4_workspace(st, bits);
+            }
+        });
+        let mut pooled = vec![NewtonOutput::new(); size];
+        solve_batch4_pooled(&inputs, &mut pooled);
+        check_batch("retained dispatch F4", &batch, &pooled, &want);
+        let current = LANES4_STATE.with(|state| {
+            let state = state.borrow();
+            &**state.as_ref().unwrap() as *const LaneState<F4> as usize
+        });
+        assert_eq!(
+            *address.get_or_insert(current),
+            current,
+            "one retained F4 allocation"
+        );
+
+        #[cfg(target_arch = "x86_64")]
+        if avx2_available {
+            let mut fresh_avx2 = vec![NewtonOutput::new(); size];
+            let mut fresh_state = new_lane_state::<F4>();
+            let mut pooled_avx2 = vec![NewtonOutput::new(); size];
+            poison_f4_workspace(&mut retained_avx2, bits);
+            // SAFETY: this branch checks AVX2 independently of the process-wide option.
+            unsafe {
+                solve_lanes_avx2(&inputs, &mut fresh_avx2, &mut fresh_state);
+                solve_lanes_avx2(&inputs, &mut pooled_avx2, &mut retained_avx2);
+            }
+            check_batch("fresh AVX2 F4", &batch, &fresh_avx2, &want);
+            check_batch("retained AVX2 F4", &batch, &pooled_avx2, &want);
+        }
+        checked += size;
+    }
+    for (round, lane) in [(0usize, 3usize), (2, 1), (5, 2)] {
+        let batch: Vec<usize> = (0..9)
+            .map(|i| (round + 11 * i) % problems.len())
+            .collect();
+        let inputs: Vec<NewtonInput> = batch.iter().map(|&p| problems[p].clone()).collect();
+        let mut plain = vec![NewtonOutput::new(); batch.len()];
+        poison_f4_workspace(&mut retained_plain, 0x7ff8_0000_0000_91b3);
+        FORCE_LITERAL.with(|flag| flag.set(Some((round, lane))));
+        solve_lanes_plain(&inputs, &mut plain, &mut retained_plain);
+        FORCE_LITERAL.with(|flag| flag.set(None));
+        check_batch("retained plain F4 literal factor", &batch, &plain, &want);
+
+        LANES4_STATE.with(|state| {
+            poison_f4_workspace(state.borrow_mut().as_mut().unwrap(), (-0.0f64).to_bits());
+        });
+        let mut pooled = vec![NewtonOutput::new(); batch.len()];
+        FORCE_LITERAL.with(|flag| flag.set(Some((round, lane))));
+        solve_batch4_pooled(&inputs, &mut pooled);
+        FORCE_LITERAL.with(|flag| flag.set(None));
+        check_batch("retained dispatch F4 literal factor", &batch, &pooled, &want);
+        checked += batch.len();
+    }
+    assert!(f4_workspace_payload_cap() <= 128 * 1024);
+    eprintln!(
+        "[NEWTON_WORKSPACE_TEST] reuse_executed=1 avx2_executed={} checked_problems={} workspace_payload_cap_bytes={}",
+        u8::from(avx2_available),
+        checked,
+        f4_workspace_payload_cap(),
+    );
+}

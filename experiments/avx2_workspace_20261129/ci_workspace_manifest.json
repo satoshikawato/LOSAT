@@ -1,0 +1,74 @@
+{
+  "status": "frozen_for_parent_publication",
+  "baseline_sha": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "branch": "experiment/ncbi-avx2-workspace-20261129",
+  "files": [
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/ci_workspace_common.py",
+      "repository_path": "experiments/avx2_workspace_20261129/ci_workspace_common.py",
+      "bytes": 29884,
+      "sha256": "2055cf46e9c3cf6072368dcafafc63a000f9212c79a1d11f3450510f0b51e1f1"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/ci_workspace_gates.py",
+      "repository_path": "experiments/avx2_workspace_20261129/ci_workspace_gates.py",
+      "bytes": 18232,
+      "sha256": "a5acfd9388b8bb87dbc7863ace901600ef744ee34cae45ad6a2fdb7dbe7b8d1d"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/ci_workspace_formal.py",
+      "repository_path": "experiments/avx2_workspace_20261129/ci_workspace_formal.py",
+      "bytes": 13767,
+      "sha256": "ece5097381128e9898af88e860b77e52449faaa05b3808bb4883f94d1b73a84d"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/ci_workspace_selfcheck.py",
+      "repository_path": "experiments/avx2_workspace_20261129/ci_workspace_selfcheck.py",
+      "bytes": 10651,
+      "sha256": "39d4075674590bd8d3234772c2b290e5bd7b48ac1097350c22ed7c9b3a63cb3f"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/ci_workspace.yml",
+      "repository_path": ".github/workflows/experimental-avx2-workspace.yml",
+      "bytes": 7585,
+      "sha256": "b83706554abfc5942a455879b610e1cf412c903d2fa4041522363621b07f6b70"
+    }
+  ],
+  "protocol": {
+    "states": [
+      "baseline",
+      "candidate-off",
+      "candidate-on"
+    ],
+    "newton_level": 1,
+    "workspace_payload_limit_bytes": 131072,
+    "native_tests_per_state": 6,
+    "wasi_tests_per_state": 6,
+    "native_cases": 5,
+    "wasi_cases": 4,
+    "formal_warmups_per_case_engine": 1,
+    "formal_retained_per_case_engine": 3,
+    "formal_search_processes": 65,
+    "formal_retained_processes": 45,
+    "diagnostic_processes_excluded_from_formal": true,
+    "formal_warmup_processes": 15,
+    "ncbi_oracles": 5,
+    "diamond_executed": false,
+    "test_profile_opt_level": 1,
+    "test_profile_debug": "line-tables-only"
+  },
+  "local_validation": {
+    "staging_selfcheck": "pass",
+    "repository_layout_selfcheck": "pass",
+    "rust_compile_or_search_run": false
+  },
+  "isa_scope": "LOSAT explicit LEVEL1 dispatch and unchanged F4 AVX2 kernel; source-verified glibc IFUNC AVX512 capability mask; DIAMOND omitted because the prebuilt comparator has no verified runtime ISA cap. This is not a universal independent-library CPUID suppression claim.",
+  "glibc_tunables": "glibc.cpu.hwcaps=-AVX512F,-AVX512CD,-AVX512BW,-AVX512DQ,-AVX512ER,-AVX512PF,-AVX512VL",
+  "control_sources": [
+    "https://github.com/bminor/glibc/blob/glibc-2.39/sysdeps/x86/cpu-tunables.c",
+    "https://github.com/bminor/glibc/blob/glibc-2.39/manual/tunables.texi",
+    "https://github.com/bbuchfink/diamond/blob/v2.2.9/src/util/simd.cpp",
+    "https://github.com/bbuchfink/diamond/blob/v2.2.9/CMakeLists.txt"
+  ],
+  "comparator_omission_reason": "user prohibited AVX512; omission decided before this experiment, not from its benchmark results"
+}

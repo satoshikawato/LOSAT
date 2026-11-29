@@ -1,0 +1,18 @@
+{
+  "status": "PASS for isolated experimental CI admission",
+  "reviewer": "seed_engine (independent read-only review)",
+  "baseline_commit": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "source_sha256": "246901df6d4643f9f34d427d3a9b6b2afb10ceef728f524eb801cf3661079fbe",
+  "tests_sha256": "f408e2c010a0ee0cade01c829855e42d4ccc8255eb3da6cc515f31f82ee7ad92",
+  "findings": [
+    "All 14 allocation, load, mirror, move, arithmetic and kernel functions are byte-identical to baseline snapshots.",
+    "Reuse selection follows the unchanged scalar small-batch and AArch64 F8 dispatch.",
+    "The OnceLock switch is enabled only by the exact string 1 and defaults OFF.",
+    "Only one F4 state is retained per participating thread; slots and queue are fresh on every call.",
+    "Persistent values are loaded or mirrored and relevant scratch values overwritten before reads.",
+    "The pooled x86 path explicitly detects AVX2; other targets use the unchanged plain F4 body.",
+    "No new AVX-512 source site is added.",
+    "Poisoned-workspace/reference tests and their type coercions/inference have no identified source blocker."
+  ],
+  "limits": "Read-only source admission; Rust compilation, differential tests, complete-CLI parity and formal speed/RSS measurements remain required."
+}

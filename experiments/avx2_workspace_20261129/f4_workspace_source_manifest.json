@@ -1,0 +1,55 @@
+{
+  "status": "frozen; independent read-only source review PASS for isolated CI admission; not Rust-built or performance-measured locally",
+  "baseline_commit": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "remote_before_blob_verified": {
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs": "a50c4817f9c1269b47c08db4d7d2bf4ecc878378",
+    "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs": "024f1deb61c0ac0693f27e0be9f3826e2ce18023"
+  },
+  "files": [
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "baseline_sha256": "59f0d011f0f135bdaecea82dff1c71d4385179ccb8a1ad28e30370697d89af7b",
+      "candidate_sha256": "246901df6d4643f9f34d427d3a9b6b2afb10ceef728f524eb801cf3661079fbe",
+      "candidate_bytes": 60541
+    },
+    {
+      "path": "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "baseline_sha256": "a524645b69cfa41d1d86617a9c769aca3475ec94f5a0059956a69a2b51db7863",
+      "candidate_sha256": "f408e2c010a0ee0cade01c829855e42d4ccc8255eb3da6cc515f31f82ee7ad92",
+      "candidate_bytes": 25489
+    }
+  ],
+  "patch": "f4_workspace.patch",
+  "patch_sha256": "936295de3f44699cc95d1ade620fe786718fc792e3922b123703cb86e1bccf20",
+  "arithmetic_region_unchanged": {
+    "start": "trait LaneVec",
+    "end": "before solve_lanes_avx2 target-feature wrapper",
+    "bytes": 33125,
+    "sha256": "7dbbd5a35f547aee4977f0feb37029e98ac64b9fe18bac37b1ebc3ade162d3d8"
+  },
+  "old_tests_unchanged_prefix": true,
+  "new_test": "core::composition_adjustment::x_newton_lanes::tests::x_newton_f4_workspace_reuse_matches_fresh_and_reference_bitwise",
+  "native_active_module_tests": 6,
+  "wasm_active_module_tests": 6,
+  "switch": "LOSAT_X_NEWTON_WORKSPACE",
+  "default": "OFF; only the exact value 1 enables pooled F4",
+  "kernel": "unchanged F4 AVX2/plain bodies; no new width or AVX-512 code",
+  "workspace": "one additional retained F4 plus RefCell slot per worker; test requires <=128KiB; pre-existing AArch64 F8/tail storage remains separate and unchanged",
+  "formal_states": [
+    "fixed bbe7bb8 workspace=0",
+    "candidate workspace=0",
+    "candidate workspace=1"
+  ],
+  "execution_controls": "LEVEL1 only; PAIR_JOIN=0 and PREPARED_COMPO=0; no global AVX-512 build flags; diagnostics separate from formal timings",
+  "readme": "README.md",
+  "readme_sha256": "1e42d84aeaa203994d7a8f48efa15a763655c4f7be76995be0de009bf02e465b",
+  "source_reference_caveat": "Existing 598d8ae6 pin citations retained; available official C inspected at af393bc; whole-tree equivalence to unavailable pin not certified.",
+  "independent_review": {
+    "reviewer": "/root/seed_engine",
+    "verdict": "PASS for isolated CI admission",
+    "requested_edits": [],
+    "scope": "Default-off selection, initialization, retained allocation bound, unchanged kernels, AVX2 guard and test types. Build/native/WASI/CLI parity and timing gates remain required."
+  },
+  "comparator_scope": "Live NCBI exact-output oracle; no DIAMOND run because the available binary can automatically select AVX-512",
+  "unit_profile": "Repository opt-level1 with line-tables-only; ordinary release independently tested"
+}

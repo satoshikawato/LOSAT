@@ -1,0 +1,42 @@
+{
+  "status": "root and independent source review complete; CI validation required",
+  "baseline": "bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038",
+  "user_constraint": "Do not use AVX-512",
+  "reviewed_files": [
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/candidate/LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "repository_path": "LOSAT/src/core/composition_adjustment/x_newton_lanes.rs",
+      "bytes": 60541,
+      "sha256": "246901df6d4643f9f34d427d3a9b6b2afb10ceef728f524eb801cf3661079fbe",
+      "git_blob_sha": "11a60ab690694f73da19e10c396ffa715a7bdacf"
+    },
+    {
+      "local_path": "/workspace/scratch/f29384e14cff/losat_pair_join_experiment_20261129/avx2_workspace_stage/candidate/LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "repository_path": "LOSAT/src/core/composition_adjustment/x_newton_lanes_tests.rs",
+      "bytes": 25489,
+      "sha256": "f408e2c010a0ee0cade01c829855e42d4ccc8255eb3da6cc515f31f82ee7ad92",
+      "git_blob_sha": "43d16539288e1b6500c8013cec0ef55dd942512f"
+    }
+  ],
+  "findings": [
+    "The 33,125-byte generic arithmetic region is unchanged from baseline.",
+    "The new process-cached switch defaults OFF and is evaluated only after existing small-batch and AArch64-eight-lane dispatch.",
+    "One thread-local boxed F4 state is reused; no cross-thread sharing is introduced.",
+    "load_lane initializes persistent input-dependent values, mirror_lane fills inactive lanes, and scratch arrays are written before their relevant reads.",
+    "Direct fresh/retained plain and AVX2 calls are compared against the reference port after NaN/negative-zero poisoning; finite test corpus is not exhaustive.",
+    "All benchmark/unit child processes force Newton LEVEL1; new pooled runtime wrapper independently detects AVX2.",
+    "Candidate OFF and ON share a binary; separate fixed baseline detects executable-layout drift.",
+    "Formal measurements require native/WASI gates and path-reach evidence; 1 warmup plus exactly3 retained trials, with diagnostics excluded."
+  ],
+  "limitations": [
+    "Rust is not available in the local workspace; source inspection and harness selfcheck do not constitute a Rust compile or runtime pass.",
+    "AArch64 is unchanged and not tested by this experiment.",
+    "The inspected official NCBI source is available at af393bc; whole-tree identity to the unavailable598d8ae6 pin is not certified."
+  ],
+  "independent_review": "independent_review.json",
+  "execution_decisions": [
+    "All LOSAT processes use LEVEL1; fixed glibc AVX-512 hwcaps mask applies to child processes.",
+    "The potentially automatic-AVX-512 DIAMOND binary is omitted; live NCBI remains a correctness oracle.",
+    "Scoped unit tests use repository opt-level1; actual ordinary release is independently exercised and inspected."
+  ]
+}

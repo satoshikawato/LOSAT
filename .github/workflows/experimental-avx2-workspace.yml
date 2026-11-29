@@ -1,0 +1,192 @@
+name: Experimental exact AVX2 Newton workspace reuse
+
+on:
+  push:
+    branches: [experiment/ncbi-avx2-workspace-20261129]
+    paths:
+      - .github/workflows/experimental-avx2-workspace.yml
+      - experiments/avx2_workspace_20261129/**
+      - LOSAT/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: losat-avx2-workspace-experiment-20261129
+  cancel-in-progress: true
+
+env:
+  BASELINE_SHA: bbe7bb8e30dffed6deb3aa1f1b7a42498f83a038
+  CARGO_INCREMENTAL: "0"
+  OMP_NUM_THREADS: "1"
+  OPENBLAS_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  LC_ALL: C
+  LANG: C
+  TZ: UTC
+  NODE_NO_WARNINGS: "1"
+
+jobs:
+  native_gate:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-avx2-workspace-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    outputs:
+      workspace_reached: ${{ steps.gate.outputs.workspace_reached }}
+      candidate_binary_sha256: ${{ steps.gate.outputs.candidate_binary_sha256 }}
+    steps:
+      - name: Exact candidate and fixed baseline history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Repository Rust and formatter
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          components: rustfmt
+      - name: Native dependencies and exact release executable
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-avx2-workspace-20261129-v1
+          shared-key: native-gate-and-formal
+          key: ${{ github.sha }}
+          workspaces: |
+            LOSAT -> ../targets/workspace-native-unit
+            LOSAT -> ../targets/workspace-native-command
+          cache-directories: binaries/workspace-candidate
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Bitwise units then normal and diagnostic NCBI comparisons
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/workspace-native
+          flock "$RUNNER_TEMP/losat-avx2-workspace-oracle.lock" \
+            python3 experiments/avx2_workspace_20261129/ci_workspace_gates.py \
+            --target native --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/workspace-native"
+      - name: Preserve native text evidence on failure too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-avx2-workspace-native-${{ github.sha }}
+          path: evidence/workspace-native/
+          if-no-files-found: error
+          retention-days: 1
+
+  wasm_gate:
+    if: github.repository == 'satoshikawato/LOSAT' && github.ref == 'refs/heads/experiment/ncbi-avx2-workspace-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Same candidate source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Serial WASI with existing SIMD flags
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1
+      - name: Existing command WASI Node runner
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 24.21.0
+      - name: WASI dependency cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-avx2-workspace-20261129-v1
+          shared-key: wasm-gates
+          workspaces: |
+            LOSAT -> ../targets/workspace-wasm-unit
+            LOSAT -> ../targets/workspace-wasm-command
+          cache-workspace-crates: true
+          cache-bin: false
+          cache-on-failure: true
+      - name: Shared F4 workspace units and exact four-mode output
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/workspace-wasm
+          flock "$RUNNER_TEMP/losat-avx2-workspace-oracle.lock" \
+            python3 experiments/avx2_workspace_20261129/ci_workspace_gates.py \
+            --target wasm --repo "$GITHUB_WORKSPACE" \
+            --evidence "$GITHUB_WORKSPACE/evidence/workspace-wasm"
+      - name: Preserve WASI text evidence on failure too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-avx2-workspace-wasm-${{ github.sha }}
+          path: evidence/workspace-wasm/
+          if-no-files-found: error
+          retention-days: 1
+
+  formal:
+    needs: [native_gate, wasm_gate]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      github.ref == 'refs/heads/experiment/ncbi-avx2-workspace-20261129' &&
+      needs.native_gate.result == 'success' && needs.wasm_gate.result == 'success' &&
+      needs.native_gate.outputs.workspace_reached == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Same candidate and fixed baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Same Rust toolchain
+        uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec
+        with:
+          toolchain: 1.92.0
+      - name: Read native exact-output and workspace evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-avx2-workspace-native-${{ github.sha }}
+          path: prior-gates/workspace-native
+      - name: Read WASI exact-output evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: losat-avx2-workspace-wasm-${{ github.sha }}
+          path: prior-gates/workspace-wasm
+      - name: Restore exact native executable without overwriting cache
+        id: cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          prefix-key: losat-avx2-workspace-20261129-v1
+          shared-key: native-gate-and-formal
+          key: ${{ github.sha }}
+          workspaces: |
+            LOSAT -> ../targets/workspace-native-unit
+            LOSAT -> ../targets/workspace-native-command
+          cache-directories: binaries/workspace-candidate
+          cache-workspace-crates: true
+          cache-bin: false
+          save-if: false
+      - name: Quiet three-state full CLI measurements
+        env:
+          BUILD_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence/workspace-formal
+          flock "$RUNNER_TEMP/losat-avx2-workspace-oracle.lock" \
+            python3 experiments/avx2_workspace_20261129/ci_workspace_formal.py \
+            --repo "$GITHUB_WORKSPACE" --evidence "$GITHUB_WORKSPACE/evidence/workspace-formal" \
+            --native-gate "$GITHUB_WORKSPACE/prior-gates/workspace-native" \
+            --wasm-gate "$GITHUB_WORKSPACE/prior-gates/workspace-wasm"
+      - name: Preserve raw time RSS preparation and exact comparisons
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: losat-avx2-workspace-formal-${{ github.sha }}
+          path: evidence/workspace-formal/
+          if-no-files-found: error
+          retention-days: 1

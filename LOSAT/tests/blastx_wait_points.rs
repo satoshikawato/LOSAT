@@ -227,3 +227,68 @@ fn blastx_pipe_wait_points_equal_ncbi() {
         run_case(case);
     }
 }
+
+/// A failed flush of `cin`'s tie (line RG item F1c-4, DECISIONS F37-1 (b)): `-query -` with the
+/// report on standard output, which is a file at a size limit (`prlimit --fsize`, `SIGXFSZ`
+/// ignored; `BATCH_SIZE=1`). Each read of `cin` flushes `cout` first; where that flush fails, the
+/// sentry of the read makes `cin` bad: before the first batch (outfmt 0, 100 B) no batch is read
+/// and the epilog's write ends the run (`BLAST failed to write output`, exit status 6); after the
+/// first batch's report (1,500 B) the second record, whose defline was read with the first, has no
+/// letters (`Sequence contains no data`, exit status 3). Where the failing write is another
+/// (outfmt 6's tabular flush at 50 B, or a `-query` file at 100 B), the run ends in
+/// `std::terminate`, as before. Standard output and standard error (at the same limit) and the
+/// exit status equal NCBI BLAST+ 2.17.0's (`tests/fixtures/wait_points/tie.<case>.{so,err}`, its
+/// bytes in LOSAT's words cut to the limit).
+#[test]
+fn blastx_failed_cin_tie_ends_as_ncbi() {
+    // (case, outfmt, the query from standard input, the size limit, NCBI's exit status or signal)
+    let cases: [(&str, &str, bool, usize, Result<i32, i32>); 4] = [
+        ("f0.fs100", "0", true, 100, Ok(6)),
+        ("f0.fs1500", "0", true, 1500, Ok(3)),
+        ("f6.fs50", "6", true, 50, Err(6)),
+        ("f0.file.fs100", "0", false, 100, Err(6)),
+    ];
+    for (id, outfmt, from_cin, limit, expected) in cases {
+        let dir = temp_support::unique_dir(&format!("tie.{id}"));
+        let so = dir.path().join("so");
+        let stderr = dir.path().join("err");
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(r#"trap '' XFSZ; l=$1; shift; exec prlimit --fsize="$l" -- "$@""#)
+            .arg("sh")
+            .arg(limit.to_string())
+            .arg(BIN)
+            .args(["blastx", "-query", if from_cin { "-" } else { QUERY }])
+            .args(["-db", DB, "-outfmt", outfmt, "-num_threads", "1"]);
+        let _run_files = temp_support::home_and_worker_log(&mut command, id);
+        let input = match from_cin {
+            true => Stdio::from(std::fs::File::open(QUERY).expect("query")),
+            false => Stdio::null(),
+        };
+        let status = command
+            .env("BATCH_SIZE", "1")
+            .stdin(input)
+            .stdout(std::fs::File::create(&so).expect("standard output"))
+            .stderr(std::fs::File::create(&stderr).expect("standard error"))
+            .status()
+            .expect("run losat");
+        use std::os::unix::process::ExitStatusExt;
+        let ended = status.code().ok_or_else(|| status.signal().unwrap_or(0));
+        assert_eq!(ended, expected, "tie.{id}: {status}");
+        for (name, path) in [("so", &so), ("err", &stderr)] {
+            let fixture = Path::new(FIXTURES).join(format!("tie.{id}.{name}"));
+            let frozen =
+                std::fs::read(&fixture).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+            let mut expected = temp_support::expected_losat_bytes(frozen);
+            expected.truncate(limit);
+            let actual = std::fs::read(path).expect("written");
+            assert!(
+                actual == expected,
+                "tie.{id}: {name}: {:?}, NCBI {:?}",
+                String::from_utf8_lossy(&actual),
+                String::from_utf8_lossy(&expected)
+            );
+        }
+    }
+}

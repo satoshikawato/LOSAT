@@ -996,16 +996,13 @@ fn run_inner(
     let mut read = |deliver: &mut dyn FnMut(&[FastaRecord]) -> Result<()>,
                     warn: &mut dyn FnMut(&[u8]) -> Result<()>|
      -> Result<()> {
-        crate::report::ostream::before_read(from_cin)?;
         query_stream.read_batches(
             args.lcase_masking,
             batch_size,
             query_range.as_ref(),
-            &mut |queries| {
-                deliver(queries)?;
-                Ok(crate::report::ostream::before_read(from_cin)?)
-            },
+            deliver,
             warn,
+            &mut || Ok(crate::report::ostream::before_read(from_cin)?),
         )
     };
     let mut render = |diagnostics: &mut dyn Write,

@@ -290,11 +290,11 @@ fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
 
 #[test]
 fn per_thread_slots_keep_workers_pinned_without_migration() {
+    use crate::algorithm::blastx::input::FastaRecord;
     use crate::algorithm::blastx::kappa::KappaState;
     use crate::algorithm::blastx::parameters::score_block;
     use crate::algorithm::blastx::query_setup::prepare_queries;
     use crate::algorithm::blastx::stage_c_tests::options;
-    use crate::blastinput::FastaRecord;
 
     let mut opts = options();
     opts.gapped = true;

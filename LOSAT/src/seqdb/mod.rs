@@ -466,6 +466,10 @@ impl SeqDbError {
                 reason,
                 exception,
             },
+            SeqDbError::TaxdbNullMap { path, message } => SeqDbError::TaxdbNullMap {
+                path: map_path(path),
+                message,
+            },
             other @ (SeqDbError::Range(_) | SeqDbError::Internal(_) | SeqDbError::Ncbi(_)) => other,
         }
     }

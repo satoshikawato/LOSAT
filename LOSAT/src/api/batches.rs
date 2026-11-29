@@ -482,14 +482,12 @@ impl Batches<'_> {
             },
             _ => None,
         };
-        if let Some(refusal) = self
-            .run_scopes
-            .as_ref()
-            .and_then(|scopes| {
-                let searched = self.skipped[range.clone()].iter().filter(|&&skipped| !skipped);
-                repeat_before_call(scopes, range.clone(), searched.count())
-            })
-        {
+        if let Some(refusal) = self.run_scopes.as_ref().and_then(|scopes| {
+            let searched = self.skipped[range.clone()]
+                .iter()
+                .filter(|&&skipped| !skipped);
+            repeat_before_call(scopes, range.clone(), searched.count())
+        }) {
             return Err(Error::search(&refusal));
         }
         match &mut command {

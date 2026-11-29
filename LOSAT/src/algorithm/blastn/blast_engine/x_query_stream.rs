@@ -287,6 +287,97 @@ impl Opening {
     pub(super) fn acts(&self) -> bool {
         self.again.is_some()
     }
+
+    /// Line RG-KB item 7d: where the switch does not act on a regular file of a search under
+    /// `-parse_deflines` (`config`, the reader's configuration; `id_scope`, the search's scope of
+    /// ids), the file to read again from where its reading starts, for the earlier records of
+    /// repeated ids that the batch loop no longer holds (`QueryFileAgain`); `None` for standard
+    /// input, a file that is not regular, and a search without `-parse_deflines` (no query
+    /// repeats another's ids there). `-parse_deflines` never reads in parts (`store_parts`), so
+    /// nothing else takes the handle.
+    pub(super) fn again_for_repeats(
+        &mut self,
+        config: ReaderConfig,
+        id_scope: Option<&Arc<crate::seqid::id_scope::IdScope>>,
+    ) -> Option<QueryFileAgain> {
+        if !config.parse_deflines {
+            return None;
+        }
+        let (file, start) = self.before.take()?;
+        Some(QueryFileAgain {
+            file,
+            start,
+            config,
+            id_scope: id_scope.cloned(),
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
+/// Line RG-KB item 7d: the query file of a search whose batch loop takes its records out of a
+/// LOSAT_X_BNQPACK store (`x_query_drop::Store`), to read again the earlier record of a query of
+/// a later batch whose ids repeat it (`query_batch::RepeatQuery`): NCBI's scope holds that
+/// record's Bioseq and its set-up reads the query there, while the loop dropped the record's
+/// letters after its batch's encoding (and, writing each batch's reports as it searches it with
+/// LOSAT_X_RPTSTREAM, keeps none of the record). The file is read from where its reading started,
+/// by a reader of the same configuration, so the records are the first reading's (as LOSAT_X_QSTREAM
+/// reads them again: the module's "Why the records are the same"), with a copy of the search's
+/// scope of ids: the reader adds each record to the scope, and a query's check meets only the
+/// subjects there (read before the queries), so the copy gives each record the first reading's
+/// result and leaves the search's scope as it is (`IdScope::copy`).
+pub(super) struct QueryFileAgain {
+    file: File,
+    start: u64,
+    config: ReaderConfig,
+    id_scope: Option<Arc<crate::seqid::id_scope::IdScope>>,
+}
+
+impl QueryFileAgain {
+    /// The input records `wanted` (ascending and distinct), read again: each the record of that
+    /// input record number from the first, whose length the first reading found `lengths`. A
+    /// record whose length changed, a file that ends early or a reader error (the file changed
+    /// after the first reading) is LOSAT's error.
+    pub(super) fn records(&self, wanted: &[usize], lengths: &[usize]) -> Result<Vec<FastaRecord>> {
+        debug_assert!(wanted.windows(2).all(|pair| pair[0] < pair[1]));
+        let changed = |input: usize| {
+            anyhow::anyhow!(
+                "LOSAT's BLASTN reads query record {} again from the query file, which has changed since it was read",
+                input + 1
+            )
+        };
+        let mut handle = self
+            .file
+            .try_clone()
+            .context("LOSAT's BLASTN cannot read the query file again")?;
+        handle
+            .seek(SeekFrom::Start(self.start))
+            .context("LOSAT's BLASTN cannot read the query file again")?;
+        let mut source = FastaInputSource::from_file(handle, self.config);
+        source.set_id_scope(self.id_scope.as_ref().map(|scope| Arc::new(scope.copy())));
+        let mut records = Vec::with_capacity(wanted.len());
+        let mut input = 0;
+        for &next in wanted {
+            // The reader's messages were written when the records were first read.
+            let record = loop {
+                if source.end() {
+                    return Err(changed(input));
+                }
+                let record = source
+                    .next_sequence(&mut |_: &[u8]| Ok(()))
+                    .map_err(|_| changed(input))?;
+                input += 1;
+                if input > next {
+                    break record;
+                }
+            };
+            anyhow::ensure!(
+                lengths.get(next) == Some(&record.sequence.len()),
+                changed(next)
+            );
+            records.push(record);
+        }
+        Ok(records)
+    }
 }
 
 /// No NCBI counterpart (when LOSAT reads the records only): what the rule of LOSAT_X_QSTREAM
@@ -1133,18 +1224,16 @@ impl<'a> Queries<'a> {
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:629-652
     /// Line RG-KB item 7d: the loop's batch `batch` (its first input record `input_start`, its
-    /// first searched query `start`) as NCBI's set-up holds it where it reads queries of the batch
-    /// past their earlier records in a batch that it searches (`past_first`, by query of the batch,
-    /// `query_batch::RepeatQuery`; empty where no query does: nothing is done). Each such
-    /// query's input record takes its earlier record's title and letters of `N`
-    /// (`RepeatQuery::set_up_view`), and with `-query_loc` its searched record is cut from that
-    /// again, so the search and every report read NCBI's view (an invalid query of that title).
-    /// The reports after the batch read it through `kept`: records read before the search get a
-    /// copy made at the first such batch (`Kept::past_first`), and the loop keeps the records of a
-    /// batch taken (`Kept::keep`). The earlier record is in the batch or, where the scope spans the
-    /// run (`-subject`, outfmt 5), in a batch before: read before the search, or kept by the loop.
-    /// Where the loop no longer holds it (LOSAT_X_RPTSTREAM writes each batch's reports and drops
-    /// its records, `run_in_pool`'s `keep`), LOSAT's refusal of the batch, which is left as it was.
+    /// first searched query `start`) as NCBI's set-up holds it where queries of the batch repeat
+    /// the ids of earlier records in a batch that it searches (`past_first`, by query of the
+    /// batch, `query_batch::RepeatQuery`; empty where no query does: nothing is done). Each such
+    /// query's input record takes its earlier record's title and the letters NCBI reads there
+    /// (`RepeatQuery::set_up_view`: the earlier record's within its letters, else `N`), and with
+    /// `-query_loc` its searched record is cut from that again, so the search and every report
+    /// read NCBI's view. The reports after the batch read it through `kept`: records read before
+    /// the search get a copy made at the first such batch (`Kept::past_first`), and the loop keeps
+    /// the records of a batch taken (`Kept::keep`). The earlier record is in the batch or, where
+    /// the scope spans the run (`-subject`, outfmt 5), in a batch before (`earlier_records`).
     pub(super) fn repeat_views(
         &self,
         batch: &mut BatchRecords<'a>,
@@ -1159,29 +1248,8 @@ impl<'a> Queries<'a> {
         }
         let ranged = query_input.placements.ranged();
         // The earlier records, all found before any record changes.
-        let mut titles: Vec<Option<FastaRecord>> = Vec::with_capacity(past_first.len());
-        for (index, past) in past_first.iter().enumerate() {
-            let Some(past) = past else {
-                titles.push(None);
-                continue;
-            };
-            let first = past.first_input;
-            let earlier = match self {
-                Queries::Records { input, .. } => input.get(first),
-                _ if first >= input_start => batch.input().get(first - input_start),
-                _ if ranged => kept.input.get(first),
-                // Without `-query_loc` every input record is a searched one.
-                _ => kept.searched.get(first),
-            };
-            let Some(earlier) = earlier else {
-                anyhow::bail!(
-                    "query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines and is searched past that record's end, where NCBI BLAST+ reports it as a query without hits with that record's title; LOSAT's BLASTN no longer holds that record where it writes the reports of each query batch as it searches it (LOSAT_X_RPTSTREAM with LOSAT_X_BNQPACK), which is not supported",
-                    query_input.ordinal(start + index) + 1,
-                    first + 1
-                );
-            };
-            titles.push(Some(earlier.clone()));
-        }
+        let titles =
+            self.earlier_records(batch.input(), past_first, query_input, input_start, start)?;
         match self {
             Queries::Records { input, searched } => {
                 let views = kept.past_first.get_or_insert_with(|| PastFirstRecords {
@@ -1227,6 +1295,63 @@ impl<'a> Queries<'a> {
             },
         }
         Ok(())
+    }
+
+    /// Line RG-KB item 7d: the earlier record of each query `past_first` of the loop's batch (its
+    /// input records `batch_input`, its first input record `input_start`, its first searched
+    /// query `start`), whole: in the batch; else, of a batch before, among the records read
+    /// before the search, or read again from the query file where the loop took that batch's
+    /// records out of a LOSAT_X_BNQPACK store (`QueryFileAgain`: the loop dropped their letters
+    /// after their batch's encoding, and keeps none of them with LOSAT_X_RPTSTREAM). LOSAT's
+    /// refusal of the batch where the file cannot be read again (standard input, a file that is
+    /// not regular). A search read batch by batch (LOSAT_X_QSTREAM) has no such queries: it does
+    /// not act under `-parse_deflines`.
+    fn earlier_records(
+        &self,
+        batch_input: &[FastaRecord],
+        past_first: &[Option<RepeatQuery>],
+        query_input: &QueryInput,
+        input_start: usize,
+        start: usize,
+    ) -> Result<Vec<Option<FastaRecord>>> {
+        let before = |past: &RepeatQuery| past.first_input < input_start;
+        let mut wanted: Vec<usize> = past_first
+            .iter()
+            .flatten()
+            .filter(|past| before(past))
+            .map(|past| past.first_input)
+            .collect();
+        wanted.sort_unstable();
+        wanted.dedup();
+        let again = match self {
+            Queries::Taken(store) if !wanted.is_empty() => store.read_again(&wanted).transpose()?,
+            _ => None,
+        };
+        let earlier = |past: &RepeatQuery| {
+            let first = past.first_input;
+            match (self, &again) {
+                _ if !before(past) => batch_input.get(first - input_start),
+                (Queries::Records { input, .. }, _) => input.get(first),
+                (_, Some(again)) => wanted.binary_search(&first).ok().map(|at| &again[at]),
+                _ => None,
+            }
+        };
+        let mut titles = Vec::with_capacity(past_first.len());
+        for (index, past) in past_first.iter().enumerate() {
+            let Some(past) = past else {
+                titles.push(None);
+                continue;
+            };
+            let record = earlier(past).with_context(|| {
+                format!(
+                    "query record {} has the Seq-ids of query record {}, of an earlier query batch, under -parse_deflines, where NCBI BLAST+ shows it as that record and reads its letters there; LOSAT's BLASTN no longer holds that record after its batch where no report reads the query letters (LOSAT_X_BNQPACK), and cannot read it again from standard input or an input that is not a regular file, which is not supported",
+                    query_input.ordinal(start + index) + 1,
+                    past.first_input + 1
+                )
+            })?;
+            titles.push(Some(record.clone()));
+        }
+        Ok(titles)
     }
 }
 

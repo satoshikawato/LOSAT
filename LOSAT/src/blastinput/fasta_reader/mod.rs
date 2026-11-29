@@ -168,12 +168,23 @@ pub struct RecordSource {
     /// The Seq-ids `-parse_deflines` read (`believed`).
     pub believed: Option<std::sync::Arc<believed::BelievedIds>>,
     /// The start of the letters after a cut to a range, in the record.
-    pub cut_from: usize,
+    pub cut_from: u32,
     /// The length of the record before a cut to a range (0 for a record that no range cut);
-    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. A plain
-    /// `usize` keeps the source in glibc's 80-byte chunks.
-    pub uncut_length: usize,
+    /// BLASTX's reports read where the letters lie in the record from it and `cut_from`. 32 bits
+    /// hold every record LOSAT reads (`MAX_RECORD_LETTERS`, NCBI's `TSeqPos`) and keep the source
+    /// in glibc's 80-byte chunks.
+    pub uncut_length: u32,
+    /// The lower-case runs `[from, to]` of the record's own letters (whole record, record
+    /// coordinates) where `uncut` holds an earlier record's letters: a query whose ids repeat an
+    /// earlier record's (`query_batch::RepeatQuery::set_up_source`), whose `-lcase_masking` mask
+    /// NCBI's FASTA reader makes from its own letters while the scope finds the earlier record's
+    /// Bioseq (`FastaRecord::archive_lowercase_runs`). `None` for every other record.
+    pub own_runs: Option<std::sync::Arc<Vec<(i32, i32)>>>,
 }
+
+// A record source stays in glibc's 80-byte chunks (72 bytes and the chunk header).
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(std::mem::size_of::<RecordSource>() <= 72);
 
 impl RecordSource {
     /// The source of a part of the record (a chunk of a split query): all of it but the whole
@@ -185,6 +196,7 @@ impl RecordSource {
             believed: self.believed.clone(),
             cut_from: self.cut_from,
             uncut_length: self.uncut_length,
+            own_runs: None,
         })
     }
 }
@@ -321,8 +333,9 @@ impl FastaRecord {
                             .unwrap_or_else(|| self.sequence.clone()),
                     ),
                     believed: source.believed.clone(),
-                    cut_from: source.cut_from + from,
-                    uncut_length: source.uncut_length.max(self.sequence.len()),
+                    cut_from: source.cut_from + from as u32,
+                    uncut_length: source.uncut_length.max(self.sequence.len() as u32),
+                    own_runs: source.own_runs.clone(),
                 })
             }),
         }
@@ -345,14 +358,31 @@ impl FastaRecord {
             .unwrap_or(&self.sequence)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:856-874 (the reader's mask of
+    // the record's own lower-case letters)
+    /// The lower-case runs `[from, to]` of the record's own letters (whole record, record
+    /// coordinates), as NCBI's FASTA reader makes the `-lcase_masking` mask that the archive's and
+    /// the search strategy's `LCaseMask` hold: those of `archive_letters`, also for a query whose
+    /// view holds an earlier record's letters (`RecordSource::own_runs`).
+    pub fn archive_lowercase_runs(&self) -> Vec<(i32, i32)> {
+        match self
+            .source
+            .as_ref()
+            .and_then(|source| source.own_runs.as_deref())
+        {
+            Some(runs) => runs.clone(),
+            None => crate::algorithm::common::masks::lowercase_runs(self.archive_letters()),
+        }
+    }
+
     /// The record `cut` makes, in place: the letters before `from` and from `to_exclusive` on are
     /// dropped (the room of the whole letters stays until the sequence is replaced). A record that
     /// keeps its source for outfmt 11 keeps the whole letters there first, as `cut` does.
     pub fn cut_in_place(&mut self, from: usize, to_exclusive: usize) {
         if let Some(source) = self.source.as_mut() {
             source.uncut.get_or_insert_with(|| self.sequence.clone());
-            source.uncut_length = source.uncut_length.max(self.sequence.len());
-            source.cut_from += from;
+            source.uncut_length = source.uncut_length.max(self.sequence.len() as u32);
+            source.cut_from += from as u32;
         }
         self.sequence.truncate(to_exclusive);
         self.sequence.drain(..from);

@@ -6738,7 +6738,6 @@ fn search(
         scopes
             .with_refusal(args.scope_refusal.clone())
             .with_query_range(args.query_range)
-            .with_export(args.strategy.is_some())
             .with_xml_matrix_failure(blastp_xml_matrix_failure(
                 &args,
                 outputs,

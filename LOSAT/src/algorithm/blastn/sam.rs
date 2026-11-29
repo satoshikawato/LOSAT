@@ -14,11 +14,15 @@ use super::hsp::BlastnHitList;
 use super::pairwise::QueryRecords;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::blastinput::seq_range::Placements;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::sam::{
     database_sam_id, fasta_sam_id, SamDocument, SamId, SamLetters, SamRow, SamSequence,
 };
+use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
+use crate::seqid::model::{ObjectId, ParsedSeqId};
 
 /// The lengths of the subjects the hit lists name, by index (rank for a database).
 pub(crate) struct SubjectLengths<'a> {
@@ -28,10 +32,40 @@ pub(crate) struct SubjectLengths<'a> {
     pub whole: &'a dyn Fn(usize) -> usize,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-187
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:445-452
+/// The reference key of a query record (`SamSequence::key`): NCBI lists a reference in `@SQ` once
+/// per `CSeq_id_Handle` of its Seq-align id in the whole run (`CSAM_Headers::AddSequence` drops a
+/// later line of the same handle), so a query whose Seq-id an earlier query has (a repeat of an
+/// earlier record's ids: `RepeatQuery`, in a later batch too) is not listed again. The key is that
+/// of the handle (`seqid::mask_handle::mask_handle_key`) of the record's Seq-id
+/// (`FastaRecord::seq_id`: the best of its ids, else its local id); a Seq-id whose handle depends
+/// on the tree's state (`TreeHandle::Giim`) or that gets a new handle on every call (a Textseq-id
+/// with neither accession nor name) is keyed by `query`, the run's query number, alone.
+fn query_reference_key(record: &FastaRecord, query: usize) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let names = record.names();
+    let handle = match names.believed.or(names.bioseq_ids) {
+        Some(ids) => mask_handle_key(&ids.best),
+        None => mask_handle_key(&ParsedSeqId::Local(ObjectId::Str(
+            names.local_id.as_bytes().to_vec(),
+        ))),
+    };
+    let mut hasher = std::hash::DefaultHasher::new();
+    match handle {
+        Ok(Some(key)) => (b"handle".as_slice(), key).hash(&mut hasher),
+        Ok(None) | Err(TreeHandle::Giim { .. }) => (b"own".as_slice(), query).hash(&mut hasher),
+    }
+    hasher.finish()
+}
+
 /// Adds the records of the queries of `hit_lists` (indexed by query) to `document`.
-/// `queries_before` is the number of queries earlier calls added (a query's reference key);
-/// `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all its HSPs (one
-/// record per subject).
+/// `queries_before` is the number of queries earlier calls added (the run's query number of the
+/// call's first query, `query_reference_key`); `query_scopes`: the run's query scopes from the
+/// call's first query (`-parse_deflines`), by which a repeat's `@SQ` length is that of its
+/// earlier record (`RepeatQuery::first_length`: NCBI's `GetBioseqLength` of the Bioseq the scope
+/// finds for the id); `ungapped`: an `-ungapped` search, whose Seq-align of a subject holds all
+/// its HSPs (one record per subject).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn add_blastn_sam(
     document: &mut SamDocument,
@@ -39,6 +73,7 @@ pub(crate) fn add_blastn_sam(
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     queries_before: usize,
+    query_scopes: Option<QueryScopesFrom<'_>>,
     subjects: SubjectNames<'_>,
     subject_placements: &Placements,
     lengths: &SubjectLengths<'_>,
@@ -125,13 +160,17 @@ pub(crate) fn add_blastn_sam(
         if queries.records[q_idx].believed().is_some() {
             query_record.id = fasta_sam_id(&queries.records[q_idx]);
         }
+        let length = match query_scopes.and_then(|scopes| scopes.repeat(q_idx)) {
+            Some(repeat) => repeat.first_length,
+            None => queries
+                .placements
+                .length(q_idx, query_record.searched_length as usize),
+        };
         let query = SamSequence {
             record: SamId::Query(query_record),
-            key: (queries_before + q_idx) as u64,
+            key: query_reference_key(&queries.records[q_idx], queries_before + q_idx),
             index: q_idx,
-            length: queries
-                .placements
-                .length(q_idx, query_record.searched_length as usize) as i32,
+            length: length as i32,
         };
         document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;
     }

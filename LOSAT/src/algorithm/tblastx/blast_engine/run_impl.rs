@@ -3819,7 +3819,6 @@ fn tblastx_query_scopes(
         .with_refusal(args.scope_refusal.clone())
         .with_query_range(query_runs.query_range)
         .with_strand(strand)
-        .with_export(args.strategy.is_some())
         .with_xml_matrix_failure(xml_matrix)
     })
 }

@@ -6740,6 +6740,14 @@ fn search_cli(
         .with_defline(args.archive.is_some() || args.strategy.is_some())
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
+    // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
+    // LOSAT_X_BNQPACK store no longer holds the earlier record of a repeated id
+    // (`x_query_drop::Store::read_again`).
+    let x_again = if x_store_acts {
+        x_opening.again_for_repeats(query_config, args.id_scope.as_ref())
+    } else {
+        None
+    };
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {
@@ -6830,10 +6838,11 @@ fn search_cli(
         SearchQueries::Streamed(&x_store)
     } else if let Some(parts) = x_parts {
         x_taken_store =
-            x_query_drop::Store::from_parts(parts, query_config.id_prefix, x_parts_read_in_parts);
+            x_query_drop::Store::from_parts(parts, query_config.id_prefix, x_parts_read_in_parts)
+                .with_again(x_again);
         SearchQueries::Taken(&x_taken_store)
     } else if x_store_acts {
-        x_taken_store = x_query_drop::Store::new(records, x_packed);
+        x_taken_store = x_query_drop::Store::new(records, x_packed).with_again(x_again);
         SearchQueries::Taken(&x_taken_store)
     } else {
         SearchQueries::Records(&records)
@@ -8343,10 +8352,6 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
-            // The BLAST archive (outfmt 11) holds each batch's request as the strategy does, with
-            // the earlier record's Bioseq for a repeated id: a batch whose repeats read past their
-            // earlier records stays refused there too (line RG-KB item 7d).
-            .with_export(args.strategy.is_some() || args.archive.is_some())
     })
 }
 
@@ -8357,6 +8362,10 @@ fn blastn_query_scopes(
 /// 7d), whose records `batch` then holds as NCBI's set-up holds them
 /// (`x_query_stream::Queries::repeat_views`, whose refusal is the batch's where it cannot make
 /// them). Empty where no query of the batch is one, as in every other run: nothing is copied.
+/// With `-export_search_strategy` (`request`), a refused batch that keeps its repeats
+/// (`query_batch::ScopeRefusal::repeats`: NCBI's set-up of the batch then fails) holds them as
+/// NCBI's scope finds them too, for the batch's request written before that failure; the refusal
+/// is returned with no repeats (the batch is not searched).
 fn add_batch_to_scopes<'a>(
     scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
     queries: x_query_stream::Queries<'a>,
@@ -8364,10 +8373,12 @@ fn add_batch_to_scopes<'a>(
     kept: &mut x_query_stream::Kept,
     query_input: &QueryInput,
     input: std::ops::Range<usize>,
+    request: bool,
 ) -> (
     Option<anyhow::Error>,
     Vec<Option<crate::blastinput::query_batch::RepeatQuery>>,
 ) {
+    use crate::blastinput::query_batch::ScopeRefusal;
     let Some(scopes) = scopes else {
         return (None, Vec::new());
     };
@@ -8377,10 +8388,28 @@ fn add_batch_to_scopes<'a>(
         &query_input.skipped[input.clone()],
         searched.start,
     ) {
+        let kept_repeats = ScopeRefusal::of(&refusal)
+            .and_then(ScopeRefusal::repeats)
+            .filter(|_| request);
+        if let Some(kept_repeats) = kept_repeats {
+            let mut repeats = vec![None; searched.len()];
+            for &(query, repeat) in kept_repeats {
+                repeats[query - searched.start] = Some(repeat);
+            }
+            if let Err(error) = queries.repeat_views(
+                batch,
+                &repeats,
+                kept,
+                query_input,
+                input.start,
+                searched.start,
+            ) {
+                return (Some(error), Vec::new());
+            }
+        }
         return (Some(refusal), Vec::new());
     }
-    let repeat =
-        |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
+    let repeat = |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
     if !searched.clone().any(|query| repeat(query).is_some()) {
         return (None, Vec::new());
     }
@@ -8751,12 +8780,14 @@ fn run_in_pool(
         // LOSAT's refusal of two queries of the batch's scope with one id, in the one form of every
         // program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
         // `-export_search_strategy` before the batch's request, which NCBI writes with the earlier
-        // record's letters for the repeated id (no request of the batch is written); else after the
-        // batch's checks before its set-up, where the set-up of the batch's records that are first
-        // in the scope gives NCBI's error of the subjects or the refusal comes, before the search.
-        // (Round 4 refused after the search, and wrote the batch's request.) Queries that NCBI's
-        // set-up reads in their earlier records leave the batch as NCBI holds it (`repeats`, by
-        // query of the batch; line RG-KB item 7d).
+        // record's letters for the repeated id (no request of the batch is written), unless the
+        // refusal keeps the batch's repeats (`ScopeRefusal::repeats`: NCBI's set-up of the batch
+        // then fails, line RG-KB item 7d), whose request is written with them as NCBI's scope
+        // finds them before that failure; else after the batch's checks before its set-up, where
+        // the set-up of the batch's records that are first in the scope gives NCBI's error of the
+        // subjects or the refusal comes, before the search. (Round 4 refused after the search, and
+        // wrote the batch's request.) Queries that NCBI's set-up reads in their earlier records
+        // leave the batch as NCBI holds it (`repeats`, by query of the batch; line RG-KB item 7d).
         let (mut scope_refusal, repeats) = add_batch_to_scopes(
             query_scopes.as_mut(),
             queries,
@@ -8764,8 +8795,13 @@ fn run_in_pool(
             &mut kept,
             query_input,
             input_start..input_end,
+            args.strategy.is_some(),
         );
-        if let Some(refusal) = scope_refusal.take_if(|_| args.strategy.is_some()) {
+        if let Some(refusal) = scope_refusal.take_if(|refusal| {
+            args.strategy.is_some()
+                && !crate::blastinput::query_batch::ScopeRefusal::of(refusal)
+                    .is_some_and(|refusal| refusal.repeats().is_some())
+        }) {
             write_reports_before!();
             batch_title_warnings.write(&mut *outputs.diagnostics, archive)?;
             return Err(refusal);

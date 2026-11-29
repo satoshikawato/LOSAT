@@ -1199,6 +1199,141 @@ fn weak_keys_find_the_ids_that_ncbis_scope_matches_weakly() {
     assert!(weak.is_empty());
 }
 
+/// Whether NCBI's scope finds a query for a database sequence W, by W's Seq-id itself
+/// (`scope_keys`: the exact handle, which for a name alone keeps the alternative and the release),
+/// weakly (`weak_keys` against `kind_keys`: by name, NCBI's rule of releases) or not: the 13
+/// relations of line RG-X item X7-1w's probe (NCBI BLAST+ 2.17.0, psiblast and deltablast with
+/// `-parse_deflines`, `remaining-gaps-20261112/X/x2/x71w/PROBE.md`), then three that NCBI's code
+/// gives without a probe (`seq_id_tree.cpp` 1064-1130 and 1355-1393). FASTA's `sp|` sets the
+/// release "reviewed", `tr|` "unreviewed".
+#[test]
+fn the_scope_finds_a_query_by_name_with_ncbis_rule_of_releases() {
+    use super::defline_set::scope_keys;
+    use super::relation::{kind_keys, scope_finds, weak_keys};
+    #[derive(Debug, PartialEq)]
+    enum Found {
+        Exact,
+        Weak,
+        Not,
+    }
+    let text = |accession: Option<&str>,
+                version: Option<i32>,
+                name: Option<&str>,
+                release: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: accession.map(|accession| accession.as_bytes().to_vec()),
+        release: release.map(|release| release.as_bytes().to_vec()),
+        version,
+    };
+    let refseq =
+        |accession, version| ParsedSeqId::Other(text(Some(accession), version, None, None));
+    let sp = |accession, version, name| {
+        ParsedSeqId::Swissprot(text(accession, version, Some(name), Some("reviewed")))
+    };
+    let tr = |accession, version, name| {
+        ParsedSeqId::Swissprot(text(accession, version, Some(name), Some("unreviewed")))
+    };
+    let gb =
+        |accession, version, name| ParsedSeqId::Genbank(text(accession, version, Some(name), None));
+    let found = |w: &ParsedSeqId, query: &ParsedSeqId| {
+        let (mut own, mut held) = (Vec::new(), Vec::new());
+        scope_keys(w, &mut own);
+        scope_keys(query, &mut held);
+        if own.iter().any(|key| held.contains(key)) {
+            return Found::Exact;
+        }
+        let (mut weak, mut kinds) = (Vec::new(), Vec::new());
+        weak_keys(w, &mut weak);
+        kind_keys(query, &mut kinds);
+        if kinds.iter().any(|key| weak.contains(key)) {
+            Found::Weak
+        } else {
+            Found::Not
+        }
+    };
+    let name = "NAMEA_HUMAN";
+    let np = || refseq("NP_000001", Some(1));
+    let rows = [
+        ("R0none", refseq("ZP_999999", Some(1)), np(), Found::Not),
+        ("R1own", np(), np(), Found::Exact),
+        ("R2wver", refseq("NP_000001", None), np(), Found::Weak),
+        ("R2dver", refseq("NP_000001", Some(2)), np(), Found::Not),
+        ("R2rev", np(), refseq("NP_000001", None), Found::Not),
+        (
+            "R3name",
+            sp(Some("P01001"), Some(1), name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R3rel",
+            sp(Some("P01001"), Some(1), name),
+            tr(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R3gb",
+            sp(Some("P01001"), Some(1), name),
+            gb(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R3x",
+            gb(Some("AAA00001"), Some(1), name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R3tr",
+            tr(Some("A0A001"), Some(1), name),
+            tr(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "R4nrel",
+            sp(None, None, name),
+            tr(None, None, name),
+            Found::Not,
+        ),
+        (
+            "R4nown",
+            sp(None, None, "namea_human"),
+            sp(None, None, name),
+            Found::Exact,
+        ),
+        (
+            "R4ngb",
+            sp(None, None, name),
+            gb(None, None, name),
+            Found::Not,
+        ),
+        // Without a release, any release; "reviewed" also finds none in the Swiss-Prot tree; the
+        // name alone of another alternative is another handle that the scope matches weakly.
+        (
+            "gb finds sp",
+            gb(None, None, name),
+            sp(None, None, name),
+            Found::Weak,
+        ),
+        (
+            "sp finds sp without a release",
+            sp(None, None, name),
+            ParsedSeqId::Swissprot(text(None, None, Some(name), None)),
+            Found::Weak,
+        ),
+        (
+            "emb finds gb",
+            ParsedSeqId::Embl(text(None, None, Some(name), None)),
+            gb(None, None, name),
+            Found::Weak,
+        ),
+    ];
+    for (relation, w, query, want) in &rows {
+        assert_eq!(&found(w, query), want, "{relation}");
+        assert_eq!(scope_finds(query, w), *want != Found::Not, "{relation}");
+    }
+}
+
 /// `ScopeIndex::finds` looks a Bioseq up as NCBI's scope does (`x_GetSeqMatch`): a Bioseq of the
 /// id itself first, else those that the id matches weakly. A versioned text Seq-id finds no Bioseq
 /// of its accession without a version, nor of another version; one without a version finds its

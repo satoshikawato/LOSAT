@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use crate::report::archive::bioseq::{QuerySeqLoc, SeqLocStrand};
 use crate::seqid::accguide::{identify_seq_id, is_local_id, parse_flags};
 use crate::seqid::defline_set::{scope_keys, tabular_id, TabularId};
-use crate::seqid::id_scope::{name_keys, version_keys, SharedRecord};
+use crate::seqid::id_scope::{name_held_keys, name_keys, version_keys, SharedRecord};
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
 use crate::seqid::rank::{best_rank_score, find_best, text_score};
@@ -243,7 +243,8 @@ pub(crate) fn refused_id(
 /// has: the subjects of a reader, the queries of a scope (`query_batch::QueryScopes`). The readers
 /// refuse what `refused_id` refuses first. An accession with a version and the same accession without one
 /// count as one id for two subjects, and in BLASTN two queries (`dropin-survey-20261029/DI7/
-/// DECISIONS.md` 11, 12). Adds the keys of the ids. A record of the other role is
+/// DECISIONS.md` 11, 12). Adds the keys of the ids (`scope_keys`, `name_held_keys` and the own
+/// kind of `version_keys`). A record of the other role is
 /// `crate::seqid::id_scope::IdScope::add_record`'s. `program`: the program whose rules of the
 /// queries' scope apply (BLASTN's, PSIBLAST's); `name`: the name in the refusal (`program`'s, or
 /// the running application's where it runs another program's strategy).
@@ -291,7 +292,7 @@ pub(crate) fn duplicate_id(
             ));
         }
         seen.extend(keys.iter().copied());
-        if let Some((own, other)) = name_keys(id) {
+        if let Some((_, other)) = name_keys(id) {
             if seen.contains(&other) {
                 return Some(anyhow::anyhow!(
                     "two {role} records have the name of {} with and without an accession under \
@@ -300,8 +301,12 @@ pub(crate) fn duplicate_id(
                     fasta(id)
                 ));
             }
-            seen.insert(own);
         }
+        // The keys by which the scope's lookups find the id by its name (`weak_keys` of a
+        // database sequence's id, `QueryScope::has_key`); `name_keys`' own kind among them.
+        keys.clear();
+        name_held_keys(id, &mut keys);
+        seen.extend(keys.iter().copied());
         if program == "BLASTN" || role == "subject" {
             if let Some((own, other)) = version_keys(id) {
                 if seen.contains(&other) {

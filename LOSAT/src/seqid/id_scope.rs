@@ -19,8 +19,8 @@ use super::model::ParsedSeqId;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
-    kind_keys, match_form, name_keys, scope_finds, version_key, version_keys, weak_keys,
-    ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
+    kind_keys, match_form, name_held_keys, name_keys, scope_finds, version_key, version_keys,
+    weak_keys, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
 /// What tells a record from another of the same ids, taken while it is read.

@@ -19,4 +19,6 @@
   locations on a database where a Seq-align's query id is another id than its query location's
   (another version of its accession, its accession without a version, another location's id),
   as NCBI BLAST+ 2.17.0 writes them: each row shows the sequence that NCBI BLAST+ gives for its
-  query id at that row. Before, such an archive was refused.
+  query id at that row, and each query's header (outfmt 7) the sequence that NCBI BLAST+ gives
+  for its location's id when it writes that query (with an id without a version, the latest
+  version that the archive's subjects loaded before). Before, such an archive was refused.

@@ -1111,3 +1111,12 @@ of6_loc_db_dup_tax_tg	BLASTDB=in/taxdb_good -archive in/loc_db_dup_tax.asn -outf
 of6_loc_db_dup_tax_6c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 6
 of7_loc_db_two_tax_7m	BLASTDB=in/taxdb_bad_magic -archive in/loc_db_two_tax.asn -outfmt 7
 of11_loc_db_dup_tax_11c	BLASTDB=in/taxdb_count_larger -archive in/loc_db_dup_tax.asn -outfmt 11
+# Rows from of6_loc_db_unv_s on (line RG item F3 PR 6c, agents 6D8 and 6D9 of ad-RG-F3-20, 2026-11-30): NCBI BLAST+ 2.17.0 as the rows from of6_loc_db_ver on, by remaining-gaps-20261112/F/f3/tmp/6d8/tools/probe6d8.py. New inputs, edited by probe6d8.py: in/loc_db_unv.asn and in/loc_db_unv_p.asn (from in/loc_db_dup_gb.asn on in/db/s3gv: one location gb AB000011 without a version, each Seq-align's query id the same; in in/loc_db_unv_p.asn the first Seq-align's subject gb AB000011.2), in/ver_db_q1.asn (in/ver_db.asn with the first Seq-align's query id dbj AB000011.1). A query block's query is the sequence that NCBI's scope gives for its location's Seq-id at the block's load: with the prefetch the loaded gb AB000011.2 (the latest version), without it (PRE_FETCH_SEQS_LIMIT=0) the database's gb AB000011.1. A row's query id that no query Bioseq holds finds the database's sequence (of6_ver_db_q1_s), while the block shows the query Bioseq.
+of6_loc_db_unv_s	-archive in/loc_db_unv.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_loc_db_unv_p	-archive in/loc_db_unv_p.asn -outfmt 7
+of7_loc_db_unv_p_p0	PRE_FETCH_SEQS_LIMIT=0 -archive in/loc_db_unv_p.asn -outfmt 7
+of6_loc_db_unv_p_s	-archive in/loc_db_unv_p.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of6_loc_db_unv_p_qseq	-archive in/loc_db_unv_p.asn -outfmt "6 qaccver qseq"
+of6_ver_db_q1_s	-archive in/ver_db_q1.asn -outfmt "6 qseqid qaccver sseqid qlen slen qstart qend"
+of7_ver_db_q1	-archive in/ver_db_q1.asn -outfmt 7
+of6_ver_db_q1_qseq	-archive in/ver_db_q1.asn -outfmt "6 qaccver qseq"

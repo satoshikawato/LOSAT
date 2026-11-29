@@ -9530,13 +9530,11 @@ fn run_in_pool(
             // EXPERIMENT (LOSAT_X_RPTSTREAM): the loop writes the batch's reports below and drops
             // its lists, so a later batch's stop does not find them among those it holds (the
             // prefetches' `before`): the run's record of what NCBI's data loader loaded for the
-            // batch, made by the walk of its reports (`BlastnDatabase::note_loaded`; nothing for a
-            // database that cannot stop).
+            // batch, which its writers note after the walk of its loads, whose order it takes
+            // (`BlastnDatabase::before_batch`, `note_written`; nothing for a database that cannot
+            // stop; line DBID ord-hold).
             if stream.acting() {
-                database.note_loaded(
-                    start,
-                    (database::prefetch_format(&output_formats), first_rows),
-                );
+                database.before_batch(start, first_rows);
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
@@ -10173,6 +10171,7 @@ fn write_reports_untimed(
                 (
                     database::parsed_shown(output_formats),
                     database::prefetch_format(output_formats),
+                    &found_writers(output_formats),
                 ),
                 (
                     database::after_throw(

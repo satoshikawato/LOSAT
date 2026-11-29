@@ -678,7 +678,7 @@ pub(crate) fn batch_prefetch(
     queries: &shared::PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
     let subjects: Vec<shared::PrefetchSubject<'_>> = prefetch_subjects(ordered, titles).collect();
-    let loads = shared::walk_prefetch(&database.taxdb, run, &subjects);
+    let loads = shared::walk_prefetch(&database.taxdb, run, &subjects, queries);
     shared::batch_prefetch(
         &database.db,
         &database.taxdb,
@@ -693,22 +693,25 @@ pub(crate) fn batch_prefetch(
 /// batch whose reported hits are `ordered` (`shared::TaxdbRun::note_loaded_with`; [`loaded_subjects`]
 /// of the batch alone, `format` and `rows`: the first format's), for a later batch's stop and the
 /// walks of the later batches' reports: where each batch's reports are a call of their own
-/// ([`BatchBefore::note`]; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
+/// ([`BatchBefore`]; the stream drops the batch's hits, so that `batch_prefetch`'s `before`
 /// no longer holds them). Those calls never write outfmt 5 (`report_stream::Off::Format`), so no
 /// report of the batch is cut (`shared::XmlCuts::NONE`); `queries` are the batch's queries as its
 /// hits number them (`q_idx`, from 0 in the batch), `start` its first query in the call (the
-/// record's name of the batch). `walked`: the loads of the batch's walk (`HitLoads::walked`),
-/// which the record takes instead of the subjects' own where NCBI's places answered with another
-/// sequence than the lookup's, and whose order gives the last registrant of a handle that two of
-/// the batch's sequences registered (review 2 of line DBID hr2b, M-2: the batch's own walk knows
-/// it).
+/// record's name of the batch). `walked`: the walk of the batch's loads ([`reported_subjects`]):
+/// its loads that NCBI's places answered with another sequence than the lookup's
+/// (`HitLoads::held_loads`), which the record takes instead of the subjects' own, and its `m_Ids`
+/// (`WalkIds`), which tells which of the batch's sequences registered a handle last (review 2 of
+/// line DBID hr2b, M-2, finding A; line DBID ord-hold's `WalkOrder`).
 fn note_loaded(
     database: &TblastxDatabase,
     ordered: &[TblastxHsp],
     (start, queries): (usize, std::ops::Range<usize>),
     titles: &DatabaseTitles,
     (format, rows): (shared::PrefetchFormat, SubjectFetch),
-    walked: &crate::report::db_subject::WalkedLoads<'_>,
+    (held, walk): (
+        &[&crate::report::db_subject::HeldLoad],
+        Option<&crate::report::db_subject::WalkIds>,
+    ),
 ) {
     if database.parsed_seqids() {
         let batch = [queries];
@@ -727,7 +730,7 @@ fn note_loaded(
                 )
                 .map(|(_, subject)| subject)
             },
-            walked,
+            (held, walk.map(crate::report::db_subject::WalkIds::order)),
         );
     }
 }
@@ -741,16 +744,16 @@ pub(crate) struct BatchBefore {
     note: Option<SubjectFetch>,
 }
 
-/// The loads of NCBI's data loader before the reports of one call of the batch loop, whose hits are
-/// `ordered` (in report order, by query from 0: the call's queries `start..start + queries` of the
-/// run): where each batch's reports are a call of their own (`per_batch`: the report stream, or the
-/// held writes after the loop, `report_stream::Writes`), the run's record of the batches before
-/// (`shared::TaxdbRun::loads_before` of the batch; [`reported_subjects`] records this one after its
-/// walk, [`note_loaded`], for the next call and the later batches' stops), as BLASTN's and BLASTX's
-/// reports of a batch start from it; the run's first call, a database without parsed Seq-ids
-/// (which loads nothing that a later load finds) and the one call of every batch start from the
-/// calls before (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads of all its
-/// batches). `rows`: the first format's (for the record).
+/// The loads of NCBI's data loader before the reports of one call of the batch loop, the call's
+/// queries from `start` of the run: where each batch's reports are a call of their own
+/// (`per_batch`: the report stream, or the held writes after the loop, `report_stream::Writes`),
+/// the run's record of the batches before (`shared::TaxdbRun::loads_before` of the batch;
+/// [`reported_subjects`] records this one after its walk, [`note_loaded`], for the next call and
+/// the later batches' stops), as BLASTN's and BLASTX's reports of a batch start from it; the
+/// run's first call, a database without parsed Seq-ids (which loads nothing that a later load
+/// finds) and the one call of every batch start from the calls before
+/// (`shared::TaxdbRun::calls_before`: the one call's walk holds the loads of all its batches).
+/// `rows`: the first format's (for the record).
 pub(crate) fn batch_loads_before(
     database: &TblastxDatabase,
     start: usize,
@@ -889,11 +892,11 @@ fn hit_loads(
     ),
     titles: &DatabaseTitles,
     identities: &dyn Fn(&TblastxHsp) -> usize,
-) -> HitLoads {
+) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
     let reports: Vec<&[TblastxHsp]> = ordered
         .chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx)
         .collect();
-    HitLoads::of(
+    HitLoads::of_noted(
         before,
         after,
         reports.iter().map(|hits| {
@@ -913,6 +916,7 @@ fn hit_loads(
         }),
         |ordinal| titled_parsed(titles, ordinal),
         |report, hit| identities(&reports[report][hit]),
+        &crate::report::db_subject::CallReads::default(),
     )
 }
 
@@ -1202,9 +1206,10 @@ fn written_letters(
 /// the pairwise reports read the subjects, for the one answer of what the reports load,
 /// `hit_loads`, after the loads `before`, `batch_loads_before`, with the hits' engine
 /// `identities`, `hit_identities`; `base`: the call's first query in the run, `queries` its
-/// number of queries). Where each batch's reports are a call of their own, the call's batch is
+/// number of queries; `writers`: the reports as line RG item X7 sorts them,
+/// `shared::ShownHolders`). Where each batch's reports are a call of their own, the call's batch is
 /// recorded after that walk, with the walk's loads that NCBI's places answered with another
-/// sequence ([`note_loaded`]).
+/// sequence and its order ([`note_loaded`]).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn reported_subjects(
     database: &TblastxDatabase,
@@ -1215,7 +1220,11 @@ pub(crate) fn reported_subjects(
         &ReportedLengths,
         Option<&XDbStream<'_>>,
     ),
-    (shown, format): (ParsedShown, shared::PrefetchFormat),
+    (shown, format, writers): (
+        ParsedShown,
+        shared::PrefetchFormat,
+        &crate::report::query_bioseq::FoundWriters<'_>,
+    ),
     (after, pairwise): (
         crate::report::db_subject::FormatThrow,
         Option<crate::report::pairwise::PairwiseReading>,
@@ -1241,35 +1250,38 @@ pub(crate) fn reported_subjects(
     );
     // What the reports do at each subject's `Hit`, by ordinal id (the one answer, `hit_loads`).
     let after = (after, pairwise, before.loads, base);
-    let loads = hit_loads(ordered, &prefetch, after, titles, identities);
+    let (loads, walk) = hit_loads(ordered, &prefetch, after, titles, identities);
     if let Some(rows) = before.note {
-        let walked = loads.walked(0..queries);
         note_loaded(
             database,
             ordered,
             (base, 0..queries),
             titles,
             (format, rows),
-            &walked,
+            (&loads.held_loads(0..queries), walk.as_ref()),
         );
     }
-    let seen_all: std::collections::HashSet<u32> = if seen.any() {
-        ordinals
-            .iter()
-            .copied()
-            .filter(|&ordinal| {
-                seen.hides_ordinal(
-                    ordered
-                        .iter()
-                        .filter(|hsp| hsp.hit.s_idx == ordinal)
-                        .map(|hsp| hsp.hit.q_idx as usize),
-                    ordinal,
-                )
-            })
-            .collect()
-    } else {
-        std::collections::HashSet::new()
-    };
+    drop(walk);
+    // How the scopes of the queries that report each subject find a query for it (by ordinal id;
+    // `SeenFrom::scope_finds`).
+    let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
+        if seen.any() {
+            ordinals
+                .iter()
+                .map(|&ordinal| {
+                    let finds = seen.scope_finds(
+                        ordered
+                            .iter()
+                            .filter(|hsp| hsp.hit.s_idx == ordinal)
+                            .map(|hsp| hsp.hit.q_idx as usize),
+                        ordinal,
+                    );
+                    (ordinal, finds)
+                })
+                .collect()
+        } else {
+            std::collections::HashMap::new()
+        };
     for hsp in ordered.iter_mut() {
         let rank = ordinals
             .binary_search(&hsp.hit.s_idx)
@@ -1284,7 +1296,7 @@ pub(crate) fn reported_subjects(
     // The holders whose records the writers write for subjects (`shared::ShownHolders`).
     let holders = shared::ShownHolders::new(
         &database.db,
-        crate::blastinput::app::Program::Tblastx,
+        (crate::blastinput::app::Program::Tblastx, Some(writers)),
         database.program,
     );
     for (rank, &ordinal) in ordinals.iter().enumerate() {
@@ -1315,18 +1327,18 @@ pub(crate) fn reported_subjects(
                 // Whether `taxdb.bti` is on the search path, looked up at the first sequence
                 // with parsed Seq-ids that outfmt 0 shows (once for the run, `taxdb_found`).
                 let taxdb = shown.pairwise && database.taxdb_found();
+                let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
                 let shown_bioseq = holders.shown(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    0,
-                    (shown.holder_tables, seen_all.contains(&ordinal)),
+                    (shown.holder_tables, finds),
                     seen,
                 )?;
                 let written = crate::report::shown_bioseq::Written::of(
                     shown_bioseq.as_ref(),
                     (ordinal, subject),
-                    || loads.load(ordinal as usize),
+                    || loads.load_seen(ordinal as usize, finds.every),
                 );
                 read_ordinal = written.ordinal;
                 shared::check_reported_parsed(
@@ -1337,7 +1349,7 @@ pub(crate) fn reported_subjects(
                     false,
                     taxdb,
                     written.ordinal,
-                    written.seen_by_scope(seen_all.contains(&ordinal)),
+                    written.seen_by_scope(finds.every),
                     database.program,
                 )?;
                 if parsed.is_empty() {

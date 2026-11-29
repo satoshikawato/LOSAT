@@ -339,11 +339,23 @@ fn the_same_record_with_other_taxids_is_shown_apart_by_the_reports_of_taxids_onl
             Some(false),
         );
         walk.load(&other);
+        // A copy of the record is the subject's own; another record that the lookup gives first
+        // is the holder whose record the writers write (review 3 of line DBID hr-2a, M2).
+        let load = walk.load(&subject);
+        let held = matches!(load, crate::report::db_subject::HitLoad::Shown(shown)
+            if shown.holder().is_some_and(|holder| subject.lookup_gives_holder(holder)));
         assert_eq!(
-            walk.load(&subject),
-            crate::report::db_subject::HitLoad::Loaded,
-            "{name} {ordinal} {taxdb:?}"
+            held,
+            name == "ids/pdup_ac",
+            "{name} {ordinal} {taxdb:?}: {load:?}"
         );
+        if !held {
+            assert_eq!(
+                load,
+                crate::report::db_subject::HitLoad::Loaded,
+                "{name} {ordinal} {taxdb:?}"
+            );
+        }
         // Line DBID N1b L1: outfmt 0 and the tabular word of a replaced id
         // (`ParsedSubject::generated_title_fetched`).
         let shown = name == "ids/pdupe_at"

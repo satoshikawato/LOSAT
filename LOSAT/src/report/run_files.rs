@@ -2269,6 +2269,10 @@ const USER_DIRECTORIES: [&[u8]; 11] = [
     b"/mnt/d",
 ];
 
+/// The folder of the users' homes: a user makes entries in `/home/<user>` (`user_makes`; V-ABI's
+/// `userMakes` in web/adapter/tests/v_abi.js reads this line).
+const HOMES: &[u8] = b"/home/";
+
 /// Whether the user of LOSAT Web's Linux makes entries in `directory`, a path without links: in
 /// the working directory's tree (`WORKING_TREE`), in a user's home (`/home/<user>`, which LOSAT
 /// Web takes as the user's own, not knowing the user's name) and in `USER_DIRECTORIES`, each with
@@ -2278,7 +2282,7 @@ const USER_DIRECTORIES: [&[u8]; 11] = [
 fn user_makes(directory: &[u8]) -> bool {
     within(directory, WORKING_TREE)
         || directory
-            .strip_prefix(b"/home/")
+            .strip_prefix(HOMES)
             .is_some_and(|user| !user.is_empty())
         || USER_DIRECTORIES
             .iter()

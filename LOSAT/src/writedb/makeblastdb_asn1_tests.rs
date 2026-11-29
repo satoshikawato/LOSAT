@@ -401,8 +401,8 @@ fn all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte() {
         checked += 1;
     }
     assert!(
-        checked >= 131,
-        "expected >= 131 frozen cases, got {checked}"
+        checked >= 143,
+        "expected >= 143 frozen cases, got {checked}"
     );
 }
 
@@ -1133,43 +1133,10 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             );
         }
 
-        // Two inputs `"<good> <good>/"`: earlier input's volume is closed at destruction without
-        // `EndBuild` (no trailing blank lines, no `.njs`, no "No sequences written").
-        for (version, expected_files) in [
-            (
-                "4",
-                vec!["db.nhr", "db.nin", "db.nog", "db.nsd", "db.nsi", "db.nsq"],
-            ),
-            (
-                "5",
-                vec![
-                    "db.ndb", "db.nhr", "db.nin", "db.nog", "db.nos", "db.not", "db.nsq", "db.ntf",
-                    "db.nto",
-                ],
-            ),
-        ] {
-            let dir = TempDir::unique(&format!("asn1-n3-two-{input_type}-v{version}"));
-            let two = format!("{} {}/", src.display(), src.display());
-            let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &two, version, &[]);
-            assert_eq!(
-                (rc, stderr.as_str()),
-                (0, ""),
-                "{input_type} two v{version}"
-            );
-            assert!(
-                stdout.starts_with(&format!(
-                    "{}Adding sequences from FASTA; added 1 sequences in ",
-                    head(&out_db, "t")
-                )),
-                "{stdout:?}"
-            );
-            assert!(stdout.ends_with(" seconds.\n"), "{stdout:?}");
-            assert_eq!(
-                db_files(&dir),
-                expected_files,
-                "{input_type} two v{version}"
-            );
-        }
+        // Two inputs `"<good> <good>/"` (the earlier input's volume closed at destruction without
+        // `EndBuild`: no trailing blank lines, no `.njs`, no "No sequences written"), with and
+        // without `-taxid_map`: NCBI 2.17.0's bytes, the volumes' too, are the manifest's rows
+        // `ww4f_n3_two_*` (`all_frozen_ncbi_2_17_0_asn1_cases_match_byte_for_byte`).
     }
 
     // First input unopenable (`"big4.asn/ big4.asn"`): second input is not read, 0 files written.
@@ -1181,35 +1148,23 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         assert_aborted_empty("first_bad", &dir, &out_db, rc, &stdout, &stderr, "");
     }
 
-    // `-taxid_map` with unopenable ASN.1: `~CBuildDatabase` still posts its taxid diagnostic.
-    {
-        let dir = TempDir::unique("asn1-n3-taxid-map");
-        let src = fix_m.join("big4.asn");
-        let tmap = dir.join("tmap");
-        std::fs::write(&tmap, b"nonexistent_id 9606\n").unwrap();
-        let tmap_str = tmap.to_string_lossy().into_owned();
-        let (out_db, rc, stdout, stderr) = run_with_db(
-            &dir,
-            "asn1_txt",
-            &format!("{}/", src.display()),
-            "4",
-            &["-taxid_map", &tmap_str, "-parse_seqids"],
-        );
-        assert_aborted_empty(
-            "taxid_map",
-            &dir,
-            &out_db,
-            rc,
-            &stdout,
-            &stderr,
-            "Error: [makeblastdb] No sequences matched any of the taxids provided.\n",
-        );
-    }
+    // `-taxid_map` + `-parse_seqids` with unopenable ASN.1 (`~CBuildDatabase` still posts its
+    // taxid diagnostic): the manifest's rows `ww4f_n3_taxmap_*`, NCBI 2.17.0's bytes.
 
-    // Mode 000 (plain and `.gz`, text and binary): same `CIOException::eRead` path.
+    // Mode 000 (plain and `.gz`, text and binary): same `CIOException::eRead` path (NCBI 2.17.0:
+    // exit status 0, no standard error, no file; WW/ww4f/logs/r2n/ncbi-rows.jsonl `n3_locked_*`).
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        /// Gives the files mode 644 back when it is dropped, after a failed assertion too.
+        struct Locked<'a>(&'a [&'a Path]);
+        impl Drop for Locked<'_> {
+            fn drop(&mut self) {
+                for path in self.0 {
+                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644));
+                }
+            }
+        }
         let dir = TempDir::unique("asn1-n3-locked");
         let locked_txt = dir.join("locked.asn");
         let locked_gz = dir.join("locked.asn.gz");
@@ -1217,13 +1172,20 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
         std::fs::copy(fix_m.join("big4.asn"), &locked_txt).unwrap();
         std::fs::copy(fix_m.join("e1.asn.gz"), &locked_gz).unwrap();
         std::fs::copy(fix_m.join("big4.asnb"), &locked_bin).unwrap();
-        let locked = [&locked_txt, &locked_gz, &locked_bin];
-        let set_mode = |mode: u32| {
-            for path in locked {
-                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
-            }
-        };
-        set_mode(0o000);
+        let paths = [
+            locked_txt.as_path(),
+            locked_gz.as_path(),
+            locked_bin.as_path(),
+        ];
+        let _locked = Locked(&paths);
+        for path in paths {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o000)).unwrap();
+        }
+        // Root reads any file; the case then says nothing.
+        if std::fs::File::open(&locked_txt).is_ok() {
+            eprintln!("skipped (running as root)");
+            return;
+        }
         for (input_type, path) in [
             ("asn1_txt", &locked_txt),
             ("asn1_txt", &locked_gz),
@@ -1233,6 +1195,5 @@ fn asn1_input_files_that_cannot_be_opened_end_without_end_build() {
             let (out_db, rc, stdout, stderr) = run_with_db(&dir, input_type, &input, "4", &[]);
             assert_aborted_empty(&input, &dir, &out_db, rc, &stdout, &stderr, "");
         }
-        set_mode(0o644);
     }
 }

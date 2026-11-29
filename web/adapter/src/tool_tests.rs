@@ -1031,33 +1031,43 @@ fn the_check_ends_as_the_run_s_first_steps_end() {
         (checked, status.as_str(), files),
         (Ok(()), "{\"status\":0}", false)
     );
-    // Review R0 of WW4f, N1: where `-in` fails, dustmasker's run writes the object of a `maskinfo_*`
-    // writer to `-out` before it reports the input's error; a write that fails then (`/dev/full`)
-    // is only recorded by NCBI's serial stream, so the run ends with the input's error, as the
-    // check does.
+    // Review R0 of WW4f, N1 (R2: NCBI 2.17.0's rows `ww4f_noin_*_full` of
+    // LOSAT/tests/dustmasker/cases.tsv): where `-in` fails, dustmasker's run writes the object of a
+    // `maskinfo_*` writer to `-out` as the input's exception leaves `Run`; with `-out /dev/full` its
+    // serial stream posts the failed flush of that object, then the input's error is reported. The
+    // check, which writes nothing to `-out`, ends with that error.
     for outfmt in ["maskinfo_asn1_text", "maskinfo_asn1_bin", "maskinfo_xml"] {
         let words = [
             "dustmasker",
             "-in",
-            "ww4f-missing.fa",
+            "in/does_not_exist.fa",
             "-outfmt",
             outfmt,
             "-out",
             "/dev/full",
         ];
-        let (status, diag) = assert_check_matches_run(&words, outfmt);
-        assert_eq!(status, "{\"status\":1}", "{outfmt}: {diag}");
-        assert!(
-            diag.ends_with("File is not accessible:  `ww4f-missing.fa'\n"),
-            "{outfmt}: {diag}"
+        let (checked, status, diag, _) = ends(&words);
+        let ncbi = std::fs::read(fixture(&format!(
+            "dustmasker/ncbi/ww4f_noin_{outfmt}_full.err"
+        )))
+        .unwrap();
+        let ncbi = String::from_utf8(losat::wording::losat_bytes(&ncbi).into_owned()).unwrap();
+        assert_eq!(
+            (status.as_str(), diag.as_str()),
+            ("{\"status\":1}", ncbi.as_str()),
+            "{outfmt}"
         );
+        let posts: String = ncbi.split_inclusive('\n').take(4).collect();
+        assert!(
+            posts.contains("cannot close output stream") && !posts.contains("in/does_not_exist.fa"),
+            "{outfmt}: {posts}"
+        );
+        assert_eq!(checked, check_err(&ncbi[posts.len()..]), "{outfmt}");
     }
 }
 
-/// Review R0 of WW4f, F1: LOSAT Web's form stands in for an input that it does not have yet with an
-/// empty FASTA file (web/app `FastaToolDraft.checkInput`), so that the check, which opens `-in` and
-/// reads its start, reports the form's other errors and not that input. Each masking tool's check
-/// passes an empty input, and its run reads it as the command line does (exit status 0).
+/// Review R0 of WW4f, F1: an empty FASTA input passes each masking tool's check, and its run reads
+/// it as the command line does (exit status 0).
 #[test]
 fn an_empty_input_passes_the_check_and_the_run() {
     emitted();
@@ -1100,6 +1110,35 @@ fn an_empty_input_passes_the_check_and_the_run() {
         );
     }
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Review R1 of WW4f, F1: the check of a form that has no input yet. LOSAT Web's form names no `-in`
+/// then (web/app `checkArgvWithoutInput`: the run's `-in` is the default `-`, the empty standard
+/// input of the check), without the `-infmt` of a database, which would open `-` as one; counts not
+/// chosen are the name `''` (`-ustat` of masking, read after `-out`; `-in` of `-convert`). Those
+/// argvs pass the check, `-out` named as a file the run could make too; the `-infmt blastdb` that
+/// the form drops is refused.
+#[test]
+fn the_empty_form_s_check_argvs_pass() {
+    emitted();
+    for words in [
+        &["dustmasker"][..],
+        &["dustmasker", "-out", "input.fa"],
+        &["segmasker", "-out", "input.fa"],
+        &[
+            "convert2blastmask",
+            "-masking_algorithm",
+            "dust",
+            "-masking_options",
+            "o",
+        ],
+        &["windowmasker", "-ustat", "", "-out", "counts.ascii"],
+        &["windowmasker", "-convert", "-in", "", "-out", "x"],
+        &["windowmasker", "-mk_counts", "-out", "input.fa"],
+    ] {
+        assert_eq!(validate(words), Ok(()), "{words:?}");
+    }
+    assert!(validate(&["dustmasker", "-infmt", "blastdb"]).is_err());
 }
 
 /// Review of WW4c, F5: the output file names of `tests/standard_output_names.tsv`, which the app's
@@ -1973,18 +2012,35 @@ fn a_makeblastdb_argv_is_checked_as_the_command_line_checks_it() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// A case of `assert_makeblastdb_check_refusal`.
+struct MakeblastdbRefusal<'a> {
+    words: &'a [&'a str],
+    /// The run's folder, which neither the check nor the run fills.
+    folder: &'a std::path::Path,
+    /// The file of the diagnostics that the run may make in the working directory.
+    made: &'a std::path::Path,
+    /// The run's response, else any but `{"status":0}`.
+    exact_status: Option<&'a [u8]>,
+    /// Whether the run makes `made`, else either.
+    expect_log_file: Option<bool>,
+    /// A part of the check's refusal.
+    expected_text: &'a str,
+    label: &'a str,
+}
+
 /// Shared assertion for `makeblastdb` check-vs-run refusal parity (WW4f): `validate` refuses with
 /// `expected_text` without making any file, `run` exits non-zero (matching `exact_status` when
 /// given) with no output files and writes the same diagnostics (plus `made` if opened).
-fn assert_makeblastdb_check_refusal(
-    words: &[&str],
-    folder: &std::path::Path,
-    made: &std::path::Path,
-    exact_status: Option<&[u8]>,
-    expect_log_file: Option<bool>,
-    expected_text: &str,
-    label: &str,
-) {
+fn assert_makeblastdb_check_refusal(case: MakeblastdbRefusal<'_>) {
+    let MakeblastdbRefusal {
+        words,
+        folder,
+        made,
+        exact_status,
+        expect_log_file,
+        expected_text,
+        label,
+    } = case;
     let _ = std::fs::remove_file(made);
     let error = validate(words).unwrap_err();
     assert!(error.contains(expected_text), "{label}: {error}");
@@ -2068,15 +2124,15 @@ fn a_makeblastdb_check_ends_where_the_run_opens_its_log() {
         } else {
             format!("Argument \"logfile\". File is not accessible:  `{log}'")
         };
-        assert_makeblastdb_check_refusal(
-            &words,
-            &folder,
+        assert_makeblastdb_check_refusal(MakeblastdbRefusal {
+            words: &words,
+            folder: &folder,
             made,
-            Some(b"{\"status\":1}"),
-            Some(log.ends_with('/')),
-            &first,
-            &format!("{log} {out}"),
-        );
+            exact_status: Some(b"{\"status\":1}"),
+            expect_log_file: Some(log.ends_with('/')),
+            expected_text: &first,
+            label: &format!("{log} {out}"),
+        });
     }
     std::fs::remove_dir_all(&folder).unwrap();
 }
@@ -2120,15 +2176,15 @@ fn a_makeblastdb_check_takes_the_build_s_name_checks() {
             &["-logfile", "ww4f-names.log"],
         ] {
             let words = [&["makeblastdb"][..], argv, log].concat();
-            assert_makeblastdb_check_refusal(
-                &words,
-                &dir,
+            assert_makeblastdb_check_refusal(MakeblastdbRefusal {
+                words: &words,
+                folder: &dir,
                 made,
-                None,
-                None,
-                first,
-                &format!("{words:?}"),
-            );
+                exact_status: None,
+                expect_log_file: None,
+                expected_text: first,
+                label: &format!("{words:?}"),
+            });
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();

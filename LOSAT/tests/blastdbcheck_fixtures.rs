@@ -3121,6 +3121,56 @@ fn nonasc_long_nucleotide_lengths_in_64_bits() {
             }
             results.insert(label, losat_status(&got));
         }
+        if name == "pos29" {
+            // The list's total in `-metadata` and in a search report's database lines, also at
+            // one thread with the long sequence left out (`-negative_gilist` of GI 603).
+            fs::write(dir.join("z.gil"), "603\n").unwrap();
+            let negative = [
+                "-db",
+                "g",
+                "-query",
+                &query,
+                "-outfmt",
+                "0",
+                "-negative_gilist",
+                "z.gil",
+            ];
+            for (label, sub, args, total) in [
+                (
+                    "aps_pos29_meta",
+                    "blastdbcmd",
+                    &["-db", "g", "-metadata"][..],
+                    [("18446744071562068422,", "2147484102,")].as_slice(),
+                ),
+                (
+                    "aps_pos29_bn_neg_f0",
+                    "blastn",
+                    &negative[..],
+                    [
+                        (
+                            "; -2,147,483,194 total letters",
+                            "; 2,147,484,102 total letters",
+                        ),
+                        (": -2,147,483,194\n", ": 2,147,484,102\n"),
+                    ]
+                    .as_slice(),
+                ),
+            ] {
+                let ncbi = frozen_tail_row(label);
+                let mut want = text(&ncbi.1);
+                for (wrapped, wide) in total {
+                    assert_eq!(
+                        want.matches(wrapped).count(),
+                        1,
+                        "{label}: NCBI's {wrapped:?}"
+                    );
+                    want = want.replace(wrapped, wide);
+                }
+                let got = run_losat_sub(&root, &dir, sub, args);
+                assert_tail_row(label, &got, (ncbi.0, want.as_bytes(), &ncbi.2));
+                results.insert(label.to_string(), losat_status(&got));
+            }
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
     // 2. `xs`: an excluded OID of 2^31 + 20 bases.

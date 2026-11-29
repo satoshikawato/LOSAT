@@ -1118,7 +1118,9 @@ pub(super) fn prefetch_reported_subjects(
     // rpsblast: the lines of the alias files' id lists of each batch's RPS search (at the batch's
     // search start, `ReportedPrefetch::search_posts`) and of the scope's first prefetch of a batch
     // with hits (before the prefetch's own posts): `shared::rps_batch_posts`, in place of the
-    // search start's (`search_start_posts`; probes O4-5 and O4-6 of line RG-F3).
+    // search start's (`search_start_posts`; probes O4-5 and O4-6 of line RG-F3). A domain section
+    // of deltablast's `-show_domain_hits` makes no RPS search: its scope's lines alone
+    // (`DomainFormatter::scope_posts`).
     let mut search_posts = Vec::new();
     let mut scope_posts = Vec::new();
     if let Some(database) = database.filter(|database| database.rps_units().is_some()) {
@@ -1127,12 +1129,19 @@ pub(super) fn prefetch_reported_subjects(
                 break;
             }
             let seq_aligns = batch_seq_aligns(batch.searched.clone());
-            let (search, scope) = crate::algorithm::common::database::rps_batch_posts(
-                database.seqdb(),
-                seq_aligns > 0,
-                prefetch_format.batch_prefetches(seq_aligns),
-            )
-            .joined();
+            let prefetches = seq_aligns > 0 && prefetch_format.batch_prefetches(seq_aligns);
+            let (search, scope) = match args.domain_formatter.as_deref() {
+                Some(section) => (
+                    crate::report::diag_log::Posts::default(),
+                    section.scope_posts(prefetches),
+                ),
+                None => crate::algorithm::common::database::rps_batch_posts(
+                    database.seqdb(),
+                    seq_aligns > 0,
+                    prefetches,
+                )
+                .joined(),
+            };
             search_posts.push((batch.searched.start, search));
             scope_posts.push((batch.searched.start, scope));
         }
@@ -1887,8 +1896,9 @@ pub(super) fn refuse_prefetch_environment(
         // The batch's search made the first request of the database's OIDs (NCBI's lines of the
         // alias files' id lists where it builds the OID list there).
         // rpsblast's: the batch's RPS search's (`shared::rps_batch_posts`, whose `first_batch_hits`
-        // tells whether the batch has a hit); the prefetch does not run.
-        if let Some(database) = database {
+        // tells whether the batch has a hit); the prefetch does not run. A domain section of
+        // deltablast's `-show_domain_hits` makes no search (`DomainFormatter::scope_posts`).
+        if let Some(database) = database.filter(|_| args.domain_formatter.is_none()) {
             let posts = if database.rps_units().is_some() {
                 crate::algorithm::common::database::rps_batch_posts(
                     database.seqdb(),

@@ -6631,7 +6631,10 @@ fn search(
         .as_deref()
         .filter(|delta| delta.show_domain_hits())
     {
-        delta.open_shown_database()?;
+        delta.open_shown_database(&mut crate::report::archive::RunDiagnostics::new(
+            &mut *outputs.diagnostics,
+            args.archive.as_ref(),
+        ))?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
     // `blastinput::db_mask::DbMaskOption::resolve`)

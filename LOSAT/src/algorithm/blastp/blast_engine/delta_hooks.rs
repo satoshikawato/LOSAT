@@ -50,6 +50,11 @@ pub(crate) struct DeltaRun {
     /// `-show_domain_hits`: the domain database's report (`PairwiseDatabase`), which the outfmt 0
     /// prolog and epilog show before `-db`'s (`open_shown_database`).
     shown_database: Mutex<Option<Arc<PairwiseDatabase>>>,
+    /// `-show_domain_hits`: the lines of the alias files' id lists of the domain database that
+    /// deltablast opens for its scope (`open_shown_database`) where its open did not build the OID
+    /// list: written at the scope's first read of a domain section's subjects
+    /// (`DomainFormatter::scope_posts`), once.
+    shown_scope_cerr: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:261-283
@@ -85,6 +90,28 @@ pub(crate) struct DomainFormatter {
     /// domain results. `false` when `-num_iterations != 1`: NCBI calls `PrintOneResultSet` on
     /// domain results even for `-outfmt 11`, falling through to pairwise format.
     pub(crate) skip_archive: bool,
+    /// The lines of the domain database of deltablast's scope not written at its open
+    /// (`DeltaRun::shown_scope_cerr`).
+    scope_cerr: Arc<Mutex<Vec<Vec<u8>>>>,
+}
+
+impl DomainFormatter {
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:363-369
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    /// The posts of a domain section's batch where the scope reads its subjects (`reads`: the
+    /// batch has a hit and the prefetch of the domain results runs): NCBI formats the domain
+    /// search's results (no RPS search of the section's own), whose subjects the scope reads
+    /// through the domain database deltablast opened for it (`DeltaRun::open_shown_database`).
+    /// That database builds its OID list there where its open did not: its lines once, at the
+    /// first such batch (probe O4-6 of line RG-F3, `dlts`).
+    pub(crate) fn scope_posts(&self, reads: bool) -> crate::report::diag_log::Posts {
+        if !reads {
+            return crate::report::diag_log::Posts::default();
+        }
+        crate::report::diag_log::Posts::cerr(std::mem::take(
+            &mut *self.scope_cerr.lock().expect("deltablast's scope lines"),
+        ))
+    }
 }
 
 /// The domain sections of a batch of `-show_domain_hits` (`DeltaRun::domain_reports`): each is
@@ -207,6 +234,7 @@ impl DeltaRun {
             settings: Mutex::new(None),
             side: Mutex::new(None),
             shown_database: Mutex::new(None),
+            shown_scope_cerr: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -221,7 +249,14 @@ impl DeltaRun {
     /// `-db`, before its formatter, which reads the database's report for the outfmt 0 prolog
     /// (`shown_database`); a database that does not open stops the run there (exit status 2,
     /// nothing written). `search` calls this where NCBI makes its formatter, before the prolog.
-    pub(super) fn open_shown_database(&self) -> Result<()> {
+    /// The lines of the alias files' id lists go to `diagnostics` (`RunDiagnostics::cerr`): those
+    /// of the open where it builds the OID list, then those of the formatter's opening of each name
+    /// (before its error too); the open's others wait for the scope's first read
+    /// (`DomainFormatter::scope_posts`). Probe O4-6 of line RG-F3 (`dlts`, `dlts2r`).
+    pub(super) fn open_shown_database(
+        &self,
+        diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+    ) -> Result<()> {
         let Some(settings) = self.settings.lock().expect("deltablast's settings").clone() else {
             return Ok(());
         };
@@ -236,9 +271,16 @@ impl DeltaRun {
             &settings,
             "DELTABLAST",
         )?;
-        db.read_name_records(name, false).map_err(|error| {
+        crate::algorithm::common::database::write_cerr_lines(diagnostics, db.take_cerr())?;
+        let read = db.read_name_records(name, false);
+        crate::algorithm::common::database::write_cerr_lines(diagnostics, db.take_name_cerr())?;
+        read.map_err(|error| {
             crate::algorithm::common::database::database_error(error, "DELTABLAST")
         })?;
+        *self
+            .shown_scope_cerr
+            .lock()
+            .expect("deltablast's scope lines") = db.take_search_cerr();
         *self
             .shown_database
             .lock()
@@ -314,6 +356,7 @@ impl DeltaRun {
             gap_extend: args.scoring.gap_extend,
             filter,
             skip_archive: one_round,
+            scope_cerr: Arc::clone(&self.shown_scope_cerr),
         }));
         Some(DomainReports { side, args: report })
     }

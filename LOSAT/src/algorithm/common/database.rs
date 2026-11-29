@@ -9725,12 +9725,14 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     let stops = stops_before_failure(db, &subjects, map);
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
     // `prefetched_subjects`)
-    // The loads that it reads; not a stopping one after the failure, nor one of a subject for
-    // which a query of the batch's scope takes the id, whose load would write a text that NCBI,
-    // loading nothing of it, does not (`ParsedSubject::load_writes_text`; such a sequence found
-    // by a generated id is refused at its batch's reports, after this prefetch's texts: line RG
-    // item X7-1r). A subject whose lookup stops the batch or throws on its id stays: `stops` is
-    // the answer of those of the list, and a stopping one that a query may take is refused
+    // The loads that it reads; not a stopping one after the failure, nor one of a subject whose
+    // own key (`seqid::defline_set::scope_keys`) a query of the batch's scope has and whose load
+    // would write a text (`ParsedSubject::load_writes_text`): for a generated id, that query is
+    // the one NCBI's scope finds, which loads nothing of the sequence (such a sequence is refused
+    // at its batch's reports, after this prefetch's texts: line RG item X7-1r). The key of a
+    // name-only text Seq-id holds neither its alternative nor its release (line RG item X7-1w).
+    // A subject whose lookup stops the batch or throws on its id stays: `stops` is the answer of
+    // those of the list, and a stopping one that a query may take is refused
     // (`stop_lookup_unsure`; review 1 of line RG item X7-1r, D1). The scope is made only where
     // such a subject asks.
     let load_texts = std::cell::OnceCell::new();

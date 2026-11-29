@@ -5,4 +5,4 @@
   it refuses; before, it refused before that batch's reports. `blastp` and `tblastn`
   now write the messages that NCBI writes while it loads the refused batch's sequences (a damaged
   taxonomy database's, for example) before the refusal. Like NCBI, that load writes no such
-  message for a sequence whose own id is that of a query of the batch.
+  message for a sequence with the id that NCBI gives a query of the batch.

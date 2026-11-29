@@ -1180,7 +1180,9 @@ fn blast_formatter_standard_output_failure_aborts() {
 /// (`blast_formatter_standard_output_failure_aborts`). In the tabular formats every failed write
 /// aborts (`std::terminate`: a `CBlastTabularInfo`'s destructor flushes the failed stream again),
 /// `-out` and a failed standard error too; with `-logfile` the runtime's text goes to the standard
-/// error, the posts to the file. Needs `/dev/full`, `sh` and `prlimit`.
+/// error, the posts to the file. SAM's records are written after each object's formatter ends,
+/// unreported: the next formatter's start finds the stream bad (an archive of three objects; on
+/// standard output its post's tie aborts). Needs `/dev/full`, `sh` and `prlimit`.
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_failed_streams_give_ncbis_results() {
@@ -1289,7 +1291,7 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         fs::remove_dir_all(&out).unwrap();
         checked += 1;
     }
-    assert_eq!(checked, 12);
+    assert_eq!(checked, 17);
 }
 
 // `run_dustmasker`, `run_segmasker`, `run_windowmasker`, `run_convert2blastmask` and

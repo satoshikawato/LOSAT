@@ -94,6 +94,7 @@ pub(crate) fn format_archive(
             files,
             stream: None,
             formatting: false,
+            sam_records: None,
             posts: Posts::default(),
         },
         search_options: None,
@@ -168,6 +169,9 @@ pub(super) struct Output<'o> {
     stream: Option<OutStream<'o>>,
     /// Whether an object's formatter holds the stream (`begin_object`, `end_object`).
     formatting: bool,
+    /// The object's SAM records (`ReportSink::sam_records`), which `end_object` writes after the
+    /// formatter's end.
+    sam_records: Option<crate::report::sam::SamDocument>,
     /// The stream's own posts (`Core::post`'s 802.4), which go where the diagnostics go
     /// (`drain_posts`).
     posts: Posts,
@@ -316,20 +320,31 @@ impl<'o> Output<'o> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:252-255
     /// The formatter's destructor after the object's `result` (the stream's former mask, none,
-    /// restored, then `flush`) and, for a failure of the stream while the formatter lived, the
+    /// restored, then `flush`, then its members': SAM's records, `sam_records`, whose failed
+    /// write is not reported) and, for a failure of the stream while the formatter lived, the
     /// application's `CATCH_ALL` (`ReportStream::finish`: "BLAST failed to write output", exit
     /// status 6, after the posts of the region, or `std::terminate`); otherwise `result`.
     fn end_object(&mut self, result: anyhow::Result<()>, diag: &mut Diag) -> anyhow::Result<()> {
         if !std::mem::take(&mut self.formatting) {
             return result;
         }
+        let records = self.sam_records.take();
         let ended = match self.report(diag) {
-            Some(mut stream) => stream.finish(result),
+            Some(mut stream) => {
+                let ended = stream.finish(result);
+                if let Some(mut records) = records {
+                    let _ = records.finish(&mut stream);
+                }
+                ended
+            }
             None => {
                 if let Some(OutStream::Caller(caller)) = &mut self.stream {
                     // The destructor's flush with the mask restored: a failure sets `badbit`
                     // alone, which the next formatter's constructor throws on.
                     let _ = ReportWrite::ncbi_flush(caller);
+                    if let Some(mut records) = records {
+                        let _ = records.finish(caller);
+                    }
                 }
                 result.map_err(|error| {
                     if files::is_caller_failure(&error) {
@@ -806,6 +821,10 @@ struct TabularSink<'x, 'o, 'd> {
 }
 
 impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
+    fn sam_records(&mut self, document: crate::report::sam::SamDocument) {
+        self.output.sam_records = Some(document);
+    }
+
     fn write(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         Ok(self.output.writer().write_all(bytes)?)
     }

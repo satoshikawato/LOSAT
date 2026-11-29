@@ -8,7 +8,6 @@ use std::ops::Range;
 
 use anyhow::Result;
 
-use super::pairwise::{SinkCell, StreamOut};
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     prefetch_reads, read_bioseq, refused_in, LetterEnd, ObjectInputs, QueryEntry, ReportSink,
@@ -311,13 +310,12 @@ pub(super) fn print_object(
     }
     sink.post(&load_texts);
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
-    // `PrintEpilog` (or `~CSAM_Formatter` where an exception of a query ends the object) writes
-    // the records of the queries before.
-    let cell = SinkCell::new(sink);
-    let mut out = StreamOut(&cell);
-    document
-        .finish(&mut out)
-        .map_err(|error| cell.error_of(error))?;
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:318-324
+    // `~CSAM_Formatter` (also where an exception of a query ends the object) writes the records
+    // of the queries before, after the flush of `~CBlastFormat`'s body: they reach the device at
+    // the next object's flush, or as the stream closes (NCBI BLAST+ 2.17.0 on a full `-out`: an
+    // archive of two objects ends well, one of three as its third formatter finds the stream bad).
+    sink.sam_records(document);
     match ended {
         Some(error) => Err(error),
         None => Ok(()),

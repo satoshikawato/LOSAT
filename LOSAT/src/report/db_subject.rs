@@ -299,55 +299,55 @@ const PASS_LAST_PIECE: usize = 150;
 /// with neither accession nor name), the pieces that LOSAT cannot tell apart are one place: their
 /// subjects are one group in an order that LOSAT does not know (`ScopeWalk::bulk_ties`).
 fn pass_places(keyed: &mut [BulkEntry<'_>]) {
-    let mut ids: Vec<(HandleKey, &ParsedSeqId)> = keyed
-        .iter()
-        .filter_map(|&(_, handle, _, subject)| Some((handle?, &subject.alignment_id)))
-        .collect();
-    ids.sort_unstable_by_key(|&(handle, _)| handle);
-    ids.dedup_by_key(|&mut (handle, _)| handle);
-    let unnamed = keyed.iter().any(|&(_, handle, _, _)| handle.is_none());
-    if unnamed {
+    if keyed.iter().any(|&(_, handle, _, _)| handle.is_none()) {
         for entry in keyed.iter_mut() {
             entry.0 = (0, 0);
         }
         return;
     }
-    if ids.len() <= PASS_ONE_PIECE_IDS {
+    // At most as many distinct handles as subjects: one piece.
+    if keyed.len() <= PASS_ONE_PIECE_IDS {
         return;
     }
-    let sortable = |a: &ParsedSeqId, b: &ParsedSeqId| {
-        crate::seqid::defline_set::compare_sortable(a, b).unwrap_or(std::cmp::Ordering::Equal)
+    let sortable = |a: &BulkEntry<'_>, b: &BulkEntry<'_>| {
+        crate::seqid::defline_set::compare_sortable(&a.3.alignment_id, &b.3.alignment_id)
+            .unwrap_or(std::cmp::Ordering::Equal)
     };
-    ids.sort_by(|a, b| sortable(a.1, b.1).then(a.0.cmp(&b.0)));
-    // The pieces (start of each, and whether LOSAT knows their order inside).
-    let mut pieces: Vec<(usize, bool)> = Vec::new();
-    let mut pos = 0;
-    while pos < ids.len() {
-        let rest = ids.len() - pos;
-        let count = if rest > PASS_LAST_PIECE {
-            PASS_PIECE
-        } else {
-            rest
-        };
-        let tie = pos > 0 && sortable(ids[pos - 1].1, ids[pos].1) != std::cmp::Ordering::Less;
-        match pieces.last_mut() {
-            Some(last) if tie => last.1 = false,
-            _ => pieces.push((pos, true)),
-        }
-        pos += count;
+    // In place (no copy of the batch's ids): the subjects in `CSortableSeq_id` order, those of one
+    // handle together.
+    keyed.sort_unstable_by(|a, b| sortable(a, b).then(a.1.cmp(&b.1)));
+    let distinct = 1 + keyed
+        .windows(2)
+        .filter(|pair| pair[0].1 != pair[1].1)
+        .count();
+    if distinct <= PASS_ONE_PIECE_IDS {
+        return;
     }
-    let mut piece_of: rustc_hash::FxHashMap<HandleKey, (u32, bool)> = Default::default();
-    for (index, &(start, ordered)) in pieces.iter().enumerate() {
-        let end = pieces.get(index + 1).map_or(ids.len(), |next| next.0);
-        let piece = u32::try_from(index).unwrap_or(u32::MAX);
-        for &(handle, _) in &ids[start..end] {
-            piece_of.insert(handle, (piece, ordered));
+    // The ids of the piece that starts at the `at`th distinct handle.
+    let piece_ids = |at: usize| match distinct - at {
+        rest if rest > PASS_LAST_PIECE => PASS_PIECE,
+        rest => rest,
+    };
+    let (mut piece, mut piece_start, mut ordered) = (0u32, 0usize, true);
+    let (mut id, mut next_piece) = (0usize, piece_ids(0));
+    for at in 0..keyed.len() {
+        if at > 0 && keyed[at].1 != keyed[at - 1].1 {
+            id += 1;
+            if id == next_piece {
+                next_piece += piece_ids(id);
+                if sortable(&keyed[at - 1], &keyed[at]) == std::cmp::Ordering::Less {
+                    (piece, piece_start, ordered) = (piece.saturating_add(1), at, true);
+                } else if ordered {
+                    // A tie at the piece's end: this piece joins the one before, unordered.
+                    ordered = false;
+                    for entry in &mut keyed[piece_start..at] {
+                        entry.0 .1 = 0;
+                    }
+                }
+            }
         }
-    }
-    for entry in keyed.iter_mut() {
-        if let Some(&(piece, ordered)) = entry.1.and_then(|handle| piece_of.get(&handle)) {
-            entry.0 = (piece, if ordered { entry.0 .1 } else { 0 });
-        }
+        let order = if ordered { keyed[at].0 .1 } else { 0 };
+        keyed[at].0 = (piece, order);
     }
 }
 
@@ -1520,11 +1520,23 @@ impl NoteUses {
 
     /// Enters the uses into `ids`: the held loads' in the walk's order join the unordered ones as
     /// one use each (sure where nothing else of the note registered the handle), then the uses
-    /// that may not have happened.
-    fn apply(mut self, ids: &mut LoaderIds) {
+    /// that may not have happened. A handle that several sequences of the note registered is
+    /// sure where the walk of the note's loads (`last`, [`WalkOrder::last`]) registered it last
+    /// with one of them (line DBID ord-hold: NCBI's loads of a batch in the walk's order).
+    fn apply(mut self, ids: &mut LoaderIds, last: impl Fn(HandleKey) -> Option<DbSequence>) {
         self.total += self.ordered_uses - self.ordered.len() as u64;
         for (handle, registrant) in std::mem::take(&mut self.ordered) {
             self.unordered(handle, registrant);
+        }
+        for (handle, registrant) in self.merged.iter_mut().filter(|(_, r)| !r.sure) {
+            let Some(sequence) = last(*handle) else {
+                continue;
+            };
+            let named = self.extra_ambiguous.get(handle);
+            if registrant.sequence == sequence || named.is_some_and(|all| all.contains(&sequence)) {
+                *registrant = Registrant::of(sequence);
+                self.extra_ambiguous.remove(handle);
+            }
         }
         ids.use_unordered_map(self.merged, self.extra_ambiguous, self.total);
         for (handle, registrant) in self.maybe {
@@ -1583,7 +1595,7 @@ impl ScopeRecord {
         batch: usize,
         subjects: impl IntoIterator<Item = &'p ParsedSubject>,
     ) {
-        self.note_with(batch, subjects, &[]);
+        self.note_with(batch, subjects, &[], None);
     }
 
     /// Records the loads `subjects` of the query batch `batch`, each by the subject's own
@@ -1606,11 +1618,16 @@ impl ScopeRecord {
     /// whose Seq-align id the batch's scope resolved at an earlier note (psiblast's round before:
     /// [`ScopeRecord::scope_resolved`]): its load asks the loader nothing, and `m_Ids` keeps what
     /// it held (review 1 of line DBID hr-3, M3: the prefetch of a query's second round).
+    ///
+    /// `order`: the walk of the batch's loads where one ran ([`WalkOrder`]), which tells which
+    /// of the note's sequences registered a handle last; without it, the note's own loads are a
+    /// set whose order LOSAT does not know.
     pub fn note_with<'p>(
         &mut self,
         batch: usize,
         subjects: impl IntoIterator<Item = &'p ParsedSubject>,
         held: &[&HeldLoad],
+        order: Option<WalkOrder<'_>>,
     ) {
         let held_handles: rustc_hash::FxHashSet<HandleKey> =
             held.iter().map(|load| load.requested).collect();
@@ -1689,7 +1706,9 @@ impl ScopeRecord {
         }
         self.held_uses(note, batch, held, &mut uses);
         let ids = std::sync::Arc::make_mut(&mut self.ids);
-        uses.apply(ids);
+        uses.apply(ids, |handle| {
+            order.and_then(|order| order.last(batch, handle))
+        });
         for (handle, sequence) in unsure {
             ids.maybe_use(
                 handle,
@@ -2141,6 +2160,31 @@ struct AloneBlobLoad {
     add_to_scope: bool,
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:98-110
+/// The loader's `m_Ids` after a walk of a query batch's loads ([`ScopeWalk`], the one owner of
+/// their order: NCBI's pass, then the reports' loads), which the record of the batch reads
+/// (`ScopeRecord::note_with`): where several sequences of the batch registered a handle, the walk
+/// knows which registered it last, which a note of the batch's loads as a set does not (line DBID
+/// ord-hold, `R/ad43/ordh`: the next batch reads that sequence for the handle).
+#[derive(Clone, Copy, Debug)]
+pub struct WalkOrder<'w> {
+    ids: &'w LoaderIds,
+    /// The walk's query batch, and the loader's clock at its start.
+    batch: Option<usize>,
+    start: u64,
+}
+
+impl WalkOrder<'_> {
+    /// The sequence that the walk's loads of the query batch `batch` registered `handle` with
+    /// last, where the walk knows it surely; `None` where the walk is of another batch or no load
+    /// of this one used the handle.
+    fn last(&self, batch: usize, handle: HandleKey) -> Option<DbSequence> {
+        let entry = self.ids.entries.get(&handle)?;
+        (self.batch == Some(batch) && entry.registrant.sure && entry.lo > self.start)
+            .then_some(entry.registrant.sequence)
+    }
+}
+
 /// Outcome of resolving one tie item alone against an immutable `&ScopeWalk`.
 struct AloneResult {
     resolved: Option<Resolved>,
@@ -2200,6 +2244,8 @@ pub struct ScopeWalk {
     scope_handles: rustc_hash::FxHashMap<u32, Box<[HandleKey]>>,
     /// The query batch of the current scope (`None`: none named yet).
     batch: Option<usize>,
+    /// The loader's clock where the walk's loads of `batch` began ([`WalkOrder`]).
+    batch_start: u64,
     /// Whether the current scope began in the record (`before.batch`'s scope).
     in_record: bool,
     /// Whether the run keeps one scope (outfmt 5, `RunThrow::keeps_scope`).
@@ -2224,6 +2270,7 @@ impl ScopeWalk {
             .then(|| Box::new(ScopeWalk::new(before.clone(), Some(true))));
         let batch = before.batch;
         ScopeWalk {
+            batch_start: before.ids.clock,
             ids: (*before.ids).clone(),
             before,
             blob_ids: Default::default(),
@@ -2248,6 +2295,16 @@ impl ScopeWalk {
             other.take_held();
         }
         std::mem::take(&mut self.held)
+    }
+
+    /// The order of this walk's loads of its current query batch ([`WalkOrder`]); `None` where
+    /// LOSAT does not know whether the run keeps one scope (`other`: two walks).
+    pub fn order(&self) -> Option<WalkOrder<'_>> {
+        self.other.is_none().then_some(WalkOrder {
+            ids: &self.ids,
+            batch: self.batch,
+            start: self.batch_start,
+        })
     }
 
     /// Notes a load of `subject` by its handle `handle` that the places before the lookup answered
@@ -2281,6 +2338,9 @@ impl ScopeWalk {
         let Some(batch) = batch else {
             return;
         };
+        if self.batch != Some(batch) {
+            self.batch_start = self.ids.clock;
+        }
         if self.batch.is_some_and(|current| current != batch) && !self.keeps_scope {
             self.scope = ScopePlaces::default();
             self.scope_handles.clear();
@@ -6886,6 +6946,9 @@ pub struct HitLoads {
     /// 7, 10 and 20, BLAST XML, outfmt 13 to 16 and 18); not the pairwise reports and SAM yet, nor a
     /// run whose formats refuse a throw (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
+    /// The loader's `m_Ids` after the call's walk, with its query batch and the clock at that
+    /// batch's start ([`HitLoads::order`]; moved out of the walk, which ends with the call).
+    walk_ids: Option<(Option<usize>, u64, LoaderIds)>,
 }
 
 /// What a call's walk ([`HitLoads::of_call`]) loads besides its reports' own subjects, by report
@@ -6997,14 +7060,29 @@ impl HitLoads {
         call: &CallReads,
     ) -> Self {
         let run = run.into();
-        Self::after(
+        let mut walk = ScopeWalk::new(before, run.keeps_scope());
+        let mut loads = Self::after(
             &std::cell::Cell::new(false),
-            &mut ScopeWalk::new(before, run.keeps_scope()),
+            &mut walk,
             (run, call),
             reports,
             parsed,
             identities,
-        )
+        );
+        if walk.other.is_none() {
+            loads.walk_ids = Some((walk.batch, walk.batch_start, walk.ids));
+        }
+        loads
+    }
+
+    /// The order of the loads of the call's walk ([`HitLoads::of_call`]; [`WalkOrder`]), for the
+    /// record of the batch (`common::database::TaxdbRun::note_loaded_with`).
+    pub fn order(&self) -> Option<WalkOrder<'_>> {
+        self.walk_ids.as_ref().map(|(batch, start, ids)| WalkOrder {
+            ids,
+            batch: *batch,
+            start: *start,
+        })
     }
 
     /// [`HitLoads::of`] of the reports `reports` that follow those whose loads ended the run where
@@ -7687,6 +7765,7 @@ impl HitLoads {
                 .filter_map(|(old, holder)| Some((key(old)?, holder)))
                 .collect(),
             writes_shown: self.writes_shown,
+            walk_ids: self.walk_ids,
         }
     }
 
@@ -7959,6 +8038,13 @@ impl RunLoads {
         let mut walk = self.walk_after(before);
         walk.enter(batch);
         walk.bulk(subjects)
+    }
+
+    /// `note` with the order of the run's walk ([`WalkOrder`]; `None` before any walk), for the
+    /// record of the batch whose loads it walked last (`common::database::TaxdbRun::note_loaded_with`).
+    pub fn with_order<T>(&self, note: impl FnOnce(Option<WalkOrder<'_>>) -> T) -> T {
+        let walk = self.walk.borrow();
+        note(walk.as_ref().and_then(ScopeWalk::order))
     }
 
     /// The run's walk after the loads `before`: the walk so far where the record has not grown

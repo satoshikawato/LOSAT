@@ -2515,13 +2515,17 @@ impl ListedTitles<'_> {
     /// loaded for a call's batches (`shared::TaxdbRun::note_loaded`): psiblast's round of a query,
     /// a call of its own, for the stop of a later round's or query's prefetch; `batch`: the query
     /// batch of the loads (the
-    /// round's query, `TaxdbRun::note_loaded`).
+    /// round's query, `TaxdbRun::note_loaded`); `held` and `order`: the round's walk's
+    /// (`TaxdbRun::note_loaded_with`).
     pub(super) fn note_loaded<I: IntoIterator<Item = usize>>(
         &self,
         database: &BlastpDatabase,
         batch: usize,
         ranks: impl FnOnce() -> I,
-        held: &[&crate::report::db_subject::HeldLoad],
+        (held, order): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkOrder<'_>>,
+        ),
     ) {
         if self.parsed.is_empty() {
             return;
@@ -2529,7 +2533,7 @@ impl ListedTitles<'_> {
         database.taxdb.note_loaded_with(
             batch,
             || ranks().into_iter().map(|rank| self.prefetch_subject(rank)),
-            held,
+            (held, order),
         );
     }
 

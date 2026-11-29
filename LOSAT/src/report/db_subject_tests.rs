@@ -4306,7 +4306,7 @@ fn a_held_read_registers_its_holder_again_for_the_later_calls_of_the_run() {
             shared
                 .write()
                 .unwrap()
-                .note_with(batch, subjects.iter().copied(), held)
+                .note_with(batch, subjects.iter().copied(), held, None)
         };
         note(0, &[&h], &[]);
         note(1, &[&y], &[]);
@@ -4405,8 +4405,11 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     let mut record = ScopeRecord::default();
     record.set_keeps_scope(Some(false));
     let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
-    shared.write().unwrap().note_with(0, [&t, &o], &[]);
-    shared.write().unwrap().note_with(0, [&t, &s, &o], &[]);
+    shared.write().unwrap().note_with(0, [&t, &o], &[], None);
+    shared
+        .write()
+        .unwrap()
+        .note_with(0, [&t, &s, &o], &[], None);
     let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
     walk.enter(Some(1));
     assert_eq!(walk.read(&s), shown(None, ShownBy::Order));
@@ -4414,7 +4417,7 @@ fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alo
     let mut record = ScopeRecord::default();
     record.set_keeps_scope(Some(false));
     let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
-    shared.write().unwrap().note_with(0, [&s], &[]);
+    shared.write().unwrap().note_with(0, [&s], &[], None);
     let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
     walk.enter(Some(1));
     assert_eq!(walk.read(&s), HitLoad::Loaded);
@@ -4804,7 +4807,10 @@ fn held_reads_of_one_call_register_in_the_walks_order() {
         record.set_keeps_scope(Some(false));
         let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
         for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
-            shared.write().unwrap().note_with(batch, [subject], &[]);
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, [subject], &[], None);
         }
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(3), false), Some(false));
         walk.enter(Some(3));
@@ -4818,10 +4824,11 @@ fn held_reads_of_one_call_register_in_the_walks_order() {
         shared
             .write()
             .unwrap()
-            .note_with(3, reads.iter().copied(), &held);
+            .note_with(3, reads.iter().copied(), &held, None);
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
         walk.enter(Some(4));
-        assert_eq!(walk.read(&z), shown(Some(last), ShownBy::Holder));
+        // hr-2a names the holder's line of Z's id (`ZZZ00001`, the third).
+        assert_eq!(walk.read(&z), shown_at(last, ShownBy::Holder, 2));
         // The same held loads as ties of the prefetch's pass: their order is not known.
         let ties: Vec<HeldLoad> = held
             .iter()
@@ -4834,12 +4841,16 @@ fn held_reads_of_one_call_register_in_the_walks_order() {
         record.set_keeps_scope(Some(false));
         let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
         for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
-            shared.write().unwrap().note_with(batch, [subject], &[]);
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, [subject], &[], None);
         }
         shared.write().unwrap().note_with(
             3,
             reads.iter().copied(),
             &ties.iter().collect::<Vec<_>>(),
+            None,
         );
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
         walk.enter(Some(4));
@@ -4865,8 +4876,8 @@ fn a_load_that_one_of_two_scope_lifetimes_makes_may_not_register() {
         let mut record = ScopeRecord::default();
         record.set_keeps_scope(keeps);
         let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
-        shared.write().unwrap().note_with(0, [&u], &[]);
-        shared.write().unwrap().note_with(1, [&s], &[]);
+        shared.write().unwrap().note_with(0, [&u], &[], None);
+        shared.write().unwrap().note_with(1, [&s], &[], None);
         let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
         walk.enter(Some(2));
         let answer = walk.read(&q);
@@ -5043,4 +5054,39 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
         .fetched_with_scope(false, HitLoad::Loaded, false)
         .unwrap_err()
         .contains("whose Bioseq load in the database throws"));
+}
+
+// Line DBID ord-hold (`R/ad43/ordh`, family h3): S2 (`gb|AB000002.1|`) and S3 (`gb|AB000003.1|`)
+// both hold X (`gb|AB000001.1|`) on a second line. Batch 0's prefetch loads them in
+// `CSeq_id_Handle`'s order (packed numbers 2, then 3), so S3's blob registers X last, and batch 1's
+// load of X gives S3. A note of batch 0's loads as a set does not know that (`ShownBy::Order`);
+// with the order of the batch's walk (`WalkOrder`), the record does. A walk of another batch
+// tells nothing.
+#[test]
+fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = lines(vec![vec![gb("AB000003", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(3));
+    let x = sequence(vec![gb("AB000001", 1)], 1);
+    for (walked, noted) in [(None, 0), (Some(0), 0), (Some(5), 0)] {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(false));
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&record, walked, false), Some(false));
+        walk.enter(walked);
+        walk.bulk([(2, &s2), (3, &s3)]);
+        let order = walked.and_then(|_| walk.order());
+        record
+            .write()
+            .unwrap()
+            .note_with(noted, [&s2, &s3], &[], order);
+        let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+        next.enter(Some(1));
+        match (walked, next.load(&x)) {
+            (Some(0), answer) => assert_eq!(answer, shown_at(3, ShownBy::Holder, 1)),
+            (_, HitLoad::Shown(shown)) => assert_eq!(shown.by(), ShownBy::Order, "{walked:?}"),
+            (_, other) => panic!("X gives {other:?} after the walk of {walked:?}"),
+        }
+    }
 }

@@ -918,7 +918,7 @@ pub(crate) fn compare_ordered(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::c
 pub(crate) fn compare_sortable(a: &ParsedSeqId, b: &ParsedSeqId) -> Option<std::cmp::Ordering> {
     match (a, b) {
         (ParsedSeqId::General(x), ParsedSeqId::General(y)) => {
-            Some(sortable_parts(x).cmp(&sortable_parts(y)))
+            Some(sortable_parts(x).cmp(sortable_parts(y)))
         }
         _ => compare_ordered(a, b),
     }
@@ -948,17 +948,18 @@ impl<'a> SortablePart<'a> {
 /// The parts of a `general` id in `CSortableSeq_id`: its database, then its tag, a number (an
 /// `int` tag as an unsigned 64-bit number) or the texts between its dots (empty ones dropped); a
 /// list that is a start of another sorts first.
-fn sortable_parts(tag: &Dbtag) -> Vec<SortablePart<'_>> {
-    let mut parts = vec![SortablePart::of(&tag.db)];
-    match &tag.tag {
-        ObjectId::Id(id) => parts.push(SortablePart::Number(i64::from(*id) as u64)),
-        ObjectId::Str(text) => parts.extend(
+fn sortable_parts(tag: &Dbtag) -> impl Iterator<Item = SortablePart<'_>> {
+    let (number, text): (Option<SortablePart<'_>>, &[u8]) = match &tag.tag {
+        ObjectId::Id(id) => (Some(SortablePart::Number(i64::from(*id) as u64)), &[]),
+        ObjectId::Str(text) => (None, text),
+    };
+    std::iter::once(SortablePart::of(&tag.db))
+        .chain(number)
+        .chain(
             text.split(|&byte| byte == b'.')
                 .filter(|part| !part.is_empty())
                 .map(SortablePart::of),
-        ),
-    }
-    parts
+        )
 }
 
 /// ASCII case-insensitive byte comparison (`NStr::CompareNocase`, ncbistr.cpp:198-216).

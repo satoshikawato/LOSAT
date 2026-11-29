@@ -788,7 +788,7 @@ impl BlastnDatabase {
         &self,
         titles: &DatabaseTitles,
         hit_lists: &[Option<BlastnHitList>],
-        start: usize,
+        (start, order): (usize, Option<crate::report::db_subject::WalkOrder<'_>>),
         gapped: bool,
         (format, rows): (shared::PrefetchFormat, SubjectFetch),
     ) {
@@ -798,20 +798,24 @@ impl BlastnDatabase {
                 .lock()
                 .expect("the loads before the batch") = self.taxdb.loads_before(Some(start));
             let batch = [0..hit_lists.len()];
-            self.taxdb.note_loaded(start, || {
-                Self::loaded_subjects(
-                    titles,
-                    LoadedBefore {
-                        hits: hit_lists,
-                        spans: &batch,
-                        format,
-                        rows,
-                        cuts: shared::XmlCuts::NONE,
-                    },
-                    gapped,
-                )
-                .map(|(_, subject)| subject)
-            });
+            self.taxdb.note_loaded_with(
+                start,
+                || {
+                    Self::loaded_subjects(
+                        titles,
+                        LoadedBefore {
+                            hits: hit_lists,
+                            spans: &batch,
+                            format,
+                            rows,
+                            cuts: shared::XmlCuts::NONE,
+                        },
+                        gapped,
+                    )
+                    .map(|(_, subject)| subject)
+                },
+                (&[], order),
+            );
         }
     }
 

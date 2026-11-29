@@ -9423,14 +9423,18 @@ fn run_in_pool(
             // its lists, so a later batch's stop does not find them among those it holds (the
             // prefetches' `before`): the run's record of what NCBI's data loader loaded for the
             // batch (`BlastnDatabase::note_loaded`; nothing for a database that cannot stop).
+            // The walk of the batch's prefetch (`RunLoads::prefetched`) tells the order of its
+            // loads (`RunLoads::with_order`; line DBID ord-hold).
             if stream.acting() {
-                database.note_loaded(
-                    &titles,
-                    &batch_hit_lists,
-                    start,
-                    !args.ungapped,
-                    (database::prefetch_format(&output_formats), first_rows),
-                );
+                run_loads.with_order(|order| {
+                    database.note_loaded(
+                        &titles,
+                        &batch_hit_lists,
+                        (start, order),
+                        !args.ungapped,
+                        (database::prefetch_format(&output_formats), first_rows),
+                    )
+                });
             }
             // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314

@@ -1855,7 +1855,6 @@ fn tblastn_query_scopes(
         scopes
             .with_refusal(args.scope_refusal.clone())
             .with_query_range(resolved.query_range)
-            .with_export(args.strategy.is_some())
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,
                 &resolved.matrix_name,
@@ -2078,9 +2077,8 @@ fn search(
     );
     // LOSAT's refusal of two queries of one scope with one id is the stop of their batch
     // (`QueryBatches::scope_refusal`), after the reports of the batches before unless NCBI stops at
-    // one of them first (line WQA D10 round 4, 2026-11-20): with `-export_search_strategy` the
-    // refusal (no request of the batch: `stop_batch` stays `None`), else NCBI's error of the
-    // batch's set-up where it fails (`refused_batch_setup_error`), else the refusal.
+    // one of them first (line WQA D10 round 4, 2026-11-20), in `refused_batch_error`'s form (with
+    // `-export_search_strategy` the batch's request only where its set-up then fails: `stop_batch`).
     let mut batches = crate::blastinput::query_batch::read_query_batches(
         input_records,
         &searched_queries,

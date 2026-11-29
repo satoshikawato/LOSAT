@@ -156,11 +156,22 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
     let from = scopes.numbered_from(2);
     assert!(from.of_query(0).has_key(&local_keys("c")));
     assert!(!from.of_query(1).has_key(&local_keys("b")));
-    // `-subject` and outfmt 5: one scope, in which the second `a` is refused.
+    // `-subject` and outfmt 5: one scope, in which the second `a` repeats the first: searched as
+    // NCBI searches it, in the first's 2 letters (line RG-KB item 7d). PSIBLAST refuses one read
+    // past them (NCBI BLAST+ 2.17.0 crashes, probe 4 of item 7d).
     let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP");
     run.add_batch(&records[..2], &[false; 2], 0).unwrap();
+    run.add_batch(&records[2..], &[false; 2], 2).unwrap();
+    assert_eq!(
+        QueryScopes::repeat(Some(&run), 2),
+        Some(repeat_of(2, None, 0, 2).1)
+    );
+    assert_eq!(QueryScopes::repeat(Some(&run), 3), None);
+    let long = parsed_records(b">a y\nACD\n>c x\nAC\n");
+    let mut run = QueryScopes::new(QueryScopeSpan::Run, "PSIBLAST");
+    run.add_batch(&records[..2], &[false; 2], 0).unwrap();
     let error = run
-        .add_batch(&records[2..], &[false; 2], 2)
+        .add_batch(&long, &[false; 2], 2)
         .unwrap_err()
         .to_string();
     assert!(
@@ -190,43 +201,60 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
 
 // The refusal of two queries of one scope stops the run at the batch of the second, after the
 // batches before, which NCBI searches first (`QueryBatches::scope_refusal`; line WQA D10
-// round 4, 2026-11-20).
+// round 4, 2026-11-20). The second `a` reads past the first's 2 letters: alone in its batch,
+// NCBI's set-up of the batch fails (`CSeqVector_CI: cannot locate segment at 2`); beside the
+// first, PSIBLAST's stays refused (NCBI BLAST+ 2.17.0 crashes). Within the first's letters it is
+// searched as NCBI searches it (line RG-KB item 7d, probes 4 and 5).
 #[test]
 fn two_queries_of_one_scope_stop_the_run_at_the_second() {
     use super::{QueryReading, QueryScopeSpan, QueryScopes};
     use crate::blastinput::seq_range::QueryInput;
-    let records = parsed_records(b">a x\nAC\n>a y\nAC\n");
-    let input = QueryInput::whole(&records);
-    for (span, refused) in [(QueryScopeSpan::Batch, false), (QueryScopeSpan::Run, true)] {
-        let batches = super::read_query_batches(
+    let read = |fasta: &[u8], batch_size: u32, scopes: QueryScopes| {
+        let records = parsed_records(fasta);
+        super::read_query_batches(
             &records,
             &records,
-            &input,
+            &QueryInput::whole(&records),
             QueryReading::Records,
-            1,
+            batch_size,
             true,
-            Some(QueryScopes::new(span, "BLASTP")),
-        );
+            Some(scopes),
+        )
+    };
+    let past: &[u8] = b">a x\nAC\n>a y\nACD\n";
+    for (span, refused) in [(QueryScopeSpan::Batch, false), (QueryScopeSpan::Run, true)] {
+        let batches = read(past, 1, QueryScopes::new(span, "BLASTP"));
         assert_eq!(batches.stop.is_some(), refused);
         assert_eq!(batches.scope_refusal, refused);
         assert!(batches.stop_batch.is_none());
         assert_eq!(batches.starts.len(), if refused { 1 } else { 2 });
         assert_eq!(batches.searched_done, if refused { 1 } else { 2 });
     }
-    let batches = super::read_query_batches(
-        &records,
-        &records,
-        &input,
-        QueryReading::Records,
+    let batches = read(
+        past,
         10,
-        true,
-        Some(QueryScopes::new(QueryScopeSpan::Batch, "BLASTP")),
+        QueryScopes::new(QueryScopeSpan::Batch, "PSIBLAST"),
     );
     assert!(batches.scope_refusal && batches.starts.is_empty());
     let (_, refusal) = batches.stop.expect("the refusal stops the first batch");
     assert!(refusal
         .to_string()
         .contains("two query records have the Seq-id lcl|a"));
+    // Within the first's letters: searched, in a batch of its own or beside the first.
+    let within: &[u8] = b">a x\nAC\n>a y\nAC\n";
+    for (batch_size, starts) in [(1, 2), (10, 1)] {
+        let batches = read(
+            within,
+            batch_size,
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP"),
+        );
+        assert!(batches.stop.is_none() && !batches.scope_refusal);
+        assert_eq!((batches.starts.len(), batches.searched_done), (starts, 2));
+        assert_eq!(
+            QueryScopes::repeat(batches.query_scopes.as_ref(), 1),
+            Some(repeat_of(1, None, 0, 2).1)
+        );
+    }
 }
 
 /// The refusal of a batch with the id of an earlier record (line WQA D10 round 5, 2026-11-20;
@@ -258,38 +286,114 @@ fn setup_records(program: &'static str, batches: &[&[u8]]) -> Option<Vec<bool>> 
         .setup_records()
 }
 
+/// The repeat that the searched query `query` records where NCBI searches it (`RepeatQuery`):
+/// read past its earlier record's end at `past_end` (`None`: within that record's letters), the
+/// earlier record being the input record `first_input` of `first_length` letters.
+fn repeat_of(
+    query: usize,
+    past_end: Option<usize>,
+    first_input: usize,
+    first_length: usize,
+) -> (usize, super::RepeatQuery) {
+    (
+        query,
+        super::RepeatQuery {
+            past_end,
+            first_input,
+            first_length,
+        },
+    )
+}
+
+/// The repeats that the batches `batches`, added to one scope of the run, record (by the run's
+/// searched query, `QueryScopes::repeat`), where every batch is searched as NCBI searches it
+/// (line RG-KB item 7d).
+fn batch_repeats(program: &'static str, batches: &[&[u8]]) -> Vec<(usize, super::RepeatQuery)> {
+    use super::{QueryScopeSpan, QueryScopes};
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program);
+    let mut first = 0;
+    for fasta in batches {
+        let records = parsed_records(fasta);
+        if let Err(error) = scopes.add_batch(&records, &vec![false; records.len()], first) {
+            panic!("a batch searched as NCBI searches it: {error}");
+        }
+        first += records.len();
+    }
+    let repeats = QueryScopes::repeats_in(Some(&scopes), 0..first).to_vec();
+    for &(query, repeat) in &repeats {
+        assert_eq!(QueryScopes::repeat(Some(&scopes), query), Some(repeat));
+    }
+    repeats
+}
+
 #[test]
 fn a_refused_batch_knows_the_records_that_ncbis_set_up_reads_as_their_own() {
     let own = |flags: &[u8]| Some(flags.iter().map(|&flag| flag == 1).collect::<Vec<_>>());
     // NCBI's batch is LOSAT's (`BatchCount`): its set-up reads q1 and q2 with their own
-    // letters, the repeat in the letters of the first q1.
+    // letters, the repeat in the letters of the first q1, and searches the batch, as LOSAT does
+    // (line RG-KB item 7d). PSIBLAST's batch with the repeat read past those letters stays
+    // refused (NCBI BLAST+ 2.17.0 crashes), with the same reads of its records.
     let batch: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q1\nMK\n";
-    assert_eq!(setup_records("BLASTP", &[batch]), own(&[1, 1, 0]));
-    let refusal = batch_refusal("BLASTP", &[batch]).unwrap();
+    assert_eq!(
+        batch_repeats("BLASTP", &[batch]),
+        [repeat_of(2, None, 0, 3)]
+    );
+    let batch: &[u8] = b">q1\nMK\n>q2\nMKV\n>q1\nMKV\n";
+    assert_eq!(setup_records("PSIBLAST", &[batch]), own(&[1, 1, 0]));
+    let refusal = batch_refusal("PSIBLAST", &[batch]).unwrap();
     assert!(refusal.to_string().contains("the Seq-id lcl|q1"));
     let batches: [&[u8]; 2] = [b">q0\nMKV\n", b">q3\nMK\n>q1\nMKV\n>q1\nMK\n"];
-    assert_eq!(setup_records("BLASTP", &batches), own(&[1, 1, 0]));
+    assert_eq!(
+        batch_repeats("BLASTP", &batches),
+        [repeat_of(3, None, 2, 3)]
+    );
+    let batches: [&[u8]; 2] = [b">q0\nMKV\n", b">q3\nMK\n>q1\nMK\n>q1\nMKV\n"];
+    assert_eq!(setup_records("PSIBLAST", &batches), own(&[1, 1, 0]));
     // A record after the repeat is set up with its own letters too
     // (`db.pd.q1c.bp.avgmid.subj.6`, review 4's `g2a`).
     let batch: &[u8] = b">q1\nMKV\n>q1\nMK\n>q2\nMKV\n";
-    assert_eq!(setup_records("BLASTP", &[batch]), own(&[1, 0, 1]));
-    // The repeat of a batch before, shorter or longer than its first record.
-    let batches: [&[u8]; 2] = [b">q1\nMKV\n", b">q3\nMK\n>q1\nMKV\n"];
-    assert_eq!(setup_records("BLASTP", &batches), own(&[1, 0]));
-    assert_eq!(setup_records("BLASTN", &batches), own(&[1, 0]));
-    let batches: [&[u8]; 2] = [b">q1\nMK\n", b">q3\nMK\n>q1\nMKV\n"];
-    assert_eq!(setup_records("BLASTP", &batches), own(&[1, 0]));
-    assert_eq!(setup_records("TBLASTX", &batches), own(&[1, 0]));
-    let batch: &[u8] = b">q1\nACGT\n>q2\nACGT\n>q1\nACGTACGT\n";
-    assert_eq!(setup_records("TBLASTX", &[batch]), own(&[1, 1, 0]));
-    // BLASTN's set-up reads the repeat's own interval in the first record's letters as the
-    // other programs' does (NCBI 2.17.0: past their end, `CSeqVector_CI: cannot locate segment`;
-    // line RG-KB item 7b), so its records with their own letters are known too.
-    assert_eq!(setup_records("BLASTN", &[batch]), own(&[1, 1, 0]));
-    assert_eq!(setup_records("BLASTN", &batches), own(&[1, 0]));
-    // Nothing with its own letters: no set-up (`db.pd.q1c.bp.avgdup2.subj.6`).
     assert_eq!(
-        setup_records("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"]),
+        batch_repeats("BLASTP", &[batch]),
+        [repeat_of(1, None, 0, 3)]
+    );
+    let batch: &[u8] = b">q1\nMK\n>q1\nMKV\n>q2\nMKV\n";
+    assert_eq!(setup_records("PSIBLAST", &[batch]), own(&[1, 0, 1]));
+    // The repeat of a batch before, within its first record's letters or longer: searched, read
+    // past the end of those letters where longer (`RepeatQuery::past_end`), but by PSIBLAST.
+    let within: [&[u8]; 2] = [b">q1\nMKV\n", b">q3\nMK\n>q1\nMKV\n"];
+    for program in ["BLASTP", "BLASTN", "PSIBLAST"] {
+        assert_eq!(batch_repeats(program, &within), [repeat_of(2, None, 0, 3)]);
+    }
+    let batches: [&[u8]; 2] = [b">q1\nMK\n", b">q3\nMK\n>q1\nMKV\n"];
+    for program in ["BLASTP", "BLASTN"] {
+        assert_eq!(
+            batch_repeats(program, &batches),
+            [repeat_of(2, Some(2), 0, 2)]
+        );
+    }
+    assert_eq!(setup_records("PSIBLAST", &batches), own(&[1, 0]));
+    // TBLASTX's q3 of 2 letters has no context (below one codon): the set-up of the batch fails
+    // (`CSeqVector_CI: cannot locate segment at 2`), and the refusal keeps the reads.
+    assert_eq!(setup_records("TBLASTX", &batches), own(&[1, 0]));
+    // TBLASTX's and BLASTN's set-ups read the repeat's own interval in the first record's letters
+    // as the other programs' do (NCBI 2.17.0: past their end, `CSeqVector_CI: cannot locate
+    // segment`; line RG-KB item 7b), and go on with the records of their own.
+    let batch: &[u8] = b">q1\nACGT\n>q2\nACGT\n>q1\nACGTACGT\n";
+    for program in ["TBLASTX", "BLASTN"] {
+        assert_eq!(
+            batch_repeats(program, &[batch]),
+            [repeat_of(2, Some(4), 0, 4)]
+        );
+    }
+    // Nothing with its own letters (`db.pd.q1c.bp.avgdup2.subj.6`): within the first record's
+    // letters the repeat is searched; past their end NCBI's set-up of its batch fails, and the
+    // refusal has no record to set up.
+    assert_eq!(
+        batch_repeats("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"]),
+        [repeat_of(1, None, 0, 3)]
+    );
+    assert_eq!(
+        setup_records("BLASTP", &[b">q1\nMK\n", b">q1\nMKV\n"]),
         None
     );
     // A record with a new id and an earlier one, or an earlier one's name with an accession.
@@ -396,8 +500,10 @@ fn batch_count_scope_of_a_million_queries() {
 #[test]
 fn a_refused_batch_gives_ncbis_set_up_error_or_the_refusal() {
     use super::{refused_batch_error, BatchSetUp, ScopeRefusal};
+    // PSIBLAST's batch with a repeat read past its first record's end beside records of their
+    // own stays refused (NCBI BLAST+ 2.17.0 crashes; line RG-KB item 7d).
     let refusal = || -> anyhow::Error {
-        batch_refusal("BLASTP", &[b">q1\nMKV\n>q2\nMKV\n>q1\nMK\n"])
+        batch_refusal("PSIBLAST", &[b">q1\nMK\n>q2\nMKV\n>q1\nMKV\n"])
             .unwrap()
             .into()
     };
@@ -425,8 +531,9 @@ fn a_refused_batch_gives_ncbis_set_up_error_or_the_refusal() {
         let error = refused_batch_error(refusal(), false, |_| setup()).unwrap_err();
         assert!(is_refusal(&error));
     }
-    // No record of the batch to set up: the refusal without a set-up.
-    let alone: anyhow::Error = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"])
+    // No record of the batch to set up (the repeat alone in its batch, read past its first
+    // record's end: NCBI's psiblast crashes): the refusal without a set-up.
+    let alone: anyhow::Error = batch_refusal("PSIBLAST", &[b">q1\nMK\n", b">q1\nMKV\n"])
         .unwrap()
         .into();
     assert!(is_refusal(
@@ -435,16 +542,17 @@ fn a_refused_batch_gives_ncbis_set_up_error_or_the_refusal() {
 }
 
 /// The refusal of the first batch of `batches` (each with its records that a range skips) that
-/// has one, under the run's XML failure `failure` with `span`, as the readers that read on past a
-/// refusal that the failure takes add them: whether the failure takes it (`None`: no refusal), and
-/// the query whose batch fails (`QueryScopes::xml_failing_query`).
+/// has one, under the run's XML failure `failure` with `span` in `program`, as the readers that
+/// read on past a refusal that the failure takes add them: whether the failure takes it (`None`:
+/// no refusal), and the query whose batch fails (`QueryScopes::xml_failing_query`).
 fn xml_refusal(
+    program: &'static str,
     failure: Option<crate::report::blast_xml::matrix::XmlMatrixFailure>,
     span: super::QueryScopeSpan,
     batches: &[(&[u8], &[bool])],
 ) -> (Option<bool>, Option<super::XmlFailingQuery>) {
     use super::{QueryScopes, ScopeRefusal};
-    let mut scopes = QueryScopes::new(span, "BLASTP").with_xml_matrix_failure(failure);
+    let mut scopes = QueryScopes::new(span, program).with_xml_matrix_failure(failure);
     let mut first = 0;
     let mut taken = None;
     for &(fasta, skipped) in batches {
@@ -466,87 +574,125 @@ fn xml_refusal(
 /// blosum62`): the refusal of a repeat gives way to the run's XML failure in every batch that
 /// NCBI formats before the failure or fails in (`HeldIds::reaches`), wherever the repeat stands
 /// in it, a repeat that a range skips too; a batch after the failing one keeps the refusal (never
-/// read by NCBI, whose failure comes first).
+/// read by NCBI, whose failure comes first). The refusals are PSIBLAST's, of repeats one letter
+/// longer than their earlier records (read past their end), which stay refused; BLASTP searches
+/// such batches as NCBI searches them, the failure at the same query (line RG-KB item 7d).
 #[test]
 fn the_xml_matrix_failure_takes_a_refusal_in_every_batch_up_to_the_failing_one() {
     use super::QueryScopeSpan::{Batch, Run};
     use super::XmlFailingQuery;
     use crate::report::blast_xml::matrix::XmlMatrixFailure;
+    let psi = "PSIBLAST";
     let first = Some(XmlMatrixFailure::FirstQuery);
     let held = Some(XmlMatrixFailure::SecondQueryOrEnd);
     let at = |query| Some(XmlFailingQuery { query });
     let (one, two, three) = (&[false][..], &[false; 2][..], &[false; 3][..]);
-    let dup: &[u8] = b">q1\nMKV\n>q1\nMKV\n";
-    let dup3: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q1\nMKV\n";
+    let dup: &[u8] = b">q1\nMKV\n>q1\nMKVL\n";
+    let dup3: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q1\nMKVL\n";
     let (q1, q2): (&[u8], &[u8]) = (b">q1\nMKV\n", b">q2\nMKV\n");
+    let q1_long: &[u8] = b">q1\nMKVL\n";
     // FirstQuery: a repeat in the batch of the run's first searched query (`-db`: a scope per
     // batch; outfmt 5: one scope), not in a later batch (never read by NCBI).
     for span in [Batch, Run] {
-        assert_eq!(xml_refusal(first, span, &[(dup, two)]).0, Some(true));
-        assert_eq!(xml_refusal(first, span, &[(dup3, three)]).0, Some(true));
+        assert_eq!(xml_refusal(psi, first, span, &[(dup, two)]).0, Some(true));
+        assert_eq!(
+            xml_refusal(psi, first, span, &[(dup3, three)]).0,
+            Some(true)
+        );
     }
     assert_eq!(
-        xml_refusal(first, Run, &[(q1, one), (q1, one)]).0,
+        xml_refusal(psi, first, Run, &[(q1, one), (q1_long, one)]).0,
         Some(false)
     );
     // The first searched query is the run's, past the records that a range skips.
-    let skipped_first: &[u8] = b">q0\nMKV\n>q1\nMKV\n>q1\nMKV\n";
+    let skipped_first: &[u8] = b">q0\nMKV\n>q1\nMKV\n>q1\nMKVL\n";
     let skips = &[true, false, false][..];
     assert_eq!(
-        xml_refusal(first, Run, &[(skipped_first, skips)]).0,
+        xml_refusal(psi, first, Run, &[(skipped_first, skips)]).0,
         Some(true)
     );
     // SecondQueryOrEnd (`-subject`: one scope): dup in one batch fails at the end; dup3 at q2.
     assert_eq!(
-        xml_refusal(held, Run, &[(dup, two)]),
+        xml_refusal(psi, held, Run, &[(dup, two)]),
         (Some(true), at(None))
     );
     assert_eq!(
-        xml_refusal(held, Run, &[(dup3, three)]),
+        xml_refusal(psi, held, Run, &[(dup3, three)]),
         (Some(true), at(Some(1)))
     );
     // `q1 q1 q2`: the results of q1 are accumulated up to q2's batch.
-    let dup_then: &[u8] = b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n";
-    let accumulated = xml_refusal(held, Run, &[(dup_then, three)]);
+    let dup_then: &[u8] = b">q1\nMKV\n>q1\nMKVL\n>q2\nMKV\n";
+    let accumulated = xml_refusal(psi, held, Run, &[(dup_then, three)]);
     assert_eq!(accumulated, (Some(true), at(Some(2))));
     // A repeat after q2 in q2's batch.
-    let after: &[u8] = b">q2\nMKV\n>q1\nMKV\n";
-    let later = xml_refusal(held, Run, &[(q1, one), (after, two)]);
+    let after: &[u8] = b">q2\nMKV\n>q1\nMKVL\n";
+    let later = xml_refusal(psi, held, Run, &[(q1, one), (after, two)]);
     assert_eq!(later, (Some(true), at(Some(1))));
-    let repeat_of_second: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q2\nMKV\n";
+    let repeat_of_second: &[u8] = b">q1\nMKV\n>q2\nMKV\n>q2\nMKVL\n";
     assert_eq!(
-        xml_refusal(held, Run, &[(repeat_of_second, three)]).0,
+        xml_refusal(psi, held, Run, &[(repeat_of_second, three)]).0,
         Some(true)
     );
     // The first's id again in a later batch before q2 (probe 2's dup b1, the review's `short`,
-    // `equal` and `mixed`): NCBI sets it up in the first's letters and accumulates its results.
+    // `equal` and `mixed`): NCBI formats nothing of it before the failure.
     assert_eq!(
-        xml_refusal(held, Run, &[(q1, one), (q1, one)]),
+        xml_refusal(psi, held, Run, &[(q1, one), (q1_long, one)]),
         (Some(true), at(None))
     );
-    let mixed = xml_refusal(held, Run, &[(dup, two), (b">q1\nMKVL\n>q3\nMK\n", two)]);
+    let mixed2: &[u8] = b">q1\nMKVL\n>q3\nMK\n";
+    let mixed = xml_refusal(psi, held, Run, &[(dup, two), (mixed2, two)]);
     assert_eq!(mixed, (Some(true), at(Some(3))));
     // Any repeat in a batch after q2's (dup3 b1, `q1 q2 | q1`): never read.
-    let dup3_b1 = xml_refusal(held, Run, &[(q1, one), (q2, one), (q1, one)]);
+    let dup3_b1 = xml_refusal(psi, held, Run, &[(q1, one), (q2, one), (q1_long, one)]);
     assert_eq!(dup3_b1, (Some(false), at(Some(1))));
     let pair: &[u8] = b">q1\nMKV\n>q2\nMKV\n";
     assert_eq!(
-        xml_refusal(held, Run, &[(pair, two), (q1, one)]).0,
+        xml_refusal(psi, held, Run, &[(pair, two), (q1_long, one)]).0,
         Some(false)
     );
     // A repeat that a range skips is never set up, searched or formatted (review F3).
     assert_eq!(
-        xml_refusal(held, Run, &[(dup, &[false, true])]),
+        xml_refusal(psi, held, Run, &[(dup, &[false, true])]),
         (Some(true), at(None))
     );
     assert_eq!(
-        xml_refusal(first, Run, &[(dup, &[false, true])]).0,
+        xml_refusal(psi, first, Run, &[(dup, &[false, true])]).0,
         Some(true)
     );
-    assert_eq!(xml_refusal(None, Run, &[(dup, two)]), (Some(false), None));
+    assert_eq!(
+        xml_refusal(psi, None, Run, &[(dup, two)]),
+        (Some(false), None)
+    );
     // No repeat: the held report fails with the second query of another Seq-id, as without the
     // scopes.
-    assert_eq!(xml_refusal(held, Run, &[(pair, two)]), (None, at(Some(1))));
+    assert_eq!(
+        xml_refusal(psi, held, Run, &[(pair, two)]),
+        (None, at(Some(1)))
+    );
+    // BLASTP searches the batches of those repeats, within their earlier records' letters or
+    // past their end beside a record of its own (line RG-KB item 7d): no refusal, the failure at
+    // the same query.
+    let searched: [(&[(&[u8], &[bool])], Option<usize>); 6] = [
+        (&[(dup, two)], None),
+        (&[(dup3, three)], Some(1)),
+        (&[(dup_then, three)], Some(2)),
+        (&[(q1, one), (after, two)], Some(1)),
+        (&[(q1, one), (q1, one)], None),
+        (&[(dup, two), (mixed2, two)], Some(3)),
+    ];
+    for (batches, failing) in searched {
+        assert_eq!(
+            xml_refusal("BLASTP", held, Run, batches),
+            (None, at(failing))
+        );
+    }
+    // Alone in its batch and past its earlier record's end, NCBI's set-up of the batch fails
+    // (`CSeqVector_CI: cannot locate segment at 3`, exit 3) before any formatting: the refusal,
+    // which the failure does not take.
+    assert_eq!(
+        xml_refusal("BLASTP", held, Run, &[(q1, one), (q1_long, one)]),
+        (Some(false), at(None))
+    );
     let held = XmlMatrixFailure::SecondQueryOrEnd;
     assert_eq!(
         super::QueryScopes::xml_failing_query(None, held),
@@ -577,18 +723,31 @@ fn the_held_report_matches_the_queries_best_ids() {
         })
         .collect();
     assert_eq!(best, ["emb|CAA00001.1|", "ref|NP_000001.1|"]);
+    // The second within the first's letters is searched as NCBI searches it (line RG-KB item
+    // 7d), and the held report fails at it all the same.
     let empty_after = [
         (subset, &[false; 2][..]),
         (b">q2\n".as_slice(), &[false][..]),
     ];
     assert_eq!(
-        xml_refusal(held, Run, &empty_after),
+        xml_refusal("BLASTP", held, Run, &empty_after),
+        (None, at(Some(1)))
+    );
+    // PSIBLAST's refusal of a second read past the first's letters (NCBI BLAST+ 2.17.0 crashes),
+    // which the failure takes.
+    let longer: &[u8] = b">emb|CAA00001.1|ref|NP_000001.1| a\nMKV\n>ref|NP_000001.1| b\nMKVL\n";
+    let empty_after = [
+        (longer, &[false; 2][..]),
+        (b">q2\n".as_slice(), &[false][..]),
+    ];
+    assert_eq!(
+        xml_refusal("PSIBLAST", held, Run, &empty_after),
         (Some(true), at(Some(1)))
     );
     // An accession with and without its version match.
     let versions: &[u8] = b">ref|NP_000001.1| a\nMKV\n>ref|NP_000001| b\nMKV\n>q2\nMKV\n";
     assert_eq!(
-        xml_refusal(held, Run, &[(versions, &[false; 3])]).1,
+        xml_refusal("BLASTP", held, Run, &[(versions, &[false; 3])]).1,
         at(Some(2))
     );
 }
@@ -619,20 +778,25 @@ fn a_held_report_fails_with_the_second_query_or_at_the_end() {
     assert!(end.fails_at_end(1) && end.fails_at_end(3) && !end.fails_at_end(0));
 }
 
-/// A refused batch of repeats alone (review F1 of line RG-KB item 7): where the run's XML failure
-/// takes its refusal, the program sets up the repeats within their earlier records' letters with
-/// their own letters (`SetUpRead::InFirst`: NCBI's contexts of them have those lengths), whose
+/// A refused batch of repeats (review F1 of line RG-KB item 7): where the run's XML failure takes
+/// its refusal, the program sets up the repeats within their earlier records' letters with their
+/// own letters (`SetUpRead::InFirst`: NCBI's contexts of them have those lengths), whose
 /// `Searched` gives way to the failure; where that set-up does not pass, NCBI's result would
 /// depend on the earlier records' letters, and where every repeat has more letters than its
 /// earlier record NCBI's set-up fails (`CSeqVector_CI: cannot locate segment`, probe `long_new`):
-/// the refusal.
+/// the refusal. The review's batches of repeats are searched as NCBI searches them where the set-up
+/// passes (line RG-KB item 7d); PSIBLAST's batch with a repeat read past its earlier record's end
+/// beside them stays refused.
 #[test]
 fn a_batch_of_repeats_is_set_up_with_their_contexts_in_their_earlier_records() {
     use super::{refused_batch_error, BatchSetUp, QueryScopeSpan, QueryScopes, ScopeRefusal};
     use crate::report::blast_xml::matrix::XmlMatrixFailure;
-    let refusal_of = |failure: Option<XmlMatrixFailure>, batches: &[&[u8]]| -> anyhow::Error {
+    let refusal_of = |program: &'static str,
+                      failure: Option<XmlMatrixFailure>,
+                      batches: &[&[u8]]|
+     -> anyhow::Error {
         let mut scopes =
-            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_xml_matrix_failure(failure);
+            QueryScopes::new(QueryScopeSpan::Run, program).with_xml_matrix_failure(failure);
         let mut first = 0;
         for fasta in batches {
             let records = parsed_records(fasta);
@@ -646,35 +810,48 @@ fn a_batch_of_repeats_is_set_up_with_their_contexts_in_their_earlier_records() {
     let is_refusal = |error: &anyhow::Error| ScopeRefusal::of(error).is_some();
     let held = Some(XmlMatrixFailure::SecondQueryOrEnd);
     let native = || crate::blastinput::app::engine_error("The average subject length is too short");
-    // The review's `short` and `equal`: the repeat in a batch of its own.
+    // The review's `short` and `equal`: the repeat in a batch of its own, within its earlier
+    // record's letters, searched in them as NCBI searches it (line RG-KB item 7d).
     let short: [&[u8]; 2] = [b">q1\nMKVLA\n", b">q1\nMKV\n"];
     let equal: [&[u8]; 2] = [b">q1\nMKV\n", b">q1\nAKV\n"];
+    assert_eq!(batch_repeats("BLASTP", &short), [repeat_of(1, None, 0, 5)]);
+    assert_eq!(batch_repeats("BLASTP", &equal), [repeat_of(1, None, 0, 3)]);
+    // PSIBLAST's: the same repeat beside one read past the earlier record's end (no own letters):
+    // the refusal, whose set-up the run's XML failure takes.
+    let short: [&[u8]; 2] = [b">q1\nMKVLA\n", b">q1\nMKV\n>q1\nMKVLAM\n"];
+    let equal: [&[u8]; 2] = [b">q1\nMKV\n", b">q1\nAKV\n>q1\nAKVL\n"];
     for batches in [short, equal] {
         let searched = |records: &[bool]| {
-            assert_eq!(records, [true]);
+            assert_eq!(records, [true, false]);
             BatchSetUp::Searched
         };
-        refused_batch_error(refusal_of(held, &batches), false, searched).unwrap();
+        refused_batch_error(refusal_of("PSIBLAST", held, &batches), false, searched).unwrap();
         for fails in [false, true] {
             let setup = |_: &[bool]| match fails {
                 true => BatchSetUp::Fails(native()),
                 false => BatchSetUp::Unknown,
             };
-            let error = refused_batch_error(refusal_of(held, &batches), false, setup).unwrap_err();
+            let error = refused_batch_error(refusal_of("PSIBLAST", held, &batches), false, setup)
+                .unwrap_err();
             assert!(is_refusal(&error), "{error}");
         }
         let no_set_up = |_: &[bool]| -> BatchSetUp { panic!("no set-up") };
-        let error = refused_batch_error(refusal_of(held, &batches), true, no_set_up).unwrap_err();
+        let error = refused_batch_error(refusal_of("PSIBLAST", held, &batches), true, no_set_up)
+            .unwrap_err();
         assert!(is_refusal(&error));
-        let error = refused_batch_error(refusal_of(None, &batches), false, no_set_up).unwrap_err();
+        let error = refused_batch_error(refusal_of("PSIBLAST", None, &batches), false, no_set_up)
+            .unwrap_err();
         assert!(is_refusal(&error));
     }
     // `long_new`: longer than the earlier record and alone in its batch: NCBI's `SetupQueries_OMF`
     // fails with `CSeqVector_CI: cannot locate segment at 2` (exit 3) regardless of XML matrix
-    // failure, except under `-export_search_strategy` (which stays refused).
+    // failure, also under `-export_search_strategy`, after the batch's request, which holds the
+    // repeat's view (`QueryScopes::view_failing_batch`).
     let long: [&[u8]; 2] = [b">q1\nMK\n", b">q1\nMKV\n"];
-    let error =
-        refused_batch_error(refusal_of(held, &long), false, |_| panic!("no set-up")).unwrap_err();
+    let error = refused_batch_error(refusal_of("BLASTP", held, &long), false, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
     let native_err = error.downcast_ref::<crate::cli::NativeError>().unwrap();
     assert_eq!(native_err.exit, 3);
     assert_eq!(
@@ -685,8 +862,10 @@ fn a_batch_of_repeats_is_set_up_with_their_contexts_in_their_earlier_records() {
         )
         .as_bytes()
     );
-    let error =
-        refused_batch_error(refusal_of(None, &long), false, |_| panic!("no set-up")).unwrap_err();
+    let error = refused_batch_error(refusal_of("BLASTP", None, &long), false, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
     assert_eq!(
         error
             .downcast_ref::<crate::cli::NativeError>()
@@ -694,22 +873,38 @@ fn a_batch_of_repeats_is_set_up_with_their_contexts_in_their_earlier_records() {
             .exit,
         3
     );
-    let error =
-        refused_batch_error(refusal_of(held, &long), true, |_| panic!("no set-up")).unwrap_err();
-    assert!(is_refusal(&error));
-    // `mixed`: a record of its own beside it, whose set-up decides as in the first batch.
+    let error = refused_batch_error(refusal_of("BLASTP", held, &long), true, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
+    assert_eq!(
+        error
+            .downcast_ref::<crate::cli::NativeError>()
+            .unwrap()
+            .exit,
+        3
+    );
+    // `mixed`: a record of its own beside it: NCBI invalidates the repeat's context past the end
+    // and searches the batch (line RG-KB item 7d); PSIBLAST's refusal is set up as in the first
+    // batch.
     let mixed: [&[u8]; 2] = [b">q1\nMK\n", b">q1\nMKV\n>q3\nMK\n"];
+    assert_eq!(
+        batch_repeats("BLASTP", &mixed),
+        [repeat_of(1, Some(2), 0, 2)]
+    );
     let own = |records: &[bool]| {
         assert_eq!(records, [false, true]);
         BatchSetUp::Fails(native())
     };
-    let error = refused_batch_error(refusal_of(held, &mixed), false, own).unwrap_err();
+    let error = refused_batch_error(refusal_of("PSIBLAST", held, &mixed), false, own).unwrap_err();
     assert!(error.is::<crate::cli::NativeError>(), "{error}");
 }
 
 /// A refusal that the run's XML failure takes is searched where the batch's set-up passes with a
 /// valid context; elsewhere it stops the run as other refusals do (`refused_batch_error`,
-/// `QueryBatches::resolve_refusals`).
+/// `QueryBatches::resolve_refusals`). Its batches are PSIBLAST's, whose repeats read past their
+/// earlier records' ends stay refused; BLASTP's are searched as NCBI searches them (line RG-KB
+/// item 7d).
 #[test]
 fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
     use super::ScopeRefusal;
@@ -717,9 +912,9 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
     use crate::blastinput::seq_range::QueryInput;
     use crate::report::blast_xml::matrix::XmlMatrixFailure;
     let taken = || -> anyhow::Error {
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "PSIBLAST")
             .with_xml_matrix_failure(Some(XmlMatrixFailure::FirstQuery));
-        let records = parsed_records(b">q1\nMKV\n>q2\nMKV\n>q1\nMK\n");
+        let records = parsed_records(b">q1\nMK\n>q2\nMKV\n>q1\nMKV\n");
         scopes.add_batch(&records, &[false; 3], 0).unwrap_err()
     };
     let is_refusal = |error: &anyhow::Error| ScopeRefusal::of(error).is_some();
@@ -737,22 +932,26 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
     assert!(error.is::<crate::cli::NativeError>(), "{error}");
     // Two batches of a scope each (`-db`, batches of 6 letters): the first's repeat waits for its
     // set-up, the second's (not the first searched query's) stops the reading.
-    let records = parsed_records(b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n>q2\nMKV\n");
-    let input = QueryInput::whole(&records);
-    let read = || {
-        let scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP")
+    let read = |program: &'static str, fasta: &[u8]| {
+        let records = parsed_records(fasta);
+        let scopes = QueryScopes::new(QueryScopeSpan::Batch, program)
             .with_xml_matrix_failure(Some(XmlMatrixFailure::FirstQuery));
         super::read_query_batches(
             &records,
             &records,
-            &input,
+            &QueryInput::whole(&records),
             QueryReading::Records,
             6,
             true,
             Some(scopes),
         )
     };
-    let mut batches = read();
+    // BLASTP's repeats within their earlier records' letters: both batches searched.
+    let within = read("BLASTP", b">q1\nMKV\n>q1\nMKV\n>q2\nMKV\n>q2\nMKV\n");
+    assert!(within.stop.is_none() && within.xml_refusals.is_empty());
+    assert_eq!(within.starts, [(0, 0), (2, 2)]);
+    let past: &[u8] = b">q1\nMKV\n>q1\nMKVL\n>q2\nMKV\n>q2\nMKVL\n";
+    let mut batches = read("PSIBLAST", past);
     assert_eq!((batches.starts.len(), batches.xml_refusals.len()), (1, 1));
     assert!(batches.scope_refusal && batches.stop.is_some());
     let mut set_ups = Vec::new();
@@ -764,12 +963,12 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
     assert_eq!(batches.starts, [(0, 0)]);
     assert!(batches.scope_refusal && is_refusal(&batches.stop.as_ref().unwrap().1));
     // A first batch whose set-up does not pass: the run stops at it.
-    let mut batches = read();
+    let mut batches = read("PSIBLAST", past);
     batches.resolve_refusals(false, |_, _| BatchSetUp::Unknown);
     assert!(batches.starts.is_empty() && batches.xml_refusals.is_empty());
     assert_eq!((batches.input_done, batches.searched_done), (0, 0));
     assert!(batches.scope_refusal && is_refusal(&batches.stop.as_ref().unwrap().1));
-    let mut batches = read();
+    let mut batches = read("PSIBLAST", past);
     batches.resolve_refusals(false, |_, _| BatchSetUp::Fails(native()));
     assert!(batches.starts.is_empty() && !batches.scope_refusal);
     assert!(batches
@@ -783,7 +982,8 @@ fn a_refusal_that_the_xml_failure_takes_waits_for_the_set_up_of_its_batch() {
 #[test]
 fn a_call_gets_the_refusal_of_its_batch_where_it_adds_the_batch() {
     use super::{QueryScopeSpan, QueryScopes, ScopeRefusal};
-    let refusal = batch_refusal("BLASTP", &[b">q1\nMKV\n", b">q1\nMKV\n"]).unwrap();
+    // A repeat read past its earlier record's end alone in its batch: NCBI's set-up fails.
+    let refusal = batch_refusal("BLASTP", &[b">q1\nMK\n", b">q1\nMKV\n"]).unwrap();
     let records = parsed_records(b">q1\nMKV\n");
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_refusal(Some(refusal));
     let error = scopes.add_batch(&records, &[false], 0).unwrap_err();
@@ -1131,9 +1331,10 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     assert_eq!(super::held_start_of(Some(scopes.numbered_from(0)), 4), 2);
     assert_eq!(super::held_start_of(None, 4), 3);
     assert_eq!(super::xml_show_of(None, 3), super::XmlShow::default());
-    // The pairs that the scope holds as one sequence stay refused: NCBI searches the first
-    // record's letters for the second (accession, `gnl` and `lcl` case, GenBank and EMBL of one
-    // version).
+    // The pairs that the scope holds as one sequence: NCBI searches the first record's letters
+    // for the second (accession, `gnl` and `lcl` case, GenBank and EMBL of one version), whose
+    // read passes their end; searched as NCBI searches them (line RG-KB item 7d), PSIBLAST's
+    // staying refused.
     for pair in [
         &b">ref|NP_000001.1| first\nMKV\n>ref|np_000001.1| second\nMKVL\n"[..],
         b">gnl|db|tag1 first\nMKV\n>gnl|DB|TAG1 second\nMKVL\n",
@@ -1142,6 +1343,12 @@ fn xml_results_show_and_join_the_queries_whose_seq_ids_match() {
     ] {
         let records = parsed_records(pair);
         let mut scopes = super::QueryScopes::new(Run, "BLASTP");
+        scopes.add_batch(&records, &[false; 2], 0).unwrap();
+        assert_eq!(
+            super::QueryScopes::repeat(Some(&scopes), 1),
+            Some(repeat_of(1, Some(3), 0, 3).1)
+        );
+        let mut scopes = super::QueryScopes::new(Run, "PSIBLAST");
         assert!(scopes.add_batch(&records, &[false; 2], 0).is_err());
     }
 }
@@ -1195,8 +1402,9 @@ fn queries_of_different_seq_ids_keep_no_xml_lists() {
 
 /// `SetupQueries_OMF` failures on refused batches (`PastFirst` / `Empty` / `< 3` nt in translated
 /// queries) emit NCBI's exit-3 `CSeqVector_CI` / `Sequence contains no data` message across
-/// programs, `-query_loc` and `-strand minus`, while `PSIBLAST` and mixed `BLASTN` batches stay
-/// refused (line RG-KB item 7b).
+/// programs, `-query_loc` and `-strand minus`, while `PSIBLAST` batches stay refused (line RG-KB
+/// item 7b); batches whose set-up passes, mixed `BLASTN` batches without DUST among them, are
+/// searched as NCBI searches them (line RG-KB item 7d).
 #[test]
 fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     use super::{
@@ -1205,12 +1413,13 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     use crate::blastinput::seq_range::{record_interval, RecordInterval, SequenceRange};
     use crate::wording::ENGINE_ERROR;
 
-    let run_masked = |program: &'static str,
+    // The batches `batches` added to one scope of the run: the refusal, or the repeats recorded.
+    let add_masked = |program: &'static str,
                       range: Option<SequenceRange>,
                       minus: bool,
                       masks: QueryMasks,
                       batches: &[&[u8]]|
-     -> anyhow::Error {
+     -> anyhow::Result<Vec<(usize, super::RepeatQuery)>> {
         use crate::algorithm::blastn::args::QueryStrand;
         let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program)
             .with_query_range(range)
@@ -1231,12 +1440,17 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
                     })
                 })
                 .collect();
-            if let Err(error) = scopes.add_batch(&records, &skipped, first) {
-                return error;
-            }
+            scopes.add_batch(&records, &skipped, first)?;
             first += skipped.iter().filter(|&&s| !s).count();
         }
-        panic!("no refusal")
+        Ok(QueryScopes::repeats_in(Some(&scopes), 0..first).to_vec())
+    };
+    let run_masked = |program: &'static str,
+                      range: Option<SequenceRange>,
+                      minus: bool,
+                      masks: QueryMasks,
+                      batches: &[&[u8]]| {
+        add_masked(program, range, minus, masks, batches).expect_err("a refusal")
     };
     let run =
         |program: &'static str, range: Option<SequenceRange>, minus: bool, batches: &[&[u8]]| {
@@ -1252,8 +1466,23 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     };
 
     // `-query_loc`: mid-range (earlier record length minus range start), past-end (0), exact-end
-    // (`Sequence contains no data`), and in-bounds (`InFirst`, stays refused without XML failure).
+    // (`Sequence contains no data`), and in-bounds (`InFirst`: searched in the earlier record's
+    // letters as NCBI searches it, line RG-KB item 7d).
     let range_11_50 = Some(SequenceRange { from: 10, to: 49 });
+    assert_eq!(
+        add_masked(
+            "BLASTP",
+            range_11_50,
+            false,
+            QueryMasks::None,
+            &[
+                b">q1\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+                b">q1\nAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
+            ],
+        )
+        .unwrap(),
+        [repeat_of(1, None, 0, 60)]
+    );
     let err = refused_batch_error(
         run(
             "BLASTP",
@@ -1335,7 +1564,7 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
 
     // `BLASTN` without filtering of the letters (`-dust no`): each record's own message, and a
     // record of its own beside a repeat past its earlier record keeps a valid context (NCBI then
-    // searches the batch with a warning: the refusal after the set-up of the record of its own).
+    // searches the batch with a warning, as LOSAT does: line RG-KB item 7d).
     let err = refused_batch_error(
         run(
             "BLASTN",
@@ -1358,12 +1587,10 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
         ),
     );
     let mixed: [&[u8]; 2] = [b">q1\nACGTAC\n", b">q1\nACGTACGTAC\n>q2\nACGTACGTAC\n"];
-    let err = refused_batch_error(run("BLASTN", None, false, &mixed), false, |own| {
-        assert_eq!(own, [false, true]);
-        BatchSetUp::Unknown
-    })
-    .unwrap_err();
-    assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+    assert_eq!(
+        add_masked("BLASTN", None, false, QueryMasks::None, &mixed).unwrap(),
+        [repeat_of(1, Some(6), 0, 6)]
+    );
     // With DUST (NCBI BLAST+ 2.17.0, probe 1 of line RG-KB item 7b): the masks of the batch fail
     // at its first record past its earlier record's end, for every searched record of the batch,
     // also beside a record of its own and one without letters.
@@ -1421,7 +1648,8 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     expect_native(err, &twice);
     // Repeat filtering without DUST (NCBI BLAST+ 2.17.0, probe 2 of line RG-KB item 7b): its
     // search's set-up of the batch fails with each record's own message, and that failure is the
-    // message of every searched record; where it passes, the batch is set up as without filtering.
+    // message of every searched record; where it passes, the batch is set up as without filtering
+    // (`mixed`: searched as NCBI searches it, line RG-KB item 7d).
     let both: [&[u8]; 2] = [
         b">q1\nACGTAC\n>q2\nACGTACGT\n",
         b">q1\nACGTACGTAC\n>q2\nACGTACGTACGT\n",
@@ -1440,16 +1668,10 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
         err,
         &format!("{ENGINE_ERROR} Warning: {pair} Warning: {pair} \n"),
     );
-    let err = refused_batch_error(
-        run_masked("BLASTN", None, false, QueryMasks::Repeats, &mixed),
-        false,
-        |own| {
-            assert_eq!(own, [false, true]);
-            BatchSetUp::Unknown
-        },
-    )
-    .unwrap_err();
-    assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+    assert_eq!(
+        add_masked("BLASTN", None, false, QueryMasks::Repeats, &mixed).unwrap(),
+        [repeat_of(1, Some(6), 0, 6)]
+    );
     // DUST, then repeat filtering (NCBI BLAST+ 2.17.0, probe 3 of line RG-KB item 7b,
     // `blastn.sub.pfE.fd.f6`): a batch that DUST passes (no record past its earlier record's end)
     // fails the repeat search where every searched record is empty, each record's message the
@@ -1499,23 +1721,32 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     );
     assert_eq!(QueryMasks::of_blastn(false, false, false), QueryMasks::None);
 
-    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`, and `DELTABLAST` fails in its domain
-    // search instead of `SetupQueries_OMF`: both stay refused.
-    for program in ["PSIBLAST", "DELTABLAST"] {
-        let err = refused_batch_error(
-            run(program, None, false, &[b">q1\nMK\n", b">q1\nMKV\n"]),
-            false,
-            |_| panic!("no set-up"),
-        )
-        .unwrap_err();
-        assert!(ScopeRefusal::of(&err).is_some(), "{program}: {err}");
-    }
+    // `PSIBLAST` crashes in NCBI 2.17.0 on `PastFirst`: it stays refused. `DELTABLAST`'s domain
+    // search fails with `SetupQueries_OMF`'s message (probe 5 of line RG-KB item 7d).
+    let past_first = || -> [&[u8]; 2] { [b">q1\nMK\n", b">q1\nMKV\n"] };
+    let err = refused_batch_error(run("PSIBLAST", None, false, &past_first()), false, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
+    assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+    let err = refused_batch_error(run("DELTABLAST", None, false, &past_first()), false, |_| {
+        panic!("no set-up")
+    })
+    .unwrap_err();
+    assert!(err.is::<crate::cli::NativeError>(), "{err}");
+    assert!(
+        err.to_string()
+            .contains("CSeqVector_CI: cannot locate segment at 2"),
+        "{err}"
+    );
 
     // `BatchSetUp::NoValidContext` (review 2 B1/B2): proceeds under XML matrix failure only when
-    // `subjects_pass` is true.
+    // `subjects_pass` is true. BLASTP's batches of B1/B2 are searched as NCBI searches them (line
+    // RG-KB item 7d); PSIBLAST's with a repeat read past its earlier record's end beside them stay
+    // refused.
     use crate::report::blast_xml::matrix::XmlMatrixFailure;
-    let xml_refusal = |batches: &[&[u8]]| -> anyhow::Error {
-        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+    let xml_refusal = |program: &'static str, batches: &[&[u8]]| -> anyhow::Error {
+        let mut scopes = QueryScopes::new(QueryScopeSpan::Run, program)
             .with_xml_matrix_failure(Some(XmlMatrixFailure::SecondQueryOrEnd));
         let mut first = 0;
         for fasta in batches {
@@ -1529,25 +1760,98 @@ fn setup_queries_omf_failures_match_ncbi_across_ranges_strands_and_programs() {
     };
     // B2 (`Own` has no valid KA context):
     let b2: [&[u8]; 1] = [b">q1\nXXXXXX\n>q1\nMKVLAA\n"];
-    refused_batch_error(xml_refusal(&b2), false, |_| BatchSetUp::NoValidContext {
-        subjects_pass: true,
+    assert_eq!(batch_repeats("BLASTP", &b2), [repeat_of(1, None, 0, 6)]);
+    let b2: [&[u8]; 1] = [b">q1\nXXXXXX\n>q1\nMKVLAAM\n"];
+    refused_batch_error(xml_refusal("PSIBLAST", &b2), false, |_| {
+        BatchSetUp::NoValidContext {
+            subjects_pass: true,
+        }
     })
     .unwrap();
-    let err = refused_batch_error(xml_refusal(&b2), false, |_| BatchSetUp::NoValidContext {
-        subjects_pass: false,
+    let err = refused_batch_error(xml_refusal("PSIBLAST", &b2), false, |_| {
+        BatchSetUp::NoValidContext {
+            subjects_pass: false,
+        }
     })
     .unwrap_err();
     assert!(ScopeRefusal::of(&err).is_some(), "{err}");
 
     // B1 (`InFirst` repeat alone in later batch has no valid KA context):
     let b1: [&[u8]; 2] = [b">q1\nMKVLAA\n", b">q1\nXXXXXX\n"];
-    refused_batch_error(xml_refusal(&b1), false, |_| BatchSetUp::NoValidContext {
-        subjects_pass: true,
+    assert_eq!(batch_repeats("BLASTP", &b1), [repeat_of(1, None, 0, 6)]);
+    let b1: [&[u8]; 2] = [b">q1\nMKVLAA\n", b">q1\nXXXXXX\n>q1\nXXXXXXX\n"];
+    refused_batch_error(xml_refusal("PSIBLAST", &b1), false, |_| {
+        BatchSetUp::NoValidContext {
+            subjects_pass: true,
+        }
     })
     .unwrap();
-    let err = refused_batch_error(xml_refusal(&b1), false, |_| BatchSetUp::NoValidContext {
-        subjects_pass: false,
+    let err = refused_batch_error(xml_refusal("PSIBLAST", &b1), false, |_| {
+        BatchSetUp::NoValidContext {
+            subjects_pass: false,
+        }
     })
     .unwrap_err();
     assert!(ScopeRefusal::of(&err).is_some(), "{err}");
+}
+
+// Probe 5 of line RG-KB item 7d (NCBI BLAST+ 2.17.0, deltablast `-parse_deflines -subject`): where
+// the domain search's set-up keeps a valid context, the PSSM engine fails the batch at its first
+// query without letters (`Bad argument to function detected`) or read past the end of the earlier
+// record whose ids it repeats (`Gap found in query sequence`), after NCBI made the batch's query
+// factory (`stop_batch`); a query read within that record's letters is searched; a batch without a
+// valid context fails the domain search's set-up as blastp's (`-num_iterations 2`: batches of one).
+#[test]
+fn deltablast_fails_a_batch_at_its_first_query_without_a_profile() {
+    use super::{refused_batch_error, QueryReading, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::seq_range::QueryInput;
+    let read = |fasta: &[u8], batch_size: u32| {
+        let records = parsed_records(fasta);
+        let input = QueryInput::whole(&records);
+        super::read_deltablast_query_batches(
+            &records,
+            &records,
+            &input,
+            QueryReading::Records,
+            batch_size,
+            Some(QueryScopes::new(QueryScopeSpan::Run, "DELTABLAST")),
+        )
+    };
+    let stop = |fasta: &[u8]| {
+        let batches = read(fasta, 10_000);
+        assert!(!batches.scope_refusal);
+        let stop_batch = batches.stop_batch.clone();
+        let error = batches.stop.map(|(_, error)| error.to_string());
+        (error, stop_batch)
+    };
+    let (error, stop_batch) = stop(b">q1 a\nMKV\n>q1 b\nMKVLA\n");
+    assert!(error.unwrap().contains("Gap found in query sequence"));
+    assert_eq!(stop_batch, Some(0..2));
+    let (error, _) = stop(b">q1 a\nMKV\n>q5 e\n>q1 b\nMKVLA\n");
+    assert!(error.unwrap().contains("Bad argument to function detected"));
+    let (error, _) = stop(b">q1 a\nMKVLA\n>q1 b\nMKV\n>q2 c\nMKV\n");
+    assert!(error.is_none());
+    // Without `-parse_deflines`: a query without letters among others.
+    let records = parsed_records(b">q1 a\nMKV\n>q5 e\n");
+    let batches = super::read_deltablast_query_batches(
+        &records,
+        &records,
+        &QueryInput::whole(&records),
+        QueryReading::Records,
+        10_000,
+        None,
+    );
+    let (_, error) = batches.stop.expect("the PSSM engine's error");
+    assert!(error
+        .to_string()
+        .contains("Bad argument to function detected"));
+    // The repeat alone in its batch: the domain search's set-up fails.
+    let mut batches = read(b">q1 a\nMKV\n>q1 b\nMKVLA\n", 1);
+    assert!(batches.scope_refusal && batches.searched_done == 1);
+    let (_, refusal) = batches.stop.take().expect("the batch of the repeat stops");
+    let error = refused_batch_error(refusal, false, |_| panic!("no set-up")).unwrap_err();
+    assert!(error.is::<crate::cli::NativeError>(), "{error}");
+    assert!(error
+        .to_string()
+        .contains("CSeqVector_CI: cannot locate segment at 3"));
 }

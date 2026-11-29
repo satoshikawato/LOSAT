@@ -169,3 +169,46 @@ fn a_reader_batch_is_one_unit_only_where_a_unit_cannot_give_its_rows() {
     assert!(searches_batch_whole(&sw, None));
     assert!(unit_ranges(&[], &sw, None).is_empty());
 }
+
+// A batch whose score block cannot load its matrix (an unknown ungapped `-matrix`, or an RPS
+// database without a matrix name) writes each query's message: a query whose ids repeat an
+// earlier record's and that NCBI reads past that record's end (`RepeatQuery`, its view in the
+// batch) keeps the failure of its read in place of its letters' message; one read within that
+// record's letters has none of its own (line RG-KB item 7d).
+#[test]
+fn a_query_read_past_its_earlier_record_keeps_its_read_failure_in_the_matrix_error() {
+    use crate::algorithm::blastx::input::LettersAround;
+    use crate::blastinput::query_batch::RepeatQuery;
+    let record = |n: usize, past_end: Option<Option<usize>>| FastaRecord {
+        internal_id: String::new(),
+        title: Vec::new(),
+        sequence: vec![b'A'; n],
+        lowercase_masks: vec![],
+        source: None,
+        around: past_end.map(|past_end| {
+            Box::new(LettersAround {
+                repeat: Some(RepeatQuery {
+                    past_end,
+                    first_input: 0,
+                    first_length: 90,
+                }),
+                ..Default::default()
+            })
+        }),
+        skipped: None,
+    };
+    let message = unknown_matrix_message(&[
+        record(90, None),
+        record(120, Some(Some(90))),
+        record(30, Some(None)),
+        record(0, None),
+    ]);
+    let error = "Error: Unknown error code -1 ";
+    assert_eq!(
+        message,
+        format!(
+            "{error}{error}Warning: CSeqVector_CI: cannot locate segment at 90 {error}{error}\
+             Warning: Sequence contains no data "
+        )
+    );
+}

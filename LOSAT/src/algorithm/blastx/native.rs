@@ -537,7 +537,6 @@ fn run_inner(
                 .with_strand(crate::algorithm::blastn::args::QueryStrand::from_option(
                     &options.strand,
                 ))
-                .with_export(strategy.is_some())
         })
     };
     let mut read_ahead_scopes = None;
@@ -855,8 +854,11 @@ fn run_inner(
     // data`; the sequence file of `-db`) has one, and the file is apart from the reports. An empty
     // batch has none: its `Empty CBlastQueryVector` comes before it. Each unit of a batch the
     // search split takes it once (`StrategyExport::takes`). A query read past an earlier record
-    // that the batches no longer hold shows its title, read again (`reread_query_title`).
-    let reread = |input| batch_views::reread_query_title(args, &query_settings, batch_size, input);
+    // that the batches no longer hold is read again (`reread_query_records`).
+    let keep_defline = archive.is_some() || strategy.is_some();
+    let reread = |inputs: &[usize]| {
+        batch_views::reread_query_records(args, &query_settings, batch_size, keep_defline, inputs)
+    };
     let batch_take = BatchTake::new(
         &query_scopes,
         strategy.as_ref(),
@@ -867,7 +869,7 @@ fn run_inner(
         database.is_none().then_some(&subjects[..]),
     )
     .with_held(held.as_ref())
-    .with_earlier_titles(&reread);
+    .with_earlier_records(&reread, query_stream.around);
     // NCBI's scope of the query records at each batch's prefetch (`BatchScopes`).
     let batch_scopes = BatchScopes::new(options.outfmt == 5, database.as_ref());
     let render_batch = |writer: &mut crate::cli::NcbiOstream<'static>,
@@ -1951,7 +1953,9 @@ pub(crate) type BatchRender<'r> = dyn FnMut(
 /// the batches before, before the batch's request and search. LOSAT's
 /// refusal of two queries of one scope with one id stops the run there, in the one form of every
 /// program (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20): with
-/// `-export_search_strategy` (`export`) no request of the batch is written; else NCBI's error of
+/// `-export_search_strategy` (`export`) the refusal, before the batch's request, but for a batch
+/// whose repeats LOSAT views (`ScopeRefusal::repeats`: NCBI's set-up of it fails, `SetUpStop`,
+/// which the delivery raises after the batch's request); else NCBI's error of
 /// the set-up of the batch's records that NCBI's set-up reads with their own letters
 /// (`reader_batch::set_up_error`, as `search_error` makes the search's), else the batch's search
 /// where that set-up passes and the run's XML failure for its matrix name takes the refusal
@@ -1969,14 +1973,15 @@ pub(super) fn add_batch_scope(
     options: &super::args::ResolvedOptions,
     subjects: Subjects<'_>,
     search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
-) -> Result<()> {
+) -> Result<Option<SetUpStop>> {
+    use crate::blastinput::query_batch::ScopeRefusal;
     if taken.get().is_some_and(|added| added >= queries_before) {
-        return Ok(());
+        return Ok(None);
     }
     taken.set(Some(queries_before));
     // Every record read, those that the range skipped among them (`input::scope_records`).
     let ordered = super::input::scope_records(queries);
-    let Some(scopes) = query_scopes.borrow_mut().as_mut().map(|scopes| {
+    let Some(Err(refusal)) = query_scopes.borrow_mut().as_mut().map(|scopes| {
         scopes.add_batch_records(
             ordered
                 .iter()
@@ -1984,31 +1989,83 @@ pub(super) fn add_batch_scope(
             queries_before,
         )
     }) else {
-        return Ok(());
+        return Ok(None);
     };
-    scopes.or_else(|refusal| {
-        use crate::blastinput::query_batch::BatchSetUp;
-        crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {
-            if options.rpstblastn.is_some() {
-                return BatchSetUp::Unknown;
-            }
-            let records: Vec<FastaRecord> = ordered
-                .iter()
-                .zip(first)
-                .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
-                .map(|place| queries[place].clone())
-                .collect();
-            match super::reader_batch::set_up_error(
-                &records,
-                queries.len(),
-                queries.first().map_or(0, |record| record.sequence.len()),
-                options,
-                subjects,
-            ) {
-                BatchSetUp::Fails(error) => BatchSetUp::Fails(search_error(error)),
-                other => other,
-            }
-        })
+    // BLASTX's and RPSTBLASTN's searches follow every repeat of a batch that NCBI sets up
+    // (`query_batch::QueryScopes::add_batch_records`), so a refusal with repeats is one whose
+    // set-up NCBI fails after the batch's request, whose error `refused_batch_error` gives also
+    // with `export` (`ScopeRefusal::viewed_failure`).
+    let viewed = ScopeRefusal::of(&refusal)
+        .and_then(ScopeRefusal::repeats)
+        .filter(|_| export)
+        .map(<[_]>::to_vec);
+    let error = match refused_batch_set_up(
+        refusal,
+        export,
+        &ordered,
+        queries,
+        options,
+        subjects,
+        search_error,
+    ) {
+        Ok(()) => return Ok(None),
+        Err(error) => error,
+    };
+    match viewed {
+        Some(repeats) if ScopeRefusal::of(&error).is_none() => {
+            Ok(Some(SetUpStop { error, repeats }))
+        }
+        _ => Err(error),
+    }
+}
+
+/// NCBI's error of a batch whose set-up fails with `-export_search_strategy`, where LOSAT views
+/// the batch's repeats (`query_batch::ScopeRefusal::repeats`): NCBI writes the batch's request,
+/// which holds them as its scope finds them, before the set-up fails. The delivery of the batch
+/// (`BatchTake::deliver_views`) gives the loop their views, whose take writes the request and
+/// then raises `error` (`batch_views::Delivered::setup_error`).
+pub(super) struct SetUpStop {
+    pub(super) error: anyhow::Error,
+    pub(super) repeats: Vec<(usize, crate::blastinput::query_batch::RepeatQuery)>,
+}
+
+/// `query_batch::refused_batch_error` of the refusal of the batch `queries` (read as `ordered`,
+/// `add_batch_scope`), with the program's set-up of the records that NCBI's set-up reads with their
+/// own letters.
+fn refused_batch_set_up(
+    refusal: anyhow::Error,
+    export: bool,
+    ordered: &[(
+        Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
+        usize,
+        Option<usize>,
+    )],
+    queries: &[FastaRecord],
+    options: &super::args::ResolvedOptions,
+    subjects: Subjects<'_>,
+    search_error: &dyn Fn(anyhow::Error) -> anyhow::Error,
+) -> Result<()> {
+    use crate::blastinput::query_batch::BatchSetUp;
+    crate::blastinput::query_batch::refused_batch_error(refusal, export, |first| {
+        if options.rpstblastn.is_some() {
+            return BatchSetUp::Unknown;
+        }
+        let records: Vec<FastaRecord> = ordered
+            .iter()
+            .zip(first)
+            .filter_map(|(&(_, _, place), &first)| place.filter(|_| first))
+            .map(|place| queries[place].clone())
+            .collect();
+        match super::reader_batch::set_up_error(
+            &records,
+            queries.len(),
+            queries.first().map_or(0, |record| record.sequence.len()),
+            options,
+            subjects,
+        ) {
+            BatchSetUp::Fails(error) => BatchSetUp::Fails(search_error(error)),
+            other => other,
+        }
     })
 }
 
@@ -2060,13 +2117,16 @@ impl<'a> BatchTake<'a> {
         }
     }
 
-    /// The title of an earlier input record that a query read past it shows where the batch
-    /// being delivered does not hold it (`deliver_views`): `None` where it cannot be read.
-    pub(super) fn with_earlier_titles(
+    /// The earlier input records that a repeat reads where the batch being delivered does not
+    /// hold them (`deliver_views`), read again (`earlier`), and the letters on each side of a
+    /// `-query_loc` interval that the reader keeps (`around`, `input_source::QueryStream::around`).
+    pub(super) fn with_earlier_records(
         mut self,
-        earlier: &'a dyn Fn(usize) -> Result<Option<Vec<u8>>>,
+        earlier: batch_views::EarlierRecords<'a>,
+        around: usize,
     ) -> Self {
         self.delivered.earlier = Some(earlier);
+        self.delivered.around = around;
         self
     }
 
@@ -2087,7 +2147,7 @@ impl<'a> BatchTake<'a> {
         queries: &[FastaRecord],
         queries_before: usize,
     ) -> Result<()> {
-        add_batch_scope(
+        let stop = add_batch_scope(
             self.query_scopes,
             &self.scope_taken,
             queries,
@@ -2097,6 +2157,27 @@ impl<'a> BatchTake<'a> {
             self.subjects,
             self.search_error,
         )?;
+        self.write_request(diagnostics, queries, queries_before)?;
+        if let Some(stop) = stop {
+            return Err(stop.error);
+        }
+        // NCBI's set-up error of the batch that its delivery found (`Delivered::setup_error`),
+        // after the batch's request, as NCBI writes the request before the search.
+        let mut setup_error = self.delivered.setup_error.borrow_mut();
+        match setup_error.take_if(|(batch, _)| *batch == queries_before) {
+            Some((_, error)) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// With `-export_search_strategy`, the request of the batch `queries` (after `queries_before`
+    /// queries) and NCBI's posts of the bytes that its stream replaced in it (`take`).
+    fn write_request(
+        &self,
+        diagnostics: &mut dyn Write,
+        queries: &[FastaRecord],
+        queries_before: usize,
+    ) -> Result<()> {
         let (Some(strategy), Some(requests)) = (self.strategy, &self.requests) else {
             return Ok(());
         };

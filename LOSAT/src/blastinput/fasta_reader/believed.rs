@@ -261,12 +261,13 @@ pub(crate) fn duplicate_id(
     };
     // Where two queries are in one scope (`query_batch::QueryScopeSpan`): psiblast's batches
     // hold one query, after each of which NCBI's formatter empties the scope against a database
-    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` keeps two, where NCBI BLAST+ 2.17.0
-    // searches the first's letters for both or crashes (review of RG Q1, S1; series Q, Q1c; review
-    // 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error after two searched
-    // batches, g2b crashes, exit 139).
+    // (`CBlastFormat::ResetScopeHistory`), so only `-subject` and outfmt 5 keep two, where NCBI
+    // BLAST+ 2.17.0 searches the first's letters for both or crashes (review of RG Q1, S1; series
+    // Q, Q1c; review 5 of line WQA D10, L3: g2a with `-subject` exits 1 with the reader's error
+    // after two searched batches, g2b crashes, exit 139; probe 4 of line RG-KB item 7d: a repeat
+    // read past its earlier record's end crashes with `-subject` and with `-db` in outfmt 5).
     let scope = match (role, program) {
-        ("query", "PSIBLAST") => " with -subject",
+        ("query", "PSIBLAST") => " with -subject or outfmt 5",
         ("query", _) => " in one query batch, or in any with -subject or outfmt 5",
         _ => "",
     };

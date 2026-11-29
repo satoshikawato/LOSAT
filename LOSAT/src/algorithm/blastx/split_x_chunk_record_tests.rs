@@ -77,8 +77,8 @@ fn cut_whole(mut whole: FastaRecord, offset: usize, before: usize) -> FastaRecor
         uncut[offset + left as usize..=offset + right as usize].make_ascii_lowercase();
     }
     let source = whole.source.as_deref_mut().unwrap();
-    source.cut_from = offset;
-    source.uncut_length = uncut.len();
+    source.cut_from = offset as u32;
+    source.uncut_length = uncut.len() as u32;
     source.uncut = Some(uncut);
     whole
 }

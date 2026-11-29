@@ -1037,7 +1037,7 @@ impl PreliminarySink for Runtime<'_> {
 
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3120-3132
 
-        let mut kappa = if redo {
+        let kappa = if redo {
             Some(KappaState::new(batch, &full, self.options)?)
         } else {
             None
@@ -1069,7 +1069,7 @@ impl PreliminarySink for Runtime<'_> {
                     queries[list.query_index].update_observed(list, self.observer);
                 }
             }
-        } else if let Some(state) = &mut kappa {
+        } else if let Some(state) = kappa {
             let mut redo_fetched = None;
             let kappa_batch = KappaBatch {
                 batch,

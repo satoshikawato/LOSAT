@@ -120,7 +120,7 @@ impl XPending {
 pub(super) struct KappaBatch<'a> {
     pub(super) batch: &'a PreparedQueryBatch,
     pub(super) full: &'a [ContextParameters],
-    pub(super) state: &'a mut KappaState,
+    pub(super) state: KappaState,
     pub(super) stream: &'a mut HspStream,
     pub(super) queries: &'a mut [HitList],
     pub(super) heaps: &'a mut [CompoHeap],
@@ -424,6 +424,25 @@ impl Runtime<'_> {
                 .clone()
                 .unwrap_or_else(|| std::sync::Arc::new(super::x_redo_board::XRedoBoard::new()))
         });
+        // On the flow path, hand the owner's `KappaState` to this thread's board slot (or drop it
+        // if this thread already has a pooled worker) and keep only the stream-order predecessor
+        // matrix on the owner's stack.
+        #[cfg(feature = "parallel")]
+        enum OwnerKappa {
+            Owned(KappaState),
+            MatrixOnly(
+                Option<crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix>,
+            ),
+        }
+        #[cfg(feature = "parallel")]
+        let mut owner_kappa = if let Some(board) = &x_board {
+            board.seed_thread_worker(state);
+            OwnerKappa::MatrixOnly(None)
+        } else {
+            OwnerKappa::Owned(state)
+        };
+        #[cfg(not(feature = "parallel"))]
+        let mut state = state;
         #[cfg(feature = "parallel")]
         let x_step = || -> bool {
             let (Some(ahead), Some(board), Some(template)) = (&x_ahead, &x_board, &x_template)
@@ -466,11 +485,11 @@ impl Runtime<'_> {
                 // first match the guess cannot tell yet and goes on from there at a later match.
                 #[cfg(feature = "parallel")]
                 if let Some(ahead) = &x_ahead {
-                    ahead.x_announce_while(match_index, matches.len(), |next| {
+                    let opened = ahead.x_announce_while(match_index, matches.len(), |next| {
                         x_pending.offer(next, &matches[next], SW && marks.excluded(next), heaps)
                     });
-                    if let Some(board) = &x_board {
-                        if ahead.has_open() {
+                    if opened {
+                        if let Some(board) = &x_board {
                             board.spawn_helper();
                         }
                     }
@@ -587,6 +606,12 @@ impl Runtime<'_> {
                 let (output, best_score) = if let Some((output, best_score, matrix)) = x_ready {
                     x_reused += 1;
                     if let Some(matrix) = matrix {
+                        #[cfg(feature = "parallel")]
+                        match &mut owner_kappa {
+                            OwnerKappa::Owned(owner) => owner.x_set_matrix(Some(*matrix)),
+                            OwnerKappa::MatrixOnly(pred) => *pred = Some(*matrix),
+                        }
+                        #[cfg(not(feature = "parallel"))]
                         state.x_set_matrix(Some(*matrix));
                     }
                     if SW {
@@ -599,14 +624,15 @@ impl Runtime<'_> {
                     let x_t = x_timing::lap();
                     let encoded = self.subjects.read_searched(list.oid, self.options)?;
                     let input: Vec<_> = list.hsps.iter().map(|h| h.hsp.clone()).collect();
-                    // On the flow path, borrow a run-scoped pooled worker for in-order redo too
-                    // (swapping `state`'s predecessor matrix in and back out) so `state`'s own
-                    // scratch buffers never grow per active batch.
+                    // On the flow path, borrow this thread's run-scoped pooled worker for in-order
+                    // redo too (swapping the stream-order predecessor matrix in and back out).
                     #[cfg(feature = "parallel")]
                     enum ActiveState<'o, 'b> {
                         Owner(&'o mut KappaState),
                         Borrowed {
-                            owner: &'o mut KappaState,
+                            pred: &'o mut Option<
+                                crate::core::composition_adjustment::adjust_scores::AdjustedProteinMatrix,
+                            >,
                             worker: super::x_redo_board::XBoardWorker<'b>,
                         },
                     }
@@ -622,27 +648,30 @@ impl Runtime<'_> {
                     #[cfg(feature = "parallel")]
                     impl Drop for ActiveState<'_, '_> {
                         fn drop(&mut self) {
-                            if let Self::Borrowed { owner, worker } = self {
-                                owner.x_set_matrix(worker.as_mut().x_take_matrix());
+                            if let Self::Borrowed { pred, worker } = self {
+                                **pred = worker.as_mut().x_take_matrix();
                             }
                         }
                     }
                     #[cfg(feature = "parallel")]
-                    let mut x_active = match (&x_board, &x_template) {
-                        (Some(board), Some(template)) => {
+                    let mut x_active = match &mut owner_kappa {
+                        OwnerKappa::Owned(owner) => ActiveState::Owner(owner),
+                        OwnerKappa::MatrixOnly(pred) => {
+                            let board = x_board
+                                .as_ref()
+                                .expect("board exists when owner_kappa is MatrixOnly");
+                            let template = x_template
+                                .as_ref()
+                                .expect("template exists when owner_kappa is MatrixOnly");
                             let mut worker = board.take_worker(template);
-                            worker.as_mut().x_set_matrix(state.x_take_matrix());
-                            ActiveState::Borrowed {
-                                owner: state,
-                                worker,
-                            }
+                            worker.as_mut().x_set_matrix(pred.take());
+                            ActiveState::Borrowed { pred, worker }
                         }
-                        _ => ActiveState::Owner(state),
                     };
                     #[cfg(feature = "parallel")]
                     let active_state: &mut KappaState = x_active.as_mut();
                     #[cfg(not(feature = "parallel"))]
-                    let active_state: &mut KappaState = state;
+                    let active_state: &mut KappaState = &mut state;
                     let redone = if SW {
                         // NCBI's heap test in e-value mode, with the subject's OID
                         // (`matchingSeq->index`), on the heap that the window's query context

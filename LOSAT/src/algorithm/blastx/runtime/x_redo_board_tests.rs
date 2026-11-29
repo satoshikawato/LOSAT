@@ -239,3 +239,134 @@ fn spawn_helper_wakes_multiple_helpers_in_parallel() {
     assert!(g_par.finish().is_none());
     assert_eq!(ahead.counts().0, 3);
 }
+
+#[test]
+fn helper_loop_yields_mid_burst_when_batch_starts_and_resumes() {
+    let pool = test_pool(2);
+    let board = new_board();
+    let ahead = Arc::new(Ahead::<usize>::x_new_napping(16));
+    ahead.announce(0, 8, |_| true);
+    let first_started = Arc::new(Barrier::new(2));
+    let release_first = Arc::new(Barrier::new(2));
+
+    let step = || {
+        let Some(i) = ahead.claim() else {
+            return false;
+        };
+        ahead.evaluate(i, &mut (), &|idx, _| {
+            if idx == 0 {
+                first_started.wait();
+                release_first.wait();
+            }
+            idx * 5
+        });
+        true
+    };
+    let guard = board.register(Arc::clone(&ahead) as _, &step);
+    pool.install(|| {
+        board.spawn_helper();
+        first_started.wait();
+        // Hold `starting_batches` before item 0 finishes so the helper loop exits right after
+        // item 0 without claiming items 1..8.
+        let starting = board.begin_starting_batch();
+        release_first.wait();
+        wait_until(
+            || {
+                board.helpers.running.load(Ordering::SeqCst) == 0
+                    && board.helpers.queued.load(Ordering::SeqCst) == 0
+            },
+            "helper to yield on starting_batches",
+        );
+        assert_eq!(ahead.counts().0, 1);
+        drop(starting);
+        wait_until(
+            || ahead.counts().0 == 8,
+            "resumed helper loop to drain remaining items",
+        );
+    });
+    assert!(guard.finish().is_none());
+    assert_eq!(ahead.counts().0, 8);
+}
+
+#[test]
+fn per_thread_slots_keep_workers_pinned_without_migration() {
+    use crate::algorithm::blastx::kappa::KappaState;
+    use crate::algorithm::blastx::parameters::score_block;
+    use crate::algorithm::blastx::query_setup::prepare_queries;
+    use crate::algorithm::blastx::stage_c_tests::options;
+    use crate::blastinput::FastaRecord;
+
+    let mut opts = options();
+    opts.gapped = true;
+    let rec = FastaRecord {
+        internal_id: "q0".to_string(),
+        title: b"q0".to_vec(),
+        sequence: b"ATGGCTAGCATGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAGCTAG".to_vec(),
+        lowercase_masks: Vec::new(),
+        source: None,
+        around: None,
+        skipped: None,
+    };
+    let batch = prepare_queries(&[rec], &opts).unwrap();
+    let full = score_block(&batch);
+    let make_state = || KappaState::new(&batch, &full, &opts).unwrap();
+
+    let pool = test_pool(2);
+    let board = new_board();
+    let template = make_state().x_template();
+
+    pool.install(|| {
+        let tid0 = rayon::current_thread_index().unwrap();
+        board.seed_thread_worker(make_state());
+        let ptr0_first = {
+            let mut w = board.take_worker(&template);
+            w.as_mut() as *mut KappaState as usize
+        };
+        // Seeding a second state on the same thread must keep the existing slot worker.
+        board.seed_thread_worker(make_state());
+        let ptr0_second = {
+            let mut w = board.take_worker(&template);
+            w.as_mut() as *mut KappaState as usize
+        };
+        assert_eq!(ptr0_first, ptr0_second);
+
+        // Concurrent checkouts on both pool threads must pin each thread to its own worker pointer.
+        let gate = Barrier::new(2);
+        let (a_ptrs, b_ptrs) = rayon::join(
+            || {
+                let p1 = {
+                    let mut w = board.take_worker(&template);
+                    gate.wait();
+                    w.as_mut() as *mut KappaState as usize
+                };
+                let p2 = {
+                    let mut w = board.take_worker(&template);
+                    w.as_mut() as *mut KappaState as usize
+                };
+                (rayon::current_thread_index().unwrap(), p1, p2)
+            },
+            || {
+                let p1 = {
+                    let mut w = board.take_worker(&template);
+                    gate.wait();
+                    w.as_mut() as *mut KappaState as usize
+                };
+                let p2 = {
+                    let mut w = board.take_worker(&template);
+                    w.as_mut() as *mut KappaState as usize
+                };
+                (rayon::current_thread_index().unwrap(), p1, p2)
+            },
+        );
+        assert_ne!(a_ptrs.0, b_ptrs.0);
+        assert_eq!(a_ptrs.1, a_ptrs.2);
+        assert_eq!(b_ptrs.1, b_ptrs.2);
+        assert_ne!(a_ptrs.1, b_ptrs.1);
+        if a_ptrs.0 == tid0 {
+            assert_eq!(a_ptrs.1, ptr0_first);
+        } else {
+            assert_eq!(b_ptrs.1, ptr0_first);
+        }
+        assert!(board.fallback_workers.lock().unwrap().is_empty());
+    });
+}

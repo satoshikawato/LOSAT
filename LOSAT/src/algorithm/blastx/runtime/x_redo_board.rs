@@ -22,25 +22,28 @@
 //! Each active `kappa_redo_batch` registers its look-ahead ring on the run's `XRedoBoard` and
 //! leaves its closure lifetime bounded by `XRedoGuard` (exact same lifetime proof as
 //! `utils::xitems::XSet` / `XOwned`):
-//! - Each helper job claims and evaluates at most one match across all active batches on the board
-//!   (picking the open batch with the most remaining unclaimed matches) and then returns to Rayon.
+//! - Each helper job keeps claiming open matches across all active batches on the board (re-picking
+//!   the open batch with the most remaining unclaimed matches and re-checking `starting_batches`
+//!   before every match) and returns to Rayon as soon as nothing is open or a batch is waiting to
+//!   start.
 //! - While `x_flow` has a newly spawned batch waiting to start (`starting_batches > 0`), helper
 //!   jobs exit immediately without re-spawning so pool threads pick up the waiting batch first;
 //!   when the waiting batch starts, it decrements `starting_batches` and wakes helpers.
 //! - When a batch owner waits in `Ahead::take_or` with nothing left to claim in its own ring, it
 //!   calls `XRedoBoard::run_one(Some(&my_set))` to evaluate one match of another active batch
 //!   instead of sleeping (and never calls `rayon::yield_now`, avoiding nested batch execution).
-//! - Per-thread `KappaState` scratch workers are pooled on the run-scoped board (`take_worker`)
-//!   and rebound to whichever batch a thread evaluates next (`KappaState::x_rebind`), bounding
-//!   grown `GapAlignScratch` and `SwMatchScratch` instances across all concurrent batches to at
-//!   most the pool's thread count.
+//! - Per-thread `KappaState` scratch workers are kept in thread-indexed slots on the run-scoped
+//!   board (`seed_thread_worker`, `take_worker`) and rebound to whichever batch that thread
+//!   evaluates next (`KappaState::x_rebind`), bounding grown `GapAlignScratch` and `SwMatchScratch`
+//!   instances across all concurrent batches to at most one per pool thread without migrating
+//!   workers across threads or glibc arenas.
 
 use crate::algorithm::blastx::kappa::{KappaState, XKappaTemplate};
 use crate::utils::xahead::Ahead;
 use std::any::Any;
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 /// Lock-free progress queries of a look-ahead ring registered on `XRedoBoard`.
 pub(crate) trait XRedoQueue: Send + Sync {
@@ -170,9 +173,15 @@ impl Drop for XRedoGuard<'_> {
     }
 }
 
+/// Cache-line-padded per-thread worker slot so each pool thread reuses its own `KappaState`
+/// scratch without contending on a shared pool mutex or migrating allocations across glibc arenas.
+#[repr(align(128))]
+struct PaddedWorkerSlot(Mutex<Option<super::XKappaWorker>>);
+
 /// RAII guard borrowing a run-scoped `XKappaWorker` from `XRedoBoard` for one match evaluation.
 pub(super) struct XBoardWorker<'a> {
     board: &'a XRedoBoard,
+    slot: Option<usize>,
     worker: Option<super::XKappaWorker>,
 }
 
@@ -191,8 +200,19 @@ impl Drop for XBoardWorker<'_> {
         if let Some(mut worker) = self.worker.take() {
             if !std::thread::panicking() {
                 worker.0.x_set_matrix(None);
+                if let Some(tid) = self.slot {
+                    if let Some(slots) = self.board.thread_workers.get() {
+                        if let Some(slot) = slots.get(tid) {
+                            let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+                            if guard.is_none() {
+                                *guard = Some(worker);
+                                return;
+                            }
+                        }
+                    }
+                }
                 self.board
-                    .workers
+                    .fallback_workers
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .push(worker);
@@ -217,7 +237,8 @@ impl Drop for XStartingBatch {
 #[derive(Default)]
 pub(crate) struct XRedoBoard {
     sets: Mutex<Vec<Arc<XRedoSet>>>,
-    workers: Mutex<Vec<super::XKappaWorker>>,
+    thread_workers: OnceLock<Box<[PaddedWorkerSlot]>>,
+    fallback_workers: Mutex<Vec<super::XKappaWorker>>,
     registered: AtomicUsize,
     helpers: helper_spawn::XHelperCounts,
     starting_batches: AtomicUsize,
@@ -228,10 +249,58 @@ impl XRedoBoard {
         Self::default()
     }
 
-    /// Borrows a pooled `XKappaWorker` from the run-scoped board, rebinding it to `template` (or
-    /// building one on first use), and returns it on drop.
+    fn thread_slots(&self) -> &[PaddedWorkerSlot] {
+        self.thread_workers.get_or_init(|| {
+            (0..rayon::current_num_threads())
+                .map(|_| PaddedWorkerSlot(Mutex::new(None)))
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        })
+    }
+
+    /// Moves the batch owner's already-initialized `KappaState` into the current pool thread's
+    /// slot if that slot is still empty (otherwise drops `state` immediately so it does not sit
+    /// unused alongside the thread's already-grown worker).
+    pub(super) fn seed_thread_worker(&self, mut state: KappaState) {
+        if let Some(tid) = rayon::current_thread_index() {
+            let slots = self.thread_slots();
+            if let Some(slot) = slots.get(tid) {
+                let mut guard = slot.0.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.is_none() {
+                    state.x_set_matrix(None);
+                    *guard = Some(super::XKappaWorker(Box::new(state)));
+                }
+            }
+        }
+    }
+
+    /// Borrows this thread's pooled `XKappaWorker` from the run-scoped board, rebinding it to
+    /// `template` (or building one on first use), and returns it to the same thread's slot on drop.
     pub(super) fn take_worker(&self, template: &XKappaTemplate) -> XBoardWorker<'_> {
-        let worker = match self.workers.lock().unwrap_or_else(|e| e.into_inner()).pop() {
+        if let Some(tid) = rayon::current_thread_index() {
+            let slots = self.thread_slots();
+            if let Some(slot) = slots.get(tid) {
+                let existing = slot.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+                let worker = match existing {
+                    Some(mut worker) => {
+                        worker.0.x_rebind(template);
+                        worker
+                    }
+                    None => super::XKappaWorker(Box::new(template.build())),
+                };
+                return XBoardWorker {
+                    board: self,
+                    slot: Some(tid),
+                    worker: Some(worker),
+                };
+            }
+        }
+        let worker = match self
+            .fallback_workers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .pop()
+        {
             Some(mut worker) => {
                 worker.0.x_rebind(template);
                 worker
@@ -240,6 +309,7 @@ impl XRedoBoard {
         };
         XBoardWorker {
             board: self,
+            slot: None,
             worker: Some(worker),
         }
     }
@@ -285,7 +355,8 @@ impl XRedoBoard {
     /// Claims and evaluates one match from the active batch (excluding `exclude`) with the most
     /// remaining unclaimed matches. Returns `true` if a match ran.
     pub(crate) fn run_one(&self, exclude: Option<&Arc<XRedoSet>>) -> bool {
-        if exclude.is_some() && self.registered.load(Ordering::Acquire) <= 1 {
+        let min_sets = usize::from(exclude.is_some()) + 1;
+        if self.registered.load(Ordering::Acquire) < min_sets {
             return false;
         }
         loop {
@@ -341,9 +412,7 @@ mod helper_spawn {
             self.helpers.running.fetch_add(1, Ordering::SeqCst);
             let guard = RunningGuard(self);
             self.helpers.queued.fetch_sub(1, Ordering::SeqCst);
-            if self.starting_batches.load(Ordering::SeqCst) == 0 {
-                self.run_one(None);
-            }
+            while self.starting_batches.load(Ordering::SeqCst) == 0 && self.run_one(None) {}
             drop(guard);
             if self.starting_batches.load(Ordering::SeqCst) == 0 && self.has_any_open() {
                 self.spawn_helper();

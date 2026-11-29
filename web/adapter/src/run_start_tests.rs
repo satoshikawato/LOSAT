@@ -1664,8 +1664,9 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         )
     };
     // The files that a search of the sequences opens, found or not, are refused as the command
-    // line refuses them (line WQA D26 round 1: only those the run can open).
-    for name in ["v.ndb", "v.nsd", "v.nsi"] {
+    // line refuses them (line WQA D26: string, GI and trace-id indexes are content-dependent and
+    // refused for every search; a version 4 volume has no LMDB file).
+    for name in ["v.nsd", "v.nsi", "v.nnd", "v.nni", "v.ntd", "v.nti"] {
         let path = tmp_dir.join(name);
         let path = path.to_str().unwrap();
         let owned = words(path);
@@ -1677,6 +1678,12 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
         );
         assert_eq!(run_db_of(&words).0.unwrap_err(), want(path), "{name}: run");
     }
+    let plain_validate = |path: &str, name: &str| {
+        let owned = words(path);
+        let argv: Vec<&str> = owned.iter().map(String::as_str).collect();
+        validate(&argv).unwrap_or_else(|error| panic!("{name}: {error}"));
+        owned
+    };
     // The GI index and the GI-mask files are opened with a mask option only.
     for name in ["v.nog", "mk.gni", "mk.gno"] {
         let path = tmp_dir.join(name);
@@ -1690,20 +1697,17 @@ fn the_search_receiver_refuses_the_databases_files_as_the_command_line() {
             "{name}: validate"
         );
         assert_eq!(run_db_of(&masked).0.unwrap_err(), want(path), "{name}: run");
-        let owned = words(path);
+        let owned = plain_validate(path, &format!("{name} without a mask option"));
         let plain: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&plain).unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
         run_db_of(&plain)
             .0
             .unwrap_or_else(|error| panic!("{name} without a mask option: {error}"));
     }
-    // The id-lookup, header-hash and metadata files are no file of this run.
-    for name in ["v.nhd", "v.nnd", "v.nos", "v.njs"] {
+    // Files not opened by this run: LMDB on a version 4 volume, header-hash, IPG index without
+    // `-ipglist`, seqid LMDB without `-seqidlist`, and metadata.
+    for name in ["v.ndb", "v.nhd", "v.npd", "v.nos", "v.njs"] {
         let path = tmp_dir.join(name);
-        let path = path.to_str().unwrap();
-        let owned = words(path);
-        let plain: Vec<&str> = owned.iter().map(String::as_str).collect();
-        validate(&plain).unwrap_or_else(|error| panic!("{name}: {error}"));
+        plain_validate(path.to_str().unwrap(), name);
     }
     // Control: a name that the run does not read is the run's log, with the search's hits.
     let owned = words("run.log");

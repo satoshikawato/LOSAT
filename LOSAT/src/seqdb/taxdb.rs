@@ -42,7 +42,7 @@
 //! page memory that does not belong to the file, whose bytes, or whether NCBI
 //! faults reading them, depend on NCBI's memory map. Only an empty `taxdb.btd`
 //! faults for certain (NCBI maps it as a null pointer): a lookup that reads a
-//! record of it is refused with [`SeqDbError::Unsupported`]. A record past the
+//! record of it is refused with [`SeqDbError::TaxdbNullMap`]. A record past the
 //! mapping of a file that is not empty gives NCBI's result where its bytes lie
 //! inside the mapping: the names before the record's third tab when that tab is
 //! inside, the kingdom never ([`TaxNames::super_kingdom`]); where no third tab
@@ -86,15 +86,16 @@ fn data_name_for(index_name: &[u8]) -> Vec<u8> {
 
 // No NCBI counterpart: `-logfile` must not name a file that the run reads (line WQA D23,
 // `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
-// (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files`) read a name
-// against the taxonomy files that the run checks or opens (line WQA D35, WQA DECISIONS 62), as the
-// native open trace shows them: every run that reads a database looks for `taxdb.bti` along its
-// search path whatever its report (a `-logfile taxdb.bti` would be found first, in the working
-// directory, in place of the user's database), and so does a search whose report looks every
-// taxid up without a database.
-/// The taxonomy files that a run of `db_use`, which reads a database or not (`reads_database`),
-/// checks or opens along `search`, each once, in the order that it looks for them; a missing one
-/// is listed too, since the run would find a file made there:
+// (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and
+// `tool_database_files`) read a name against the taxonomy files that the run checks or opens (line
+// WQA D35, WQA DECISIONS 62), as the native open trace shows them: every run that searches or reads
+// the sequences of a database looks for `taxdb.bti` along its search path whatever its report (a
+// `-logfile taxdb.bti` would be found first, in the working directory, in place of the user's
+// database), and so does a search whose report looks every taxid up without a database.
+/// The taxonomy files that a run of `db_use`, which reads a database whose reading looks for them
+/// or not (`reads_database`, `DbUse::database_looks_for_taxonomy`), checks or opens along
+/// `search`, each once, in the order that it looks for them; a missing one is listed too, since
+/// the run would find a file made there:
 /// - NCBI's taxonomy name database ([`DbUse::reads_taxonomy_names`]): `taxdb.bti` in each
 ///   directory of the path up to the first that holds one ([`TaxDb::open`]), and the `taxdb.btd`
 ///   beside the one found;
@@ -458,7 +459,7 @@ impl TaxDb {
         let len = files.data.len();
         if len == 0 {
             // NCBI maps an empty file as a null pointer: it faults reading the record.
-            return Err(SeqDbError::Unsupported {
+            return Err(SeqDbError::TaxdbNullMap {
                 path: files.data.path().to_path_buf(),
                 message: format!(
                     "the taxonomy record of taxid {tax_id} (bytes {begin}..{end}) reaches past \
@@ -568,18 +569,6 @@ impl TaxDb {
             i += n;
         }
         Ok(false)
-    }
-
-    /// Whether [`Self::lookup`] faults (`Err`) for some taxid (the report streams' check before
-    /// the search, `algorithm::common::database::reports_may_refuse`, whose prefetch writes no
-    /// name): only where `taxdb.btd` is empty (NCBI maps it as a null pointer, [`Self::maps_null`])
-    /// and a lookup reads a record of positive size ([`Self::any_lookup_may_fail`], whose mapping is
-    /// then empty); `Ok(false)` for a `taxdb.btd` that is not empty.
-    pub fn any_lookup_faults(&self) -> Result<bool, SeqDbError> {
-        if !self.maps_null() {
-            return Ok(false);
-        }
-        self.any_lookup_may_fail()
     }
 
     /// Whether NCBI maps `taxdb.btd` as a null pointer (an empty file): a lookup that reads a
@@ -796,12 +785,6 @@ impl LazyTaxDb {
     /// [`TaxDb::entry_count`] of the lazily opened database (this opens it).
     pub fn entry_count(&self) -> Result<u64, SeqDbError> {
         Ok(self.open_into(&mut Vec::new())?.entry_count())
-    }
-
-    /// [`TaxDb::any_lookup_faults`] of the lazily opened database (this opens it). An open that
-    /// was refused or a file that cannot be read is an `Err`.
-    pub fn any_lookup_faults(&self) -> Result<bool, SeqDbError> {
-        self.open_into(&mut Vec::new())?.any_lookup_faults()
     }
 
     /// [`TaxDb::any_lookup_may_fail`] of the lazily opened database (this opens it). An open that

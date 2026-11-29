@@ -7,9 +7,12 @@
 
 mod archive;
 mod archive_out;
+mod formatter_options;
 mod formatting;
+mod pairwise;
 pub(crate) mod refusals;
 mod search_program;
+mod tabular;
 
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
@@ -55,14 +58,13 @@ static TOOL: Tool = Tool {
     components: &[],
     help_full: None,
     short_description: None,
-    write_failure: None,
     dry_run: None,
 };
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:588-592
 /// Runs `blast_formatter` with `words` (the command line after `losat blast_formatter`), after
 /// its application start `start`, on the process's standard streams; the exit status. A negative
-/// status is NCBI's `std::terminate` (`cli::NativeError::ios_failure_abort`, its report already
+/// status is NCBI's `std::terminate` (`report::ostream::ReportStream::finish`, its report already
 /// written): the process aborts, as NCBI's does (SIGABRT).
 pub(crate) fn run(
     words: &[OsString],
@@ -118,21 +120,50 @@ pub(crate) fn check_in(
     )
 }
 
+pub(crate) use archive::archive_databases;
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
+// DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
+// open trace shows it.
+/// What blast_formatter's `-outfmt` `value` makes the run look up in NCBI's taxonomy name database:
+/// `(database, every_taxid)`, whether its report of a search object of a database looks the
+/// database's subjects up (the tabular and pairwise reports, `TaxdbRun::found`; not the formats 8,
+/// 9, 11 and 12), and whether its report looks every taxid of a `-subject` object up
+/// (`TabularSpec::looks_up_every_taxid`: the plural names). `None` for a value that does not parse,
+/// which the run refuses.
+pub(crate) fn outfmt_taxonomy(value: &[u8]) -> Option<(bool, bool)> {
+    let choice = crate::blastinput::app::parse_formatting_string(value).ok()?;
+    let tabular = crate::report::tabular::TabularSpec::of_formatter(&choice);
+    let report = tabular.is_some() || archive::is_pairwise(choice.number);
+    let every_taxid = tabular.is_some_and(|spec| spec.looks_up_every_taxid());
+    Some((report, every_taxid))
+}
+
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
-// reading, so a `-logfile` naming `-archive` (even when missing) is refused instead of creating
-// the file before `-archive` reads it. `-out` is opened only after `-archive` is read, so
-// `for_out` is empty (existing files in the run directory are still refused by `OpenFiles`).
+// reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
+// archive names is refused instead of creating the file before the run reads it. `-out` is
+// opened only after `-archive` is read, so `for_out` is empty (existing files in the run
+// directory are still refused by `OpenFiles`).
 /// The input file names that a `blast_formatter` run with `words` opens for reading:
-/// `(for_logfile, for_out)`.
-pub(crate) fn read_files<S: AsRef<OsStr>>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+/// `(for_logfile, for_out)`: `-archive` and the files of the databases of its objects
+/// ([`archive_databases`], `log_inputs::tool_database_files`), as the command line's check
+/// (`log_inputs::check_disk_logfile`).
+pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut for_logfile = Vec::new();
+    let mut databases = Vec::new();
     crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| {
         if name == "archive" {
             if let Some(path) = value.filter(|v| !v.is_empty() && *v != OsStr::new("-")) {
                 for_logfile.push(path.as_encoded_bytes().to_vec());
+                databases.extend(archive_databases(path));
             }
         }
     });
+    for_logfile.extend(crate::report::log_inputs::tool_database_files(
+        TOOL.program,
+        words,
+        &databases,
+    ));
     (for_logfile, Vec::new())
 }
 
@@ -273,8 +304,14 @@ fn rid(args: &Args, diag: &mut Diag) -> i32 {
 /// `CATCH_ALL` of `Run` for `error`: the text of a `NativeError` (made by the shared producers:
 /// `cli::command_line_argument_error`, `blastinput::app::options_error`, `engine_error`) posted
 /// where the diagnostics go (`-logfile`), and its exit status; any other error is LOSAT's refusal.
+/// A negative status is `std::terminate` (`report::ostream::ReportStream::finish`), whose text the
+/// C++ runtime writes to the standard error itself (`Diag::runtime_text`).
 fn catch_all(diag: &mut Diag, error: anyhow::Error) -> i32 {
     match error.downcast_ref::<NativeError>() {
+        Some(native) if native.exit < 0 => {
+            diag.runtime_text(&native.message);
+            native.exit
+        }
         Some(native) => {
             diag.write_text(&native.message);
             native.exit

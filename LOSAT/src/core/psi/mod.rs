@@ -11,7 +11,10 @@
 //! matches to pseudocounts, sigma, the interval sizes and the number of matching sequences of each
 //! position.
 
+mod cd_stages;
 mod stages;
+
+pub(crate) use cd_stages::{create_pssm_from_cdd, validate_cd_msa, CdCell, CdColumn, PsiCdMsa};
 
 use crate::utils::matrix::BLASTAA_SIZE;
 
@@ -190,6 +193,8 @@ pub(crate) enum PsiError {
     /// score past `int`, a factor that grows without end, `fillSfp` without a score below
     /// `BLAST_SCORE_MAX`): the caller refuses the PSSM (`stages::pssm_from_freq_ratios_engine`).
     ScalingUndefined,
+    /// `PSIERR_BADPROFILE`: a conserved domain's column that is not valid (`_PSIValidateCdMSA`).
+    BadProfile,
 }
 
 /// The `PSIBlastOptions` that the engine's stages read besides the pseudocount: the options of the
@@ -215,8 +220,9 @@ pub(crate) struct PsiOptions {
 // `kbp_psi[0]` is the block of the scaling's last `_PSIUpdateLambdaK` (`stages::scale_matrix`),
 // and `kbp_gap_psi[0]` the score block's (`PsiScoreBlk::gap_psi`) with the K that the same call
 // sets (`stages::gapped_psi_k`).
+/// The engine takes the multiple alignment `msa` (its rows become the packed alignment's).
 pub(crate) fn create_pssm_with_diagnostics(
-    msa: &PsiMsa,
+    msa: PsiMsa,
     pseudo_count: i32,
     sbp: &PsiScoreBlk,
     request: PsiDiagnosticsRequest,
@@ -226,17 +232,21 @@ pub(crate) fn create_pssm_with_diagnostics(
 
 /// `PSICreatePssmWithDiagnostics` with the options `options`; `sbp` is `None` for a matrix
 /// without frequency data (the engine then stops at the stage of the frequency ratios with
-/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes).
+/// [`PsiError::NoMatrixFrequencyData`], where NCBI crashes). The packed alignment takes the rows of
+/// `msa` (no copy) and is dropped once the alignment with extents is made from it, before the
+/// stages that follow allocate theirs: the engine holds one copy of the rows less at its peak.
 pub(crate) fn create_pssm_with_options(
-    msa: &PsiMsa,
+    msa: PsiMsa,
     pseudo_count: i32,
     options: PsiOptions,
     sbp: Option<&PsiScoreBlk>,
     request: PsiDiagnosticsRequest,
 ) -> Result<PsiPssm, PsiError> {
-    let mut packed = stages::PackedMsa::new(msa);
-    stages::purge_biased_segments(&mut packed);
-    let mut msa = stages::Msa::new(&packed);
+    let mut msa = {
+        let mut packed = stages::PackedMsa::new(msa);
+        stages::purge_biased_segments(&mut packed);
+        stages::Msa::new(&packed)
+    };
     let query_length = msa.query_length;
     let mut aligned_block = stages::AlignedBlock::new(query_length);
     let mut seq_weights = stages::SequenceWeights::new(msa.num_seqs, query_length);
@@ -267,17 +277,13 @@ pub(crate) fn create_pssm_with_options(
         options.nsg_compatibility_mode,
         &mut internal,
     )?;
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:385-414
-    stages::convert_freq_ratios_to_pssm(&mut internal, &msa.query, sbp, &seq_weights.std_prob);
-    if options.ungapped_block_missing {
-        return Err(PsiError::NoUngappedKarlinBlock);
-    }
-    let ungapped =
-        stages::scale_matrix(&msa.query, &seq_weights.std_prob, &mut internal, sbp, None)?;
-    let gapped = KarlinBlk {
-        k: stages::gapped_psi_k(ungapped, sbp),
-        ..sbp.gap_psi
-    };
+    let (ungapped, gapped) = stages::create_and_scale_pssm(
+        &mut internal,
+        &msa.query,
+        sbp,
+        &seq_weights.std_prob,
+        options.ungapped_block_missing,
+    )?;
     let diagnostics =
         stages::save_diagnostics(&msa, &aligned_block, &seq_weights, &internal, request);
     Ok(PsiPssm {

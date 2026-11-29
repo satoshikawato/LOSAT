@@ -2743,10 +2743,25 @@ fn x_reported_records(
                 .map(record)
                 .collect()
         });
-        return made.into_iter().collect();
+        return collect_exact(made.into_iter(), ordinals.len());
     }
     let _ = pool;
-    ordinals.iter().map(record).collect()
+    collect_exact(ordinals.iter().map(record), ordinals.len())
+}
+
+/// The records of `made` (`len` of them, one for each reported sequence) in one allocation of
+/// their number, or the first error: a collect into `Result<Vec<_>>` grows its vector by doubling
+/// (its iterator's size hint has no lower bound) and leaves each smaller copy behind in the heap
+/// (line DBID ord-hold D-13: 6.8 MB of records for 20,000 subjects went there in four copies).
+fn collect_exact(
+    made: impl Iterator<Item = Result<Reported>>,
+    len: usize,
+) -> Result<Vec<Reported>> {
+    let mut records = Vec::with_capacity(len);
+    for record in made {
+        records.push(record?);
+    }
+    Ok(records)
 }
 
 impl ReportedSubjects {

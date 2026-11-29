@@ -498,17 +498,9 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         parts.hash(&mut hasher);
         keys.push(hasher.finish());
     };
-    let tag_key = |tag: &ObjectId| -> Vec<u8> {
-        match object_id_number(tag) {
-            Some(number) => format!("n{number}").into_bytes(),
-            None => match tag {
-                ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
-                ObjectId::Id(_) => unreachable!("an integer tag is a number"),
-            },
-        }
-    };
+    let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
     match id {
-        ParsedSeqId::Local(tag) => key(&[b"local", &tag_key(tag)]),
+        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)]),
         ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()]),
         ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()]),
         ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()]),
@@ -519,14 +511,14 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
             key(&[
                 b"patent",
                 &patent.seqid.to_le_bytes(),
-                &patent.cit.country.to_ascii_uppercase(),
-                &number.to_ascii_uppercase(),
+                &upper_part(&patent.cit.country, &mut first),
+                &upper_part(number, &mut second),
             ])
         }
         ParsedSeqId::General(dbtag) => key(&[
             b"general",
-            &dbtag.db.to_ascii_uppercase(),
-            &tag_key(&dbtag.tag),
+            &upper_part(&dbtag.db, &mut first),
+            &tag_part(&dbtag.tag, &mut second),
         ]),
         ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()]),
         ParsedSeqId::Pdb(pdb) => key(&[b"pdb", &pdb.mol]),
@@ -535,12 +527,53 @@ pub fn match_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
                 .textseq()
                 .expect("the other alternatives are text Seq-ids");
             if let Some(accession) = &text.accession {
-                key(&[b"accession", &accession.to_ascii_uppercase()]);
+                key(&[b"accession", &upper_part(accession, &mut first)]);
             }
             if let Some(name) = &text.name {
-                key(&[b"name", &name.to_ascii_uppercase()]);
+                key(&[b"name", &upper_part(name, &mut first)]);
             }
         }
+    }
+}
+
+/// The bytes of a key part that [`upper_part`] and [`tag_part`] make on the stack.
+pub(crate) const KEY_PART: usize = 128;
+
+/// `bytes` in upper case (`to_ascii_uppercase`) in `buf` where they fit, else on the heap: the
+/// same bytes for the hashes of the keys that read them (`match_keys`, `scope_keys`,
+/// `id_scope::version_keys`), without an allocation of their own for an id of common length.
+pub(crate) fn upper_part<'b>(bytes: &[u8], buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
+    match buf.get_mut(..bytes.len()) {
+        Some(upper) => {
+            upper.copy_from_slice(bytes);
+            upper.make_ascii_uppercase();
+            Cow::Borrowed(upper)
+        }
+        None => Cow::Owned(bytes.to_ascii_uppercase()),
+    }
+}
+
+/// The key part of an object id as `match_keys` takes it (`object_id_match`): `n` and its number,
+/// or `s` and its string in upper case, in `buf` where it fits ([`upper_part`]).
+fn tag_part<'b>(tag: &ObjectId, buf: &'b mut [u8; KEY_PART]) -> Cow<'b, [u8]> {
+    use std::io::Write as _;
+    if let Some(number) = object_id_number(tag) {
+        let mut rest: &mut [u8] = &mut buf[..];
+        write!(rest, "n{number}").expect("an i64 fits in a key part");
+        let len = KEY_PART - rest.len();
+        return Cow::Borrowed(&buf[..len]);
+    }
+    let ObjectId::Str(text) = tag else {
+        unreachable!("an integer tag is a number")
+    };
+    match buf.get_mut(..text.len() + 1) {
+        Some(part) => {
+            part[0] = b's';
+            part[1..].copy_from_slice(text);
+            part[1..].make_ascii_uppercase();
+            Cow::Borrowed(part)
+        }
+        None => Cow::Owned([b"s".as_slice(), &text.to_ascii_uppercase()].concat()),
     }
 }
 
@@ -560,18 +593,16 @@ pub fn scope_keys(id: &ParsedSeqId, keys: &mut Vec<u64>) {
         keys.push(hasher.finish());
     };
     if let ParsedSeqId::Pdb(_) = id {
-        if let Ok(Some(handle)) = crate::seqid::mask_handle::mask_handle_key(id) {
-            key(&[b"pdb", &handle]);
-        }
+        crate::seqid::mask_handle::with_handle_key(id, |handle| key(&[b"pdb", handle]));
     } else if let Some(text) = id.textseq() {
-        let version = text
-            .version
-            .map_or(Vec::new(), |v| v.to_le_bytes().to_vec());
+        let version = text.version.map(i32::to_le_bytes);
+        let version: &[u8] = version.as_ref().map_or(&[], |bytes| bytes);
+        let mut buf = [0; KEY_PART];
         match (&text.accession, &text.name) {
             (Some(accession), _) => {
-                key(&[b"accession", &accession.to_ascii_uppercase(), &version]);
+                key(&[b"accession", &upper_part(accession, &mut buf), version]);
             }
-            (None, Some(name)) => key(&[b"name", &name.to_ascii_uppercase()]),
+            (None, Some(name)) => key(&[b"name", &upper_part(name, &mut buf)]),
             (None, None) => {}
         }
     } else {

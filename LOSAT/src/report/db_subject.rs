@@ -356,13 +356,14 @@ fn pass_places(keyed: &mut [BulkEntry<'_>]) {
 /// `giim` id, which NCBI's handles never take for another).
 fn handle_key(id: &ParsedSeqId) -> Option<HandleKey> {
     use std::hash::{Hash, Hasher};
-    let key = crate::seqid::mask_handle::mask_handle_key(id).ok()??;
-    let mut low = std::hash::DefaultHasher::new();
-    key.hash(&mut low);
-    let mut high = std::hash::DefaultHasher::new();
-    0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
-    key.hash(&mut high);
-    Some((u128::from(high.finish()) << 64) | u128::from(low.finish()))
+    crate::seqid::mask_handle::with_handle_key(id, |key| {
+        let mut low = std::hash::DefaultHasher::new();
+        key.hash(&mut low);
+        let mut high = std::hash::DefaultHasher::new();
+        0x9e37_79b9_7f4a_7c15_u64.hash(&mut high);
+        key.hash(&mut high);
+        (u128::from(high.finish()) << 64) | u128::from(low.finish())
+    })
 }
 
 /// The keys of a sequence with parsed Seq-ids that NCBI loads (`BlobKeys::of_deflines`): all exact
@@ -381,32 +382,37 @@ pub struct BlobKeys {
     /// Line index for each entry in `handles`; empty when every line `0..handles.len()` holds
     /// exactly one handle (the common case, where handle `i` belongs to line `i`).
     handle_lines: Box<[u32]>,
-    /// Flattened `defline_set::scope_keys` per line, with end offsets in `scope_ends`.
-    scope: Box<[u64]>,
-    scope_ends: Box<[u32]>,
-    /// Flattened `id_scope::kind_keys` per line, with end offsets in `kinds_ends` (both empty when
-    /// no line has weak kind keys, such as PDB and GI records).
-    kinds: Box<[u64]>,
-    kinds_ends: Box<[u32]>,
+    /// The ends of each line's keys (two per line: of its scope keys, then of its kind keys, as
+    /// offsets into this slice), then each line's `defline_set::scope_keys` followed by its
+    /// `id_scope::kind_keys`: one box for both kinds of keys of every line (a walk builds one
+    /// `BlobKeys` for each load of a sequence that `LoaderIds` holds).
+    keys: Box<[u64]>,
+    /// The number of definition lines.
+    lines: usize,
 }
 
 impl BlobKeys {
     /// Builds compact flat keys for `deflines` of `sequence`, targeting `target`.
     fn of_deflines(sequence: Option<DbSequence>, target: usize, deflines: &[BlastDefline]) -> Self {
-        let mut handles = Vec::with_capacity(deflines.len());
+        let lines = deflines.len();
+        let ids: usize = deflines.iter().map(|defline| defline.ids.len()).sum();
+        let mut handles = Vec::with_capacity(ids);
         let mut handle_lines = Vec::new();
         let mut one_to_one = true;
-        let mut scope = Vec::with_capacity(deflines.len());
-        let mut scope_ends = Vec::with_capacity(deflines.len());
-        let mut kinds = Vec::new();
-        let mut kinds_ends = Vec::with_capacity(deflines.len());
+        // At most one scope key and two kind keys of each id, after the two ends of each line.
+        let mut keys = Vec::with_capacity(2 * lines + 3 * ids);
+        keys.resize(2 * lines, 0);
         for (line_idx, defline) in deflines.iter().enumerate() {
             let start_h = handles.len();
             for id in &defline.ids {
                 handles.extend(handle_key(id));
-                crate::seqid::defline_set::scope_keys(id, &mut scope);
-                crate::seqid::id_scope::kind_keys(id, &mut kinds);
+                crate::seqid::defline_set::scope_keys(id, &mut keys);
             }
+            keys[2 * line_idx] = keys.len() as u64;
+            for id in &defline.ids {
+                crate::seqid::id_scope::kind_keys(id, &mut keys);
+            }
+            keys[2 * line_idx + 1] = keys.len() as u64;
             let added_h = handles.len() - start_h;
             if one_to_one && added_h != 1 {
                 one_to_one = false;
@@ -420,22 +426,31 @@ impl BlobKeys {
                     handle_lines.push(line_idx as u32);
                 }
             }
-            scope_ends.push(scope.len() as u32);
-            kinds_ends.push(kinds.len() as u32);
-        }
-        if kinds.is_empty() {
-            kinds_ends.clear();
         }
         BlobKeys {
             sequence,
             target,
             handles: handles.into_boxed_slice(),
             handle_lines: handle_lines.into_boxed_slice(),
-            scope: scope.into_boxed_slice(),
-            scope_ends: scope_ends.into_boxed_slice(),
-            kinds: kinds.into_boxed_slice(),
-            kinds_ends: kinds_ends.into_boxed_slice(),
+            keys: keys.into_boxed_slice(),
+            lines,
         }
+    }
+
+    /// The keys of definition line `line` of one kind (`which`; 0: its scope keys, from the end
+    /// of the line before or, for the first line, of the ends; 1: its kind keys, from the end of
+    /// its scope keys).
+    fn line_keys(&self, line: usize, which: usize) -> &[u64] {
+        if line >= self.lines {
+            return &[];
+        }
+        let start = match which {
+            0 => line
+                .checked_sub(1)
+                .map_or(2 * self.lines, |prev| self.keys[2 * prev + 1] as usize),
+            _ => self.keys[2 * line] as usize,
+        };
+        &self.keys[start..self.keys[2 * line + which] as usize]
     }
 
     /// All exact handles across every definition line, in order.
@@ -467,27 +482,12 @@ impl BlobKeys {
 
     /// `defline_set::scope_keys` of definition line `line`.
     fn line_scope(&self, line: usize) -> &[u64] {
-        let Some(&end) = self.scope_ends.get(line) else {
-            return &[];
-        };
-        let start = line
-            .checked_sub(1)
-            .map_or(0, |prev| self.scope_ends[prev] as usize);
-        &self.scope[start..end as usize]
+        self.line_keys(line, 0)
     }
 
     /// `id_scope::kind_keys` of definition line `line`.
     fn line_kinds(&self, line: usize) -> &[u64] {
-        if self.kinds.is_empty() {
-            return &[];
-        }
-        let Some(&end) = self.kinds_ends.get(line) else {
-            return &[];
-        };
-        let start = line
-            .checked_sub(1)
-            .map_or(0, |prev| self.kinds_ends[prev] as usize);
-        &self.kinds[start..end as usize]
+        self.line_keys(line, 1)
     }
 }
 

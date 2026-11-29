@@ -343,3 +343,161 @@ fn compare_ordered_matches_ncbi_seq_id_order() {
         None
     );
 }
+
+// No NCBI counterpart: `scope_keys`, `match_keys` and `id_scope`'s weak keys hash the upper-case
+// bytes of an id from the stack (`upper_part`, `tag_part`; line DBID ord-hold D-13); the hashes
+// stay those of the copies they replaced, for parts that fit and parts that do not.
+#[test]
+fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
+    use crate::seqid::model::IdPat;
+    use std::hash::{Hash, Hasher};
+    let hash = |parts: &[&[u8]]| {
+        let mut hasher = std::hash::DefaultHasher::new();
+        parts.hash(&mut hasher);
+        hasher.finish()
+    };
+    let tag = |tag: &ObjectId| match object_id_number(tag) {
+        Some(number) => format!("n{number}").into_bytes(),
+        None => match tag {
+            ObjectId::Str(text) => [b"s".as_slice(), &text.to_ascii_uppercase()].concat(),
+            ObjectId::Id(_) => unreachable!(),
+        },
+    };
+    let up = |bytes: &[u8]| bytes.to_ascii_uppercase();
+    let long = "aBc".repeat(60);
+    let text = |acc: Option<&str>, version: Option<i32>, name: Option<&str>| TextseqId {
+        name: name.map(|name| name.as_bytes().to_vec()),
+        accession: acc.map(|acc| acc.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let str_tag = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    let ids = [
+        ParsedSeqId::Local(str_tag("seq_1a")),
+        ParsedSeqId::Local(str_tag(&long)),
+        ParsedSeqId::Local(str_tag("-42")),
+        ParsedSeqId::Local(ObjectId::Id(7)),
+        ParsedSeqId::General(Dbtag {
+            db: b"dbX".to_vec(),
+            tag: str_tag("t9"),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: long.as_bytes().to_vec(),
+            tag: str_tag(&long),
+        }),
+        ParsedSeqId::General(Dbtag {
+            db: b"db".to_vec(),
+            tag: ObjectId::Id(12),
+        }),
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 3,
+            cit: IdPat {
+                country: b"us".to_vec(),
+                id: PatentNumber::AppNumber(long.as_bytes().to_vec()),
+                doc_type: None,
+            },
+        }),
+        ParsedSeqId::Genbank(text(Some("ab000001"), Some(1), None)),
+        ParsedSeqId::Genbank(text(Some("ab000001"), None, Some("locusA"))),
+        ParsedSeqId::Embl(text(None, None, Some("nAmE"))),
+        ParsedSeqId::Other(text(Some(&long), Some(2), Some(&long))),
+        ParsedSeqId::Pir(text(Some("pirA"), None, None)),
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: b"1abc".to_vec(),
+            chain: None,
+            rel: None,
+            chain_id: Some(b"B".to_vec()),
+        }),
+    ];
+    for id in &ids {
+        let mut want_scope = Vec::new();
+        let mut want_match = Vec::new();
+        match id {
+            ParsedSeqId::Local(t) => want_match.push(hash(&[b"local", &tag(t)])),
+            ParsedSeqId::General(dbtag) => {
+                want_match.push(hash(&[b"general", &up(&dbtag.db), &tag(&dbtag.tag)]));
+            }
+            ParsedSeqId::Patent(patent) => {
+                let (PatentNumber::Number(number) | PatentNumber::AppNumber(number)) =
+                    &patent.cit.id;
+                want_match.push(hash(&[
+                    b"patent",
+                    &patent.seqid.to_le_bytes(),
+                    &up(&patent.cit.country),
+                    &up(number),
+                ]));
+            }
+            ParsedSeqId::Pdb(pdb) => {
+                let handle = crate::seqid::mask_handle::mask_handle_key(id)
+                    .unwrap()
+                    .unwrap();
+                want_scope.push(hash(&[b"pdb", &handle]));
+                want_match.push(hash(&[b"pdb", &pdb.mol]));
+            }
+            _ => {
+                let t = id.textseq().unwrap();
+                let version = t.version.map_or(Vec::new(), |v| v.to_le_bytes().to_vec());
+                if let Some(accession) = &t.accession {
+                    want_match.push(hash(&[b"accession", &up(accession)]));
+                }
+                if let Some(name) = &t.name {
+                    want_match.push(hash(&[b"name", &up(name)]));
+                }
+                match (&t.accession, &t.name) {
+                    (Some(accession), _) => {
+                        want_scope.push(hash(&[b"accession", &up(accession), &version]));
+                    }
+                    (None, Some(name)) => want_scope.push(hash(&[b"name", &up(name)])),
+                    (None, None) => {}
+                }
+            }
+        }
+        if !matches!(id, ParsedSeqId::Pdb(_)) && id.textseq().is_none() {
+            want_scope = want_match.clone();
+        }
+        let (mut scope, mut matched) = (Vec::new(), Vec::new());
+        scope_keys(id, &mut scope);
+        match_keys(id, &mut matched);
+        assert_eq!(scope, want_scope, "scope_keys of {id:?}");
+        assert_eq!(matched, want_match, "match_keys of {id:?}");
+        // `id_scope`'s weak keys: the accession's and the name's kind keys.
+        let kind = |label: &[u8], flag: bool, bytes: &[u8]| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            (label, flag, up(bytes).as_slice()).hash(&mut hasher);
+            hasher.finish()
+        };
+        let label = |l: &'static [u8]| l;
+        let t = id.textseq();
+        let want_version = t.and_then(|t| {
+            let accession = t.accession.as_deref()?;
+            let versioned = t.version.is_some();
+            Some((
+                kind(label(b"version kind"), versioned, accession),
+                kind(label(b"version kind"), !versioned, accession),
+            ))
+        });
+        let want_name = t.and_then(|t| {
+            let name = t.name.as_deref()?;
+            let accession = t.accession.is_some();
+            Some((
+                kind(label(b"name kind"), accession, name),
+                kind(label(b"name kind"), !accession, name),
+            ))
+        });
+        assert_eq!(
+            crate::seqid::id_scope::version_keys(id),
+            want_version,
+            "{id:?}"
+        );
+        assert_eq!(crate::seqid::id_scope::name_keys(id), want_name, "{id:?}");
+        let mut weak = Vec::new();
+        crate::seqid::id_scope::weak_keys(id, &mut weak);
+        if let ParsedSeqId::Pir(t) = id {
+            let accession = t.accession.as_deref().unwrap();
+            assert_eq!(
+                weak.last(),
+                Some(&kind(label(b"name kind"), false, accession))
+            );
+        }
+    }
+}

@@ -2473,11 +2473,10 @@ const CLOSED_DIRECTORIES: [&[u8]; 39] = [
     b"/var/spool/rsyslog",
 ];
 
-/// The entries of another process (`/proc/<pid>` and its threads' `/proc/<pid>/task/<tid>`) in
-/// which the model's user looks up no name (`searchable`): its descriptors (`fd`, `map_files`) and
-/// its links to its executable and its working and root directories (`exe`, `cwd`, `root`), which
-/// only the process's user may follow. LOSAT Web's own process is `SELF`; a process of
-/// `/proc/<pid>` is root's, as `/proc/1` (measured as the user on the model's host: `stat` of
+/// The entries of another process (`INIT` and its thread `/proc/1/task/1`) in which the model's
+/// user looks up no name (`searchable`): its descriptors (`fd`, `map_files`) and its links to its
+/// executable and its working and root directories (`exe`, `cwd`, `root`), which only the
+/// process's user may follow. LOSAT Web's own process is `SELF`; `INIT` is root's (measured as the user on the model's host: `stat` of
 /// `<entry>/.` is refused there, and allowed in `fdinfo`, `ns`, `attr` and `net`; line WQA's D11
 /// round 7, 2026-11-21).
 const CLOSED_PROCESS_ENTRIES: [&[u8]; 5] = [b"cwd", b"exe", b"fd", b"map_files", b"root"];
@@ -2486,28 +2485,31 @@ const CLOSED_PROCESS_ENTRIES: [&[u8]; 5] = [b"cwd", b"exe", b"fd", b"map_files",
 /// `CLOSED_DIRECTORIES` nor in another process's `CLOSED_PROCESS_ENTRIES` or links to its
 /// namespaces, where the system refuses (`EACCES`), whatever the name (`.` and `..` too).
 fn searchable(directory: &[u8]) -> bool {
-    let number = |part: &[u8]| !part.is_empty() && part.iter().all(u8::is_ascii_digit);
+    let init = |part: &[u8]| part == INIT;
     let closed_entry = directory.strip_prefix(b"/proc/").is_some_and(|entry| {
         match entry
             .split(|byte| *byte == b'/')
             .collect::<Vec<_>>()
             .as_slice()
         {
-            [pid, closed] => number(pid) && CLOSED_PROCESS_ENTRIES.contains(closed),
+            [pid, closed] => init(pid) && CLOSED_PROCESS_ENTRIES.contains(closed),
             [pid, task, tid, closed] => {
-                number(pid)
+                init(pid)
                     && *task == b"task"
-                    && number(tid)
+                    && init(tid)
                     && CLOSED_PROCESS_ENTRIES.contains(closed)
             }
-            // Another process's links to its namespaces (`PROCFS_HOST`'s `n`), which only its
+            // Another process's links to its namespaces (`PROCFS_FIXED`'s `n`), which only its
             // user follows.
-            [pid, b"ns", link] => number(pid) && procfs_listed(b"ns", link) == Some(b'n'),
+            [pid, b"ns", link] => {
+                init(pid) && procfs_listed(&[b"[pid]/ns/".as_slice(), *link].concat()) == Some(b'n')
+            }
             [pid, task, tid, b"ns", link] => {
-                number(pid)
+                init(pid)
                     && *task == b"task"
-                    && number(tid)
-                    && procfs_listed(b"ns", link) == Some(b'n')
+                    && tid == pid
+                    && procfs_listed(&[b"[pid]/task/[tid]/ns/".as_slice(), *link].concat())
+                        == Some(b'n')
             }
             _ => false,
         }
@@ -2579,197 +2581,40 @@ const THREAD_FILES: [&[u8]; 15] = [
     b"uid_map",
 ];
 
-/// The entries of procfs on the model's host (`procfs_entry`), measured as the model's user
-/// (`os.scandir` of `/proc`, `/proc/self`, `/proc/self/task/<tid>` and `/proc/self/attr`, line WQA
-/// D34 review r1, L3, 2026-11-28), each list its directories then its other entries: of `/proc`
-/// besides the processes (`/proc/<pid>`) and the links `self` and `thread-self` (`LINKS`; `mounts`
-/// and `net`, links to the process's own, are listed as what they lead to), of a process (`SELF`
-/// and `/proc/<pid>`), of a thread (`THREAD` and `/proc/<pid>/task/<tid>`) and of their `attr`.
-/// The links `cwd`, `exe` and `root` are listed as files: the model's user does not follow those
-/// of another process (`CLOSED_PROCESS_ENTRIES`), and those of `SELF` are `LINKS` but `exe`.
-/// The entries below the directories of `/proc` and below a process's `net` and `ns` are
-/// `PROCFS_HOST`'s.
-const PROC_DIRECTORIES: [&[u8]; 9] = [
-    b"acpi", b"bus", b"driver", b"fs", b"irq", b"net", b"sys", b"sysvipc", b"tty",
-];
-const PROC_ENTRIES: [&[u8]; 43] = [
-    b"buddyinfo",
-    b"cgroups",
-    b"cmdline",
-    b"config.gz",
-    b"consoles",
-    b"cpuinfo",
-    b"crypto",
-    b"devices",
-    b"diskstats",
-    b"dma",
-    b"execdomains",
-    b"filesystems",
-    b"interrupts",
-    b"iomem",
-    b"ioports",
-    b"kallsyms",
-    b"kcore",
-    b"key-users",
-    b"keys",
-    b"kmsg",
-    b"kpagecgroup",
-    b"kpagecount",
-    b"kpageflags",
-    b"loadavg",
-    b"locks",
-    b"mdstat",
-    b"meminfo",
-    b"misc",
-    b"modules",
-    b"mounts",
-    b"mtrr",
-    b"pagetypeinfo",
-    b"partitions",
-    b"schedstat",
-    b"softirqs",
-    b"stat",
-    b"swaps",
-    b"timer_list",
-    b"uptime",
-    b"version",
-    b"vmallocinfo",
-    b"vmstat",
-    b"zoneinfo",
-];
-const PROCESS_DIRECTORIES: [&[u8]; 7] = [
-    b"attr",
-    b"fd",
-    b"fdinfo",
-    b"map_files",
-    b"net",
-    b"ns",
-    b"task",
-];
-const PROCESS_ENTRIES: [&[u8]; 43] = [
-    b"arch_status",
-    b"auxv",
-    b"cgroup",
-    b"clear_refs",
-    b"cmdline",
-    b"comm",
-    b"coredump_filter",
-    b"cpuset",
-    b"cwd",
-    b"environ",
-    b"exe",
-    b"gid_map",
-    b"io",
-    b"limits",
-    b"loginuid",
-    b"maps",
-    b"mem",
-    b"mountinfo",
-    b"mounts",
-    b"mountstats",
-    b"oom_adj",
-    b"oom_score",
-    b"oom_score_adj",
-    b"pagemap",
-    b"personality",
-    b"projid_map",
-    b"root",
-    b"sched",
-    b"schedstat",
-    b"sessionid",
-    b"setgroups",
-    b"smaps",
-    b"smaps_rollup",
-    b"stack",
-    b"stat",
-    b"statm",
-    b"status",
-    b"syscall",
-    b"timens_offsets",
-    b"timers",
-    b"timerslack_ns",
-    b"uid_map",
-    b"wchan",
-];
-const TASK_DIRECTORIES: [&[u8]; 5] = [b"attr", b"fd", b"fdinfo", b"net", b"ns"];
-const TASK_ENTRIES: [&[u8]; 39] = [
-    b"arch_status",
-    b"auxv",
-    b"cgroup",
-    b"children",
-    b"clear_refs",
-    b"cmdline",
-    b"comm",
-    b"cpuset",
-    b"cwd",
-    b"environ",
-    b"exe",
-    b"gid_map",
-    b"io",
-    b"limits",
-    b"loginuid",
-    b"maps",
-    b"mem",
-    b"mountinfo",
-    b"mounts",
-    b"oom_adj",
-    b"oom_score",
-    b"oom_score_adj",
-    b"pagemap",
-    b"personality",
-    b"projid_map",
-    b"root",
-    b"sched",
-    b"schedstat",
-    b"sessionid",
-    b"setgroups",
-    b"smaps",
-    b"smaps_rollup",
-    b"stack",
-    b"stat",
-    b"statm",
-    b"status",
-    b"syscall",
-    b"uid_map",
-    b"wchan",
-];
-const ATTR_ENTRIES: [&[u8]; 6] = [
-    b"current",
-    b"exec",
-    b"fscreate",
-    b"keycreate",
-    b"prev",
-    b"sockcreate",
-];
+/// The entries of procfs in LOSAT Web's Linux, a Linux without host state (line WQA DECISIONS 68,
+/// 2026-11-29): those that the kernel always makes, which scripts/procfs_fixed_table.py measured as
+/// an ordinary user on Linux 5.15 and 6.8 and kept where both have them, without the names that a
+/// host's network interfaces, devices, drivers, mounts and registered formats make. One row
+/// `<class> <path below /proc>` each, a process's entries below `[pid]` (`SELF`, `INIT`), a
+/// thread's below `[pid]/task/[tid]` (`THREAD`, `/proc/1/task/1`) and those of their network
+/// namespace below `net` (`/proc/net` leads there); the class `d` a directory, `m` a directory of
+/// another file system (`binfmt_misc`), `f` a file or a link to one that the user's open for
+/// writing refuses (`EACCES`; a process's or a thread's entry that is no directory, its links
+/// `cwd`, `exe` and `root` too), `n` a link to a namespace (`EPERM`), `w` a file that the user
+/// opens for writing. The run's descriptors and mappings (`fd`, `fdinfo`, `map_files`) have no
+/// rows (`procfs_entry`).
+const PROCFS_FIXED: &str = include_str!("procfs_fixed.txt");
 
-/// The entries of procfs below the directories of `/proc` (`PROC_DIRECTORIES`) and below a
-/// process's `net` and `ns` (`net/...`, `ns/...`), measured as the model's user on the model's
-/// host by scripts/procfs_host_table.py (line WQA D34 review r2, 2026-11-29): one row
-/// `<class> <path below /proc>` each, the class `d` a directory, `m` a directory of another file
-/// system (`binfmt_misc`), `f` a file or a link to one that the user's open for writing refuses
-/// (`EACCES`), `n` a link to a namespace (`EPERM`), `w` a file that the user opens for writing.
-const PROCFS_HOST: &str = include_str!("procfs_host.txt");
+/// The process of LOSAT Web's Linux besides the run's own (`SELF`): root's init, `/proc/1`, whose
+/// thread is `/proc/1/task/1`. A Linux without host state runs no other, and the ids of the run's
+/// process and threads are not the model's (line WQA DECISIONS 68, 2026-11-29).
+const INIT: &[u8] = b"1";
 
-/// The class of `PROCFS_HOST`'s row for `name` in `folder` (`sys/kernel`, `hostname`), or `None`
-/// where the model's host has no such entry.
-fn procfs_listed(folder: &[u8], name: &[u8]) -> Option<u8> {
-    PROCFS_HOST.lines().find_map(|row| {
+/// The class of `PROCFS_FIXED`'s row for `key` (`sys/kernel/hostname`, `[pid]/ns/net`), or
+/// `None` where procfs has no such entry.
+fn procfs_listed(key: &[u8]) -> Option<u8> {
+    PROCFS_FIXED.lines().find_map(|row| {
         let (class, path) = row.split_once(' ')?;
-        let path = path.as_bytes();
-        let named = path.len() == folder.len() + 1 + name.len()
-            && path.starts_with(folder)
-            && path[folder.len()] == b'/'
-            && path.ends_with(name);
-        named.then(|| class.as_bytes()[0])
+        (path.as_bytes() == key).then(|| class.as_bytes()[0])
     })
 }
 
 /// Whether procfs looks names up in `folder`, a path without links: a folder of `/proc`, but the
-/// directories of another file system mounted there (`PROCFS_HOST`'s `m`) and the folders below
+/// directories of another file system mounted there (`PROCFS_FIXED`'s `m`) and the folders below
 /// them.
 fn in_procfs(folder: &[u8]) -> bool {
     within(folder, b"/proc")
-        && !PROCFS_HOST.lines().any(|row| {
+        && !PROCFS_FIXED.lines().any(|row| {
             row.strip_prefix("m ").is_some_and(|mount| {
                 within(folder, &[b"/proc/".as_slice(), mount.as_bytes()].concat())
             })
@@ -2780,31 +2625,61 @@ fn in_procfs(folder: &[u8]) -> bool {
 /// `procfs_folder_failure`).
 #[derive(Debug, PartialEq, Eq)]
 enum ProcEntry {
-    /// A directory: `/proc`, a process (`/proc/<pid>`, `SELF`) or a thread of it, a directory of
-    /// their lists (`PROC_DIRECTORIES`, `PROCESS_DIRECTORIES`, `TASK_DIRECTORIES`) or of
-    /// `PROCFS_HOST`.
+    /// A directory: `/proc` and `PROCFS_FIXED`'s `d` and `m` (a process, `SELF`, `INIT`, a thread
+    /// of it, `/proc/sys`).
     Directory,
-    /// Another entry of those lists (`PROC_ENTRIES`, `PROCESS_ENTRIES`, `TASK_ENTRIES`,
-    /// `ATTR_ENTRIES`, `PROCFS_HOST`'s `f`), another process's link to a namespace, and the
-    /// descriptors of the standard streams (`fd/0` to `fd/2`, also in `fdinfo`): no directory,
-    /// whose open for writing the system refuses (`EACCES`).
+    /// `PROCFS_FIXED`'s `f`, another process's file that the user opens for writing and its link
+    /// to a namespace, and the descriptors of the standard streams (`fd/0` to `fd/2`, also in
+    /// `fdinfo`): no directory, whose open for writing the system refuses (`EACCES`).
     File,
-    /// A file that the user opens for writing (`PROCFS_HOST`'s `w`:
+    /// A file that the user opens for writing (`PROCFS_FIXED`'s `w`:
     /// `/proc/sys/kernel/ns_last_pid`).
     Writable,
-    /// A link of the run's process to its namespace (`PROCFS_HOST`'s `n`: `/proc/self/ns/net`),
+    /// A link of the run's process to its namespace (`PROCFS_FIXED`'s `n`: `/proc/self/ns/net`),
     /// whose open for writing the system refuses (`EPERM`).
     Namespace,
     /// A name that procfs does not have (`/proc/x.asn`, `/proc/self/nonexistent`,
-    /// `/proc/sys/kernel/x.asn`, `/proc/self/fd/3`: the run's only descriptors are the standard
-    /// streams'; `/proc/self/map_files/x`: the run's mappings, named by their addresses, are not
-    /// the model's), whose lookup fails (`ENOENT`) whether or not the user may make it.
+    /// `/proc/sys/kernel/x.asn`, `/proc/2`: no process; `/proc/self/fd/3`: the run's only
+    /// descriptors are the standard streams'; `/proc/self/map_files/x`: the run's mappings, named
+    /// by their addresses, are not the model's), whose lookup fails (`ENOENT`) whether or not the
+    /// user may make it.
     Missing,
     /// A name that a directory of another file system mounted in procfs does not have
     /// (`/proc/sys/fs/binfmt_misc/x`): its lookup finds no entry, so a folder of that name is not
     /// found (`ENOENT`) and the create of the name is refused (`EACCES`), as in a directory of
     /// root's.
     Uncreated,
+}
+
+/// `PROCFS_FIXED`'s key of a thread (`procfs_key`).
+const THREAD_KEY: [&[u8]; 3] = [b"[pid]", b"task", b"[tid]"];
+
+/// `PROCFS_FIXED`'s key for `parts`, the components of a path below `/proc` (`procfs_entry`): a
+/// process's (`SELF`, `INIT`) entries below `[pid]`, a thread's below `[pid]/task/[tid]` and those
+/// of their network namespace below `net`, with whether the process is another (`INIT`); `None`
+/// for a number that names no process or thread of the model's Linux (`/proc/2`,
+/// `/proc/self/task/1`).
+fn procfs_key<'a>(parts: &[&'a [u8]]) -> Option<(Vec<&'a [u8]>, bool)> {
+    let process = |part: &[u8]| part == b"\0" || part == INIT;
+    let (mut key, other, rest): (Vec<&[u8]>, bool, &[&[u8]]) = match parts {
+        [pid, b"task", tid, rest @ ..] if process(pid) => {
+            if tid != pid {
+                return None;
+            }
+            (THREAD_KEY.to_vec(), *pid == INIT, rest)
+        }
+        [pid, rest @ ..] if process(pid) => (vec![b"[pid]".as_slice()], *pid == INIT, rest),
+        [pid, ..] if !pid.is_empty() && pid.iter().all(u8::is_ascii_digit) => return None,
+        _ => (Vec::new(), false, parts),
+    };
+    match rest {
+        [b"net", below @ ..] if !key.is_empty() && !below.is_empty() => {
+            key = vec![b"net".as_slice()];
+            key.extend_from_slice(below);
+        }
+        _ => key.extend_from_slice(rest),
+    }
+    Some((key, other))
 }
 
 /// What procfs has at `path` (`ProcEntry`), a path without links in `/proc`.
@@ -2815,67 +2690,37 @@ fn procfs_entry(path: &[u8]) -> ProcEntry {
         .split(|byte| *byte == b'/')
         .skip(1)
         .collect();
-    // A process or a thread: a number, or the NUL byte of `SELF` and `THREAD`.
-    let id =
-        |part: &[u8]| part == b"\0" || (!part.is_empty() && part.iter().all(u8::is_ascii_digit));
-    let of = |directories: &[&[u8]], entries: &[&[u8]], name: &[u8]| {
-        if directories.contains(&name) {
-            ProcEntry::Directory
-        } else if entries.contains(&name) {
+    let Some((key, other)) = procfs_key(&parts) else {
+        return ProcEntry::Missing;
+    };
+    let descriptor = match key.as_slice() {
+        [] => return ProcEntry::Directory,
+        [b"[pid]", b"fd" | b"fdinfo", number] => Some(number),
+        [b"[pid]", b"task", b"[tid]", b"fd" | b"fdinfo", number] => Some(number),
+        _ => None,
+    };
+    // The run's descriptors: the standard streams'.
+    if let Some(number) = descriptor {
+        return if matches!(*number, b"0" | b"1" | b"2") {
             ProcEntry::File
         } else {
             ProcEntry::Missing
-        }
-    };
-    let stream = |number: &[u8]| {
-        if matches!(number, b"0" | b"1" | b"2") {
-            ProcEntry::File
-        } else {
-            ProcEntry::Missing
-        }
-    };
-    // `PROCFS_HOST`'s entry at `parts` (`sys`, `kernel`, `hostname`; `net`, `dev`), of another
-    // process where `other`, whose links to its namespaces the user does not follow (`EACCES`).
-    let listed = |parts: &[&[u8]], other: bool| {
-        let Some((name, folder)) = parts.split_last() else {
-            return ProcEntry::Missing;
         };
-        let folder = folder.join(b"/".as_slice());
-        match procfs_listed(&folder, name) {
-            Some(b'd' | b'm') => ProcEntry::Directory,
-            Some(b'w') => ProcEntry::Writable,
-            Some(b'n') if !other => ProcEntry::Namespace,
-            Some(_) => ProcEntry::File,
-            None if in_procfs(&[b"/proc/".as_slice(), &folder].concat()) => ProcEntry::Missing,
-            None => ProcEntry::Uncreated,
-        }
-    };
-    match parts.as_slice() {
-        [] => ProcEntry::Directory,
-        [name] if id(name) => ProcEntry::Directory,
-        [name] => of(&PROC_DIRECTORIES, &PROC_ENTRIES, name),
-        [pid, name] if id(pid) => of(&PROCESS_DIRECTORIES, &PROCESS_ENTRIES, name),
-        [pid, b"task", tid] if id(pid) => {
-            if id(tid) {
-                ProcEntry::Directory
-            } else {
+    }
+    let key = key.join(b"/".as_slice());
+    match procfs_listed(&key) {
+        Some(b'd' | b'm') => ProcEntry::Directory,
+        Some(b'w') if !other => ProcEntry::Writable,
+        Some(b'n') if !other => ProcEntry::Namespace,
+        Some(_) => ProcEntry::File,
+        None => {
+            let folder = &path[..path.iter().rposition(|byte| *byte == b'/').unwrap_or(0)];
+            if in_procfs(folder) {
                 ProcEntry::Missing
+            } else {
+                ProcEntry::Uncreated
             }
         }
-        [pid, b"task", tid, name] if id(pid) && id(tid) => {
-            of(&TASK_DIRECTORIES, &TASK_ENTRIES, name)
-        }
-        [pid, b"fd" | b"fdinfo", number] if id(pid) => stream(number),
-        [pid, b"task", tid, b"fd" | b"fdinfo", number] if id(pid) && id(tid) => stream(number),
-        [pid, b"attr", name] if id(pid) => of(&[], &ATTR_ENTRIES, name),
-        [pid, b"task", tid, b"attr", name] if id(pid) && id(tid) => of(&[], &ATTR_ENTRIES, name),
-        [folder, ..] if PROC_DIRECTORIES.contains(folder) => listed(&parts, false),
-        [pid, b"net" | b"ns", ..] if id(pid) => listed(&parts[1..], *pid != b"\0"),
-        [pid, b"task", tid, b"net" | b"ns", ..] if id(pid) && id(tid) => {
-            listed(&parts[3..], *pid != b"\0")
-        }
-        // Below a file, or a name of a directory whose names procfs does not have.
-        _ => ProcEntry::Missing,
     }
 }
 

@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""The entries of procfs that LOSAT Web's Linux has (LOSAT/src/report/procfs_fixed.txt).
+
+LOSAT Web gives an output name that the command line cannot open the command line's reason
+(LOSAT/src/report/run_files.rs, `output_name`). In procfs that reason depends on what procfs has
+there: a name that it does not have is not found (`ENOENT`), a file that the user does not write
+is refused (`EACCES`), a folder is a directory (`EISDIR`). The model's Linux is a Linux without
+host state: it has the entries that the kernel always makes, and none that a host's devices,
+network, mounts, registered formats or other processes make. This script measures procfs on
+Linux hosts as an ordinary user (`measure`, once on each kernel) and keeps what they all have
+(`combine`).
+
+    python3 scripts/procfs_fixed_table.py measure --out <host>.tsv    # on each host
+    python3 scripts/procfs_fixed_table.py combine --out LOSAT/src/report/procfs_fixed.txt <host>.tsv...
+
+The list of line WQA's D34 (2026-11-29) combines Linux 5.15 (WSL 2) and Linux 6.8 (Ubuntu 24.04).
+The measurements hold their hosts' names (interfaces, devices) and are not committed.
+
+Each row is `<class> <path below /proc>`. A process's entries are below `[pid]` (measured in
+`/proc/self`), a thread's below `[pid]/task/[tid]` (`/proc/self/task/<tid>`), and those of their
+network namespace below `net` (`/proc/self/net`, where `/proc/net` leads). Their descriptors and
+mappings (`fd`, `fdinfo`, `map_files`) are the run's and have no rows. The classes:
+
+    d   a directory, or a link to one (`/proc/net`)
+    m   a directory of another file system (`binfmt_misc`): it makes no name that it does not
+        have, but its open of one fails at the create (`EACCES`), and it takes no name longer
+        than `NAME_MAX`
+    f   a file, or a link to one, that the system's open for writing refuses (`EACCES`); in a
+        process and a thread, every entry that is no directory (their links `cwd`, `exe` and
+        `root` too: the model's user follows none of another process's, and the run's own are
+        the model's links)
+    n   a link to a namespace, whose open for writing the system refuses (`EPERM`)
+    w   a file that the user may open for writing (not opened here)
+
+The class is the system's open of the entry (O_WRONLY | O_CREAT | O_TRUNC), as the command line
+opens an output file.
+
+`combine` keeps a row that every measurement has with the same class, and then drops the names
+that host state makes (`DROP_RULES`):
+
+    interface   a network interface of a measured host other than `lo` (`eth0`, `docker0`), in
+                any folder (`net/dev_snmp6/eth0`, `sys/net/ipv4/conf/eth0`)
+    format      a format registered with `binfmt_misc` (an entry of a class `m` folder other than
+                `register` and `status`)
+    device      the ids of the host's devices and the entries of its drivers: interrupt lines
+                (`irq/<number>`), PCI buses (`bus/pci/<bus>`, not `bus/pci/devices`), the
+                entries of `driver` and of `tty/driver`
+    mount       the entries of a mounted device below `fs` (`fs/ext4/sdc`, `fs/jbd2/sdc-8`: a
+                block device of a measured host)
+    process     no rule: the rows hold no process but the run's own (`[pid]`); the model's other
+                process is `/proc/1` (run_files.rs, `INIT`)
+"""
+from __future__ import annotations
+
+import argparse
+import errno
+import os
+import re
+import stat
+import sys
+
+# The links of `/proc` to the run's process and thread: the model's links (run_files.rs, `LINKS`).
+PROCESS_LINKS = {"self", "thread-self"}
+# The run's descriptors and mappings, which are no entries that the kernel always makes.
+RUN_STATE = {"fd", "fdinfo", "map_files"}
+# The entries of `binfmt_misc` that it always has.
+FORMAT_FILES = {"register", "status"}
+
+
+def mounts() -> set[str]:
+    """The mount points below `/proc`, from the process's mountinfo."""
+    with open("/proc/self/mountinfo", encoding="utf-8") as info:
+        points = {line.split()[4] for line in info}
+    return {point for point in points if point.startswith("/proc/")}
+
+
+def entry_class(path: str, mount_points: set[str]) -> str:
+    status = os.lstat(path)
+    if stat.S_ISDIR(status.st_mode):
+        return "m" if path in mount_points else "d"
+    try:
+        target = os.stat(path)
+    except OSError:
+        target = None
+    if target is not None and stat.S_ISDIR(target.st_mode):
+        return "d"
+    if os.access(path, os.W_OK):
+        return "w"
+    try:
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644))
+    except OSError as error:
+        if error.errno == errno.EACCES:
+            return "f"
+        if error.errno == errno.EPERM:
+            return "n"
+        raise SystemExit(f"{path}: open gives {errno.errorcode[error.errno]}, no class for it")
+    raise SystemExit(f"{path}: opens for writing though the user may not write it")
+
+
+def searchable(path: str) -> bool:
+    return os.access(path, os.R_OK | os.X_OK)
+
+
+def measure_rows() -> list[str]:
+    mount_points = mounts()
+    out: list[str] = []
+
+    def walk(directory: str, key: str) -> None:
+        for name in sorted(os.listdir(directory)):
+            path = f"{directory}/{name}"
+            kind = entry_class(path, mount_points)
+            out.append(f"{kind} {key}/{name}")
+            if kind in "dm" and not os.path.islink(path) and searchable(path):
+                walk(path, f"{key}/{name}")
+
+    def process(directory: str, key: str) -> None:
+        """A process's or a thread's entries (`d` or `f`), with its `task`, `attr` and `ns`."""
+        out.append(f"d {key}")
+        for name in sorted(os.listdir(directory)):
+            path = f"{directory}/{name}"
+            folder = stat.S_ISDIR(os.lstat(path).st_mode)
+            out.append(f"{'d' if folder else 'f'} {key}/{name}")
+            if not folder or name in RUN_STATE or name == "net":
+                continue
+            if name == "task":
+                for tid in sorted(os.listdir(path))[:1]:
+                    process(f"{path}/{tid}", f"{key}/task/[tid]")
+            elif name == "ns":
+                walk(path, f"{key}/ns")
+            else:
+                attr(path, f"{key}/{name}")
+
+    def attr(directory: str, key: str) -> None:
+        for name in sorted(os.listdir(directory)):
+            path = f"{directory}/{name}"
+            folder = stat.S_ISDIR(os.lstat(path).st_mode)
+            out.append(f"{'d' if folder else 'f'} {key}/{name}")
+            if folder and searchable(path):
+                attr(path, f"{key}/{name}")
+
+    for name in sorted(os.listdir("/proc")):
+        if name.isdigit() or name in PROCESS_LINKS:
+            continue
+        path = f"/proc/{name}"
+        kind = entry_class(path, mount_points)
+        out.append(f"{kind} {name}")
+        if kind in "dm" and not os.path.islink(path) and searchable(path):
+            walk(path, name)
+    walk("/proc/self/net", "net")
+    process("/proc/self", "[pid]")
+    return out
+
+
+def measure(path: str) -> int:
+    with open("/proc/self/net/dev", encoding="utf-8") as dev:
+        interfaces = sorted(line.split(":", 1)[0].strip() for line in dev if ":" in line)
+    with open("/proc/partitions", encoding="utf-8") as partitions:
+        devices = sorted(line.split()[3] for line in partitions if line.split()[:1] != ["major"]
+                         and len(line.split()) == 4)
+    rows = measure_rows()
+    with open(path, "w", encoding="utf-8", newline="\n") as out:
+        out.write(f"# kernel {os.uname().release}\n")
+        out.write(f"# interfaces {' '.join(interfaces)}\n")
+        out.write(f"# devices {' '.join(devices)}\n")
+        out.write("\n".join(rows) + "\n")
+    print(f"{os.uname().release}: {len(rows)} rows", file=sys.stderr)
+    return 0
+
+
+def read_measurement(path: str) -> tuple[dict[str, str], dict[str, list[str]]]:
+    rows: dict[str, str] = {}
+    facts: dict[str, list[str]] = {}
+    with open(path, encoding="utf-8") as text:
+        for line in text:
+            line = line.rstrip("\n")
+            if line.startswith("# "):
+                name, _, value = line[2:].partition(" ")
+                facts[name] = value.split()
+            elif line:
+                kind, key = line.split(" ", 1)
+                rows[key] = kind
+    return rows, facts
+
+
+def drop_rule(key: str, rows: dict[str, str], interfaces: set[str], devices: set[str]) -> str | None:
+    """The rule of the module's docstring that drops `key`, or `None`."""
+    parts = key.split("/")
+    if interfaces & set(parts):
+        return "interface"
+    for at in range(1, len(parts)):
+        if rows.get("/".join(parts[:at])) == "m" and parts[at] not in FORMAT_FILES:
+            return "format"
+    if (
+        (parts[0] == "irq" and len(parts) > 1 and parts[1].isdigit())
+        or (parts[:2] == ["bus", "pci"] and len(parts) > 2 and parts[2] != "devices")
+        or (parts[0] == "driver" and len(parts) > 1)
+        or (parts[:2] == ["tty", "driver"] and len(parts) > 2)
+    ):
+        return "device"
+    named = re.compile(r"(.+)-\d+")
+    if parts[0] == "fs" and any(
+        part in devices or ((match := named.fullmatch(part)) and match.group(1) in devices)
+        for part in parts[1:]
+    ):
+        return "mount"
+    return None
+
+
+DROP_RULES = ["interface", "format", "device", "mount"]
+
+
+def combine(out_path: str, paths: list[str]) -> int:
+    measured = [read_measurement(path) for path in paths]
+    interfaces = {name for _, facts in measured for name in facts.get("interfaces", [])} - {"lo"}
+    devices = {name for _, facts in measured for name in facts.get("devices", [])}
+    first = measured[0][0]
+    common = {key: kind for key, kind in first.items() if all(rows.get(key) == kind for rows, _ in measured)}
+    for path, (rows, facts) in zip(paths, measured):
+        alone = sum(1 for key in rows if key not in common)
+        print(f"{' '.join(facts.get('kernel', ['?']))} ({path}): {len(rows)} rows, {alone} not on every kernel"
+              " with one class", file=sys.stderr)
+    kept: list[str] = []
+    dropped = dict.fromkeys(DROP_RULES, 0)
+    for key, kind in common.items():
+        rule = drop_rule(key, common, interfaces, devices)
+        if rule:
+            dropped[rule] += 1
+        else:
+            kept.append(f"{kind} {key}")
+    print(f"on every kernel: {len(common)} rows; dropped " + ", ".join(f"{rule} {count}" for rule, count in
+          dropped.items()) + f"; kept {len(kept)}", file=sys.stderr)
+    with open(out_path, "w", encoding="utf-8", newline="\n") as out:
+        out.write("\n".join(kept) + "\n")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    measuring = commands.add_parser("measure", help="measure this host's procfs")
+    measuring.add_argument("--out", required=True)
+    combining = commands.add_parser("combine", help="keep the rows of every measurement")
+    combining.add_argument("--out", required=True)
+    combining.add_argument("measurements", nargs="+")
+    args = parser.parse_args()
+    if args.command == "measure":
+        return measure(args.out)
+    return combine(args.out, args.measurements)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

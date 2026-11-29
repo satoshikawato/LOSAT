@@ -1002,7 +1002,26 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/thread-self/x", unopened(NotFound)),
         ("/proc/1/x.asn", unopened(NotFound)),
         ("/proc/1/task/1/x", unopened(NotFound)),
-        // Below the directories of `/proc` and a process's `net` and `ns` (`PROCFS_HOST`): a name
+        // A Linux without host state (line WQA DECISIONS 68): no process but the run's and init,
+        // no thread of init but its own, no network interface but `lo`, no interrupt line, no
+        // format registered with `binfmt_misc`, no kernel configuration.
+        ("/proc/2", unopened(NotFound)),
+        ("/proc/2/x.asn", unopened(NotFound)),
+        ("/proc/2/fd/x", unopened(NotFound)),
+        ("/proc/1/task/2/x", unopened(NotFound)),
+        ("/proc/self/task/1/x", unopened(NotFound)),
+        ("/proc/net/dev_snmp6/eth0", unopened(NotFound)),
+        ("/proc/sys/net/ipv4/conf/eth0/x", unopened(NotFound)),
+        ("/proc/net/dev_snmp6/lo", unopened(PermissionDenied)),
+        ("/proc/sys/net/ipv4/conf/lo", unopened(IsADirectory)),
+        ("/proc/irq/0/x", unopened(NotFound)),
+        ("/proc/config.gz", unopened(NotFound)),
+        (
+            "/proc/sys/fs/binfmt_misc/WSLInterop",
+            unopened(PermissionDenied),
+        ),
+        ("/proc/sys/fs/binfmt_misc/WSLInterop/x", unopened(NotFound)),
+        // Below the directories of `/proc` and a process's `net` and `ns` (`PROCFS_FIXED`): a name
         // that procfs does not have is not found, one that it has and the user does not write is
         // refused, a file on the way is no folder (line WQA D34 review r2, M1).
         ("/proc/sys/x.asn", unopened(NotFound)),

@@ -17,8 +17,9 @@
 // with the worker the worker waits while the sinks are behind (tool-credit.ts, D-WW3-11). `validateTool` runs on the Engine
 // worker too, with the run's directory (D-WW3-10): the Gateway keeps the checks that are pending and posts them again to
 // the next worker when the one they went to ends. A generation starts on the serial module alone, which is all that a check,
-// a tool run and a search of one thread need; the threaded module is loaded for the first search or preparation of more than
-// one thread, and given to a generation before its first such command (modulesFor, giveThreads; line NP WW4k).
+// a tool run and a search of one thread need; the threaded module is loaded in the background once that worker has started
+// (or for the first search or preparation of more than one thread, if that comes first), and given to a generation before
+// its first such command (modulesFor, loadAhead, giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
@@ -461,13 +462,12 @@ export class WasmEngine implements EngineGateway, ToolEngine {
    * What a command of `threads` threads needs before it is posted: the serial module, on which every generation starts and
    * which is all that a check, a tool run and a search of one thread need, and for more than one thread also the threaded
    * module, which the worker then starts (runtime.ts, `load`). Each is fetched, checked and compiled once, off the page's
-   * main thread (module-loader.ts), when the first command that needs it comes; a failed load is tried again by the next one
-   * (`loaded`). Loaded alone, the serial module is
-   * ready about twice as soon as beside the threaded one (line NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s
-   * against 1.61 s in WebKit). Nothing loads the threaded module ahead: in WebKit a module's load keeps the page's main
-   * thread busy until it ends, and the Engine worker that a check had started waited for it, so the first check came later
-   * than with both loaded together (line NP WW4k: 2.79 s against 2.63 s). A command that needs both loads them together,
-   * which made both ready no later than one after the other.
+   * main thread (module-loader.ts): the serial module for the first command, the threaded one once a generation's worker
+   * has started (loadAhead) or for the first command that needs it, whichever comes first; a failed load is tried again by
+   * the next one (`loaded`). Loaded alone, the serial module is ready about twice as soon as beside the threaded one (line
+   * NP WW4j, 2026-11-29: 0.09 s against 0.18 s in Chromium, 0.72 s against 1.61 s in WebKit), so the threaded load waits
+   * for the worker's start. A command that needs both before either has loaded loads them together, which made both ready
+   * no later than one after the other.
    */
   private async modulesFor(threads: number): Promise<{ readonly serial: ModuleSource; readonly threads?: ModuleSource }> {
     if (threads <= 1) return { serial: await this.loaded('serial') };
@@ -477,8 +477,12 @@ export class WasmEngine implements EngineGateway, ToolEngine {
 
   /**
    * Once a generation's worker has started on the serial module, loads the threaded one in the background, so that a search
-   * or preparation of more than one thread finds it loaded (modulesFor). A page that cannot share memory starts no threaded
-   * instance (`use`), so it does not load that module ahead. A failed load is tried again by the next command that needs it.
+   * or preparation of more than one thread finds it loaded (modulesFor). Loaded only at the preparation of such a search
+   * (the form asking for more than one thread), it came after the search was asked in Firefox, 0.26-0.43 s after the
+   * preparation, and a check then a 4-thread search ended later than with both loaded at the check (line NP WW4k run 3,
+   * 2026-11-29: 2.73 s against 2.31 s). The load runs off the page's main thread (module-loader.ts), so the page answers
+   * meanwhile. A page that cannot share memory starts no threaded instance (`use`), so it does not load that module ahead.
+   * A failed load is tried again by the next command that needs it.
    */
   private loadAhead(generation: Generation): void {
     if (generation.use === undefined) return;

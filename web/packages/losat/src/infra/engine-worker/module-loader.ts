@@ -2,7 +2,10 @@
 // the SHA-256 check and the compile run off the page's main thread, and the page gets the compiled module, which it posts to
 // each Engine worker that needs it. Loaded on the main thread, a module kept that thread busy in WebKit for 0.7-1.3 s (the
 // serial one) and 0.9-1.2 s (the threaded one), and the page did not answer meanwhile; loaded in a worker, 0.2-0.5 s, the
-// time WebKit's main thread takes to hand the file's bytes to the worker (line NP WW4k, 2026-11-29, WW/ww4k/probe).
+// time WebKit's main thread takes to hand the file's bytes to the worker (line NP WW4k, 2026-11-29, WW/ww4k/probe). Each
+// module has a loader worker of its own: on one page served from the machine itself, one worker loading both made both
+// ready later in Chromium and WebKit than two (probe 5). A loader starts when its module is asked for and ends with its
+// answer.
 import { UnavailableError } from '../../ports/engine.js';
 import type { ReactorAsset } from '../reactor/assets.js';
 import type { LoaderAnswer, LoaderCommand, ModuleSource } from './protocol.js';

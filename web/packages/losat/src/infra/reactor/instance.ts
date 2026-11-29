@@ -56,16 +56,38 @@ async function fetchAsset(asset: ReactorAsset): Promise<Response> {
 }
 
 async function checkedBytes(asset: ReactorAsset, response: Response): Promise<Uint8Array> {
-  // A connection that ends before the body has, also after the headers came.
-  const body = await response.arrayBuffer().catch((error: unknown) => {
-    throw notDownloaded(asset, 'network error', error);
-  });
-  const bytes = new Uint8Array(body);
+  const bytes = await bodyBytes(asset, response);
   const digest = await sha256Hex(bytes);
   if (digest !== asset.sha256) {
     throw new UnavailableError(`LOSAT could not load its engine file ${asset.url}: it is not the one of this release (SHA-256 ${digest})`);
   }
   return bytes;
+}
+
+/**
+ * The body, read chunk by chunk into one buffer of the release's file size, which grows only for a longer file (one that
+ * the SHA-256 check then refuses). Read with `arrayBuffer()`, the copy that `Response.clone()` makes came later in a Firefox
+ * worker: both modules were ready 0.69 s from the start against 0.62 s read so (line NP WW4k, 2026-11-29, WW/ww4k/probe p6).
+ */
+async function bodyBytes(asset: ReactorAsset, response: Response): Promise<Uint8Array> {
+  let bytes = new Uint8Array(asset.size);
+  let length = 0;
+  const reader = response.body?.getReader();
+  if (reader === undefined) return bytes.subarray(0, 0);
+  for (;;) {
+    // A connection that ends before the body has, also after the headers came.
+    const { done, value } = await reader.read().catch((error: unknown) => {
+      throw notDownloaded(asset, 'network error', error);
+    });
+    if (done) return bytes.subarray(0, length);
+    if (length + value.byteLength > bytes.length) {
+      const larger = new Uint8Array(Math.max(length + value.byteLength, 2 * bytes.length));
+      larger.set(bytes.subarray(0, length));
+      bytes = larger;
+    }
+    bytes.set(value, length);
+    length += value.byteLength;
+  }
 }
 
 function notDownloaded(asset: ReactorAsset, why: string, cause?: unknown): UnavailableError {

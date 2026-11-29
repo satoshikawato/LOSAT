@@ -1,0 +1,1 @@
+Error: the subject gb|ZZ999999.1| of the BLAST archive, which its database '../db_search/paja' does not hold (NCBI BLAST+ then asks NCBI's servers for its sequence), is not supported by LOSAT's BLAST_FORMATTER

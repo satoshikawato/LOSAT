@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 29] = [
+const REFUSED_ROWS: [RefusedRow; 36] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -851,6 +851,72 @@ const REFUSED_ROWS: [RefusedRow; 29] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises",
+    },
+    // The same of a local Seq-align id that neither the request nor the database of a `-db`
+    // archive holds (NCBI's scope gets an empty Bioseq handle for it, as for the `-subject`
+    // archive's).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw0_bp_db_un_gis",
+        kind: "Undecided",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "prints a GI that NCBI BLAST+ 2.17.0 reads from memory it never initialises",
+    },
+    // A tabular row of that id: NCBI reads the letters of the empty Bioseq handle and follows a
+    // null pointer (its exception with a stack trace of its own binary, a different one in each
+    // run). The id is the archive's first Seq-align's, as a refusal writes no output.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_of6_bp_db_un",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "ThrowNullPointerException",
+        losat_err: "follows a null pointer",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_of7_bp_db_un",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "ThrowNullPointerException",
+        losat_err: "follows a null pointer",
+    },
+    // The same of a `-subject` archive's unheld id (its first Seq-align's).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_of6_bl2_un5",
+        kind: "Undecided",
+        ncbi_status: 255,
+        ncbi_err: "ThrowNullPointerException",
+        losat_err: "follows a null pointer",
+    },
+    // A Seq-align id of another kind that the database of a `-db` archive does not hold: NCBI's
+    // GenBank loader asks NCBI's servers for it (its failed lookup under `unshare -rn`; at
+    // outfmt 5 NCBI writes the document after those posts).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_pw0_bp_db_unacc",
+        kind: "Database",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "does not hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_of5_bp_db_unacc",
+        kind: "Database",
+        ncbi_status: 0,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "does not hold",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_of6_bp_db_unacc",
+        kind: "Database",
+        ncbi_status: 255,
+        ncbi_err: "www.ncbi.nlm.nih.gov",
+        losat_err: "does not hold",
     },
 ];
 

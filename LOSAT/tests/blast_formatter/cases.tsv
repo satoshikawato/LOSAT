@@ -1353,3 +1353,39 @@ qa1_bl2_un3_na1	-archive in/bl2_un3.asn -outfmt 1 -num_alignments 1
 qa1_bl2_un3_sort4	-archive in/bl2_un3.asn -outfmt 1 -sorthits 4
 pw0_bl2_un6	-archive in/bl2_un6.asn -outfmt 0
 refused_pw0_bl2_un6_gis	-archive in/bl2_un6.asn -outfmt 0 -show_gis
+# Rows from pw0_bp_db_un on (line RG-F3 PR 5a2, agent 5A2-8 of ad-RG-F3-20, probes of agent 5A2-7, 2026-11-30): output of -db archives whose Seq-aligns name a subject id that neither the request nor its database holds. A local id or a general id of the database SRA, which NCBI's GenBank loader asks NCBI's servers nothing for, gets an empty Bioseq handle: pairwise and query-anchored output (outfmt 0 to 4, -html), 5, 11 and 13 to 16 are written as of a -subject archive's such id (pw0_bl2_un on); a row of it at 6, 7, 10 and 20 ends in NCBI's null-pointer exception with a stack trace of NCBI's own binary (refused_of6/of7_bp_db_un, LOSAT's refusal by name); with -show_gis NCBI's description line tests a GI that it never initialises (valgrind memcheck on in/bp_db_un.asn -outfmt 0 -show_gis: a conditional jump on that value in the description line; refused_pw0_bp_db_un_gis). Another id the database does not hold (in/bp_db_unacc.asn, gb|ZZ999999.1) is NCBI's ask of its servers (refused_pw0/of5/of6_bp_db_unacc; LOSAT's refusal names the id); -outfmt 11 reads no sequence and is written (of11_bp_db_unacc). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/5a2/tools/freeze_ncbi.py, under unshare -rn, twice identical but the refused rows that carry a stack trace or the failed lookups of NCBI's servers (run 1 kept). New inputs (hand-made from in/bp_db.asn): in/bp_db_un.asn (its first Seq-align names lcl|Absent9), in/bp_db_un2.asn (BL_ORD_ID 18 names gnl|SRA|Absent8, BL_ORD_ID 58 a general id of the database sra, tag id 7), in/bp_db_unacc.asn (its first Seq-align names gb|ZZ999999.1).
+pw0_bp_db_un	-archive in/bp_db_un.asn -outfmt 0
+pw0_bp_db_un_html	-archive in/bp_db_un.asn -outfmt 0 -html
+qa1_bp_db_un	-archive in/bp_db_un.asn -outfmt 1
+qa2_bp_db_un	-archive in/bp_db_un.asn -outfmt 2
+qa3_bp_db_un	-archive in/bp_db_un.asn -outfmt 3
+qa4_bp_db_un	-archive in/bp_db_un.asn -outfmt 4
+qa3_bp_db_un_html	-archive in/bp_db_un.asn -outfmt 3 -html
+of5_bp_db_un	-archive in/bp_db_un.asn -outfmt 5
+of15_bp_db_un	-archive in/bp_db_un.asn -outfmt 15
+of16_bp_db_un	-archive in/bp_db_un.asn -outfmt 16
+of11_bp_db_un	-archive in/bp_db_un.asn -outfmt 11
+of13_bp_db_un	-archive in/bp_db_un.asn -outfmt 13 -out @OUT@/u.json
+of14_bp_db_un	-archive in/bp_db_un.asn -outfmt 14 -out @OUT@/u.xml
+pw0_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 0
+pw0_bp_db_un2_html	-archive in/bp_db_un2.asn -outfmt 0 -html
+qa1_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 1
+qa2_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 2
+qa3_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 3
+qa4_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 4
+qa3_bp_db_un2_html	-archive in/bp_db_un2.asn -outfmt 3 -html
+of5_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 5
+of15_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 15
+of16_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 16
+of11_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 11
+of13_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 13 -out @OUT@/u.json
+of14_bp_db_un2	-archive in/bp_db_un2.asn -outfmt 14 -out @OUT@/u.xml
+refused_pw0_bp_db_un_gis	-archive in/bp_db_un.asn -outfmt 0 -show_gis
+refused_of6_bp_db_un	-archive in/bp_db_un.asn -outfmt 6
+refused_of7_bp_db_un	-archive in/bp_db_un.asn -outfmt 7
+of11_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 11
+refused_pw0_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 0
+refused_of5_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 5
+refused_of6_bp_db_unacc	-archive in/bp_db_unacc.asn -outfmt 6
+# Rows from refused_of6_bl2_un5 on (line RG-F3 PR 5a2, agent 5A2-8 of ad-RG-F3-20, 2026-11-30): the tabular row of a -subject id that no Bioseq of the request holds (in/bl2_un5.asn, whose first Seq-align names Subject_8): NCBI follows a null pointer there, with a stack trace of its own binary (a different one in each run; run 1 kept); LOSAT's refusal by name, the same text as the -db archive's (refused_of6_bp_db_un). NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/F/f3/tmp/5a2/tools/freeze_ncbi.py, under unshare -rn.
+refused_of6_bl2_un5	-archive in/bl2_un5.asn -outfmt 6

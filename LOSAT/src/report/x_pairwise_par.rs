@@ -937,8 +937,8 @@ fn title_reads<W: io::Write>(
 }
 
 /// `at_place` of a `-html` read `post`: what it writes (`HtmlLinks::posts_of` of the run's `links`
-/// for the report of `warnings`, `QueryWarnings::report`), the posts after the report written so
-/// far and the `GETURL_DEBUG` line. One that posts without warnings is LOSAT's internal error
+/// for the report of `warnings`, `QueryWarnings::report`), after the report written so far. One
+/// that posts without warnings is LOSAT's internal error
 /// (`query_warnings::HTML_POSTS_WITHOUT_WARNINGS`).
 fn html_at_place<W: io::Write>(
     warnings: Option<&mut QueryWarnings<'_>>,
@@ -950,8 +950,8 @@ fn html_at_place<W: io::Write>(
         return Ok(());
     };
     let report = warnings.as_deref().map_or(0, QueryWarnings::report);
-    let (posts, line) = links.posts_of(post, report);
-    if posts.is_empty() && line.is_empty() {
+    let posts = links.posts_of(post, report);
+    if posts.is_empty() {
         return Ok(());
     }
     let Some(warnings) = warnings else {
@@ -959,13 +959,7 @@ fn html_at_place<W: io::Write>(
             super::query_warnings::HTML_POSTS_WITHOUT_WARNINGS,
         ));
     };
-    if !posts.is_empty() {
-        warnings.html_post(&posts, writer)?;
-    }
-    if !line.is_empty() {
-        warnings.html_stderr_line(&line, writer)?;
-    }
-    Ok(())
+    warnings.html_post(&posts, writer)
 }
 
 /// The serial writer: each query's warnings and parts on `writer`, in order.

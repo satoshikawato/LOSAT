@@ -14,8 +14,8 @@
 
 use super::{
     alignment_id_local, database_description_label, shown_hsp, table_scores,
-    write_blastp_query_footer_spacing, write_blastp_query_header, write_blastp_subject_part,
-    write_description_row_start, write_description_table, write_no_hits_found, write_spaces,
+    write_blastp_subject_part, write_description_row_start, write_description_table,
+    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
     write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
     HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
     RowDecoration,
@@ -181,7 +181,7 @@ impl<'a> RoundSections<'a> {
             super::stored_source(self.subject_sources, s_idx),
             self.parsed(s_idx),
             true,
-            self.thrown(s_idx).is_some(),
+            self.loads.describes_thrown(s_idx as usize),
         )
     }
 
@@ -388,15 +388,13 @@ impl QuerySections for RoundSections<'_> {
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         let (query, report) = (&self.queries[q_idx], self.report);
-        writeln!(writer, "Results from round {}", self.round.number)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
         let query_title = self
             .query_titles
             .get(q_idx)
             .map_or(&b""[..], |title| title.as_ref());
-        write_blastp_query_header(
+        write_query_preamble(
             writer,
+            Some(super::SectionHeading::Round(self.round.number)),
             query_title,
             query.query_length,
             self.config.html.is_some(),
@@ -408,13 +406,14 @@ impl QuerySections for RoundSections<'_> {
             } else if !query.valid {
                 Self::invalid_foot(writer)?;
             } else {
-                write_blastp_query_footer_spacing(
+                write_query_footer(
                     writer,
-                    query.ungapped_karlin,
-                    report.gapped_karlin,
-                    report.gumbel,
-                    report.gapped,
-                    query.effective_search_space,
+                    &query.footer(
+                        report.ancillary.as_deref(),
+                        report.gapped_karlin,
+                        report.gumbel,
+                        report.gapped,
+                    ),
                     false,
                 )?;
             }
@@ -428,8 +427,10 @@ impl QuerySections for RoundSections<'_> {
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
                 false,
-                // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502).
-                None,
+                // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
+                // its `config.sort` sorts nothing; blast_formatter hands its own
+                // (blast_formatter.cpp:423-424).
+                self.config.sort_columns(query.query_length),
                 |s_idx| self.label(group, s_idx),
                 place,
                 self.html_rows(),
@@ -501,7 +502,7 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                self.parsed_subjects,
+                (self.parsed_subjects, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
             )
         })
@@ -514,13 +515,14 @@ impl QuerySections for RoundSections<'_> {
         q_idx: usize,
     ) -> io::Result<()> {
         let query = &self.queries[q_idx];
-        write_blastp_query_footer_spacing(
+        write_query_footer(
             writer,
-            query.ungapped_karlin,
-            self.report.gapped_karlin,
-            self.report.gumbel,
-            self.report.gapped,
-            query.effective_search_space,
+            &query.footer(
+                self.report.ancillary.as_deref(),
+                self.report.gapped_karlin,
+                self.report.gumbel,
+                self.report.gapped,
+            ),
             false,
         )
     }

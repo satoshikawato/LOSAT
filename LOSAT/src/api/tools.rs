@@ -288,8 +288,10 @@ pub(crate) enum MakeblastdbCall {
     WebRun,
     /// A check of the words of a tool run (`losat_web2_validate`): `WebRun` up to where `Run`
     /// would begin, which it does not run, and which opens no file: the file of `-logfile`, where
-    /// the run opens one, is in memory (`RunFiles::log_target`), and where the run's diagnostics
-    /// stay on the standard error (a folder, a name in a missing folder) they stay there.
+    /// the run opens one, is a file of the run's table (`RunFiles::log_target`), which the
+    /// caller's receiver gets when the run's files end (`RunFiles::end`), and where the run's
+    /// diagnostics stay on the standard error (a folder, a name in a missing folder) they stay
+    /// there.
     WebCheck,
 }
 
@@ -299,9 +301,6 @@ pub(crate) struct MakeblastdbEnd {
     pub(crate) status: i32,
     /// The library's result: `Ok` for the exit status 0.
     pub(crate) result: Result<(), Error>,
-    /// What a check (`MakeblastdbCall::WebCheck`) wrote where the command line writes the file of
-    /// `-logfile`; empty for a run, whose file is on the disk.
-    pub(crate) log: Vec<u8>,
 }
 
 /// makeblastdb with the words `argv` (after the program's name), as the command line runs them
@@ -327,7 +326,7 @@ pub(crate) fn makeblastdb_call(
     call: MakeblastdbCall,
     files: &RunFiles,
 ) -> MakeblastdbEnd {
-    let mut recorded = Recorded {
+    let recorded = Recorded {
         writer: diagnostics,
         bytes: Vec::new(),
     };
@@ -336,11 +335,11 @@ pub(crate) fn makeblastdb_call(
     // before the run's next bytes (`PendingStdout`).
     let opened_files = OpenFiles::new(files);
     let pending = Arc::new(Mutex::new(Vec::new()));
-    // NCBI's application start (`cli::main_entry`): the usage report's messages, the `-logfile`
-    // file, the versions (`ncbi_version::print`, line RG item E3), then the configuration load.
+    // NCBI's application start (`cli::main_entry`): the `-logfile` file, the versions
+    // (`ncbi_version::print`, line RG item E3), then the configuration load.
     let start = ApplicationStart::of_process("makeblastdb", argv);
     let name = log_file(argv);
-    let opened = super::start::open_logged(start, &mut recorded, |start| {
+    let opened = super::start::open_logged(start, |start| {
         if let Some(reason) = name
             .filter(|name| special_log_target(Some(name)).is_none())
             .and_then(|name| files.refused_log_output(name))
@@ -348,14 +347,18 @@ pub(crate) fn makeblastdb_call(
             return Err(reason);
         }
         match call {
-            MakeblastdbCall::WebCheck => files.log_target_for(argv, start, name),
+            MakeblastdbCall::WebCheck => files.log_target_for(
+                argv,
+                crate::report::log_inputs::Supplied::default(),
+                start,
+                name,
+            ),
             MakeblastdbCall::Library | MakeblastdbCall::WebRun => {
                 match opened_files.log_target_for(argv, start, name)? {
-                    ToolLog::Target(target) => Ok((target, None)),
-                    ToolLog::Stdout => Ok((
-                        DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(pending.clone())))),
-                        None,
-                    )),
+                    ToolLog::Target(target) => Ok(target),
+                    ToolLog::Stdout => Ok(DiagTarget::Stream(Mutex::new(Box::new(PendingWriter(
+                        pending.clone(),
+                    ))))),
                 }
             }
         }
@@ -363,11 +366,12 @@ pub(crate) fn makeblastdb_call(
     let mut opened = match opened {
         Ok(opened) => opened,
         Err(error) => {
+            drop(opened_files);
+            let _ = files.end();
             return MakeblastdbEnd {
                 status: 1,
                 result: Err(refused(recorded, error.message())),
-                log: Vec::new(),
-            }
+            };
         }
     };
     let mut output = PendingStdout {
@@ -383,17 +387,12 @@ pub(crate) fn makeblastdb_call(
         (call, &opened_files),
     );
     let _ = output.write_pending();
-    let log = match opened.target {
-        DiagTarget::Memory(bytes) => bytes
-            .into_inner()
-            .unwrap_or_else(std::sync::PoisonError::into_inner),
-        _ => Vec::new(),
-    };
-    MakeblastdbEnd {
-        status,
-        result,
-        log,
-    }
+    drop(opened);
+    drop(opened_files);
+    // A receiver gets the run's files (or their ends) when the run ends (`RunFiles::end`), as
+    // `ncbi_app::run_app` does.
+    let _ = files.end();
+    MakeblastdbEnd { status, result }
 }
 
 /// What the start of a makeblastdb run writes to the file of `-logfile` where that file is the

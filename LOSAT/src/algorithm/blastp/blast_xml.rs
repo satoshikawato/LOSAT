@@ -60,6 +60,9 @@ pub(crate) struct BlastpXml<'a> {
     /// psiblast's PSSM query of the molecule `other` (`PsiSearch::query_other_coding`): the
     /// first `Hsp`'s rows throw (`report::tabular::query_sequence_exception`).
     pub query_other_coding: Option<i32>,
+    /// Override for the query title in `Iteration_message` (`PsiSearch::warning_title`: e.g. empty
+    /// for deltablast's CDD PSSM whose query Bioseq has no title).
+    pub warning_title: Option<&'a [u8]>,
     /// Under `-parse_deflines`, the run's scopes of the call's queries: how NCBI shows each
     /// query's result (`query_batch::QueryScopesFrom::xml_show`).
     pub query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'a>>,
@@ -99,11 +102,12 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
                 .any(|hsp_list| !hsp_list.hsps.is_empty())
         })
     };
-    let texts = names::query_texts(
+    let texts = names::query_texts_with_warning_title(
         program,
         &xml.queries.records[..reports],
         true,
         &xml.messages,
+        xml.warning_title,
         has_hits,
         |q_idx| {
             crate::blastinput::query_batch::names_unshown_in(
@@ -229,8 +233,7 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
                             .get(next_row)
                             .context("BLASTP report rows do not cover the hit list")?;
                         next_row += 1;
-                        let identities =
-                            read_num_ident(row.seqalign_num_ident as i64, xml.program_type);
+                        let identities = read_num_ident(row.seqalign_num_ident, xml.program_type);
                         if hsps.unaligned([XmlHsp::unaligned(
                             hsp.raw_score,
                             hsp.bit_score,
@@ -242,14 +245,16 @@ pub(crate) fn write_blastp_xml<W: StructuredXml>(
                         let (Some(qrow), Some(srow)) = (&row.query_seq, &row.subject_seq) else {
                             bail!("unimplemented BLASTP report alignment for final HSP");
                         };
+                        // The Seq-align's ends (`BlastpHsp::seqalign_ends`).
+                        let (q_end, s_end) = hsp.seqalign_ends();
                         hsps.hsp(&XmlHsp {
                             score: hsp.raw_score,
                             bit_score: hsp.bit_score,
                             evalue: seqalign_evalue_read(hsp.e_value),
                             query_from: hsp.q_start as i32,
-                            query_to: hsp.q_end as i32,
+                            query_to: q_end as i32,
                             hit_from: hsp.s_start as i32,
-                            hit_to: hsp.s_end as i32,
+                            hit_to: s_end as i32,
                             query_frame: 0,
                             hit_frame: 0,
                             qrow: qrow.as_bytes(),

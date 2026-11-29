@@ -37,7 +37,6 @@ use crate::report::tabular::{
 };
 use crate::utils::genetic_code::GeneticCode;
 
-const PROGRAM: &str = "TBLASTX";
 /// The `# TBLASTX 2.17.0+` line of outfmt 7 (`NStr::ToUpper` of `m_Program`, a space and `version`).
 const PROGRAM_VERSION: &str = concat!("TBLASTX ", crate::wording::report_version!());
 
@@ -65,15 +64,16 @@ pub(crate) fn reads_letters(fields: &[TabularField]) -> bool {
         .any(|field| ROW_FIELDS.contains(field) || COUNTS_BLOCK.contains(field))
 }
 
-/// Writes outfmt 20's line of the field names and its formatter's warning
-/// (`common::tabular::write_tabular_prolog`); nothing for the other kinds.
+/// Writes outfmt 20's line of the field names on `sink` and its formatter's warning
+/// (`common::tabular::write_tabular_prolog`), before the search
+/// (`blast_engine::run_impl::write_pairwise_prologs`); nothing for the other kinds.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:348-357
 pub(super) fn write_tabular_prolog(
     spec: &TabularSpec,
     taxdb_found: bool,
     app: &str,
-    writer: &mut dyn Write,
+    sink: &mut crate::api::local_blast::OutputSink<'_>,
     diagnostics: &mut dyn Write,
 ) -> Result<()> {
     crate::algorithm::common::tabular::write_tabular_prolog(
@@ -81,8 +81,7 @@ pub(super) fn write_tabular_prolog(
         taxdb_found,
         crate::blastinput::app::Program::Tblastx,
         app,
-        PROGRAM_VERSION,
-        writer,
+        sink,
         diagnostics,
     )
 }
@@ -117,6 +116,8 @@ pub(super) fn write_tblastx_tabular(
 ) -> Result<()> {
     let (spec, run, hits) = (tab.spec, tab.run, tab.hits);
     let args = run.args;
+    // The name in LOSAT's refusals: the running application's.
+    let program = args.app().name();
     let needs = spec.needs();
     let taxdb_found = args.tabular_taxdb.unwrap_or(false);
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
@@ -196,7 +197,7 @@ pub(super) fn write_tblastx_tabular(
             run.subjects,
             false,
             names,
-            PROGRAM,
+            program,
             args.app().ncbi_name(),
             &queries,
             writer,
@@ -214,7 +215,7 @@ pub(super) fn write_tblastx_tabular(
                     hsp.hit.q_idx as usize,
                     hsp.hit.s_idx as usize,
                     spec,
-                    PROGRAM,
+                    program,
                 )?;
             }
         }
@@ -246,24 +247,8 @@ pub(super) fn write_tblastx_tabular(
         }
         Ok(())
     };
-    // Outfmt 20's line and its formatter's warning, before the first query's warnings (NCBI's
-    // `PrintProlog` comes before it reads the first query batch); the custom reports are written
-    // in one call (`report_stream`), so this is the run's first.
-    // (`write_tblastx_outputs` gives the diagnostics wherever the warning is written.)
-    if run.queries_before == 0 {
-        let mut no_diagnostics = std::io::sink();
-        let diagnostics: &mut dyn Write = match warnings.as_deref_mut() {
-            Some(warnings) => &mut *warnings.sink,
-            None => &mut no_diagnostics,
-        };
-        write_tabular_prolog(
-            spec,
-            taxdb_found,
-            args.app().ncbi_name(),
-            writer,
-            diagnostics,
-        )?;
-    }
+    // (Outfmt 20's line and its formatter's warning came before the search,
+    // `write_tabular_prolog`.)
     // The HSPs of each query in report order, numbered by their place in the final list (the
     // HSP numbers of the format observer, `report::write_tabular`).
     let mut by_query: Vec<Vec<HspIndex>> = vec![Vec::new(); run.queries.len()];
@@ -325,7 +310,7 @@ pub(super) fn write_tblastx_tabular(
             let group = &query_hits[first..end];
             first = end;
             let s_idx = s_idx as usize;
-            let values = subjects.values_for(q_idx, s_idx, spec, PROGRAM)?;
+            let values = subjects.values_for(q_idx, s_idx, spec, program)?;
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2969-2985
             // The HSPs of one subject are one group of `InsertSubjectScores` (consecutive
             // Seq-aligns of one subject); their query intervals in nucleotides (the Std-seg's
@@ -349,7 +334,7 @@ pub(super) fn write_tblastx_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(subjects.values_for(q_idx, kept, spec, PROGRAM)?)
+                    Some(subjects.values_for(q_idx, kept, spec, program)?)
                 }
                 _ => None,
             };
@@ -515,7 +500,7 @@ pub(super) fn write_tblastx_tabular(
                         &buf,
                         stop,
                         subjects.stopped_subject(stop.subject, stop.lineless),
-                        PROGRAM,
+                        program,
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();

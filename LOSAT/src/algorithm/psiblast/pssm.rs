@@ -326,9 +326,121 @@ impl<'a> PssmAlignment<'a> {
     /// takes letters (`x_GetSubjectSequence`'s `CSeqVector` of that range, cited at `input_msa`):
     /// the end of the range; a shorter one throws, and the read gets none. The one rule of
     /// `input_msa` and of LOSAT's refusal of a read held by another sequence
-    /// (`ListedTitles::check_pssm_holds` of BLASTP; review 5 of line DBID pfoff-4, H1).
+    /// (`ListedTitles::pssm_holds` of BLASTP; review 5 of line DBID pfoff-4, H1).
     pub(crate) fn subject_end(&self) -> usize {
         self.s_start + subject_span(self)
+    }
+}
+
+/// One query's Seq-aligns as the PSSM reads them ([`PssmAlignment`], in their order), kept apart
+/// from the hit lists: psiblast makes a round's PSSMs after the round's reports, where NCBI reads
+/// the subjects' letters for them (`ComputePssmForNextIteration`, cited at
+/// `blast_engine::report_prep::report_values`), from the Seq-aligns before the formatter's cut,
+/// which the reports' hit lists no longer hold by then. Only what `input_msa` reads is kept: each
+/// included Seq-align, and of the others the last one before an included one, by its subject alone
+/// (whether the included one opens a row of the multiple alignment); one flat list of the
+/// operations, of exact size (review 1 of line DBID hr-3, M1). The call drops it once its PSSMs
+/// are made.
+#[derive(Default)]
+pub(crate) struct PssmSeqAligns {
+    kept: Vec<KeptAlignment>,
+    ops: Vec<GapEditOp>,
+    /// Whether the query has a Seq-align (a query without one makes no PSSM).
+    any: bool,
+}
+
+/// A [`PssmAlignment`] of [`PssmSeqAligns`]: its operations are `ops[start..end]` of the list
+/// (`None` for an ungapped one, and for one that is not included, of which only the subject and
+/// the E-value are kept).
+struct KeptAlignment {
+    subject: u32,
+    e_value: f64,
+    q_start: usize,
+    s_start: usize,
+    q_length: usize,
+    ops: Option<(u32, u32)>,
+}
+
+impl PssmSeqAligns {
+    /// The Seq-aligns `alignments`, in their order, of which the PSSM includes those whose
+    /// E-value is below `inclusion_ethresh` (`input_msa`'s rule).
+    pub(crate) fn of<'a, I>(alignments: I, inclusion_ethresh: f64) -> Self
+    where
+        I: IntoIterator<Item = PssmAlignment<'a>>,
+        I::IntoIter: Clone,
+    {
+        let alignments = alignments.into_iter();
+        let included = |alignment: &PssmAlignment<'_>| {
+            seqalign_pssm_evalue(alignment.e_value) < inclusion_ethresh
+        };
+        // The sizes first, so that each list is allocated once, exactly.
+        let (mut kept, mut ops, mut before, mut any) = (0usize, 0usize, false, false);
+        for alignment in alignments.clone() {
+            any = true;
+            if included(&alignment) {
+                kept += 1 + usize::from(before);
+                ops += alignment.ops.map_or(0, <[GapEditOp]>::len);
+                before = false;
+            } else {
+                before = true;
+            }
+        }
+        let mut aligns = Self {
+            kept: Vec::with_capacity(kept),
+            ops: Vec::with_capacity(ops),
+            any,
+        };
+        let mut before = None;
+        for alignment in alignments {
+            if !included(&alignment) {
+                before = Some(KeptAlignment {
+                    subject: alignment.subject,
+                    e_value: alignment.e_value,
+                    q_start: 0,
+                    s_start: 0,
+                    q_length: 0,
+                    ops: None,
+                });
+                continue;
+            }
+            aligns.kept.extend(before.take());
+            let ops = alignment.ops.map(|ops| {
+                let start = aligns.ops.len() as u32;
+                aligns.ops.extend_from_slice(ops);
+                (start, aligns.ops.len() as u32)
+            });
+            aligns.kept.push(KeptAlignment {
+                subject: alignment.subject,
+                e_value: alignment.e_value,
+                q_start: alignment.q_start,
+                s_start: alignment.s_start,
+                q_length: alignment.q_length,
+                ops,
+            });
+        }
+        aligns
+    }
+
+    /// The Seq-aligns, in their order.
+    pub(crate) fn alignments(&self) -> Vec<PssmAlignment<'_>> {
+        self.kept
+            .iter()
+            .map(|kept| PssmAlignment {
+                subject: kept.subject,
+                e_value: kept.e_value,
+                q_start: kept.q_start,
+                s_start: kept.s_start,
+                q_length: kept.q_length,
+                ops: kept
+                    .ops
+                    .map(|(start, end)| &self.ops[start as usize..end as usize]),
+            })
+            .collect()
+    }
+
+    /// Whether there is no Seq-align (a query without alignments makes no PSSM).
+    pub(crate) fn is_empty(&self) -> bool {
+        !self.any
     }
 }
 
@@ -469,7 +581,7 @@ pub(crate) fn query_pssm(
         ));
     }
     let pssm =
-        psi::create_pssm_with_diagnostics(&msa, request.pseudocount, &sbp, request.diagnostics())
+        psi::create_pssm_with_diagnostics(msa, request.pseudocount, &sbp, request.diagnostics())
             .map_err(|error| crate::blastinput::app::engine_error(error_code_to_string(error)))?;
     let object = (request.asn_path.is_some() || archive).then(|| {
         std::sync::Arc::new(pssm_with_parameters(

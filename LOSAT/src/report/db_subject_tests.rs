@@ -1572,7 +1572,7 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
         assert!(read(&subject.clone().found_instead(Some(found))).is_err());
     }
     // Another holder besides what the lookup gives is the walk's (`ListedTitles::
-    // check_pssm_holds` of BLASTP): a sequence loaded before whose definition line holds the
+    // pssm_holds` of BLASTP): a sequence loaded before whose definition line holds the
     // Seq-align id gives its blob for the subject's load, refused with its words.
     let holder = sequence(vec![gb("AAA00006", 1), gb("AAA00001", 0)], 6);
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
@@ -4020,7 +4020,7 @@ fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches
         .in_database(DbSequence::of_unrestricted(1));
     // Sequence 2 (`pdb|1CCC|A`) resolves to nothing alone, while sequence 3 (`pdb|1DDD|A` ^A
     // `pdb|1CCC|A`) may register it first -> `ShownBy::Order`, and `1CCC|A` must NOT be cached
-    // as `Resolved::Nothing` so a later load sees sequence 3 in `m_Ids`.
+    // as `Resolved::Nothing`: NCBI's scope keeps nothing or sequence 3 for it, as the order fell.
     let s2 = sequence(vec![pdb("1CCC", "A")], 2).found_instead(Some(FoundInstead::Sequence(
         DbSequence::of_unrestricted(99),
     )));
@@ -4034,8 +4034,12 @@ fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches
     assert_eq!(answers[&1], HitLoad::Loaded);
     assert_eq!(answers[&2], shown(Some(3), ShownBy::Order));
     assert_eq!(answers[&3], HitLoad::Loaded);
-    // `s2` was NOT cached as `Resolved::Nothing`; a later load sees `s3` in `m_Ids`.
-    assert_eq!(walk.load(&s2), shown_at(3, ShownBy::Holder, 1));
+    // `s2` was NOT cached as `Resolved::Nothing`; a later load gets nothing or `s3` (line DBID
+    // hr-3: `ShownBy::Holder` would name a sequence that NCBI gives).
+    assert_eq!(walk.load(&s2), shown(Some(3), ShownBy::Order));
+    // `s0` resolved to its own record alone and was NOT cached as its own: NCBI's scope keeps
+    // its own record or sequence 1 for it, as the order fell.
+    assert_eq!(walk.load(&s0), shown(Some(1), ShownBy::Order));
 
     // A later batch of 1,100 fresh unpacked PDB ids evicts batch 0 from `m_Ids` and prunes
     // `blobs` / `scope_handles` on `enter(Some(1))`.
@@ -4273,6 +4277,149 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
     assert_long_id(&nucl_source_throwing, false, "BLASTN");
 }
 
+#[test]
+fn a_held_read_registers_its_holder_again_for_the_later_calls_of_the_run() {
+    // Review 1 of line DBID hr-3, H1 (probe family `xy`): H holds S's Seq-align id and Z's, Y holds
+    // Z's; H, then Y are loaded by calls of their own, so the loader's `m_Ids` gives Y for Z's id.
+    // A later call's read of S (whose lookup fails) gives H by `m_Ids`: H's new blob (by S's
+    // handle) registers H's lines again, so a read of Z in the call after gives H, not Y.
+    let failure = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let h = lines(vec![
+        vec![gb("HHH00001", 1)],
+        vec![gb("SSS00001", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(DbSequence::of_unrestricted(0));
+    let y = lines(vec![vec![gb("YYY00001", 1)], vec![gb("ZZZ00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let s = sequence(vec![gb("SSS00001", 1)], 2).found_instead(failure());
+    let z = sequence(vec![gb("ZZZ00001", 1)], 3);
+    for kept in [true, false] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        let note = |batch: usize, subjects: &[&ParsedSubject], held: &[&HeldLoad]| {
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, subjects.iter().copied(), held)
+        };
+        note(0, &[&h], &[]);
+        note(1, &[&y], &[]);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
+        walk.enter(Some(2));
+        assert_eq!(walk.read(&s), shown_at(0, ShownBy::Holder, 1));
+        let held = walk.take_held();
+        assert_eq!(held.len(), 1);
+        assert!(held[0].blob.is_some());
+        note(
+            2,
+            &[&s],
+            &if kept {
+                held.iter().collect()
+            } else {
+                Vec::new()
+            },
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(3), false), Some(false));
+        walk.enter(Some(3));
+        // Z's id is H's third line and Y's second.
+        let (want, line) = if kept { (0, 2) } else { (1, 1) };
+        assert_eq!(
+            walk.read(&z),
+            shown_at(want, ShownBy::Holder, line),
+            "kept {kept}"
+        );
+    }
+}
+
+#[test]
+fn a_read_that_the_places_give_the_subject_itself_takes_its_letters_where_the_lookup_does_not() {
+    // Review 1 of line DBID hr-3, M3: T's Seq-align id is on S's second line, and T's lookup gives
+    // S; S's own lookup gives another record O. T's load registers S's lines, so a later read of
+    // S's id in another call gets S by `m_Ids`, not the lookup's O: its letters are S's.
+    let o_keys = lines(vec![vec![gb("OOO00001", 1)], vec![gb("SSS00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(9));
+    let s_lines = vec![vec![gb("SSS00001", 1)], vec![gb("TTT00001", 1)]];
+    let s = lines(s_lines.clone())
+        .in_database(DbSequence::of_unrestricted(2))
+        .found_instead(Some(FoundInstead::Sequence(DbSequence::of_unrestricted(9))))
+        .lookup_gives(Some(DbSequence::of_unrestricted(9)));
+    assert!(o_keys.lookup_gives_other_than(DbSequence::of_unrestricted(2)));
+    assert!(s.lookup_gives_other_than(DbSequence::of_unrestricted(2)));
+    assert!(!s.lookup_gives_other_than(DbSequence::of_unrestricted(9)));
+    // A subject whose lookup gives itself: its own record is the lookup's.
+    let own = sequence(vec![gb("UUU00001", 1)], 4);
+    assert!(!own.lookup_gives_other_than(DbSequence::of_unrestricted(4)));
+    // S's own blob in the run's record (as T's load by its id would load it): `m_Ids` gives S for
+    // S's id, the subject's own record, which the lookup does not give.
+    let s_as_loaded = lines(s_lines).in_database(DbSequence::of_unrestricted(2));
+    let before = recorded(0, &[&s_as_loaded], Some(1), false);
+    let mut walk = ScopeWalk::new(before, Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), shown_at(2, ShownBy::Holder, 0));
+    let held = walk.take_held();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].sequence, DbSequence::of_unrestricted(2));
+    // A report's load of the same (`ScopeWalk::load`) writes the subject itself.
+    let before = recorded(0, &[&s_as_loaded], Some(1), false);
+    let mut walk = ScopeWalk::new(before, Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&s), HitLoad::Loaded);
+}
+
+#[test]
+fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
+    // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O
+    // holds S's Seq-align id; S's second line holds T's id (T's lookup gives S, S's gives O). The
+    // first round of query 1 prefetches T and O: which of their blobs registers S's id last,
+    // LOSAT's record does not order. Its second round finds T's, S's and O's ids in the scope of
+    // the query, so the loader's `m_Ids` keeps what it held: query 2's read of S is not the
+    // lookup's O (NCBI gives S's letters), but a load whose order LOSAT does not know.
+    let seq = DbSequence::of_unrestricted;
+    let o = lines(vec![vec![gb("OOO00001", 1)]]).in_database(seq(0));
+    let s_lines = lines(vec![vec![gb("OOO00001", 1)], vec![gb("TTT00001", 1)]]);
+    let s_keys = s_lines.shown_keys(&s_lines.set, seq(1));
+    let o_keys = s_lines.shown_keys(&o.set, seq(0));
+    let s = s_lines
+        .clone()
+        .in_database(seq(1))
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(seq(0))),
+            gives: Some(seq(0)),
+            gives_keys: Some(o_keys),
+            ..Default::default()
+        });
+    let t = lines(vec![vec![gb("TTT00001", 1)]])
+        .in_database(seq(2))
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(seq(1))),
+            gives: Some(seq(1)),
+            gives_keys: Some(s_keys),
+            ..Default::default()
+        });
+    let mut record = ScopeRecord::default();
+    record.set_keeps_scope(Some(false));
+    let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+    shared.write().unwrap().note_with(0, [&t, &o], &[]);
+    shared.write().unwrap().note_with(0, [&t, &s, &o], &[]);
+    let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), shown(None, ShownBy::Order));
+    // A query whose own batch noted S alone: the lookup's O, as NCBI gives it.
+    let mut record = ScopeRecord::default();
+    record.set_keeps_scope(Some(false));
+    let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+    shared.write().unwrap().note_with(0, [&s], &[]);
+    let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), HitLoad::Loaded);
+}
+
 // Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`, seqdbvol.cpp
 // 1305-1470): where the loads of a subject's Seq-align id give another database sequence, the
 // record writers write that sequence's Bioseq, loaded by one of its definition lines (the
@@ -4500,7 +4647,7 @@ fn each_batch_of_the_record_registers_after_the_batches_before() {
 
 // Re-review of line RG series D's D-SO-5, M1 (D-SO-10): three sequences of one note hold the
 // subject's Seq-align id, and the subject's own may have registered it last. The checks that
-// decide by the holder (`common::database::check_prefetched_parsed`, `check_pssm_holds` of
+// decide by the holder (`common::database::check_prefetched_parsed`, `pssm_holds` of
 // BLASTP) see no holder, as before the words named another sequence, so they refuse the subject
 // whichever of the others NCBI's order gives; the refusal names one of them. A later load of the
 // handle (the scope's cache) gives the same.

@@ -84,10 +84,13 @@ fn run_lines(
 #[test]
 fn end_keeps_a_tail_shorter_than_the_buffer_and_drops_a_full_one() {
     // Pending bytes shorter than the buffer stay in it after the first flush fails, and the last
-    // flush fails again: exit 120 after two writes.
+    // flush fails again: exit 120 after two writes, then the two closes write them once each.
     let mut device = Device::new(&[], Step::Fail(ENOSPC));
     let (status, err) = run_lines(&mut device, false, 4096, 1, 4095, Ok(0));
-    assert_eq!((status, device.calls.clone()), (120, vec![4095, 4095]));
+    assert_eq!(
+        (status, device.calls.clone()),
+        (120, vec![4095, 4095, 4095, 4095])
+    );
     assert!(err.starts_with("Exception ignored on flushing sys.stdout:\nOSError: [Errno 28] "));
     // A buffer's worth or more goes to the device directly and is lost with the first flush:
     // the run's own status, one write.
@@ -113,22 +116,22 @@ fn end_keeps_a_tail_shorter_than_the_buffer_and_drops_a_full_one() {
 fn partial_write_keeps_the_tail_and_fails_at_the_next_hand_on() {
     // 82 lines of 100 bytes reach the text layer's 8 KiB with the 82nd line's text (8199 bytes;
     // its `\n` stays pending). The device takes 5000 of them and then refuses (a file's size
-    // limit): the 3199 left are held and the run goes on; the ends flush 3200.
+    // limit): the 3199 left are held and the run goes on; the ends and the closes flush 3200.
     let mut device = Device::new(&[Step::Take(5000)], Step::Fail(EFBIG));
     let (status, err) = run_lines(&mut device, false, 4096, 82, 100, Ok(0));
     assert_eq!(
         (status, device.calls.clone()),
-        (120, vec![8199, 3200, 3200])
+        (120, vec![8199, 3200, 3200, 3200, 3200])
     );
     assert_eq!(device.took.len(), 5000);
     assert!(err.starts_with("Exception ignored on flushing sys.stdout:\nOSError: [Errno 27] "));
     // The next 8200 bytes first flush the held 3199, which fails: the line's write fails, the
-    // run stops there, and both ends' flushes fail on the same held bytes.
+    // run stops there, and both ends' flushes and both closes fail on the same held bytes.
     let mut device = Device::new(&[Step::Take(5000)], Step::Fail(EFBIG));
     let (status, err) = run_lines(&mut device, false, 4096, 164, 100, Ok(0));
     assert_eq!(
         (status, device.calls.clone()),
-        (120, vec![8199, 3199, 3199, 3199])
+        (120, vec![8199, 3199, 3199, 3199, 3199, 3199])
     );
     assert!(err.starts_with("Error: failed to write output: "));
     assert!(err.contains("\nException ignored on flushing sys.stdout:\n"));
@@ -167,22 +170,26 @@ fn a_terminal_hands_on_each_line_end_and_keeps_bytes_whose_flush_failed() {
     assert_eq!(device.calls, vec![3, 1, 3]);
     assert_eq!(device.took, b"a\rb\ncd\n");
     // A failed flush of a line keeps it in the buffer: the run stops with the write's failure,
-    // and the last flush fails again (exit 120).
+    // and the last flush and the two closes fail again (exit 120).
     let mut device = Device::new(&[], Step::Fail(5));
     let (status, err) = run_lines(&mut device, true, 1024, 3, 10, Ok(0));
-    assert_eq!((status, device.calls.clone()), (120, vec![10, 10, 10]));
+    assert_eq!(
+        (status, device.calls.clone()),
+        (120, vec![10, 10, 10, 10, 10])
+    );
     assert!(err.starts_with("Error: failed to write output: "));
 }
 
 #[test]
 fn a_device_that_would_block_leaves_what_fits_in_the_buffer() {
     // The device takes 4096 bytes of a hand-on of 8199 and then would block: the buffer holds
-    // 4096 of the 4103 left and the write fails with `BlockingIOError`.
+    // 4096 of the 4103 left and the write fails with `BlockingIOError`; the two ends and the two
+    // closes try the 4096 again (NCBI's script on an `O_NONBLOCK` pipe: the same six writes).
     let mut device = Device::new(&[Step::Take(4096)], Step::Block);
     let (status, err) = run_lines(&mut device, false, 4096, 82, 100, Ok(0));
     assert_eq!(
         (status, device.calls.clone()),
-        (120, vec![8199, 4103, 4096, 4096])
+        (120, vec![8199, 4103, 4096, 4096, 4096, 4096])
     );
     assert!(err.starts_with("Error: failed to write output: "));
     assert!(err.contains("\nException ignored on flushing sys.stdout:\nBlockingIOError: "));

@@ -16,8 +16,10 @@
 //! The interpreter ends every run the same way, whether the script returns, calls `sys.exit` or
 //! raises: it flushes standard output and ignores a failure, prints the traceback if there is one,
 //! and flushes again as it finalizes, where a failure prints `Exception ignored on flushing
-//! sys.stdout:` with the error and makes the exit status `120` (observed from NCBI BLAST+ 2.17.0's
-//! script under Python 3.13.3, item RG-KB 9a-3).
+//! sys.stdout:` with the error and makes the exit status `120`. It then closes standard output: the
+//! text layer's close flushes the buffer and the buffer's close flushes it once more, both silent
+//! (observed from NCBI BLAST+ 2.17.0's script under Python 3.13.3, item RG-KB 9a-3: two more
+//! writes of the held bytes after the message).
 
 use std::io::Write;
 
@@ -105,7 +107,8 @@ impl<'a> PyStdout<'a> {
 
     /// Ends the run as the interpreter does (module documentation) and returns the exit status:
     /// `outcome`'s status, or `1` after writing its failure (LOSAT's line where Python prints a
-    /// traceback) to `err`, or `120` where the last flush fails.
+    /// traceback) to `err`, or `120` where the last flush fails (two silent flushes follow, the
+    /// closes of the two layers).
     pub(crate) fn end(&mut self, outcome: Result<i32, String>, err: &mut dyn Write) -> i32 {
         let _ = self.flush();
         let status = match outcome {
@@ -125,6 +128,9 @@ impl<'a> PyStdout<'a> {
                     format_py_os_error(&e)
                 );
                 let _ = err.flush();
+                // The close of each layer flushes the held bytes again and ignores a failure.
+                let _ = self.flush_buffer();
+                let _ = self.flush_buffer();
                 120
             }
         }

@@ -96,3 +96,44 @@ fn unsure_name_matches_add_both_outcomes() {
         vec![Some(1)]
     );
 }
+
+/// A `seg` ext whose piece is points of three points: the reader keeps the points as numbers of
+/// their own, and the sequence map gets one reference of length 1 for each point, in order, after
+/// the interval (`CSeqMap` adds each point); points without any point give no reference the
+/// walks step into.
+///
+/// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1328-1336
+#[test]
+fn packed_points_make_one_reference_each() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let text = "Seq-inst ::= { repr seg, mol aa, length 6, ext seg { int { from 2, to 4, id \
+                local str \"a\" }, packed-pnt { strand minus, id local str \"b\", points { 9, \
+                3, 7 } }, packed-pnt { id local str \"c\", points { } } } }";
+    let (inst, posts) = read_document(text.as_bytes(), named::SEQ_INST, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let inst = inst.unwrap();
+    let mut index = TseFeatureIndex::default();
+    index.record_bioseq(0, Some(6), &inst);
+    let pieces: Vec<(u64, Option<u64>, bool, bool)> = index.map_pieces[&0]
+        .iter()
+        .map(|p| (p.start, p.len, p.minus, p.empty))
+        .collect();
+    assert_eq!(
+        pieces,
+        [
+            (2, Some(3), false, false),
+            (9, Some(1), true, false),
+            (3, Some(1), true, false),
+            (7, Some(1), true, false),
+            (0, Some(0), false, true),
+        ]
+    );
+    let map = &index.map_pieces[&0];
+    assert!(map[1..4].iter().all(|p| p.id == map[1].id) && map[1].id != map[0].id);
+    let Some(SegExt::Seg(ids)) = index.seg_ext.get(&0) else {
+        panic!("a seg ext");
+    };
+    // Every Seq-id but that of points without any point.
+    assert_eq!(ids.len(), 2);
+}

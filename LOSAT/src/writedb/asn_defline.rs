@@ -574,15 +574,17 @@ enum SegExt {
 /// empty (`empty` location, an interval that ends before it starts, points without any point),
 /// which is also a sequence map segment the walks never step into; whether it is points without
 /// any point (no entry in `CHandleRangeMap`); its strand and its start and length (`None` for
-/// `whole`).
+/// `whole`); for points with at least one point, the `points` of the `Packed-seqpnt` (its start
+/// and length are then those of the first point), of which `CSeqMap` makes one reference each.
 #[derive(Clone, Copy)]
-struct LocSeg {
+struct LocSeg<'a> {
     whole: bool,
     empty: bool,
     no_points: bool,
     minus: bool,
     start: u64,
     len: Option<u64>,
+    points: Option<&'a Value>,
 }
 
 /// A text Seq-id that is not packed in the sequence map of the Bioseq `bio`, by its tree and
@@ -963,14 +965,27 @@ impl TseFeatureIndex {
             };
             for_each_loc_seq_id(loc, &mut |id, seg| {
                 let r = interner.intern(id);
-                map.push(MapPiece {
+                let piece = MapPiece {
                     id: r,
                     whole: seg.whole,
                     empty: seg.empty,
                     minus: seg.minus,
                     start: seg.start,
                     len: seg.len,
-                });
+                };
+                match seg.points {
+                    // `CSeqMap` makes a reference of length 1 for each point of points.
+                    // NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1328-1336
+                    Some(points) => {
+                        for_each_packed_point(points, |pt| {
+                            map.push(MapPiece {
+                                start: pt.max(0) as u64,
+                                ..piece
+                            });
+                        });
+                    }
+                    None => map.push(piece),
+                }
                 if !seg.no_points {
                     ids.push(r);
                     if let Some(text) = unpacked_accession(id) {
@@ -3582,7 +3597,7 @@ fn loc_throws(loc: &Value) -> (bool, bool) {
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/handle_range_map.cpp:94-170
 /// NCBI reference (598d8ae6): c++/src/objmgr/seq_map.cpp:1286-1306,1383-1387
-fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, LocSeg)) {
+fn for_each_loc_seq_id<'a>(loc: &'a Value, f: &mut impl FnMut(&'a ParsedSeqId, LocSeg<'a>)) {
     let int_of = |v: &Value, idx: usize| match v.member(idx) {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
@@ -3605,12 +3620,13 @@ fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, LocSeg)) {
                         minus: false,
                         start: 0,
                         len: empty.then_some(0),
+                        points: None,
                     },
                 );
             }
             continue;
         }
-        let mut interval = |iv: &Value| {
+        let mut interval = |iv: &'a Value| {
             if let Some(Value::SeqId(sid)) = iv.member(member::seq_interval::ID.index()) {
                 let from = int_of(iv, member::seq_interval::FROM.index()).unwrap_or(0);
                 let to = int_of(iv, member::seq_interval::TO.index()).unwrap_or(0);
@@ -3623,6 +3639,7 @@ fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, LocSeg)) {
                         minus: minus_of(iv, member::seq_interval::STRAND.index()),
                         start: from.max(0) as u64,
                         len: Some(if to < from { 0 } else { (to - from + 1) as u64 }),
+                        points: None,
                     },
                 );
             }
@@ -3654,29 +3671,30 @@ fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, LocSeg)) {
                             start: int_of(pt, member::seq_point::POINT.index()).unwrap_or(0).max(0)
                                 as u64,
                             len: Some(1),
+                            points: None,
                         },
                     );
                 }
             }
         } else if c == member::seq_loc::PACKED_PNT.index() {
             if let Some(Value::SeqId(sid)) = inner.member(member::packed_seqpnt::ID.index()) {
-                let points = inner
-                    .member(member::packed_seqpnt::POINTS.index())
-                    .and_then(as_list)
-                    .unwrap_or_default();
-                let first = points.first().and_then(|p| match p {
-                    Value::Int(n) => Some((*n).max(0) as u64),
-                    _ => None,
+                let points = inner.member(member::packed_seqpnt::POINTS.index());
+                let mut first = None;
+                let count = points.map_or(0, |pts| {
+                    for_each_packed_point(pts, |pt| {
+                        first.get_or_insert(pt.max(0) as u64);
+                    })
                 });
                 f(
                     sid,
                     LocSeg {
                         whole: false,
-                        empty: points.is_empty(),
-                        no_points: points.is_empty(),
+                        empty: count == 0,
+                        no_points: count == 0,
                         minus: minus_of(inner, member::packed_seqpnt::STRAND.index()),
                         start: first.unwrap_or(0),
-                        len: Some(points.len() as u64),
+                        len: Some(u64::from(count > 0)),
+                        points: points.filter(|_| count > 0),
                     },
                 );
             }
@@ -3684,6 +3702,28 @@ fn for_each_loc_seq_id(loc: &Value, f: &mut impl FnMut(&ParsedSeqId, LocSeg)) {
             stack.extend(as_list(inner).unwrap_or_default().iter().rev());
         }
     }
+}
+
+/// Calls `f` with each point of the `points` of a `Packed-seqpnt`, in order, in whichever form
+/// the reader gave the SEQUENCE OF INTEGER (numbers in a list of their own, or `Int` values), and
+/// returns how many there are.
+fn for_each_packed_point(points: &Value, mut f: impl FnMut(i64)) -> usize {
+    let mut count = 0;
+    let mut each = |n: i64| {
+        count += 1;
+        f(n);
+    };
+    match points {
+        Value::List(items) => items.iter().for_each(|p| {
+            if let Value::Int(n) = p {
+                each(*n);
+            }
+        }),
+        Value::Ints(items) => items.iter().for_each(|&n| each(n)),
+        Value::Int4s(items) => items.iter().for_each(|&n| each(i64::from(n))),
+        _ => {}
+    }
+    count
 }
 
 /// The tree and upper-case accession of a text Seq-id whose handle is not packed and has an
@@ -3834,17 +3874,8 @@ fn visit_flat(
                 strand,
             });
         };
-        match inner.member(member::packed_seqpnt::POINTS.index()) {
-            Some(Value::List(items)) => {
-                for p in items {
-                    if let Value::Int(pt) = p {
-                        push(*pt as u64);
-                    }
-                }
-            }
-            Some(Value::Ints(items)) => items.iter().for_each(|&pt| push(pt as u64)),
-            Some(Value::Int4s(items)) => items.iter().for_each(|&pt| push(pt as u64)),
-            _ => {}
+        if let Some(points) = inner.member(member::packed_seqpnt::POINTS.index()) {
+            for_each_packed_point(points, |pt| push(pt as u64));
         }
         NodeStrand::Direct(strand)
     } else if choice == member::seq_loc::BOND.index() {
@@ -4290,7 +4321,7 @@ impl BioseqFeatureView<'_> {
                 pos: 0,
             });
             // NCBI reference (598d8ae6): c++/src/objmgr/seq_map_ci.cpp:462-470
-            if stack.len() % 64 == 0 && stack[..stack.len() - 1].iter().any(|f| f.bio == sub) {
+            if stack.len().is_multiple_of(64) && stack[..stack.len() - 1].iter().any(|f| f.bio == sub) {
                 return Err(Thrown::SelfReference);
             }
         }
@@ -4458,17 +4489,18 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
             return false;
         };
         let index = self.index;
-        if self.reached_unmapped(&reached, |b| index.biosrcs_by_bioseq.contains_key(&b)) {
+        let has_clone = |b: usize| {
+            index
+                .biosrcs_by_bioseq
+                .get(&b)
+                .is_some_and(|ids| ids.iter_ids().any(|si| index.biosrcs[si].has_clone))
+        };
+        // Only a source feature with a clone sub-source changes the answer, so the source
+        // features NCBI maps from the Bioseqs the walk reached matter only when one has one.
+        if self.reached_unmapped(&reached, has_clone) {
             return false;
         }
-        for bi in self.index.target_bioseqs(self.bio_idx) {
-            if let Some(ids) = self.index.biosrcs_by_bioseq.get(&bi) {
-                if ids.iter_ids().any(|si| self.index.biosrcs[si].has_clone) {
-                    return true;
-                }
-            }
-        }
-        false
+        index.target_bioseqs(self.bio_idx).into_iter().any(has_clone)
     }
 
     fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -4656,7 +4688,7 @@ impl DeflineFeatures for BioseqFeatureView<'_> {
         }
         let index = self.index;
         match index.seg_ext.get(&self.bio_idx)? {
-            SegExt::Other(name) if name.is_empty() => {
+            SegExt::Other("") => {
                 self.throw(Thrown::Unmodeled(SEG_EXT_UNSET));
                 return None;
             }

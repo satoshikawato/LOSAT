@@ -58,24 +58,20 @@ impl BlastpApp {
 
     /// The program's name in NCBI's messages (`Warning: [psiblast] ...`) and reports
     /// (`# PSIBLAST 2.17.0+` in upper case): its application's name
-    /// (`options::RequestKind::application`, the table of the names), except deltablast's: its
-    /// options handle is psiblast's (`request_kind`), its name its own. The archive and the search
-    /// strategy of deltablast, which LOSAT refuses, will need a `RequestKind` of their own
-    /// (item PS15b-3); until then `request_kind().application()` is not deltablast's name.
+    /// (`options::RequestKind::application`, the table of the names).
     pub fn ncbi_name(self) -> &'static str {
-        match self {
-            BlastpApp::Deltablast => "deltablast",
-            _ => self.request_kind().application(),
-        }
+        self.request_kind().application()
     }
 
     /// The program type of the app's Seq-aligns where BLASTP does not name it
-    /// (`RunRecord::program_type`): psiblast's (every round) and rpsblast's.
+    /// (`RunRecord::program_type`): psiblast's (every round), deltablast's (every round), and
+    /// rpsblast's.
     pub fn program_type(self) -> Option<crate::report::record::ProgramType> {
         use crate::report::record::ProgramType;
         match self {
             BlastpApp::Blastp => None,
-            BlastpApp::Psiblast | BlastpApp::Deltablast => Some(ProgramType::PsiBlast),
+            BlastpApp::Psiblast => Some(ProgramType::PsiBlast),
+            BlastpApp::Deltablast => Some(ProgramType::DeltaBlast),
             BlastpApp::Rpsblast => Some(ProgramType::RpsBlast),
         }
     }
@@ -85,7 +81,8 @@ impl BlastpApp {
         use crate::report::archive::options::RequestKind;
         match self {
             BlastpApp::Blastp => RequestKind::Blastp,
-            BlastpApp::Psiblast | BlastpApp::Deltablast => RequestKind::Psiblast,
+            BlastpApp::Psiblast => RequestKind::Psiblast,
+            BlastpApp::Deltablast => RequestKind::Deltablast,
             BlastpApp::Rpsblast => RequestKind::Rpsblast,
         }
     }
@@ -384,16 +381,6 @@ pub struct BlastpArgs {
     /// `-subject`, the call's (`api::run`, from its application start); `None` in LOSAT Web, which
     /// has no file system. Not a public option.
     pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
-    /// `SERIAL_VERIFY_DATA_WRITE` of the run's application settings when it changes what NCBI
-    /// writes (`ncbi_environment::WriteVerification`), set with the settings by the command line's
-    /// `run` and the library's entries; `-in_pssm`'s reader refuses a PSSM that the run would write
-    /// otherwise (`in_pssm::PssmReader::write_verification`). Not a public option.
-    pub write_verification: Option<crate::blastinput::ncbi_environment::WriteVerification>,
-    /// `SERIAL_VERIFY_DATA_READ` and `SERIAL_VERIFY_DATA_GET` of the run's application settings
-    /// (`ncbi_environment::ReadVerification`), set with them as `write_verification` is;
-    /// `-in_pssm`'s reader refuses a PSSM that fails a check they turn off
-    /// (`in_pssm::PssmReader::read_verification`). Not a public option.
-    pub read_verification: crate::blastinput::ncbi_environment::ReadVerification,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1117-1119
     /// psiblast's `-inclusion_ethresh`; `None` keeps the options' default
     /// (`PSI_INCLUSION_ETHRESH`, which blastp's options have too).
@@ -509,8 +496,6 @@ impl BlastpArgs {
             app: Default::default(),
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
-            write_verification: Default::default(),
-            read_verification: Default::default(),
             inclusion_ethresh: Default::default(),
             gap_trigger: Default::default(),
             sum_stats: Default::default(),
@@ -872,6 +857,21 @@ impl ResolvedBlastpArgs {
             BlastpApp::Rpsblast => crate::blastinput::app::query_batch_size(10000),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:259-277
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:351-365,490-497,538-544
+    /// Whether this run calls `BlastFormatter_PreFetchSequenceData` before `WriteArchive`: always
+    /// in `psiblast`, and in `deltablast` when `-num_iterations` is not 1 (`DoPsiBlastIterations`).
+    pub(crate) fn archive_after_prefetch(&self) -> bool {
+        match self.app {
+            BlastpApp::Psiblast => true,
+            BlastpApp::Deltablast => self
+                .psi_rounds
+                .as_ref()
+                .is_some_and(|plan| plan.num_iterations != 1),
+            BlastpApp::Blastp | BlastpApp::Rpsblast => false,
+        }
+    }
 }
 
 impl BlastpArgs {
@@ -1099,12 +1099,6 @@ impl BlastpArgs {
             strategy: self.export_search_strategy.is_some(),
             database: self.db.is_some(),
             archive: self.archive.as_ref(),
-            write_verification: self.write_verification.as_ref(),
-            read_verification: Some(&self.read_verification),
-            out_pssm: self
-                .psiblast_pssm
-                .as_ref()
-                .is_some_and(|pssm| pssm.out_pssm.is_some()),
             ..crate::algorithm::pssm_search::in_pssm::PssmReader::PSIBLAST
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1319-1328

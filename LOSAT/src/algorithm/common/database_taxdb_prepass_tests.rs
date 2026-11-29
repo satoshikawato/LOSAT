@@ -1748,7 +1748,7 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
         LoadedBefore {
             hits: std::slice::from_ref(query),
             spans: &[0..1],
-            format: PrefetchFormat::of(6, crate::report::archive::options::RequestKind::Blastp),
+            format: PrefetchFormat::of(6, false),
             rows: Every,
             cuts,
         }

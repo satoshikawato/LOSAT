@@ -33,8 +33,8 @@ use super::tabular::{
 use super::PROGRAM;
 use crate::algorithm::common::database::{
     check_pairwise_parsed, check_reported_title, check_shown_protein_title, pairwise_database,
-    pairwise_database_masked, prefetch_messages, prefetch_warning_of, refuse_described_lines_of,
-    refuse_described_records_of, ReportedHeader, TitleReads,
+    pairwise_database_masked, prefetch_messages, prefetch_warning_of, refuse_described_lines,
+    refuse_described_records, ReportedHeader, TitleReads,
 };
 use crate::blastinput::app::ReportFormat;
 use crate::common::{GapEditOp, Hit};
@@ -344,7 +344,7 @@ pub(super) fn print_object(
             found
         };
         match db {
-            Some(db) => refuse_described_lines_of(
+            Some(db) => refuse_described_lines(
                 planned.len(),
                 reported,
                 |q| Ok(reported(q)),
@@ -354,7 +354,7 @@ pub(super) fn print_object(
                 protein_subjects,
                 PROGRAM,
             )?,
-            None => refuse_described_records_of(
+            None => refuse_described_records(
                 planned.len(),
                 reported,
                 |q| Ok(reported(q)),
@@ -1409,7 +1409,7 @@ fn refuse_anchored_aborts(
             hits,
             subject_titles,
             is_query,
-            |group| blastn_section_hsps(num_alignments, group, &[], is_query),
+            |group| blastn_section_hsps(num_alignments, group, (&[], None), is_query),
         )
         .map_err(io_error)?
     } else {

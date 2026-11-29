@@ -146,6 +146,14 @@ impl ReportWriteFailure {
             kind: FailureKind::Thrown,
         }
     }
+
+    /// The undecided device failure of a whole serial object (for the tests of `write_archive`).
+    #[cfg(test)]
+    pub(crate) fn undecided() -> Self {
+        ReportWriteFailure {
+            kind: FailureKind::Undecided,
+        }
+    }
 }
 
 /// What the formatter does with a `ReportWriteFailure`.

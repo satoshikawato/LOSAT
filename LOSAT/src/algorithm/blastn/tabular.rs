@@ -32,8 +32,6 @@ use crate::report::tabular::{
 };
 use crate::utils::lower_bound::lower_bound_by;
 
-const PROGRAM: &str = "BLASTN";
-
 /// What the report needs besides the final hit lists.
 pub(crate) struct BlastnTabular<'a> {
     pub spec: &'a TabularSpec,
@@ -62,7 +60,8 @@ pub(crate) struct BlastnTabular<'a> {
     pub epilog: Option<usize>,
     /// Whether `taxdb.bti` is on NCBI's search path (`SeqDB_ResolveDbPath`).
     pub taxdb_found: bool,
-    /// The running application (`BlastnArgs::app`), the prefix of the taxonomy warning.
+    /// The running application (`BlastnArgs::app`): the prefix of the taxonomy warning and the
+    /// name in LOSAT's refusals.
     pub app: crate::blastinput::app::Program,
     /// The names of the taxonomy database that the rows look up (`None`: every lookup fails).
     pub names: Option<&'a TabularNames>,
@@ -111,7 +110,7 @@ pub(crate) fn write_blastn_tabular(
         for hsp_list in hit_list.iter().flat_map(|hit_list| &hit_list.hsplist_array) {
             if let Some(first) = hsp_list.hsps.first() {
                 tab.subjects
-                    .values_for(q_idx, first.s_idx as usize, spec, PROGRAM)?;
+                    .values_for(q_idx, first.s_idx as usize, spec, tab.app.name())?;
             }
         }
     }
@@ -212,7 +211,9 @@ pub(crate) fn write_blastn_tabular(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values_for(q_idx, s_idx, spec, PROGRAM)?;
+            let values = tab
+                .subjects
+                .values_for(q_idx, s_idx, spec, tab.app.name())?;
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:595-605
             // The HSPs of one subject are one group of `InsertSubjectScores` (a hit list holds a
             // subject once).
@@ -245,7 +246,7 @@ pub(crate) fn write_blastn_tabular(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values_for(q_idx, kept, spec, PROGRAM)?)
+                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app.name())?)
                 }
                 _ => None,
             };
@@ -347,7 +348,7 @@ pub(crate) fn write_blastn_tabular(
                         &buf,
                         stop,
                         tab.subjects.stopped_subject(stop.subject, stop.lineless),
-                        PROGRAM,
+                        tab.app.name(),
                         || {
                             if let Some(warnings) = warnings.as_deref_mut() {
                                 warnings.end_run();

@@ -1572,7 +1572,7 @@ fn the_pssm_refuses_reads_that_losat_does_not_make_as_ncbi() {
         assert!(read(&subject.clone().found_instead(Some(found))).is_err());
     }
     // Another holder besides what the lookup gives is the walk's (`ListedTitles::
-    // check_pssm_holds` of BLASTP): a sequence loaded before whose definition line holds the
+    // pssm_holds` of BLASTP): a sequence loaded before whose definition line holds the
     // Seq-align id gives its blob for the subject's load, refused with its words.
     let holder = sequence(vec![gb("AAA00006", 1), gb("AAA00001", 0)], 6);
     let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
@@ -3273,6 +3273,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             &parsed,
             |_| HitLoad::Loaded,
             crate::seqdb::Oid::of_unrestricted,
+            true,
             "BLASTP",
         )
     };
@@ -3290,6 +3291,7 @@ fn a_description_line_is_refused_only_where_a_report_prints_it() {
             |_| vec![1],
             |_| Ok(described.clone()),
             &records,
+            true,
             "BLASTP",
         )
     };
@@ -4020,7 +4022,7 @@ fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches
         .in_database(DbSequence::of_unrestricted(1));
     // Sequence 2 (`pdb|1CCC|A`) resolves to nothing alone, while sequence 3 (`pdb|1DDD|A` ^A
     // `pdb|1CCC|A`) may register it first -> `ShownBy::Order`, and `1CCC|A` must NOT be cached
-    // as `Resolved::Nothing` so a later load sees sequence 3 in `m_Ids`.
+    // as `Resolved::Nothing`: NCBI's scope keeps nothing or sequence 3 for it, as the order fell.
     let s2 = sequence(vec![pdb("1CCC", "A")], 2).found_instead(Some(FoundInstead::Sequence(
         DbSequence::of_unrestricted(99),
     )));
@@ -4034,8 +4036,12 @@ fn bulk_ties_resolves_unpacked_group_without_quadratic_clones_and_prunes_batches
     assert_eq!(answers[&1], HitLoad::Loaded);
     assert_eq!(answers[&2], shown(Some(3), ShownBy::Order));
     assert_eq!(answers[&3], HitLoad::Loaded);
-    // `s2` was NOT cached as `Resolved::Nothing`; a later load sees `s3` in `m_Ids`.
-    assert_eq!(walk.load(&s2), shown_at(3, ShownBy::Holder, 1));
+    // `s2` was NOT cached as `Resolved::Nothing`; a later load gets nothing or `s3` (line DBID
+    // hr-3: `ShownBy::Holder` would name a sequence that NCBI gives).
+    assert_eq!(walk.load(&s2), shown(Some(3), ShownBy::Order));
+    // `s0` resolved to its own record alone and was NOT cached as its own: NCBI's scope keeps
+    // its own record or sequence 1 for it, as the order fell.
+    assert_eq!(walk.load(&s0), shown(Some(1), ShownBy::Order));
 
     // A later batch of 1,100 fresh unpacked PDB ids evicts batch 0 from `m_Ids` and prunes
     // `blobs` / `scope_handles` on `enter(Some(1))`.
@@ -4174,22 +4180,49 @@ fn a_line_without_a_seq_id_is_unknown_in_the_tabular_ids_and_its_sallacc_stops()
     assert_eq!(all.ids[1].gi, 0);
 }
 
-// The organism report stops at the line without a Seq-id (Owner question Q-D1c1cb-18): refused
-// there, the lines before it as always; a set with no Seq-id at all gets no Seq-align (PR 2a) and
-// is an internal error here.
+// The organism report's lines end before the first line without a Seq-id (NCBI's walk stops
+// there), none where it is the first line; LOSAT then takes the subject as shown, so its rows come
+// once (approved exception 39). A set with no Seq-id at all gets no Seq-align (PR 2a) and is an
+// internal error here.
 #[test]
-fn the_organism_report_refuses_a_line_without_a_seq_id_and_a_set_without_any_is_internal() {
+fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any_is_internal() {
     use crate::report::tax_report::TaxTitle;
-    let subject = titled(vec![
+    let labels = |subject: &ParsedSubject| {
+        subject
+            .tax_deflines(true)
+            .into_iter()
+            .map(|line| {
+                let TaxTitle::Text(title) = line.title else {
+                    panic!("{line:?}");
+                };
+                (text(&line.label).to_owned(), text(&title).to_owned())
+            })
+            .collect::<Vec<_>>()
+    };
+    let one = |label: &str, title: &str| vec![(label.to_owned(), title.to_owned())];
+    // An id line, the line without a Seq-id, an id line after it (x1 OID1, `beta1` alone).
+    let middle = titled(vec![
         (vec![gb("A00001", 1)], Some("a")),
         (vec![], Some("b")),
+        (vec![gb("A00003", 1)], Some("c")),
     ]);
-    let lines = subject.tax_deflines(true);
-    assert!(matches!(&lines[0].title, TaxTitle::Text(title) if title == b"a"));
-    assert!(matches!(
-        &lines[1].title,
-        TaxTitle::Refused { reason, shown_only: false } if reason == LINELESS_TAX_REPORT
-    ));
+    assert_eq!(labels(&middle), one("A00001", "a"));
+    // Under a positive list, `MatchSeqInSeqList` still hits the lineless line before checking
+    // whether a later line matches, so a listed line after it is not reached.
+    let mut middle_listed = middle;
+    middle_listed.use_this_seqid = vec![b"A00003.1".to_vec()];
+    assert!(labels(&middle_listed).is_empty());
+    // An untitled or empty-titled line without a Seq-id ends it the same way (x1 OID4, OID6).
+    for title in [None, Some("")] {
+        let last = titled(vec![(vec![gb("A00001", 1)], Some("e1")), (vec![], title)]);
+        assert_eq!(labels(&last), one("A00001", "e1"), "{title:?}");
+    }
+    // The line without a Seq-id first (x1 OID3): no line.
+    let first = titled(vec![
+        (vec![], None),
+        (vec![gb("A00002", 1)], Some("delta2")),
+    ]);
+    assert!(labels(&first).is_empty());
     let none = DeflineSet {
         deflines: vec![BlastDefline {
             title: Some(b"t".to_vec()),
@@ -4271,6 +4304,152 @@ fn thrown_description_title_measures_seq_align_id_for_65_byte_limit() {
         });
     assert!(nucl_source_throwing.description_may_throw());
     assert_long_id(&nucl_source_throwing, false, "BLASTN");
+}
+
+#[test]
+fn a_held_read_registers_its_holder_again_for_the_later_calls_of_the_run() {
+    // Review 1 of line DBID hr-3, H1 (probe family `xy`): H holds S's Seq-align id and Z's, Y holds
+    // Z's; H, then Y are loaded by calls of their own, so the loader's `m_Ids` gives Y for Z's id.
+    // A later call's read of S (whose lookup fails) gives H by `m_Ids`: H's new blob (by S's
+    // handle) registers H's lines again, so a read of Z in the call after gives H, not Y.
+    let failure = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let h = lines(vec![
+        vec![gb("HHH00001", 1)],
+        vec![gb("SSS00001", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(DbSequence::of_unrestricted(0));
+    let y = lines(vec![vec![gb("YYY00001", 1)], vec![gb("ZZZ00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(1));
+    let s = sequence(vec![gb("SSS00001", 1)], 2).found_instead(failure());
+    let z = sequence(vec![gb("ZZZ00001", 1)], 3);
+    for kept in [true, false] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        let note = |batch: usize, subjects: &[&ParsedSubject], held: &[&HeldLoad]| {
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, subjects.iter().copied(), held, None)
+        };
+        note(0, &[&h], &[]);
+        note(1, &[&y], &[]);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
+        walk.enter(Some(2));
+        assert_eq!(walk.read(&s), shown_at(0, ShownBy::Holder, 1));
+        let held = walk.take_held();
+        assert_eq!(held.len(), 1);
+        assert!(held[0].blob.is_some());
+        note(
+            2,
+            &[&s],
+            &if kept {
+                held.iter().collect()
+            } else {
+                Vec::new()
+            },
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(3), false), Some(false));
+        walk.enter(Some(3));
+        // Z's id is H's third line and Y's second.
+        let (want, line) = if kept { (0, 2) } else { (1, 1) };
+        assert_eq!(
+            walk.read(&z),
+            shown_at(want, ShownBy::Holder, line),
+            "kept {kept}"
+        );
+    }
+}
+
+#[test]
+fn a_read_that_the_places_give_the_subject_itself_takes_its_letters_where_the_lookup_does_not() {
+    // Review 1 of line DBID hr-3, M3: T's Seq-align id is on S's second line, and T's lookup gives
+    // S; S's own lookup gives another record O. T's load registers S's lines, so a later read of
+    // S's id in another call gets S by `m_Ids`, not the lookup's O: its letters are S's.
+    let o_keys = lines(vec![vec![gb("OOO00001", 1)], vec![gb("SSS00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(9));
+    let s_lines = vec![vec![gb("SSS00001", 1)], vec![gb("TTT00001", 1)]];
+    let s = lines(s_lines.clone())
+        .in_database(DbSequence::of_unrestricted(2))
+        .found_instead(Some(FoundInstead::Sequence(DbSequence::of_unrestricted(9))))
+        .lookup_gives(Some(DbSequence::of_unrestricted(9)));
+    assert!(o_keys.lookup_gives_other_than(DbSequence::of_unrestricted(2)));
+    assert!(s.lookup_gives_other_than(DbSequence::of_unrestricted(2)));
+    assert!(!s.lookup_gives_other_than(DbSequence::of_unrestricted(9)));
+    // A subject whose lookup gives itself: its own record is the lookup's.
+    let own = sequence(vec![gb("UUU00001", 1)], 4);
+    assert!(!own.lookup_gives_other_than(DbSequence::of_unrestricted(4)));
+    // S's own blob in the run's record (as T's load by its id would load it): `m_Ids` gives S for
+    // S's id, the subject's own record, which the lookup does not give.
+    let s_as_loaded = lines(s_lines).in_database(DbSequence::of_unrestricted(2));
+    let before = recorded(0, &[&s_as_loaded], Some(1), false);
+    let mut walk = ScopeWalk::new(before, Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), shown_at(2, ShownBy::Holder, 0));
+    let held = walk.take_held();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].sequence, DbSequence::of_unrestricted(2));
+    // A report's load of the same (`ScopeWalk::load`) writes the subject itself.
+    let before = recorded(0, &[&s_as_loaded], Some(1), false);
+    let mut walk = ScopeWalk::new(before, Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.load(&s), HitLoad::Loaded);
+}
+
+#[test]
+fn a_later_round_whose_ids_the_scope_resolved_leaves_the_loaders_registrants_alone() {
+    // Review 1 of line DBID hr-3, M3 with the prefetch on (probe family `m3`, `q12.it2.6n.ne`): O
+    // holds S's Seq-align id; S's second line holds T's id (T's lookup gives S, S's gives O). The
+    // first round of query 1 prefetches T and O: which of their blobs registers S's id last,
+    // LOSAT's record does not order. Its second round finds T's, S's and O's ids in the scope of
+    // the query, so the loader's `m_Ids` keeps what it held: query 2's read of S is not the
+    // lookup's O (NCBI gives S's letters), but a load whose order LOSAT does not know.
+    let seq = DbSequence::of_unrestricted;
+    let o = lines(vec![vec![gb("OOO00001", 1)]]).in_database(seq(0));
+    let s_lines = lines(vec![vec![gb("OOO00001", 1)], vec![gb("TTT00001", 1)]]);
+    let s_keys = s_lines.shown_keys(&s_lines.set, seq(1));
+    let o_keys = s_lines.shown_keys(&o.set, seq(0));
+    let s = s_lines
+        .clone()
+        .in_database(seq(1))
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(seq(0))),
+            gives: Some(seq(0)),
+            gives_keys: Some(o_keys),
+            ..Default::default()
+        });
+    let t = lines(vec![vec![gb("TTT00001", 1)]])
+        .in_database(seq(2))
+        .resolved(ScopeResolution {
+            found: Some(FoundInstead::Sequence(seq(1))),
+            gives: Some(seq(1)),
+            gives_keys: Some(s_keys),
+            ..Default::default()
+        });
+    let mut record = ScopeRecord::default();
+    record.set_keeps_scope(Some(false));
+    let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+    shared.write().unwrap().note_with(0, [&t, &o], &[], None);
+    shared
+        .write()
+        .unwrap()
+        .note_with(0, [&t, &s, &o], &[], None);
+    let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), shown(None, ShownBy::Order));
+    // A query whose own batch noted S alone: the lookup's O, as NCBI gives it.
+    let mut record = ScopeRecord::default();
+    record.set_keeps_scope(Some(false));
+    let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+    shared.write().unwrap().note_with(0, [&s], &[], None);
+    let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(1), false), Some(false));
+    walk.enter(Some(1));
+    assert_eq!(walk.read(&s), HitLoad::Loaded);
 }
 
 // Line DBID hr-2 (design `R/hr/DESIGN_hr.md` 3.3; NCBI's `CSeqDBVol::GetBioseq`, seqdbvol.cpp
@@ -4376,6 +4555,214 @@ fn the_holders_bioseq_is_its_record_by_its_loaded_line() {
             .unwrap();
     assert_eq!(bioseq.ordinal(), 10);
     assert_eq!(bioseq.record.bioseq_ids(), &[gb("AAA00009", 1)]);
+}
+
+// Line DBID hr-2b: a held record's description line writes the title of the line that its
+// second lookup gives (`described_by`); the B-line stays its Bioseq's ids.
+#[test]
+fn a_held_record_describes_the_line_that_its_display_lookup_gives() {
+    let holder = DbSequence::of_unrestricted(10);
+    let mut record = lines(vec![vec![gb("AAA00009", 1)], vec![gb("AAA00001", 1)]]);
+    record.set.deflines[1].title = Some(b"second".to_vec());
+    let record = record.in_database(holder);
+    let shown = ParsedSubject::shown_by(&record, 0, &gb("AAA00001", 1)).unwrap();
+    assert_eq!(shown.description_line(true).1.text, b"t");
+    let described = shown.clone().described_by(1).unwrap();
+    assert_eq!(described.description_line(true).1.text, b"second");
+    assert_eq!(described.bioseq_ids(), &[gb("AAA00009", 1)]);
+    assert!(shown.described_by(2).is_err());
+}
+
+// Line DBID hr-2b: outfmt 1 to 4 rows by Bioseq handle (`HitLoads::note_rows`): a held subject
+// joins the row of the subject that loads the same holder by the same line as its own record's;
+// two held subjects of one Bioseq that no subject has as its own, or a holder loaded by another
+// line than its record's, are refused; a key that joins in one query and not in another too.
+#[test]
+fn held_rows_join_the_row_of_their_holders_own_bioseq() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = |line, target| AnchoredRow::Own {
+        sequence: Some(a),
+        line,
+        target,
+    };
+    let held = |line: usize| AnchoredRow::Shown(Some((a, line)));
+    // One by one: one Bioseq per sequence and line.
+    let mut loads = HitLoads::default();
+    let rows = [
+        (1, Some(10), own(0, 0)),
+        (2, Some(11), held(0)),
+        (3, Some(12), held(1)),
+    ];
+    loads.note_rows(rows.into_iter(), false);
+    assert_eq!(loads.anchored_row(2), Some(Some(1)));
+    assert_eq!(loads.anchored_row(3), Some(Some(3)));
+    assert_eq!(loads.anchored_row(1), None);
+    // Two held subjects of one Bioseq that no subject has as its own: one handle shares a row,
+    // two handles are not known to.
+    loads.note_rows(
+        [(4, Some(13), held(1)), (5, Some(13), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(4), Some(Some(4)));
+    assert_eq!(loads.anchored_row(5), Some(Some(4)));
+    loads.note_rows(
+        [(8, Some(14), held(1)), (9, Some(15), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(9), Some(None));
+    // An own load by another line than its record's, and an own load whose line is not known.
+    loads.note_rows(
+        [(6, Some(16), own(1, 0)), (7, Some(17), held(1))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(7), Some(None));
+    loads.note_rows(
+        [(20, Some(18), own(NO_LINE, 0)), (21, Some(19), held(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(21), Some(None));
+    let unknown = AnchoredRow::Own {
+        sequence: None,
+        line: NO_LINE,
+        target: 0,
+    };
+    loads.note_rows(
+        [(22, Some(20), unknown), (23, Some(21), held(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(23), Some(None));
+    // Another answer for one key in another query: one that names another subject of the row
+    // that the key joined (2 joined 1's row: `row_of` gives 1) is the same row, no conflict;
+    // one that names the row of another Bioseq (3's own) conflicts.
+    loads.note_row(2, Some(2));
+    assert_eq!(loads.anchored_row(2), Some(Some(1)));
+    loads.note_row(2, Some(3));
+    assert_eq!(loads.anchored_row(2), Some(None));
+    // The prefetch: one Bioseq per Seq-align id handle, whatever the line.
+    let mut bulk = HitLoads::default();
+    let rows = [
+        (1, Some(10), own(NO_LINE, 0)),
+        (2, Some(10), held(3)),
+        (3, Some(11), held(0)),
+        (4, None, held(0)),
+    ];
+    bulk.note_rows(rows.into_iter(), true);
+    assert_eq!(bulk.anchored_row(2), Some(Some(1)));
+    assert_eq!(bulk.anchored_row(3), Some(Some(3)));
+    assert_eq!(bulk.anchored_row(4), Some(Some(4)));
+    // Two own loads of one handle (copies of one record) with a held subject: the first's row.
+    let rows = [
+        (5, Some(20), own(0, 0)),
+        (6, Some(20), own(0, 0)),
+        (7, Some(20), held(0)),
+    ];
+    bulk.note_rows(rows.into_iter(), true);
+    assert_eq!(bulk.anchored_row(6), Some(Some(5)));
+    assert_eq!(bulk.anchored_row(7), Some(Some(5)));
+    assert_eq!(bulk.anchored_row(5), None);
+}
+
+// Line DBID hr-2b (hr2b3): copies of one record in two databases (one Seq-align id handle) load
+// one Bioseq, whose rows NCBI's `CAlnMix` merges whatever hit sorts between them (probe
+// `R/ad41/hr2b3/bin/copyprobe.py`, cases C1 and B1b): the later copies join the first's row, one
+// by one whatever line LOSAT knows, in the prefetch by handle; own loads of two handles do not.
+#[test]
+fn copies_of_one_record_share_the_first_copys_row() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = |line| AnchoredRow::Own {
+        sequence: Some(a),
+        line,
+        target: 0,
+    };
+    let mut loads = HitLoads::default();
+    loads.note_rows(
+        [
+            (3, Some(40), own(0)),
+            (1, Some(40), own(0)),
+            (2, None, own(1)),
+        ]
+        .into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(3), Some(Some(1)));
+    assert_eq!(loads.anchored_row(1), None);
+    assert_eq!(loads.anchored_row(2), None);
+    loads.note_rows(
+        [(4, Some(41), own(NO_LINE)), (5, Some(41), own(NO_LINE))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(5), Some(Some(4)));
+    loads.note_rows(
+        [(6, Some(42), own(0)), (7, Some(43), own(0))].into_iter(),
+        false,
+    );
+    assert_eq!(loads.anchored_row(7), None);
+    let mut bulk = HitLoads::default();
+    bulk.note_rows(
+        [
+            (8, Some(44), own(NO_LINE)),
+            (9, Some(44), own(NO_LINE)),
+            (10, Some(45), own(0)),
+        ]
+        .into_iter(),
+        true,
+    );
+    assert_eq!(bulk.anchored_row(9), Some(Some(8)));
+    assert_eq!(bulk.anchored_row(10), None);
+}
+
+// Review 1 of line DBID hr-2b, L-3: a copy that loads its own record joins the first copy's row
+// in each query; where two queries or batches give it two rows (another first copy in each),
+// both are rows of its one Bioseq (one Seq-align id handle), so they join, never a row that LOSAT
+// does not name (`HitLoads::join_copies`). A held subject's two answers stay refused.
+#[test]
+fn a_copy_s_rows_of_two_queries_join() {
+    let a = DbSequence::of_unrestricted(1);
+    let own = AnchoredRow::Own {
+        sequence: Some(a),
+        line: 0,
+        target: 0,
+    };
+    let mut loads = HitLoads::default();
+    loads.note_rows([(3, Some(40), own), (6, Some(40), own)].into_iter(), false);
+    loads.note_rows([(0, Some(40), own), (6, Some(40), own)].into_iter(), false);
+    loads.note_rows([(2, Some(40), own), (5, Some(40), own)].into_iter(), true);
+    for key in [3, 6] {
+        assert_eq!(loads.anchored_row(key), Some(Some(0)), "{key}");
+    }
+    assert_eq!(loads.anchored_row(0), None);
+    assert_eq!(loads.anchored_row(5), Some(Some(2)));
+    // The later row of a subject that already joins the earlier one.
+    loads.note_rows([(2, Some(40), own), (3, Some(40), own)].into_iter(), false);
+    for key in [2, 3, 5, 6] {
+        assert_eq!(loads.anchored_row(key), Some(Some(0)), "{key}");
+    }
+    let held = AnchoredRow::Shown(Some((a, 0)));
+    loads.note_rows([(7, Some(41), held), (9, Some(41), held)].into_iter(), true);
+    loads.note_rows([(8, Some(41), held), (9, Some(41), held)].into_iter(), true);
+    assert_eq!(loads.anchored_row(9), Some(None));
+}
+
+// Review 1 of line DBID hr-2b, M-1 (review 4 of pfoff-4, `pq.zr1.V.U1.b1.0`): a subject whose
+// load threw at its description line and whose alignment's load later gave another sequence
+// (prefetch off): the description writes the line of NCBI's `catch` (`describes_thrown`), the
+// alignment that sequence's record (`written_holder`), not a refusal of both.
+#[test]
+fn a_thrown_description_keeps_the_held_alignment() {
+    let mut loads = HitLoads::default();
+    let holder = DbSequence::of_unrestricted(4);
+    let shown = ShownInstead::new(Some(holder), ShownBy::Weak, 0);
+    loads.shown.insert(3, shown);
+    loads.note_shown(3, shown, &Default::default());
+    loads.note_described(3, Some(Described::Thrown));
+    loads.writes_shown = true;
+    assert!(loads.describes_thrown(3));
+    assert_eq!(loads.written_holder(3), Some((holder, 0)));
+    assert_eq!(loads.described_line(3), Some(Some(Described::Thrown)));
+    // Another report that describes it by a line: LOSAT does not know one answer.
+    loads.note_described(3, Some(Described::Line(0)));
+    assert_eq!(loads.described_line(3), Some(None));
+    assert!(!loads.describes_thrown(3));
 }
 
 #[test]
@@ -4623,6 +5010,143 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
     );
 }
 
+#[test]
+fn held_reads_of_one_call_register_in_the_walks_order() {
+    // Review 2 of line DBID hr-3, M-A (probe family `m`, `qm1`/`qm2` with the prefetch off): H1
+    // holds S1's Seq-align id and Z's, H2 holds S2's and Z's, Y holds Z's; H1, H2, then Y are
+    // loaded by calls of their own, so `m_Ids` gives Y for Z's id. One call's PSSM reads S1 and S2
+    // (their lookups fail): `m_Ids` gives H1 and H2, whose new blobs register their lines again in
+    // the order of the reads, so a later read of Z gives the holder read last.
+    let failure = || {
+        Some(FoundInstead::Failed(LookupFailure::ncbi(
+            crate::seqdb::tax_files::NO_ACCESSION_INFO,
+        )))
+    };
+    let seq = DbSequence::of_unrestricted;
+    let h1 = lines(vec![
+        vec![gb("HHH00001", 1)],
+        vec![gb("SSS00001", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(seq(0));
+    let h2 = lines(vec![
+        vec![gb("HHH00002", 1)],
+        vec![gb("SSS00002", 1)],
+        vec![gb("ZZZ00001", 1)],
+    ])
+    .in_database(seq(1));
+    let y = lines(vec![vec![gb("YYY00001", 1)], vec![gb("ZZZ00001", 1)]]).in_database(seq(2));
+    let s1 = sequence(vec![gb("SSS00001", 1)], 3).found_instead(failure());
+    let s2 = sequence(vec![gb("SSS00002", 1)], 4).found_instead(failure());
+    let z = sequence(vec![gb("ZZZ00001", 1)], 5);
+    for (reads, last) in [([&s1, &s2], 1), ([&s2, &s1], 0)] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, [subject], &[], None);
+        }
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(3), false), Some(false));
+        walk.enter(Some(3));
+        for subject in reads {
+            assert!(matches!(walk.read(subject), HitLoad::Shown(_)));
+        }
+        let held = walk.take_held();
+        assert_eq!(held.len(), 2);
+        assert!(held.iter().all(|load| load.ordered && load.blob.is_some()));
+        let held: Vec<&HeldLoad> = held.iter().collect();
+        shared
+            .write()
+            .unwrap()
+            .note_with(3, reads.iter().copied(), &held, None);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
+        walk.enter(Some(4));
+        // hr-2a names the holder's line of Z's id (`ZZZ00001`, the third).
+        assert_eq!(walk.read(&z), shown_at(last, ShownBy::Holder, 2));
+        // The same held loads as ties of the prefetch's pass: their order is not known.
+        let ties: Vec<HeldLoad> = held
+            .iter()
+            .map(|&load| HeldLoad {
+                ordered: false,
+                ..load.clone()
+            })
+            .collect();
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(Some(false));
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        for (batch, subject) in [&h1, &h2, &y].into_iter().enumerate() {
+            shared
+                .write()
+                .unwrap()
+                .note_with(batch, [subject], &[], None);
+        }
+        shared.write().unwrap().note_with(
+            3,
+            reads.iter().copied(),
+            &ties.iter().collect::<Vec<_>>(),
+            None,
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(4), false), Some(false));
+        walk.enter(Some(4));
+        assert!(matches!(
+            walk.read(&z),
+            HitLoad::Shown(shown) if shown.by() == ShownBy::Order
+        ));
+    }
+}
+
+#[test]
+fn a_load_that_one_of_two_scope_lifetimes_makes_may_not_register() {
+    // Review 2 of line DBID hr-3, L-A: where LOSAT does not know whether the run keeps one scope
+    // (`keeps_scope` `None`: a library call of several formats), a later batch's load by an id
+    // that the run's scope resolved and the batch's own did not reaches the loader in one
+    // lifetime only, so the lines of its blob may or may not register: a later read of one of
+    // them whose lookup gives another sequence does not know which it gets.
+    // Line DBID ord-hold (hr3c's test meeting hr-2a's `held_instead`): where `m_Ids` still holds
+    // U's handle at batch 1, the load of S's id gives U's blob in either lifetime, so S's blob and
+    // `QQQ00001` never register and Q reads its own; L-A's case needs `m_Ids` to have dropped
+    // U's handle first (1,000 newer handles in batch 0), while the run's scope still holds U.
+    let u = sequence(vec![gb("SSS00001", 1)], 3);
+    let s = lines(vec![vec![gb("SSS00001", 1)], vec![gb("QQQ00001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let q = sequence(vec![gb("QQQ00001", 1)], 4);
+    let fillers: Vec<ParsedSubject> = (0..LOADER_IDS as u32)
+        .map(|i| sequence(vec![gb(&format!("FF{:06}", i), 1)], 10 + i))
+        .collect();
+    for (fill, keeps, want) in [
+        (false, None, Some(HitLoad::Loaded)),
+        (false, Some(false), Some(HitLoad::Loaded)),
+        (true, None, None),
+        (true, Some(false), Some(shown_at(2, ShownBy::Holder, 1))),
+    ] {
+        let mut record = ScopeRecord::default();
+        record.set_keeps_scope(keeps);
+        let shared: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(record));
+        shared.write().unwrap().note_with(0, [&u], &[], None);
+        if fill {
+            shared
+                .write()
+                .unwrap()
+                .note_with(0, fillers.iter(), &[], None);
+        }
+        shared.write().unwrap().note_with(1, [&s], &[], None);
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&shared, Some(2), false), Some(false));
+        walk.enter(Some(2));
+        let answer = walk.read(&q);
+        match want {
+            Some(want) => assert_eq!(answer, want, "{fill} {keeps:?}"),
+            // Neither Q's own blob nor S's surely: the lifetime decides.
+            None => assert!(
+                matches!(answer, HitLoad::Shown(shown) if shown.by() == ShownBy::Order),
+                "{fill} {keeps:?} {answer:?}"
+            ),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
 // Line DBID hr-2 with pfoff-9: a load by a Seq-align id whose own record's Bioseq build throws
 // asks `m_Ids` first, as every load by id does: where a holder that an earlier batch loaded holds
@@ -4650,6 +5174,82 @@ fn a_throwing_load_whose_handle_a_holder_holds_gives_the_holder() {
         Held::Present(Registrant::of(DbSequence::of_unrestricted(2)))
     );
     assert_eq!(walk.load(&dual), shown_at(2, ShownBy::Holder, 0));
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3340-3368
+// Line DBID ord-hold (`R/ad43/ordh/big260`, `big150`): a prefetch of more than 200 Seq-align ids
+// resolves pieces of 100 in `CSortableSeq_id` order (accession text), each in `CSeq_id_Handle`'s
+// order (packed number). H (`gb|AA000900.1|`, whose second line holds `gb|ZZ000001.1|`) is in the
+// first piece and S1 (`gb|ZZ000001.1|`) in the last: H's blob registers S1's handle before S1's
+// piece asks the loader, so S1's id gives H by its second line. With 150 fillers the pass is one
+// map, where S1's packed number 1 comes before H's 900 and its own blob answers.
+#[test]
+fn a_prefetch_of_more_than_200_ids_resolves_pieces_in_sortable_order() {
+    for (fill, holder) in [(260, true), (150, false)] {
+        let s1 = sequence(vec![gb("ZZ000001", 1)], 0);
+        let h = lines(vec![vec![gb("AA000900", 1)], vec![gb("ZZ000001", 1)]])
+            .in_database(DbSequence::of_unrestricted(1));
+        let fillers: Vec<ParsedSubject> = (0..fill)
+            .map(|i| sequence(vec![gb(&format!("AB{:06}", 100 + i), 1)], 2 + i))
+            .collect();
+        let mut subjects = vec![(0, &s1), (1, &h)];
+        subjects.extend(
+            fillers
+                .iter()
+                .enumerate()
+                .map(|(index, subject)| (2 + index, subject)),
+        );
+        let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+        let answers = walk.bulk(subjects);
+        let want = if holder {
+            shown_at(1, ShownBy::Holder, 1)
+        } else {
+            HitLoad::Loaded
+        };
+        assert_eq!(answers[&0], want, "fillers {fill}");
+        assert_eq!(answers[&1], HitLoad::Loaded, "fillers {fill}");
+    }
+}
+
+// Line DBID ord-hold: two different handles that `CSortableSeq_id` does not order (`gnl|db|01`
+// and `gnl|db|1`, one number) at the end of a piece go to either piece as NCBI's sort falls, so
+// the two pieces are one group in an order that LOSAT does not know: where one of the group's
+// blobs registers another's handle, `ShownBy::Order`.
+#[test]
+fn a_tie_of_the_sortable_order_at_a_piece_end_joins_the_pieces() {
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let text = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    // 99 fillers `gnl|db|0.<i>` before (parts db, 0, i), then the tie (db, 1), then 120 fillers
+    // `gnl|db|z<i>` (a text after every number): the tie is at places 99 and 100.
+    let before: Vec<ParsedSubject> = (0..99)
+        .map(|i| sequence(vec![general("db", text(&format!("0.{i}")))], 10 + i))
+        .collect();
+    let after: Vec<ParsedSubject> = (0..120)
+        .map(|i| sequence(vec![general("db", text(&format!("z{i:03}")))], 200 + i))
+        .collect();
+    let t0 = sequence(vec![general("db", text("01"))], 0);
+    // T1's second line holds a filler of the second piece, Z's id `gnl|db|z005`.
+    let t1 = lines(vec![
+        vec![general("db", ObjectId::Id(1))],
+        vec![general("db", text("z005"))],
+    ])
+    .in_database(DbSequence::of_unrestricted(1));
+    let mut subjects = vec![(0, &t0), (1, &t1)];
+    subjects.extend(before.iter().enumerate().map(|(i, s)| (10 + i, s)));
+    subjects.extend(after.iter().enumerate().map(|(i, s)| (200 + i, s)));
+    let mut walk = ScopeWalk::new(LoadsBefore::none(), Some(false));
+    let answers = walk.bulk(subjects);
+    match answers[&205] {
+        HitLoad::Shown(shown) => assert_eq!(shown.by(), ShownBy::Order),
+        other => panic!("z005 gives {other:?}"),
+    }
+    // A filler of the first piece, which no blob holds, gives its own.
+    assert_eq!(answers[&10], HitLoad::Loaded);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -4712,4 +5312,94 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
         .fetched_with_scope(false, HitLoad::Loaded, false)
         .unwrap_err()
         .contains("whose Bioseq load in the database throws"));
+}
+
+// Line DBID ord-hold (`R/ad43/ordh`, family h3): S2 (`gb|AB000002.1|`) and S3 (`gb|AB000003.1|`)
+// both hold X (`gb|AB000001.1|`) on a second line. Batch 0's prefetch loads them in
+// `CSeq_id_Handle`'s order (packed numbers 2, then 3), so S3's blob registers X last, and batch 1's
+// load of X gives S3. A note of batch 0's loads as a set does not know that (`ShownBy::Order`);
+// with the order of the batch's walk (`WalkOrder`), the record does. A walk of another batch
+// tells nothing.
+#[test]
+fn the_walk_of_a_batch_tells_its_note_which_sequence_registered_a_handle_last() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = lines(vec![vec![gb("AB000003", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(3));
+    let x = sequence(vec![gb("AB000001", 1)], 1);
+    for (walked, noted) in [(None, 0), (Some(0), 0), (Some(5), 0)] {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(false));
+        let mut walk = ScopeWalk::new(LoadsBefore::new(&record, walked, false), Some(false));
+        walk.enter(walked);
+        walk.bulk([(2, &s2), (3, &s3)]);
+        let order = walked.and_then(|_| walk.order());
+        record
+            .write()
+            .unwrap()
+            .note_with(noted, [&s2, &s3], &[], order);
+        let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+        next.enter(Some(1));
+        match (walked, next.load(&x)) {
+            (Some(0), answer) => assert_eq!(answer, shown_at(3, ShownBy::Holder, 1)),
+            (_, HitLoad::Shown(shown)) => assert_eq!(shown.by(), ShownBy::Order, "{walked:?}"),
+            (_, other) => panic!("X gives {other:?} after the walk of {walked:?}"),
+        }
+    }
+}
+
+// Line DBID ord-hold (D-7 of ad-DBID-45, family h3 with the prefetch off): batch 0's reports load
+// S2, then S3 one by one, each blob registering X (`gb|AB000001.1|`) on its second line, so S3
+// registers it last and batch 1's load of X gives S3. The walk of the reports' loads tells the
+// batch's note that order (`HitLoads::of_noted`); a run whose formats refuse a throw loads one by one
+// in an order that LOSAT does not know (`HitLoads::unordered`), so its walk tells none.
+#[test]
+fn the_walk_of_a_batch_whose_reports_load_one_by_one_tells_its_note_their_order() {
+    let s2 = lines(vec![vec![gb("AB000002", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(2));
+    let s3 = lines(vec![vec![gb("AB000003", 1)], vec![gb("AB000001", 1)]])
+        .in_database(DbSequence::of_unrestricted(3));
+    let x = sequence(vec![gb("AB000001", 1)], 1);
+    let parsed = |key: usize| match key {
+        2 => Some(&s2),
+        3 => Some(&s3),
+        _ => None,
+    };
+    let read = ReportRead {
+        one_by_one: true,
+        batch: Some(0),
+        prefetch_fails: false,
+    };
+    for (run, sure) in [
+        (
+            FormatThrow::Writes(RunThrow::every_row(AfterThrow::WritesRow)),
+            true,
+        ),
+        (FormatThrow::Refused(ThrowRefusal::Format), false),
+    ] {
+        let record: SharedRecord =
+            std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+        record.write().unwrap().set_keeps_scope(Some(false));
+        let (_, walk) = HitLoads::of_noted(
+            LoadsBefore::new(&record, Some(0), false),
+            run,
+            [(read, vec![Some(2)]), (read, vec![Some(3)])],
+            parsed,
+            |_, _| 0,
+            &CallReads::default(),
+        );
+        assert_eq!(walk.is_some(), sure, "{run:?}");
+        record
+            .write()
+            .unwrap()
+            .note_with(0, [&s2, &s3], &[], walk.as_ref().map(WalkIds::order));
+        let mut next = ScopeWalk::new(LoadsBefore::new(&record, Some(1), false), Some(false));
+        next.enter(Some(1));
+        match (sure, next.load(&x)) {
+            (true, answer) => assert_eq!(answer, shown_at(3, ShownBy::Holder, 1)),
+            (false, HitLoad::Shown(shown)) => assert_eq!(shown.by(), ShownBy::Order),
+            (false, other) => panic!("X gives {other:?} after an unordered walk"),
+        }
+    }
 }

@@ -527,6 +527,384 @@ fn the_error_archive_of_a_failed_report_has_ncbis_length() {
     assert!(sink.ends_with(b"}\n"));
 }
 
+/// Line RG item T8f: NCBI's handler saves the 803.7 posts of the bytes that the archive's stream
+/// replaces (blast_aux.cpp:1155-1172) after the archive took its messages; the application's
+/// `ResetMessages` drops them after a written archive (blastn_app.cpp:304-306), and where the
+/// write throws they stay, after the archive's messages, for the error archive.
+#[test]
+fn the_posts_of_an_archive_s_replaced_bytes_are_dropped_after_it_or_kept_where_it_fails() {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    /// A device that takes nothing (`-out /dev/full`).
+    struct Full;
+    impl std::io::Write for Full {
+        fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::from_raw_os_error(28))
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for Full {}
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "tblastx",
+            application: "tblastx",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: Some(b"in/db".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let queries = [bioseq::BioseqInput {
+        id: "Query_1",
+        ids: None,
+        seq_loc: None,
+        defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
+        title: b"q1 bad x\x81y title",
+        letters: b"ACGTACGTACGT",
+        protein: false,
+    }];
+    let batch = BatchArchive {
+        request: writer::RequestInputs {
+            queries: writer::RequestQueries::Bioseqs(&queries),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        },
+        masks: &[],
+        ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+        search_space: 0,
+        length_adjustment: 0,
+        searched_space: None,
+        round: None,
+    };
+    let before = (
+        WARNING,
+        b"Warning: [tblastx] a warning of the batch".to_vec(),
+    );
+    // A written archive: it holds the message saved before it, not the post, and the post is
+    // dropped after it.
+    handle.post(before.0, &before.1);
+    let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+    write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+    let post = String::from_utf8_lossy(&diagnostics).into_owned();
+    assert!(
+        post.starts_with(
+            "Error: (803.7) [tblastx] Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+             seq-set.E.seq.descr.E.title\nBad char [0x81] in string at line "
+        ),
+        "{post}"
+    );
+    let text = String::from_utf8(sink).unwrap();
+    assert!(
+        text.contains("a warning of the batch") && !text.contains("803.7"),
+        "{text}"
+    );
+    assert!(handle.take_messages().is_empty());
+    // A write that fails: the batch's message, then the post, for the error archive.
+    handle.post(before.0, &before.1);
+    let mut failed_posts = Vec::new();
+    write_archive(&handle, &batch, &mut NoAligns, &mut Full, &mut failed_posts).unwrap_err();
+    assert_eq!(failed_posts, diagnostics);
+    assert_eq!(
+        handle.take_messages(),
+        vec![
+            before,
+            (ERROR, crate::report::diag_log::sanitize(&diagnostics))
+        ]
+    );
+}
+
+/// Line RG item T8f (deltablast PSSM rounds): `CDeltaBlastApp::DoPsiBlastIterations` omits the
+/// messages argument and skips `ResetMessages` for rounds 2+ (`deltablast_app.cpp:540-544`), so
+/// the archive holds no messages while prior messages, 803.7 posts across rounds, and 802.4 when
+/// only `Close` fails all remain in order for a later archive or end-of-run error archive.
+#[test]
+fn deltablast_pssm_round_keeps_saved_messages_and_posts_without_reset() {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    /// Simulates an archive whose `Close` flush alone fails (`undecided` resolved without error).
+    struct CloseOnlyFail(Vec<u8>);
+    impl std::io::Write for CloseOnlyFail {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for CloseOnlyFail {
+        fn ncbi_flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other(
+                crate::report::ostream::ReportWriteFailure::undecided(),
+            ))
+        }
+        fn resolve_object(
+            &mut self,
+            _pieces: &[crate::report::serial::encoder::BufferPiece],
+            _object: &[u8],
+        ) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "deltablast",
+            service: "delta_blast",
+            algorithm: Vec::new(),
+            database: Some(b"in/db".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let queries = [bioseq::BioseqInput {
+        id: "Query_1",
+        ids: None,
+        seq_loc: None,
+        defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
+        title: b"q1 bad x\x81y title",
+        letters: b"ACDEFGHIKLMNPQRSTVWY",
+        protein: true,
+    }];
+    let make_batch = |number: i32, takes_messages: bool| BatchArchive {
+        request: writer::RequestInputs {
+            queries: writer::RequestQueries::Bioseqs(&queries),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        },
+        masks: &[],
+        ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+        search_space: 0,
+        length_adjustment: 0,
+        searched_space: None,
+        round: Some(writer::ArchiveRound {
+            number,
+            comp_based_stats: Some(1),
+            takes_messages,
+        }),
+    };
+    let warning = (WARNING, b"Warning: [deltablast] a round 2 warning".to_vec());
+    handle.post(warning.0, &warning.1);
+    let (mut sink2, mut diag2) = (Vec::new(), Vec::new());
+    write_archive(
+        &handle,
+        &make_batch(2, false),
+        &mut NoAligns,
+        &mut sink2,
+        &mut diag2,
+    )
+    .unwrap();
+    let text2 = String::from_utf8(sink2).unwrap();
+    assert!(!text2.contains("messages {"), "{text2}");
+    // Round 3: only `Close` fails, so both round 3's 803.7 post and 802.4 accumulate.
+    let (mut sink3, mut diag3) = (CloseOnlyFail(Vec::new()), Vec::new());
+    write_archive(
+        &handle,
+        &make_batch(3, false),
+        &mut NoAligns,
+        &mut sink3,
+        &mut diag3,
+    )
+    .unwrap();
+    let post2 = (ERROR, crate::report::diag_log::sanitize(&diag2));
+    let post3 = (ERROR, crate::report::diag_log::sanitize(&diag3));
+    let close_post = (
+        ERROR,
+        crate::report::diag_log::sanitize(
+            crate::report::ostream::cannot_close_post("deltablast").as_bytes(),
+        ),
+    );
+    assert!(handle.has_messages());
+    assert_eq!(
+        handle.take_messages(),
+        vec![warning, post2, post3, close_post]
+    );
+}
+
+/// Every error exit of `write_archive` after `take_messages` (`sink.site` and `archive_pieces`)
+/// restores the archive's messages in front of any posts saved during the write.
+#[test]
+fn write_archive_restores_messages_on_site_and_pieces_errors() {
+    struct FailSecondAlign(usize);
+    impl AlignSource for FailSecondAlign {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            self.0 += 1;
+            if self.0 == 2 {
+                anyhow::bail!("second pass failure");
+            }
+            Ok(())
+        }
+    }
+    struct FailSite;
+    impl std::io::Write for FailSite {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for FailSite {
+        fn site(&mut self, _site: crate::report::ostream::Site) -> std::io::Result<()> {
+            Err(std::io::Error::from_raw_os_error(28))
+        }
+    }
+    struct UndecidedFlush;
+    impl std::io::Write for UndecidedFlush {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl crate::report::ostream::ReportWrite for UndecidedFlush {
+        fn ncbi_flush(&mut self) -> std::io::Result<()> {
+            Err(std::io::Error::other(
+                crate::report::ostream::ReportWriteFailure::undecided(),
+            ))
+        }
+    }
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "tblastx",
+            application: "tblastx",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: Some(b"in/db".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let queries = [bioseq::BioseqInput {
+        id: "Query_1",
+        ids: None,
+        seq_loc: None,
+        defline: std::borrow::Cow::Borrowed(b">q1 bad x\x81y title"),
+        title: b"q1 bad x\x81y title",
+        letters: b"ACGTACGTACGT",
+        protein: false,
+    }];
+    let batch = BatchArchive {
+        request: writer::RequestInputs {
+            queries: writer::RequestQueries::Bioseqs(&queries),
+            subjects: &[],
+            required: None,
+            lcase_masks: &[],
+        },
+        masks: &[],
+        ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+        search_space: 0,
+        length_adjustment: 0,
+        searched_space: None,
+        round: None,
+    };
+    let before = (WARNING, b"Warning: [tblastx] saved before write".to_vec());
+    // Failure in `sink.site(Site::Serial)` restores `before`.
+    handle.post(before.0, &before.1);
+    write_archive(
+        &handle,
+        &batch,
+        &mut FailSecondAlign(0),
+        &mut FailSite,
+        &mut Vec::new(),
+    )
+    .unwrap_err();
+    assert_eq!(handle.take_messages(), vec![before.clone()]);
+    // Failure in `archive_pieces` restores `before` in front of the 803.7 post from the first pass.
+    handle.post(before.0, &before.1);
+    let mut diag = Vec::new();
+    write_archive(
+        &handle,
+        &batch,
+        &mut FailSecondAlign(0),
+        &mut UndecidedFlush,
+        &mut diag,
+    )
+    .unwrap_err();
+    assert_eq!(
+        handle.take_messages(),
+        vec![before, (ERROR, crate::report::diag_log::sanitize(&diag))]
+    );
+}
+
+/// The write fault of the error archive after a failed archive counts the saved posts of the
+/// archive's replaced bytes (line RG item T8f; NCBI BLAST+ 2.17.0, frozen as
+/// `LOSAT/tests/fixtures/db_search/db.device.tbx.apost.sbad.11.err`, 563, and
+/// `db.device.bn.apost.ssqbad.11.err`, 891, the strategy's warnings first; LOSAT counted 357 and
+/// 676 without the post).
+#[test]
+fn the_error_archive_of_a_failed_archive_counts_its_saved_posts() {
+    let failure = |program: &str| -> Vec<Message> {
+        let error: anyhow::Error = crate::cli::NativeError {
+            exit: 6,
+            message: format!(
+                "Error: (802.4) [{program}] [Cannot close serializing output stream] \
+                 Exception: basic_ios::clear: iostream error\nBLAST failed to write output\n"
+            )
+            .into_bytes(),
+        }
+        .into();
+        error_lines(&error, false).expect("the output error's lines")
+    };
+    let post = |text: &[u8]| (ERROR, crate::report::diag_log::sanitize(text));
+    // The write fault's count: the first piece of NCBI's buffer and what it left there, where
+    // `Close`'s write of them again fails (`ostream::Core::resolve_object` on the failed stream).
+    let fault = |messages: &[Message]| {
+        let (pieces, _) = writer::error_archive_pieces(ArchiveEncoding::Text, messages);
+        pieces[0].size + pieces[0].leave
+    };
+    let mut tblastx = vec![post(
+        b"Error: (803.7) [tblastx] Blast4-archive.request.body.queue-search.subject.sequences.E.\
+          descr.E.title\nBad char [0x81] in string at line 55\nSubject_9 bad x\x81y title\n",
+    )];
+    assert_eq!(fault(&failure("tblastx")), 357);
+    tblastx.extend(failure("tblastx"));
+    assert_eq!(fault(&tblastx), 563);
+    let mut blastn: Vec<Message> = [
+        "Warning: [blastn] Overriding database/subject in saved strategy",
+        "Warning: [blastn] Overriding query in saved strategy",
+        "Warning: [blastn] mt_mode cannot be overridden when using a search strategy",
+    ]
+    .iter()
+    .map(|line| (WARNING, line.as_bytes().to_vec()))
+    .collect();
+    blastn.push(post(
+        b"Error: (803.7) [blastn] Blast4-archive.request.body.queue-search.queries.bioseq-set.\
+          seq-set.E.seq.descr.E.title\nBad char [0x81] in string at line 23\nq_a x\x81y 1500 of a\n",
+    ));
+    blastn.extend(failure("blastn"));
+    assert_eq!(fault(&blastn), 891);
+}
+
 /// psiblast's archive of a round (`ArchiveRound`, psiblast_app.cpp:259-271): `Web_StepNumber` is
 /// the round's number with `-db` (none with `-subject`), and a PSSM round records the
 /// composition-based statistics of its set-up in place of the handle's.
@@ -575,10 +953,12 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
     let fasta_round = writer::ArchiveRound {
         number: 1,
         comp_based_stats: None,
+        takes_messages: true,
     };
     let pssm_round = writer::ArchiveRound {
         number: 2,
         comp_based_stats: Some(1),
+        takes_messages: true,
     };
     let whole = archive(Some("in/db"), None);
     assert!(whole.contains(&step(3)), "{whole}");
@@ -595,6 +975,77 @@ fn a_psiblast_round_writes_its_step_and_composition_mode() {
     );
     let subject = archive(None, Some(pssm_round));
     assert!(!subject.contains("Web_StepNumber"), "{subject}");
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:540-544
+/// deltablast's later rounds write their archives without the messages saved since the last
+/// archive (`ArchiveRound::takes_messages`): the PSSM reads' warnings before round 2 stay for
+/// the error archive at the end of the run, as NCBI 2.17.0 writes them (line DBID hr-3's probe
+/// `dx`, `-num_iterations 2 -outfmt 11` with a failed read).
+#[test]
+fn a_later_deltablast_round_leaves_the_messages_for_the_error_archive() {
+    struct NoAligns;
+    impl AlignSource for NoAligns {
+        fn write<E: crate::report::serial::encoder::Encoder>(
+            &mut self,
+            _enc: &mut E,
+            _flush: &mut dyn FnMut(&mut E),
+        ) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+    let inputs = options::OptionInputs::new(options::RequestKind::Deltablast, "deltablast");
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest::for_inputs(&inputs, Some(b"in/db")),
+        OptionsHandle::default(),
+    );
+    let write = |takes_messages: bool| {
+        let batch = BatchArchive {
+            request: writer::RequestInputs {
+                queries: writer::RequestQueries::Bioseqs(&[]),
+                subjects: &[],
+                required: None,
+                lcase_masks: &[],
+            },
+            masks: &[],
+            ka_blocks: [KaBlock::missing(false), KaBlock::missing(true)],
+            search_space: 0,
+            length_adjustment: 0,
+            searched_space: None,
+            round: Some(writer::ArchiveRound {
+                number: 2,
+                comp_based_stats: Some(1),
+                takes_messages,
+            }),
+        };
+        let (mut sink, mut diagnostics) = (Vec::new(), Vec::new());
+        write_archive(&handle, &batch, &mut NoAligns, &mut sink, &mut diagnostics).unwrap();
+        String::from_utf8(sink).unwrap()
+    };
+    handle.post(
+        1,
+        b"Warning: [deltablast] Failed to retrieve sequence ref|NP_100001.1|",
+    );
+    let later = write(false);
+    assert!(!later.contains("messages"), "{later}");
+    assert!(handle.has_messages());
+    let mut sink = Vec::new();
+    write_error_archive(&handle, &[], &mut sink).unwrap();
+    let error = String::from_utf8(sink).unwrap();
+    assert!(
+        error.contains("request-id \"Error\"") && error.contains("Failed to retrieve sequence"),
+        "{error}"
+    );
+    assert!(!handle.has_messages());
+    // psiblast's rounds and deltablast's round 1 take them.
+    handle.post(
+        1,
+        b"Warning: [deltablast] Failed to retrieve sequence ref|NP_100001.1|",
+    );
+    let taking = write(true);
+    assert!(taking.contains("Failed to retrieve sequence"), "{taking}");
+    assert!(!handle.has_messages());
 }
 
 // Review fixes of line PS item PS15b-1, XA (2026-11-23), and line RG-F3's PR 2: what LOSAT's

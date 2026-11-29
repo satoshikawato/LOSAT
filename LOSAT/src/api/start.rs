@@ -18,23 +18,29 @@ use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
 };
 use crate::cli::Commands;
+use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
     pub(super) start: ApplicationStart,
     pub(super) target: DiagTarget,
-    /// The host file name for `RunFiles::deliver_log` (`None` on `Disk` or when no file is made).
-    pub(super) log_name: Option<Vec<u8>>,
 }
 
 /// The application start of `program` with the arguments `words` (after the program's name), of
 /// this process (its environment and its registry files), up to the configuration load: the file
-/// of `-logfile` is opened (appended to). `Err` with LOSAT's refusal of the start.
-pub(super) fn open<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Result<Opened, Error> {
+/// of `-logfile` is opened (appended to). `Err` with LOSAT's refusal of the start, which refuses a
+/// `-logfile` naming a file that the run reads, of its argv or of the call's inputs `supplied`
+/// (`report::log_inputs`).
+pub(super) fn open<S: AsRef<OsStr> + Clone>(
+    program: &str,
+    words: &[S],
+    supplied: Supplied<'_>,
+) -> Result<Opened, Error> {
     open_with(
         ApplicationStart::of_process(program, words),
         words,
+        supplied,
         &RunFiles::Disk,
     )
 }
@@ -44,21 +50,22 @@ pub(super) fn open<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Resul
 fn open_with<S: AsRef<OsStr> + Clone>(
     start: ApplicationStart,
     words: &[S],
+    supplied: Supplied<'_>,
     files: &RunFiles,
 ) -> Result<Opened, Error> {
     open_logged(start, |start| {
-        files.log_target_for(words, start, log_file(words))
+        files.log_target_for(words, supplied, start, log_file(words))
     })
 }
 
 /// The start `start` up to its configuration load, whose file of `-logfile` is the target that
-/// `log` opens (with its host file name; `Err` with LOSAT's refusal of the name): `open`, and
+/// `log` opens (`Err` with LOSAT's refusal of the name): `open`, and
 /// makeblastdb's start of LOSAT Web's run and check of its words (`api::tools::makeblastdb_call`).
 pub(super) fn open_logged(
     start: ApplicationStart,
-    log: impl FnOnce(&ApplicationStart) -> Result<(DiagTarget, Option<Vec<u8>>), String>,
+    log: impl FnOnce(&ApplicationStart) -> Result<DiagTarget, String>,
 ) -> Result<Opened, Error> {
-    let (target, log_name) = match log(&start) {
+    let target = match log(&start) {
         Ok(opened) => opened,
         Err(reason) => {
             let program = crate::cli::reader::tool(start.program()).map_or_else(
@@ -70,11 +77,7 @@ pub(super) fn open_logged(
             ));
         }
     };
-    Ok(Opened {
-        start,
-        target,
-        log_name,
-    })
+    Ok(Opened { start, target })
 }
 
 impl Opened {
@@ -124,9 +127,10 @@ pub(super) struct Started {
 pub(super) fn begin<S: AsRef<OsStr> + Clone>(
     program: &str,
     words: &[S],
+    supplied: Supplied<'_>,
     diagnostics: &mut dyn Write,
 ) -> Result<Started, Error> {
-    open(program, words)?.load(diagnostics)
+    open(program, words, supplied)?.load(diagnostics)
 }
 
 /// The application start of one search call of the library, made at the call's beginning. The
@@ -180,7 +184,7 @@ impl CallStart {
         let diag: std::sync::Arc<crate::ncbi_exception::MainDiag> = Default::default();
         let _run = crate::ncbi_exception::MainDiag::enter(Some(diag.clone()));
         let program = search.program().name();
-        let started = begin(program, search.argv(), diagnostics)?;
+        let started = begin(program, search.argv(), inputs.supplied(), diagnostics)?;
         let command = search.command(inputs, &started.target)?;
         let settings = started
             .settings
@@ -428,9 +432,6 @@ pub struct CallerStart {
     log: RunLog,
     /// The `-logfile` target otherwise.
     target: Option<DiagTarget>,
-    /// The file of `-logfile` (`RunFiles::log_target`) and where it goes, for `finish`.
-    log_name: Option<Vec<u8>>,
-    files: RunFiles,
 }
 
 /// The start `start`, made from the arguments `words` (after the program's name) by the caller,
@@ -462,7 +463,8 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
     // (`ApplicationStart`'s messages), so `Display` replaces no byte of them: the one message that
     // can hold bytes that are not UTF-8, a `-conffile` name's, is made from a name that its host
     // gives as text.
-    let mut opened = open_with(start, words, files).map_err(|error| error.to_string())?;
+    let mut opened =
+        open_with(start, words, Supplied::default(), files).map_err(|error| error.to_string())?;
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:926-1001
     // NCBI's application reads and prints the versions before it loads the configuration.
     let ended = match version {
@@ -483,8 +485,6 @@ pub fn begin_with<S: AsRef<OsStr> + Clone>(
         version,
         log,
         target,
-        log_name: opened.log_name,
-        files: files.clone(),
     })
 }
 
@@ -544,13 +544,11 @@ impl CallerStart {
         }
     }
 
-    /// Hands the file of `-logfile` to the run's files (`RunFiles::deliver_log`) at the end of the
-    /// run.
-    pub fn finish(self) -> std::io::Result<()> {
-        match self.log.0.or(self.target) {
-            Some(target) => self.files.deliver_log(self.log_name.as_deref(), target),
-            None => Ok(()),
-        }
+    /// Closes the file of `-logfile` at the end of the run, after its last message: an opening of
+    /// the run's file in a `Receiver`'s table (`RunFiles::log_target`), which the run's files give
+    /// their receiver when they end (`RunFiles::end`).
+    pub fn finish(self) {
+        drop((self.log, self.target));
     }
 }
 

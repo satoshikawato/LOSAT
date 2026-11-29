@@ -469,7 +469,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | A stored message of severity Fatal in the archive | Refused. NCBI BLAST+ posts it with a stack trace of its own binary and stops with exit status 255. |
 | `PRE_FETCH_SEQS_LIMIT=2147483647` with `-outfmt` `0` to `4`, `8`, `9` or `12` | Refused. NCBI BLAST+ then loads every subject sequence ahead, from NCBI's servers where the database lacks one. |
 | An archive of the mapper | Refused. NCBI's programs write none. |
-| A value in an archive that LOSAT does not yet write in `-outfmt` `11` (request or results) or `12` (results): a NaN or an infinite real number in `12`, a UTF8String, a NULL value or an OCTET STRING | Refused, with the value and the format named. NCBI BLAST+ stops at a NaN or an infinity in `-outfmt` `12` with an error of its JSON stream. |
+| A value in an archive that LOSAT does not yet write in `-outfmt` `11` (request or results) or `12` (results): a UTF8String, a NULL value or an OCTET STRING | Refused, with the value and the format named. |
 | `-outfmt 11` of an archive whose queries are a list of sequence locations (`seq-loc-list`) | Refused. NCBI BLAST+ fetches the sequences through its data loaders. |
 | `-rid` | Refused. It names the results of a search that NCBI's servers ran, as `-remote` does for the search programs. |
 

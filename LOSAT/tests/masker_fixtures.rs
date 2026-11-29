@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 18] = [
+const REFUSED_ROWS: [RefusedRow; 17] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -687,17 +687,6 @@ const REFUSED_ROWS: [RefusedRow; 18] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a Seq-align whose strands BLAST does not write",
-    },
-    // A NaN or an infinite real number in the results: NCBI stops at it in JSON with an error of
-    // its stream (in ASN.1 binary it writes its one special octet, as LOSAT does: row
-    // real_pinf_9).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "refused_real_12",
-        kind: "Unwritable",
-        ncbi_status: 1,
-        ncbi_err: "invalid double: not a number",
-        losat_err: "output format 12 of a BLAST archive with a NaN or an infinite real number",
     },
     // The same two refusals of the database and of a Fatal message with `-outfmt 11`.
     RefusedRow {

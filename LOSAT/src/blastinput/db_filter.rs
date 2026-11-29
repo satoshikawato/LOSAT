@@ -458,9 +458,10 @@ impl DbFilterArgs {
             exit: 2,
             message: format!("{DATABASE_ERROR} {text}\n").into(),
         })?;
-        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:1314-1318
-        for line in cerr {
-            warnings.cerr(format!("{line}\n").as_bytes())?;
+        let mut lines = Vec::new();
+        seqidlist::cerr_lines(cerr, &mut lines);
+        for line in lines {
+            warnings.cerr(&line)?;
         }
         if file.ids.is_empty() {
             return Ok(None);

@@ -1419,6 +1419,16 @@ pub struct SeqDb {
     /// Whether the volumes' reads meet `oid_list_error` (a search's database,
     /// `SeqDb::fail_search_reads_with_oid_list`): each change of it is given to them.
     search_reads_meet_oid_list: bool,
+    /// The lines that NCBI's build of this database's OID list writes with `cerr <<` while it
+    /// reads the alias files' id lists (a dropped token of a `SEQIDLIST`,
+    /// `alias::alias_oids`): one build per `CSeqDB`, in its constructor where it scans the totals
+    /// or has a list, else at the list's first use (`SeqDb::take_cerr`).
+    alias_cerr: Vec<Vec<u8>>,
+    /// Whether `alias_cerr` was taken (`SeqDb::take_cerr`): NCBI builds the list once.
+    alias_cerr_taken: AtomicBool,
+    /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
+    /// `SeqDb::take_name_cerr`).
+    name_cerr: Vec<Vec<u8>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
     filter: Option<Box<filter::OidFilter>>,
@@ -1639,10 +1649,21 @@ impl SeqDb {
     /// `masks` (a search with `-db_soft_mask` or `-db_hard_mask`) each record also keeps its
     /// database's filtering algorithms (`NameRecord::mask_algorithms`): the one opening of each
     /// name of the formatter (`GetBlastDbInfo`).
+    ///
+    /// The lines that the formatter's opening of each name writes ([`SeqDb::take_cerr`] of that
+    /// opening: its constructor builds the OID list where it scans the totals) are kept for
+    /// [`SeqDb::take_name_cerr`], before an error too.
     pub fn read_name_records(&mut self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
+        self.name_cerr.clear();
         self.name_records = match names.as_slice() {
             [one] if one.as_slice() == name => {
+                // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+                // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
+                // list in its constructor only where the alias files make it scan the totals.
+                if self.alias_scanned || self.oid_list_fails_scan {
+                    self.name_cerr.extend(self.alias_cerr.iter().cloned());
+                }
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
                 // unless its alias files make it scan the totals too, where the build of its OID
@@ -1666,13 +1687,48 @@ impl SeqDb {
                 let mut records = Vec::with_capacity(names.len());
                 for one in &names {
                     let mut alone = Self::open_in(one, self.seqtype, &path)?;
-                    alone.read_name_records(one, masks)?;
+                    let read = alone.read_name_records(one, masks);
+                    self.name_cerr.append(&mut alone.name_cerr);
+                    read?;
                     records.append(&mut alone.name_records);
                 }
                 records
             }
         };
         Ok(())
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+    // `CSeqDB` builds its OID list in its constructor where it scans the totals (a list, or alias
+    // files that need the scan), else at its first use (`x_GetOidList`, `SeqDb::build_oid_list`),
+    // which a search makes when it asks for its first OIDs: the lines of the alias files' id
+    // lists come then, once (probe O4 of line RG-F3: 2 lines of a search whose alias file scans,
+    // 1 where `NSEQ` and `LENGTH` cover it; `blastdbcmd -info` none there).
+    /// The lines (`cerr <<`) that NCBI's build of this database's OID list has written by now and
+    /// that were not taken yet: where its constructor built the list, where a reader built it
+    /// ([`SeqDb::build_oid_list`]), or for a search's database
+    /// (`SeqDb::fail_search_reads_with_oid_list`), which builds it before its first reads.
+    pub fn take_cerr(&self) -> Vec<Vec<u8>> {
+        let built = self
+            .oid_list_set_up
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self.oid_list_fails_scan
+            || self.search_reads_meet_oid_list;
+        if !built
+            || self
+                .alias_cerr_taken
+                .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Vec::new();
+        }
+        self.alias_cerr.clone()
+    }
+
+    /// The lines that the formatter's opening of each name wrote ([`SeqDb::read_name_records`]),
+    /// in their order, taken.
+    pub fn take_name_cerr(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.name_cerr)
     }
 
     /// What the reports read of this database under the name `name`, before any list; with
@@ -2138,6 +2194,9 @@ impl SeqDb {
             listed_tree: None,
             unlisted_oid_list_error: None,
             search_reads_meet_oid_list: false,
+            alias_cerr: Vec::new(),
+            alias_cerr_taken: AtomicBool::new(false),
+            name_cerr: Vec::new(),
             filter: None,
             search_path: None,
             reports_show_gis: false,
@@ -2216,7 +2275,10 @@ impl SeqDb {
         });
         let num_oids = self.num_oids();
         let scan = alias::needs_totals_scan(root);
-        let oids = match self.tree_oids(tree, alias::UserList::None, None) {
+        let mut cerr = Vec::new();
+        let tree_oids = self.tree_oids(tree, alias::UserList::None, None, &mut cerr);
+        self.alias_cerr = cerr;
+        let oids = match tree_oids {
             Ok(oids) => oids,
             Err(failure) => {
                 self.oid_list_error = Some(failure);
@@ -2268,12 +2330,14 @@ impl SeqDb {
     }
 
     /// NCBI's OID list of the alias tree `tree` ([`alias::alias_oids`]) under the search's
-    /// Pass 1 positive list `user` and Pass 2 rule `user_rule`.
+    /// Pass 1 positive list `user` and Pass 2 rule `user_rule`; the lines of its reads of the id
+    /// lists go to `cerr`.
     fn tree_oids(
         &self,
         tree: &ListedTree,
         user: alias::UserList<'_>,
         user_rule: Option<&filter::DeflineRule>,
+        cerr: &mut Vec<Vec<u8>>,
     ) -> Result<alias::AliasOids, oid_list::OidListError> {
         let volumes: Vec<alias::TreeVolume<'_>> = tree
             .names
@@ -2294,6 +2358,7 @@ impl SeqDb {
             user,
             user_rule,
             &|| self.lmdb_entries(),
+            cerr,
         )
     }
 
@@ -2336,7 +2401,9 @@ impl SeqDb {
         };
         let unlisted = self.oid_list_error.take();
         self.unlisted_oid_list_error = unlisted.filter(|_| self.oid_list_fails_scan);
-        match self.tree_oids(&tree, user, user_rule) {
+        // NCBI builds the list once, under the search's list: its lines are those of the open
+        // (`alias_cerr`), which read the same files.
+        match self.tree_oids(&tree, user, user_rule, &mut Vec::new()) {
             Ok(oids) => {
                 let oids = self.set_tree_oids(oids);
                 if let Some(words) = oids.words {

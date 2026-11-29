@@ -2537,13 +2537,17 @@ impl ListedTitles<'_> {
     /// loaded for a call's batches (`shared::TaxdbRun::note_loaded`): psiblast's round of a query,
     /// a call of its own, for the stop of a later round's or query's prefetch; `batch`: the query
     /// batch of the loads (the
-    /// round's query, `TaxdbRun::note_loaded`).
+    /// round's query, `TaxdbRun::note_loaded`); `held` and `order`: the round's walk's
+    /// (`TaxdbRun::note_loaded_with`).
     pub(super) fn note_loaded<I: IntoIterator<Item = usize>>(
         &self,
         database: &BlastpDatabase,
         batch: usize,
         ranks: impl FnOnce() -> I,
-        held: &[&crate::report::db_subject::HeldLoad],
+        (held, order): (
+            &[&crate::report::db_subject::HeldLoad],
+            Option<crate::report::db_subject::WalkOrder<'_>>,
+        ),
     ) {
         if self.parsed.is_empty() {
             return;
@@ -2551,7 +2555,7 @@ impl ListedTitles<'_> {
         database.taxdb.note_loaded_with(
             batch,
             || ranks().into_iter().map(|rank| self.prefetch_subject(rank)),
-            held,
+            (held, order),
         );
     }
 
@@ -3532,7 +3536,8 @@ impl ListedTitles<'_> {
     /// after the loads of the run's record on `database` (psiblast's rounds before, and the calls
     /// before whose loads it does not hold, `shared::TaxdbRun::loads_before`), each query's report
     /// in the scope of its batch, numbered from `batch_base` (`BatchPrefetch::report_read`). The
-    /// call's one walk (`HitLoads::of_call`) also loads `call`: the further subjects of each
+    /// call's one walk (`HitLoads::of_noted`, with its `m_Ids` for psiblast's record of the round)
+    /// also loads `call`: the further subjects of each
     /// batch's prefetch (psiblast's traceback hit lists beyond `-max_target_seqs`), the PSSM's
     /// reads after each query's report (`PssmReads::after_reads`) and a stopping batch's prefetch,
     /// whose answers the prefetch's checks (`prefetched_ranks`, `check_prefetched`,
@@ -3547,7 +3552,7 @@ impl ListedTitles<'_> {
             &crate::report::db_subject::CallReads,
         ),
         pairwise_reads: impl Fn(usize) -> crate::report::db_subject::PairwiseReads,
-    ) -> HitLoads {
+    ) -> (HitLoads, Option<crate::report::db_subject::WalkIds>) {
         let lists = |query: usize| {
             hit_lists[query].as_ref().map_or(&[][..], |hit_list| {
                 &hit_list.hsplist_array[..hit_list.hsplist_count.min(hit_list.hsplist_array.len())]
@@ -3566,7 +3571,7 @@ impl ListedTitles<'_> {
                     .taxdb
                     .loads_before(prefetch.report_read(0, batch_base).batch)
             });
-        HitLoads::of_call(
+        HitLoads::of_noted(
             before,
             run,
             (0..hit_lists.len()).map(|query| {

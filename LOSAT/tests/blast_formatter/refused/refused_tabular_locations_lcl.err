@@ -1,1 +1,0 @@
-Error: the tabular output formats (6, 7, 10 and 20) of a BLAST archive with a query location of a local id that neither the database nor the subjects hold, whose rows NCBI BLAST+ writes without the query's sequence are not supported by LOSAT's BLAST_FORMATTER

@@ -1128,8 +1128,8 @@ pub(super) fn print_object(
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768
             // A location that no place holds: NCBI's load asks its servers (refused). For a local
             // id they give nothing: outfmt 7's header follows the null Bioseq handle (refused),
-            // the other formats write the query's rows without its sequence (rows of6_loc_lcl_c
-            // on of tests/blast_formatter).
+            // the other formats write the query's rows without its sequence (the rows of
+            // tests/blast_formatter from of10_loc_lcl_c on, and of6_loc_lcl_c).
             match located_queries(
                 inputs.database,
                 &request.subject.bioseqs(),

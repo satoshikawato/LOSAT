@@ -640,8 +640,9 @@ pub(crate) type SubjectScores = Vec<(i32, i32)>;
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:707-735
 /// `InsertSubjectScores` over the pruned Seq-aligns `aligns` of a query of length
 /// `query_length` (`None`: a query whose Bioseq the scope does not give, whose null Bioseq
-/// handle NCBI dereferences where it computes a score: `Stop::NullPointer`), then `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that
-/// prints them (`spec`): the coverages that the rows print. `qcovs` is computed where `spec_text`
+/// handle NCBI dereferences where it computes a score: `Stop::NullPointer`), then
+/// `x_SetQueryCovSubject` and `x_SetQueryCovUniqSubject` of each row that prints them (`spec`):
+/// the coverages that the rows print. `qcovs` is computed where `spec_text`
 /// (the format's field list as typed) holds `qcovs`, `qcovus` where it holds `qcovus` and the
 /// program is BLASTN (`blastn`), each unless the first Seq-align has its score, and none where
 /// the query's length as an `int` is not above 0; per group of adjacent Seq-aligns whose subject
@@ -687,8 +688,8 @@ pub(crate) fn subject_scores(
         (!compute.iter().any(|&kind| kind) || aligns.is_empty()).then_some(0)
     }) else {
         return Err(ReadStop::Stop(Stop::NullPointer(
-            "InsertSubjectScores: the null Bioseq handle of a query location of a local id that \
-             neither the database nor the subjects hold",
+            "qcovs and qcovus of a query location of a local id that neither the database nor \
+             the subjects hold",
         )));
     };
     // `query_len`, an `int` of the Bioseq's length: the scores are computed above 0 only.

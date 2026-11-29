@@ -2221,16 +2221,18 @@ impl QueryFetches<'_> {
     }
 
     /// The fetches of each query of the batch whose final hit lists are `batch` (the query of
-    /// `batch[0]` is the run's `first`) where its reports load one by one, its prefetch off or
-    /// failed (`prefetch_fails`, after its posts): each query's report loads the subjects that it
-    /// shows (`report_loads`, after the reports before it in the run), where the first format
-    /// reads them (`fetches`), with the taxonomy texts of each first read placed by subject in
-    /// `query_reads` (`places`) or returned for the query's warnings; then its rows may open the
-    /// taxonomy database (`rows_open`).
+    /// `batch[0]` is the run's `first`; `placements` and `query_reads` are numbered from 0 within
+    /// the batch, or from `placements_first` when `placements` is the whole run's) where its
+    /// reports load one by one, its prefetch off or failed (`prefetch_fails`, after its posts):
+    /// each query's report loads the subjects that it shows (`report_loads`, after the reports
+    /// before it in the run), where the first format reads them (`fetches`), with the taxonomy
+    /// texts of each first read placed by subject in `query_reads` (`places`) or returned for the
+    /// query's warnings; then its rows may open the taxonomy database (`rows_open`).
     pub(super) fn batch(
         &self,
         batch: &[Option<BlastnHitList>],
         first: usize,
+        placements_first: usize,
         (fetches, prefetch_fails): (bool, bool),
         query_reads: &mut [crate::report::query_warnings::QueryReads],
     ) -> Result<Vec<Vec<u8>>> {
@@ -2247,19 +2249,19 @@ impl QueryFetches<'_> {
                     (shown, prefetch_fails),
                     (self.pairwise, before),
                     self.placements,
-                    first + index,
+                    placements_first + index,
                     !self.gapped,
                 );
                 let mut messages = Vec::new();
                 if fetches && seq_aligns_of(shown, self.gapped) > 0 {
                     if self.places {
-                        query_reads[first + index] = self.database.subject_read_texts(
+                        query_reads[index] = self.database.subject_read_texts(
                             self.titles,
                             shown,
                             self.rows,
                             self.pairwise.filter(|_| self.pairwise_first),
                             self.placements,
-                            first + index,
+                            placements_first + index,
                             !self.gapped,
                             &loads,
                             self.joins_copies,

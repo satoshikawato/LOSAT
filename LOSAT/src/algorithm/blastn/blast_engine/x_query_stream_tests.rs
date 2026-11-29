@@ -75,8 +75,8 @@ impl Drop for TempFile {
     }
 }
 
-/// The store of `path` as `search_cli` makes it (`IsIStreamEmpty`, then the first reading)
-/// with the switch on, and how the first reading ended (one thread: the reading in parts,
+/// The store of `path` as `search_cli` makes it (`IsIStreamEmpty`, then `Store::read`)
+/// with the switch on (one thread -> one-pass `Mode::Live`; the reading in parts,
 /// `x_query_scan_par.rs`, has its own tests).
 fn store(path: &Path, range: Option<&SequenceRange>) -> (Store, QueryEnd) {
     let file = File::open(path).expect("open the test file");
@@ -84,7 +84,7 @@ fn store(path: &Path, range: Option<&SequenceRange>) -> (Store, QueryEnd) {
     assert!(opening.acts());
     let mut source = FastaInputSource::from_file(file, config());
     assert!(!source.stream_is_empty());
-    Store::read(opening, &mut source, config(), range, 1).expect("the first reading")
+    Store::read(opening, source, config(), range, 1).expect("open the query stream")
 }
 
 /// The records as `search_cli` reads them without the switch.
@@ -200,7 +200,8 @@ fn text(seed: u64) -> Vec<u8> {
 }
 
 /// `store` with the first reading in small parts on `threads` threads where the file can be cut
-/// (`x_query_scan_par::small_lengths`), so that the second reading reads those parts.
+/// (`x_query_scan_par::small_lengths`), so that the second reading reads those parts (and falls
+/// back to one-pass `Mode::Live` where the file cannot be cut, e.g. `\r` or a reader error).
 #[cfg(all(unix, feature = "parallel"))]
 fn store_in_parts(path: &Path, range: Option<&SequenceRange>, threads: usize) -> (Store, QueryEnd) {
     let file = File::open(path).expect("open the test file");
@@ -208,27 +209,86 @@ fn store_in_parts(path: &Path, range: Option<&SequenceRange>, threads: usize) ->
     assert!(opening.acts());
     let mut source = FastaInputSource::from_file(file, config());
     assert!(!source.stream_is_empty());
-    Store::read_with(opening, &mut source, config(), range, |file, start| {
+    Store::read_with(opening, source, config(), range, |file, start| {
         super::super::x_query_scan_par::small_lengths(file, start, config(), threads)
     })
     .expect("the first reading")
 }
 
-/// The batches of the second reading in `sizes` records (cycled): every record equals the
-/// first's.
-fn read_in_batches(
+/// Checks one-pass `Mode::Live` batch reading of `store` with cycled `batch_sizes` against `old`:
+/// every input record, searched record, length, placement, ordinal, and trailing error/EOF matches
+/// `read_queries` + `cut_queries`.
+fn check_live_batches(
+    store: &Store,
     path: &Path,
     old: &QueryRecords,
     range: Option<&SequenceRange>,
-    sizes: &[usize],
+    batch_sizes: &[u32],
 ) {
-    let (store, end) = store(path, range);
-    let pool = crate::utils::threading::SearchPool::x_serial();
-    check_batches(&store, &end, path, old, range, sizes, &pool);
+    assert!(store.is_live(), "{path:?}: expected Mode::Live");
+    let cut = range.map(|range| cut_queries(&old.records, range));
+    let expected_input = match &cut {
+        Some(cut) => cut.input.clone(),
+        None => QueryInput::whole(&old.records),
+    };
+    let searched_old: &[FastaRecord] = cut.as_ref().map_or(&old.records, |cut| &cut.records);
+    let queries = Queries::Streamed(store);
+    assert!(!queries.is_empty_input(false), "{path:?}");
+    let mut all_input = Vec::new();
+    let mut all_searched = Vec::new();
+    let mut all_input_lengths = Vec::new();
+    let mut all_searched_lengths = Vec::new();
+    let mut all_ordinals = Vec::new();
+    let mut all_placements = Vec::new();
+    let mut seen_error = None;
+    let mut turn = 0usize;
+    while queries.live_has_more() {
+        let size = batch_sizes[turn % batch_sizes.len()];
+        turn += 1;
+        let batch = queries.next_live_batch(size);
+        assert_eq!(batch.last, !queries.live_has_more(), "{path:?}");
+        assert_eq!(batch.searched_start, all_searched.len(), "{path:?}");
+        assert_eq!(batch.input_end, all_input.len() + batch.input.len());
+        assert_eq!(
+            batch.searched_end,
+            batch.searched_start + batch.searched_lengths.len()
+        );
+        all_input_lengths.extend_from_slice(&batch.input_lengths);
+        all_searched_lengths.extend_from_slice(&batch.searched_lengths);
+        all_ordinals.extend_from_slice(&batch.ordinals);
+        all_placements.extend_from_slice(&batch.placements.0);
+        let searched_slice = batch.cut.as_deref().unwrap_or(&batch.input);
+        all_searched.extend_from_slice(searched_slice);
+        all_input.extend(batch.input);
+        if let Some(error) = batch.error {
+            assert!(seen_error.is_none(), "{path:?}: two errors");
+            seen_error = Some(error);
+        }
+    }
+    assert_eq!(all_input, old.records, "{path:?}");
+    assert_eq!(all_searched, searched_old, "{path:?}");
+    assert_eq!(all_input_lengths, expected_input.input_lengths, "{path:?}");
+    let expected_searched_lengths: Vec<usize> =
+        searched_old.iter().map(|r| r.seq().len()).collect();
+    assert_eq!(all_searched_lengths, expected_searched_lengths, "{path:?}");
+    assert_eq!(all_ordinals, expected_input.ordinals, "{path:?}");
+    assert_eq!(all_placements, expected_input.placements.0, "{path:?}");
+    match (&seen_error, &old.end) {
+        (Some((err, warns)), QueryEnd::Error { error, warnings }) => {
+            assert_eq!(err.to_string(), error.to_string(), "{path:?}");
+            assert_eq!(warns, warnings, "{path:?}");
+        }
+        (None, QueryEnd::Input | QueryEnd::EofError) => {}
+        _ => panic!(
+            "{path:?}: live error mismatch: {seen_error:?} vs {:?}",
+            old.end
+        ),
+    }
 }
 
 /// The batches of `store`'s second reading in `sizes` records (cycled), taken with `pool`:
 /// every record equals the first's.
+#[cfg(all(unix, feature = "parallel"))]
 fn check_batches(
     store: &Store,
     end: &QueryEnd,
@@ -270,14 +330,15 @@ fn check_batches(
 }
 
 /// Texts that exercise the reader's states between records (line ends, buffer windows, long
-/// records, warnings, an error at the end): the second reading reads the records of the
-/// first, in batches of every size, with and without `-query_loc`.
+/// records, warnings, an error at the end): one-pass `Mode::Live` reads the exact records,
+/// placements, ordinals, warnings, and trailing errors of `read_queries`, in batches of every
+/// size, with and without `-query_loc`.
 #[test]
 #[cfg_attr(
     target_os = "wasi",
     ignore = "File::try_clone is unsupported on WASI, so LOSAT_X_QSTREAM never reads a file batch by batch there"
 )]
-fn the_second_reading_reads_the_records_of_the_first() {
+fn the_live_reading_reads_the_records_of_read_queries() {
     let range =
         crate::blastinput::seq_range::parse_sequence_range("50-1200", RangeRole::Query).unwrap();
     let (mut warned, mut failed, mut long) = (0, 0, 0);
@@ -287,9 +348,11 @@ fn the_second_reading_reads_the_records_of_the_first() {
         warned += usize::from(old.records.iter().any(|r| !r.warnings.is_empty()));
         failed += usize::from(matches!(old.end, QueryEnd::Error { .. }));
         long += usize::from(old.records.iter().any(|r| r.seq().len() > 1 << 20));
-        for sizes in [&[1usize][..], &[3, 1, 7], &[usize::MAX]] {
-            read_in_batches(&file.0, &old, None, sizes);
-            read_in_batches(&file.0, &old, Some(&range), sizes);
+        for batch_sizes in [&[1u32][..], &[500, 4_000, 100], &[u32::MAX]] {
+            let (s, _) = store(&file.0, None);
+            check_live_batches(&s, &file.0, &old, None, batch_sizes);
+            let (s, _) = store(&file.0, Some(&range));
+            check_live_batches(&s, &file.0, &old, Some(&range), batch_sizes);
         }
     }
     assert!(
@@ -301,7 +364,8 @@ fn the_second_reading_reads_the_records_of_the_first() {
 /// The second reading in parts (the first reading in parts: a file without `\r`, whose reading
 /// ends at its end) reads the records of the first, in batches of every size, on a pool of 2 and
 /// 4 threads, with and without `-query_loc`: their local IDs, titles, letters and messages (the
-/// line numbers of the file); a file with a `\r` is read by one reader.
+/// line numbers of the file); a file with a `\r` or a reader error falls back to one-pass
+/// `Mode::Live`.
 #[cfg(all(unix, feature = "parallel"))]
 #[test]
 fn the_second_reading_in_parts_reads_the_records_of_the_first() {
@@ -316,11 +380,7 @@ fn the_second_reading_in_parts_reads_the_records_of_the_first() {
             for ranged in [None, Some(&range)] {
                 for sizes in [&[1usize][..], &[3, 1, 7], &[usize::MAX]] {
                     let (store, end) = store_in_parts(&file.0, ranged, threads);
-                    let parts = store.acting().scan_par;
-                    assert_eq!(
-                        parts,
-                        matches!(store.acting().lock().second, Second::Parts { .. })
-                    );
+                    let parts = !store.is_live();
                     if text.contains(&b'\r') {
                         assert!(!parts, "seed {seed}: parts with a `\\r`");
                     }
@@ -328,11 +388,16 @@ fn the_second_reading_in_parts_reads_the_records_of_the_first() {
                     warned += usize::from(
                         parts && old.records.iter().skip(1).any(|r| !r.warnings.is_empty()),
                     );
-                    crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                        check_batches(&store, &end, &file.0, &old, ranged, sizes, pool);
-                        Ok(())
-                    })
-                    .unwrap();
+                    if parts {
+                        assert!(store.acting().scan_par);
+                        crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
+                            check_batches(&store, &end, &file.0, &old, ranged, sizes, pool);
+                            Ok(())
+                        })
+                        .unwrap();
+                    } else {
+                        check_live_batches(&store, &file.0, &old, ranged, &[4_000]);
+                    }
                 }
             }
         }
@@ -463,8 +528,8 @@ fn a_file_changed_between_the_readings_in_parts() {
     assert_eq!(records, old_records);
 }
 
-/// The warnings of every record read again (a search that reads its batches and searches
-/// none) are those of the first reading's records.
+/// The warnings of every record read (a search that reads its batches and searches none) are
+/// those of `read_queries`, both in one-pass `Mode::Live` and in `Mode::Parts`.
 #[test]
 #[cfg_attr(
     target_os = "wasi",
@@ -480,17 +545,18 @@ fn the_input_warnings_are_those_of_the_records() {
             .flat_map(|record| record.warnings.iter().copied())
             .collect();
         let (store, _) = store(&file.0, None);
+        assert!(store.is_live(), "seed {seed}");
         let mut written = Vec::new();
         Queries::Streamed(&store)
             .write_input_warnings(&mut written)
             .unwrap();
         assert_eq!(written, expected, "seed {seed}");
         // The same where the second reading reads the parts of the first (the texts that end
-        // with a record the reader refuses are read by one reader).
+        // with a record the reader refuses fall back to one-pass `Mode::Live`).
         #[cfg(all(unix, feature = "parallel"))]
         {
             let (store, _) = store_in_parts(&file.0, None, 4);
-            assert_eq!(store.acting().scan_par, seed % 4 != 2, "seed {seed}");
+            assert_eq!(!store.is_live(), seed % 4 != 2, "seed {seed}");
             let mut written = Vec::new();
             Queries::Streamed(&store)
                 .write_input_warnings(&mut written)
@@ -500,83 +566,25 @@ fn the_input_warnings_are_those_of_the_records() {
     }
 }
 
-/// A record whose length changed between the two readings ends the search with LOSAT's error.
+/// The loop's batch in `Mode::Parts` is released when the loop is done with it: no chunk of the
+/// window and no `current` holds it, and its records are freed with the loop's last handle.
+#[cfg(all(unix, feature = "parallel"))]
 #[test]
-#[cfg_attr(
-    target_os = "wasi",
-    ignore = "File::try_clone is unsupported on WASI, so LOSAT_X_QSTREAM never reads a file batch by batch there"
-)]
-fn a_file_changed_between_the_readings_is_an_error() {
-    let file = TempFile::new("changed", b">a\nACGTACGT\n>b\nACGT\n");
-    let (store, _) = store(&file.0, None);
-    std::fs::write(&file.0, b">a\nACGTACG\n>b\nACGT\n").unwrap();
-    let error = Queries::Streamed(&store)
-        .batch(0..2, 0..2)
-        .err()
-        .expect("an error")
-        .to_string();
-    assert!(error.contains("changed while LOSAT read it"), "{error}");
-}
-
-/// A read error (a record whose length changed) fails every later reading: the loop's next
-/// call is LOSAT's error again, not a batch with records missing (the records before the
-/// failed one are lost, and the reader is past it).
-#[test]
-#[cfg_attr(
-    target_os = "wasi",
-    ignore = "File::try_clone is unsupported on WASI, so LOSAT_X_QSTREAM never reads a file batch by batch there"
-)]
-fn a_read_error_fails_every_later_reading() {
-    let mut bytes = Vec::new();
-    for index in 0..6 {
-        bytes.extend_from_slice(format!(">r{index}\nACGT\n").as_bytes());
-    }
-    let file = TempFile::new("read_error", &bytes);
-    let (store, _) = store(&file.0, None);
-    let mut changed = Vec::new();
-    for index in 0..6 {
-        let letters = if index == 3 { "ACG" } else { "ACGT" };
-        changed.extend_from_slice(format!(">r{index}\n{letters}\n").as_bytes());
-    }
-    std::fs::write(&file.0, changed).unwrap();
-    let queries = Queries::Streamed(&store);
-    let first = queries.batch(0..1, 0..1).unwrap();
-    assert_eq!(first.input().len(), 1);
-    drop(first);
-    queries.done(1);
-    let failed = queries
-        .batch(1..4, 1..4)
-        .err()
-        .expect("the reading's error")
-        .to_string();
-    assert!(failed.contains("record 4: 3 letters"), "{failed}");
-    let error = queries
-        .batch(1..4, 1..4)
-        .err()
-        .expect("the error again")
-        .to_string();
-    assert_eq!(error, failed);
-}
-
-/// The loop's batch is released when the loop is done with it: no chunk of the window and no
-/// `current` holds it, and its records are freed with the loop's last handle.
-#[test]
-#[cfg_attr(
-    target_os = "wasi",
-    ignore = "File::try_clone is unsupported on WASI, so LOSAT_X_QSTREAM never reads a file batch by batch there"
-)]
 fn done_releases_the_loops_batch() {
-    let mut bytes = Vec::new();
-    for index in 0..6 {
-        bytes.extend_from_slice(format!(">r{index}\nACGTACGT\n").as_bytes());
-    }
+    let bytes = even_records(20, |_| b'A');
     let file = TempFile::new("release", &bytes);
-    let (store, _) = store(&file.0, None);
+    let (store, _) = store_in_parts(&file.0, None, 2);
+    assert!(!store.is_live());
     let queries = Queries::Streamed(&store);
-    let batch = queries.batch(0..3, 0..3).unwrap();
+    let batch = crate::utils::threading::with_search_pool(2, "blastn", |pool| {
+        queries.batch_in(0..3, 0..3, pool)
+    })
+    .unwrap();
     let held = match &batch {
         BatchRecords::Read { input, .. } => Arc::clone(input),
-        BatchRecords::Borrowed { .. } | BatchRecords::Taken(_) => panic!("records read again"),
+        BatchRecords::Borrowed { .. } | BatchRecords::Live { .. } | BatchRecords::Taken(_) => {
+            panic!("records read in parts")
+        }
     };
     // The batch's handle, `current` and this one.
     assert_eq!(Arc::strong_count(&held), 3);
@@ -643,21 +651,6 @@ fn inputs_that_cannot_be_read_again() {
             .off,
             Some(Off::NotAFile)
         );
-    }
-}
-
-/// The first reading's lengths and end are those of `read_queries`.
-#[test]
-fn the_first_reading_is_that_of_read_queries() {
-    for seed in 1..=40u64 {
-        let file = TempFile::new("scan", &text(seed));
-        let old = old(&file.0);
-        let mut source = FastaInputSource::from_file(File::open(&file.0).unwrap(), config());
-        assert!(!source.stream_is_empty());
-        let (lengths, end) = scan(&mut source);
-        let old_lengths: Vec<usize> = old.records.iter().map(|r| r.seq().len()).collect();
-        assert_eq!(lengths, old_lengths, "seed {seed}");
-        assert_eq!(end_text(&end), end_text(&old.end), "seed {seed}");
     }
 }
 

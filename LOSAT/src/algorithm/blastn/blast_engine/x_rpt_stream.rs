@@ -292,8 +292,10 @@ pub(super) struct Stream {
 }
 
 impl Stream {
-    /// The streaming of a search with these outputs and subjects, `query_input` its query input,
-    /// `batching` with the first batch's size.
+    /// The streaming of a search with these outputs and subjects, `query_input` its query input
+    /// (empty when `live_queries` reads the query file in one pass: `note_first_batch` then
+    /// finishes the one-batch check and subject cache once the first batch is read), `batching`
+    /// with the first batch's size.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn start(
         args: &BlastnArgs,
@@ -303,18 +305,29 @@ impl Stream {
         subject_ranges: SubjectRanges<'_>,
         query_input: &QueryInput,
         batching: QueryBatching,
+        live_queries: bool,
     ) -> Self {
         let started = std::time::Instant::now();
-        let checked = check(
-            switch_on(),
-            args,
-            outputs,
-            output_formats,
-            source,
-            subject_ranges,
-            query_input,
-            batching,
-        );
+        let checked = if live_queries {
+            match refused_before_reading(switch_on(), args, outputs) {
+                Some(off) => Err(off),
+                None => Ok(Ready {
+                    cache: None,
+                    one_batch: false,
+                }),
+            }
+        } else {
+            check(
+                switch_on(),
+                args,
+                outputs,
+                output_formats,
+                source,
+                subject_ranges,
+                query_input,
+                batching,
+            )
+        };
         let check_seconds = started.elapsed().as_secs_f64();
         let (off, cache, one_batch) = match checked {
             Ok(Ready { cache, one_batch }) => (None, cache, one_batch),
@@ -354,6 +367,28 @@ impl Stream {
     /// Whether the batch loop writes each batch's reports.
     pub(super) fn acting(&self) -> bool {
         self.off.is_none()
+    }
+
+    /// For a one-pass query stream (`live_queries` in `start`), records whether the first batch
+    /// took every record (`is_last`) and builds the subject cache once when more batches follow.
+    pub(super) fn note_first_batch(
+        &mut self,
+        is_last: bool,
+        args: &BlastnArgs,
+        output_formats: &[BlastnOutputFormat],
+        source: SubjectSource<'_>,
+        subject_ranges: SubjectRanges<'_>,
+    ) {
+        if !self.acting() {
+            return;
+        }
+        if is_last {
+            self.one_batch = true;
+        } else if self.cache.is_none() {
+            let started = std::time::Instant::now();
+            self.cache = subject_cache(args, output_formats, source, subject_ranges);
+            self.check_seconds += started.elapsed().as_secs_f64();
+        }
     }
 
     /// Writes the reports of one batch of `queries` queries (or, with `epilog`, the epilogs) to
@@ -555,7 +590,22 @@ fn check(
     // the batch that reports them, as NCBI's formatter reads them for each batch's result sets
     // (drop-in DECISIONS 44): a refusal there comes after the reports of the batches before (the
     // module doc).
-    let cache = match source {
+    let cache = subject_cache(args, output_formats, source, subject_ranges);
+    Ok(Ready {
+        cache,
+        one_batch: false,
+    })
+}
+
+/// The report values of a subject set's subjects made once for a multi-batch streamed run
+/// (`SubjectCache`); `None` for a database.
+fn subject_cache(
+    args: &BlastnArgs,
+    output_formats: &[BlastnOutputFormat],
+    source: SubjectSource<'_>,
+    subject_ranges: SubjectRanges<'_>,
+) -> Option<SubjectCache> {
+    match source {
         SubjectSource::Prepared(prepared) => {
             // `tabular_subject_ids` of every subject, where every lookup finds its id; only the
             // tabular reports read them (`post_process_hits_and_write`), so none is made for the
@@ -591,11 +641,7 @@ fn check(
             Some(SubjectCache { ids, titles, masks })
         }
         SubjectSource::Database(_) => None,
-    };
-    Ok(Ready {
-        cache,
-        one_batch: false,
-    })
+    }
 }
 
 #[cfg(test)]

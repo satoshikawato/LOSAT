@@ -396,7 +396,8 @@ pub(super) fn write_structured_xml(
             messages
         })
         .collect();
-    let version = format!("BLASTN {}", crate::wording::REPORT_VERSION);
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let version = VERSION.get_or_init(|| format!("BLASTN {}", crate::wording::REPORT_VERSION));
     let repeat_filter = report
         .repeat_filter
         .map(crate::utils::os_bytes::os_str_bytes);

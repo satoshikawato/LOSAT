@@ -345,6 +345,11 @@ impl BufferSizes {
     pub(crate) fn scratch(&self) -> Scratch {
         Scratch::with_capacities(self.scratch)
     }
+
+    /// Capacity of the alignment midline buffer (equals the max HSP row length seen so far).
+    pub(crate) fn row_len(&self) -> usize {
+        self.scratch[2]
+    }
 }
 
 /// The writer of a structured BLAST report (outfmt 5, and the XML2 / JSON formats 13-16): a

@@ -150,7 +150,13 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
         texts.into_iter().map(Ok).collect()
     };
     let mut taxdb_printer = xml.taxdb_notes.printer();
-    let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) = (Vec::new(), Vec::new());
+    let row_cap = if queries > 0 {
+        document.buffer_sizes().row_len()
+    } else {
+        0
+    };
+    let (mut query_row, mut subject_row): (Vec<u8>, Vec<u8>) =
+        (Vec::with_capacity(row_cap), Vec::with_capacity(row_cap));
     // The call's output buffer, that of the call before where the writer keeps it.
     let mut buf: Vec<u8> = document.take_out();
     // The document's start (`StructuredXml::start`), before the first query's warnings, after the

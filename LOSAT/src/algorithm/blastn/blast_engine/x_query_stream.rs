@@ -1,41 +1,28 @@
 //! EXPERIMENT (LOSAT_X_QSTREAM, in the strict set since 2026-10-18: on unless it is `0`): blastn
 //! reads the records of each query batch from the query file when the batch loop of
 //! `run_in_pool` takes the batch, as NCBI reads its query batches one at a time, instead of
-//! holding the records of the whole query file for the whole search. It saves memory (the records of the batches not in flight) and costs
-//! one more parse of the query file; where it wins and where it loses on the workstation is in its
+//! holding the records of the whole query file for the whole search. It saves memory (the records
+//! of the batches not in flight); where it wins and where it loses on the workstation is in its
 //! entry of `docs/agents/diagnostics.md`.
 //!
 //! NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279
-//! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-146
+//! NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:134-170
 //!
 //! Without the switch `search_cli` reads every record of the query file before the search
-//! (`read_queries`) and the loop cuts its batches from them. LOSAT needs, before its first batch,
-//! what NCBI learns only while it reads: the length of every record (the batch planner and size
-//! mixer, LOSAT_X_RPTSTREAM's checks, `-query_loc`'s skipped records) and how the reading ends (an `eEOF`, a reader error, LOSAT's rejection of a Seq-id
-//! line), whose message comes in the batch that NCBI reads it in. With the switch the file is read
-//! twice:
-//! - the first reading is today's reading, on the same source and at the same place (after
-//!   `IsIStreamEmpty`, before the search's checks and the outfmt 0 prolog): every record is read
-//!   with the same reader, by the loop of `read_queries` (`scan`), and dropped at once; its length
-//!   is kept, and so is how the reading ended, with the reader's error and warnings as
-//!   `read_queries` returns them. The query input (`QueryInput`: the placements, input positions
-//!   and skipped records of `-query_loc`, the range length) and the searched lengths are made from
-//!   the lengths alone (`query_input_of`, what `cut_queries` and `QueryInput::whole` make of the
-//!   records). So everything that comes before the search, and every refusal, warning and error
-//!   that comes before the first output today, comes from the same values at the same place;
-//! - the second reading is a new source over a second handle of the same open file (`try_clone`),
-//!   at the position where the first started, read forward only as far as the batches need: the
-//!   loop takes its batch's records when it reaches the batch (`Queries::batch`). The records read
-//!   wait in a window of chunks, each a run of consecutive records read at once (`read_to`), which
-//!   the loop takes when it reaches their batch. The loop's batch is held until the batch is done,
-//!   then dropped. Where the first reading was read in parts (`x_query_scan_par.rs`), the second
-//!   reads the same parts again (`State::read_parts`): when the loop takes its batch, the parts up
-//!   to the one that holds the batch's last record, and at least one per thread, each by a reader
-//!   of its own on the search's threads (`x_query_scan_par::read_again`), one chunk per part; the
-//!   records of those parts after the batch wait in the window for the next batches. Without the
-//!   parts, the second reading runs on the loop's thread between the batches, while the search's
-//!   threads wait: for megablast at 16 threads on the workstation that cost 1.10 to 1.15 of the
-//!   time (NCMEM2 p1).
+//! (`read_queries`) and the loop cuts its batches from them. With the switch acting (only when
+//! `LOSAT_X_RPTSTREAM` is not refused before reading and `-parse_deflines` is off), there are two
+//! modes:
+//! - one-pass serial reading (`Mode::Live`, the default whenever `x_query_scan_par` does not cut
+//!   the file into parts: 1-thread runs, files below `LOSAT_X_QSCANPARMIN`, Windows/Wasm, or files
+//!   with `\r`, `>?`, or a reader error): keeps the open `FastaInputSource` and reads records
+//!   directly batch by batch inside `run_in_pool`'s loop (`LiveState::next_batch`), cutting each
+//!   record by `-query_loc` as it is read and returning any `eEOF` or reader error in the batch
+//!   that meets it — one pass, no upfront scan, no second file handle or re-parse;
+//! - parallel parts reading (`Mode::Parts`, unix + `parallel`, `threads >= 2`, regular file >=
+//!   `LOSAT_X_QSCANPARMIN` without `\r`/`>?`/errors): `x_query_scan_par::lengths` scans the parts'
+//!   lengths up front on the search's threads and `State::read_parts` reads the same parts on
+//!   demand on the search's threads (`x_query_scan_par::read_again`), checking every record's
+//!   length against the first reading.
 //!
 //! Why the records are the same: the reader is a function of the bytes it reads and of its
 //! configuration (the same `ReaderConfig`; the local-ID counter starts at 1 in a new reader and
@@ -107,15 +94,18 @@
 //! the loop's clock; peak_window: the most records read ahead of the loop at once). The line is
 //! printed for searches of the command line only.
 
+#[cfg(all(unix, feature = "parallel"))]
 use std::collections::VecDeque;
 use std::fs::File;
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Seek, Write};
 use std::ops::Range;
 use std::path::Path;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+#[cfg(all(unix, feature = "parallel"))]
+use std::sync::Arc;
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
 use crate::blastinput::fasta_reader::{
     FastaInputSource, FastaRecord, ParseErrorCode, QueryEnd, ReadError, ReaderConfig,
@@ -308,40 +298,192 @@ impl Rule {
     }
 }
 
-/// The first reading: the loop of `read_queries` (`GetNextSeqBatch` until `End()`), each record's
-/// length kept and the record dropped, and how the reading ended (with the warnings of the record
-/// whose reading failed, as `read_queries` keeps them).
-///
-/// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
-fn scan<R: Read>(source: &mut FastaInputSource<R>) -> (Vec<usize>, QueryEnd) {
-    let mut lengths = Vec::new();
-    loop {
-        if source.end() {
-            return (lengths, QueryEnd::Input);
-        }
-        let mut warnings = Vec::new();
-        match source.next_sequence(&mut |message: &[u8]| {
-            warnings.extend_from_slice(message);
-            Ok(())
-        }) {
-            Ok(record) => lengths.push(record.sequence.len()),
-            Err(ReadError::Parse {
-                code: ParseErrorCode::Eof,
-                ..
-            }) => return (lengths, QueryEnd::EofError),
-            Err(error) => return (lengths, QueryEnd::Error { error, warnings }),
-        }
-    }
-}
-
 /// The records of a search's queries read batch by batch, or why they are not (its drop prints
 /// the summary lines).
 pub(super) struct Store {
     on: bool,
     off: Option<Off>,
-    acting: Option<Acting>,
+    mode: Option<Mode>,
 }
 
+enum Mode {
+    /// Parallel parts reading (`x_query_scan_par.rs`) on `threads >= 2` for files of `MIN_BYTES`
+    /// or more: the first reading scanned the parts' lengths, and the second reads the same parts
+    /// on the search's threads.
+    #[cfg(all(unix, feature = "parallel"))]
+    Parts(Acting),
+    /// One-pass serial reading directly from the open `FastaInputSource`, batch by batch, as
+    /// NCBI's loop reads its batches (`blastn_app.cpp:277-279`, `blast_input.cpp:138-170`): no
+    /// upfront scan pass, no second handle, and no second parse.
+    Live(Live),
+}
+
+struct Live {
+    /// Carries `range_length` alone; each batch builds its own `LiveBatch` slice.
+    query_input: QueryInput,
+    state: Mutex<LiveState>,
+}
+
+struct LiveState {
+    source: FastaInputSource<InputFile>,
+    range: Option<SequenceRange>,
+    read_input: usize,
+    read_searched: usize,
+    ended: bool,
+    stats: Stats,
+}
+
+/// One batch read in a single pass from the query file (`Mode::Live`).
+pub(super) struct LiveBatch {
+    pub(super) input_end: usize,
+    pub(super) searched_start: usize,
+    pub(super) searched_end: usize,
+    pub(super) input: Vec<FastaRecord>,
+    pub(super) cut: Option<Vec<FastaRecord>>,
+    pub(super) input_lengths: Vec<usize>,
+    pub(super) searched_lengths: Vec<usize>,
+    pub(super) placements: Placements,
+    pub(super) ordinals: Vec<usize>,
+    pub(super) error: Option<(ReadError, Vec<u8>)>,
+    pub(super) last: bool,
+}
+
+impl Live {
+    fn new(source: FastaInputSource<InputFile>, range: Option<&SequenceRange>) -> Self {
+        Self {
+            query_input: QueryInput {
+                range_length: range.map(SequenceRange::length),
+                ..QueryInput::default()
+            },
+            state: Mutex::new(LiveState {
+                source,
+                range: range.cloned(),
+                read_input: 0,
+                read_searched: 0,
+                ended: false,
+                stats: Stats::default(),
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, LiveState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl LiveState {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:138-170
+    // Reads records while `!End()` and `size_read < batch_size`. A record skipped by `-query_loc`
+    // (`PastEnd`) adds 0 to `size_read`; every other adds its whole length (wrapping in `TSeqPos`
+    // u32). An `eEOF` or reader error ends this batch and the run.
+    fn next_batch(&mut self, batch_size: u32) -> LiveBatch {
+        let started = Instant::now();
+        let searched_start = self.read_searched;
+        let mut input = Vec::new();
+        let mut cut = self.range.is_some().then(Vec::new);
+        let mut input_lengths = Vec::new();
+        let mut searched_lengths = Vec::new();
+        let mut placements = Vec::new();
+        let mut ordinals = Vec::new();
+        let mut error = None;
+        let mut size_read: u32 = 0;
+
+        while size_read < batch_size {
+            if self.source.end() {
+                self.ended = true;
+                break;
+            }
+            let mut warnings = Vec::new();
+            match self.source.next_sequence(&mut |message: &[u8]| {
+                warnings.extend_from_slice(message);
+                Ok(())
+            }) {
+                Ok(record) => {
+                    let ordinal = self.read_input;
+                    self.read_input += 1;
+                    let length = record.sequence.len();
+                    input_lengths.push(length);
+                    if let Some(range) = &self.range {
+                        let (from, to_exclusive) = match record_interval(range, length) {
+                            RecordInterval::Letters { from, to } => (from, to + 1),
+                            RecordInterval::Empty => (length, length),
+                            RecordInterval::PastEnd => {
+                                input.push(record);
+                                continue;
+                            }
+                        };
+                        let cut_record = record.cut(from, to_exclusive);
+                        cut.as_mut().expect("ranged").push(cut_record);
+                        searched_lengths.push(to_exclusive - from);
+                        placements.push(RecordPlacement {
+                            offset: from,
+                            length,
+                        });
+                        ordinals.push(ordinal);
+                        self.read_searched += 1;
+                    } else {
+                        searched_lengths.push(length);
+                        ordinals.push(ordinal);
+                        self.read_searched += 1;
+                    }
+                    size_read = size_read.wrapping_add(length as u32);
+                    input.push(record);
+                }
+                Err(ReadError::Parse {
+                    code: ParseErrorCode::Eof,
+                    ..
+                }) => {
+                    self.ended = true;
+                    break;
+                }
+                Err(read_error) => {
+                    self.ended = true;
+                    error = Some((read_error, warnings));
+                    break;
+                }
+            }
+        }
+        if !self.ended && self.source.end() {
+            self.ended = true;
+        }
+        self.stats.read += started.elapsed();
+        if !input.is_empty() || error.is_some() {
+            self.stats.batches += 1;
+        }
+        self.stats.peak_window = self.stats.peak_window.max(input.len());
+        LiveBatch {
+            input_end: self.read_input,
+            searched_start,
+            searched_end: self.read_searched,
+            input,
+            cut,
+            input_lengths,
+            searched_lengths,
+            placements: Placements(placements),
+            ordinals,
+            error,
+            last: self.ended,
+        }
+    }
+
+    /// Writes the reader's warnings of every remaining input record, in input order (a search
+    /// with 0 subjects that reads the input and searches none).
+    fn write_warnings(&mut self, out: &mut (dyn Write + Send)) -> Result<()> {
+        while !self.source.end() {
+            match self.source.next_sequence(&mut |_| Ok(())) {
+                Ok(record) => {
+                    self.read_input += 1;
+                    out.write_all(&record.warnings)?;
+                }
+                Err(_) => break,
+            }
+        }
+        self.ended = true;
+        Ok(())
+    }
+}
+
+#[cfg(all(unix, feature = "parallel"))]
 struct Acting {
     query_input: QueryInput,
     /// The searched length of each searched query.
@@ -353,9 +495,13 @@ struct Acting {
     state: Mutex<State>,
 }
 
-/// The second reading.
+/// The second reading in parts.
+#[cfg(all(unix, feature = "parallel"))]
 struct State {
-    second: Second,
+    file: File,
+    spans: Vec<super::x_query_scan_par::Span>,
+    next_part: usize,
+    config: ReaderConfig,
     /// The input records read again.
     next: usize,
     /// The input records `base..next`, read and not taken by the loop, in chunks of consecutive
@@ -374,29 +520,6 @@ struct State {
     stats: Stats,
 }
 
-/// How the second reading reads the records.
-#[cfg_attr(
-    all(unix, feature = "parallel"),
-    expect(
-        clippy::large_enum_variant,
-        reason = "boxing a variant changes the layout and the memory; that needs an RSS and time measurement"
-    )
-)]
-enum Second {
-    /// One reader over the file, record after record (`State::read_one`), where the first reading
-    /// was not read in parts.
-    Serial(FastaInputSource<InputFile>),
-    /// The parts of the first reading (`x_query_scan_par::Span`), each read again by a reader of its
-    /// own on the search's threads (`State::read_parts`): `next` is the first part not read.
-    #[cfg(all(unix, feature = "parallel"))]
-    Parts {
-        file: File,
-        spans: Vec<super::x_query_scan_par::Span>,
-        next: usize,
-        config: ReaderConfig,
-    },
-}
-
 #[derive(Default)]
 struct Stats {
     batches: u64,
@@ -413,18 +536,18 @@ impl Store {
         Store {
             on: opening.on,
             off: opening.off,
-            acting: None,
+            mode: None,
         }
     }
 
-    /// The first reading, on `source` (the reader `search_cli` made of the file, after its
-    /// `IsIStreamEmpty`), where `read_queries` reads without the switch: each record's length is
-    /// kept and the record dropped. Returns how the reading ended. `config` is the source's
-    /// configuration, `range` `-query_loc` and `threads` the search's threads (the reading in parts
-    /// on them, `x_query_scan_par.rs`).
+    /// Prepares the query stream from `source` (the reader `search_cli` made of the file, after
+    /// its `IsIStreamEmpty`). Where `x_query_scan_par` reads the file in parts (`threads >= 2`,
+    /// regular file >= `MIN_BYTES`), scans the parts' lengths up front and reads the same parts on
+    /// demand; everywhere else keeps `source` for one-pass batch-by-batch reading (`Mode::Live`),
+    /// with no upfront scan pass.
     pub(super) fn read(
         opening: Opening,
-        source: &mut FastaInputSource<InputFile>,
+        source: FastaInputSource<InputFile>,
         config: ReaderConfig,
         range: Option<&SequenceRange>,
         threads: usize,
@@ -438,7 +561,7 @@ impl Store {
     /// the source starts from; the tests cut small parts).
     fn read_with(
         opening: Opening,
-        source: &mut FastaInputSource<InputFile>,
+        source: FastaInputSource<InputFile>,
         config: ReaderConfig,
         range: Option<&SequenceRange>,
         in_parts: impl FnOnce(&File, u64) -> Option<super::x_query_scan_par::Scan>,
@@ -446,88 +569,97 @@ impl Store {
         let (again, start) = opening
             .again
             .expect("LOSAT_X_QSTREAM reads a file it can read again");
-        let started = Instant::now();
-        // The lengths read in parts on the search's threads, from the second handle at the position
-        // the source starts from; where the parts are not taken, the source reads them (its
-        // position is where it was: the parts read at offsets).
-        // A part's reader numbers its records from the part's first (`-parse_deflines`, whose
-        // records with ids take no number and whose reader adds every record to the search's
-        // scope of ids, is never read batch by batch: `run.rs`).
-        let parts = if !config.keep_defline && !config.parse_deflines {
-            in_parts(&again, start)
-        } else {
-            None
-        };
-        let scan_par = parts.is_some();
-        // (The parts are not read for the archive, which keeps the deflines.)
-        let (input_lengths, spans, end) = match parts {
-            Some(parts) => (parts.lengths, Some(parts.spans), QueryEnd::Input),
-            None => {
-                let (lengths, end) = scan(source);
-                (lengths, None, end)
+        #[cfg(all(unix, feature = "parallel"))]
+        {
+            let started = Instant::now();
+            // The lengths read in parts on the search's threads, from the second handle at the
+            // position the source starts from; where the parts are not taken, `source` reads
+            // directly batch by batch in one pass (its position is where it was: the parts read
+            // with `read_at`).
+            let parts = if !config.keep_defline && !config.parse_deflines {
+                in_parts(&again, start)
+            } else {
+                None
+            };
+            if let Some(parts) = parts {
+                let scan = started.elapsed();
+                let (query_input, lengths) = query_input_of(parts.lengths, range);
+                let store = Store {
+                    on: opening.on,
+                    off: None,
+                    mode: Some(Mode::Parts(Acting {
+                        ranged: range.is_some(),
+                        query_input,
+                        lengths,
+                        scan,
+                        scan_par: true,
+                        state: Mutex::new(State {
+                            file: again,
+                            spans: parts.spans,
+                            next_part: 0,
+                            config,
+                            next: 0,
+                            base: 0,
+                            chunks: VecDeque::new(),
+                            current: None,
+                            failed: None,
+                            pending: None,
+                            stats: Stats::default(),
+                        }),
+                    })),
+                };
+                return Ok((store, QueryEnd::Input));
             }
-        };
-        let scan = started.elapsed();
-        let (query_input, lengths) = query_input_of(input_lengths, range);
-        let reopen = |handle: &File| -> Result<File> {
-            let mut handle = handle
-                .try_clone()
-                .context("LOSAT_X_QSTREAM: the query file cannot be read again")?;
-            handle
-                .seek(SeekFrom::Start(start))
-                .context("LOSAT_X_QSTREAM: the query file cannot be read again")?;
-            Ok(handle)
-        };
-        // The second reading reads the parts of the first where it read in parts, else the file with
-        // one reader.
-        let second = match spans {
-            #[cfg(all(unix, feature = "parallel"))]
-            Some(spans) => Second::Parts {
-                file: again,
-                spans,
-                next: 0,
-                config,
-            },
-            _ => Second::Serial(FastaInputSource::from_file(reopen(&again)?, config)),
-        };
+        }
+        #[cfg(not(all(unix, feature = "parallel")))]
+        let _ = (again, start, config, in_parts);
         let store = Store {
             on: opening.on,
             off: None,
-            acting: Some(Acting {
-                ranged: range.is_some(),
-                query_input,
-                lengths,
-                scan,
-                scan_par,
-                state: Mutex::new(State {
-                    second,
-                    next: 0,
-                    base: 0,
-                    chunks: VecDeque::new(),
-                    current: None,
-                    failed: None,
-                    pending: None,
-                    stats: Stats::default(),
-                }),
-            }),
+            mode: Some(Mode::Live(Live::new(source, range))),
         };
-        Ok((store, end))
+        Ok((store, QueryEnd::Input))
     }
 
     /// Whether the records are read batch by batch.
     pub(super) fn acts(&self) -> bool {
-        self.acting.is_some()
+        self.mode.is_some()
     }
 
-    fn acting(&self) -> &Acting {
-        self.acting
+    /// Whether the store reads records in a single pass on demand (`Mode::Live`).
+    pub(super) fn is_live(&self) -> bool {
+        matches!(self.mode, Some(Mode::Live(_)))
+    }
+
+    fn mode(&self) -> &Mode {
+        self.mode
             .as_ref()
             .expect("LOSAT_X_QSTREAM reads the records of this search batch by batch")
     }
 
-    /// The query input of the search (`query_input_of`).
+    #[cfg(all(test, unix, feature = "parallel"))]
+    fn acting(&self) -> &Acting {
+        match self.mode() {
+            Mode::Parts(acting) => acting,
+            Mode::Live(_) => unreachable!("LOSAT_X_QSTREAM live store has no pre-scanned state"),
+        }
+    }
+
+    fn live(&self) -> &Live {
+        match self.mode() {
+            Mode::Live(live) => live,
+            #[cfg(all(unix, feature = "parallel"))]
+            Mode::Parts(_) => unreachable!("LOSAT_X_QSTREAM parts store is not live"),
+        }
+    }
+
+    /// The query input of the search (`query_input_of`, or the range-length holder for `Live`).
     pub(super) fn query_input(&self) -> &QueryInput {
-        &self.acting().query_input
+        match self.mode() {
+            #[cfg(all(unix, feature = "parallel"))]
+            Mode::Parts(acting) => &acting.query_input,
+            Mode::Live(live) => &live.query_input,
+        }
     }
 }
 
@@ -540,19 +672,30 @@ impl Drop for Store {
             return;
         }
         let off = self.off.map_or("none", Off::name);
-        let (records, scan, scan_par, stats) = match &self.acting {
-            Some(acting) => {
+        let (records, read, scan, scan_par, stats) = match &self.mode {
+            #[cfg(all(unix, feature = "parallel"))]
+            Some(Mode::Parts(acting)) => {
                 let mut state = acting.lock();
                 (
                     acting.query_input.input_lengths.len(),
+                    state.next,
                     acting.scan,
                     acting.scan_par,
-                    (state.next, std::mem::take(&mut state.stats)),
+                    std::mem::take(&mut state.stats),
                 )
             }
-            None => (0, Duration::ZERO, false, (0, Stats::default())),
+            Some(Mode::Live(live)) => {
+                let mut state = live.lock();
+                (
+                    state.read_input,
+                    state.read_input,
+                    Duration::ZERO,
+                    false,
+                    std::mem::take(&mut state.stats),
+                )
+            }
+            None => (0, 0, Duration::ZERO, false, Stats::default()),
         };
-        let (read, stats) = stats;
         if std::env::var_os("LOSAT_X_STATS").is_some() {
             eprintln!(
                 "[X_STATS] QSTREAM records={records} read={read} batches={} kept={} scan_s={:.4} scan_par={} read_s={:.4} peak_window={} off={off}",
@@ -567,6 +710,7 @@ impl Drop for Store {
     }
 }
 
+#[cfg(all(unix, feature = "parallel"))]
 impl Acting {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -585,6 +729,7 @@ impl Acting {
 }
 
 /// The error of a reading that found the file changed at input record `index`.
+#[cfg(all(unix, feature = "parallel"))]
 fn changed(index: usize, what: &str) -> String {
     format!(
         "LOSAT_X_QSTREAM: the query file changed while LOSAT read it (record {}: {what})",
@@ -592,10 +737,11 @@ fn changed(index: usize, what: &str) -> String {
     )
 }
 
+#[cfg(all(unix, feature = "parallel"))]
 impl State {
-    /// Reads the input records up to `end` at least (`input_lengths`: the first reading's lengths):
-    /// with one reader exactly up to `end`, into one new chunk; in parts, the parts up to the one
-    /// that holds input record `end - 1`, one chunk each, on `pool`'s threads.
+    /// Reads the input records up to `end` at least (`input_lengths`: the first reading's lengths)
+    /// in parts, the parts up to the one that holds input record `end - 1`, one chunk each, on
+    /// `pool`'s threads.
     fn read_to(
         &mut self,
         end: usize,
@@ -615,17 +761,7 @@ impl State {
             return Ok(());
         }
         let started = Instant::now();
-        if matches!(self.second, Second::Serial(_)) {
-            let first = self.next;
-            let mut records = Vec::with_capacity(end - first);
-            while self.next < end {
-                records.push(self.read_one(input_lengths)?);
-                self.next += 1;
-            }
-            self.chunks.push_back((first, Arc::new(records)));
-        } else {
-            self.read_parts(end, input_lengths, pool);
-        }
+        self.read_parts(end, input_lengths, pool);
         self.stats.read += started.elapsed();
         self.stats.peak_window = self.stats.peak_window.max(self.next - self.base);
         if let Some((index, message)) = &self.pending {
@@ -643,25 +779,15 @@ impl State {
     /// order up to the first record a part cannot give (the file changed), which is kept `pending`.
     /// No NCBI counterpart: NCBI reads its query batches with one reader (blast_input.cpp:134-171,
     /// the module doc); the parts give the same records (scheduling only).
-    #[cfg(all(unix, feature = "parallel"))]
     fn read_parts(
         &mut self,
         end: usize,
         input_lengths: &[usize],
         pool: &crate::utils::threading::SearchPool<'_>,
     ) {
-        let Second::Parts {
-            file,
-            spans,
-            next,
-            config,
-        } = &mut self.second
-        else {
-            unreachable!("LOSAT_X_QSTREAM reads its parts")
-        };
-        let from = *next;
+        let from = self.next_part;
         let mut to = from;
-        while to < spans.len() && spans[to].first < end {
+        while to < self.spans.len() && self.spans[to].first < end {
             to += 1;
         }
         // A batch smaller than a part per thread (the size mixer's first batches, a search with
@@ -669,10 +795,10 @@ impl State {
         // thread: the parts read ahead wait in the window, at most a part per thread.
         let parallel = pool.enabled() && pool.threads() > 1;
         if parallel {
-            to = to.max(from + pool.threads()).min(spans.len());
+            to = to.max(from + pool.threads()).min(self.spans.len());
         }
-        *next = to;
-        let (file, spans, config) = (&*file, &spans[..], *config);
+        self.next_part = to;
+        let (file, spans, config) = (&self.file, &self.spans[..], self.config);
         let read = |index: usize| {
             super::x_query_scan_par::read_again(
                 file,
@@ -706,16 +832,6 @@ impl State {
                 return;
             }
         }
-    }
-
-    #[cfg(not(all(unix, feature = "parallel")))]
-    fn read_parts(
-        &mut self,
-        _end: usize,
-        _input_lengths: &[usize],
-        _pool: &crate::utils::threading::SearchPool<'_>,
-    ) {
-        unreachable!("LOSAT_X_QSTREAM reads in parts on unix with the parallel feature only")
     }
 
     /// A chunk boundary at input record `at` (`base <= at <= next`): the chunk across it is cut in
@@ -779,49 +895,8 @@ impl State {
         Ok(records)
     }
 
-    /// The next input record, read as the first reading read it (`End()`, then
-    /// `GetNextSequence`), with the length the first reading found. A record of another length (or
-    /// a file that ends before it, or a reader error) fails this reading and every later one
-    /// (`failed`).
-    fn read_one(&mut self, input_lengths: &[usize]) -> Result<FastaRecord> {
-        if let Some(failed) = &self.failed {
-            return Err(anyhow::anyhow!("{failed}"));
-        }
-        let index = self.next;
-        #[cfg_attr(
-            not(all(unix, feature = "parallel")),
-            expect(
-                clippy::infallible_destructuring_match,
-                reason = "Second has a second variant (Parts) on unix with the parallel feature"
-            )
-        )]
-        let source = match &mut self.second {
-            Second::Serial(source) => source,
-            #[cfg(all(unix, feature = "parallel"))]
-            Second::Parts { .. } => {
-                unreachable!("LOSAT_X_QSTREAM reads record after record with one reader")
-            }
-        };
-        let what = if source.end() {
-            "the file ends before it".to_string()
-        } else {
-            match source.next_sequence(&mut |_| Ok(())) {
-                Ok(record) if record.sequence.len() == input_lengths[index] => return Ok(record),
-                Ok(record) => format!(
-                    "{} letters where the first reading read {}",
-                    record.sequence.len(),
-                    input_lengths[index]
-                ),
-                Err(error) => format!("{error}"),
-            }
-        };
-        let message = changed(index, &what);
-        self.failed = Some(message.clone());
-        Err(anyhow::anyhow!(message))
-    }
-
     /// Writes the reader's warnings of every input record not read yet, in input order (no batch
-    /// taken): record after record with one reader, part after part on this thread in parts.
+    /// taken), part after part on this thread.
     fn write_warnings(
         &mut self,
         input_lengths: &[usize],
@@ -830,18 +905,12 @@ impl State {
         debug_assert!(self.chunks.is_empty() && self.current.is_none());
         let serial = crate::utils::threading::SearchPool::x_serial();
         while self.next < input_lengths.len() {
-            if matches!(self.second, Second::Serial(_)) {
-                let record = self.read_one(input_lengths)?;
-                self.next += 1;
-                out.write_all(&record.warnings)?;
-            } else {
-                let before = self.next;
-                self.read_to(self.next + 1, input_lengths, &serial)?;
-                debug_assert!(self.next > before, "the parts cover every record");
-                for (_, records) in self.chunks.drain(..) {
-                    for record in records.iter() {
-                        out.write_all(&record.warnings)?;
-                    }
+            let before = self.next;
+            self.read_to(self.next + 1, input_lengths, &serial)?;
+            debug_assert!(self.next > before, "the parts cover every record");
+            for (_, records) in self.chunks.drain(..) {
+                for record in records.iter() {
+                    out.write_all(&record.warnings)?;
                 }
             }
             self.base = self.next;
@@ -872,9 +941,16 @@ pub(super) enum BatchRecords<'a> {
         input: &'a [FastaRecord],
         searched: &'a [FastaRecord],
     },
+    #[cfg(all(unix, feature = "parallel"))]
     Read {
         input: Arc<Vec<FastaRecord>>,
         /// The searched records cut with `-query_loc` (`None`: the input records).
+        cut: Option<Vec<FastaRecord>>,
+    },
+    /// One-pass streamed batch (`Mode::Live`): owned input records (and cut records with
+    /// `-query_loc`).
+    Live {
+        input: Vec<FastaRecord>,
         cut: Option<Vec<FastaRecord>>,
     },
     /// EXPERIMENT (LOSAT_X_BNQPACK): the records taken out of the `Store`, held by the loop alone
@@ -886,7 +962,9 @@ impl BatchRecords<'_> {
     pub(super) fn input(&self) -> &[FastaRecord] {
         match self {
             BatchRecords::Borrowed { input, .. } => input,
+            #[cfg(all(unix, feature = "parallel"))]
             BatchRecords::Read { input, .. } => input,
+            BatchRecords::Live { input, .. } => input,
             BatchRecords::Taken(records) => records,
         }
     }
@@ -894,7 +972,9 @@ impl BatchRecords<'_> {
     pub(super) fn searched(&self) -> &[FastaRecord] {
         match self {
             BatchRecords::Borrowed { searched, .. } => searched,
+            #[cfg(all(unix, feature = "parallel"))]
             BatchRecords::Read { input, cut } => cut.as_deref().unwrap_or(input),
+            BatchRecords::Live { input, cut } => cut.as_deref().unwrap_or(input),
             BatchRecords::Taken(records) => records,
         }
     }
@@ -918,17 +998,59 @@ impl BatchRecords<'_> {
         }
     }
 
-    /// The searched records for a writer after the batch: those taken out of the `Store`, else a
-    /// copy.
+    /// The searched records for a writer after the batch: those taken out of the `Store` or read
+    /// live, else a copy.
     pub(super) fn into_searched(self) -> Vec<FastaRecord> {
         match self {
             BatchRecords::Taken(records) => records,
+            BatchRecords::Live { input, cut } => cut.unwrap_or(input),
             other => other.searched().to_vec(),
         }
     }
 }
 
 impl<'a> Queries<'a> {
+    /// Whether this query source reads one batch at a time directly from the file without an
+    /// upfront scan pass (`Mode::Live`).
+    pub(super) fn is_live(&self) -> bool {
+        matches!(self, Queries::Streamed(store) if store.is_live())
+    }
+
+    /// Whether the input has 0 records and ends at normal EOF (the empty-report path before the
+    /// batch loop).
+    pub(super) fn is_empty_input(&self, reading_is_end: bool) -> bool {
+        match self {
+            Queries::Streamed(store) if store.is_live() => store.live().lock().source.end(),
+            _ => self.input_count() == 0 && reading_is_end,
+        }
+    }
+
+    /// Whether a live one-pass stream still has unread input (another batch follows).
+    pub(super) fn live_has_more(&self) -> bool {
+        match self {
+            Queries::Streamed(store) if store.is_live() => !store.live().lock().ended,
+            _ => unreachable!("live_has_more called on non-live Queries"),
+        }
+    }
+
+    /// Reads the next batch of up to `batch_size` letters directly from a live one-pass stream.
+    pub(super) fn next_live_batch(&self, batch_size: u32) -> LiveBatch {
+        match self {
+            Queries::Streamed(store) if store.is_live() => {
+                store.live().lock().next_batch(batch_size)
+            }
+            _ => unreachable!("next_live_batch called on non-live Queries"),
+        }
+    }
+
+    /// Total number of input records when known up front (`None` for a one-pass live stream).
+    pub(super) fn total_input_records(&self) -> Option<usize> {
+        match self {
+            Queries::Streamed(store) if store.is_live() => None,
+            _ => Some(self.input_count()),
+        }
+    }
+
     /// Whether a batch's records leave the search with the batch (read batch by batch, or taken
     /// out of a LOSAT_X_BNQPACK `Store`): a writer after the batch reads the loop's kept records.
     pub(super) fn per_batch(&self) -> bool {
@@ -949,22 +1071,31 @@ impl<'a> Queries<'a> {
         }
     }
 
-    /// The number of input records.
+    /// The number of input records (when known up front; 0 for `Mode::Live`).
     pub(super) fn input_count(&self) -> usize {
         match self {
             Queries::Records { input, .. } => input.len(),
-            Queries::Streamed(store) => store.acting().query_input.input_lengths.len(),
+            Queries::Streamed(store) => match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => acting.query_input.input_lengths.len(),
+                Mode::Live(_) => 0,
+            },
             Queries::Taken(store) => store.lengths().len(),
         }
     }
 
-    /// The searched length of each searched query.
+    /// The searched length of each searched query (empty for `Mode::Live`, which supplies lengths
+    /// per batch).
     pub(super) fn searched_lengths(&self) -> Vec<usize> {
         match self {
             Queries::Records { searched, .. } => {
                 searched.iter().map(|record| record.seq().len()).collect()
             }
-            Queries::Streamed(store) => store.acting().lengths.clone(),
+            Queries::Streamed(store) => match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => acting.lengths.clone(),
+                Mode::Live(_) => Vec::new(),
+            },
             Queries::Taken(store) => store.lengths().to_vec(),
         }
     }
@@ -979,29 +1110,15 @@ impl<'a> Queries<'a> {
                 }
             }
             Queries::Taken(store) => store.write_warnings(out)?,
-            Queries::Streamed(store) => {
-                let acting = store.acting();
-                acting
+            Queries::Streamed(store) => match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => acting
                     .lock()
-                    .write_warnings(&acting.query_input.input_lengths, out)?;
-            }
+                    .write_warnings(&acting.query_input.input_lengths, out)?,
+                Mode::Live(live) => live.lock().write_warnings(out)?,
+            },
         }
         Ok(())
-    }
-
-    /// The records of the loop's batch of input records `input` and searched queries `searched`.
-    /// The loop takes its batches in order, each starting where the one before ended.
-    #[cfg(test)]
-    pub(super) fn batch(
-        &self,
-        input: Range<usize>,
-        searched: Range<usize>,
-    ) -> Result<BatchRecords<'a>> {
-        self.batch_in(
-            input,
-            searched,
-            &crate::utils::threading::SearchPool::x_serial(),
-        )
     }
 
     /// `batch`, the packed letters of a batch taken out of a LOSAT_X_BNQPACK `Store` made again by
@@ -1024,31 +1141,37 @@ impl<'a> Queries<'a> {
                 debug_assert_eq!(input, searched, "no -query_loc");
                 Ok(BatchRecords::Taken(store.take(input, pool)?))
             }
-            Queries::Streamed(store) => {
-                let acting = store.acting();
-                let mut state = acting.lock();
-                anyhow::ensure!(
-                    input.start == state.base,
-                    "LOSAT_X_QSTREAM: the batch of the input records {input:?} after those up to {}",
-                    state.base
-                );
-                let records = state.take(input.clone(), &acting.query_input.input_lengths, pool)?;
-                state.current = Some((input.start, Arc::clone(&records)));
-                state.stats.batches += 1;
-                let cut = acting.ranged.then(|| {
-                    searched
-                        .clone()
-                        .map(|index| {
-                            let ordinal = acting.query_input.ordinal(index);
-                            acting.searched(&records[ordinal - input.start], index)
-                        })
-                        .collect::<Vec<_>>()
-                });
-                Ok(BatchRecords::Read {
-                    input: records,
-                    cut,
-                })
-            }
+            Queries::Streamed(store) => match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => {
+                    let mut state = acting.lock();
+                    anyhow::ensure!(
+                        input.start == state.base,
+                        "LOSAT_X_QSTREAM: the batch of the input records {input:?} after those up to {}",
+                        state.base
+                    );
+                    let records =
+                        state.take(input.clone(), &acting.query_input.input_lengths, pool)?;
+                    state.current = Some((input.start, Arc::clone(&records)));
+                    state.stats.batches += 1;
+                    let cut = acting.ranged.then(|| {
+                        searched
+                            .clone()
+                            .map(|index| {
+                                let ordinal = acting.query_input.ordinal(index);
+                                acting.searched(&records[ordinal - input.start], index)
+                            })
+                            .collect::<Vec<_>>()
+                    });
+                    Ok(BatchRecords::Read {
+                        input: records,
+                        cut,
+                    })
+                }
+                Mode::Live(_) => {
+                    unreachable!("LOSAT_X_QSTREAM live store reads through next_live_batch")
+                }
+            },
         }
     }
 
@@ -1056,23 +1179,32 @@ impl<'a> Queries<'a> {
     /// `kept=` count of the `[X_STATS]` line).
     pub(super) fn note_kept(&self, count: usize) {
         if let Queries::Streamed(store) = self {
-            store.acting().lock().stats.kept += count as u64;
+            match store.mode() {
+                #[cfg(all(unix, feature = "parallel"))]
+                Mode::Parts(acting) => acting.lock().stats.kept += count as u64,
+                Mode::Live(live) => live.lock().stats.kept += count as u64,
+            }
         }
     }
 
     /// The loop is done with its batch that ends at input record `input_end` (its reports are
     /// written, or kept): its records are dropped.
     pub(super) fn done(&self, input_end: usize) {
+        #[cfg(all(unix, feature = "parallel"))]
         if let Queries::Streamed(store) = self {
-            let mut state = store.acting().lock();
-            if state
-                .current
-                .as_ref()
-                .is_some_and(|(start, records)| start + records.len() == input_end)
-            {
-                state.current = None;
+            if let Mode::Parts(acting) = store.mode() {
+                let mut state = acting.lock();
+                if state
+                    .current
+                    .as_ref()
+                    .is_some_and(|(start, records)| start + records.len() == input_end)
+                {
+                    state.current = None;
+                }
             }
         }
+        #[cfg(not(all(unix, feature = "parallel")))]
+        let _ = input_end;
     }
 
     /// The records of the batches before searched query `start`, for a writer that writes their
@@ -1155,6 +1287,7 @@ impl Kept {
 /// The query input and the searched lengths of a search from its input records' lengths: what
 /// `cut_queries` makes of the records with `-query_loc` (`range`), else `QueryInput::whole`,
 /// without their letters (the tests below compare them).
+#[cfg(any(test, all(unix, feature = "parallel")))]
 fn query_input_of(
     input_lengths: Vec<usize>,
     range: Option<&SequenceRange>,

@@ -4,3 +4,5 @@
   every program and output format. NCBI BLAST+ 2.17.0 takes the query for such a subject: its
   reports show the query's id, title, length or letters in the subject's place, or `blastx`,
   `tblastn` and `tblastx` stop with an error, where LOSAT wrote the subject's own report.
+- With `-db` and `-parse_deflines`, a query `sp||X` or `tr||X` is no longer refused for a database
+  sequence `pir|X|` or `prf|X|`; LOSAT now writes the report NCBI BLAST+ 2.17.0 writes.

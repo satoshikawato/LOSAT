@@ -1256,27 +1256,34 @@ hr2b4). Since item hr2b4, where a subject's load throws at its description line 
 later load gives the holder (the prefetch off), the description line writes the line of NCBI's
 `catch` (the Seq-align id and `Unknown`) and the alignment the holder's record; and TBLASTN's outfmt
 0 to 4 count the identities of a holder of other letters on the holder's letters, as NCBI counts the
-rows. It still refuses, naming the holder, outfmt 17; a holder shorter than the subject's aligned
-range in BLASTX (in TBLASTN and TBLASTX, of another length); a holder of other letters in a TBLASTN
-table that prints identities without its rows; a description line whose second lookup gives a Bioseq
-that LOSAT does not know; rows of outfmt 1 to 4 whose merge LOSAT does not know (a held subject's
-Bioseq loaded as its own record by two Seq-align ids, by another line than its record's, or by a
-load whose sequence or line LOSAT does not know; held subjects of one Bioseq by two Seq-align ids
-without an own load; a held subject whose rows in two queries or batches are two sequences' rows); a
-table whose only field of the subject is `slen` where a batch's prefetch is off; a subject whose own
-lookup gives the holder first (`FoundInstead::Sequence`: the holder's volume comes first in NCBI's
-order of the `-db` list); a subject that one of its loads gives as itself or as a failing lookup
-(but the description line's throw above); a load whose line is not known (`ShownBy::Order`, hr-1's
-ties); a positive id list; a UTF8String header; taxonomy database texts where the subject's or the
-holder's lines have a tax id that a lookup writes them for (any tax id for the texts of opening, one
-of the offset error's slot of the volume's cache); a subject or a holder whose Seq-align id the
-scope of a `-parse_deflines` query finds (NCBI writes the query's record for the subject, or never
-loads the holder); a holder whose lines do not hold the Seq-align id or hold it only as an id of
-another type of the same accession; and a holder whose own Seq-align id is the subject's in other
-letter case only. The holder's record is read by its ordinal id, also where an earlier query batch
-reported it (BLASTX's batches; TBLASTX's batches whose reports are a call of their own read such a
-holder's letters then, `tblastx::database::written_letters`, item hr2b6). The library's record of the subject (`ReportedSubject`) gives the
-holder's `saccver` and length, as the tables do.
+rows. It still refuses, naming the holder, outfmt 17; a holder of another length in TBLASTN and
+TBLASTX (a shorter holder's rows end in the gap residue in BLASTP, BLASTN and BLASTX, as NCBI's:
+review 3 M1, 2026-11-29); a holder of other letters in a TBLASTN table that prints identities
+without its rows; a description line whose second lookup gives a Bioseq that LOSAT does not know;
+rows of outfmt 1 to 4 whose merge LOSAT does not know (a held subject's Bioseq loaded as its own
+record by two Seq-align ids, by another line than its record's, or by a load whose sequence or line
+LOSAT does not know; held subjects of one Bioseq by two Seq-align ids without an own load; a held
+subject whose rows in two queries or batches are two sequences' rows); a table whose only field of
+the subject is `slen` where a batch's prefetch is off; a subject that one of its loads gives as
+itself or as a failing lookup (but the description line's throw above); a load whose line is not
+known (`ShownBy::Order`, hr-1's ties); a positive id list; a UTF8String header; taxonomy database
+texts where the subject's or the holder's lines have a tax id that a lookup writes them for (any tax
+id for the texts of opening, one of the offset error's slot of the volume's cache); a holder whose
+Seq-align id the scope of a `-parse_deflines` query finds (NCBI never loads it), and a subject whose
+id it finds in some of the batches that report it only (a subject whose id every reporting batch's
+query has is written as NCBI's BLASTP, BLASTN, TBLASTN and TBLASTX write it, the query's record, as
+for any subject: probe L-a, 2026-11-29, rows `db.hr2.*.qs.*`; NCBI's BLASTX writes the holder there,
+and LOSAT does); a subject whose generated id (`lcl|Query_N`) the scope of some of the batches that
+report it finds and that of another does not, where a report writes a value that differs between the
+holder's record and the subject's own (NCBI writes the query's record in the first and the holder's
+in the other; LOSAT writes the holder's record where every report writes the two alike: review 3 of
+phase B, M1, 2026-11-29, rows `db.hr2.*.gmi3.*`); a holder whose lines do not hold the Seq-align id
+or hold it only as an id of another type of the same accession; and a holder whose own Seq-align id
+is the subject's in other letter case only. The holder's record is read by its ordinal id, also
+where an earlier query batch reported it (BLASTX's batches; TBLASTX's batches whose reports are a
+call of their own read such a holder's letters then, `tblastx::database::written_letters`, item
+hr2b6). The library's record of the subject (`ReportedSubject`) gives the holder's `saccver` and
+length, as the tables do.
 
 A definition line without a Seq-id (a hand-edited database: makeblastdb writes none; under any list,
 also one left without ids or taxids, NCBI's header read erases such a line and LOSAT does the same:

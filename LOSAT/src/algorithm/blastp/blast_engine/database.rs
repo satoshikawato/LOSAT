@@ -1184,9 +1184,10 @@ impl<'a> FetchNotes<'a> {
     }
 
     /// The refusal of a PSSM round's match whose Smith-Waterman redo NCBI never ends: the match
-    /// after `position` lists of the query's list, of the subject `oid` (its rank where a seqid
-    /// list ranks the subjects), with `heaps` as the redo left them before it, the fetches before
-    /// it taken in the redo's order (`sw_oid_order`).
+    /// after `position` lists of the query's list, of the subject `oid` (in a `-db` search its rank
+    /// among the listed subjects, which `listed` maps to its OID; with `-subject` the OID itself),
+    /// with `heaps` as the redo left them before it, the fetches before it taken in the redo's
+    /// order (`sw_oid_order`).
     pub(super) fn pssm_endless(
         &self,
         heaps: &[BlastCompoHeap],

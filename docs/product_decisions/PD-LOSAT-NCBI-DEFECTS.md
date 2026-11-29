@@ -1160,8 +1160,7 @@
   dev 5d360f851b that brought 1.127 to 1.136; first 1.123, then 1.124 at the
   merge of dev 7f9a7ef34 that brought line RG-KB item 18b's 1.123, then 1.127 at the merge of dev
   74f94b820 that brought line RG-D2's 1.124 and 1.125 (exceptions 35 and 36) and line RG item
-  T4b-f's 1.126, then 1.129 on 2026-11-28 after
-  1.127 and 1.128 of pull request #1664 (`losat deltablast`))
+  T4b-f's 1.126, then 1.129 on 2026-11-28)
 - Status: Accepted by the maintainer on 2026-10-02, in Session S07+++b (E2g), on the
   NCBI BLAST+ 2.17.0 behaviours that the BLASTN inventory
   (`docs/evidence/losat_web_e2g/INVENTORY.tsv`; moved to a release asset on 2026-10-23:
@@ -3781,7 +3780,8 @@ file would differ, and NCBI's programs still could not open the database).
   small `-searchsp`; with `-sum_stats true`, a cutoff score of 0 or below) makes NCBI's round loop
   reach the score of 0. Where the query's first letter (in a PSSM round, the PSSM's first row)
   scores the subject's first letter above 0, NCBI never ends (NCBI BLAST+ 2.17.0's psiblast still
-  running at 120 seconds on the inputs of rows `db.sw.rej.endless.*`, whose searches without
+  running at 120 seconds on the inputs of rows `db.sw.rej.endless.r1`,
+  `db.sw.rej.endless.inpssm.c0` and `db.sw.rej.endless.inpssm.c1`, whose searches without
   `-use_sw_tback` took 0.04 to 0.06 seconds), and LOSAT refuses (exit 1, "a match whose
   Smith-Waterman redo (-use_sw_tback) does not end in NCBI BLAST+ 2.17.0 ... is not supported by
   LOSAT's PSIBLAST"). Otherwise the match's redo fails: a failed match that is not the round's last

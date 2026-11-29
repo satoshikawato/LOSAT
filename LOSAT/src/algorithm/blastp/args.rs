@@ -787,8 +787,10 @@ impl ResolvedBlastpArgs {
     /// Smith-Waterman redo of `-use_sw_tback` without composition-based statistics, whose stream
     /// has no score sort, so that NCBI's `BlastHSPStreamClose` sorts it by OID (BLASTP's batches
     /// and PSIBLAST's first round, `sw_c0`; PSIBLAST's PSSM rounds, `pssm_search::redo1`). With
-    /// composition-based statistics, or in a gapped search without the redo, the matches go in the
-    /// order of their preliminary e-values. RPS-BLAST's redo reads its own lists (its engine's).
+    /// composition-based statistics the redo takes the matches in the order of their preliminary
+    /// e-values. Without any redo (`-comp_based_stats 0` without `-use_sw_tback`) NCBI's ordinary
+    /// traceback reads the stream in OID order too, but its result does not depend on the order.
+    /// RPS-BLAST's redo reads its own lists (its engine's).
     /// The one owner of that order: the sort of the preliminary lists, the choice of the batch
     /// stream and the fetch notes read it.
     pub(crate) fn sw_redo_in_oid_order(&self) -> bool {

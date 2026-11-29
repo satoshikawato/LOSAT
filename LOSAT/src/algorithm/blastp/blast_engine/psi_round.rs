@@ -576,8 +576,8 @@ fn round_io(
 /// (`BlastpReports`): the reader's messages before its report (`reader_warnings`), the result sets
 /// formatted before it (`calls`, NCBI's `m_QueriesFormatted`: BLAST XML numbers each round's
 /// `Iteration` after them and writes its header with the first), whether its outfmt 0 report starts
-/// with the prolog (`prolog`), its round (`io`), and NCBI's scope at its prefetch
-/// (`prefetch_scope`).
+/// with the prolog (`prolog`), its round (`io`), and the query records in NCBI's scope for the
+/// batch (`scope_records`).
 #[allow(clippy::too_many_arguments)]
 fn round_reports<'r>(
     reader_warnings: &'r [Vec<u8>],
@@ -587,7 +587,7 @@ fn round_reports<'r>(
     batches: &'r QueryBatches,
     query: usize,
     searched_queries: &'r [FastaRecord],
-    prefetch_scope: &'r (dyn Fn() -> crate::blastinput::query_batch::QueryScope + Sync),
+    scope_records: super::ScopeRecords<'r>,
 ) -> BlastpReports<'r> {
     BlastpReports {
         reader_warnings,
@@ -604,7 +604,7 @@ fn round_reports<'r>(
             .as_ref()
             .map(|scopes| scopes.numbered_from(query)),
         all_searched_queries: Some(searched_queries),
-        prefetch_scope: Some(prefetch_scope),
+        scope_records: Some(scope_records),
         strategy_next: None,
         call_requests: None,
         x_plan_blocks: false,
@@ -998,7 +998,7 @@ impl DomainCall<'_> {
         &'r self,
         batches: &'r QueryBatches,
         searched_queries: &'r [FastaRecord],
-        prefetch_scope: &'r (dyn Fn() -> crate::blastinput::query_batch::QueryScope + Sync),
+        scope_records: super::ScopeRecords<'r>,
     ) -> BlastpReports<'r> {
         BlastpReports {
             reader_warnings: &[],
@@ -1015,7 +1015,7 @@ impl DomainCall<'_> {
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(self.query)),
             all_searched_queries: Some(searched_queries),
-            prefetch_scope: Some(prefetch_scope),
+            scope_records: Some(scope_records),
             strategy_next: None,
             call_requests: None,
             x_plan_blocks: false,
@@ -1042,7 +1042,7 @@ fn search_delta_batch(
     run: &RoundsRun<'_>,
     delta: &super::DeltaRun,
     batch_queries: std::ops::Range<usize>,
-    prefetch_scope: &(dyn Fn() -> crate::blastinput::query_batch::QueryScope + Sync),
+    scope_records: super::ScopeRecords<'_>,
     files: &mut RoundFiles,
     carried_ascii: &mut Option<Vec<(&'static str, KarlinBlk)>>,
     calls: &mut usize,
@@ -1251,7 +1251,7 @@ fn search_delta_batch(
                     batches,
                     query,
                     searched_queries,
-                    prefetch_scope,
+                    scope_records,
                 ),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
@@ -1310,7 +1310,7 @@ fn search_delta_batch(
                 pool,
                 None,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, prefetch_scope),
+                &call.reports(batches, searched_queries, scope_records),
                 super::x_lookup_ahead::XAheadBlock::none(),
             );
             match searched {
@@ -1355,7 +1355,7 @@ fn search_delta_batch(
                     outputs,
                     pool,
                     &call.ranges(query_records),
-                    &call.reports(batches, searched_queries, prefetch_scope),
+                    &call.reports(batches, searched_queries, scope_records),
                 );
                 match done {
                     Ok((searched, done)) => domain_prefetched.push((call, searched, done)),
@@ -1382,7 +1382,7 @@ fn search_delta_batch(
                     batches,
                     call.query,
                     searched_queries,
-                    prefetch_scope,
+                    scope_records,
                 ),
             );
             match done {
@@ -1428,7 +1428,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, prefetch_scope),
+                &call.reports(batches, searched_queries, scope_records),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(
@@ -1473,7 +1473,7 @@ fn search_delta_batch(
                 outputs,
                 pool,
                 &call.ranges(query_records),
-                &call.reports(batches, searched_queries, prefetch_scope),
+                &call.reports(batches, searched_queries, scope_records),
             );
             if let Err(error) = reported {
                 return Err(domain_call_error(
@@ -1503,7 +1503,7 @@ fn search_delta_batch(
                 batches,
                 call.query,
                 searched_queries,
-                prefetch_scope,
+                scope_records,
             ),
         );
         if let Err(error) = reported {
@@ -1599,20 +1599,22 @@ fn run_queries(
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:144-155
         // (cited at `seq_range::cut_queries`: a record whose range starts past its end is
         // dropped from the batch after its reader added it to the scope)
-        // NCBI's scope at each round's prefetch (`BlastpReports::prefetch_scope`), made only where
-        // it stops: the input records that NCBI's reader read for the query's batch (those that
-        // `-query_loc` drops before the query included; each with its `Query_N` of the run,
-        // `FastaRecord::local_id`), which every round of the query keeps; with `-in_pssm` the
-        // PSSM's query (`PsiSearch::query_scope`; a later round's PSSM has no ids of its own).
+        // NCBI's scope at each round's prefetch and reports (`BlastpReports::scope_records`): the
+        // input records that NCBI's reader read for the query's batch (those that `-query_loc`
+        // drops before the query included; each with its `Query_N` of the run,
+        // `FastaRecord::local_id`), which every round of the query keeps; in outfmt 5, whose scope
+        // `ResetScopeHistory` keeps, those of the batches before too (review 1 of X7-1, B6); with
+        // `-in_pssm` the PSSM's query (`PsiSearch::query_scope`; a later round's PSSM has no ids
+        // of its own).
         let input_end = batches
             .starts
             .get(batch + 1)
             .map_or(batches.input_done, |&(input, _)| input);
-        let batch_records = &query_records[input_start..input_end];
-        let pssm_query = args.psi_search.as_deref();
-        let prefetch_scope = || match pssm_query {
-            Some(psi) => psi.query_scope(),
-            None => crate::blastinput::query_batch::QueryScope::of_shown_records(batch_records),
+        let scope_records = super::ScopeRecords {
+            records: query_records,
+            start: input_start,
+            end: input_end,
+            in_pssm: args.psi_search.as_deref(),
         };
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-447
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-174
@@ -1662,7 +1664,7 @@ fn run_queries(
                     &run,
                     delta,
                     batch_queries.clone(),
-                    &prefetch_scope,
+                    scope_records,
                     &mut files,
                     &mut carried_ascii,
                     &mut calls,
@@ -1857,7 +1859,7 @@ fn run_queries(
                                     batches,
                                     query,
                                     searched_queries,
-                                    &prefetch_scope,
+                                    scope_records,
                                 ),
                                 super::x_lookup_ahead::XAheadBlock::none(),
                             );

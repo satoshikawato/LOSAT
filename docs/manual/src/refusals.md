@@ -271,7 +271,7 @@ For rare and pathological inputs (where NCBI BLAST+ crashes, loops, overflows, o
 | Option or value | What happens |
 | :--- | :--- |
 | `-outfmt` 13 to 16 | Refused: not yet supported. `-outfmt` 17, 19 and 21, and 13 and 14 without `-out`, get NCBI's own errors, as in `psiblast`. |
-| `-use_sw_tback` on a query and subject that NCBI never finishes, or on a query batch or round that NCBI crashes on | Refused, as in `psiblast`, after the results of the query batches and rounds before. See [Rare and pathological inputs](refusals-edge-cases.md#deltablast). |
+| `-use_sw_tback` on a query and subject that NCBI never finishes, or on a query or round that NCBI crashes on | Refused, as in `psiblast`, after the results of the query batches and rounds before. See [Rare and pathological inputs](refusals-edge-cases.md#deltablast). |
 | A domain database (`-rpsdb`) of several volumes | Refused at the domain search, after NCBI's errors of the domain database and `-domain_inclusion_ethresh`. NCBI searches it. |
 | A query whose letters give no Karlin-Altschul parameters (a query of `X` alone, for example) read together with other queries (with one round, and with `-num_iterations 0`, NCBI reads queries together up to 10,000 letters; with 2 or more rounds, one query at a time) | Refused. NCBI crashes. Such a query alone, or with 2 or more rounds, gets NCBI's error (`LOSAT engine error: NULL alignments`, exit status 3), as in NCBI. |
 | `-save_pssm_after_last_round` with one round, when the first of the queries read together has no alignments | Refused, after the PSSM files that NCBI writes before it. NCBI stops with a null pointer exception. |

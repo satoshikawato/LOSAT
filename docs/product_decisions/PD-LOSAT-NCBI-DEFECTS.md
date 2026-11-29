@@ -1173,7 +1173,8 @@
   T4b-f's 1.126, then 1.129 on 2026-11-28, then 1.137 at the merge of dev 5d360f851b that brought 1.127 to 1.136);
   1.140 2026-11-30 (DELTABLAST `-use_sw_tback`, item DL-SW of line PS-SW (row PS12c): the explicit
   rejections of 1.53 and 1.139, a Smith-Waterman redo that NCBI repeats without end and a failed last
-  match on which NCBI's clean-up crashes, extended to DELTABLAST's round 1 and later rounds, rule 3,
+  match whose query holds a redone match (each query of a batch is its own PSSM search), on which
+  NCBI's clean-up crashes, extended to DELTABLAST's round 1 and later rounds, rule 3,
   within the class of 1.30, after the reports of the query batches and rounds before; `Traceback
   failed`, the lost reports of the failed batch's earlier queries, the round-1 PSSM file not
   written, the status that a subject excluded at the fetch clears, and the redo's order reproduced,
@@ -3831,26 +3832,34 @@ file would differ, and NCBI's programs still could not open the database).
   runs the Smith-Waterman redo in its PSSM searches, round 1 (the PSSM built from the domain hits)
   and the later rounds, through the redo core of PSIBLAST (`Blast_RedoAlignmentCore_MT`), and never
   in its domain search, which runs with fresh RPS options and the dynamic-programming traceback
-  (`deltablast.cpp:202-219`). The
+  (`deltablast.cpp:204-212`). The
   outcomes are PSIBLAST's above: a redo that never ends (NCBI BLAST+ 2.17.0's deltablast still
   running at 60 or 90 seconds with its CPU busy on the inputs of rows `db.sw.dl.rej.endless.*`) and a
-  failed last match after a kept redone match, on which NCBI's clean-up crashes (SIGSEGV, or once
-  blocked with 0.11 seconds of CPU at 60 seconds; rows `db.sw.dl.rej.crash.*`), are refused after
-  the reports of the query batches and rounds before ("... does not end in NCBI BLAST+ 2.17.0 ... is
-  not supported by LOSAT's DELTABLAST", "... with which NCBI BLAST+ 2.17.0's deltablast crashes, is
-  not supported by LOSAT's DELTABLAST"); a failed last match without a kept one ends with `BLAST
-  engine error: Traceback failed`, exit status 3, which LOSAT reproduces (rule 2; rows
-  `db.sw.dl.fail.*`), with deltablast's query batch: at `-num_iterations 1` NCBI reads queries
-  together up to 10,000 letters, and a failed batch loses the reports of its earlier queries (row
-  `db.sw.dl.fail.mid.it1.0`; with more rounds each query is its own round, `db.sw.dl.fail.mid.it2.0`),
-  and no round-1 PSSM file is written, as NCBI saves it after round 1's search
-  (`deltablast_app.cpp:355`; row `db.sw.dl.fail.a.pssm.6`). A subject that the fetch excludes
+  failed last match after a kept redone match of the same query (each query of a batch is its own
+  PSSM search, `deltablast.cpp:114-170`), on which NCBI's clean-up crashes (SIGSEGV, or once
+  blocked with 0.11 seconds of CPU at 60 seconds; rows `db.sw.dl.rej.crash.*`; in row
+  `db.sw.dl.rej.crash.pswk.batch.c0` the batch's first query has no match and its second keeps
+  one and then fails), are refused after the reports of the query batches and rounds before
+  ("... does not end in NCBI BLAST+ 2.17.0 ... is not supported by LOSAT's DELTABLAST", "a query
+  whose last match fails its Smith-Waterman redo (-use_sw_tback) after a match of the query was
+  redone and kept, with which NCBI BLAST+ 2.17.0's deltablast crashes, is not supported by LOSAT's
+  DELTABLAST"; PSIBLAST's refusal names the query in the same words, BLASTP's the batch's first
+  query); a failed last match where the query has kept none ends with `BLAST engine error:
+  Traceback failed`, exit status 3, which LOSAT reproduces (rule 2; rows `db.sw.dl.fail.*`), with
+  deltablast's query batch: with one round or `-num_iterations 0` NCBI reads queries together up
+  to 10,000 letters (`deltablast_app.cpp:236-241`), and a failed batch loses the reports of its
+  earlier queries (rows `db.sw.dl.fail.mid.it1.0` and `db.sw.dl.fail.mid.it0.0`, where the first
+  query keeps a match and the second fails without one: `Traceback failed`, not a crash; with two
+  or more rounds NCBI reads each query alone, `db.sw.dl.fail.mid.it2.0`), and no round-1
+  PSSM file is written, as NCBI saves it after round 1's search (`deltablast_app.cpp:353`; row
+  `db.sw.dl.fail.a.pssm.6`). A subject that the fetch excludes
   sets the status back to 0 in the redo's order, as in PSIBLAST (rows `db.sw.dl.excl.*`). Round 1 of a
   `-subject` file is one search over the file in NCBI (`CPsiBl2Seq`), and in LOSAT since item DL-SW's
   first part, so the status, the crash and the endless redo are those of the set's redo order, not of
   each subject (rows `db.sw.dl.subj.*`, `db.sw.dl.rej.crash.subj.*`, `db.sw.dl.rej.endless.subj.*`).
   The status is per thread in NCBI; LOSAT gives the outcome of `-num_threads 1` at every thread count
-  (row `db.sw.dl.excl.fwd.c0.6`: NCBI at 4 threads ends with exit status 3 on that input).
+  (row `db.sw.dl.excl.fwd.c0.6`: on that input NCBI ends with exit status 0 at 1 thread and with
+  exit status 3, `Traceback failed`, at 4 threads; LOSAT gives exit status 0 at both).
 
 - The tabular `sacc` or `saccver` of a row whose subject lookup fails as in rule 2 above (version
   1.37, 2026-11-16, line RG item T7, Owner-delegated): outfmt 6, 7 and 10 (and 20) with them in the

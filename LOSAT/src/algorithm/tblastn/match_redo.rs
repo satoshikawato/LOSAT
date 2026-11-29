@@ -29,7 +29,7 @@ use crate::core::composition_adjustment::redo_alignment::{
 };
 use crate::core::composition_adjustment::smith_waterman_match::{
     redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error, sw_ungapped_error,
-    unadjusted_square_matrix, SwBatchStatus, SwMatchScratch,
+    unadjusted_square_matrix, SwBatchStatus, SwMatchScratch, SwSearchUnit,
 };
 use crate::sequence::packed_subject::SubjectNt;
 
@@ -265,7 +265,12 @@ pub(super) fn sw_ungapped_refusal() -> anyhow::Error {
 #[cold]
 #[inline(never)]
 pub(super) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
-    ErrorAfterBatchReports::new(sw_batch_failed_error("tblastn", first_query_holds_match)).into()
+    ErrorAfterBatchReports::new(sw_batch_failed_error(
+        "tblastn",
+        SwSearchUnit::Batch,
+        first_query_holds_match,
+    ))
+    .into()
 }
 
 /// LOSAT's refusal of a PSSM query's search (`-in_pssm`, the one query batch) whose

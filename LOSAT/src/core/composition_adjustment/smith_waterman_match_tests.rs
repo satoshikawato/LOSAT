@@ -310,22 +310,26 @@ fn an_error_of_the_heap_test_ends_the_call() {
     assert_eq!(run.heap_asks, 1);
 }
 
-// The refusal and NCBI's error of a failed batch name the program.
+// The refusal and NCBI's error of a failed batch name the program, and the refusal names the
+// search's unit: the batch and its first query, or (PSIBLAST, DELTABLAST) the query.
 #[test]
 fn the_batch_errors_name_the_program() {
-    let crash = sw_batch_failed_error("tblastn", true).to_string();
-    assert!(
-        crash.contains("NCBI BLAST+ 2.17.0's tblastn crashes"),
-        "{crash}"
+    let crash = sw_batch_failed_error("tblastn", SwSearchUnit::Batch, true).to_string();
+    assert_eq!(
+        crash,
+        "a query batch whose last match fails its Smith-Waterman redo (-use_sw_tback) after a match of the batch's first query was redone and kept, with which NCBI BLAST+ 2.17.0's tblastn crashes, is not supported by LOSAT's TBLASTN"
     );
-    assert!(
-        crash.ends_with("is not supported by LOSAT's TBLASTN"),
-        "{crash}"
+    let crash = sw_batch_failed_error("deltablast", SwSearchUnit::Query, true).to_string();
+    assert_eq!(
+        crash,
+        "a query whose last match fails its Smith-Waterman redo (-use_sw_tback) after a match of the query was redone and kept, with which NCBI BLAST+ 2.17.0's deltablast crashes, is not supported by LOSAT's DELTABLAST"
     );
-    let failed = sw_batch_failed_error("tblastn", false);
-    assert!(failed
-        .to_string()
-        .contains("LOSAT engine error: Traceback failed"));
+    for unit in [SwSearchUnit::Batch, SwSearchUnit::Query] {
+        let failed = sw_batch_failed_error("tblastn", unit, false);
+        assert!(failed
+            .to_string()
+            .contains("LOSAT engine error: Traceback failed"));
+    }
     let endless = sw_endless_error("blastp", "why").to_string();
     assert_eq!(
         endless,

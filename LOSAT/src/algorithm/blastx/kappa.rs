@@ -17,7 +17,7 @@ use crate::{
         redo_alignment::*,
         smith_waterman_match::{
             redo_one_match_smith_waterman, sw_batch_failed_error, sw_endless_error,
-            unadjusted_square_matrix, SwMatchScratch,
+            unadjusted_square_matrix, SwMatchScratch, SwSearchUnit,
         },
     },
     stats::{compute_blosum62_ideal_karlin_params, lookup_protein_params},
@@ -386,7 +386,12 @@ fn sw_redo_context(
 #[cold]
 #[inline(never)]
 pub(crate) fn sw_batch_failed(first_query_holds_match: bool) -> anyhow::Error {
-    ErrorAfterBatchReports::new(sw_batch_failed_error("blastx", first_query_holds_match)).into()
+    ErrorAfterBatchReports::new(sw_batch_failed_error(
+        "blastx",
+        SwSearchUnit::Batch,
+        first_query_holds_match,
+    ))
+    .into()
 }
 
 /// LOSAT's refusal of a batch with a match whose Smith-Waterman redo does not end in NCBI (a

@@ -1170,9 +1170,9 @@ impl<'a> FetchNotes<'a> {
         Ok(())
     }
 
-    /// The error of a PSSM round (PSIBLAST, one query: `pssm_hooks::pssm_redo`) whose last redone
-    /// match failed its Smith-Waterman redo, with `heaps` as the redo left them, the fetches
-    /// before it taken in the redo's order (`sw_oid_order`).
+    /// The error of a PSSM round (PSIBLAST and DELTABLAST, one query: `pssm_hooks::pssm_redo`)
+    /// whose last redone match failed its Smith-Waterman redo, with `heaps` as the redo left them,
+    /// the fetches before it taken in the redo's order (`sw_oid_order`).
     pub(super) fn pssm_batch_failed(&self, heaps: &[BlastCompoHeap]) -> anyhow::Error {
         let batch = 0..heaps.len();
         if self.sw_oid_order {

@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "aH3",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "aH3.fa",
+  "number-of-letters": 170,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-29T12:40:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49683,
+  "bytes-to-cache": 268,
+  "files": [
+    "aH3.pdb",
+    "aH3.phr",
+    "aH3.pin",
+    "aH3.pog",
+    "aH3.pos",
+    "aH3.pot",
+    "aH3.psq",
+    "aH3.ptf",
+    "aH3.pto"
+  ]
+}

@@ -1246,8 +1246,11 @@ fn blast_formatter_failed_streams_give_ncbis_results() {
         }
         if stderr == "piped" {
             let want = losat::wording::losat_output_bytes(&ncbi("err").unwrap()).into_owned();
+            // An instrumented build's profile is a file too, which the row's size limit stops
+            // (`llvm_profile`).
+            let got = crate::llvm_profile::without_profile_errors(&output.stderr);
             assert_eq!(
-                String::from_utf8_lossy(&output.stderr),
+                String::from_utf8_lossy(&got),
                 String::from_utf8_lossy(&want),
                 "{name}: standard error"
             );

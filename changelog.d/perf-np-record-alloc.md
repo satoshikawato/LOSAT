@@ -1,8 +1,6 @@
-- makeblastdb: builds databases faster and with less peak memory by removing thrown-away
-  header serializations, converting sequence data in place during publication, and encoding
-  ambiguity runs directly: about 1.2 times as fast on a proteome (1.17 to 1.18 times with
-  `-mask_data`), 1.07 to 1.11 times on cDNA, about 1.35 to 1.37 times on 50,000 primers
-  (1.18 times with `-parse_seqids`), about 1.46 times on 50,000 peptides, and 1.03 to 1.08
-  times faster on genomes with 14 to 32 % lower peak memory on line-wrapped FASTA
-  (D. melanogaster genome 14 to 18 % lower, GRCh38 chr1 32 % lower; about 8 % lower on
-  one-line D. melanogaster FASTA). The databases and messages do not change.
+- makeblastdb: builds databases faster, and builds nucleotide databases from genomes with less peak memory; the
+  databases and messages do not change. At one thread, a proteome (Arabidopsis thaliana TAIR10, 48,321 proteins) builds
+  1.17 to 1.23 times as fast, a cDNA set (3,285 Drosophila melanogaster transcripts) 1.07 to 1.11 times, 50,000 primers
+  1.18 to 1.37 times and 50,000 peptides about 1.46 times. Genomes build 1.02 to 1.08 times as fast, with 14 to 32 %
+  less peak memory from line-wrapped FASTA (Drosophila melanogaster BDGP6 14 to 18 %, GRCh38 chromosome 1 32 %) and
+  about 8 % less from FASTA with each sequence on one line.

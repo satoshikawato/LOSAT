@@ -72,13 +72,14 @@ describe('the check of a tool tab whose engine answers late', () => {
     expect(asked).toHaveLength(2);
   });
 
-  it('asks again after each answer while edits keep coming, and shows only the answer for the last form', async () => {
+  it('asks again after each answer while edits keep coming, and ends with the answer for the last form', async () => {
     const { draft, asked } = heldDraft();
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     draft.setField('-infmt', 'blastdb');
     asked[0]!.answer({ ok: true });
     await vi.waitFor(() => expect(asked).toHaveLength(2));
-    // An edit while the second check waits: its answer (for -infmt blastdb with no -in yet) is dropped.
+    // An edit while the second check waits: the edit only arms the debounce, so the second answer (for the form before
+    // the folder) shows until the check of the edited form answers. The first test drops an older answer.
     folder(draft);
     asked[1]!.answer({ ok: false, message: 'no -in' });
     await vi.waitFor(() => expect(asked).toHaveLength(3));

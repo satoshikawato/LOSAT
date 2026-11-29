@@ -1720,7 +1720,7 @@ pub(super) fn read_shown_residues(
             && args.rps_search.is_none()
             && reports.psi_round.is_none()
             && requested_formats.iter().all(|outfmt| match outfmt {
-                BlastpReport::Archive => setup.phi.is_none(),
+                BlastpReport::Archive => phi.is_none(),
                 _ => matches!(
                     outfmt,
                     BlastpReport::Seqalign(_)

@@ -1388,7 +1388,7 @@ pub(super) fn request_searched(
 #[cold]
 #[inline(never)]
 pub(super) fn round_handle(
-    phi: &PhiCall<'_>,
+    phi: &PhiCall,
     contexts: &[QueryContext],
 ) -> Option<crate::report::archive::SearchedContext0> {
     let mut query_valid = vec![true; phi.searches.len()];

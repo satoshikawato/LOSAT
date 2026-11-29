@@ -107,16 +107,6 @@ fn refused(extra: &[&str], text: &str) {
 }
 
 #[test]
-fn show_domain_hits_is_refused() {
-    refused(&["-show_domain_hits"], "-show_domain_hits");
-}
-
-#[test]
-fn query_loc_is_refused() {
-    refused(&["-query_loc", "10-200"], "query_loc");
-}
-
-#[test]
 fn outfmts_13_to_16_are_refused_and_17_19_21_are_ncbi_errors() {
     let temp = TempDir(
         std::env::temp_dir().join(format!("losat-deltablast-of1316-{}", std::process::id())),

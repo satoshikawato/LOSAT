@@ -226,20 +226,28 @@ impl BlastnOutputFormat {
         }
     }
 
-    /// Whether the report shows NCBI's bytes for a reported sequence that the scope finds as a
-    /// query of its batch (`report::query_bioseq`): a table that reads no letter of the found
-    /// Bioseq and the organism report (`query_bioseq::tabular_shows`), the Seq-annots and the
-    /// archive (which write the Seq-align id alone).
-    pub(crate) fn shows_query_bioseqs(self) -> bool {
-        use crate::report::query_bioseq::tabular_shows;
-        let program = crate::blastinput::app::Program::Blastn;
+    /// What the report shows of a reported sequence that NCBI's scope finds as a query
+    /// (`report::query_bioseq::FoundWriter`, line RG item X7).
+    pub(crate) fn found_writer(self) -> crate::report::query_bioseq::FoundWriter<'static> {
+        use crate::report::query_bioseq::FoundWriter;
         match self {
-            BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => true,
-            BlastnOutputFormat::Tabular | BlastnOutputFormat::TabularWithComments => {
-                tabular_shows(None, program)
+            BlastnOutputFormat::Pairwise(crate::report::pairwise::PairwiseView::Pairwise) => {
+                FoundWriter::Pairwise
             }
-            BlastnOutputFormat::CustomTabular(spec) => tabular_shows(Some(spec), program),
-            _ => false,
+            BlastnOutputFormat::Pairwise(_) => FoundWriter::Anchored,
+            BlastnOutputFormat::Tabular | BlastnOutputFormat::TabularWithComments => {
+                FoundWriter::Table(None)
+            }
+            BlastnOutputFormat::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
+            BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => FoundWriter::Annots,
+            BlastnOutputFormat::Xml | BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
+            // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
+            // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
+            // hard clip and, with `SQ`, SEQ's letters (without `SR`).
+            BlastnOutputFormat::Sam(spec) => FoundWriter::Sam {
+                target_letters: spec.sequence && !spec.subject_as_reference,
+            },
         }
     }
 
@@ -278,6 +286,16 @@ impl BlastnOutputFormat {
             | BlastnOutputFormat::Xml2(_)
             | BlastnOutputFormat::Archive => true,
         }
+    }
+
+    /// Whether the report reads the letters of a query that NCBI's scope finds for a reported
+    /// sequence by a generated id beyond `reads_query_letters`: SAM's SEQ of the target (`SQ`
+    /// without `SR`), which NCBI reads from that query's Bioseq, so LOSAT compares the query's
+    /// letters with the sequence's there (line RG item X7-1,
+    /// `report::query_bioseq::compare_found`). Only a database with parsed Seq-ids can hold such
+    /// a sequence (`x_query_drop::Rule::found_queries`; review 2 of X7-1, S2).
+    pub(crate) fn reads_found_letters(self) -> bool {
+        matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
     }
 }
 

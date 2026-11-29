@@ -448,7 +448,7 @@ fn a_seq_align_id_of_any_kind_is_left_to_the_lookup() {
         let load = walk.load(&subject);
         match (load, holder) {
             (crate::report::db_subject::HitLoad::Shown(shown), Some(holder))
-                if shown.holder.map(|holder| holder.ordinal()) == Some(holder) =>
+                if shown.holder().map(|holder| holder.ordinal()) == Some(holder) =>
             {
                 let error = subject.fetched(false, load).unwrap_err();
                 let words = format!("which database sequence {holder} also holds");
@@ -2133,11 +2133,11 @@ fn a_weak_match_is_shown_where_ncbi_reads_the_holder_one_by_one_before() {
             match (after(&others, subject), holder) {
                 (HitLoad::Shown(shown), Some(holder)) => {
                     assert_eq!(
-                        shown.holder.map(|holder| holder.ordinal()),
+                        shown.holder().map(|holder| holder.ordinal()),
                         Some(holder),
                         "{name} {subject}"
                     );
-                    assert_eq!(shown.by, ShownBy::Weak, "{name} {subject}");
+                    assert_eq!(shown.by(), ShownBy::Weak, "{name} {subject}");
                     let error = subjects[subject as usize]
                         .fetched(false, HitLoad::Shown(shown))
                         .unwrap_err();

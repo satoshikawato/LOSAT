@@ -1210,7 +1210,7 @@ pub(crate) fn reported_subjects(
     identities: &dyn Fn(&TblastxHsp) -> usize,
     (queries, base): (usize, usize),
     spans: &[std::ops::Range<usize>],
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
     before: crate::report::db_subject::LoadsBefore,
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = ordered.iter().map(|hsp| hsp.hit.s_idx).collect();
@@ -1230,7 +1230,7 @@ pub(crate) fn reported_subjects(
     let after = (after, pairwise, before, base);
     let loads = hit_loads(ordered, &prefetch, after, titles, identities);
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
-    // `SeenFrom::scope_finds`).
+    // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
         if seen.any() {
             ordinals

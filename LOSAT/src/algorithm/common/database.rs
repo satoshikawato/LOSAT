@@ -3977,7 +3977,7 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
     oids: crate::seqdb::OidMap<'_>,
     queries: &crate::blastinput::query_batch::BatchQueries<'_>,
     shown: ParsedShown,
-    seen: &mut crate::report::query_bioseq::QueryBioseqs,
+    seen: &mut crate::report::query_bioseq::FoundShown,
     run: &crate::report::query_bioseq::SeenRun<'_, '_>,
     program: &str,
 ) -> Result<()> {
@@ -4671,7 +4671,7 @@ impl<'d> ShownHolders<'d> {
         key: usize,
         (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
         (tables, finds): (HolderTables, crate::report::query_bioseq::ScopeFinds),
-        queries: crate::report::query_bioseq::SeenFrom<'_>,
+        queries: crate::report::query_bioseq::FoundFrom<'_>,
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let Some((holder, line)) = loads.written_holder(key) else {
             return Ok(None);
@@ -4929,7 +4929,7 @@ pub(crate) fn shown_holder_refusal(
 }
 
 /// The reason of `shown_holder_refusal` for a holder whose Seq-align id the scope of a query
-/// finds (`report::query_bioseq::QueryBioseqs::finds`): NCBI's scope gives that query for the
+/// finds (`report::query_bioseq::FoundShown::finds`): NCBI's scope gives that query for the
 /// holder's own Seq-align id, so its data loader may never load the holder, whose lines then hold
 /// nothing for the subject (NCBI writes the subject's own record in the batch of that query).
 pub(crate) const HOLDER_FOUND_BY_QUERY: &str = "where a query's scope finds that sequence's Seq-align id (NCBI's scope then gives the query for it, so its data loader may not load that sequence)";

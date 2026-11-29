@@ -2493,7 +2493,7 @@ pub(super) fn reported_subjects(
     batches: &[std::ops::Range<usize>],
     first_query: usize,
     gapped: bool,
-    seen: crate::report::query_bioseq::SeenFrom<'_>,
+    seen: crate::report::query_bioseq::FoundFrom<'_>,
     pool: Option<&SearchPool<'_>>,
 ) -> Result<ReportedSubjects> {
     let mut ordinals: Vec<u32> = hit_lists
@@ -2543,7 +2543,7 @@ pub(super) fn reported_subjects(
     // walk's `m_Ids` goes with the note.
     database.note_written(titles, hit_lists, walk, (gapped, format));
     // How the scopes of the queries that report each subject find a query for it (by ordinal id;
-    // `SeenFrom::scope_finds`).
+    // `FoundFrom::scope_finds`).
     let seen_all: std::collections::HashMap<u32, crate::report::query_bioseq::ScopeFinds> =
         if seen.any() {
             ordinals

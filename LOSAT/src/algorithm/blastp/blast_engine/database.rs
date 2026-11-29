@@ -1917,7 +1917,7 @@ pub(super) struct ListedTitles<'a> {
     /// The query Bioseqs that NCBI's scope finds for the reported subjects
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
     /// and the ordinal id.
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the call's first query (`refuse_ids_of_queries`).
     seen_first: usize,
 }
@@ -1932,7 +1932,7 @@ pub(super) struct HeldTitles {
     parsed: Vec<Option<Arc<ParsedSubject>>>,
     program: &'static str,
     utf8: Option<shared::Utf8Read>,
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     seen_first: usize,
 }
 
@@ -2111,7 +2111,7 @@ impl ListedTitles<'_> {
 
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
-    pub(super) fn seen(&self) -> crate::report::query_bioseq::SeenFrom<'_> {
+    pub(super) fn seen(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
         self.seen.numbered_from(self.seen_first)
     }
 
@@ -2140,7 +2140,7 @@ impl ListedTitles<'_> {
             return Ok(None);
         }
         // The generated path notes nothing (`check`).
-        let mut seen = crate::report::query_bioseq::QueryBioseqs::default();
+        let mut seen = crate::report::query_bioseq::FoundShown::default();
         let mut after_report = None;
         for query in searched {
             let Some(Some(hit_list)) = hit_lists.get(query) else {
@@ -2894,7 +2894,7 @@ impl ListedTitles<'_> {
     }
 
     /// Whether the scope of the queries whose PSSM reads the subject of rank `rank` (`reads`'
-    /// order) finds a query for its Seq-align id (`report::query_bioseq::SeenFrom::hides_ordinal`:
+    /// order) finds a query for its Seq-align id (`report::query_bioseq::FoundFrom::hides_ordinal`:
     /// a `-parse_deflines` id or a generated one): `None` where no such query's scope finds it,
     /// `Some(Ok(()))` where every one does (NCBI's scope gives the query's Bioseq, whose letters
     /// the read takes), `Some(Err)` with the reason of LOSAT's refusal where only some do (NCBI

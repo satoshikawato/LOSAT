@@ -4888,7 +4888,7 @@ struct BlastnReportInputs<'a> {
     database_loads: &'a crate::report::db_subject::HitLoads,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences of a database search
     /// (`report::query_bioseq`), by the report's query and the ordinal id.
-    database_seen: crate::report::query_bioseq::SeenFrom<'a>,
+    database_seen: crate::report::query_bioseq::FoundFrom<'a>,
     /// The sources from which NCBI makes the empty stored titles of the other reported sequences
     /// of a database search, by rank (`database::ReportedSubjects::sources`; empty without them
     /// and for a subject set).
@@ -8402,7 +8402,7 @@ fn run_in_pool(
     let mut query_scopes = blastn_query_scopes(&args, &queries, subject_records, xml);
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
-    let mut query_bioseqs = crate::report::query_bioseq::QueryBioseqs::default();
+    let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
     let intro = blastn_intro(&args);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-261
     // NCBI writes the outfmt 0 prolog before it reads the first query batch, and its stream
@@ -10002,7 +10002,7 @@ struct ReportSubjects<'a> {
     titles: &'a database::DatabaseTitles,
     /// The query Bioseqs that NCBI's scope finds for reported sequences, by the run's searched
     /// query (`report::query_bioseq`).
-    seen: &'a crate::report::query_bioseq::QueryBioseqs,
+    seen: &'a crate::report::query_bioseq::FoundShown,
 }
 
 /// Writes the reports of `query_records` (the queries of the batches searched), with

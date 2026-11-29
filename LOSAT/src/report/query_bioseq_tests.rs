@@ -24,7 +24,7 @@ fn keys(text: &str) -> crate::seqid::relation::ReportedKeys {
     }
 }
 
-/// The run's searched queries `records` (ids, title, length) as `QueryBioseqs::note` reads them.
+/// The run's searched queries `records` (ids, title, length) as `FoundShown::note` reads them.
 fn records<'a>(
     records: &'a [(BelievedIds, &'static [u8], usize)],
 ) -> impl Fn(usize) -> Option<QueryRecordRef<'a>> {
@@ -45,10 +45,10 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
         (believed("lcl|qq2"), &b"query two"[..], 270),
         (believed("gb|AAQ00001.1|"), &b"query one"[..], 179),
     ];
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert!(seen.is_empty());
     assert_eq!(
-        seen.numbered_from(0).of(0, 7).map(QueryBioseq::length),
+        seen.numbered_from(0).of(0, 7).map(FoundBioseq::length),
         None
     );
     seen.note(
@@ -81,14 +81,58 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     // By the call's queries: a call that starts at the run's query 1.
     let from = seen.numbered_from(1);
     assert!(from.any());
-    assert_eq!(from.of(0, 7).map(QueryBioseq::length), Some(179));
+    assert_eq!(from.of(0, 7).map(FoundBioseq::length), Some(179));
     assert!(from.of(0, 8).is_none());
+}
+
+/// The carrier of a found query (decision XT-X7-2b, X7-2a-2): one `FoundBioseq` per found query,
+/// whose record is the query record as NCBI's scope holds it (its ids and title, no Blast-def-line) and
+/// whose tabular view is that record's; per pair of a searched query and an ordinal, so the same
+/// ordinal reported in the next batch, whose scope does not hold the id, is not found there.
+#[test]
+fn a_found_query_carries_its_record_per_pair_and_batch() {
+    let queries = [
+        (believed("lcl|qq2"), &b"query two"[..], 270),
+        (believed("gb|AAQ00001.1|"), &b"query one"[..], 179),
+        (believed("lcl|qq3"), &b"query three"[..], 90),
+    ];
+    let mut found = FoundShown::default();
+    let note = |found: &mut FoundShown, query: usize, span: std::ops::Range<usize>| {
+        found.note(
+            query,
+            7,
+            &keys("gb|AAQ00001.1|"),
+            span,
+            0..usize::MAX,
+            records(&queries),
+            true,
+        )
+    };
+    // Batch 1 holds queries 0 and 1; batch 2 query 2 alone.
+    note(&mut found, 0, 0..2).unwrap();
+    assert_eq!(note(&mut found, 2, 2..3), Err(NotNoted::NoHolder));
+    let bioseq = found.of(0, 7).unwrap();
+    assert!(found.of(2, 7).is_none());
+    assert!(found.finds(7));
+    // One definition line of the record's ids and title, no Blast-def-line (`of_record`).
+    assert_eq!(bioseq.record.deflines().len(), 1);
+    assert_eq!(
+        bioseq.record.deflines()[0].title.as_deref(),
+        Some(&b"query one"[..])
+    );
+    assert_eq!(
+        bioseq.record.tabular_ids(true).unwrap().as_ref(),
+        Some(bioseq.tabular_ids())
+    );
+    assert_eq!(bioseq.gi(), bioseq.record.tabular_gi());
+    assert_eq!(bioseq.tax_deflines().len(), 1);
+    assert_eq!(bioseq.length(), 179);
 }
 
 #[test]
 fn a_pdb_query_holds_the_chains_of_its_handle() {
     let queries = [(believed("pdb|1AB1|A"), &b"pdb query"[..], 46)];
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     // A sequence stored as pdb 1AB1 with chain 321 (no chain-id): its handle normalizes chain
     // 321 (0x141) to 'A' (65), matching the query `pdb|1AB1|A`.
     let mut chain_321_keys = Vec::new();
@@ -126,7 +170,7 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
         (believed("gb|AAQ00001.1|"), &b"again"[..], 12),
     ];
     let key = keys("gb|AAQ00001.1|");
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     // Two queries of the span hold the id.
     assert_eq!(
         seen.note(
@@ -142,13 +186,13 @@ fn keeps_the_refusal_where_the_holder_is_not_determined() {
     );
     // The caller does not have every query of the span.
     let once = [(believed("gb|AAQ00001.1|"), &b"one"[..], 10)];
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert_eq!(
         seen.note(0, 1, &key, 0..usize::MAX, 0..1, records(&once), true),
         Err(NotNoted::NoHolder)
     );
     // No query of the span holds it (the next batch's query is not in the span).
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert_eq!(
         seen.note(
             1,
@@ -273,7 +317,7 @@ fn ncbi_frame_matches_get_frame_formula() {
 #[test]
 fn hides_ordinal_requires_every_reporting_query() {
     let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert!(!seen.scope_finds([0], 3).every);
     seen.note(
         0,
@@ -295,7 +339,7 @@ fn hides_ordinal_requires_every_reporting_query() {
 #[test]
 fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     let queries = [(believed("pdb|1AB1|A"), &b"q"[..], 46)];
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert!(!seen.finds(3));
     assert!(!seen.numbered_from(0).finds(3));
     seen.note(
@@ -312,7 +356,7 @@ fn finds_any_query_that_the_scope_gives_for_a_sequence() {
     assert!(!seen.finds(4));
     // Any query of the run: the view's numbering does not matter.
     assert!(seen.numbered_from(1).finds(3));
-    assert!(!SeenFrom::default().finds(3));
+    assert!(!FoundFrom::default().finds(3));
 }
 
 #[test]
@@ -644,7 +688,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     let make = || index_of_generated_ids(["Query_2"]);
     let batch = GeneratedQueries::new(&make, None);
-    let mut seen = QueryBioseqs::default();
+    let mut seen = FoundShown::default();
     assert!(seen.is_empty());
     assert!(!note_generated_find(
         &mut seen,
@@ -687,7 +731,7 @@ fn a_generated_id_find_is_noted_for_the_holders() {
     assert_eq!(seen.numbered_from(1).scope_finds([0, 1], 3), partial);
     assert_eq!(seen.numbered_from(0).scope_finds([0, 1], 3), partial);
     assert_eq!(
-        SeenFrom::default().scope_finds([0], 3),
+        FoundFrom::default().scope_finds([0], 3),
         ScopeFinds::default()
     );
     // A `-parse_deflines` note of query 0 and the generated one of query 1: every reporting query's

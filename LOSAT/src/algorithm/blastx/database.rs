@@ -563,7 +563,7 @@ pub(crate) struct ReportedSubjects {
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`, filled by `refuse_ids_of_queries`), by the run's searched query
     /// and the ordinal id.
-    seen: crate::report::query_bioseq::QueryBioseqs,
+    seen: crate::report::query_bioseq::FoundShown,
     /// The run's searched query of the reader batch's first query (`refuse_ids_of_queries`).
     seen_first: usize,
 }
@@ -636,7 +636,7 @@ fn shown_records(
             // which refuses a holder that they find); the writers write the query's record for each
             // query whose scope finds the subject (`ReportedSubjects::seen_of`), as NCBI's BLASTX
             // does (review 2 of line DBID hr-2a phase B, L1).
-            crate::report::query_bioseq::SeenFrom::default(),
+            crate::report::query_bioseq::FoundFrom::default(),
         )?
         else {
             continue;
@@ -1737,12 +1737,12 @@ impl ReportedSubjects {
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of
-    /// the reader batch's query `ordinal` (`report::query_bioseq::SeenFrom::of`).
+    /// the reader batch's query `ordinal` (`report::query_bioseq::FoundFrom::of`).
     pub(crate) fn seen_of(
         &self,
         ordinal: usize,
         rank: usize,
-    ) -> Option<&crate::report::query_bioseq::QueryBioseq> {
+    ) -> Option<&crate::report::shown_bioseq::FoundBioseq> {
         if self.seen.is_empty() {
             return None;
         }

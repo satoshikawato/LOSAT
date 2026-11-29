@@ -1691,7 +1691,7 @@ impl FoundCheck<'_, '_> {
         batch: (std::ops::Range<usize>, std::ops::Range<usize>),
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
-        query_bioseqs: &mut crate::report::query_bioseq::QueryBioseqs,
+        query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<Option<anyhow::Error>> {
         let (range, batch_input) = batch;
         let database = self.database;
@@ -2223,7 +2223,7 @@ fn search(
         // The query Bioseqs that NCBI's scope finds for reported sequences
         // (`report::query_bioseq`), noted at each batch's refusal of a sequence with the id of a
         // query of its scope (below).
-        let mut query_bioseqs = crate::report::query_bioseq::QueryBioseqs::default();
+        let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/data4xmlformat.cpp:213-218 (the BLAST
         // XML report data of the first result NCBI formats: the matrix of its formatting table,
         // found by the name as typed)

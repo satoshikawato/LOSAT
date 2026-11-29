@@ -709,7 +709,7 @@ impl<'a> BatchQueries<'a> {
     /// formatter that takes the query for the sequence: a lookup that fails on a file there stops
     /// the run with NCBI's error (`db.ldo.*.q1two.6`), and LOSAT's refusal of a stop that NCBI may
     /// not make keeps its place (`db.ldo.*.query.6`). A `-parse_deflines` refusal comes at once,
-    /// in its place before the prefetch (line RG-KB item 12), whose notes (`QueryBioseqs`) the
+    /// in its place before the prefetch (line RG-KB item 12), whose notes (`FoundShown`) the
     /// batch's later checks read.
     pub(crate) fn held(
         &self,
@@ -1807,7 +1807,7 @@ impl QueryScopes {
     /// The searched queries of the scope of the searched query `query` (`of_query`): those of its
     /// batch, from the batch's first to the next batch's first (the last batch's to no end), or
     /// every query with `whole_run` or one scope of the run (`QueryScopeSpan::Run`). The owner of
-    /// the query Bioseqs that the scope finds walks them (`report::query_bioseq::QueryBioseqs`).
+    /// the query Bioseqs that the scope finds walks them (`report::query_bioseq::FoundShown`).
     pub(crate) fn span_of(&self, query: usize) -> std::ops::Range<usize> {
         if self.whole_run.is_some() {
             return 0..usize::MAX;

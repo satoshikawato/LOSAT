@@ -2049,7 +2049,7 @@ pub(crate) struct ReportDatabase<'a> {
     pub oids: crate::seqdb::OidMap<'a>,
     /// The query Bioseqs that NCBI's scope finds for the reported sequences
     /// (`report::query_bioseq`), by the report's query and the ordinal id.
-    pub seen: crate::report::query_bioseq::SeenFrom<'a>,
+    pub seen: crate::report::query_bioseq::FoundFrom<'a>,
 }
 
 /// The `# Database:` text of the tabular reports of a local `-subject` search: `(Input: )` stays
@@ -4907,7 +4907,7 @@ struct BatchReports<'a> {
     /// `-db`: the query Bioseqs that NCBI's scope finds for reported sequences, by the run's
     /// searched query (`report::query_bioseq`), noted at each batch's refusal of a sequence with
     /// the id of a query of its scope.
-    seen: std::cell::RefCell<crate::report::query_bioseq::QueryBioseqs>,
+    seen: std::cell::RefCell<crate::report::query_bioseq::FoundShown>,
     /// Under `-parse_deflines`, the scopes of the batches' queries, which the loop adds to as it
     /// reads the batches (`run_batch_loop`) and the reports read (`TblastxReportRun::query_scopes`).
     query_scopes: std::cell::RefCell<Option<crate::blastinput::query_batch::QueryScopes>>,

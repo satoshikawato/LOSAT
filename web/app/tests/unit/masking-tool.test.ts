@@ -910,15 +910,16 @@ describe('MaskingDraft', () => {
       return { argv, directory: options?.directory ?? [] };
     };
     const dirNames = () => last().directory.map((entry) => entry.name);
+    const expectStandIn = () => expect(dirNames()).toEqual(['input.fa']);
     await vi.waitFor(() => expect(validateTool).toHaveBeenCalled());
     expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']);
-    expect(dirNames()).toEqual(['input.fa']);
+    expectStandIn();
     expect(await last().directory[0]!.file.text()).toBe('');
 
     // BLAST database not named yet: `-infmt` left out of the check's argv so the stand-in reads as FASTA.
     draft.setField('-infmt', 'blastdb');
     await vi.waitFor(() => expect(last().argv).toEqual(['dustmasker', '-in', 'input.fa']));
-    expect(dirNames()).toEqual(['input.fa']);
+    expectStandIn();
 
     // `-in` in Additional options: no stand-in added.
     draft.setExtra('-in extra.fa');

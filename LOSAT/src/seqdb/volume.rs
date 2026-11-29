@@ -2558,42 +2558,50 @@ fn overlay_ambiguity_runs(
     }
 }
 
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): the ambiguity codes of `runs` over the bases of `ranges`
-/// (sorted, disjoint) in `seq` (the whole sequence's bases): the runs in stored order, with the
-/// whole decode's tests (`nucleotide_blastna_in`: a run that ends before the sequence is skipped,
-/// the first one that starts at or after its end stops the loop), each run written over the
-/// ranges it overlaps. So a range's bytes are the whole decode's for ordered and unordered runs.
-/// A run writes `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every
-/// byte to BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:803-842
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1574-1589
+/// The ambiguity codes of `runs` over the bases of `ranges` (sorted, disjoint) in `seq` (the
+/// whole sequence's bases), as NCBI's partial fetch rebuilds each slice in turn with the slice
+/// as its region: the runs in stored order, a run that ends at or before the slice's start
+/// skipped, the first one that starts at or after the slice's end stopping that slice's loop,
+/// each run written over the slice's bases it covers. So a slice's bytes are the whole decode's
+/// when the runs' offsets do not decrease (`na8_runs_descend`; makeblastdb writes them so), and
+/// may be the 2-bit bases where a run after a later-starting one is not read. A run writes
+/// `letter[ncbi4na & 0xF]`: `X_NCBI4NA` (its code) for the decode that maps every byte to
+/// BLASTNA after it, `NCBINA8_TO_BLASTNA8` (its BLASTNA letter) for `x_blastna_by_byte`.
 fn x_overlay_runs_in_ranges(
     runs: &[AmbiguityRun],
     ranges: &[(usize, usize)],
     seq: &mut [u8],
     letter: &[u8; 16],
 ) {
-    let region_end = seq.len() as i64;
-    for run in runs {
-        let position = i64::from(run.offset as i32);
-        let row_len = i64::from(run.length);
-        if position + row_len <= 0 {
-            continue;
-        }
-        if position >= region_end {
-            break;
-        }
-        let run_from = position.max(0) as usize;
-        let run_to = (position + row_len).min(region_end) as usize;
-        let first = ranges.partition_point(|r| r.1 <= run_from);
-        for &(from, to) in &ranges[first..] {
-            if from >= run_to {
+    for &(from, to) in ranges {
+        let (begin, end) = (from as i64, to as i64);
+        for run in runs {
+            let position = i64::from(run.offset as i32);
+            let row_end = position + i64::from(run.length);
+            if row_end <= begin {
+                continue;
+            }
+            if position >= end {
                 break;
             }
             let letter = letter[usize::from(run.ncbi4na & 0xF)];
-            for at in run_from.max(from)..run_to.min(to) {
-                seq[at] = letter;
-            }
+            seq[position.max(begin) as usize..row_end.min(end) as usize].fill(letter);
         }
     }
+}
+
+/// Whether some run of `runs` (in stored order, as `decode_ambiguity_runs` gives them) starts
+/// before an earlier one: only then can NCBI's rebuild of a region that ends before the
+/// sequence does (a slice of its partial fetch, a chunk of its formatter's reads) leave out a
+/// run that the whole sequence's rebuild writes there (`x_overlay_runs_in_ranges`). With
+/// offsets that never decrease, every run after the first one that starts at or past a region's
+/// end starts there too, so it writes no base of the region. No NCBI counterpart: the test
+/// that tells LOSAT's readers of the whole sequence when its letters are a region's.
+pub fn na8_runs_descend(runs: &[AmbiguityRun]) -> bool {
+    runs.windows(2)
+        .any(|pair| (pair[1].offset as i32) < (pair[0].offset as i32))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:590-607
@@ -3276,10 +3284,11 @@ impl SequenceBlock {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
-    // The ambiguity runs are applied in stored order, each to the ranges it overlaps, with the
-    // whole decode's tests (`nucleotide_blastna_in`), so every byte of a range is the whole
-    // decode's (NCBI's slices stop at the first run past each slice).
-    /// EXPERIMENT (LOSAT_X_BNTBRANGE): `nucleotide_blastna` of the bases of `ranges` only
+    // Each range is rebuilt in turn with its own end (`x_overlay_runs_in_ranges`): the runs are
+    // read up to the last range's end, and each range's loop stops at the first run at or past
+    // its end.
+    /// `nucleotide_blastna` of the bases of `ranges` only, NCBI's partial fetch
+    /// (`GetAmbigPartialSeq`; the traceback of BLASTN, and EXPERIMENT LOSAT_X_BNTBRANGE)
     /// (`[from, to)`, sorted and disjoint, as NCBI's partial-fetch ranges are; a range past the
     /// end is cut there), with `FENCE_SENTRY` before and after
     /// each range that does not reach an end of the sequence (`GetAmbigPartialSeq`): `len + 2`
@@ -3313,7 +3322,7 @@ impl SequenceBlock {
                     seq[to] = FENCE_SENTRY;
                 }
             }
-            // NCBI rebuilds each range in turn: the last one's end stops the read of the data.
+            // The runs up to the last range's end; each range's loop stops at its own.
             let end = ranges.clone().map(|r| r.1).max().unwrap_or(0);
             let ranges: Vec<(usize, usize)> = ranges.filter(|r| r.0 < r.1).collect();
             let runs = self.ambiguity_runs(i, RebuildDna::Na8, end)?;
@@ -3329,11 +3338,21 @@ impl SequenceBlock {
     }
 
     fn nucleotide_blastna_in(&self, i: usize, mapped: bool) -> Result<Vec<u8>, SeqDbError> {
+        let (base_length, runs) = self.nucleotide_stored(i)?;
+        Ok(self.nucleotide_blastna_of(i, mapped, base_length, &runs))
+    }
+
+    /// `nucleotide_blastna` (`mapped`: `x_nucleotide_blastna_mapped`) of nucleotide `i` from its
+    /// length and runs as `nucleotide_stored` reads them (with their errors), for a caller that
+    /// reads the runs first (the traceback of BLASTN: `na8_runs_descend`).
+    pub fn nucleotide_blastna_of(
+        &self,
+        i: usize,
+        mapped: bool,
+        base_length: usize,
+        runs: &[AmbiguityRun],
+    ) -> Vec<u8> {
         let packed = self.nucleotide_packed(i);
-        let base_length = self.nucleotide_len(i)?;
-        if base_length < 1 {
-            return Err(self.format(i, "Error: could not get sequence or range."));
-        }
         let mut buffer = if mapped {
             let mut buffer = Vec::new();
             crate::utils::x_mapped::X_BYTES.reserve(&mut buffer, base_length + 2);
@@ -3344,16 +3363,15 @@ impl SequenceBlock {
         };
         {
             let seq = &mut buffer[1..=base_length];
-            let runs = self.ambiguity_runs(i, RebuildDna::Na8, base_length)?;
             if x_bn_decode() {
-                x_blastna_by_byte(packed, &runs, &[(0, base_length)], seq);
+                x_blastna_by_byte(packed, runs, &[(0, base_length)], seq);
             } else {
-                x_blastna_by_base(packed, &runs, seq);
+                x_blastna_by_base(packed, runs, seq);
             }
         }
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
-        Ok(buffer)
+        buffer
     }
 }
 

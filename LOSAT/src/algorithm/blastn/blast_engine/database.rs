@@ -1480,7 +1480,8 @@ where
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:283-293
 // The sequence comes in BLASTNA with its ambiguity codes, as the whole sequence (NCBI's
 // partial fetch of the HSP ranges with fences gives the same alignments; decision 87 of
-// the campaign: the whole sequence first).
+// the campaign: the whole sequence first), except where the slices of that fetch have other
+// letters than the whole sequence (runs whose offsets decrease, `seqdb::na8_runs_descend`).
 // The traceback is outside the handler of the reader's errors of the preliminary search
 // (local_blast.cpp:240-251), so a sequence that cannot be read there is the application's
 // `BLAST Database error` (`database_error`).
@@ -1504,6 +1505,11 @@ where
 /// With `-db_hard_mask` (the algorithm `hard_mask`) the masked letters of each decoded part are
 /// 'B' (`mask_hard_letters`; NCBI's fetch with `check_oid_exclusion` applies the masks,
 /// seqsrc_seqdb.cpp:324-353), the masks read with the sequence (`BlastnDatabase::sequence_masks`).
+///
+/// Where NCBI fetches parts of a sequence (`SeqDb::supports_partial_fetching`) and the slices'
+/// letters can differ from the whole sequence's (`seqdb::na8_runs_descend`: only a damaged
+/// database), the sequence is decoded in the ranges of its kept HSPs (`x_partial_ranges`) with
+/// fences, and traced again whole when an alignment meets one, as NCBI's traceback is.
 ///
 /// EXPERIMENT (LOSAT_X_BNTBRANGE): a sequence of at least `x_tb_range_min` bases is decoded in
 /// the ranges of its kept HSPs only (`spans`: `[from, to)` on the sequence; `x_partial_ranges`),
@@ -1542,6 +1548,8 @@ where
             .sequence_masks(ordinal, algo_id, &mut masks, shared::database_error_of)?
             .to_vec())
     };
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1538,1559-1565
+    let partial = db.supports_partial_fetching();
     let one = |scratch: &mut T, &(ordinal, ref kept): &(u32, P)| -> Result<Option<R>> {
         let masks = match hard_mask {
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
@@ -1549,19 +1557,17 @@ where
         };
         let stored = x_read_sequence(db, ordinal).map_err(read_error)?;
         let length = stored.nucleotide_len(0).map_err(read_error)?;
-        let x_in_ranges = x_ranged && length >= x_min;
-        if x_ranged {
-            crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
-        }
-        if x_in_ranges {
-            let ranges = x_partial_ranges(spans(kept), length);
+        let fetch_error =
+            |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1640-1688
+        // The traceback on NCBI's partial fetch of `ranges` (with fences), or `None` when an
+        // alignment met a fence: NCBI then fetches the whole sequence and traces again.
+        let in_ranges = |scratch: &mut T, ranges: &[(usize, usize)]| -> Result<Option<Option<R>>> {
             let mut blastna = stored
-                .x_nucleotide_blastna_ranges(0, &ranges)
-                .map_err(|error| {
-                    shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
-                })?;
+                .x_nucleotide_blastna_ranges(0, ranges)
+                .map_err(fetch_error)?;
             if let Some(masks) = &masks {
-                mask_hard_letters(&mut blastna, masks, &ranges);
+                mask_hard_letters(&mut blastna, masks, ranges);
             }
             let fenced = std::sync::atomic::AtomicBool::new(false);
             let subject = BlastnSubjectRef {
@@ -1575,9 +1581,27 @@ where
             };
             let result = traceback(scratch, ordinal, subject, kept);
             drop(blastna);
-            let fenced = fenced.into_inner();
-            x_tb_range_count(length, &ranges, fenced);
-            if !fenced {
+            Ok((!fenced.into_inner()).then_some(result))
+        };
+        let x_in_ranges = x_ranged && length >= x_min;
+        if x_ranged {
+            crate::utils::xreach::x_reach!("LOSAT_X_BNTBRANGE", x_in_ranges);
+        }
+        if x_in_ranges {
+            let ranges = x_partial_ranges(spans(kept), length);
+            let traced = in_ranges(scratch, &ranges)?;
+            x_tb_range_count(length, &ranges, traced.is_none());
+            if let Some(result) = traced {
+                x_done_block(stored);
+                return Ok(result);
+            }
+        }
+        let (_, runs) = stored.nucleotide_stored(0).map_err(fetch_error)?;
+        // A slice of NCBI's partial fetch has the whole sequence's letters unless the runs'
+        // offsets decrease (`na8_runs_descend`): only then is the traceback's first pass on the
+        // slices, whose alignments are those of the whole sequence when they meet no fence.
+        if partial && !x_in_ranges && crate::seqdb::na8_runs_descend(&runs) {
+            if let Some(result) = in_ranges(scratch, &x_partial_ranges(spans(kept), length))? {
                 x_done_block(stored);
                 return Ok(result);
             }
@@ -1585,15 +1609,13 @@ where
         let result = x_traceback_whole(
             &stored,
             length,
+            &runs,
             masks.as_deref(),
             scratch,
             ordinal,
             kept,
             traceback,
-        )
-        .map_err(|error| {
-            shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program)
-        })?;
+        );
         x_done_block(stored);
         Ok(result)
     };
@@ -1642,22 +1664,24 @@ where
     Ok(results)
 }
 
-/// The traceback of `traceback_listed` on the whole sequence of `stored`.
-/// `hard_masks`: the masks of a search with `-db_hard_mask` (`mask_hard_letters`). A read error
-/// is returned as the reader gives it, for the caller's report (`traceback_read_error`).
+/// The traceback of `traceback_listed` on the whole sequence of `stored` (its `length` and `runs`:
+/// `SequenceBlock::nucleotide_stored`). `hard_masks`: the masks of a search with
+/// `-db_hard_mask` (`mask_hard_letters`).
+#[allow(clippy::too_many_arguments)]
 fn x_traceback_whole<T, P, R, K>(
     stored: &SequenceBlock,
     length: usize,
+    runs: &[crate::seqdb::AmbiguityRun],
     hard_masks: Option<&[(u32, u32)]>,
     scratch: &mut T,
     ordinal: u32,
     kept: &P,
     traceback: &K,
-) -> std::result::Result<Option<R>, SeqDbError>
+) -> Option<R>
 where
     K: Fn(&mut T, u32, BlastnSubjectRef<'_>, &P) -> Option<R>,
 {
-    let mut blastna = x_blastna(stored)?;
+    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
     if let Some(masks) = hard_masks {
         mask_hard_letters(&mut blastna, masks, &[(0, length)]);
     }
@@ -1673,17 +1697,18 @@ where
     };
     let result = traceback(scratch, ordinal, subject, kept);
     x_done_bytes(blastna);
-    Ok(result)
+    result
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519
 // (blast_seqsrc.h:203-204: BLAST_SEQSRC_MINGAP 1024, BLAST_SEQSRC_OVERHANG 1024.) The ranges
 // come from every HSP that the batch keeps of the sequence (`BLAST_SetupPartialFetching`,
 // blast_traceback.c:1320-1370); the merged ranges do not depend on the order of equal starts.
-/// EXPERIMENT (LOSAT_X_BNTBRANGE): NCBI's partial-fetch ranges of a sequence of `length` bases
+/// NCBI's partial-fetch ranges of a sequence of `length` bases
 /// whose HSPs cover `spans` (`[from, to)`): each widened by 1024 bases on both sides within the
 /// sequence, sorted by start, and merged into the range before unless it starts more than 1024
-/// bases after that one's end. Sorted and disjoint.
+/// bases after that one's end. Sorted and disjoint. The traceback of a sequence whose runs'
+/// offsets decrease reads them (`traceback_listed`), and EXPERIMENT LOSAT_X_BNTBRANGE.
 pub(super) fn x_partial_ranges(
     spans: impl IntoIterator<Item = (usize, usize)>,
     length: usize,

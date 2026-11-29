@@ -95,7 +95,7 @@ pub use volume::{
     AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
 };
 #[cfg(test)]
-pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
+pub use volume::{na8_runs_descend, BLASTNA_SENTINEL, FENCE_SENTRY};
 
 /// EXPERIMENT (LOSAT_X_BNDBSMALL): offsets per read of `SeqDb::x_next_blocks` (64 KiB).
 #[cfg(any(
@@ -2537,6 +2537,19 @@ impl SeqDb {
     /// `MAX_SEQ_LENGTH` is never read), with a list of NCBI's scan as `total_length`.
     pub fn max_length(&self) -> u32 {
         self.counts.max_length
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:231-261
+    /// Whether NCBI's traceback fetches only parts of a sequence of this database
+    /// (`s_SeqDbGetSupportsPartialFetching`): a nucleotide database whose longest sequence has
+    /// 5000 bases or more and whose mean length (`GetTotalLength` over `GetNumSeqs`, at least 1,
+    /// cut to NCBI's `Int4`) is 2048 or more.
+    pub fn supports_partial_fetching(&self) -> bool {
+        if self.seqtype != SeqType::Nucleotide || (self.max_length() as i32) < 5000 {
+            return false;
+        }
+        let num_seqs = i64::from(self.ncbi_num_seqs().max(1));
+        ((self.total_length() as i64) / num_seqs) as i32 >= 2048
     }
 
     /// `CSeqDB::GetMinLength`: without a list the walk of `MIN_SEQ_LENGTH` (0 for a branch of

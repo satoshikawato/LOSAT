@@ -224,13 +224,14 @@ impl BlastpDatabase {
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+            true,
         )
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`).
+    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -238,6 +239,7 @@ impl BlastpDatabase {
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
+        formatter: bool,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
         // A database with parsed Seq-ids (line DBID): BLASTP (ID2a) and psiblast read it.
@@ -250,6 +252,7 @@ impl BlastpDatabase {
             settings,
             program,
             program,
+            formatter,
         )?;
         Ok(Self {
             db,

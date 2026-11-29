@@ -156,6 +156,7 @@ impl BlastxDatabase {
             settings,
             refusal,
             posts,
+            true,
         )?;
         Ok(Self {
             db,

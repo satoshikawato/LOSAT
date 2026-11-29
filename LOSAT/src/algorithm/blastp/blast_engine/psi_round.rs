@@ -1161,7 +1161,13 @@ fn search_delta_batch(
     let mut first_pssm = None;
     for (index, domains) in domains.iter().enumerate() {
         let query = batch_queries.start + index;
-        let cdd = delta.cdd_pssm(args, &plan.request, &cdd_queries[index], domains)?;
+        let cdd = delta.cdd_pssm(
+            args,
+            &plan.request,
+            &cdd_queries[index],
+            domains,
+            &mut *outputs.diagnostics,
+        )?;
         let mut current = cdd.pssm;
         // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:328-353
         // NCBI saves the batch's first PSSM only (`SavePssmToFile` of the first query's), its

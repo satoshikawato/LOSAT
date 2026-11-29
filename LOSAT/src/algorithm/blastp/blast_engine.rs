@@ -5068,6 +5068,10 @@ fn open_search_database(
                     &mut *outputs.diagnostics,
                     args.archive.as_ref(),
                 ),
+                !resolved
+                    .rps_search
+                    .as_deref()
+                    .is_some_and(|rps| rps.domain_search),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)

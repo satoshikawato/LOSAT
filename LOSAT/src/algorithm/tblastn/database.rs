@@ -140,6 +140,7 @@ impl TblastnDatabase {
             settings,
             PROGRAM,
             PROGRAM,
+            true,
         )?;
         Ok(Self {
             db,

@@ -202,7 +202,8 @@ pub(crate) fn open_database(
 /// alias files' counts (`SeqDb::check_alias_values`), the id of a database mask (`mask`, BLASTN's
 /// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`), the formatter's
 /// reopening of each name (`SeqDb::read_name_records`), then the first headers (`check_seqids`,
-/// whose answer it returns: whether the database has parsed Seq-ids). A version 5 list that mixes
+/// whose answer it returns: whether the database has parsed Seq-ids; the reopening's lines where
+/// a formatter makes it, `formatter`). A version 5 list that mixes
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
 pub(crate) fn restrict_database(
@@ -214,6 +215,7 @@ pub(crate) fn restrict_database(
     settings: &ApplicationSettings,
     program: &str,
     app: &str,
+    formatter: bool,
 ) -> Result<bool> {
     if let Some(list) = list {
         apply_list(db, list, diagnostics, program, app)?;
@@ -236,9 +238,14 @@ pub(crate) fn restrict_database(
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
     // The formatter's opening of each name builds its own OID list where its alias files scan
-    // the totals: its lines, before its error too (`SeqDb::take_name_cerr`).
+    // the totals: its lines, before its error too (`SeqDb::take_name_cerr`). A search without a
+    // formatter (`formatter`: deltablast's domain search, `CDeltaBlast::x_FindDomainHits`) writes
+    // none (probe O4-6 of line RG-F3).
     let read = db.read_name_records(name, mask.is_some());
-    write_cerr_lines(diagnostics, db.take_name_cerr())?;
+    let lines = db.take_name_cerr();
+    if formatter {
+        write_cerr_lines(diagnostics, lines)?;
+    }
     read.map_err(|error| database_error(error, program))?;
     // A database with parsed Seq-ids is read (line DBID), unless a variable changes NCBI's choice
     // of its Seq-ids.

@@ -1370,6 +1370,7 @@ fn excluded_lists_leave_marks_of_their_places() {
         Some(&negative),
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        true,
     )
     .unwrap();
     let mut lists = make();

@@ -455,6 +455,20 @@ impl DeltaRun {
         // hit profile's header from `-rpsdb` before building any query's PSSM, posting NCBI's
         // UTF8String warning once per process under `[deltablast]` (and into the archive).
         let seqdb = side.database.seqdb();
+        // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:229-262
+        // The domain search's database (`-rpsdb`, opened at the run's first domain search,
+        // `open_side`, which writes its lines where its open builds the OID list) builds the list at
+        // the first reads of its hits' Seq-ids: its lines once, at the first batch with a domain
+        // hit, before the posts of those reads (probe O4-6 of line RG-F3).
+        if domains.iter().any(|domain| {
+            domain
+                .list
+                .as_ref()
+                .is_some_and(|list| list.hsplist_count.min(list.hsplist_array.len()) > 0)
+        }) {
+            crate::report::diag_log::Posts::cerr(seqdb.take_search_cerr())
+                .write(&mut *diagnostics, archive)?;
+        }
         let already_posted =
             seqdb.utf8_posted() || main_database.is_some_and(|db| db.seqdb().utf8_posted());
         if !already_posted {
@@ -504,7 +518,7 @@ impl DeltaRun {
     /// The PSSM of the query's conserved domains, from its domain search's results (`domains`,
     /// `cdd_domains`), made right before the query's round 1 (`CDeltaBlast::Run`, after the search
     /// of the query before): `CCddInputData` and the PSSM engine, with the PSSM's files as the
-    /// options ask (`request`).
+    /// options ask (`request`); the lines of its database's reopening go to `diagnostics`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:93-150
     pub(super) fn cdd_pssm(
         &self,
@@ -512,6 +526,7 @@ impl DeltaRun {
         request: &PssmRequest,
         query: &CddQuery<'_>,
         domains: &CddDomains,
+        diagnostics: &mut (dyn std::io::Write + Send),
     ) -> Result<CddPssm> {
         let CddDomains {
             side,
@@ -539,6 +554,19 @@ impl DeltaRun {
         let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
         let hits = cdd_input::remove_multiple_cd_hits(hits)
             .map_err(|refusal| anyhow!(refusal.message()))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+        // `CCddInputData::x_FillHitsData` opens `-rpsdb` again, without a list, and looks each kept
+        // hit's Seq-id up (`SeqidToOid`): its lines (`SeqDb::reopen_cerr`) where its open builds
+        // the OID list, else where the query keeps a hit; before the profile files open (probe O4-6
+        // of line RG-F3).
+        crate::report::diag_log::Posts::cerr(
+            side.database
+                .seqdb()
+                .reopen_cerr()
+                .lines_if(!hits.is_empty()),
+        )
+        .write(&mut *diagnostics, None)?;
         // The files open after the domain search, also for a query without a hit.
         let files = side.profile_files()?;
         let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;

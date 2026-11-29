@@ -553,6 +553,7 @@ impl BlastnDatabase {
             settings,
             app.name(),
             app.ncbi_name(),
+            true,
         )?;
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there

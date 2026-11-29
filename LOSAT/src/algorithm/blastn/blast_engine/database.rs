@@ -2534,7 +2534,6 @@ pub(super) fn reported_subjects(
                     &loads,
                     ordinal as usize,
                     (ordinal, subject),
-                    0,
                     (shown.holder_tables, seen_all.contains(&ordinal)),
                     seen,
                 )?;

@@ -248,8 +248,10 @@ fn display_alignment(
             } else {
                 b'-'
             };
+            // A holder shorter than the aligned range shows the gap residue past its end
+            // (`row_letters::shown_subject_letter`), a stored `-` of the row.
             let sc = if consume_s {
-                subject.sequence[si]
+                crate::report::row_letters::shown_subject_letter(&subject.sequence, si, b'-')
             } else {
                 b'-'
             };

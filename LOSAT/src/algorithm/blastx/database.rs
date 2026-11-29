@@ -589,15 +589,15 @@ impl BatchTitles {
     }
 }
 
-/// The records of the holders that the reports of the batch `batches` write for its subjects
+/// The records of the holders that the reports of a batch write for its subjects
 /// (`shared::ShownHolders::shown`; `parsed`: the batch's subjects with parsed Seq-ids by ordinal
 /// id, `loads` by ordinal id), by ordinal id; `holder_tables`: what the tables read of a holder
 /// besides its record (`shared::HolderTables`). The reports read the holder's letters
-/// (`read_oid`), on which every table counts its identities (from its rows,
-/// `tabular::write_tabular`), as NCBI.
+/// (`read_oid`), the gap residue past the end of a holder shorter than the aligned range
+/// (`report::row_letters::shown_subject_letter`), on which every table counts its identities
+/// (from its rows, `tabular::write_tabular`), as NCBI.
 fn shown_records(
     database: &BlastxDatabase,
-    batches: &[BatchResults],
     parsed: &BTreeMap<usize, Arc<ParsedSubject>>,
     loads: &HitLoads,
     holder_tables: shared::HolderTables,
@@ -611,20 +611,12 @@ fn shown_records(
         crate::blastinput::app::Program::Blastx,
         database.program,
     );
-    let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
-    for list in batches.iter().flat_map(|batch| &batch.queries).flatten() {
-        let end = ends.entry(list.oid).or_default();
-        for hsp in &list.hsps {
-            *end = (*end).max(usize::try_from(hsp.seqalign_ends().1).unwrap_or(0));
-        }
-    }
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
             loads,
             oid,
             (ordinal, subject),
-            ends.get(&oid).copied().unwrap_or(0),
             (holder_tables, false),
             // The scope's queries are noted after the batch's subjects (`refuse_ids_of_queries`,
             // which refuses a holder that they find).
@@ -990,7 +982,7 @@ impl ReportedSubjects {
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
-            shown_records(database, batches, &parsed, &loads, holder_tables)?
+            shown_records(database, &parsed, &loads, holder_tables)?
         } else {
             BTreeMap::new()
         };

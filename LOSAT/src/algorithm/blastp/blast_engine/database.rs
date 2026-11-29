@@ -3382,7 +3382,7 @@ impl ListedTitles<'_> {
         flags: (shared::HolderTables, bool),
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
         let ordinal = self.listed.ordinals[rank];
-        holders.shown(loads, rank, (ordinal, subject), 0, flags, self.seen())
+        holders.shown(loads, rank, (ordinal, subject), flags, self.seen())
     }
 
     /// What the XML2 and JSON reports of the final hit lists `hit_lists` (in the order of the

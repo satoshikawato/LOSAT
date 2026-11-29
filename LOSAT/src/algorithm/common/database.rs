@@ -4476,11 +4476,8 @@ impl HolderTables {
 enum HolderLength {
     /// Any: the rows read the holder's letters to its end and NCBI's gaps past it
     /// (`report::row_letters::shown_subject_row`: BLASTN's `pairwise::context_rows_into`,
-    /// BLASTP's `report_prep::HeldLetters`).
+    /// BLASTP's `report_prep::HeldLetters`, BLASTX's rows by `shown_subject_letter`).
     Any,
-    /// At least the end of the subject's aligned ranges: BLASTX's rows read the holder's record
-    /// letters and show no gaps past its end.
-    Aligned,
     /// The subject's: NCBI translates the holder's letters and numbers the minus frames by its
     /// length, from the Seq-align's coordinates of the subject's (TBLASTN, TBLASTX).
     Subject,
@@ -4491,8 +4488,7 @@ impl HolderLength {
     fn of(program: crate::blastinput::app::Program) -> Self {
         use crate::blastinput::app::Program;
         match program {
-            Program::Blastn | Program::Blastp => HolderLength::Any,
-            Program::Blastx => HolderLength::Aligned,
+            Program::Blastn | Program::Blastp | Program::Blastx => HolderLength::Any,
             Program::Tblastn | Program::Tblastx => HolderLength::Subject,
         }
     }
@@ -4641,9 +4637,7 @@ impl<'d> ShownHolders<'d> {
     /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
     /// where an earlier query batch or call reported it), loaded by its line, with its length
-    /// (the program's rule, `HolderLength`, reads `aligned_end`, the end, exclusive and 0-based in
-    /// the subject's letters, of the subject's ranges in its HSPs, where the program knows it
-    /// before its reports: BLASTX's, the one rule that reads it). `tables`: what the tables read of
+    /// (the program's rule, `HolderLength`). `tables`: what the tables read of
     /// a holder besides its record ([`HolderTables`]; NCBI looks the light `slen` up apart, by the
     /// Seq-align id: the holder's length where the batch's prefetch gave it,
     /// `HitLoads::read_alone`). `None` where the loads give the subject itself. LOSAT's
@@ -4662,7 +4656,6 @@ impl<'d> ShownHolders<'d> {
         loads: &crate::report::db_subject::HitLoads,
         key: usize,
         (ordinal, subject): (u32, &crate::report::db_subject::ParsedSubject),
-        aligned_end: usize,
         (tables, seen_by_scope): (HolderTables, bool),
         queries: crate::report::query_bioseq::SeenFrom<'_>,
     ) -> Result<Option<crate::report::shown_bioseq::ShownBioseq>> {
@@ -4705,28 +4698,17 @@ impl<'d> ShownHolders<'d> {
                 "in a table that writes slen without another field of the subject where a batch's prefetch is off (NCBI looks that length up apart, by the Seq-align id, among the sequences loaded in the run)",
             ));
         }
-        let length = if self.protein() {
-            self.db
-                .protein_length(holder.ordinal())
-                .map(|length| length as usize)
-        } else {
-            self.db.nucleotide_length(holder.ordinal())
-        }
-        .map_err(|error| database_error(error, self.program))?;
         match HolderLength::of(self.rows) {
             HolderLength::Any => {}
             HolderLength::Subject => {
+                let length = self
+                    .db
+                    .nucleotide_length(holder.ordinal())
+                    .map_err(|error| database_error(error, self.program))?;
                 let subject_length = x_nucleotide_length(self.db, ordinal, self.program)?;
                 if subject_length != length {
                     return Err(refuse(&format!(
                         "where that sequence ({length} letters) is not as long as the subject ({subject_length}): NCBI translates its letters and numbers the minus frames by its length (where an aligned range passes its end, NCBI BLAST+ 2.17.0 stops in some formats: CAlnVec::TranslateNAToAA(): NA size expected to be divisible by 3)"
-                    )));
-                }
-            }
-            HolderLength::Aligned => {
-                if aligned_end > length {
-                    return Err(refuse(&format!(
-                        "where that sequence ({length} letters) is shorter than the subject's aligned range (NCBI's rows then end in gaps, which LOSAT's BLASTX rows do not show)"
                     )));
                 }
             }

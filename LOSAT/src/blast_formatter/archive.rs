@@ -679,13 +679,14 @@ impl<'r, 'o> Run<'r, 'o> {
         // The pairwise report reads the variable after its prolog (`pairwise::print_object`).
         let pairwise = (output_format::PAIRWISE..=output_format::FLAT_QUERY_ANCHORED_NO_IDENTITIES)
             .contains(&formatting.choice.number);
-        // The SAM report reads the variable after its prolog (`sam_archive::print_object`). The
-        // organism report has no prolog: the variable is read here, before its first byte, and
-        // again for its prefetch (`organism::print_object`).
+        // The SAM report reads the variable after its prolog (`sam_archive::print_object`), the
+        // organism report (no prolog) before its first byte (`organism::print_object`); both, as
+        // the tabular driver, prefetch for `INT_MAX` as for no value, which NCBI does with the
+        // same bytes (rows of18_prefetch_max*).
         let sam = formatting.choice.number == output_format::SAM;
         let organism = formatting.choice.number == output_format::TAX_FORMAT;
         let reported = tabular || pairwise || sam || organism;
-        if !tabular && !pairwise && !sam && prefetch_seqs_limit()? == Some(i32::MAX) {
+        if !reported && prefetch_seqs_limit()? == Some(i32::MAX) {
             return Err(Refusal::Prefetch.into());
         }
         let alignments = search.results.alignments();

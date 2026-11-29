@@ -236,9 +236,9 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
-    // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`): the run
-    // (`archive::Run::print`) has read `PRE_FETCH_SEQS_LIMIT` before the object (`INT_MAX` and a
-    // value that is no integer end there: format 18 has no prolog).
+    // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`): a
+    // `PRE_FETCH_SEQS_LIMIT` that is no integer ends the run here, before any byte (format 18 has
+    // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
     let seq_aligns: usize = sets.iter().map(|set| set.len()).sum();
     let prefetches = match prefetch_limit {

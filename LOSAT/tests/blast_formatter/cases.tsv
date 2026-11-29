@@ -1095,3 +1095,13 @@ of18_batch_out	-archive in/batch.asn -outfmt 18 -out @OUT@/o.txt
 of18_bx	-archive in/bx.asn -outfmt 18
 of18_rtn	-archive in/rtn.asn -outfmt 18
 of18_notax	-archive in/bnt2tax.asn -outfmt 18
+# Rows of18_prefetch_* (agent 5B-T5 of ad-RG-F3-17, 2026-11-29): the same official build and conditions as the rows from of17_bn on (unshare -rn, twice with identical bytes); NCBI writes for PRE_FETCH_SEQS_LIMIT=2147483647 (a -db and a -subject archive) and for a limit below the count of Seq-aligns the bytes of the rows without the variable.
+of18_prefetch_max	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/db.asn -outfmt 18
+of18_prefetch_max_subject	PRE_FETCH_SEQS_LIMIT=2147483647 -archive in/bp_subject.asn -outfmt 18
+of18_prefetch_1	PRE_FETCH_SEQS_LIMIT=1 -archive in/batch.asn -outfmt 18
+# Rows out_full_*_18 (agent 5B-T5 of ad-RG-F3-17, 2026-11-29): the same official build and conditions as the rows from of17_bn on; -outfmt 18 to /dev/full. NCBI ends with `BLAST failed to write output` (rc 6) for in/batch.asn, in/ps.asn and in/warn.asn, and with rc 0 and no text for in/db.asn.
+out_full_db_18	-archive in/db.asn -outfmt 18 -out /dev/full
+out_full_batch_18	-archive in/batch.asn -outfmt 18 -out /dev/full
+out_full_batch_18_html	-archive in/batch.asn -outfmt 18 -html -out /dev/full
+out_full_ps_18	-archive in/ps.asn -outfmt 18 -out /dev/full
+out_full_warn_18	-archive in/warn.asn -outfmt 18 -out /dev/full

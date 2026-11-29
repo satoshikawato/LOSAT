@@ -113,6 +113,30 @@ pub(super) struct ObjectInputs<'a> {
     pub(super) subject_index: &'a std::cell::Cell<u32>,
 }
 
+/// What NCBI's scope of an object's queries is made of (`QueryLookups`): the database of a
+/// database object, the run's taxonomy record, blast_formatter's `-parse_deflines`; and the
+/// formats whose refusals its lookups give (`refusals::TABULAR_FORMATS`,
+/// `refusals::ARCHIVE_FORMATS`).
+#[derive(Clone, Copy)]
+pub(super) struct ScopeInputs<'a> {
+    pub(super) database: Option<(&'a [u8], &'a SeqDb)>,
+    pub(super) taxdb: &'a TaxdbRun,
+    pub(super) believe: bool,
+    pub(super) format: &'static str,
+}
+
+impl<'a> ObjectInputs<'a> {
+    /// The scope's inputs of the tabular formats.
+    fn scope(&self) -> ScopeInputs<'a> {
+        ScopeInputs {
+            database: self.database,
+            taxdb: self.taxdb,
+            believe: self.believe,
+            format: super::refusals::TABULAR_FORMATS,
+        }
+    }
+}
+
 /// The refusal of a form that the tabular formats do not write yet.
 fn refused(what: &str) -> anyhow::Error {
     refused_in(super::refusals::TABULAR_FORMATS, what)
@@ -539,7 +563,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         &self,
         id: &ParsedSeqId,
         lookups: &mut QueryLookups<'r>,
-        inputs: &ObjectInputs<'db>,
+        inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
         if let Some(&at) = lookups.found.get(id) {
@@ -548,7 +572,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         let at = match self.queries_holding(id).as_slice() {
             [at] => *at,
             [_, _, ..] => {
-                return Err(refused(
+                return Err(refused_in(
+                    inputs.format,
                     "a query id that names several query Bioseqs of the request",
                 ))
             }
@@ -557,12 +582,14 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 None => match self.row_ids.finds(id).as_slice() {
                     [at] => *at,
                     [] => {
-                        return Err(refused(
+                        return Err(refused_in(
+                            inputs.format,
                             "a query id that names none of the request's queries",
                         ))
                     }
                     _ => {
-                        return Err(refused(
+                        return Err(refused_in(
+                            inputs.format,
                             "a query id that names several query locations of the request",
                         ))
                     }
@@ -692,7 +719,7 @@ impl<'r> QueryLookups<'r> {
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
         q: usize,
-        inputs: &ObjectInputs<'db>,
+        inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
         let at = match &scope.queries[q].location {
@@ -750,24 +777,18 @@ impl<'r> QueryLookups<'r> {
         &mut self,
         scope: &ScopeBioseqs<'_, 'r>,
         id: &ParsedSeqId,
-        inputs: &ObjectInputs<'db>,
+        inputs: &ScopeInputs<'db>,
         (name, db): (&'db [u8], &'db SeqDb),
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
         let queries = scope.queries.len();
         self.load_subjects(scope, &subjects.sources);
         let make = |source: &SubjectSource| {
-            database_query(
-                db,
-                source,
-                inputs.taxdb,
-                inputs.believe,
-                super::refusals::TABULAR_FORMATS,
-            )
+            database_query(db, source, inputs.taxdb, inputs.believe, inputs.format)
         };
         match self
             .loaded_sequence(scope, &subjects.sources, id)
-            .map_err(refused)?
+            .map_err(|what| refused_in(inputs.format, what))?
         {
             Some(LoadedFrom::Query(at)) => return Ok(at),
             Some(LoadedFrom::Row(at)) => return Ok(queries + at),
@@ -791,19 +812,13 @@ impl<'r> QueryLookups<'r> {
         if matches!(id, ParsedSeqId::Local(_)) && !matches!(lookup.seqid_to_oid(id), Ok(Some(_))) {
             return match scope.row_ids.finds(id).as_slice() {
                 [at] if !scope.queries[*at].found() => Ok(*at),
-                _ => Err(refused(
+                _ => Err(refused_in(
+                    inputs.format,
                     "a query id that names none of the request's queries",
                 )),
             };
         }
-        let source = database_sequence(
-            name,
-            db,
-            lookup,
-            headers,
-            id,
-            super::refusals::TABULAR_FORMATS,
-        )?;
+        let source = database_sequence(name, db, lookup, headers, id, inputs.format)?;
         let sequence = source.sequence(scope);
         if let Some(&q) = scope.query_of.get(&sequence) {
             self.load(
@@ -1021,23 +1036,19 @@ impl<'db> Subjects<'db> {
     /// of the queries before. A query location's Seq-id takes the scope's places as a subject's
     /// ([`ScopeWalk::load`]); one that they do not answer with the sequence that its own
     /// definition line makes is refused.
-    fn load_query(&mut self, inputs: &ObjectInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
+    fn load_query(&mut self, inputs: &ScopeInputs<'db>, query: &QueryEntry<'_>) -> Result<()> {
         let (Some(_), Some((_, db))) = (&query.loaded, inputs.database) else {
             return Ok(());
         };
         let (_, _, walk) = self.readers(db)?;
-        load_located(walk, query, super::refusals::TABULAR_FORMATS)
+        load_located(walk, query, inputs.format)
     }
 }
 
 /// The load of the query location `query` at the scope's places `walk` ([`ScopeWalk::load`],
 /// nothing for a query of a Bioseq): one that they do not answer with the sequence that its own
 /// definition line makes is refused in the formats `format`.
-pub(super) fn load_located(
-    walk: &mut ScopeWalk,
-    query: &QueryEntry<'_>,
-    format: &'static str,
-) -> Result<()> {
+fn load_located(walk: &mut ScopeWalk, query: &QueryEntry<'_>, format: &'static str) -> Result<()> {
     let Some(subject) = &query.loaded else {
         return Ok(());
     };
@@ -1156,16 +1167,47 @@ struct SubjectEntry<'d> {
 /// The subjects that are Bioseqs of the request (a `-subject` Bioseq, or a query's) as the search
 /// programs' records (`TabularSubjects::Records`), by subject index (a database subject's entry
 /// is empty): a Bioseq of one local id has the id of `tabular_subject_id` of its text and title,
-/// one without local ids its parsed subject.
+/// one of other ids its parsed subject (of its own ids: the pairwise formats', and the tabular
+/// rows' where it has no local id).
 pub(super) struct BioseqRecords {
     ids: Vec<SubjectId>,
     pub(super) lengths: Vec<usize>,
     pub(super) parsed: Vec<Option<Arc<ParsedSubject>>>,
+    /// The tabular rows' forms of a Bioseq with a local id among several ids (`ReplacedLocals`).
+    replaced: Vec<Option<ReplacedLocals>>,
     pub(super) records: Vec<FastaRecord>,
     /// The lengths as `TabularSubjects::Records` reads them (`lengths`, by subject index).
     length_of: Box<dyn Fn(usize) -> usize>,
     /// Whether each Bioseq is no nucleotide sequence (`bioseq_protein`), by subject index.
     pub(super) protein: Vec<bool>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:522-565
+/// The subjects that the tabular rows show of a Bioseq with a local id among several ids, each
+/// local id replaced by `s_ReplaceLocalId` (`replace_local_ids`): the subject id's form
+/// (`SetSubjectId`, the flag `!m_ParseSubjectDefline`) and, where its flag `m_ParseLocalIds`
+/// makes other ids, the `sall` ids' (`x_SetSubjectIds` of a Bioseq without a Blast-def-line set).
+struct ReplacedLocals {
+    subject: Arc<ParsedSubject>,
+    all: Option<Arc<ParsedSubject>>,
+}
+
+/// The ids `ids` of a Bioseq titled `title` after `s_ReplaceLocalId` with the flag `keep`: each
+/// local id a local `Str` id of `report::defline::replaced_local_text` of its text.
+fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<ParsedSeqId> {
+    ids.iter()
+        .map(|id| match id {
+            ParsedSeqId::Local(local) => {
+                let text = match local {
+                    ObjectId::Str(text) => std::borrow::Cow::Borrowed(text.as_slice()),
+                    ObjectId::Id(n) => std::borrow::Cow::Owned(n.to_string().into_bytes()),
+                };
+                let replaced = crate::report::defline::replaced_local_text(&text, title, keep);
+                ParsedSeqId::Local(ObjectId::Str(replaced.to_vec()))
+            }
+            other => other.clone(),
+        })
+        .collect()
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's
@@ -1232,6 +1274,7 @@ impl BioseqRecords {
             ids: Vec::new(),
             lengths: Vec::new(),
             parsed: Vec::new(),
+            replaced: Vec::new(),
             records: Vec::new(),
             length_of: Box::new(|_| 0),
             protein: Vec::new(),
@@ -1241,6 +1284,7 @@ impl BioseqRecords {
                 SubjectSource::Database { .. } => {
                     records.ids.push(None);
                     records.parsed.push(None);
+                    records.replaced.push(None);
                     records
                         .records
                         .push(FastaRecord::new(String::new(), b"", b""));
@@ -1273,16 +1317,6 @@ impl BioseqRecords {
                 .count();
             let length = usize::try_from(bioseq.length().unwrap_or(0)).unwrap_or(0);
             match (locals, ids.as_slice()) {
-                (0, _) => {
-                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
-                    records
-                        .parsed
-                        .push(Some(Arc::new(ParsedSubject::of_record(&believed, title))));
-                    records.ids.push(None);
-                    records
-                        .records
-                        .push(FastaRecord::new(String::new(), title, b""));
-                }
                 (1, [ParsedSeqId::Local(local)]) => {
                     let text = match local {
                         ObjectId::Str(text) => String::from_utf8(text.clone())
@@ -1312,11 +1346,32 @@ impl BioseqRecords {
                     } else {
                         record
                     });
+                    records.replaced.push(None);
                 }
                 _ => {
-                    return Err(refused(
-                        "a subject Bioseq of a local id and other ids, or of several local ids",
-                    ))
+                    // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-505
+                    // A local id among other ids (or several local ids): each replaced, the
+                    // subject id's as the one local id's above, the `sall` ids' where
+                    // `m_ParseLocalIds`.
+                    let form = |keep| {
+                        let ids = replace_local_ids(&ids, title, keep);
+                        Arc::new(ParsedSubject::of_record(
+                            &BelievedIds::new(ids, SeqLocStrand::Unknown),
+                            title,
+                        ))
+                    };
+                    records.replaced.push((locals > 0).then(|| ReplacedLocals {
+                        subject: form(parse_local),
+                        all: (believe != parse_local).then(|| form(believe)),
+                    }));
+                    let believed = BelievedIds::new(ids, SeqLocStrand::Unknown);
+                    records
+                        .parsed
+                        .push(Some(Arc::new(ParsedSubject::of_record(&believed, title))));
+                    records.ids.push(None);
+                    records
+                        .records
+                        .push(FastaRecord::new(String::new(), title, b""));
                 }
             }
             records.lengths.push(length);
@@ -1396,22 +1451,35 @@ fn subject_entries<'d>(
                 }
             }
             (SubjectSource::Bioseq(_) | SubjectSource::Query(_), _) => {
-                match records.parsed[index].as_deref() {
-                    Some(subject) => SubjectValues::of_parsed(
-                        subject,
-                        spec,
-                        records.lengths[index],
-                        std::borrow::Cow::Owned(TabularTaxonomy::default()),
-                        protein,
-                        false,
-                        index,
-                        |problem| {
-                            refused(&format!(
-                                "a subject Bioseq {} that has {problem}",
-                                String::from_utf8_lossy(&subject.alignment_fasta())
-                            ))
-                        },
-                    )?,
+                let replaced = records.replaced[index].as_ref();
+                let shown = replaced
+                    .map(|forms| &forms.subject)
+                    .or(records.parsed[index].as_ref());
+                match shown.map(|subject| &**subject) {
+                    Some(subject) => {
+                        let values = |subject: &'d ParsedSubject| {
+                            SubjectValues::of_parsed(
+                                subject,
+                                spec,
+                                records.lengths[index],
+                                std::borrow::Cow::Owned(TabularTaxonomy::default()),
+                                protein,
+                                false,
+                                index,
+                                |problem| {
+                                    refused(&format!(
+                                        "a subject Bioseq {} that has {problem}",
+                                        String::from_utf8_lossy(&subject.alignment_fasta())
+                                    ))
+                                },
+                            )
+                        };
+                        let shown = values(subject)?;
+                        match replaced.and_then(|forms| forms.all.as_deref()) {
+                            Some(all) => shown.with_all_ids_of(values(all)?),
+                            None => shown,
+                        }
+                    }
                     None => TabularSubjects::Records {
                         ids: &records.ids,
                         length: &*records.length_of,
@@ -1638,7 +1706,7 @@ pub(super) fn print_object(
         for (q, set) in sets.iter().enumerate() {
             let block = checks
                 .lookups
-                .block_query(&scope, q, inputs, &mut subjects)?;
+                .block_query(&scope, q, &inputs.scope(), &mut subjects)?;
             let query = checks.lookups.entry(&queries, block);
             let query_length = query.found().then_some(query.length);
             let all = read_set(&alignments[set.clone()], ungapped && !set.is_empty());
@@ -2206,6 +2274,37 @@ pub(super) fn query_load_texts<'q, 'r: 'q>(
         .collect()
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/objmgr_query_data.cpp:60-87
+/// The queries of a `seq-loc-list` (`queries`, of `located_queries` with the `-subject` Bioseqs
+/// `subjects`) as `x_Process_Query`'s `GetBioseqSet` loads them for the archive formats, where
+/// nothing is loaded before: each location finds its query as a block's query does
+/// (`QueryLookups::block_query`: the sequence found for its Seq-id before, one loaded before,
+/// else the database's loader). The query of each location (an index of `queries`: the scope
+/// finds no sequence but a location's) and the texts of the new loads in order
+/// (`query_load_texts`).
+pub(super) fn located_loads(
+    inputs: &ScopeInputs<'_>,
+    queries: &[QueryEntry<'_>],
+    subjects: &[Bioseq<'_>],
+) -> Result<(Vec<usize>, Vec<u8>)> {
+    let scope = ScopeBioseqs::new(queries, subjects);
+    let mut lookups = QueryLookups::new();
+    let mut found = Subjects::default();
+    let mut loads = Vec::new();
+    for q in 0..queries.len() {
+        let before = lookups.loaded.len();
+        let at = lookups.block_query(&scope, q, inputs, &mut found)?;
+        if lookups.loaded[before..]
+            .iter()
+            .any(|from| matches!(from, LoadedFrom::Query(_)))
+        {
+            loads.push(&queries[at]);
+        }
+    }
+    let texts = query_load_texts(inputs.database, inputs.taxdb, loads)?.concat();
+    Ok((lookups.blocks, texts))
+}
+
 /// The letters of the database sequence `ordinal` as a row reads them (IUPAC, or the protein's
 /// FASTA letters).
 pub(super) fn database_letters(
@@ -2461,7 +2560,7 @@ impl<'p> PrePass<'p, '_, '_> {
             .map_err(|stop| end_of(ReadStop::Stop(stop)))?;
         let q_idx = self
             .scope
-            .row_query(query_id, &mut self.lookups, self.inputs, subjects)
+            .row_query(query_id, &mut self.lookups, &self.inputs.scope(), subjects)
             .map_err(RowEnd::Refusal)?;
         let id = align
             .seq_id(1)

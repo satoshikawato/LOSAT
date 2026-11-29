@@ -1,0 +1,21 @@
+{
+  "version": "1.2",
+  "dbname": "pdbtagdualx",
+  "dbtype": "Protein",
+  "db-version": 4,
+  "description": "pdbtagdualx",
+  "number-of-letters": 940,
+  "number-of-sequences": 6,
+  "last-updated": "2026-11-29T02:44:00",
+  "number-of-volumes": 1,
+  "bytes-total": 1914,
+  "bytes-to-cache": 1067,
+  "files": [
+    "pdbtagdualx.phr",
+    "pdbtagdualx.pin",
+    "pdbtagdualx.pog",
+    "pdbtagdualx.psd",
+    "pdbtagdualx.psi",
+    "pdbtagdualx.psq"
+  ]
+}

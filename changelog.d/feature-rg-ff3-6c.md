@@ -26,3 +26,10 @@
 - `losat blast_formatter` writes the taxonomy database's messages (a damaged `taxdb.bti` or
   `taxdb.btd`) as NCBI BLAST+ 2.17.0's blast_formatter writes them, without a `[blast_formatter]`
   prefix.
+- `losat blast_formatter -outfmt 6`, `7`, `10` and `20` now also write archives of `-subject`
+  sequences where one sequence has a local id among other ids (or several local ids), as NCBI
+  BLAST+ 2.17.0 writes them. Before, such an archive was refused.
+- `losat blast_formatter -outfmt 11` now also writes archives whose query locations on a database
+  include an accession without a version after a location of a later version of it (such as
+  `AB000011.2` and then `AB000011`), as NCBI BLAST+ 2.17.0 writes them. Before, such an archive
+  was refused.

@@ -6923,6 +6923,7 @@ impl HitLoads {
     }
 
     /// The exception that the `Hit` at `place` among those that the calls before handed on threw.
+    #[cfg(test)]
     pub fn carried_thrown(&self, place: usize) -> Option<&crate::ncbi_exception::NcbiException> {
         self.carried_throws.get(&place)
     }

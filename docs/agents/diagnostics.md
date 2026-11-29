@@ -7596,14 +7596,28 @@ Scheduling (each value computed by one thread with the original function; order 
   x1.006 inside bimodal null x1.019 (`f/e` x0.994), VmHWM x0.998 (-0.08 MiB; `max(maxrss, VmHWM)`
   x1.000; live heap peak 9.49 MiB < `d` 9.55-9.57 MiB with 4 total `KappaState`s vs `d`'s 5); 6 pieces
   of 60 kb against 595 proteins (`-max_target_seqs 5`) at 16 threads (6 rounds) wall 0.14 s matching
-  null (paired x1.038 = null x1.038 at 10 ms resolution), VmHWM x0.914 (-3.85 MiB); 800 fly cDNAs
-  against 6,600 yeast proteins at 16 threads (16 rounds) wall x1.003 (+10 ms, null x1.000; `batch_end`
-  loop 5.005 -> 3.881 s, `main_jobs` 503 vs `d` 399, `instructions:u` +0.046%), VmHWM x0.894 (-6.63 MiB);
-  EDL933 against AMRProt at 16 threads (16 rounds) wall x1.003 (+30 ms, null x1.002; single batch with
-  `kappa_redo` 0.059 -> 0.054 s = 0.6% of runtime, `instructions:u` -0.029%), VmHWM x1.002 (null x1.003).
-  The shared +0.33%-+0.34% wall / +0.35% user-CPU shift on `flys 16t` and `edl 16t` comes from an
-  exact `+0x3f80` (`mod 0x100: 0x00 -> 0x80`) address shift on the untouched hot SIMD seed/scan loops
-  (`x_word_finder_fused_sent`, `x_cross_drain_w128`, `x_scan_cells_avx2_cross`, `x_cross_flush_cold`).
+  null (paired x1.038 = null x1.038 at 10 ms resolution, CPU geomean x1.000), VmHWM x0.914 (-3.85 MiB);
+  800 fly cDNAs against 6,600 yeast proteins at 16 threads (16 rounds) wall x1.003 (+10 ms, null
+  x1.000, CPU geomean x1.003; `blastx_batch_end_alone` in-order loop wall including waits 5.005 ->
+  3.881 s, `main_jobs` 503 vs `d` 399, `instructions:u` +0.046%), VmHWM x0.894 (-6.63 MiB); EDL933
+  against AMRProt at 16 threads (16 rounds) wall x1.003 (+30 ms, null x1.002, CPU geomean x1.004;
+  `instructions:u` -0.029%), VmHWM x1.002 (null x1.003). In a follow-up 2x2 `.text` placement split
+  on node 1 after merging `origin/dev` `8353b8d5b2` (head `e52a6c6b10`; 5 arms `d`/`e`/`dP`/`f`/`fP`,
+  16 rounds interleaved each on `flys 16t` and `edl 16t`, all 160 runs byte-identical to NCBI 2.17.0,
+  where the four hot scan symbols `x_word_finder_fused_sent`, `x_cross_drain_w128`,
+  `x_scan_cells_avx2_cross`, and `x_cross_flush_cold` shifted by `+0x4000` instead of R3b's `+0x3f80`,
+  `dP` linked `d` at `f`'s exact scan addresses `.text=0x484f80`, and `fP` linked `f` at `d`'s
+  `mod 0x10000` alignment `.text=0x48d900`): `edl 16t` flipped to `f/d` paired x0.9977 (med x1.0000,
+  geo x0.9997, `f < d` 11/16, null `e/d` x0.9989, CPU geo x0.9998, VmHWM x0.9988) and `fP/d` paired
+  x1.0000 (geo x0.9998), while `dP/d` reproduced wall geo x1.0034 / CPU geo x1.0034 (`dP < d` 3/16,
+  `perf stat cycles:u` x1.0046 at `instructions:u` x1.0000); `flys 16t` dropped to `f/d` paired x1.0016
+  (med x1.0017, geo x1.0012 < null `e/d` geo x1.0018, CPU geo x1.0016 < null x1.0018, `f < d` 5/16 =
+  null 5/16, VmHWM x0.8959 / -6.53 MiB, `perf stat cycles:u` x1.0023 at `instructions:u` x1.0009;
+  `LOSAT_TIMING` `blastx_batch_alone` `sum` 24.01 -> 23.87 s with `batch_end` 3.30 -> 2.74 s and
+  `scan_par` 20.33 -> 20.76 s), `fP/d` lost the remaining wall/cycle delta completely (paired x1.0000,
+  med x1.0000, geo x0.9996, CPU geo x0.9994, `fP < d` 6/16, VmHWM x0.8943 / -6.67 MiB, `cycles:u`
+  x1.0002 at `instructions:u` x1.0008, `batch_alone sum` 23.81 s), and `dP/d` stayed x1.0000 paired
+  (geo x0.9986, CPU geo x0.9993, `cycles:u` x1.0008).
 - `LOSAT_X_BXDIAGKEEP=1` (BLASTX, memory; in the strict set from the pull request that added it, 2026-10-24: on
   unless `=0` or `LOSAT_X_DEFAULT=0`; acts where `LOSAT_X_BXSUBJFLOW` searches a chunk's subjects, and on the chunk
   subject tasks of `LOSAT_X_BXUNITCAP` below, where `-window_size` plus twice the longest subject is at most 2^28):

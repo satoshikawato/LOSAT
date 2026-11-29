@@ -6740,6 +6740,14 @@ fn search_cli(
         .with_defline(args.archive.is_some() || args.strategy.is_some())
         .with_parse_deflines(args.parse_deflines)
         .with_strand(&args.strand);
+    // Line RG-KB item 7d: under -parse_deflines, the query file to read again where a
+    // LOSAT_X_BNQPACK store no longer holds the earlier record of a repeated id
+    // (`x_query_drop::Store::read_again`).
+    let x_again = if x_store_acts {
+        x_opening.again_for_repeats(query_config, args.id_scope.as_ref())
+    } else {
+        None
+    };
     let mut query_source = FastaInputSource::from_file(query_file, query_config);
     query_source.set_id_scope(args.id_scope.clone());
     if !shared_standard_input && query_source.stream_is_empty() {
@@ -6830,10 +6838,11 @@ fn search_cli(
         SearchQueries::Streamed(&x_store)
     } else if let Some(parts) = x_parts {
         x_taken_store =
-            x_query_drop::Store::from_parts(parts, query_config.id_prefix, x_parts_read_in_parts);
+            x_query_drop::Store::from_parts(parts, query_config.id_prefix, x_parts_read_in_parts)
+                .with_again(x_again);
         SearchQueries::Taken(&x_taken_store)
     } else if x_store_acts {
-        x_taken_store = x_query_drop::Store::new(records, x_packed);
+        x_taken_store = x_query_drop::Store::new(records, x_packed).with_again(x_again);
         SearchQueries::Taken(&x_taken_store)
     } else {
         SearchQueries::Records(&records)
@@ -8343,10 +8352,6 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
-            // The BLAST archive (outfmt 11) holds each batch's request as the strategy does, with
-            // the earlier record's Bioseq for a repeated id: a batch whose repeats read past their
-            // earlier records stays refused there too (line RG-KB item 7d).
-            .with_export(args.strategy.is_some() || args.archive.is_some())
     })
 }
 
@@ -8379,8 +8384,7 @@ fn add_batch_to_scopes<'a>(
     ) {
         return (Some(refusal), Vec::new());
     }
-    let repeat =
-        |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
+    let repeat = |query| crate::blastinput::query_batch::QueryScopes::repeat(Some(&*scopes), query);
     if !searched.clone().any(|query| repeat(query).is_some()) {
         return (None, Vec::new());
     }

@@ -1,17 +1,24 @@
 //! The reader batches of BLASTX and RPSTBLASTN as their loops search and report them
-//! (`BatchTake::deliver_views`): under `-parse_deflines`, a query whose set-up NCBI reads past
-//! the end of its earlier record in a batch that NCBI searches (`query_batch::RepeatQuery`;
-//! line RG-KB item 7d) is NCBI's view of it, an invalid query of the earlier record's title.
+//! (`BatchTake::deliver_views`): under `-parse_deflines`, a query whose ids repeat those of an
+//! earlier record of its scope in a batch that NCBI searches (`query_batch::RepeatQuery`; line
+//! RG-KB item 7d) is NCBI's view of it: the earlier record's title, Seq-ids and defline, and the
+//! letters that NCBI's set-up reads for it in that record.
 //!
 //! This module is a child of `native` for the parts of `BatchTake` and `add_batch_scope` that the
 //! delivery shares with the loop's take of a batch.
 
 use super::{add_batch_scope, BatchTake};
 use crate::algorithm::blastx::args::BlastxArgs;
-use crate::algorithm::blastx::input::{scope_records, FastaRecord};
+use crate::algorithm::blastx::input::{scope_records, FastaRecord, LettersAround};
 use crate::algorithm::blastx::input_source::QueryStreamSettings;
-use crate::blastinput::query_batch::{RepeatQuery, QueryScopes};
+use crate::blastinput::query_batch::{QueryScopes, RepeatQuery};
 use anyhow::Result;
+use std::borrow::Cow;
+
+/// The earlier input records that LOSAT reads again where the batches no longer hold them
+/// (`BatchTake::with_earlier_records`): of the input records asked (ascending), those it could
+/// read, by input record; none where the input cannot be read again.
+pub(super) type EarlierRecords<'a> = &'a dyn Fn(&[usize]) -> Result<Vec<(usize, FastaRecord)>>;
 
 /// What `BatchTake::deliver_views` keeps from one reader batch to the next.
 #[derive(Default)]
@@ -19,13 +26,19 @@ pub(super) struct Delivered<'a> {
     /// The run's searched queries and its input records (every record read, those that
     /// `-query_loc` skips among them: `input::scope_records`) of the batches delivered so far.
     counts: std::cell::Cell<(usize, usize)>,
-    /// The titles of the input records of delivered batches that a later batch's query read past
-    /// them shows, by input record, where the scopes knew that query when the record was delivered
-    /// (read ahead, `QueryScopes::read_ahead`).
-    titles: std::cell::RefCell<Vec<(usize, Vec<u8>)>>,
-    /// The title of any other input record that the batch being delivered does not hold
-    /// (`BatchTake::with_earlier_titles`): `None` where it cannot be read.
-    pub(super) earlier: Option<&'a dyn Fn(usize) -> Result<Option<Vec<u8>>>>,
+    /// The input records of delivered batches that a later batch's repeat reads, by input record:
+    /// those that the scopes knew such a query of when the record was delivered (read ahead,
+    /// `QueryScopes::read_ahead`), and those read again (`earlier`).
+    records: std::cell::RefCell<Vec<(usize, FastaRecord)>>,
+    /// NCBI's error of a delivered batch (by the run's searched query of its first query), which
+    /// the loop's take of the batch raises after its search strategy request (`BatchTake::take`):
+    /// the set-up of a batch whose score block cannot load the `-matrix` of an ungapped search,
+    /// where a query of the batch reads past its earlier record (`BatchTake::views`).
+    pub(super) setup_error: std::cell::RefCell<Option<(usize, String)>>,
+    /// Any other earlier input record (`BatchTake::with_earlier_records`), and the letters on each
+    /// side of a `-query_loc` interval that the reader keeps (`QueryStream::around`).
+    pub(super) earlier: Option<EarlierRecords<'a>>,
+    pub(super) around: usize,
 }
 
 impl BatchTake<'_> {
@@ -37,11 +50,8 @@ impl BatchTake<'_> {
     /// the batch then finds done): BLASTX's loop takes each batch at its delivery, and
     /// RPSTBLASTN's window takes it after the batches read behind it, so LOSAT's refusal of a
     /// batch comes there, after the reports of the batches before it, as it did. A searched query
-    /// whose set-up NCBI reads past the end of its earlier record (`RepeatQuery`) is delivered
-    /// as NCBI's set-up holds it (`RepeatQuery::set_up_parts`, nucleotide: BLASTX's and
-    /// RPSTBLASTN's queries are): the earlier record's title, whose Bioseq NCBI's scope finds for
-    /// the id, and a filler of its interval's length, whose contexts are invalid as NCBI's are.
-    /// Every other batch is delivered as it was read, without a copy.
+    /// whose ids repeat an earlier record's (`RepeatQuery`) is delivered as NCBI's set-up holds it
+    /// (`views`). Every other batch is delivered as it was read, without a copy.
     pub(in crate::algorithm::blastx) fn deliver_views(
         &self,
         queries: &[FastaRecord],
@@ -71,9 +81,9 @@ impl BatchTake<'_> {
     }
 
     /// NCBI's view of the batch `queries` (the run's searched queries from `queries_before`, its
-    /// input records from `input_before`): `None` where no query of the batch reads past its
-    /// earlier record. The titles of the batch's records that the scopes' later queries show are
-    /// kept first (`Delivered::titles`).
+    /// input records from `input_before`): `None` where no query of the batch repeats an earlier
+    /// record's ids. Each repeat is set up from its earlier record (`set_up_repeat`); the records
+    /// of the batch that the scopes' later repeats read are kept first (`Delivered::keep`).
     fn views(
         &self,
         queries: &[FastaRecord],
@@ -82,128 +92,232 @@ impl BatchTake<'_> {
     ) -> Result<Option<Vec<FastaRecord>>> {
         let scopes = self.query_scopes.borrow();
         let end = queries_before + queries.len();
-        self.delivered.keep_titles(
+        self.delivered.keep(
             queries,
             input_before,
             QueryScopes::repeats_in(scopes.as_ref(), end..usize::MAX),
         );
-        let past_first = QueryScopes::repeats_in(scopes.as_ref(), queries_before..end);
-        if past_first.is_empty() {
+        let repeats = QueryScopes::repeats_in(scopes.as_ref(), queries_before..end);
+        if repeats.is_empty() {
             return Ok(None);
+        }
+        let program = self.options.program().upper;
+        self.delivered
+            .hold_earlier(queries, input_before, repeats, program)?;
+        let kept = self.delivered.records.borrow();
+        let mut views = queries.to_vec();
+        for &(query, repeat) in repeats {
+            let first = earlier_in_batch(queries, input_before, repeat.first_input)
+                .or_else(|| {
+                    kept.iter()
+                        .find(|&&(input, _)| input == repeat.first_input)
+                        .map(|(_, record)| record)
+                })
+                .expect("hold_earlier holds every earlier record");
+            set_up_repeat(
+                &mut views[query - queries_before],
+                first,
+                repeat,
+                self.delivered.around,
+            );
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:154-156
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:170-184
         // NCBI's error of a batch whose score block cannot load the `-matrix` of an ungapped
-        // search holds each query's set-up message, this read's too, which LOSAT's error of the
-        // batch, made of the records searched (`query_setup::unknown_matrix_message`), lacks.
-        let program = self.options.program().upper;
-        if self.options.unknown_matrix && self.options.matrix_file.is_none() {
-            anyhow::bail!(
-                "a query record under -parse_deflines that reads past the end of an earlier \
-                 record with its Seq-id, in a search whose -matrix NCBI BLAST+ does not know, is \
-                 not supported by LOSAT's {program}"
-            );
-        }
-        let mut views = queries.to_vec();
-        for &(query, past) in past_first {
-            let title = self.delivered.title(queries, input_before, past, program)?;
-            let view = &mut views[query - queries_before];
-            past.set_up_parts(&mut view.title, &mut view.sequence, (&title, &[]), true);
+        // search holds each query's set-up message, that of a query read past its earlier
+        // record's end too, which the program's set-up of the records searched cannot know: the
+        // take of the batch raises it (`BatchTake::take`).
+        if self.options.unknown_matrix
+            && self.options.matrix_file.is_none()
+            && repeats.iter().any(|(_, repeat)| repeat.past_end.is_some())
+        {
+            let message =
+                crate::algorithm::blastx::query_setup::unknown_matrix_message_with(&views, |at| {
+                    QueryScopes::repeat(scopes.as_ref(), queries_before + at)
+                });
+            *self.delivered.setup_error.borrow_mut() = Some((queries_before, message));
         }
         Ok(Some(views))
     }
 }
 
+/// The searched record `view` of a query whose ids repeat those of the earlier record `first`
+/// (`repeat`) as NCBI's set-up and reports meet it (`RepeatQuery::set_up_parts`, nucleotide:
+/// BLASTX's and RPSTBLASTN's queries are): the earlier record's title, and the letters of its
+/// interval in the earlier record (from where the `-query_loc` interval starts) in the case of its
+/// own, or a filler where the read passes that record's end; the defline, the Seq-ids and the
+/// whole letters of `first`, whose Bioseq NCBI's scope finds for the id and the archive and the
+/// search strategy hold (`RepeatQuery::set_up_source`, of the letters with the reader's case,
+/// `whole_letters`); and the letters around the interval that the Seq-loc mapper reads of that
+/// Bioseq (`set_up_around`). The lower-case masks stay the query's own.
+fn set_up_repeat(view: &mut FastaRecord, first: &FastaRecord, repeat: RepeatQuery, around: usize) {
+    let from = view.placement().offset;
+    repeat.set_up_parts(
+        &mut view.title,
+        &mut view.sequence,
+        (&first.title, letters_from(first, from)),
+        true,
+    );
+    RepeatQuery::set_up_source(
+        view.source.as_deref_mut(),
+        first.source.as_deref(),
+        &whole_letters(first),
+    );
+    if repeat.past_end.is_none() {
+        set_up_around(view, first, around);
+    }
+}
+
+/// The letters of the record `record` from its letter `from` on (none where it holds none there):
+/// of its whole letters where it keeps them (`FastaRecord::archive_letters`), else of the letters
+/// it was cut to (`FastaRecord::placement`).
+fn letters_from(record: &FastaRecord, from: usize) -> &[u8] {
+    if let Some(uncut) = record
+        .source
+        .as_deref()
+        .and_then(|source| source.uncut.as_deref())
+    {
+        return uncut.get(from..).unwrap_or_default();
+    }
+    from.checked_sub(record.placement().offset)
+        .and_then(|at| record.sequence.get(at..))
+        .unwrap_or_default()
+}
+
+/// The whole letters of the record `record` as the shared reader holds them, lower case where the
+/// reader's masks lie (`FastaRecord::archive_letters`, which a record cut to its interval keeps
+/// so; BLASTX's reader keeps every other record's letters in upper case, its masks apart).
+fn whole_letters(record: &FastaRecord) -> Cow<'_, [u8]> {
+    let kept_whole = record
+        .source
+        .as_deref()
+        .is_some_and(|source| source.uncut.is_some());
+    if kept_whole || record.lowercase_masks.is_empty() {
+        return Cow::Borrowed(record.archive_letters());
+    }
+    let mut letters = record.sequence.clone();
+    for &(left, right) in &record.lowercase_masks {
+        letters[left as usize..=right as usize].make_ascii_lowercase();
+    }
+    Cow::Owned(letters)
+}
+
+/// The letters of the earlier record `first` within `around` of the interval of `view` on each side
+/// (`FastaRecord::keep_around`, `empty_rows::query_letters_around`): the Bioseq that NCBI's
+/// Seq-loc mapper reads for the query's id is `first`'s. `first` holds them: read whole, or cut to
+/// an interval of the same start that ends at or after the view's, with its own letters around it.
+fn set_up_around(view: &mut FastaRecord, first: &FastaRecord, around: usize) {
+    if around == 0 {
+        return;
+    }
+    let from = view.placement().offset;
+    let to = from + view.sequence.len();
+    let before: Vec<u8> = (from.saturating_sub(around)..from)
+        .filter_map(|at| first.record_letter(at))
+        .collect();
+    let after: Vec<u8> = (to..to + around)
+        .map_while(|at| first.record_letter(at))
+        .collect();
+    view.around = (!before.is_empty() || !after.is_empty())
+        .then(|| Box::new(LettersAround { before, after }));
+}
+
 impl Delivered<'_> {
-    /// Keeps the titles of the input records of the batch `queries` (from `input_before`) that the
-    /// queries `later` of later batches show (`RepeatQuery::first_input`); nothing where there
-    /// is none.
-    fn keep_titles(
-        &self,
-        queries: &[FastaRecord],
-        input_before: usize,
-        later: &[(usize, RepeatQuery)],
-    ) {
+    /// Keeps the input records of the batch `queries` (from `input_before`) that the repeats
+    /// `later` of later batches read (`RepeatQuery::first_input`); nothing where there is none.
+    fn keep(&self, queries: &[FastaRecord], input_before: usize, later: &[(usize, RepeatQuery)]) {
         if later.is_empty() {
             return;
         }
-        let mut titles = self.titles.borrow_mut();
-        for &(_, past) in later {
-            let kept = titles.iter().any(|&(input, _)| input == past.first_input);
-            let title = past
-                .first_input
-                .checked_sub(input_before)
-                .and_then(|at| title_in_batch(queries, at));
-            if let (false, Some(title)) = (kept, title) {
-                titles.push((past.first_input, title.to_vec()));
+        let mut records = self.records.borrow_mut();
+        for &(_, repeat) in later {
+            let kept = records
+                .iter()
+                .any(|&(input, _)| input == repeat.first_input);
+            if let (false, Some(record)) = (
+                kept,
+                earlier_in_batch(queries, input_before, repeat.first_input),
+            ) {
+                let mut record = record.clone();
+                record.skipped = None;
+                records.push((repeat.first_input, record));
             }
         }
     }
 
-    /// The title of the earlier record of the query `past` of the batch `queries` (whose input
-    /// records start at `input_before`): a record of the batch, a kept one (`keep_titles`), or
-    /// one read again (`earlier`); else LOSAT's refusal (`program`).
-    fn title(
+    /// Holds the earlier record of each repeat `repeats` of the batch `queries` (whose input
+    /// records start at `input_before`): a record of the batch, a kept one (`keep`), or one read
+    /// again (`earlier`, then kept); else LOSAT's refusal (`program`).
+    fn hold_earlier(
         &self,
         queries: &[FastaRecord],
         input_before: usize,
-        past: RepeatQuery,
+        repeats: &[(usize, RepeatQuery)],
         program: &str,
-    ) -> Result<Vec<u8>> {
-        let input = past.first_input;
-        if let Some(title) = input
-            .checked_sub(input_before)
-            .and_then(|at| title_in_batch(queries, at))
-        {
-            return Ok(title.to_vec());
+    ) -> Result<()> {
+        let mut missing: Vec<usize> = {
+            let records = self.records.borrow();
+            repeats
+                .iter()
+                .map(|(_, repeat)| repeat.first_input)
+                .filter(|&input| {
+                    earlier_in_batch(queries, input_before, input).is_none()
+                        && !records.iter().any(|&(kept, _)| kept == input)
+                })
+                .collect()
+        };
+        if missing.is_empty() {
+            return Ok(());
         }
-        if let Some((_, title)) = self
-            .titles
-            .borrow()
-            .iter()
-            .find(|&&(kept, _)| kept == input)
-        {
-            return Ok(title.clone());
+        missing.sort_unstable();
+        missing.dedup();
+        let read = match self.earlier {
+            Some(earlier) => earlier(&missing)?,
+            None => Vec::new(),
+        };
+        if read.len() < missing.len() {
+            anyhow::bail!(
+                "a query record under -parse_deflines repeats the Seq-id of an earlier record, \
+                 whose title and letters NCBI BLAST+ reads for it, and LOSAT cannot read that \
+                 record again from this query input (the standard input, a pipe or an imported \
+                 search strategy's queries); this is not supported by LOSAT's {program}"
+            );
         }
-        match self
-            .earlier
-            .map(|earlier| earlier(input))
-            .transpose()?
-            .flatten()
-        {
-            Some(title) => Ok(title),
-            None => anyhow::bail!(
-                "a query record under -parse_deflines reads past the end of an earlier record with \
-                 its Seq-id, whose title NCBI BLAST+ shows for it, and LOSAT cannot read that \
-                 record's title again from this query input (the standard input, a pipe or an \
-                 imported search strategy's queries); this is not supported by LOSAT's {program}"
-            ),
-        }
+        self.records.borrow_mut().extend(read);
+        Ok(())
     }
 }
 
-/// The title of the batch's input record `at` (`input::scope_records`), where the batch holds it:
-/// a record that `-query_loc` skips keeps none (`input::SkippedRecord`).
-fn title_in_batch(queries: &[FastaRecord], at: usize) -> Option<&[u8]> {
+/// The batch's input record `input` (`input::scope_records`, the batch's from `input_before`),
+/// where the batch holds it: a record that `-query_loc` skips keeps no letters
+/// (`input::SkippedRecord`).
+fn earlier_in_batch(
+    queries: &[FastaRecord],
+    input_before: usize,
+    input: usize,
+) -> Option<&FastaRecord> {
+    let at = input.checked_sub(input_before)?;
     let place = scope_records(queries).get(at)?.2?;
-    Some(&queries[place].title)
+    Some(&queries[place])
 }
 
 // No NCBI counterpart: NCBI's scope holds every query record of the run, LOSAT's reader one
 // batch at a time.
-/// The title of the input record `input` (`RepeatQuery::first_input`: the records of the query
+/// The input records `inputs` (ascending; `RepeatQuery::first_input`: the records of the query
 /// input in the order read, those that `-query_loc` skips among them) of the command line's query
-/// file `args.query`, read again from its start as the read before the search reads it
+/// file `args.query`, read again from its start, whole, as the read before the search reads it
 /// (`QueryStreamSettings::stream_before_search` of `settings`, in batches of `batch_size`
-/// letters): the title of an earlier record that the batches no longer hold, which a query read
-/// past it shows (`BatchTake::deliver_views`). `None` where the input cannot be read again: the
-/// standard input, a file that is not a regular one (a pipe), an imported strategy's queries.
-pub(super) fn reread_query_title(
+/// letters, keeping each defline line where the search keeps them, `keep_defline`): earlier
+/// records that the batches no longer hold, which a repeat reads (`BatchTake::deliver_views`).
+/// None where the input cannot be read again: the standard input, a file that is not a regular
+/// one (a pipe), an imported strategy's queries.
+pub(super) fn reread_query_records(
     args: &BlastxArgs,
     settings: &QueryStreamSettings,
     batch_size: usize,
-    input: usize,
-) -> Result<Option<Vec<u8>>> {
+    keep_defline: bool,
+    inputs: &[usize],
+) -> Result<Vec<(usize, FastaRecord)>> {
     let imported = args
         .import
         .as_ref()
@@ -212,29 +326,34 @@ pub(super) fn reread_query_title(
         || args.query.as_os_str() == "-"
         || !std::fs::metadata(&args.query).is_ok_and(|metadata| metadata.is_file())
     {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let Ok(file) =
         crate::blastinput::input_files::open_input(&args.query, "query", settings.program.upper)
     else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    let mut stream = settings.stream_before_search(file);
-    let (mut read, mut title) = (0usize, None);
-    // The read ends at the record, with an error of its own that is dropped.
+    let mut stream = settings.stream_before_search(file, keep_defline);
+    let (mut read, mut records) = (0usize, Vec::with_capacity(inputs.len()));
+    // No range: every record is read whole. The read ends at the last record asked, with an error
+    // of its own that is dropped.
     let _ = stream.read_batches(
         args.lcase_masking,
         batch_size.max(1),
         None,
         &mut |batch| {
-            if let Some(record) = input.checked_sub(read).and_then(|at| batch.get(at)) {
-                title = Some(record.title.clone());
-                anyhow::bail!("the record is read");
+            for (at, record) in batch.iter().enumerate() {
+                if inputs.binary_search(&(read + at)).is_ok() {
+                    records.push((read + at, record.clone()));
+                }
             }
             read += batch.len();
+            if records.len() == inputs.len() {
+                anyhow::bail!("the records are read");
+            }
             Ok(())
         },
         &mut |_| Ok(()),
     );
-    Ok(title)
+    Ok(records)
 }

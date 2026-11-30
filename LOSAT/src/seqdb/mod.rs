@@ -90,8 +90,8 @@ pub use alias::SearchPath;
 pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
-pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
 pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
+pub(crate) use volume::{ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes};
 pub use volume::{
     AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
     VolumeHeader,

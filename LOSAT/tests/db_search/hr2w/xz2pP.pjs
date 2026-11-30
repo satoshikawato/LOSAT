@@ -1,0 +1,26 @@
+{
+  "version": "1.2",
+  "dbname": "xz2pP",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "xz2pP.fa",
+  "number-of-letters": 150,
+  "number-of-sequences": 1,
+  "last-updated": "2026-11-30T00:23:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49631,
+  "bytes-to-cache": 248,
+  "files": [
+    "xz2pP.pdb",
+    "xz2pP.phr",
+    "xz2pP.pin",
+    "xz2pP.pnd",
+    "xz2pP.pni",
+    "xz2pP.pog",
+    "xz2pP.pos",
+    "xz2pP.pot",
+    "xz2pP.psq",
+    "xz2pP.ptf",
+    "xz2pP.pto"
+  ]
+}

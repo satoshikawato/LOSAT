@@ -4203,7 +4203,32 @@ fn run_batch_loop(
                 return Err(error);
             }
         }
-        warnings[start].append(&batch_warnings);
+        // NCBI reference (598d8ae6): c++/src/app/blast/tblastx_app.cpp:178-194
+        // The batch's search follows (or its search ahead is taken, in the batch order): where
+        // what NCBI wrote before the batch's messages is written (for the first batch the prologs,
+        // unless an XML2 or JSON document's comes with the first report; for a later batch the
+        // reports of the batches before, written as the loop takes each batch,
+        // `report_stream::Writes::Each`), what NCBI wrote before the search is made now, the
+        // batch's messages and its search strategy request with them (`ostream::before_wait`).
+        // Else they come before the batch's first report, after what comes before them.
+        let written_before = match input_start {
+            0 => !outputs.formats.iter().any(|format| {
+                matches!(
+                    report::output_format(format.outfmt),
+                    report::TblastxOutputFormat::Xml2(_)
+                )
+            }),
+            _ => reports.writes.get() == report_stream::Writes::Each,
+        };
+        if written_before {
+            crate::report::ostream::before_wait(
+                &std::mem::take(&mut batch_warnings),
+                &mut *outputs.diagnostics,
+                args.archive.as_ref(),
+            )?;
+        } else {
+            warnings[start].append(&batch_warnings);
+        }
         let mut batch = match take(start..end) {
             Ok(batch) => {
                 // LOSAT_TIMING: the batch's block, kept in its result by a search of the pipe

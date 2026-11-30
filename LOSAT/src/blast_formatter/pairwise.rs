@@ -294,6 +294,17 @@ pub(super) fn print_object(
         let mut previous: Option<(&ParsedSeqId, usize)> = None;
         // The runs of subject ids among the query's Seq-aligns before this one.
         let mut runs_before = 0usize;
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1004-1007
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1517-1530
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4278
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1462-1489
+        // The description table (no sort) converts each Std-seg Seq-align of its first
+        // `-num_descriptions` hits to a Dense-seg (the alignment length of the hit's line) when
+        // the Seq-id of the next hit's first Seq-align is read, or after the query's last: the
+        // error of the hit's first conversion that throws, which ends the report after the
+        // query's preamble (`stopped`).
+        let mut unconverted: Option<anyhow::Error> = None;
         for align in all {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -302,6 +313,12 @@ pub(super) fn print_object(
                 sort.sorts() || runs_before.saturating_sub(1) < formatting.counts.num_descriptions;
             let query_id = match align.seq_id(0) {
                 Ok(id) => id,
+                Err(_) if unconverted.is_some() => {
+                    return Err(refused(
+                        "a Seq-align whose query Seq-id does not read after a Seq-align that \
+                         NCBI BLAST+ cannot convert to a Dense-seg",
+                    ))
+                }
                 Err(stop) => {
                     stopped = Some((q, ids_stop(stop, read_by_table)?));
                     break 'queries;
@@ -320,6 +337,14 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
+            let same_hit =
+                matches!(previous, Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes);
+            if !same_hit {
+                if let Some(error) = unconverted.take() {
+                    stopped = Some((q, error));
+                    break 'queries;
+                }
+            }
             let source = subjects.index_of(inputs, &scope, id)?;
             let s_idx = match previous {
                 Some((previous_id, _)) if compare(previous_id, id) == Sic::Yes => runs.len() - 1,
@@ -336,7 +361,24 @@ pub(super) fn print_object(
                 }
             };
             previous = Some((id, source));
+            if unconverted.is_none()
+                && !sort.sorts()
+                && s_idx < formatting.counts.num_descriptions
+                && align.variant() == "std"
+            {
+                match align.dense_seg(translated == Some(Translated::Tblastx)) {
+                    Ok(_) => {}
+                    Err(ReadStop::Stop(stop)) => {
+                        unconverted = Some(super::archive::stop_error(stop));
+                    }
+                    Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
+                }
+            }
             aligns.push((align, s_idx as u32));
+        }
+        if let Some(error) = unconverted {
+            stopped = Some((q, error));
+            break 'queries;
         }
         planned.push(PlannedQuery { aligns, runs });
     }

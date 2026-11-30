@@ -198,6 +198,51 @@ fn the_texts_of_the_reads_follow_the_report_up_to_each_read() {
 }
 
 #[test]
+fn a_phi_batch_posts_its_queries_once_and_its_reports_read_its_query_with_letters() {
+    // PHI-BLAST: a batch of query 0 (no letters) and query 1 (letters, searched), whose reports
+    // are numbered as results from 0; query 2 is the next batch's.
+    let reads: Vec<QueryReads> = vec![
+        vec![],
+        vec![
+            SubjectRead::of_text(5, b"A\n"),
+            SubjectRead::of_text(7, b"B\n"),
+        ],
+        vec![SubjectRead::of_text(3, b"C\n")],
+    ];
+    let before: Vec<Posts> = [b"W0\n", b"W1\n", b"W2\n"]
+        .map(|lines| Posts::of_lines(lines.to_vec()))
+        .into();
+    let log = Log::default();
+    let (mut report, mut sink) = (log.clone(), log.clone());
+    let mut warnings =
+        Some(QueryWarnings::of_posts(&before, None, &mut sink).with_subject_reads(&reads));
+    {
+        let mut batch = QueryWarnings::phi_batch(warnings.as_mut(), 0..2, 1, &mut report)
+            .unwrap()
+            .unwrap();
+        // The writers' places of a query's posts place nothing in the batch.
+        batch.before_query(0, &mut report).unwrap();
+        assert!(batch.reads_with_texts(0) && batch.reads_with_texts(1));
+        report.write_all(b"R0\n").unwrap();
+        batch.subject_read(0, 7, &mut report).unwrap();
+        report.write_all(b"R1\n").unwrap();
+        // The second result reads what the first read: nothing again.
+        batch.before_query(1, &mut report).unwrap();
+        batch.subject_read(1, 7, &mut report).unwrap();
+        batch.after_last_query(2, &mut report).unwrap();
+    }
+    // After the batch, each query's posts and reads are its own again.
+    let next = warnings.as_mut().unwrap();
+    assert!(!next.reads_with_texts(0));
+    next.before_query(2, &mut report).unwrap();
+    report.write_all(b"R2\n").unwrap();
+    next.subject_read(2, 3, &mut report).unwrap();
+    drop(warnings);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    assert_eq!(text, "W0\nW1\nR0\nA\nB\nR1\nW2\nR2\nC\n");
+}
+
+#[test]
 fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     // XML2 and JSON: every `Hit` loads its subject at the report's start, after outfmt 15's
     // separator; the report written before is flushed first (a buffered output stream).

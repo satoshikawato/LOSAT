@@ -75,11 +75,11 @@ impl RowDecoration for PatternRow {
 }
 
 /// The outfmt 0 to 4 report of query `q_idx` of PHI-BLAST's round: `occurrence_hits[i]` are the
-/// rows of the HSPs of occurrence `i` (its result set), in its result's order, after the warnings
-/// of the queries `batch` (the batch's reading, from `q_idx` on) and the messages `result_warning`
-/// of the results (`query_warnings::phi_result_warning`), and the footer `footer`. No prolog, no
-/// epilog. `info` is `None` where NCBI's table had no Karlin block and nothing was searched: no
-/// pattern block, no hits. `anchored`: the sequences of outfmt 1 to 4, whose occurrences'
+/// rows of the HSPs of occurrence `i` (its result set), in its result's order, after the messages
+/// `result_warning` of the results (`query_warnings::phi_result_warning`), and the footer
+/// `footer`; the caller wrote the posts of the batch's queries (`warnings` are the batch's,
+/// `QueryWarnings::phi_batch`). No prolog, no epilog. `info` is `None` where NCBI's table had no
+/// Karlin block and nothing was searched: no pattern block, no hits. `anchored`: the sequences of outfmt 1 to 4, whose occurrences'
 /// alignments are each one query-anchored section with the pattern's row (`config.view`; `None`
 /// for outfmt 0). With `-html` the tables' and alignments' links are the psiblast round's.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2047
@@ -87,7 +87,7 @@ impl RowDecoration for PatternRow {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_phi_round_report(
     occurrence_hits: &[Vec<PairwiseHit>],
-    batch: std::ops::Range<usize>,
+    q_idx: usize,
     result_warning: &[u8],
     info: Option<&PhiQueryInfo<'_>>,
     footer: PhiFooter,
@@ -107,12 +107,6 @@ pub(crate) fn write_phi_round_report(
 ) -> io::Result<()> {
     let mut buffered = io::BufWriter::new(RoundWriter(writer));
     let writer = &mut buffered;
-    let q_idx = batch.start;
-    if let Some(warnings) = warnings.as_deref_mut() {
-        for query in batch {
-            warnings.before_query(query, writer)?;
-        }
-    }
     writer.write_all(result_warning)?;
     let sections = RoundSections {
         config,

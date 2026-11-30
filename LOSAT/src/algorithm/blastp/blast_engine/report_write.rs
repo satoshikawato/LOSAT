@@ -729,7 +729,6 @@ fn write_xml_of<const PHI: bool>(
             .as_deref()
             .and_then(|search| search.warning_title.as_deref()),
         query_scopes: reports.query_scopes,
-        warning_queries: None,
     };
     if PHI {
         if let Some(phi) = phi {
@@ -857,11 +856,13 @@ fn write_phi_xml(
     let record_masks = query_record_masks(query_frames, &ranges.query_input.placements);
     let mut document = crate::report::blast_xml::BlastXmlWriter::new(reports.x_queries_before);
     for (batch_index, batch) in phi.call.batches.iter().enumerate() {
-        if let Some(warnings) = warnings.as_mut() {
-            for q_idx in batch.queries.clone() {
-                warnings.before_query(q_idx, &mut *writer)?;
-            }
-        }
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
         let search = phi.call.search_of(batch);
         let occ_lists = match search {
             Some(_) => phi.call.occurrence_lists(batch.searched),
@@ -957,8 +958,6 @@ fn write_phi_xml(
             epilog: xml.epilog && last,
             stops: xml.stops && last,
             query_scopes: None,
-            // `write_phi_xml` placed the warnings of the batch's queries above, once each.
-            warning_queries: Some(result_queries.as_slice()),
             ..*xml
         };
         let searched = batch.searched;
@@ -987,7 +986,7 @@ fn write_phi_xml(
             &lists,
             &mut rows,
             writer,
-            warnings.as_mut(),
+            batch_warnings.as_deref_mut(),
         )?;
     }
     Ok(())
@@ -1647,12 +1646,19 @@ fn write_phi_window(
                 .map(|occurrence| (occurrence.offset as u32, occurrence.length as u32))
                 .collect(),
         });
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
         // The report numbers the batch's HSPs from 0; the call's hit list has the batches before
         // first (`PhiCall::first_hsp`).
         FormatProbe::from_hsp(probe.as_mut(), phi.call.first_hsp(batch, 0), |probe| {
             phi_round::write_phi_round_report(
                 &occurrence_hits,
-                batch.queries.clone(),
+                batch.first(),
                 &phi.call.result_warnings(batch, phi.result_warnings),
                 info.as_ref(),
                 phi.call.footer(batch),
@@ -1667,7 +1673,7 @@ fn write_phi_window(
                 pairwise_report,
                 pairwise_database.as_ref(),
                 probe,
-                warnings.as_mut(),
+                batch_warnings.as_deref_mut(),
                 anchored_sequences.as_ref().map(|sequences| {
                     sequences as &dyn crate::report::query_anchored::ReportSequences
                 }),
@@ -1870,11 +1876,13 @@ pub(super) fn write_custom_tabular(
     // its taxonomy warning and its rows' texts.
     if let Some(phi) = phi.as_ref() {
         for (batch_index, batch) in phi.call.batches.iter().enumerate() {
-            if let Some(warnings) = warnings.as_mut() {
-                for q_idx in batch.queries.clone() {
-                    warnings.before_query(q_idx, &mut writer)?;
-                }
-            }
+            // The batch's posts here; its results read the subjects of its query with letters.
+            let mut batch_warnings = QueryWarnings::phi_batch(
+                warnings.as_mut(),
+                batch.queries.clone(),
+                batch.searched,
+                &mut writer,
+            )?;
             writer.write_all(&phi.call.result_warnings(batch, phi.result_warnings))?;
             let searched = batch.searched;
             let result_queries = phi.call.result_queries(batch);
@@ -1962,19 +1970,15 @@ pub(super) fn write_custom_tabular(
             };
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2054
             // Each occurrence's report is made by a formatter of its own, which writes the
-            // taxonomy database's warning when it is made and the texts of its rows' lookups;
-            // the queries' own posts were written above (`before_query`), none is keyed by an
-            // occurrence.
-            let mut occurrence_posts = warnings
-                .as_mut()
-                .map(|warnings| QueryWarnings::of_posts(&[], None, &mut *warnings.sink));
+            // taxonomy database's warning when it is made and the texts of its rows' lookups
+            // (the batch's, `QueryWarnings::phi_batch`).
             // The batch's HSPs from their place in the call's hit list (`PhiCall::first_hsp`).
             FormatProbe::from_hsp(probe.as_mut(), phi.call.first_hsp(batch, 0), |probe| {
                 tabular::write_blastp_tabular(
                     &phi_tab,
                     &shown,
                     &mut writer,
-                    occurrence_posts.as_mut(),
+                    batch_warnings.as_deref_mut(),
                     probe,
                     rows.as_mut(),
                 )
@@ -2096,11 +2100,13 @@ pub(super) fn write_phi_text(
     } = *view;
     let mut writer = crate::cli::NcbiOstream::sink(&mut format.sink)?;
     for batch in &phi.batches {
-        if let Some(warnings) = warnings.as_mut() {
-            for q_idx in batch.queries.clone() {
-                warnings.before_query(q_idx, &mut writer)?;
-            }
-        }
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut writer,
+        )?;
         writer.write_all(&phi.result_warnings(batch, result_warnings))?;
         let no_set = phi.search_of(batch).is_none();
         let occ_lists = if no_set {
@@ -2143,7 +2149,7 @@ pub(super) fn write_phi_text(
                     None,
                     context,
                     probe,
-                    None,
+                    batch_warnings.as_deref_mut(),
                     false,
                     0,
                     Some(1),
@@ -2153,7 +2159,7 @@ pub(super) fn write_phi_text(
             });
             if let Err(err) = written {
                 if err.is::<crate::report::tabular::FailedLookupRefusal>() {
-                    if let Some(warnings) = warnings.as_mut() {
+                    if let Some(warnings) = batch_warnings.as_deref_mut() {
                         warnings.end_run();
                     }
                 }

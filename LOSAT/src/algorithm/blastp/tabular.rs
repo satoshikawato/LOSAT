@@ -794,12 +794,12 @@ pub(super) struct PhiTaxBatch {
 }
 
 /// psiblast `-phi_pattern`: the organism report (outfmt 18) of PHI-BLAST's batches `batches`
-/// (`PrintPhiResult`): for each, the warnings of its queries (`QueryWarnings::before_query`), its
+/// (`PrintPhiResult`): for each, the warnings of its queries (`QueryWarnings::phi_batch`), its
 /// messages, the caption once, then the report of each occurrence in turn
 /// (`TaxReport::write_result`) under the title and length of its first query; a sequence that
 /// the scope finds as the query shows it in each (`seen_at` of the batch's query with letters).
-/// The reports are made before the first byte (`tax_report::report_batch`). The texts of the
-/// subjects' reads are not placed by query here (the warnings' sink takes the lookups' texts).
+/// The reports are made before the first byte (`tax_report::report_batch`). Each occurrence's
+/// report reads the subjects of the batch's query with letters (`QueryWarnings::phi_batch`).
 /// Without NCBI's Karlin block for the matrix and gap costs (`no_statistics`, the message) no
 /// batch is searched, and LOSAT refuses the report there, where NCBI's throws.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2058-2065
@@ -849,19 +849,28 @@ pub(super) fn write_phi_tax_report(
     };
     let mut result = 0;
     for batch in batches {
-        if let Some(warnings) = warnings.as_deref_mut() {
-            for q_idx in batch.queries.clone() {
-                warnings.before_query(q_idx, &mut *writer)?;
-            }
-        }
+        // The batch's posts here; its results read the subjects of its query with letters.
+        let mut batch_warnings = QueryWarnings::phi_batch(
+            warnings.as_deref_mut(),
+            batch.queries.clone(),
+            batch.searched,
+            &mut *writer,
+        )?;
         writer.write_all(&batch.messages)?;
         report.write_caption(writer)?;
         for _ in &batch.results {
             let query = &queries[result];
-            match warnings.as_deref_mut() {
+            match batch_warnings.as_deref_mut() {
                 Some(warnings) => {
-                    let (_, sink) = warnings.reads_and_sink();
-                    report.write_result(result, writer, sink, None, query.title, query.length)?;
+                    let (reads, sink) = warnings.reads_and_sink();
+                    report.write_result(
+                        result,
+                        writer,
+                        sink,
+                        reads.map(|cursor| (cursor, result)),
+                        query.title,
+                        query.length,
+                    )?;
                 }
                 None => report.write_result(
                     result,

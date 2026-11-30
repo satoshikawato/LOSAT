@@ -2194,10 +2194,10 @@ impl<'r> PrefetchLookups<'r> {
     }
 
     /// The lookups that the check of a subject meets whose load the prefetch of the query batch
-    /// `batch` gave (`report::db_subject::HitLoads::prefetched_batch`, by its number in the run's
-    /// record, as [`batch_prefetch`] notes it: `None` where LOSAT does not name one batch), for
-    /// lookups made after the prefetches ([`PrefetchLookups::after_prefetch`]); any other lookups
-    /// as they are.
+    /// `batch` gave (`report::db_subject::HitLoads::prefetched_batches`, by its number in the
+    /// run's record, as [`batch_prefetch`] notes it: `None` where LOSAT does not name one batch),
+    /// for lookups made after the prefetches ([`PrefetchLookups::after_prefetch`]); any other
+    /// lookups as they are.
     pub(crate) fn of_batch(self, batch: Option<usize>) -> Self {
         match self.slots {
             Some(SlotsAt::AfterPrefetch) => Self {
@@ -2206,6 +2206,27 @@ impl<'r> PrefetchLookups<'r> {
             },
             _ => self,
         }
+    }
+
+    /// Runs `check` once for each answer of `answers` (what the batches' prefetches gave for one
+    /// subject, by batch number: `report::db_subject::HitLoads::prefetched_batches`) that is
+    /// another sequence (`HitLoad::Shown`), with that answer and the lookups before that batch's
+    /// prefetch ([`PrefetchLookups::of_batch`]); where none is, once with no answer and the
+    /// lookups of no named batch. Each batch's slots are checked with its own holder (RG-D
+    /// pf-batch D2: a subject in the prefetches of several batches).
+    pub(crate) fn each_shown(
+        self,
+        answers: &[(Option<usize>, crate::report::db_subject::HitLoad)],
+        mut check: impl FnMut(Option<crate::report::db_subject::HitLoad>, Self) -> Result<()>,
+    ) -> Result<()> {
+        let mut shown = answers
+            .iter()
+            .filter(|(_, answer)| matches!(answer, crate::report::db_subject::HitLoad::Shown(_)))
+            .peekable();
+        if shown.peek().is_none() {
+            return check(None, self.of_batch(None));
+        }
+        shown.try_for_each(|&(batch, answer)| check(Some(answer), self.of_batch(batch)))
     }
 
     /// Whether the texts of the taxonomy database of `db` (whose texts are `texts`) that LOSAT's
@@ -4712,7 +4733,10 @@ impl ParsedShown {
 /// the subject's database; `load`, what the reports do at the subject's `Hit`
 /// (`report::db_subject::HitLoads`, the one answer: its `Hit` throws, or no report loads it,
 /// `ParsedSubject::fetched`); `lookups`, the run's lookups that the batch's loads meet
-/// ([`PrefetchLookups`]).
+/// ([`PrefetchLookups`]), and `answers`, what each batch's prefetch gave for the subject
+/// (`report::db_subject::HitLoads::prefetched_batches`): where `load` is another sequence, the
+/// prefetch check runs for each batch's another sequence with that batch's lookups
+/// ([`PrefetchLookups::each_shown`]; RG-D pf-batch D2).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_reported_parsed(
     db: &SeqDb,
@@ -4721,7 +4745,11 @@ pub(crate) fn check_reported_parsed(
     load: crate::report::db_subject::HitLoad,
     protein: bool,
     taxdb_found: bool,
-    (ordinal, lookups): (u32, PrefetchLookups<'_>),
+    (ordinal, lookups, answers): (
+        u32,
+        PrefetchLookups<'_>,
+        &[(Option<usize>, crate::report::db_subject::HitLoad)],
+    ),
     seen_by_scope: bool,
     program: &str,
 ) -> Result<()> {
@@ -4737,14 +4765,22 @@ pub(crate) fn check_reported_parsed(
             .fetched_with_scope(shown.taxonomy, load, seen_by_scope)
             .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))?;
     } else if shown.prefetched {
-        check_prefetched_parsed(
-            db,
-            subject,
-            load,
-            (ordinal, lookups),
-            seen_by_scope,
-            program,
-        )?;
+        // A holder's record is loaded (`report::shown_bioseq::Written::load`): its answers are
+        // the subject's, not the record's.
+        let answers = match load {
+            crate::report::db_subject::HitLoad::Shown(_) => answers,
+            _ => &[],
+        };
+        lookups.each_shown(answers, |answer, lookups| {
+            check_prefetched_parsed(
+                db,
+                subject,
+                answer.unwrap_or(load),
+                (ordinal, lookups),
+                seen_by_scope,
+                program,
+            )
+        })?;
     }
     if shown.pairwise {
         check_pairwise_parsed(
@@ -4916,18 +4952,23 @@ impl<'d> ShownHolders<'d> {
             .db
             .defline_set(holder.ordinal())
             .map_err(|error| database_error(error, self.program))?;
-        let lookups = self.lookups.of_batch(loads.prefetched_batch(key));
-        if lookups.load_differs(
-            self.db,
-            texts,
-            (ordinal, subject),
-            (holder.ordinal(), &set),
-            self.program,
-        )? {
-            return Err(refuse(
-                "where the taxonomy database writes texts at its lookups (the holder's load writes them)",
-            ));
-        }
+        // The written holder's texts against the lookups before each batch's prefetch that gave
+        // another sequence for the subject (RG-D pf-batch D2).
+        self.lookups
+            .each_shown(loads.prefetched_batches(key), |_, lookups| {
+                if lookups.load_differs(
+                    self.db,
+                    texts,
+                    (ordinal, subject),
+                    (holder.ordinal(), &set),
+                    self.program,
+                )? {
+                    return Err(refuse(
+                        "where the taxonomy database writes texts at its lookups (the holder's load writes them)",
+                    ));
+                }
+                Ok(())
+            })?;
         if let Some(why) = self.holder_lines(loads, key, (&set, line), subject.alignment_id()) {
             return Err(refuse(why));
         }
@@ -9607,6 +9648,11 @@ pub(crate) struct PrefetchQueries<'a> {
     /// searched queries of the call; BLASTX, which writes each batch's reports before it searches
     /// the next, names 0).
     pub(crate) error_query: usize,
+    /// The batch's number in the run's record, as the walk of its loads names it
+    /// (`BatchPrefetch::report_read`, `report::db_subject::ReportRead::batch`: the one producer
+    /// of the number, RG-D pf-batch D3). `None`: a batch that the walk does not number, whose
+    /// prefetch notes nothing ([`batch_prefetch_reading`]).
+    pub(crate) batch: Option<usize>,
     /// The query records that NCBI's scope holds at the batch's prefetch, asked only where the
     /// batch stops ([`stop_lookup_unsure`]): the one owner of the ids of the queries of a scope is
     /// `query_batch::QueryScope` (`QueryScope::of_shown_records`). They are the input records that
@@ -9624,14 +9670,17 @@ pub(crate) struct PrefetchQueries<'a> {
 }
 
 impl<'a> PrefetchQueries<'a> {
-    /// The batch whose stop names the query `error_query` and whose scope of queries at its
+    /// The batch whose stop names the query `error_query`, numbered `batch` in the run's record
+    /// (`BatchPrefetch::report_read`'s `ReportRead::batch`), and whose scope of queries at its
     /// prefetch `scope` makes.
     pub(crate) fn new(
         error_query: usize,
+        batch: Option<usize>,
         scope: &'a dyn Fn() -> crate::blastinput::query_batch::QueryScope,
     ) -> Self {
         Self {
             error_query,
+            batch,
             scope,
             xml_before: None,
             reports_unchanged_by_load_throws: false,
@@ -9967,9 +10016,12 @@ pub(crate) fn batch_prefetch_reading<'s, 'b>(
     program: &str,
     queries: &PrefetchQueries<'_>,
 ) -> Result<crate::report::diag_log::Posts> {
-    // The batch's number in the run's record is its first query's (`queries.error_query`), as
-    // the walk of its loads names it (`walk_prefetch`; `report::db_subject::ReportRead::batch`).
-    run.note_prefetch(db, queries.error_query);
+    // The batch's number in the run's record is the walk's (`queries.batch`,
+    // `report::db_subject::ReportRead::batch`); a batch that the walk does not number is not
+    // noted (RG-D pf-batch D3).
+    if let Some(batch) = queries.batch {
+        run.note_prefetch(db, batch);
+    }
     let (map, mut subjects) = prefetched_subjects(db, subjects, queries);
     let stops = stops_before_failure(db, &subjects, map);
     // The loads that it reads; not a stopping one after the failure.

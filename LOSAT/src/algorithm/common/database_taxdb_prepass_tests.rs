@@ -1148,7 +1148,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
             &db,
             &TaxdbRun::default(),
             &[stopping],
-            PrefetchQueries::new(0, scope),
+            PrefetchQueries::new(0, Some(0), scope),
             stop_parsed,
         )
         .inspect(|why| assert!(why.contains("NCBI's scope holds a query"), "{why}"))
@@ -1300,7 +1300,7 @@ fn a_batch_with_two_stopping_lookups_ends_at_the_first_that_ncbi_makes() {
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(id.as_bytes().to_vec()))
     };
     let scope = || crate::blastinput::query_batch::QueryScope::of_bioseq_ids(&[local("Query_1")]);
-    let queries = PrefetchQueries::new(0, &scope);
+    let queries = PrefetchQueries::new(0, Some(0), &scope);
     for subjects in [
         [subject(&parsed, q1), subject(&parsed, s2)],
         [subject(&parsed, s2), subject(&parsed, q1)],
@@ -1518,8 +1518,12 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
     };
     // The batch of query `query` after the outfmt 5 reports `before`.
     fn after_reports<'a>(query: usize, before: &'a XmlReportsBefore<'a>) -> PrefetchQueries<'a> {
-        PrefetchQueries::new(query, &crate::blastinput::query_batch::QueryScope::default)
-            .after_xml_reports(Some(before))
+        PrefetchQueries::new(
+            query,
+            Some(query),
+            &crate::blastinput::query_batch::QueryScope::default,
+        )
+        .after_xml_reports(Some(before))
     }
     let none = |_: usize| None;
     let cut = |query: usize| query == 0;
@@ -1555,7 +1559,11 @@ fn the_texts_that_a_cut_report_left_go_to_the_first_asking_load_before_the_stop(
         .unwrap();
     for queries in [
         after_reports(1, &made),
-        PrefetchQueries::new(1, &crate::blastinput::query_batch::QueryScope::default),
+        PrefetchQueries::new(
+            1,
+            Some(1),
+            &crate::blastinput::query_batch::QueryScope::default,
+        ),
     ] {
         assert_eq!(
             stopped(batch_prefetch(
@@ -1839,8 +1847,12 @@ fn the_record_before_a_stop_holds_only_what_ncbis_reports_and_prefetches_loaded(
     assert!(String::from_utf8_lossy(&reads[0][0].text).contains("wrong magic number"));
     let none = |_: usize| None;
     let before = cuts.reports_before(&reads, &none).unwrap();
-    let queries = PrefetchQueries::new(1, &crate::blastinput::query_batch::QueryScope::default)
-        .after_xml_reports(Some(&before));
+    let queries = PrefetchQueries::new(
+        1,
+        Some(1),
+        &crate::blastinput::query_batch::QueryScope::default,
+    )
+    .after_xml_reports(Some(&before));
     assert_eq!(
         native(stop(&record(&both, Some(1), cuts), &queries)),
         (1, error.clone())
@@ -1864,7 +1876,11 @@ fn stop_order(db: &SeqDb, subjects: &[PrefetchSubject<'_>]) -> LoadOrder {
 }
 
 fn stop_queries(query: usize) -> PrefetchQueries<'static> {
-    PrefetchQueries::new(query, &crate::blastinput::query_batch::QueryScope::default)
+    PrefetchQueries::new(
+        query,
+        Some(query),
+        &crate::blastinput::query_batch::QueryScope::default,
+    )
 }
 
 #[test]
@@ -4137,7 +4153,7 @@ fn a_subject_that_a_query_hides_counts_in_the_map_of_its_batch() {
     };
     let scope = held();
     assert!(parsed.hidden_by_query(|| &scope));
-    let hiding = PrefetchQueries::new(0, &held);
+    let hiding = PrefetchQueries::new(0, Some(0), &held);
     // `gnl|BL_ORD_ID|4` and on (sequences without parsed Seq-ids: their ordinal ids, packed 4 and
     // more; the map does not read them).
     let unparsed: Vec<PrefetchSubject<'_>> = (4..205)
@@ -5424,4 +5440,40 @@ fn a_load_of_another_taxid_of_the_offset_errors_slot_differs_under_a_cache_colli
     let same = |loads: [(u32, &[i32]); 2]| PrefetchLookups::now(&run).same_texts(&db, texts, loads);
     assert!(!same([(0, &[5]), (0, &[6])]));
     assert!(same([(0, &[]), (0, &[])]));
+}
+
+#[test]
+fn note_prefetch_numbered_by_walk() {
+    // RG-D pf-batch D3: the writer notes the slots as a batch's prefetch begins under the walk's
+    // number of the batch (`BatchPrefetch::report_read`'s `ReportRead::batch`: its first query
+    // plus the call's base, a BPQBLOCK block or psiblast query after the first), which the checks
+    // after the prefetches ask (`PrefetchLookups::of_batch`), not under its first query in the
+    // call; a batch that the walk does not number notes nothing.
+    let cwd = empty_cwd("note_prefetch_numbered_by_walk");
+    let db = db_search("ids/pdup_ab", Some(&variant("offset_last_past_end")), &cwd);
+    assert!(LookupTexts::of(&db).offset_error_taxid.is_some());
+    let one = |_: std::ops::Range<usize>| 1;
+    let never = |_: std::ops::Range<usize>| false;
+    let prefetch = BatchPrefetch::at(None, PrefetchFormat::of(0, true), 1, 0, &[], (one, never));
+    let number = prefetch.report_read(0, 3).batch;
+    assert_eq!(number, Some(3));
+    let scope = crate::blastinput::query_batch::QueryScope::default;
+    let noted = |batch: Option<usize>| -> Vec<usize> {
+        let run = TaxdbRun::default();
+        batch_prefetch(
+            &db,
+            &run,
+            std::iter::empty(),
+            std::iter::empty(),
+            "BLASTP",
+            &PrefetchQueries::new(0, batch, &scope),
+        )
+        .unwrap();
+        let record = run.volume_lookups.lock().unwrap();
+        let mut numbers: Vec<usize> = record.before_prefetch.keys().copied().collect();
+        numbers.sort_unstable();
+        numbers
+    };
+    assert_eq!(noted(number), [3]);
+    assert_eq!(noted(None), Vec::<usize>::new());
 }

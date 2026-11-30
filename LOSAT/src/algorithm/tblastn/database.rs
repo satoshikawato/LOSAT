@@ -1016,7 +1016,9 @@ pub(super) fn prefetch_stop(
             subjects.iter().map(|(ordinal, parsed)| {
                 shared::PrefetchSubject::unflipped(*ordinal, parsed.as_deref())
             }),
-            &shared::PrefetchQueries::new(span.start, &scope),
+            // Numbered by its first query, as the walk of the call's loads names it
+            // (`hit_loads`, `BatchPrefetch::report_read(query, 0)` of a batch whose prefetch is on).
+            &shared::PrefetchQueries::new(span.start, Some(span.start), &scope),
         )
         .then(|| (span.clone(), subjects))
     })
@@ -1131,7 +1133,7 @@ fn cut_check(
     let written = crate::report::shown_bioseq::Written::of(None, (ordinal, subject), || {
         loads.load_seen(ordinal as usize, facts.2)
     });
-    let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+    let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
     let refusal = check_parsed(database, written, (shown, lookups), &reads, facts).err();
     Ok(refusal.filter(shared::TaxonomyRefusal::fails_its_batch))
 }
@@ -1427,7 +1429,7 @@ pub(super) fn reported_subjects(
                     }
                 }
                 let facts = (ordinal, taxdb, finds.every);
-                let lookups = lookups.of_batch(loads.prefetched_batch(ordinal as usize));
+                let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
                 check_parsed(database, written, (shown, lookups), &reads, facts)?;
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
@@ -1636,17 +1638,25 @@ fn scope_finds(
     )
 }
 
+/// The run's lookups that the batches' loads meet, with what each batch's prefetch gave for a
+/// subject (`HitLoads::prefetched_batches`).
+type PrefetchAnswerLookups<'r, 'a> = (
+    shared::PrefetchLookups<'r>,
+    &'a [(Option<usize>, crate::report::db_subject::HitLoad)],
+);
+
 /// LOSAT's refusals of the reported sequence `ordinal` with parsed Seq-ids in the reports that
 /// show `shown` (`shared::check_reported_parsed`), of the record that the writers write for it
 /// (`written`: its own with what the reports do at its `Hit`, or its holder's, line DBID hr-2,
 /// `shown_bioseq::Written`), with what the batches read of it (`report_loads`), whether
 /// `taxdb.bti` is found where outfmt 0 shows it (`taxdb`), whether the scopes of the queries
 /// that report it find a query for it (`seen`, `scope_finds`) and the run's lookups that the
-/// batches' loads meet (`lookups`). The one check of `reported_subjects` and `title_stop`.
+/// batches' loads meet with what each batch's prefetch gave for the subject (`lookups`,
+/// `HitLoads::prefetched_batches`). The one check of `reported_subjects` and `title_stop`.
 fn check_parsed(
     database: &TblastnDatabase,
     written: crate::report::shown_bioseq::Written<'_>,
-    (shown, lookups): (shared::ParsedShown, shared::PrefetchLookups<'_>),
+    (shown, (lookups, answers)): (shared::ParsedShown, PrefetchAnswerLookups<'_, '_>),
     reads: &shared::BatchReads,
     (ordinal, taxdb, seen): (u32, bool, bool),
 ) -> Result<()> {
@@ -1657,7 +1667,7 @@ fn check_parsed(
         written.load,
         false,
         taxdb,
-        (written.ordinal, lookups),
+        (written.ordinal, lookups, answers),
         written.seen_by_scope(seen),
         PROGRAM,
     )

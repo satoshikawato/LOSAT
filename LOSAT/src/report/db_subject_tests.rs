@@ -4843,16 +4843,87 @@ fn the_walk_names_the_batch_whose_prefetch_gave_another_sequence() {
     };
     let one = walk(&[2]);
     assert!(
-        matches!(one.prefetched(0), Some(HitLoad::Shown(shown))
+        matches!(one.prefetched(Some(2), 0), Some(HitLoad::Shown(shown))
             if shown.holder() == Some(DbSequence::of_unrestricted(1))),
         "{:?}",
-        one.prefetched(0)
+        one.prefetched(Some(2), 0)
     );
-    assert_eq!(one.prefetched_batch(0), Some(2));
-    // The prefetches of two batches: the last answer is kept (RG-D R2-H2), no batch is named.
+    let batches = |loads: &HitLoads| -> Vec<Option<usize>> {
+        loads
+            .prefetched_batches(0)
+            .iter()
+            .map(|&(batch, _)| batch)
+            .collect()
+    };
+    assert_eq!(batches(&one), [Some(2)]);
+    assert_eq!(one.prefetched(Some(1), 0), None);
+    // The prefetches of two batches: each batch's answer is kept, by its number (RG-D pf-batch
+    // D1; was the last answer, naming no batch, RG-D R2-H2).
     let two = walk(&[1, 2]);
-    assert!(two.prefetched(0).is_some());
-    assert_eq!(two.prefetched_batch(0), None);
+    assert_eq!(batches(&two), [Some(1), Some(2)]);
+    assert!(two.prefetched(Some(1), 0).is_some());
+    assert!(two.prefetched(Some(2), 0).is_some());
+    assert_eq!(two.prefetched(None, 0), None);
+}
+
+#[test]
+fn prefetched_answer_per_batch() {
+    // RG-D pf-batch (H2 of review 2 of RG-D bp-taxgate, BATCH_SIZE=1): batches 1 to 5 report C,
+    // D, A, B2 and A. C and B2 hold A's Seq-align id: batch 3's prefetch answers A with C (batch
+    // 1's load put the id in the loader's map), batch 5's with B2 (batch 4's load put it there
+    // again). Each batch keeps its own answer; batch 5's does not replace batch 3's.
+    let parsed = [
+        sequence(vec![gb("AAA00030", 1)], 0),
+        sequence(vec![gb("AAA00031", 1), gb("AAA00030", 1)], 1),
+        sequence(vec![gb("AAA00032", 1)], 2),
+        sequence(vec![gb("AAA00033", 1), gb("AAA00030", 1)], 3),
+    ];
+    let (a, c, b2) = (0, 1, 3);
+    let record: SharedRecord = std::sync::Arc::new(std::sync::RwLock::new(ScopeRecord::default()));
+    record.write().unwrap().set_keeps_scope(Some(false));
+    let read = |batch: usize| ReportRead {
+        one_by_one: false,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    let loads = HitLoads::of(
+        LoadsBefore::new(&record, Some(1), false),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
+        [(1, c), (2, 2), (3, a), (4, b2), (5, a)]
+            .map(|(batch, key)| (read(batch), ReportKeys::Entries(vec![Some(key)]))),
+        |key| parsed.get(key),
+        |_, _| 0,
+    );
+    let holder = |answer: Option<HitLoad>| match answer {
+        Some(HitLoad::Shown(shown)) => shown.holder(),
+        _ => None,
+    };
+    assert_eq!(
+        holder(loads.prefetched(Some(3), a)),
+        Some(DbSequence::of_unrestricted(c as u32)),
+        "{:?}",
+        loads.prefetched_batches(a)
+    );
+    assert_eq!(
+        holder(loads.prefetched(Some(5), a)),
+        Some(DbSequence::of_unrestricted(b2 as u32)),
+        "{:?}",
+        loads.prefetched_batches(a)
+    );
+    let answers: Vec<(Option<usize>, Option<DbSequence>)> = loads
+        .prefetched_batches(a)
+        .iter()
+        .map(|&(batch, answer)| (batch, holder(Some(answer))))
+        .collect();
+    assert_eq!(
+        answers,
+        [
+            (Some(3), Some(DbSequence::of_unrestricted(c as u32))),
+            (Some(5), Some(DbSequence::of_unrestricted(b2 as u32))),
+        ]
+    );
+    // A batch whose prefetch did not read A has no answer for it.
+    assert_eq!(loads.prefetched(Some(4), a), None);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1360

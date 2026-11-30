@@ -2921,7 +2921,11 @@ fn search(
                                         cuts: xml_cuts,
                                     },
                                     hitlists,
-                                    &PrefetchQueries::new(span.start, &scope)
+                                    &PrefetchQueries::new(
+                                        span.start,
+                                        reported.prefetch.report_read(span.start, 0).batch,
+                                        &scope,
+                                    )
                                     .after_xml_reports(xml_before.as_ref())
                                     .where_reports_unchanged_by_load_throws(
                                         crate::report::db_subject::unchanged_by_load_throws_outfmts(
@@ -3045,8 +3049,14 @@ fn search(
                     cuts: xml_cuts,
                 },
                 &subjects,
-                &crate::algorithm::common::database::PrefetchQueries::new(span.start, &scope)
-                    .after_xml_reports(xml_before.as_ref()),
+                &crate::algorithm::common::database::PrefetchQueries::new(
+                    span.start,
+                    reported
+                        .as_ref()
+                        .and_then(|reported| reported.prefetch.report_read(span.start, 0).batch),
+                    &scope,
+                )
+                .after_xml_reports(xml_before.as_ref()),
             );
             match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
                 Ok(failure) => failed = Some((span, failure.error)),

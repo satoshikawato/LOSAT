@@ -9330,11 +9330,6 @@ fn run_in_pool(
             // stops (both forms of the prefetch below): `batch_scope` up to the batch's last
             // record (outfmt 5 keeps the records read before the search, as `query_scopes` above).
             let scope = || batch_scope(input_end);
-            let prefetch_queries =
-                crate::algorithm::common::database::PrefetchQueries::new(start, &scope)
-                    .where_reports_unchanged_by_load_throws(
-                        database::reports_unchanged_by_load_throws(&output_formats),
-                    );
             let prefetch = if run_loads.ended() {
                 None
             } else if output_formats
@@ -9419,7 +9414,9 @@ fn run_in_pool(
                     &[],
                     !args.ungapped,
                 )
-                .report_read(0, 0);
+                // Numbered by the batch's first query in the run, as the walk names it
+                // (`database::walk`; RG-D pf-batch D3).
+                .report_read(0, start);
                 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-772
                 // A batch without Seq-aligns prefetches no sequence.
                 let prefetch =
@@ -9470,7 +9467,13 @@ fn run_in_pool(
                             },
                             &batch_hit_lists,
                             !args.ungapped,
-                            &prefetch_queries.after_xml_reports(xml_before.as_ref()),
+                            &crate::algorithm::common::database::PrefetchQueries::new(
+                                start, read.batch, &scope,
+                            )
+                            .where_reports_unchanged_by_load_throws(
+                                database::reports_unchanged_by_load_throws(&output_formats),
+                            )
+                            .after_xml_reports(xml_before.as_ref()),
                         )
                     };
                 let prefetch = prefetch.and_then(|posts| {

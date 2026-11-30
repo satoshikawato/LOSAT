@@ -469,7 +469,7 @@ impl Mix {
         seq
     }
 
-    /// Adds match `index` to the `match_list` of `seq` (`m_MatchList.insert(end, match)`) and
+    /// Adds match `index` to the `match_list` of `seq` (at the end of `m_MatchList`) and
     /// returns its place there.
     fn push_match(&mut self, seq: SeqIx, index: usize) -> usize {
         let list = &mut self.seqs[seq];

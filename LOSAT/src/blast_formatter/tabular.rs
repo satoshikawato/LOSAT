@@ -566,7 +566,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         inputs: &ScopeInputs<'db>,
         subjects: &mut Subjects<'db>,
     ) -> Result<usize> {
-        if let Some(&at) = lookups.found.get(id) {
+        let key = FoundKey::of(id);
+        if let Some(&at) = lookups.found.get(&key) {
             return Ok(at);
         }
         let at = match self.queries_holding(id).as_slice() {
@@ -596,7 +597,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
                 },
             },
         };
-        lookups.found.insert(id.clone(), at);
+        lookups.found.insert(key, at);
         Ok(at)
     }
 
@@ -617,6 +618,28 @@ enum LoadedFrom {
     Row(usize),
 }
 
+/// A row's query id as NCBI's scope keeps what it found for it (the id's `CSeq_id_Handle`): a
+/// local id by `defline_set::handle_superset_key`, exact there (`lcl|9` as a string and as a
+/// number are one handle), another id by itself.
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum FoundKey {
+    Local(Vec<u8>),
+    Other(ParsedSeqId),
+}
+
+impl FoundKey {
+    fn of(id: &ParsedSeqId) -> Self {
+        match id {
+            ParsedSeqId::Local(_) => {
+                let mut key = Vec::new();
+                crate::seqid::defline_set::handle_superset_key(id, &mut key);
+                Self::Local(key)
+            }
+            _ => Self::Other(id.clone()),
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:765-766
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690
 /// NCBI's scope as the rows' query ids find their sequences through the object
@@ -625,8 +648,8 @@ enum LoadedFrom {
 /// prefetch or at its row, and each row's query that the database's loader gives), the query
 /// found for each row's query id, and the rows' queries that no query is.
 pub(super) struct QueryLookups<'r> {
-    /// The query found for each row's query id.
-    found: BTreeMap<ParsedSeqId, usize>,
+    /// The query found for each row's query id, by the id's handle (`FoundKey`).
+    found: BTreeMap<FoundKey, usize>,
     /// The database sequences loaded, in order, with where their ids are.
     loaded: Vec<LoadedFrom>,
     held: std::collections::HashSet<ScopeSequence>,
@@ -856,8 +879,8 @@ impl<'r> QueryLookups<'r> {
             [at] => return Ok(Some(self.loaded[*at])),
             _ => {}
         }
-        let several = "a query id that several loaded database sequences hold, or match \
-                       weakly by one version";
+        let several = "a query id that two loaded database sequences hold, or (an accession \
+                       without a version) that two loaded sequences of its latest version match";
         if !id
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
@@ -2247,22 +2270,23 @@ fn database_query<'r>(
     let ReportedHeader::Parsed(subject) = header else {
         return Err(refused_in(
             format,
-            "a query location whose database sequence has no parsed definition line",
+            "a query (a location, or a row's query id) whose database sequence has no parsed \
+             definition line",
         ));
     };
     let defline = subject.bioseq_defline();
     if defline.replaced_title_bytes > 0 {
         return Err(refused_in(
             format,
-            "a query location whose database sequence has a definition line that NCBI \
-             BLAST+ repairs",
+            "a query (a location, or a row's query id) whose database sequence has a \
+             definition line that NCBI BLAST+ repairs",
         ));
     }
     if !subject.volume_lookups().is_empty() && taxdb.load_throws(db) {
         return Err(refused_in(
             format,
-            "a query location whose database sequence has taxids, where the taxonomy \
-             database's lookups throw",
+            "a query (a location, or a row's query id) whose database sequence has taxids, \
+             where the taxonomy database's lookups throw",
         ));
     }
     let title = defline.title.as_deref().unwrap_or_default();

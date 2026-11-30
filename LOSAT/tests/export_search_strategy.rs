@@ -50,8 +50,9 @@
 //! `remaining-gaps-20261112/F/f1/freeze_strategy.py` of the line's records, NCBI BLAST+ 2.17.0).
 //! Every row runs at 1, 4 and 8 threads; a row whose NCBI bytes at 4 or 8 threads are not its
 //! 1-thread ones has a freeze of its own at each in `n4/` and `n8/` with its exit status (`.rc`;
-//! NCBI 2.17.0 `-num_threads 4` and `8`, two equal runs each; psiblast's database without its
-//! sequence file posts the multithreaded scan's error, line RG-D2 item 5), checked on a host of at
+//! NCBI 2.17.0 `-num_threads 4` and `8`, two equal runs each; psiblast's and tblastn `-in_pssm`'s
+//! database without its sequence file or with no included OID posts the multithreaded scan's
+//! error, line RG-D2 items 5 and 1), checked on a host of at
 //! least that many CPUs (`thread_freeze_support`). An env value `{rps:NAMES[-EXT]}` is a folder of the
 //! run's own with the profile databases NAMES (`+`-separated) of `tests/db_search/rps` inflated,
 //! without their files of extension EXT, and the files NAMES with a `/` copied (`rps_databases`);
@@ -248,8 +249,8 @@ fn run_dir(case: &Case, label: &str) -> PathBuf {
 fn check(case: &Case, extra_env: &[(&str, &str)], threads: &str, label: &str) {
     // NCBI's files of the row at this count: a row whose bytes at more than one thread are not its
     // 1-thread ones has its own freeze in `n<threads>/` with its exit status (`thread_freeze_support`;
-    // psiblast's database without its sequence file, line RG-D2 item 5), checked on a host of at
-    // least that many CPUs.
+    // psiblast's and tblastn `-in_pssm`'s database without its sequence file, line RG-D2 items 5
+    // and 1), checked on a host of at least that many CPUs.
     let count: usize = threads.parse().expect("a thread count");
     let Some(freeze) =
         thread_freeze_support::freeze_dir(&fixtures(), &format!("{}.rc", case.name), count)

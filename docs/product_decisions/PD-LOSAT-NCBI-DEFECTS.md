@@ -1310,10 +1310,11 @@ the decisions D11 to D15 of `docs/evidence/losat_web_e2e/AUTHORITY.md` §M as re
    Q-PSP1-R1, words 「Q-PSP1-R1=A」): round 1 of a FASTA query has no PSSM yet and runs BLASTP's
    one-hit word finder and gapped start on the query's letters, so its window reads past the same
    buffers, and LOSAT reads the letters past them as the sentinel, as for BLASTP (behaviour
-   unchanged; LOSAT's round-1 report equals its BLASTP report of the same search). In the 1,800
-   random one-hit searches of line PS item PSP1, 1,372 have no window past a PSSM's last row: NCBI
-   finishes 1,362 of them natively with LOSAT's output byte for byte and crashes in round 1 in the
-   other 10, where NCBI under valgrind gives LOSAT's output byte for byte, as in all 30 controls.
+   unchanged; in the item's check, LOSAT's round-1 tabular output equals its BLASTP output of the
+   same search). Of the 1,800 random one-hit searches of line PS item PSP1, 1,798 ran (two
+   `-in_pssm` cases had no PSSM file and were skipped) and 1,372 of these have no window past a
+   PSSM's last row: NCBI finishes 1,362 of them natively with LOSAT's output byte for byte and
+   crashes in round 1 in the other 10, where NCBI under valgrind gives LOSAT's output byte for byte, as in all 30 controls.
    Fixtures `db.psp1.r1.6` and `db.psp1.db.r1.6` (`-subject` and `-db`), frozen from NCBI under
    valgrind. Rounds 2 and later search a PSSM; a window past its last row stays refused (below).
 

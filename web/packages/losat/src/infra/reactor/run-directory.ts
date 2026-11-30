@@ -21,11 +21,12 @@
 // last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
 // place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
 // 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store for the run (kept-store.ts),
-// a buffer that `open` makes for the run's files and that each thread of the run gets with them (line NP WW4m,
-// 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them read,
-// so that the blocks are read ahead as one stream. The store is made at `open`, given to each thread with its start (`take`)
-// and freed with the run; the bytes that the store holds go straight into the caller's destination (the guest's vectors,
-// `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests give the engine the same
+// a buffer that `open` makes for the run's files and threads and that each thread of the run gets with them (line NP
+// WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them
+// read ahead, so that the blocks are read ahead as one stream; a read that does not read ahead stays its thread's own,
+// the Blob's bytes as the read took them, as before WW4m. The store is made at `open`, given to each thread with its
+// start (`take`) and freed with the run; the bytes that it holds go straight into the caller's destination (the guest's
+// vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests give the engine the same
 // view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
@@ -60,7 +61,7 @@
 // (thread-host.ts, `start`), and a File crosses to a worker without its bytes; each thread builds the same files and
 // folders from it, in the same order.
 import type { DirectoryFile } from '../../domain/run-files.js';
-import { KeptStore, STORE_BYTES, type PiecePut, type PieceRead } from './kept-store.js';
+import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
 export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
 
@@ -343,7 +344,10 @@ export class RunDirectory {
     return this.storeBuffer;
   }
 
-  /** The bytes of the user's files that the run's reads keep (`readBase`; at most KEEP_BYTES, a piece's exact bytes). */
+  /**
+   * The bytes of the user's files that the run's reads keep (`readBase`): the threads' own pieces (their exact bytes) and
+   * the blocks of the pieces that they share, at most KEEP_BYTES per thread.
+   */
   get keptBytes(): number {
     return this.store?.keptBytes ?? 0;
   }
@@ -361,14 +365,16 @@ export class RunDirectory {
    * kept bytes that an earlier run left (the Engine worker, before a run's first call into the instance, while no thread
    * of the instance runs; `open([])` once the run has ended keeps nothing). Two files of one path are an error. `writable` makes it a tool run's directory, which only an instance of its own table (the
    * serial one) may have. `blastdb`: the `BLASTDB` of the run's command (`blastdb`), folders of `files`; none without it.
+   * `threads`: the run's threads (its `-num_threads` on the threaded instance), each of which takes a place in the store; 1
+   * without it.
    */
-  open(files: readonly DirectoryFile[], options: { readonly writable?: boolean; readonly blastdb?: string } = {}): void {
+  open(files: readonly DirectoryFile[], options: { readonly writable?: boolean; readonly blastdb?: string; readonly threads?: number } = {}): void {
     const writable = options.writable === true;
     const shared = typeof SharedArrayBuffer === 'function' && this.table instanceof SharedArrayBuffer;
     if (writable && shared) {
       throw new Error("a directory whose descriptors the instance's threads share is read-only: a tool runs on the serial instance");
     }
-    this.take(files, files.length === 0 ? undefined : shared ? new SharedArrayBuffer(STORE_BYTES) : new ArrayBuffer(STORE_BYTES));
+    this.take(files, files.length === 0 ? undefined : makeStore(options.threads ?? 1, shared));
     this.searchFolders = options.blastdb;
     this.writable = writable;
     this.slots.fill(0);
@@ -380,7 +386,8 @@ export class RunDirectory {
   /**
    * Gives the directory the files of a run that the Engine worker opened (`open`) and the run's store (`kept`): a thread
    * worker's, as a thread of the run starts (both come with its start), and once it has returned (none: the worker then
-   * holds nothing of the run).
+   * holds nothing of the run). The thread takes a place in the run's store and gives back its place in the one before
+   * (kept-store.ts `leave`: its own pieces go).
    */
   take(files: readonly DirectoryFile[], kept: ArrayBuffer | SharedArrayBuffer | undefined): void {
     const root: DirNode = { kind: 'dir', id: 0, ino: 1n, children: new Map(), parent: undefined, name: '', removed: false, mtime: 0n };
@@ -433,6 +440,7 @@ export class RunDirectory {
     this.files = files;
     this.fileNodes = fileNodes;
     this.dirNodes = dirNodes;
+    this.store?.leave();
     this.storeBuffer = kept;
     this.store = kept === undefined ? undefined : new KeptStore(kept);
     this.nextIno = BigInt(files.length + 1 + dirNodes.length);
@@ -484,10 +492,11 @@ export class RunDirectory {
 
   /**
    * Puts the user's bytes `start` to `end` (within `baseSize`) of `node`'s Blob with `put`. The bytes that the run's reads
-   * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: at
-   * most KEEP_BYTES in blocks, in KEEP_PIECES pieces, those used longest ago going first), as an OS keeps them in its
-   * cache: a read of bytes that are kept, by any thread of the run, takes them from there, also when they lie in several
-   * pieces, and waits for those that another thread is reading. Where the bytes are not all kept, the rest is read from
+   * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: a read
+   * ahead in the run's blocks for every thread, at most KEEP_BYTES of them; any other read as its thread's own; at most
+   * KEEP_BYTES in KEEP_PIECES pieces per thread, those used longest ago going first), as an OS keeps them in its cache:
+   * a read of bytes that are kept, by its own thread or read ahead by any thread of the run, takes them from there, also
+   * when they lie in several pieces, and waits for those that another thread is reading ahead. Where the bytes are not all kept, the rest is read from
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order
    * (FIRST_AHEAD_BYTES, then twice what the piece it goes on from took, at most AHEAD_BYTES), so that each place of a file,
    * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes only its own bytes.

@@ -1,186 +1,438 @@
-// The kept bytes of a run's files (src/infra/reactor/kept-store.ts; line NP WW4m, 2026-11-30): one store for the run's
-// threads, in blocks, read ahead as run-directory.ts reads; what its blocks hold when pieces take blocks that do not
-// follow one another, positions past 2^32, a read that finds no room, a fill that fails or whose file the run forgets,
-// and two threads (Node worker threads on one SharedArrayBuffer) of which one waits, in slices, for the bytes that the
-// other is reading or for the lock. The store's reads through the run's directory are tested in run-directory.test.ts.
+// The kept bytes of a run's files (src/infra/reactor/kept-store.ts; line NP WW4m R3, 2026-11-30): a thread's own pieces
+// (the Blob's bytes of its reads that do not read ahead, which only it takes) and the run's shared pieces (the reads that
+// read ahead, copied into the run's 64 KiB blocks for its other threads), each thread charged at most KEEP_BYTES and
+// KEEP_PIECES, the shared pieces at most KEEP_BYTES and KEEP_PIECES in all; read ahead as run-directory.ts reads. Several
+// store objects on one buffer are the run's threads in one JS thread; positions past 2^32, a read that finds no room, a
+// fill that fails or whose file the run forgets, a thread that leaves, and threads in Node worker threads on one
+// SharedArrayBuffer of which one waits, in slices, for the bytes that another is reading or for the lock. The store's reads
+// through the run's directory are tested in run-directory.test.ts.
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES, KeptStore, STORE_BYTES, WAIT_SLICE_MS, type PieceRead } from '../src/infra/reactor/kept-store.ts';
+import {
+  AHEAD_BYTES,
+  BLOCK_BYTES,
+  FIRST_AHEAD_BYTES,
+  KEEP_BYTES,
+  KEEP_PIECES,
+  KeptStore,
+  WAIT_SLICE_MS,
+  makeStore,
+  storeBytes,
+  type PieceRead,
+} from '../src/infra/reactor/kept-store.ts';
 
 /** The byte of the file `file` at `at` (any position: the bytes of a file never repeat in a short span). */
 const byteAt = (file: number, at: number) => (file * 31 + at * 7 + Math.floor(at / 251)) % 256;
 const bytesOf = (file: number, start: number, end: number) => Uint8Array.from({ length: end - start }, (_, k) => byteAt(file, start + k));
 
-/** The bytes of a read of `store`, as its puts give them: in the file's order, each byte once. */
-function readOf(store: KeptStore, file: number, size: number, start: number, end: number, read: PieceRead): Uint8Array {
+/** The bytes of a read of `store`, as its puts give them: in the file's order, each byte once; `parts`: the arrays put. */
+function readOf(store: KeptStore, file: number, size: number, start: number, end: number, read: PieceRead, parts: Uint8Array[] = []): Uint8Array {
   const out = new Uint8Array(end - start);
   let next = 0;
   store.read(file, size, start, end, read, (bytes, at) => {
     expect(at).toBe(next);
     out.set(bytes, at);
+    parts.push(bytes);
     next = at + bytes.length;
   });
   expect(next).toBe(end - start);
   return out;
 }
 
-/** A store of its own (the serial instance's) and its reads, each checked against the file's bytes; the reads of the "Blobs". */
-function storeOf(buffer: ArrayBuffer | SharedArrayBuffer = new ArrayBuffer(STORE_BYTES)) {
-  const store = new KeptStore(buffer);
-  const reads: Array<[number, number, number]> = [];
-  const get = (file: number, size: number, start: number, end: number) => {
-    const bytes = readOf(store, file, size, start, end, (at, stop) => {
-      reads.push([file, at, stop]);
-      return bytesOf(file, at, stop);
-    });
-    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(file, start, end))), `bytes ${start}-${end} of file ${file}`).toBe(true);
-  };
-  return { store, reads, get };
+/** The arrays that a read of kept bytes puts (one per span of blocks that follow one another in the store's buffer). */
+function partsOf(store: KeptStore, file: number, size: number, start: number, end: number): Uint8Array[] {
+  const parts: Uint8Array[] = [];
+  const bytes = readOf(store, file, size, start, end, () => expect.unreachable('the bytes are kept'), parts);
+  expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(file, start, end)))).toBe(true);
+  return parts;
 }
 
+/**
+ * A thread of a run on its store `buffer` (`makeStore`; the serial instance's by default): its store object, its reads of
+ * the "Blobs", the arrays that they returned, and its reads, each checked against the file's bytes.
+ */
+function threadOf(buffer: ArrayBuffer | SharedArrayBuffer = makeStore(1, false)) {
+  const store = new KeptStore(buffer);
+  const reads: Array<[number, number, number]> = [];
+  const arrays: Uint8Array[] = [];
+  const parts: Uint8Array[] = [];
+  const get = (file: number, size: number, start: number, end: number) => {
+    const bytes = readOf(
+      store,
+      file,
+      size,
+      start,
+      end,
+      (at, stop) => {
+        reads.push([file, at, stop]);
+        const array = bytesOf(file, at, stop);
+        arrays.push(array);
+        return array;
+      },
+      parts,
+    );
+    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(file, start, end))), `bytes ${start}-${end} of file ${file}`).toBe(true);
+  };
+  return { store, reads, arrays, parts, get };
+}
+
+/** The threads of a run of `count` threads on one store (in one JS thread). */
+const threadsOf = (count: number) => {
+  const buffer = makeStore(count, false);
+  return Array.from({ length: count }, () => threadOf(buffer));
+};
+
+/** Reads 10 bytes of the file at each 64 KiB from its start to `until`, as a thread that takes a database's blocks in order. */
+const stream = (thread: ReturnType<typeof threadOf>, file: number, size: number, until: number) => {
+  for (let at = 0; at < until; at += FIRST_AHEAD_BYTES) thread.get(file, size, at, at + 10);
+};
+
+/** Where the run's chain of reads ahead from a file's start begins its pieces: 64 KiB, 128 KiB, ... 1 MiB, 1 MiB, ... */
+const chainStarts = (count: number) => {
+  const starts = [0];
+  let ahead = FIRST_AHEAD_BYTES;
+  while (starts.length < count) {
+    starts.push(starts.at(-1)! + ahead);
+    ahead = Math.min(AHEAD_BYTES, 2 * ahead);
+  }
+  return starts;
+};
+
 describe("the kept bytes of a run's files", () => {
-  it('gives the bytes of pieces whose blocks do not follow one another, and of every read of many places of several files', () => {
-    const { store, reads, get } = storeOf();
-    const size = 1_000_000;
-    // KEEP_PIECES pieces of 3 blocks each, read elsewhere (their own bytes), then one of 10 blocks: the first piece goes,
-    // and the new one takes its 3 blocks and 7 after the others'.
-    for (let file = 0; file < KEEP_PIECES; file++) get(file, size, 1000, 1000 + 3 * BLOCK_BYTES);
-    get(KEEP_PIECES, size, 5, 5 + 10 * BLOCK_BYTES - 3);
-    expect(store.keptBytes).toBe(3 * (KEEP_PIECES - 1) * BLOCK_BYTES + 10 * BLOCK_BYTES - 3);
-    reads.length = 0;
-    const boundary = 5 + 3 * BLOCK_BYTES;
-    get(KEEP_PIECES, size, boundary - 10, boundary + 10);
-    get(KEEP_PIECES, size, 5, 5 + 10 * BLOCK_BYTES - 3);
-    get(KEEP_PIECES - 1, size, 1000, 1000 + 3 * BLOCK_BYTES);
-    expect(reads).toEqual([]);
-    get(0, size, 1000, 1010);
-    expect(reads).toEqual([[0, 1000, 1010]]);
-
-    // Reads here and there and in order in five files of 3 MiB (a fixed sequence of numbers), every one checked: the
-    // pieces come and go many times over, each taking the blocks that others left.
-    let seed = 12345;
-    const random = (below: number) => {
-      seed = (seed * 48271) % 2147483647;
-      return seed % below;
-    };
-    const files = 5;
-    const fileSize = 3 * AHEAD_BYTES + 777;
-    const next = new Array<number>(files).fill(0);
-    for (let n = 0; n < 3000; n++) {
-      const file = random(files);
-      const length = 1 + random(random(4) === 0 ? 200_000 : 5000);
-      const start = random(3) === 0 ? random(fileSize - 1) : next[file]!;
-      const end = Math.min(fileSize, start + length);
-      get(file, fileSize, start, end);
-      next[file] = end === fileSize ? 0 : end;
-      expect(store.keptBytes).toBeLessThanOrEqual(KEEP_BYTES);
-    }
-  });
-
-  it('keeps the places of files of more than 2^32 bytes exact', () => {
-    const { reads, get } = storeOf();
-    const size = 2 ** 33 + 12_345;
-    const at = 2 ** 32 + 7;
-    get(0, size, at, at + 100);
-    get(0, size, at + 100, at + 200);
-    get(0, size, at + 50, at + 150);
-    get(0, size, size - 10, size);
-    get(0, size, size - 30, size - 5);
-    get(0, size, 2 ** 31 - 5, 2 ** 31 + 5);
-    get(0, size, 2 ** 31 + 5, 2 ** 31 + 50);
+  it('keeps no block in the serial instance: its reads keep the arrays that the Blob gave, copied nowhere, and read as before WW4m', () => {
+    expect(storeBytes(1)).toBeLessThan(BLOCK_BYTES);
+    expect(storeBytes(2) - storeBytes(1)).toBeGreaterThanOrEqual(KEEP_BYTES);
+    const { store, reads, arrays, parts, get } = threadOf();
+    const size = 3 * AHEAD_BYTES;
+    // In order from the file's start (it reads ahead), here and there, and again over kept bytes.
+    for (let at = 0; at < 300_000; at += 4096) get(0, size, at, at + 4096);
+    get(0, size, 2_000_000, 2_000_100);
+    get(0, size, 2_000_100, 2_000_200);
+    get(0, size, 1000, 200_000);
+    get(1, size, 5, 10);
+    get(1, size, 5, 10);
     expect(reads).toEqual([
-      [0, at, at + 100],
-      [0, at + 100, at + 100 + 64 * 1024],
-      [0, size - 10, size],
-      // Not kept up to the kept bytes: a read elsewhere takes its own bytes, as run-directory.ts reads.
-      [0, size - 30, size - 5],
-      [0, 2 ** 31 - 5, 2 ** 31 + 5],
-      [0, 2 ** 31 + 5, 2 ** 31 + 5 + 64 * 1024],
+      [0, 0, 65536],
+      [0, 65536, 196608],
+      [0, 196608, 458752],
+      [0, 2_000_000, 2_000_100],
+      [0, 2_000_100, 2_000_100 + 65536],
+      [1, 5, 10],
+    ]);
+    // Every byte put is a view of an array that a read of the Blob returned.
+    const returned = new Set(arrays.map((array) => array.buffer));
+    expect(parts.every((part) => returned.has(part.buffer))).toBe(true);
+    expect(store.sharedBytes).toBe(0);
+    expect(store.keptBytes).toBe(458752 + 100 + 65536 + 5);
+    expect(store.chargedBytes).toBe(store.keptBytes);
+  });
+
+  it("keeps a read that does not read ahead as its thread's own, which its re-read takes from the Blob's array and another thread reads ahead from", () => {
+    const [a, b] = threadsOf(2);
+    a!.get(0, 1_000_000, 5000, 5100);
+    expect(a!.store.sharedBytes).toBe(0);
+    expect(a!.store.chargedBytes).toBe(100);
+    const parts = partsOf(a!.store, 0, 1_000_000, 5000, 5100);
+    expect(parts.map((part) => part.buffer)).toEqual([a!.arrays[0]!.buffer]);
+    // B finds none of A's own bytes: it reads them itself, and ahead (A's piece is where its read goes on from).
+    b!.get(0, 1_000_000, 5000, 5100);
+    expect(b!.reads).toEqual([[0, 5000, 5000 + 65536]]);
+    expect(b!.store.chargedBytes).toBe(65536);
+    expect(a!.store.keptBytes).toBe(100 + 65536);
+    // B's read ahead is the run's: A takes from it, with no read.
+    a!.get(0, 1_000_000, 6000, 7000);
+    expect(a!.reads).toEqual([[0, 5000, 5100]]);
+  });
+
+  it("keeps a thread's own chunk while two other threads read more than KEEP_BYTES each in order", () => {
+    const [a, b, c] = threadsOf(3);
+    const chunk = Math.round(5.6 * AHEAD_BYTES);
+    a!.get(0, 16 * AHEAD_BYTES, 1, 1 + chunk);
+    expect(a!.store.chargedBytes).toBe(chunk);
+    for (let at = 0; at < 9 * AHEAD_BYTES; at += FIRST_AHEAD_BYTES) {
+      b!.get(1, 16 * AHEAD_BYTES, at, at + 10);
+      c!.get(2, 16 * AHEAD_BYTES, at, at + 10);
+      for (const thread of [a, b, c]) expect(thread!.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+      expect(a!.store.sharedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+    }
+    a!.get(0, 16 * AHEAD_BYTES, 1, 1 + chunk);
+    expect(a!.reads).toEqual([[0, 1, 1 + chunk]]);
+    expect(a!.store.chargedBytes).toBe(chunk);
+  });
+
+  it("lets go of a thread's own piece used longest ago for its 65th, never another thread's", () => {
+    const [a, b] = threadsOf(2);
+    b!.get(1, 1000, 5, 10);
+    for (let file = 2; file < 2 + KEEP_PIECES + 1; file++) a!.get(file, 1000, 5, 10);
+    expect(a!.store.chargedBytes).toBe(5 * KEEP_PIECES);
+    a!.get(3, 1000, 5, 10);
+    b!.get(1, 1000, 5, 10);
+    expect(b!.reads).toEqual([[1, 5, 10]]);
+    a!.reads.length = 0;
+    a!.get(2, 1000, 5, 10);
+    expect(a!.reads).toEqual([[2, 5, 10]]);
+  });
+
+  it("lowers a thread's charge when another thread's read ahead lets its shared pieces go, which keeps its older own piece", () => {
+    const [a, b] = threadsOf(2);
+    a!.get(0, 1000, 5, 105);
+    const starts = chainStarts(5);
+    for (const at of starts) a!.get(1, 16 * AHEAD_BYTES, at, at + 10);
+    expect(a!.store.chargedBytes).toBe(100 + 2031616);
+    expect(a!.store.sharedBytes).toBe(2031616);
+    stream(b!, 2, 16 * AHEAD_BYTES, 9 * AHEAD_BYTES);
+    // B's pieces are used later than A's: the run's room for shared pieces lets A's go first, and A is charged less.
+    expect(a!.store.chargedBytes).toBe(100);
+    expect(b!.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+    expect(a!.store.sharedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+    // A's 7 MiB own read now fits beside its first piece (with A's shared pieces still charged, the piece would go).
+    a!.get(3, 16 * AHEAD_BYTES, 1, 1 + 7 * AHEAD_BYTES);
+    a!.reads.length = 0;
+    a!.get(0, 1000, 5, 105);
+    expect(a!.reads).toEqual([]);
+    expect(a!.store.chargedBytes).toBe(100 + 7 * AHEAD_BYTES);
+  });
+
+  it("charges a shared piece its whole blocks: 64 KiB and 1 byte at a file's end take 2 blocks", () => {
+    const [a, b] = threadsOf(2);
+    const size = 2 * BLOCK_BYTES + 1;
+    a!.get(0, size, 0, 10);
+    a!.get(0, size, 65536, 65546);
+    expect(a!.reads).toEqual([
+      [0, 0, 65536],
+      [0, 65536, size],
+    ]);
+    expect(a!.store.sharedBytes).toBe(3 * BLOCK_BYTES);
+    expect(a!.store.chargedBytes).toBe(3 * BLOCK_BYTES);
+    expect(a!.store.keptBytes).toBe(3 * BLOCK_BYTES);
+    b!.get(0, size, 65530, size);
+    expect(b!.reads).toEqual([]);
+  });
+
+  it("goes on from one byte of another thread's shared piece, reading ahead twice that piece's ahead", () => {
+    const [a, b] = threadsOf(2);
+    a!.get(0, 1_000_000, 0, 10);
+    b!.get(0, 1_000_000, 65535, 70_000);
+    expect(b!.reads).toEqual([[0, 65536, 196608]]);
+  });
+
+  it("goes on from another thread's own piece, one that holds the read's first byte or ends where it begins", () => {
+    const [a, b] = threadsOf(2);
+    a!.get(0, 1_000_000, 1000, 1100);
+    b!.get(0, 1_000_000, 1050, 1200);
+    a!.get(0, 1_000_000, 300_000, 300_100);
+    b!.get(0, 1_000_000, 300_100, 300_200);
+    expect(b!.reads).toEqual([
+      [0, 1050, 1050 + 65536],
+      [0, 300_100, 300_100 + 65536],
     ]);
   });
 
-  it('takes only its own bytes, without keeping them, in a read that finds no room (the other pieces all being filled)', () => {
-    const { store, reads, get } = storeOf();
+  it("lets go of every thread's pieces of a file that the run forgets: another thread's own pieces go when it next reads", () => {
+    const [a, b] = threadsOf(2);
+    a!.get(0, 1000, 5, 10);
+    a!.get(1, 1000, 5, 10);
+    b!.get(0, 1000, 0, 10);
+    expect(b!.reads).toEqual([[0, 0, 1000]]);
+    b!.store.forget(0);
+    expect(a!.store.chargedBytes).toBe(5);
+    expect(b!.store.chargedBytes).toBe(0);
+    a!.get(0, 1000, 5, 10);
+    a!.get(1, 1000, 5, 10);
+    b!.get(0, 1000, 0, 10);
+    expect(a!.reads).toEqual([
+      [0, 5, 10],
+      [1, 5, 10],
+      [0, 5, 10],
+    ]);
+    expect(b!.reads).toEqual([
+      [0, 0, 1000],
+      [0, 0, 1000],
+    ]);
+  });
+
+  it("gives back a thread's place when it leaves: its own pieces go, its shared ones stay; a thread more than the run's has no place", () => {
+    const buffer = makeStore(2, false);
+    const a = threadOf(buffer);
+    const b = threadOf(buffer);
+    a.get(0, 1_000_000, 0, 10);
+    a.get(1, 1000, 5, 10);
+    expect(() => new KeptStore(buffer)).toThrow(/places for 2 threads/);
+    a.store.leave();
+    expect(b.store.keptBytes).toBe(65536);
+    const c = threadOf(buffer);
+    expect(c.store.chargedBytes).toBe(65536);
+    b.get(0, 1_000_000, 0, 100);
+    c.get(1, 1000, 5, 10);
+    expect(b.reads).toEqual([]);
+    expect(c.reads).toEqual([[1, 5, 10]]);
+    expect(() => new KeptStore(new ArrayBuffer(storeBytes(2)))).toThrow(/made by makeStore/);
+  });
+
+  it('puts kept bytes of blocks that follow one another in the buffer with one copy, a freed piece giving its blocks back in their order', () => {
+    const [a] = threadsOf(2);
+    const size = 1_000_000;
+    a!.get(0, size, 0, 10);
+    a!.get(1, size, 0, 10);
+    a!.get(0, size, 65536, 65546);
+    expect(partsOf(a!.store, 0, size, 65536, 196608).length).toBe(1);
+    // File 0's pieces go, their blocks back in their order (the 2 blocks of its second piece first, then its first's).
+    a!.store.forget(0);
+    a!.get(2, size, 0, 10);
+    a!.get(2, size, 65536, 65546);
+    expect(a!.reads.slice(-2)).toEqual([
+      [2, 0, 65536],
+      [2, 65536, 196608],
+    ]);
+    // The second piece of file 2 takes the last of file 0's 2 blocks and then the block of its first piece: two spans.
+    expect(partsOf(a!.store, 2, size, 65536, 196608).length).toBe(2);
+    expect(partsOf(a!.store, 2, size, 65536, 65636).length).toBe(1);
+    expect(a!.store.sharedBytes).toBe(4 * BLOCK_BYTES);
+  });
+
+  it('takes only its own bytes, without keeping them, in a read ahead that finds the shared pieces all being filled; the S pieces used longest ago go first, whichever thread read them', () => {
+    const [a, b] = threadsOf(2);
+    const size = 16 * AHEAD_BYTES;
+    const starts = chainStarts(12);
     const inner: Array<[number, number, number]> = [];
-    // A read of KEEP_BYTES elsewhere takes all the room, and while it is filled, reads of other files find none: also one
-    // at a file's start, which would read ahead (R0 of WW4m read 64 KiB there, and kept none of it).
-    const bytes = readOf(store, 0, 2 * KEEP_BYTES, 1, 1 + KEEP_BYTES, (at, stop) => {
-      for (const [file, start, end] of [
-        [1, 5, 10],
-        [1, 5, 10],
-        [2, 0, 10],
-      ] as const) {
-        const got = readOf(store, file, 1_000_000, start, end, (from, until) => {
-          inner.push([file, from, until]);
-          return bytesOf(file, from, until);
-        });
-        expect(Buffer.from(got).equals(Buffer.from(bytesOf(file, start, end)))).toBe(true);
-      }
-      return bytesOf(0, at, stop);
+    // Reads ahead in a chain, A and B in turn, each inside the read of the one before (its piece being filled), until
+    // the 12th (B's, at 8128 KiB) finds the run's room for shared pieces taken by those being filled.
+    const nest = (k: number): void => {
+      const thread = k % 2 === 0 ? a! : b!;
+      const bytes = readOf(thread.store, 0, size, starts[k]!, starts[k]! + 10, (at, stop) => {
+        inner.push([k % 2, at, stop]);
+        if (k < 11) nest(k + 1);
+        return bytesOf(0, at, stop);
+      });
+      expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, starts[k]!, starts[k]! + 10)))).toBe(true);
+    };
+    nest(0);
+    expect(inner.length).toBe(12);
+    expect(inner.slice(0, 11).map(([, at, stop]) => [at, stop])).toEqual(starts.slice(0, 11).map((at, k) => [at, starts[k + 1]!]));
+    expect(inner[11]).toEqual([1, starts[11]!, starts[11]! + 10]);
+    expect(a!.store.sharedBytes).toBe(starts[11]!);
+    // The next read ahead from there finds room: the run's oldest shared pieces go (A's 64 KiB and 256 KiB, B's 128 KiB and
+    // 512 KiB), their makers' charges falling.
+    b!.get(0, size, starts[11]!, starts[11]! + 10);
+    expect(b!.reads).toEqual([[0, starts[11]!, starts[11]! + AHEAD_BYTES]]);
+    expect(a!.store.sharedBytes).toBe(KEEP_BYTES);
+    expect(a!.store.chargedBytes).toBe(4 * AHEAD_BYTES);
+    expect(b!.store.chargedBytes).toBe(4 * AHEAD_BYTES);
+    expect(a!.store.keptBytes).toBe(KEEP_BYTES);
+  });
+
+  for (const threads of [1, 2]) {
+    const instance = threads === 1 ? 'the serial instance' : 'a run of 2 threads';
+
+    it(`keeps the places of files of more than 2^32 bytes exact (${instance})`, () => {
+      const { reads, get } = threadsOf(threads)[0]!;
+      const size = 2 ** 33 + 12_345;
+      const at = 2 ** 32 + 7;
+      get(0, size, at, at + 100);
+      get(0, size, at + 100, at + 200);
+      get(0, size, at + 50, at + 150);
+      get(0, size, size - 10, size);
+      get(0, size, size - 30, size - 5);
+      get(0, size, 2 ** 31 - 5, 2 ** 31 + 5);
+      get(0, size, 2 ** 31 + 5, 2 ** 31 + 50);
+      expect(reads).toEqual([
+        [0, at, at + 100],
+        [0, at + 100, at + 100 + 64 * 1024],
+        [0, size - 10, size],
+        // Not kept up to the kept bytes: a read elsewhere takes its own bytes, as run-directory.ts reads.
+        [0, size - 30, size - 5],
+        [0, 2 ** 31 - 5, 2 ** 31 + 5],
+        [0, 2 ** 31 + 5, 2 ** 31 + 5 + 64 * 1024],
+      ]);
     });
-    expect(bytes.length).toBe(KEEP_BYTES);
-    expect(inner).toEqual([
-      [1, 5, 10],
-      [1, 5, 10],
-      [2, 0, 10],
-    ]);
-    expect(store.keptBytes).toBe(KEEP_BYTES);
-    // Now the ready piece makes room.
-    get(1, 1000, 5, 10);
-    get(1, 1000, 5, 10);
-    expect(reads).toEqual([[1, 5, 10]]);
-    expect(store.keptBytes).toBe(5);
-  });
 
-  it('lets go of the pieces of a file of the run when it forgets it', () => {
-    const { store, reads, get } = storeOf();
-    get(0, 1000, 0, 10);
-    get(1, 1000, 0, 10);
-    store.forget(0);
-    // The read at the file's start took 64 KiB ahead, within the file's 1000 bytes.
-    expect(store.keptBytes).toBe(1000);
-    get(1, 1000, 0, 10);
-    get(0, 1000, 0, 10);
-    expect(reads.map(([file]) => file)).toEqual([0, 1, 0]);
-  });
+    it(`lets the pieces that a read took bytes from make room for the rest of its bytes, as before WW4m (${instance})`, () => {
+      const { store, reads, get } = threadsOf(threads)[0]!;
+      const size = 2 * KEEP_BYTES;
+      get(0, size, 1, 1 + 65536);
+      // The rest of a read of KEEP_BYTES + 100 bytes from the kept 64 KiB on needs their room too: they go, the rest is kept.
+      get(0, size, 1, 1 + KEEP_BYTES + 100);
+      expect(store.keptBytes).toBe(KEEP_BYTES + 100 - 65536);
+      get(0, size, 65537, 65537 + 1000);
+      get(0, size, 1, 101);
+      expect(reads).toEqual([
+        [0, 1, 65537],
+        [0, 65537, 1 + KEEP_BYTES + 100],
+        [0, 1, 101],
+      ]);
+    });
 
-  it('frees the piece of a fill that fails, also one that gave fewer bytes than it asked for, and keeps the next read', () => {
-    const { store, reads, get } = storeOf();
-    const put = () => expect.unreachable('a failed read puts no bytes');
-    expect(() => store.read(0, 1000, 0, 10, () => bytesOf(0, 0, 999), put)).toThrow(/a read of 1000 bytes of a file gave 999/);
-    expect(() =>
-      store.read(
-        0,
-        1000,
-        0,
-        10,
-        () => {
-          throw new Error('the file changed');
-        },
-        put,
-      ),
-    ).toThrow(/the file changed/);
-    expect(store.keptBytes).toBe(0);
-    get(0, 1000, 0, 10);
-    get(0, 1000, 10, 20);
-    expect(reads).toEqual([[0, 0, 1000]]);
-    expect(store.keptBytes).toBe(1000);
-  });
-
-  it('gives the bytes of a read whose file the run forgets while it fills its piece, and keeps none of them', () => {
-    const { store, reads, get } = storeOf();
-    const bytes = readOf(store, 0, 1_000_000, 0, 1000, (at, stop) => {
+    it(`lets go of the pieces of a file of the run when it forgets it (${instance})`, () => {
+      const { store, reads, get } = threadsOf(threads)[0]!;
+      get(0, 1000, 0, 10);
+      get(1, 1000, 0, 10);
       store.forget(0);
+      // The read at the file's start took 64 KiB ahead, within the file's 1000 bytes (a shared piece: a block).
+      expect(store.keptBytes).toBe(threads === 1 ? 1000 : BLOCK_BYTES);
+      get(1, 1000, 0, 10);
+      get(0, 1000, 0, 10);
+      expect(reads.map(([file]) => file)).toEqual([0, 1, 0]);
+    });
+
+    it(`keeps nothing of a read that fails, also one that gave fewer bytes than it asked for, and keeps the next read (${instance})`, () => {
+      const [a, b] = threadsOf(threads === 1 ? 1 : 2);
+      const put = () => expect.unreachable('a failed read puts no bytes');
+      expect(() => a!.store.read(0, 1000, 0, 10, () => bytesOf(0, 0, 999), put)).toThrow(/a read of 1000 bytes of a file gave 999/);
+      const fail = () => {
+        throw new Error('the file changed');
+      };
+      expect(() => a!.store.read(0, 1000, 0, 10, fail, put)).toThrow(/the file changed/);
+      // A failed read that does not read ahead (an own piece) leaves no piece that another read would go on from.
+      expect(() => a!.store.read(1, 1000, 5, 10, fail, put)).toThrow(/the file changed/);
+      expect(a!.store.keptBytes).toBe(0);
+      (b ?? a)!.get(1, 1000, 10, 20);
+      expect((b ?? a)!.reads).toEqual([[1, 10, 20]]);
+      a!.get(0, 1000, 0, 10);
+      a!.get(0, 1000, 10, 20);
+      expect(a!.reads.filter(([file]) => file === 0)).toEqual([[0, 0, 1000]]);
+      expect(a!.store.chargedBytes).toBe(threads === 1 ? 1000 + 10 : BLOCK_BYTES);
+    });
+
+    it(`gives the bytes of every read of many places of several files by the run's threads, each within its charge (${instance})`, () => {
+      const run = threadsOf(threads === 1 ? 1 : 3);
+      // Reads here and there and in order in five files of 3 MiB (a fixed sequence of numbers), every one checked: the
+      // pieces come and go many times over, each shared one taking the blocks that others left.
+      let seed = 12345;
+      const random = (below: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % below;
+      };
+      const files = 5;
+      const fileSize = 3 * AHEAD_BYTES + 777;
+      const next = new Array<number>(files).fill(0);
+      for (let n = 0; n < 3000; n++) {
+        const thread = run[random(run.length)]!;
+        const file = random(files);
+        const length = 1 + random(random(4) === 0 ? 200_000 : 5000);
+        const start = random(3) === 0 ? random(fileSize - 1) : next[file]!;
+        const end = Math.min(fileSize, start + length);
+        thread.get(file, fileSize, start, end);
+        next[file] = end === fileSize ? 0 : end;
+        for (const each of run) expect(each.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+        expect(thread.store.sharedBytes).toBeLessThanOrEqual(threads === 1 ? 0 : KEEP_BYTES);
+      }
+    });
+  }
+
+  it('gives the bytes of a read ahead whose file the run forgets while it fills its piece, and keeps none of them', () => {
+    const [a] = threadsOf(2);
+    const bytes = readOf(a!.store, 0, 1_000_000, 0, 1000, (at, stop) => {
+      a!.store.forget(0);
       return bytesOf(0, at, stop);
     });
     expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, 0, 1000)))).toBe(true);
-    expect(store.keptBytes).toBe(0);
-    get(0, 1_000_000, 0, 1000);
-    expect(reads).toEqual([[0, 0, 65536]]);
+    expect(a!.store.keptBytes).toBe(0);
+    a!.get(0, 1_000_000, 0, 1000);
+    expect(a!.reads).toEqual([[0, 0, 65536]]);
   });
 });
 
-describe("two threads of a run on the store that they share (Node worker threads, one SharedArrayBuffer)", () => {
+describe("threads of a run on the store that they share (Node worker threads, one SharedArrayBuffer)", () => {
   const workers: Worker[] = [];
   afterEach(async () => {
     await Promise.all(workers.splice(0).map((worker) => worker.terminate()));
@@ -195,6 +447,8 @@ describe("two threads of a run on the store that they share (Node worker threads
     worker.on('error', (error: Error) => answers.push({ reads: [], error: error.message }));
     return { worker, answers };
   }
+  /** The store of a run of `threads` threads: the test's own thread (which watches it) and worker threads. */
+  const runStore = (threads: number) => makeStore(threads, true) as SharedArrayBuffer;
   /** Waits for a step of the worker threads, which start slowly on a loaded machine. */
   const until = (check: () => void) => vi.waitFor(check, { timeout: 30_000, interval: 5 });
   const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -209,14 +463,14 @@ describe("two threads of a run on the store that they share (Node worker threads
     expect(waits!.every((timeout) => timeout === WAIT_SLICE_MS)).toBe(true);
   };
 
-  it('a thread that needs bytes that another is reading waits for them, then takes them without a read of its own', async () => {
-    const buffer = new SharedArrayBuffer(STORE_BYTES);
+  it('a thread that needs bytes that another is reading ahead waits for them, then takes them without a read of its own', async () => {
+    const buffer = runStore(3);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
     const store = new KeptStore(buffer);
     const a = thread(buffer, gate);
     const b = thread(buffer, gate);
-    // A reads from the file's start (64 KiB ahead) and holds inside its read, on the piece being filled.
+    // A reads from the file's start (64 KiB ahead) and holds inside its read, on the shared piece being filled.
     a.worker.postMessage({ file: 3, size: 1_000_000, start: 0, end: 1000, hold: true });
     await until(() => expect(Atomics.load(words, 0)).toBe(1));
     // B asks for bytes of that piece: it waits, and stays waiting while A holds.
@@ -235,8 +489,8 @@ describe("two threads of a run on the store that they share (Node worker threads
     expect(store.keptBytes).toBe(65536);
   });
 
-  it("a read that fails frees its piece and wakes the thread that waits, which then reads for itself", async () => {
-    const buffer = new SharedArrayBuffer(STORE_BYTES);
+  it("a read ahead that fails frees its piece and wakes the thread that waits, which then reads for itself", async () => {
+    const buffer = runStore(3);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
     const store = new KeptStore(buffer);
@@ -250,14 +504,14 @@ describe("two threads of a run on the store that they share (Node worker threads
     await until(() => expect(b.answers.length).toBe(1));
     await until(() => expect(a.answers.length).toBe(1));
     expect(a.answers).toMatchObject([{ reads: [[0, 65536]], error: 'Error: the file changed' }]);
-    // B's read begins elsewhere (nothing is kept before it): its own bytes, which it reserved and keeps.
+    // B's read begins elsewhere (nothing is kept before it): its own bytes, which it keeps as its own, charged exactly.
     expect(b.answers).toMatchObject([{ reads: [[500, 40_000]], right: true }]);
     slicedWaits(b.answers[0]!.waits, 1);
     expect(store.keptBytes).toBe(39_500);
   });
 
   it('a thread that waits for bytes of a file that the run forgets meanwhile looks again and reads them; the fill is not kept', async () => {
-    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const buffer = runStore(3);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
     const store = new KeptStore(buffer);
@@ -275,16 +529,16 @@ describe("two threads of a run on the store that they share (Node worker threads
     letGo(words);
     await until(() => expect(a.answers.length).toBe(1));
     expect(a.answers).toMatchObject([{ reads: [[0, 65536]], right: true }]);
-    // A's piece was forgotten as it filled: only B's bytes are kept.
+    // A's piece was forgotten as it filled: only B's own bytes are kept.
     expect(store.keptBytes).toBe(39_500);
     expect(store.waiting).toBe(0);
   });
 
   it('a read that takes bytes of a ready piece and then of one being filled waits after its first bytes, then takes the rest', async () => {
-    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const buffer = runStore(3);
     const gate = new SharedArrayBuffer(8);
     const words = new Int32Array(gate);
-    const { store, get } = storeOf(buffer);
+    const { store, get } = threadOf(buffer);
     // The ready piece: the file's first 64 KiB. A goes on from it (128 KiB) and holds while it fills.
     get(3, 1_000_000, 0, 1000);
     const a = thread(buffer, gate);
@@ -301,8 +555,37 @@ describe("two threads of a run on the store that they share (Node worker threads
     expect(store.keptBytes).toBe(65536 + 131072);
   });
 
+  it('a thread that waits for a large piece being filled never takes part of its bytes; the lock is free meanwhile', async () => {
+    const buffer = runStore(4);
+    const gate = new SharedArrayBuffer(8);
+    const words = new Int32Array(gate);
+    const { store, get } = threadOf(buffer);
+    // The test's thread reads the file's chain ahead to 983040; A goes on from there (1 MiB) and holds while it fills.
+    const starts = chainStarts(6);
+    for (const at of starts.slice(0, 4)) get(3, 4 * AHEAD_BYTES, at, at + 10);
+    const a = thread(buffer, gate);
+    const b = thread(buffer, gate);
+    const c = thread(buffer, gate);
+    a.worker.postMessage({ file: 3, size: 4 * AHEAD_BYTES, start: starts[4]!, end: starts[4]! + 10, hold: true });
+    await until(() => expect(Atomics.load(words, 0)).toBe(1));
+    // B needs the piece's last bytes, the last that A copies into its blocks once let go.
+    b.worker.postMessage({ file: 3, size: 4 * AHEAD_BYTES, start: starts[5]! - 999, end: starts[5]! });
+    await until(() => expect(store.waiting).toBe(1));
+    // C reads another file meanwhile, without waiting.
+    c.worker.postMessage({ file: 4, size: 1_000_000, start: 1, end: 1001 });
+    await until(() => expect(c.answers.length).toBe(1));
+    expect(c.answers).toMatchObject([{ reads: [[1, 1001]], right: true, waits: [] }]);
+    expect(b.answers).toEqual([]);
+    letGo(words);
+    await until(() => expect(b.answers.length).toBe(1));
+    await until(() => expect(a.answers.length).toBe(1));
+    expect(a.answers).toMatchObject([{ reads: [[starts[4]!, starts[5]!]], right: true }]);
+    expect(b.answers).toMatchObject([{ reads: [], right: true }]);
+    expect(store.keptBytes).toBe(starts[5]! + 1000);
+  });
+
   it('a thread that finds the lock held waits for it in slices, then reads', async () => {
-    const buffer = new SharedArrayBuffer(STORE_BYTES);
+    const buffer = runStore(2);
     const gate = new SharedArrayBuffer(8);
     const store = new KeptStore(buffer);
     // The test holds the lock, the store's first word (kept-store.ts LOCK: 1 held, 2 held and waited for).

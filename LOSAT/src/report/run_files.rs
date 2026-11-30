@@ -2870,9 +2870,11 @@ pub enum StrategyTarget {
     /// A file that is not a file of the run: the standard error, a device whose writes fail, a
     /// file of procfs or of a message queue (LOSAT Web's refusal).
     System,
-    /// The file of another option of the run, whose bytes the command line's strategy file
-    /// replaces or mixes with its own (LOSAT Web's refusal): `-query`, `-subject`, a PSSM file
-    /// (`-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`), `-logfile` or `-window_masker_db`.
+    /// The file of an option whose file the search reads, which the command line's strategy file
+    /// empties before the search reads it (LOSAT Web's refusal): `-query`, `-subject`, a PSSM input
+    /// (`-in_pssm`, `-in_msa`) or `-window_masker_db`. A file that the run writes (`-logfile`,
+    /// `-out_pssm`, `-out_ascii_pssm`) is a `File`, which the run's table makes one file with the
+    /// strategy file, as on the command line (`FileTable::open`; line WQA D37).
     OtherFile(&'static str),
     /// Any other file of the run's files (`RunView`: `run_entries`, `run_directory_entry`), or a
     /// file that the search reads (`FileReceiver::read_files`), which the command line's strategy
@@ -2882,8 +2884,9 @@ pub enum StrategyTarget {
     Existing,
 }
 
-/// A file that the run reads or writes besides its strategy file (`RunFiles::strategy_target`):
-/// the option that names it and its name as the command line takes it.
+/// A file that the search reads besides its strategy file (`RunFiles::strategy_target`): the
+/// option that names it and its name as the command line takes it, as a path (the standard input
+/// `-` is none).
 pub struct RunFileName<'a> {
     pub option: &'static str,
     pub name: &'a OsStr,
@@ -2895,8 +2898,8 @@ impl RunFiles {
     // NCBI's arguments open as a stream of that name, truncated.
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:623-630
     /// What the `-export_search_strategy` name `name` gives for a `Receiver`, as the command line
-    /// on Linux opens it for writing in the run's directory, in a run whose other files are
-    /// `others` (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. NCBI opens
+    /// on Linux opens it for writing in the run's directory, in a run whose search reads the files
+    /// of the options `others` (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. NCBI opens
     /// the name as it is written (no reading of NCBI's, unlike `-logfile`), for writing, creating
     /// it and none of its folders (the option has no `fCreatePath`), as a tool opens its output
     /// (`output_name`), against the run's files through the one view of the run's directory that
@@ -2907,12 +2910,12 @@ impl RunFiles {
     /// standard output (`/dev/stdout`, `/dev/fd/1`) is the report's stream; the standard input and
     /// the devices of `DISCARDING_DEVICES` take the bytes and keep none; the standard error, the
     /// other devices that a user opens, the files of procfs (`/proc/self/comm`) and message queues
-    /// (`/dev/mqueue/q`) are no file of the run; the file of another option of the run is that
-    /// option's (`OtherFile`: compared by path, `file_key`; the `-logfile` name read as
-    /// `received_log_target` reads it, so a `-logfile` that stays unopened does not match), then a
-    /// file that the search reads (`FileReceiver::read_files`) is `Existing`; every other name is a
-    /// file where the user makes files (`/tmp/s.asn`, `out/s.asn` with a folder `out`,
-    /// `/proc/self/cwd/s.asn`), named as the command line's file (`File`).
+    /// (`/dev/mqueue/q`) are no file of the run; the file of an option that the search reads is
+    /// that option's (`OtherFile`: compared by path, `file_key`), then a file that the search
+    /// reads (`FileReceiver::read_files`) is `Existing`; every other name is a file where the user
+    /// makes files (`/tmp/s.asn`, `out/s.asn` with a folder `out`, `/proc/self/cwd/s.asn`), named
+    /// as the command line's file (`File`), also the file of `-logfile`, `-out_pssm` or
+    /// `-out_ascii_pssm`, which the run's table makes one file (`FileTable::open`).
     pub fn strategy_target(&self, name: &OsStr, others: &[RunFileName<'_>]) -> StrategyTarget {
         let view = match self {
             RunFiles::Disk => RunView::default(),
@@ -2936,19 +2939,8 @@ impl RunFiles {
         };
         for other in others {
             let bytes = other.name.as_encoded_bytes();
-            let same = match other.option != "logfile" {
-                // The standard input (`-`) is no file of a name.
-                true => bytes != b"-" && output_key(bytes).is_some_and(|other| other == key),
-                // NCBI's special names (`-`, `/dev/null`) are no file of the run.
-                false => {
-                    special_log_target(Some(other.name)).is_none()
-                        && matches!(
-                            view.log_name(bytes),
-                            LogName::File { key: other, .. } if other == key
-                        )
-                }
-            };
-            if same {
+            // The standard input (`-`) is no file of a name.
+            if bytes != b"-" && output_key(bytes).is_some_and(|other| other == key) {
                 return StrategyTarget::OtherFile(other.option);
             }
         }

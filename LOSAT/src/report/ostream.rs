@@ -346,6 +346,9 @@ struct Core {
     /// The failed device write of a whole object (`Site::Serial { whole: true }`), until
     /// `resolve_object`: NCBI's buffer before the object and the stream's position there.
     undecided: Option<(NcbiBuffer, u64)>,
+    /// The flush of `cin`'s tie failed (`Core::cin_tie`): the sentry of `cin`'s read caught the
+    /// exception and made `cin` bad.
+    cin_failed: bool,
     /// NCBI's buffer and the stream's position where the object being written started (the
     /// declaration of its region, `set_site`): LOSAT may insert a whole object in several writes
     /// (the archive's), all of which before the failed one reached the device.
@@ -377,11 +380,23 @@ struct NcbiWrite {
     flushing: bool,
     /// The formatter lived (`exceptions(badbit)`).
     throws: bool,
-    /// The flush of `cerr`'s tie before a post (`Core::tie`): its failure terminates.
-    tie: bool,
+    /// The flush of a tie (`Tie`): of `cerr`'s before a post (`Core::tie`), whose failure
+    /// terminates, or of `cin`'s before a read (`Core::cin_tie`), whose failure makes `cin` bad.
+    tie: Tie,
     /// The insertion of an object that LOSAT inserts whole (`Site::Serial { whole: true }`,
     /// `Site::Xml2Report`): NCBI's buffer and the stream's position where the object started.
     object: Option<(NcbiBuffer, u64)>,
+}
+
+/// The stream whose tie to `cout` flushed it (`NcbiWrite::tie`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tie {
+    /// No tie: an insertion or NCBI's own flush.
+    No,
+    /// `cerr`'s, before a post (`Core::tie`).
+    Cerr,
+    /// `cin`'s, before a read of the query input (`Core::cin_tie`).
+    Cin,
 }
 
 /// How many bytes of NCBI's writes LOSAT keeps before it makes them (`Core::pending`): as many as
@@ -414,12 +429,12 @@ impl Site {
 
 /// Writes `data` to `device`, counting the bytes it takes in `landed` (a write that stops at a
 /// file's size limit takes part of the bytes, the next fails).
-fn write_device(
+pub(crate) fn write_device(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
     data: &[u8],
 ) -> std::io::Result<()> {
-    write_device2(device, landed, data, &[])
+    write_device_down_to(device, landed, data, &[], 1)
 }
 
 /// Writes `first` and then `second` to `device` (as one `writev` where the device takes it),
@@ -428,10 +443,28 @@ fn write_device(
 fn write_device2(
     device: &mut dyn std::io::Write,
     landed: &mut u64,
+    first: &[u8],
+    second: &[u8],
+) -> std::io::Result<()> {
+    write_device_down_to(device, landed, first, second, 1)
+}
+
+/// The write loop of LOSAT's report streams and of `cleanup-blastdb-volumes.py`'s standard
+/// output and standard error: writes `first` and then `second` to `device` (as one `writev` where
+/// the device takes it) while `keep` or more of their bytes are left, so that fewer than `keep`
+/// (none for `keep` 1) are left unwritten, counting the bytes the device takes in `landed`. A write that the device takes in part is followed by a write of the rest, which
+/// fails where the first stopped at a file's size limit. `keep` above 1 is Python's
+/// `BufferedWriter`, which keeps a tail shorter than its buffer
+/// (`crate::cleanup_blastdb_volumes::py_stdio`).
+pub(crate) fn write_device_down_to(
+    device: &mut dyn std::io::Write,
+    landed: &mut u64,
     mut first: &[u8],
     mut second: &[u8],
+    keep: usize,
 ) -> std::io::Result<()> {
-    while !first.is_empty() || !second.is_empty() {
+    let keep = keep.max(1);
+    while first.len() + second.len() >= keep {
         let written = if first.is_empty() {
             device.write(second)
         } else if second.is_empty() {
@@ -815,7 +848,7 @@ impl Core {
             site: self.site,
             flushing,
             throws: self.throws,
-            tie: false,
+            tie: Tie::No,
             object,
         }
     }
@@ -908,11 +941,15 @@ impl Core {
         if !write.throws {
             return self.closed_by(&error);
         }
+        if write.tie == Tie::Cin {
+            self.cin_failed = true;
+            return self.closed_by(&error);
+        }
         if let (Some(object), false) = (write.object, self.tied_posts()) {
             self.undecided = Some(object);
             return Err(undecided_failure());
         }
-        if write.tie {
+        if write.tie == Tie::Cerr {
             self.failure = Some(Failure::Terminate);
             return Err(write_failure());
         }
@@ -924,7 +961,7 @@ impl Core {
         if self.bad {
             return self.after_failure();
         }
-        self.flush_buffer(false);
+        self.flush_buffer(Tie::No);
         if !self.defers() || self.out >= PENDING_BYTES {
             self.sync()?;
         }
@@ -932,11 +969,11 @@ impl Core {
         Ok(())
     }
 
-    /// NCBI's buffer writes what it holds (a flush; `tie`: `cerr`'s): that write is pending. In
+    /// NCBI's buffer writes what it holds (a flush; `tie`: the tie's): that write is pending. In
     /// an object that LOSAT inserts in its own pieces (`Site::Serial { whole: true }`: the archive
     /// in several writes), NCBI's pieces decide where NCBI's writes failed (`resolve_object`):
     /// the flush's failure is undecided too.
-    fn flush_buffer(&mut self, tie: bool) {
+    fn flush_buffer(&mut self, tie: Tie) {
         if let Some(buffer) = &mut self.buffer {
             buffer.flush();
         }
@@ -1202,10 +1239,32 @@ impl Core {
             }
             return Ok(());
         }
-        self.flush_buffer(true);
+        self.flush_buffer(Tie::Cerr);
         let tied = self.sync();
         self.update_room();
         tied
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
+    /// `cin`'s tie: a read of `cin` (the sentry of its `peek` or `getline`, while `cin` is good)
+    /// makes `cout` write what it holds first. The sentry catches what that flush throws (a
+    /// failed `cout` while the formatter lives, or a flush of one that failed before): `cin` is
+    /// bad then, and the read finds the end of the input (observed with NCBI BLAST+ 2.17.0,
+    /// standard output at a file size limit: before the first read no batch is read and the
+    /// epilog's write ends the run, `BLAST failed to write output`; after a batch the next record
+    /// has no letters, `Sequence contains no data`). Whether `cin` is still good.
+    fn cin_tie(&mut self) -> std::io::Result<bool> {
+        if self.bad {
+            if self.closed {
+                return Err(closed_pipe());
+            }
+            return Ok(!self.throws);
+        }
+        self.flush_buffer(Tie::Cin);
+        let tied = self.sync();
+        self.update_room();
+        tied?;
+        Ok(!std::mem::take(&mut self.cin_failed))
     }
 
     /// `~CBlastFormat` and the application's `CATCH_ALL`: the stream no longer throws and
@@ -1303,6 +1362,7 @@ impl ReportStream {
             inserted: 0,
             landed: 0,
             undecided: None,
+            cin_failed: false,
             object_start: None,
             sigpipe: false,
             closed: false,
@@ -1565,7 +1625,7 @@ impl ReportStream {
         if core.bad {
             return Ok(());
         }
-        core.flush_buffer(false);
+        core.flush_buffer(Tie::No);
         core.sync()
     }
 
@@ -3221,6 +3281,52 @@ pub fn sync_report() -> std::io::Result<()> {
     match tied_report() {
         Some(report) => lock(&report).sync(),
         None => Ok(()),
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:279-297
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:261-264
+/// The run waits here: a query batch's search starts, after the batch is read and its search
+/// strategy request is made. NCBI makes every write of its own at once (its only buffers are the
+/// streams'), and nothing during a search, so what is on the devices while it searches is what it
+/// wrote before: the batch's posts made before the search (`posts`: the reader's messages of the
+/// batch's records, the posts of the bytes NCBI's stream replaced in the request, and the
+/// request's mark, which writes the requests through the batch to the strategy file,
+/// `StrategyExport::release_through`), each to `diagnostics` (a whole post also a message of the
+/// archive `archive`), and the report's writes so far (`sync_report`); what NCBI's buffer holds
+/// stays held. Between two such points LOSAT may make NCBI's writes later and together
+/// (`Site::defers`): nothing observes them there. A stream of a library caller or of LOSAT Web is
+/// handed over at the run's end: there is nothing to make (`tied_report`).
+pub fn before_wait(
+    posts: &crate::report::diag_log::Posts,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> std::io::Result<()> {
+    posts.write(diagnostics, archive)?;
+    sync_report()
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:856-860
+// NCBI reference (598d8ae6): c++/src/app/blast/blastx_app.cpp:259-261
+/// The run waits here too: it reads its query input, which may block (a pipe or a FIFO that its
+/// writer has not filled yet), before its first batch and before each next one, never after the
+/// batch the input ended with (`input_source::read_source_batches`). NCBI's prolog is
+/// written before the first read (`IsIStreamEmpty` answers at once for a pipe: it has no
+/// position) and each batch's report before the next batch is read: those writes are made now
+/// (`sync_report`), as at `before_wait`. `-query -` is `cin` (`from_cin`), which is tied to
+/// `cout`: each of its reads makes `cout` write what it holds first, so a report on standard
+/// output is written whole there (observed: 343 B of blastx's outfmt 0 prolog before the first
+/// read of a pipe, where `-out` has 17 B; `Core::cin_tie`). Whether the input can still be read:
+/// false where that flush failed and made `cin` bad (the reader then finds the input's end).
+pub fn before_read(from_cin: bool) -> std::io::Result<bool> {
+    let Some(report) = tied_report() else {
+        return Ok(true);
+    };
+    let mut report = lock(&report);
+    match from_cin && report.standard_output {
+        true => report.cin_tie(),
+        // A report in `-out` is not tied to `cin`: NCBI's writes before the read are made.
+        false => report.sync().map(|()| true),
     }
 }
 

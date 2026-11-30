@@ -2127,6 +2127,22 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: subjIds,
       extra: ["-num_iterations", "2", "-logfile", "E.1", "-out_pssm", "E", "-save_each_pssm", "-save_pssm_after_last_round"],
     },
+    // Line WQA D37: a strategy file of the name of a PSSM file, and of the log's and a PSSM file's, is the run's one file
+    // as the CLI's (the strategy file empties the log's file; the PSSM file of version 0 removes it and makes another).
+    {
+      id: "psiblast.subject.it2.strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-export_search_strategy", "S", "-out_pssm", "S", "-save_pssm_after_last_round"],
+    },
+    {
+      id: "psiblast.subject.it2.logfile_strategy_pssm",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/q1b_gi.faa",
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-logfile", "X", "-export_search_strategy", "X", "-out_pssm", "X", "-save_pssm_after_last_round"],
+    },
     {
       id: "psiblast.subject.in_pssm.it2",
       program: "psiblast",
@@ -2170,7 +2186,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
         const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile"].includes(arr[i - 1])) return path.join(cliDir, w);
+          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
           return w;
         });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {

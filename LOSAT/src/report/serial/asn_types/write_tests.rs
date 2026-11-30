@@ -338,6 +338,11 @@ fn a_nest_of_any_depth_is_written_without_recursion() {
 /// The bytes from which `written_handing_on` hands an encoder's final bytes on.
 const HAND_ON_BYTES: usize = 4096;
 
+/// The most lines that one step of `ValueWriter::write` writes here: a step is one call of the
+/// encoder (at most one line), or a Seq-id whole (`SeqId::write`, `Value::SeqId`), whose XML of a
+/// `local` id has 7 lines. A step's lines are so bounded by the Seq-id type, whatever the depth.
+const STEP_LINES: usize = 7;
+
 /// The document of `value` (of the named type `ty`) written through `enc` by `ValueWriter::write`,
 /// whose hook hands the encoder's final bytes on to `out` once it holds `HAND_ON_BYTES` (as the
 /// archive's `Spill` does), then the rest: the most bytes that the encoder held at a step.
@@ -360,7 +365,8 @@ fn written_handing_on<E: Encoder>(mut enc: E, ty: u16, value: &Value, out: &mut 
 /// The writer's hook hands bytes on inside a value: a nest of 2,000 Seq-loc mixes (some 8 MB of
 /// ASN.1 text, whose deepest line has 4,000 bytes of indentation) is written by the ASN.1 text,
 /// binary, XML and JSON encoders with the same bytes as written whole, the encoder holding no more
-/// than `HAND_ON_BYTES` and two of its longest lines at any step (O(depth), not O(depth^2)).
+/// than `HAND_ON_BYTES` and 2 + `STEP_LINES` of its longest lines at any step (the two lines that
+/// it keeps and one step's): O(depth), not O(depth^2).
 #[test]
 fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
     let depth = 2_000;
@@ -370,12 +376,12 @@ fn the_writer_s_hook_hands_bytes_on_inside_a_value() {
     text.push_str(&" }".repeat(depth));
     let value = read(named::SEQ_LOC, &text);
     // `lines`: the format's text keeps its current line and the end of line before it
-    // (`Encoder::flush_to`), whose indentation grows with the depth; the binary encoder keeps
-    // nothing and writes O(depth) bytes in all.
+    // (`Encoder::flush_to`) and a step adds its lines, whose indentation grows with the depth; the
+    // binary encoder keeps nothing and writes O(depth) bytes in all.
     let check = |whole: &[u8], handed: &[u8], most: usize, format: &str, lines: bool| {
         let bound = if lines {
             let longest = whole.split(|&byte| byte == b'\n').map(<[u8]>::len).max();
-            let bound = HAND_ON_BYTES + 2 * (longest.unwrap_or(0) + 1);
+            let bound = HAND_ON_BYTES + (2 + STEP_LINES) * (longest.unwrap_or(0) + 1);
             assert!(whole.len() > 100 * bound, "{format}: {} bytes", whole.len());
             bound
         } else {

@@ -12,6 +12,8 @@
 # Fix round 4 (review 4 S1): NCBI's exceptions after a batch's request: blastp -subject whose mapped alignment
 # starts at the subject's first letter (exit 255; with a batch searched before it, reader messages and 2>&1), and
 # rpstblastn outfmt 5/15/16 without the database's frequency ratios (exit 3; env {rps:rps_mini-freq}).
+# Fix (F1c-4 S2a): tblastn whose prefetch stops at batch 1 of 3 (BATCH_SIZE=1; the dual record of pdbndual):
+# NCBI writes that batch's request only, then the database error (exit 2); no later batch is searched.
 # Columns: name, program, env, stdout, fsize, setup, args, rc
 name	program	env	stdout	fsize	setup	args	rc
 dash.blastn.f0	blastn	BATCH_SIZE=500	pipe	-	-	-query tests/fasta/outfmt11/arch_batches.fna -db tests/db_search/arch_snucl -outfmt 0 -export_search_strategy -	0
@@ -361,3 +363,4 @@ cbs.rpstblastn.f5.dash	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	
 cbs.rpstblastn.f5.dashof	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 5 -export_search_strategy - -out {f}	3
 cbs.rpstblastn.f15.dash	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 15 -export_search_strategy -	3
 cbs.rpstblastn.f16.dso	rpstblastn	BLASTDB={rps:rps_mini-freq},BATCH_SIZE=1	pipe	-	-	-query tests/fasta/rps/nq4.fna -db rps_mini -outfmt 16 -export_search_strategy /dev/stdout	3
+pfstop.tbn.b1.f6.dashof	tblastn	BATCH_SIZE=1	pipe	-	-	-query tests/db_search/pdbchain/q_tagdual.faa -db tests/db_search/pdbchain/pdbndual -evalue 1e-10 -outfmt 6 -export_search_strategy - -out {f}	2

@@ -281,7 +281,7 @@ pub(super) fn print_object(
         // The query's id in the results is the best of its Bioseq's (`FindBestChoice`), by
         // which `x_PrintTaxReport` finds the Bioseq of the `Query=` block in the scope.
         let best = queries[q].bioseq().and_then(|bioseq| bioseq.best_id());
-        if !best.is_some_and(|id| scope.queries_holding(id).as_slice() == [q]) {
+        if best.is_none_or(|id| scope.queries_holding(id).as_slice() != [q]) {
             return Err(refused(
                 "a query Bioseq whose best id names another query Bioseq of the request too, \
                  or that has none",
@@ -383,14 +383,14 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    if !prefetched || subjects.sources.len() != prefetched_subjects {
-        if !load_texts_of(inputs, &subjects.sources)?.is_empty() {
-            return Err(refused(
-                "texts of the taxonomy database at the loads of the subjects, which the report \
-                 makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
-                 that NCBI BLAST+'s prefetch cannot read)",
-            ));
-        }
+    if (!prefetched || subjects.sources.len() != prefetched_subjects)
+        && !load_texts_of(inputs, &subjects.sources)?.is_empty()
+    {
+        return Err(refused(
+            "texts of the taxonomy database at the loads of the subjects, which the report \
+             makes where the prefetch does not load them (PRE_FETCH_SEQS_LIMIT, or Seq-aligns \
+             that NCBI BLAST+'s prefetch cannot read)",
+        ));
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
@@ -470,14 +470,14 @@ pub(super) fn print_object(
                 hsps: Some(before),
             }];
             report_batch(
-                &checked, &parsed, &plain, protein, None, None, PROGRAM, PROGRAM, html, None,
+                &checked, &parsed, plain, protein, None, None, PROGRAM, PROGRAM, html, None,
             )?;
         }
     }
     let report = report_batch(
         &tax_queries,
         &parsed,
-        &plain,
+        plain,
         protein,
         None,
         names.as_ref(),

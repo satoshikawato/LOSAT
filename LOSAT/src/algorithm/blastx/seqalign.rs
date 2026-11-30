@@ -44,7 +44,7 @@ use crate::report::serial::{write_query_to, SerialFormat};
 /// The subjects of a BLASTX search as the Seq-aligns name them: the records of `-subject`
 /// (`Subject_N`), or a database's reported sequences by rank with the database's title, named
 /// by their Seq-align ids where they have parsed Seq-ids (`parsed`, by rank; empty without
-/// them) and by their OIDs otherwise (`database`).
+/// them) and by their OIDs otherwise (`oids`).
 pub(crate) enum SeqalignSubjects<'a> {
     Records,
     Database {

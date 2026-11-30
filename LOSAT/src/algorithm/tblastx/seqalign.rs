@@ -93,11 +93,8 @@ pub(crate) fn query_records_of<'a>(
             last_subject = Some(hit.s_idx);
             let s_idx = hit.s_idx as usize;
             subject_records.push(match subjects {
-                SeqalignSubjects::Records {
-                    records,
-                    placements,
-                } => SubjectRecord {
-                    id: records[s_idx].seq_id(),
+                SeqalignSubjects::Records { placements, .. } => SubjectRecord {
+                    id: subjects.seq_id(s_idx),
                     searched_length: i32::try_from(subject_letters.length(s_idx))?,
                     offset: i32::try_from(placements.offset(s_idx))?,
                     use_this_seqid: &[],

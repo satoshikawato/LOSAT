@@ -571,11 +571,16 @@ fn blastx_pipe_wait_points_equal_ncbi() {
     }
 }
 
-/// One case of `blastn_tblastx_posts_wait_points_equal_ncbi`: `program` with outfmt `outfmt`
-/// (`format` in the fixture names), the report on standard output (`stdout`) or in `-out`, the
-/// query file `posts.<query>.fna`.
+/// One case of `blastn_tblastx_posts_wait_points_equal_ncbi` and
+/// `tblastn_posts_wait_points_equal_ncbi`: `program` with outfmt `outfmt` (`format` in the fixture
+/// names), the report on standard output (`stdout`) or in `-out`, the query file
+/// `posts.<query>.fna` (`posts.<query>.faa`, protein, for TBLASTN).
 fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query: &str) {
     let id = format!("posts.{program}.{format}.{query}");
+    let letters = match program {
+        "tblastn" => "faa",
+        _ => "fna",
+    };
     let dir = temp_support::unique_dir(&id);
     let out = dir.path().join("out");
     let ss = dir.path().join("ss");
@@ -590,7 +595,7 @@ fn run_posts_case(program: &str, format: &str, outfmt: &str, stdout: bool, query
     command
         .arg(program)
         .arg("-query")
-        .arg(Path::new(FIXTURES).join(format!("posts.{query}.fna")))
+        .arg(Path::new(FIXTURES).join(format!("posts.{query}.{letters}")))
         // The blastx tests' query file is the subject.
         .args(["-subject", QUERY, "-outfmt", outfmt, "-num_threads", "1"])
         .arg("-export_search_strategy")
@@ -661,6 +666,27 @@ fn blastn_tblastx_posts_wait_points_equal_ncbi() {
             for query in ["q1", "q2"] {
                 run_posts_case(program, format, outfmt, stdout, query);
             }
+        }
+    }
+}
+
+/// What TBLASTN has written when it writes a batch's posts (stage S2b of step 3 of line RG item
+/// F1c-4's PR 2): NCBI formats each batch's results before it reads the next batch
+/// (tblastn_app.cpp:275-301 at 598d8ae6), so the reader messages of batch 2 follow batch 1's
+/// report and request; LOSAT writes each batch's reports in its loop where the formats are of the
+/// kind that NCBI writes per batch (outfmt 0 in `-out`, outfmt 7 without a field list on standard
+/// output here), and a batch's reader messages where the run waits before its search
+/// (`ostream::before_wait`). The same harness as `blastn_tblastx_posts_wait_points_equal_ncbi`
+/// (standard error a FIFO filled before the run; `BATCH_SIZE=1`, one thread, `-subject`), with the
+/// protein queries `posts.p1.faa` (the invalid letters in batch 1) and `posts.p2.faa` (in batch
+/// 2), frozen from NCBI BLAST+ 2.17.0 (`tests/fixtures/wait_points/posts.tblastn.*`). The bytes
+/// at both points are those of TBLASTN before the loop wrote each batch's reports: the row guards
+/// that order, which the reports written after the loop in one call would lose.
+#[test]
+fn tblastn_posts_wait_points_equal_ncbi() {
+    for (format, outfmt, stdout) in [("f0", "0", false), ("f7so", "7", true)] {
+        for query in ["p1", "p2"] {
+            run_posts_case("tblastn", format, outfmt, stdout, query);
         }
     }
 }

@@ -1,0 +1,99 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: User specified sequence set (Input:
+tests/fasta/outfmt11/arch_bx_batches.fna).
+           6 sequences; 669 total letters
+
+
+
+Query= a1 sp1 protein
+
+Length=120
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+b6 sp1 plus                                                           88.6    2e-29
+b4 sp1 minus                                                          87.0    6e-29
+b1 sp1 plus                                                           78.2    2e-25
+b2 sp2 minus                                                          50.8    9e-15
+b5 sp2 plus                                                           50.4    1e-14
+
+
+> b6 sp1 plus
+Length=120
+
+ Score = 88.6 bits (218),  Expect = 2e-29, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = +1
+
+Query  71   TPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHW  110
+            TPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHW
+Sbjct  1    TPGWWKTDTLHMAEMGLWMHKYPKCMCVMVRYTDQSLRHW  120
+
+
+> b4 sp1 minus
+Length=120
+
+ Score = 87.0 bits (214),  Expect = 6e-29, Method: Compositional matrix adjust.
+ Identities = 40/40 (100%), Positives = 40/40 (100%), Gaps = 0/40 (0%)
+ Frame = -1
+
+Query  41   PANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  80
+            PANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL
+Sbjct  120  PANMSWKVLMKYEFSSDIHPWICWIPKEQQTPGWWKTDTL  1
+
+
+> b1 sp1 plus
+Length=114
+
+ Score = 78.2 bits (191),  Expect = 2e-25, Method: Compositional matrix adjust.
+ Identities = 37/38 (97%), Positives = 37/38 (97%), Gaps = 0/38 (0%)
+ Frame = +1
+
+Query  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENY  38
+            MWMEHSVLKAVFAVRRKVMDDPKIRDGPM VMKGWENY
+Sbjct  1    MWMEHSVLKAVFAVRRKVMDDPKIRDGPMHVMKGWENY  114
+
+
+> b2 sp2 minus
+Length=105
+
+ Score = 50.8 bits (120),  Expect = 9e-15, Method: Compositional matrix adjust.
+ Identities = 26/35 (74%), Positives = 28/35 (80%), Gaps = 0/35 (0%)
+ Frame = -1
+
+Query  6    SVLKAVFAVRRKVMDDPKIRDGPMAVMKGWENYCW  40
+            SVLK      RKVMDDPKIRDGPMAVMK WE+YC+
+Sbjct  105  SVLKWDQLQLRKVMDDPKIRDGPMAVMKVWESYCF  1
+
+
+> b5 sp2 plus
+Length=120
+
+ Score = 50.4 bits (119),  Expect = 1e-14, Method: Compositional matrix adjust.
+ Identities = 24/40 (60%), Positives = 26/40 (65%), Gaps = 3/40 (8%)
+ Frame = +1
+
+Query  57   DIHP---WICWIPKEQQTPGWWKTDTLHMAEMGLWMHKYP  93
+             IHP   W CWIP     PGW  TDTLH++EMGLWMH  P
+Sbjct  1    GIHPCNQWTCWIPSYMAVPGWCPTDTLHVSEMGLWMHCEP  120
+
+
+ Score = 16.2 bits (30),  Expect = 0.11, Method: Composition-based stats.
+ Identities = 4/6 (67%), Positives = 5/6 (83%), Gaps = 0/6 (0%)
+ Frame = +3
+
+Query  90  HKYPKC  95
+           H+YP C
+Sbjct  69  HRYPAC  86
+
+
+

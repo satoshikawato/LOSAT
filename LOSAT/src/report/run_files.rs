@@ -786,22 +786,6 @@ impl OpenFiles {
         }
     }
 
-    /// LOSAT Web's refusal reason for a tool's `-out` `name` (without opening or creating the
-    /// file, for the checks of `validate` where they know that the run reaches `-out`:
-    /// `windowmasker::app::check`, `seqmasks_io::run::check_output`): `Some(reason)` when `self`
-    /// is a `Receiver` and `create` would refuse `name` (`receiver_output_name` resolves it to
-    /// `OutputName::Existing`, the case-2 refusal, or to `OutputName::StandardError` or
-    /// `OutputName::Special`, the standard error, a device or a file of procfs; line NP WW4c,
-    /// 2026-11-28), with `create`'s reason; else `None`. Always `None` on `Disk`.
-    pub(crate) fn refused_output(&self, name: &OsStr) -> Option<String> {
-        let table = self.table.as_ref()?;
-        match receiver_output_name(table.receiver.as_ref(), name.as_encoded_bytes()) {
-            OutputName::Existing => Some(existing_output_refusal(name)),
-            OutputName::StandardError | OutputName::Special => Some(special_output_refusal(name)),
-            _ => None,
-        }
-    }
-
     // NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1199-1201 (cited at
     // `writedb::makeblastdb::run_with`)
     /// The file of the `-logfile` value `name` that a tool opens as an output to append its log to,
@@ -820,9 +804,8 @@ impl OpenFiles {
     /// device, a file of procfs and a file of the run's directory where the run writes none
     /// (`log_output_refusal`).
     pub(crate) fn log_output(&self, name: &OsStr) -> Result<LogOutput, Unopened> {
-        let bytes = name.as_encoded_bytes();
         let Some(table) = &self.table else {
-            if bytes.is_empty() {
+            if name.is_empty() {
                 return Err(Unopened);
             }
             return std::fs::OpenOptions::new()
@@ -832,47 +815,103 @@ impl OpenFiles {
                 .map(|file| LogOutput::File(OpenedFile::Disk(file)))
                 .map_err(|_| Unopened);
         };
-        let receiver = table.receiver.as_ref();
-        let here = |key: &[u8]| {
-            receiver
-                .writes_working_directory()
-                .then(|| run_directory_path(key))
-                .flatten()
-        };
-        let in_run_directory = |path: Vec<u8>| {
-            append_in_run_directory(&path)
+        Ok(match log_place(table.receiver.as_ref(), name)? {
+            LogPlace::RunDirectory(path) => append_in_run_directory(&path)
                 .map(|file| LogOutput::File(OpenedFile::Disk(file)))
-                .ok_or(Unopened)
-        };
-        let named = receiver_output_name(receiver, bytes);
-        if let Some(reason) = log_output_refusal(name, &named) {
-            return Ok(LogOutput::Refused(reason));
-        }
-        match named {
-            OutputName::Unopened => Err(Unopened),
-            OutputName::File {
+                .ok_or(Unopened)?,
+            LogPlace::Shared {
                 name: host_name,
                 key,
-            } => match here(&key) {
-                Some(path) => in_run_directory(path),
-                None => Ok(LogOutput::File(OpenedFile::Shared(table.open(
-                    &host_name,
-                    key,
-                    Opening::Append,
-                    Some(RunFileOption::Logfile),
-                )))),
-            },
-            OutputName::Existing => match output_key(bytes).as_deref().and_then(here) {
-                Some(path) => in_run_directory(path),
-                None => Ok(LogOutput::Refused(existing_log_refusal(name))),
-            },
-            OutputName::Stdout => Ok(LogOutput::Stdout),
-            OutputName::StandardError => Ok(LogOutput::Stderr),
-            OutputName::Discard => Ok(LogOutput::File(OpenedFile::Discard)),
-            OutputName::Full => Ok(LogOutput::File(OpenedFile::Full)),
-            OutputName::Special => unreachable!("refused above (`log_output_refusal`)"),
-        }
+            } => LogOutput::File(OpenedFile::Shared(table.open(
+                &host_name,
+                key,
+                Opening::Append,
+                Some(RunFileOption::Logfile),
+            ))),
+            LogPlace::Stdout => LogOutput::Stdout,
+            LogPlace::Stderr => LogOutput::Stderr,
+            LogPlace::Discard => LogOutput::File(OpenedFile::Discard),
+            LogPlace::Full => LogOutput::File(OpenedFile::Full),
+            LogPlace::Refused(reason) => LogOutput::Refused(reason),
+        })
     }
+
+    // No NCBI counterpart: LOSAT Web's check of makeblastdb's words (line NP WW4f, 2026-11-28).
+    /// What `log_output` of `name` gives, without opening anything (LOSAT Web's check of
+    /// makeblastdb, `writedb::makeblastdb::Steps::Check`): `Err` where the command line cannot open it
+    /// (`log_place`, the model of the names), `Ok(Some(reason))` with LOSAT's refusal, `Ok(None)`
+    /// where it opens. A file of a working directory that the run writes is taken as opening where
+    /// the model finds its folder (the system's other refusals, such as a folder that the user
+    /// cannot write, are the run's: LOSAT Web's working directory has none). Always `Ok(None)` on
+    /// `Disk`, where only the opening knows.
+    pub(crate) fn log_output_check(&self, name: &OsStr) -> Result<Option<String>, Unopened> {
+        let Some(table) = &self.table else {
+            return Ok(None);
+        };
+        Ok(match log_place(table.receiver.as_ref(), name)? {
+            LogPlace::Refused(reason) => Some(reason),
+            _ => None,
+        })
+    }
+}
+
+/// Where the opening of the `-logfile` value `name` as an output that a tool appends its log to
+/// (`OpenFiles::log_output`) writes, for `receiver`, before it opens anything: the name as the
+/// command line of a user on Linux opens it in the run's working directory (`output_name`); `Err`
+/// where that command line cannot open it.
+fn log_place(receiver: &dyn FileReceiver, name: &OsStr) -> Result<LogPlace, Unopened> {
+    let bytes = name.as_encoded_bytes();
+    let here = |key: &[u8]| {
+        receiver
+            .writes_working_directory()
+            .then(|| run_directory_path(key))
+            .flatten()
+    };
+    let named = receiver_output_name(receiver, bytes);
+    if let Some(reason) = log_output_refusal(name, &named) {
+        return Ok(LogPlace::Refused(reason));
+    }
+    Ok(match named {
+        OutputName::Unopened => return Err(Unopened),
+        OutputName::File {
+            name: host_name,
+            key,
+        } => match here(&key) {
+            Some(path) => LogPlace::RunDirectory(path),
+            None => LogPlace::Shared {
+                name: host_name,
+                key,
+            },
+        },
+        OutputName::Existing => match output_key(bytes).as_deref().and_then(here) {
+            Some(path) => LogPlace::RunDirectory(path),
+            None => LogPlace::Refused(existing_log_refusal(name)),
+        },
+        OutputName::Stdout => LogPlace::Stdout,
+        OutputName::StandardError => LogPlace::Stderr,
+        OutputName::Discard => LogPlace::Discard,
+        OutputName::Full => LogPlace::Full,
+        OutputName::Special => unreachable!("refused above (`log_output_refusal`)"),
+    })
+}
+
+/// Where a log's opening writes (`log_place`).
+enum LogPlace {
+    /// The file of this path of a working directory that the run writes, through the file system
+    /// (`append_in_run_directory`).
+    RunDirectory(Vec<u8>),
+    /// The run's file of this host name and path (`FileTable::open`, appending).
+    Shared { name: Vec<u8>, key: Vec<u8> },
+    /// The run's standard output.
+    Stdout,
+    /// The run's standard error.
+    Stderr,
+    /// Lost writes (the null device).
+    Discard,
+    /// Failing writes (`/dev/full`).
+    Full,
+    /// LOSAT's refusal of the name, the reason.
+    Refused(String),
 }
 
 impl RunFiles {
@@ -2230,6 +2269,10 @@ const USER_DIRECTORIES: [&[u8]; 11] = [
     b"/mnt/d",
 ];
 
+/// The folder of the users' homes: a user makes entries in `/home/<user>` (`user_makes`; V-ABI's
+/// `userMakes` in web/adapter/tests/v_abi.js reads this line).
+const HOMES: &[u8] = b"/home/";
+
 /// Whether the user of LOSAT Web's Linux makes entries in `directory`, a path without links: in
 /// the working directory's tree (`WORKING_TREE`), in a user's home (`/home/<user>`, which LOSAT
 /// Web takes as the user's own, not knowing the user's name) and in `USER_DIRECTORIES`, each with
@@ -2239,7 +2282,7 @@ const USER_DIRECTORIES: [&[u8]; 11] = [
 fn user_makes(directory: &[u8]) -> bool {
     within(directory, WORKING_TREE)
         || directory
-            .strip_prefix(b"/home/")
+            .strip_prefix(HOMES)
             .is_some_and(|user| !user.is_empty())
         || USER_DIRECTORIES
             .iter()
@@ -2827,9 +2870,11 @@ pub enum StrategyTarget {
     /// A file that is not a file of the run: the standard error, a device whose writes fail, a
     /// file of procfs or of a message queue (LOSAT Web's refusal).
     System,
-    /// The file of another option of the run, whose bytes the command line's strategy file
-    /// replaces or mixes with its own (LOSAT Web's refusal): `-query`, `-subject`, a PSSM file
-    /// (`-in_pssm`, `-in_msa`, `-out_pssm`, `-out_ascii_pssm`), `-logfile` or `-window_masker_db`.
+    /// The file of an option whose file the search reads, which the command line's strategy file
+    /// empties before the search reads it (LOSAT Web's refusal): `-query`, `-subject`, a PSSM input
+    /// (`-in_pssm`, `-in_msa`) or `-window_masker_db`. A file that the run writes (`-logfile`,
+    /// `-out_pssm`, `-out_ascii_pssm`) is a `File`, which the run's table makes one file with the
+    /// strategy file, as on the command line (`FileTable::open`; line WQA D37).
     OtherFile(&'static str),
     /// Any other file of the run's files (`RunView`: `run_entries`, `run_directory_entry`), or a
     /// file that the search reads (`FileReceiver::read_files`), which the command line's strategy
@@ -2839,8 +2884,9 @@ pub enum StrategyTarget {
     Existing,
 }
 
-/// A file that the run reads or writes besides its strategy file (`RunFiles::strategy_target`):
-/// the option that names it and its name as the command line takes it.
+/// A file that the search reads besides its strategy file (`RunFiles::strategy_target`): the
+/// option that names it and its name as the command line takes it, as a path (the standard input
+/// `-` is none).
 pub struct RunFileName<'a> {
     pub option: &'static str,
     pub name: &'a OsStr,
@@ -2852,8 +2898,8 @@ impl RunFiles {
     // NCBI's arguments open as a stream of that name, truncated.
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:623-630
     /// What the `-export_search_strategy` name `name` gives for a `Receiver`, as the command line
-    /// on Linux opens it for writing in the run's directory, in a run whose other files are
-    /// `others` (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. NCBI opens
+    /// on Linux opens it for writing in the run's directory, in a run whose search reads the files
+    /// of the options `others` (`StrategyTarget`). LOSAT's own names (`-`) are the strategy module's. NCBI opens
     /// the name as it is written (no reading of NCBI's, unlike `-logfile`), for writing, creating
     /// it and none of its folders (the option has no `fCreatePath`), as a tool opens its output
     /// (`output_name`), against the run's files through the one view of the run's directory that
@@ -2864,12 +2910,12 @@ impl RunFiles {
     /// standard output (`/dev/stdout`, `/dev/fd/1`) is the report's stream; the standard input and
     /// the devices of `DISCARDING_DEVICES` take the bytes and keep none; the standard error, the
     /// other devices that a user opens, the files of procfs (`/proc/self/comm`) and message queues
-    /// (`/dev/mqueue/q`) are no file of the run; the file of another option of the run is that
-    /// option's (`OtherFile`: compared by path, `file_key`; the `-logfile` name read as
-    /// `received_log_target` reads it, so a `-logfile` that stays unopened does not match), then a
-    /// file that the search reads (`FileReceiver::read_files`) is `Existing`; every other name is a
-    /// file where the user makes files (`/tmp/s.asn`, `out/s.asn` with a folder `out`,
-    /// `/proc/self/cwd/s.asn`), named as the command line's file (`File`).
+    /// (`/dev/mqueue/q`) are no file of the run; the file of an option that the search reads is
+    /// that option's (`OtherFile`: compared by path, `file_key`), then a file that the search
+    /// reads (`FileReceiver::read_files`) is `Existing`; every other name is a file where the user
+    /// makes files (`/tmp/s.asn`, `out/s.asn` with a folder `out`, `/proc/self/cwd/s.asn`), named
+    /// as the command line's file (`File`), also the file of `-logfile`, `-out_pssm` or
+    /// `-out_ascii_pssm`, which the run's table makes one file (`FileTable::open`).
     pub fn strategy_target(&self, name: &OsStr, others: &[RunFileName<'_>]) -> StrategyTarget {
         let view = match self {
             RunFiles::Disk => RunView::default(),
@@ -2893,19 +2939,8 @@ impl RunFiles {
         };
         for other in others {
             let bytes = other.name.as_encoded_bytes();
-            let same = match other.option != "logfile" {
-                // The standard input (`-`) is no file of a name.
-                true => bytes != b"-" && output_key(bytes).is_some_and(|other| other == key),
-                // NCBI's special names (`-`, `/dev/null`) are no file of the run.
-                false => {
-                    special_log_target(Some(other.name)).is_none()
-                        && matches!(
-                            view.log_name(bytes),
-                            LogName::File { key: other, .. } if other == key
-                        )
-                }
-            };
-            if same {
+            // The standard input (`-`) is no file of a name.
+            if bytes != b"-" && output_key(bytes).is_some_and(|other| other == key) {
                 return StrategyTarget::OtherFile(other.option);
             }
         }

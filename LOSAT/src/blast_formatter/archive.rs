@@ -62,10 +62,10 @@ use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::write::ValueWriter;
 use crate::report::serial::asn_types::ReadError;
 use crate::report::serial::encoder::{BufferPiece, Encoder, ReplacedChar, SerialError, Traced};
-use crate::report::serial::json::JsonEncoder;
+use crate::report::serial::json::{JsonEncoder, JsonThrow};
 use crate::report::serial::seqalign::{
-    document_pieces, write_seq_annot, AnnotDesc, DatabaseDesc, SeqAlignError, SeqAnnotDocument,
-    SerialFormat,
+    document_pieces, json_throw, write_seq_annot, AnnotDesc, DatabaseDesc, SeqAlignError,
+    SeqAnnotDocument, SerialFormat,
 };
 use crate::report::serial::seqalign_read::ReadAlign;
 use crate::report::tabular::TabularSpec;
@@ -373,7 +373,7 @@ impl<'o> Output<'o> {
     pub(super) fn write_object(
         &mut self,
         diag: &mut Diag,
-        write: impl FnOnce(&mut dyn Write, &mut dyn Write) -> anyhow::Result<()>,
+        write: impl FnOnce(&mut dyn ReportWrite, &mut dyn Write) -> anyhow::Result<()>,
         pieces: impl FnOnce() -> (Vec<BufferPiece>, Vec<u8>),
     ) -> anyhow::Result<()> {
         let report = self.report(diag);
@@ -884,13 +884,21 @@ impl<'w> Spill<'w> {
 /// by element (`Spill`): each write of NCBI's object stream's buffer (its pieces) is handed on by
 /// itself, one insertion into the stream, and a string byte that NCBI's ASN.1 text or binary
 /// stream writes as `#` is posted on `diagnostics` where NCBI posts it (no prefix: blast_formatter
-/// sets none). On an error of the encoder the bytes handed on stay written.
+/// sets none). Where NCBI's JSON stream throws at a NaN or an infinity (outfmt 12), the bytes
+/// before the value reach the output behind those handed on (`write_spilled`), then the stream's
+/// post (`JsonThrow::post`, 802.5, no prefix), and the loop's `catch` of the `CSerialException`
+/// ends the run (`invalid_archive`, exit status 1), as the search programs end theirs
+/// (`report::serial::seqalign::write_query_to`). On another error of the encoder the bytes handed
+/// on stay written.
+///
+/// NCBI reference (598d8ae6): c++/src/serial/objostrjson.cpp:210-217
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:506-529
 fn write_streamed(
     format: SerialFormat,
     desc: AnnotDesc<'_>,
     aligns: &[V<'_>],
     buf: &mut Vec<u8>,
-    out: &mut dyn Write,
+    out: &mut dyn ReportWrite,
     diagnostics: &mut dyn Write,
 ) -> anyhow::Result<()> {
     buf.clear();
@@ -898,7 +906,7 @@ fn write_streamed(
         diagnostics.write_all(&replaced.post(None))?;
         diagnostics.flush()
     };
-    match format {
+    let thrown = match format {
         SerialFormat::AsnText => write_spilled(
             Traced::new(AsnTextEncoder::new(buf), 0).posting(post),
             format,
@@ -920,17 +928,30 @@ fn write_streamed(
             aligns,
             out,
         ),
-    }
+    }?;
+    let Some(thrown) = thrown else {
+        return Ok(());
+    };
+    diagnostics.write_all(&thrown.post(None))?;
+    Err(invalid_archive())
 }
 
-/// The Seq-annot written through `enc` (`write_streamed`), then what `enc` holds.
-fn write_spilled<E: Encoder>(
-    mut enc: E,
+/// The Seq-annot written through `enc` (`write_streamed`), then what `enc` holds. Where NCBI's
+/// JSON stream threw at a NaN or an infinity (`json_throw`, from the document's start: `Spill`
+/// handed on its first bytes), the bytes before the value (`Traced::flush_before_throw`) and the
+/// stream's flush, a failed write decided by NCBI's pieces before the throw (`document_pieces`),
+/// and the throw.
+fn write_spilled<E, P>(
+    mut enc: Traced<E, P>,
     format: SerialFormat,
     desc: AnnotDesc<'_>,
     aligns: &[V<'_>],
-    out: &mut dyn Write,
-) -> anyhow::Result<()> {
+    out: &mut dyn ReportWrite,
+) -> anyhow::Result<Option<Box<JsonThrow>>>
+where
+    E: Encoder,
+    P: FnMut(&ReplacedChar) -> std::io::Result<()>,
+{
     let spill = RefCell::new(Spill::new(&mut *out));
     let document = ArchiveDocument {
         desc,
@@ -941,11 +962,34 @@ fn write_spilled<E: Encoder>(
     if let Some(error) = spill.into_inner().into_error() {
         return Err(error.into());
     }
-    if let Some(error) = enc.error() {
-        return Err(unwritable(error, format));
+    match enc.error() {
+        None => {
+            enc.flush_to(out, true)?;
+            Ok(None)
+        }
+        Some(error @ SerialError::JsonDouble(_)) => {
+            let document = ArchiveDocument {
+                desc,
+                aligns,
+                spill: None,
+            };
+            let Some(thrown) = json_throw(&document) else {
+                return Err(unwritable(error, format));
+            };
+            match enc
+                .flush_before_throw(out, thrown.at)
+                .and_then(|()| out.ncbi_flush())
+            {
+                Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {
+                    let (pieces, object) = document_pieces(format, &document);
+                    out.resolve_object(&pieces, &object)?;
+                }
+                handed => handed?,
+            }
+            Ok(Some(thrown))
+        }
+        Some(error) => Err(unwritable(error, format)),
     }
-    enc.flush_to(out, true)?;
-    Ok(())
 }
 
 /// The refusal of a value of the Seq-annot that the plain encoder of `format` stopped on, other

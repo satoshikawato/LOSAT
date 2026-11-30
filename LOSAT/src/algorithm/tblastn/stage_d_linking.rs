@@ -528,7 +528,11 @@ fn x_link_values(
                         subject_nt_length,
                         link,
                     );
-                    if evalue < best_evalue.min(work[candidate].value.evalue) {
+                    if crate::core::link_hsps::link_candidate_wins(
+                        evalue,
+                        best_evalue,
+                        work[candidate].value.evalue,
+                    ) {
                         best = Some(candidate);
                         best_evalue = evalue;
                         best_sum_score = sum_score;
@@ -555,10 +559,8 @@ fn x_link_values(
 /// (`Blast_HSPListSortByScore`, stable), with the best e-value.
 fn x_link_list(mut hsps: Vec<LinkedHsp>) -> LinkedHspList {
     hsps.sort_by(|a, b| score_compare(&a.hsp, &b.hsp));
-    let best_evalue = hsps
-        .iter()
-        .map(|hsp| hsp.evalue)
-        .reduce(f64::min)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/link_hsps.c:1805-1809
+    let best_evalue = crate::core::link_hsps::linked_best_evalue(hsps.iter().map(|hsp| hsp.evalue))
         .unwrap_or(f64::MAX);
     LinkedHspList { hsps, best_evalue }
 }
@@ -580,16 +582,7 @@ pub(super) fn compare_preliminary_lists_for_kappa(
         (false, true) => return Ordering::Less,
         (false, false) => {}
     }
-    let evalue = if a.best_evalue < 1.0e-180 && b.best_evalue < 1.0e-180 {
-        Ordering::Equal
-    } else if a.best_evalue < b.best_evalue {
-        Ordering::Less
-    } else if a.best_evalue > b.best_evalue {
-        Ordering::Greater
-    } else {
-        Ordering::Equal
-    };
-    evalue
+    crate::common::evalue_comp(a.best_evalue, b.best_evalue)
         .then_with(|| b.hsps[0].hsp.score.cmp(&a.hsps[0].hsp.score))
         .then_with(|| oid_b.cmp(&oid_a))
 }
@@ -597,12 +590,13 @@ pub(super) fn compare_preliminary_lists_for_kappa(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:643-676 and
 // c++/src/algo/blast/core/blast_hits.c:1976-2010:
 // Reaps HSPs exceeding `prelim_evalue` in the preliminary pass or `expect_value`
-// in the post-Kappa pass, compacting surviving entries in place. A NaN E-value (a PSSM whose
-// gapped block is not valid) is not above the limit, and its HSP stays. The preliminary stage of
-// each subject reaps with it (`stage_d_pipeline`).
+// in the post-Kappa pass, compacting surviving entries in place. NCBI drops an HSP whose E-value
+// is above the limit, so a NaN E-value (a PSSM whose gapped block is not valid) stays, and with a
+// limit of NaN (an `-evalue` of NaN, which NCBI's option check lets pass) every HSP stays. The
+// preliminary stage of each subject reaps with it (`stage_d_pipeline`).
 pub(super) fn reap_by_evalue(list: &mut LinkedHspList, prelim_evalue: f64) {
     list.hsps
-        .retain(|hsp| hsp.evalue <= prelim_evalue || hsp.evalue.is_nan());
+        .retain(|hsp| crate::common::evalue_not_above(hsp.evalue, prelim_evalue));
 }
 
 #[cfg(test)]

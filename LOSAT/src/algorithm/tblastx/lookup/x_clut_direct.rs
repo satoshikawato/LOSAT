@@ -2690,52 +2690,19 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
                 let hi = (bucket_starts[b + 1] - first_slot) as usize;
                 part.clear();
                 part.extend(hits[lo..hi].iter().map(|&from| from as u32));
-                // Each cell's count, then its cursor in the range's slots (the bucket's `cells`
-                // cells; the slots past them, of the last bucket, are never indexed).
-                let slots: &mut XCellSlots = cell_slots;
-                slots.fill(0);
-                for &packed in part.iter() {
-                    slots[(packed & mask) as usize] += 1;
-                }
-                overflowed.clear();
-                let mut slot = bucket_starts[b];
-                for (cell, (start, count)) in starts[first..first + cells]
-                    .iter_mut()
-                    .zip(slots[..cells].iter_mut())
-                    .enumerate()
-                {
-                    let n = *count;
-                    *start = slot;
-                    if n > 0 {
-                        nonempty_count += 1;
-                        longest_chain = longest_chain.max(n as i32);
-                        compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
-                        if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
-                            overflowed.push(cell as u32);
-                        }
-                    }
-                    *count = slot - first_slot;
-                    slot += n;
-                }
-                let out = hits.as_mut_ptr();
-                for &packed in part.iter() {
-                    let at = &mut slots[(packed & mask) as usize];
-                    // SAFETY: a cell's cursor starts at its start and moves on once per append to
-                    // the cell, which the counts counted, so it stays within the bucket's slots
-                    // `lo..hi` of the range's.
-                    unsafe {
-                        out.add(*at as usize)
-                            .write((packed >> X_BUCKET_SHIFT) as i32)
-                    };
-                    *at += 1;
-                }
-                // A cursor ends at the cell's end.
-                for &cell in overflowed.iter() {
-                    let cell = cell as usize;
-                    let begin = (starts[first + cell] - first_slot) as usize;
-                    let end = slots[cell] as usize;
-                    x_to_scan_order(&mut hits[begin..end]);
-                }
+                let (nonempty, longest) = x_record_bucket(
+                    part,
+                    cell_slots,
+                    overflowed,
+                    &mut starts[first..first + cells],
+                    pv,
+                    first,
+                    hits,
+                    bucket_starts[b],
+                    first_slot,
+                );
+                nonempty_count += nonempty;
+                longest_chain = longest_chain.max(longest);
             }
             (nonempty_count, longest_chain)
         },
@@ -2766,6 +2733,78 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize>(
         starts,
         hits,
     })))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1197-1235
+// (`x_buckets_with`'s layout and fill of one bucket)
+/// One bucket of the record fill (`x_buckets_with`): `part` its appends in order (`query offset <<
+/// X_BUCKET_SHIFT | the cell's index in the bucket`), `starts` its cells' starts, `pv` its range's
+/// PV words at `PV_ARRAY_BTS` (`first`: the bucket's first cell in the range), `hits` its range's
+/// slots, of which `slot` is the bucket's first and `first_slot` the range's first (`hits[0]`).
+/// Each cell's count, then its start, PV bit and `finalize`'s statistics, the fill, then the scan
+/// order of the cells of more than 5 offsets; `slots` and `overflowed` are scratch. Returns the
+/// bucket's non-empty cells and its longest chain.
+/// A function of its slices (not inlined into the caller's closure, whose scratch comes from the
+/// task's state): the compiler then knows that the writes to `slots` and `hits` leave `part`
+/// alone, and keeps the count and fill loops unrolled, about 12 instructions per append (with
+/// the scratch in the closure's state, 21; item X-bxmem-r of line RG, callgrind).
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn x_record_bucket(
+    part: &[u32],
+    slots: &mut XCellSlots,
+    overflowed: &mut Vec<u32>,
+    starts: &mut [u32],
+    pv: &mut [u32],
+    first: usize,
+    hits: &mut [i32],
+    slot: u32,
+    first_slot: u32,
+) -> (usize, i32) {
+    const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
+    // Each cell's count, then its cursor in the range's slots (the bucket's cells; the slots past
+    // them, of the last bucket, are never indexed).
+    slots.fill(0);
+    for &packed in part {
+        slots[(packed & MASK) as usize] += 1;
+    }
+    overflowed.clear();
+    let mut nonempty_count = 0usize;
+    let mut longest_chain = 0i32;
+    let mut slot = slot;
+    for (cell, (start, count)) in starts.iter_mut().zip(slots.iter_mut()).enumerate() {
+        let n = *count;
+        *start = slot;
+        if n > 0 {
+            nonempty_count += 1;
+            longest_chain = longest_chain.max(n as i32);
+            compressed_pv_set(pv, first + cell, PV_ARRAY_BTS);
+            if n > COMPRESSED_HITS_PER_BACKBONE_CELL as u32 + 1 {
+                overflowed.push(cell as u32);
+            }
+        }
+        *count = slot - first_slot;
+        slot += n;
+    }
+    let out = hits.as_mut_ptr();
+    for &packed in part {
+        let at = &mut slots[(packed & MASK) as usize];
+        // SAFETY: a cell's cursor starts at its start and moves on once per append to the cell,
+        // which the counts counted, so it stays within the bucket's slots of the range's `hits`.
+        unsafe {
+            out.add(*at as usize)
+                .write((packed >> X_BUCKET_SHIFT) as i32)
+        };
+        *at += 1;
+    }
+    // A cursor ends at the cell's end.
+    for &cell in overflowed.iter() {
+        let cell = cell as usize;
+        let begin = (starts[cell] - first_slot) as usize;
+        let end = slots[cell] as usize;
+        x_to_scan_order(&mut hits[begin..end]);
+    }
+    (nonempty_count, longest_chain)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1213-1222

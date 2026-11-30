@@ -1,0 +1,16 @@
+# TBLASTX 2.17.0+
+# Query: b1 sp1 plus
+# Database: User specified sequence set (Input: tests/fasta/outfmt11/arch_bx_batches.fna)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 11 hits found
+b1	b1	100.000	38	0	0	114	1	114	1	1.69e-27	101
+b1	b1	100.000	38	0	0	1	114	1	114	8.27e-27	99.6
+b1	b1	100.000	37	0	0	2	112	2	112	7.06e-25	93.2
+b1	b1	100.000	37	0	0	3	113	3	113	7.06e-25	93.2
+b1	b1	100.000	37	0	0	113	3	113	3	4.75e-24	90.4
+b1	b1	100.000	37	0	0	112	2	112	2	2.32e-23	88.1
+b1	b2	72.727	33	9	0	16	114	105	7	3.74e-13	54.2
+b1	b2	59.375	32	13	0	113	18	8	103	9.34e-09	39.6
+b1	b2	39.130	23	14	0	114	46	7	75	3.60e-05	27.6
+b1	b2	55.556	9	4	0	101	75	69	95	0.039	17.6
+b1	b3	50.000	6	3	0	18	1	30	13	6.5	10.2

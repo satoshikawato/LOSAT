@@ -1,0 +1,6 @@
+# BLASTN 2.17.0+
+# Query: b1 sp1 plus
+# Database: User specified sequence set (Input: tests/fasta/outfmt11/arch_bx_batches.fna)
+# Fields: query acc.ver, subject acc.ver, % identity, alignment length, mismatches, gap opens, q. start, q. end, s. start, s. end, evalue, bit score
+# 1 hits found
+b1	b1	100.000	114	0	0	1	114	1	114	1.24e-59	211

@@ -7304,7 +7304,10 @@ pub struct HitLoads {
     /// What each batch's prefetch gave for each subject of its prefetch set, by key, with the
     /// batch's number (`ReportRead::batch`), in the walk's order ([`HitLoads::prefetched`],
     /// [`HitLoads::prefetched_batches`]; the one record of the prefetch answers, RG-D pf-batch D1).
-    prefetched: std::collections::HashMap<usize, PrefetchAnswers>,
+    /// Looked up for every reported subject of a batch (its checks and writes), by a hasher of the
+    /// integer key rather than SipHash (~150 instructions a lookup); nothing reads it in its
+    /// iteration order.
+    prefetched: rustc_hash::FxHashMap<usize, PrefetchAnswers>,
     /// The subjects with a written holder that a report of a batch without the prefetch reads
     /// ([`HitLoads::read_alone`]).
     read_alone: std::collections::HashSet<usize>,

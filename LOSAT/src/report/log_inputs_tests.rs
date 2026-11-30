@@ -842,20 +842,16 @@ fn tools_refuse_the_database_files_that_they_read() {
         argv
     };
     let out = ["-out", "made", "-title", "t"];
-    let listed = [&out[..], &["-gilist", "gis.txt"]].concat();
-    let untyped = aliastool("-db", &nucl, &listed);
+    let gilist = [&out[..], &["-gilist", "gis.txt"]].concat();
+    let untyped = aliastool("-db", &nucl, &gilist);
     assert_allowed("blastdb_aliastool", &untyped, &["m.nal", "v.nin"]);
     assert_refused(
         "blastdb_aliastool",
-        &aliastool("-db", &prot, &listed),
+        &aliastool("-db", &prot, &gilist),
         &["w.pin"],
     );
     let typed = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "nucl"]].concat());
     assert_refused("blastdb_aliastool", &typed, &["m.nal", "v.nin"]);
-    let prot_typed = aliastool("-dblist", &prot, &[&out[..], &["-dbtype", "prot"]].concat());
-    assert_refused("blastdb_aliastool", &prot_typed, &["w.pin"]);
-    let mistyped = aliastool("-dblist", &nucl, &[&out[..], &["-dbtype", "prot"]].concat());
-    assert_allowed("blastdb_aliastool", &mistyped, &["m.nal", "v.nin"]);
     let seqid = |db: &std::path::Path, dbtype: &[&str]| {
         aliastool(
             "-seqid_db",

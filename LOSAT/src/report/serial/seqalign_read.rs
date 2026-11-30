@@ -435,11 +435,8 @@ impl<'a> ReadAlign<'a> {
                     "int" => {
                         let from = seq_pos(value.field(member::seq_interval::FROM))?;
                         let to = seq_pos(value.field(member::seq_interval::TO))?;
-                        if from > i32::MAX as u32 {
-                            return Err(ReadStop::Unsupported(
-                                "a Std-seg interval that starts past 2^31 - 1",
-                            ));
-                        }
+                        // A `from` of 2^31 or more is a subject's of 2^31 letters or more, its
+                        // true value (Owner 2026-11-30 Q-LS-OUT=A).
                         starts.push(i64::from(from));
                         let row_len = to.wrapping_sub(from).wrapping_add(1);
                         row_lens.push(row_len);
@@ -621,8 +618,10 @@ fn seq_pos(value: V<'_>) -> Result<u32, ReadStop> {
 
 /// The pair Dense-seg of `starts` (two per segment) and `lens`, the first segment's `strands`,
 /// the rows' `widths`, whether it was `translated` and whether the tabular formats reverse it
-/// (`first_minus`): at least one segment, the starts from -1 to 2^31 - 1, the lengths to 2^31 - 2
-/// and letters in each row (`CAlnMap`'s rows of gaps only throw in NCBI's report: not modelled).
+/// (`first_minus`): at least one segment, the starts from -1 (a start of 2^31 or more is a long
+/// subject's true position, which a BLAST archive holds: `Storage::Position`) with each segment's
+/// letters ending below 2^63, the lengths to 2^31 - 2 and letters in each row (`CAlnMap`'s rows
+/// of gaps only throw in NCBI's report: not modelled).
 fn pair_of(
     starts: Vec<i64>,
     lens: Vec<i64>,
@@ -647,18 +646,19 @@ fn pair_of(
         .ok_or(ReadStop::Unsupported(
             "a segment length outside 0 to 2^31 - 2",
         ))?;
-    let starts: Vec<SubjectPos> = starts
-        .into_iter()
-        .map(|start| {
-            i32::try_from(start)
-                .ok()
-                .filter(|&start| start >= -1)
-                .map(SubjectPos::from)
-        })
-        .collect::<Option<_>>()
-        .ok_or(ReadStop::Unsupported(
-            "a segment start outside -1 to 2^31 - 1",
-        ))?;
+    let ends_below_2_63 = |index: usize, start: SubjectPos| {
+        let letters = i64::from(lens[index / 2]) * i64::from(widths[index % 2].max(1));
+        start >= -1 && start.checked_add(letters).is_some()
+    };
+    if !starts
+        .iter()
+        .enumerate()
+        .all(|(index, &start)| ends_below_2_63(index, start))
+    {
+        return Err(ReadStop::Unsupported(
+            "a segment start below -1 or whose letters end past 2^63 - 1",
+        ));
+    }
     for row in 0..2 {
         if !(0..numseg).any(|seg| starts[seg * 2 + row] >= 0) {
             return Err(ReadStop::Unsupported("an alignment row without letters"));

@@ -36,7 +36,9 @@ What the table holds, per type (named, or anonymous at its place of use):
 
 The storage of an INTEGER is NCBI's C++ type, from the `.def` files: `TSeqPos` and `unsigned` are
 Uint4, `TSignedSeqPos` and `int` Int4, `TGi`, `TEntrezId`, `TIntId` and `Int8` Int8 (NCBI_INT8_GI,
-corelib/ncbimisc.hpp:981-982), `Int2` Int2; datatool's `BigInt` is an INTEGER of Int8 storage.
+corelib/ncbimisc.hpp:981-982), `Int2` Int2; datatool's `BigInt` is an INTEGER of Int8 storage;
+LOSAT's own widenings (`WIDENED`: Dense-seg starts `Position`, an Int8 in a BLAST archive, for
+subjects of 2^31 letters or more).
 """
 from __future__ import annotations
 
@@ -425,6 +427,19 @@ STORAGE = {
 }
 
 
+# LOSAT's widenings of NCBI's C++ storage: (type, `.def` path) -> (NCBI's storage, LOSAT's). A
+# Dense-seg start is a subject position, which LOSAT writes as its true INTEGER for a database
+# sequence of 2^31 letters or more (Owner 2026-11-30 Q-LS-OUT=A: ASN.1 outfmt 8/9/11 and the
+# archive carry the true integers; NCBI's blast_formatter cannot read such an archive) and its
+# blast_formatter reads back; NCBI's `TSignedSeqPos` reader throws its overflow exception there
+# (PD exception 40). `Position` reads an Int8 in a BLAST archive (`Blast4-archive`) and an Int4
+# in every other document (a PSSM's or makeblastdb's Seq-entry, as NCBI); every Int4 value reads
+# and writes as before (an INTEGER's bytes do not depend on its storage).
+WIDENED = {
+    ("Dense-seg", "starts.E"): ("Int4", "Position"),
+}
+
+
 def storage_of(attrs: dict[str, str]) -> Optional[str]:
     """The integer storage that `_type` (or `_storage_type`) gives, `None` for no override."""
     for key in ("_storage_type", "_type"):
@@ -549,6 +564,11 @@ class Table:
         if storage is None and not isinstance(typ, (Ref, Constructed, ListOf)):
             sub = path.split(".", 1)[1] if "." in path else ""
             storage = storage_of(self.defs[module].sections.get(owner, {}).get(sub, {}))
+            if (owner, sub) in WIDENED:
+                ncbi, losat = WIDENED[(owner, sub)]
+                if storage != ncbi:
+                    raise ValueError(f"{path}: storage {storage}, widened from {ncbi}")
+                storage = losat
         built = self.build(module, typ, owner, path, storage)
         if isinstance(built, int):
             return built
@@ -685,6 +705,8 @@ def emit(table: Table, roots: list[tuple[str, str]], source: str) -> str:
     w("//   python3 scripts/asn_spec_gen.py <ncbi-blast-2.17.0+-src/c++> \\")
     w("//       --out LOSAT/src/report/serial/asn_types/table.rs")
     w("//   python3 scripts/asn_spec_check.py <ncbi-blast-2.17.0+-src/c++>")
+    for (owner, sub), (ncbi, losat) in WIDENED.items():
+        w(f"// LOSAT widens the storage of {owner}.{sub} from {ncbi} to {losat} (WIDENED).")
     w(f"// ({len(table.entries)} types: {len(table.named)} named, the others anonymous at their place of use;")
     w(f"// {len(members)} members and variants, {len(values)} named values.) The names are offsets into")
     w("// `NAMES` and the members and values spans of `MEMBERS` and `VALUES`: the table holds no pointer.")

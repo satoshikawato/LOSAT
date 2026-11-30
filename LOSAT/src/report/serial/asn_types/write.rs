@@ -434,15 +434,18 @@ fn write_number<E: Encoder>(enc: &mut E, mut ty: u16, number: Number) {
     }
 }
 
-/// An INTEGER of the C++ storage `storage` (`WriteInt4`, `WriteUint4`, `WriteInt8`; the reader
-/// kept it in the storage's range).
+/// An INTEGER of the C++ storage `storage` (`WriteInt4`, `WriteUint4`, `WriteInt8`): a number
+/// that an Int4 holds as `WriteInt4` writes it, any other (a Uint4's above 2^31 - 1, a BLAST
+/// archive's Dense-seg start of 2^31 or more, `Storage::Position`) as `WriteInt8` (the bytes of
+/// an INTEGER do not depend on its storage: the same for a number that both hold).
 fn write_int<E: Encoder>(enc: &mut E, storage: Storage, number: i64) {
     match storage {
-        Storage::Int2 | Storage::Int4 => enc.int(number as i32),
-        Storage::Uint4 => match i32::try_from(number) {
-            Ok(number) => enc.int(number),
-            Err(_) => enc.big_int(number),
-        },
+        Storage::Int2 | Storage::Int4 | Storage::Uint4 | Storage::Position => {
+            match i32::try_from(number) {
+                Ok(number) => enc.int(number),
+                Err(_) => enc.big_int(number),
+            }
+        }
         Storage::Int8 => enc.big_int(number),
     }
 }

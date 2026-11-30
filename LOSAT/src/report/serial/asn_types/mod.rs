@@ -291,6 +291,12 @@ pub(crate) enum Storage {
     Uint4,
     /// `TGi`, `TEntrezId`, `TIntId`, `Int8` (`ReadInt8`).
     Int8,
+    /// A Dense-seg's starts, `TSignedSeqPos` (`ReadInt4`) where NCBI reads them, except in a
+    /// document of a BLAST archive (`Blast4-archive`, the reader's root), where an `Int8`
+    /// (`ReadInt8`): LOSAT writes a subject position of 2^31 or more as its true INTEGER and its
+    /// blast_formatter reads it back (Owner 2026-11-30 Q-LS-OUT=A; NCBI's reader throws its
+    /// overflow exception, PD exception 40). The generator's `WIDENED`.
+    Position,
 }
 
 /// The type `ty` of the table.

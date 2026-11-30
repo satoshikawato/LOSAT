@@ -12,7 +12,8 @@
 //   python3 scripts/asn_spec_gen.py <ncbi-blast-2.17.0+-src/c++> \
 //       --out LOSAT/src/report/serial/asn_types/table.rs
 //   python3 scripts/asn_spec_check.py <ncbi-blast-2.17.0+-src/c++>
-// (461 types: 253 named, the others anonymous at their place of use;
+// LOSAT widens the storage of Dense-seg.starts.E from Int4 to Position (WIDENED).
+// (463 types: 253 named, the others anonymous at their place of use;
 // 1130 members and variants, 809 named values.) The names are offsets into
 // `NAMES` and the members and values spans of `MEMBERS` and `VALUES`: the table holds no pointer.
 
@@ -58,223 +59,223 @@ pub(crate) mod named {
     pub(crate) const DENSE_DIAG: u16 = 53;
     pub(crate) const NA_STRAND: u16 = 56;
     pub(crate) const DENSE_SEG: u16 = 59;
-    pub(crate) const STD_SEG: u16 = 62;
-    pub(crate) const SEQ_LOC: u16 = 63;
-    pub(crate) const SEQ_INTERVAL: u16 = 65;
-    pub(crate) const INT_FUZZ: u16 = 66;
-    pub(crate) const PACKED_SEQINT: u16 = 70;
-    pub(crate) const SEQ_POINT: u16 = 71;
-    pub(crate) const PACKED_SEQPNT: u16 = 72;
-    pub(crate) const SEQ_LOC_MIX: u16 = 73;
-    pub(crate) const SEQ_LOC_EQUIV: u16 = 74;
-    pub(crate) const SEQ_BOND: u16 = 75;
-    pub(crate) const FEAT_ID: u16 = 76;
-    pub(crate) const PACKED_SEG: u16 = 79;
-    pub(crate) const SEQ_ALIGN_SET: u16 = 81;
-    pub(crate) const SPLICED_SEG: u16 = 82;
-    pub(crate) const SPLICED_EXON: u16 = 84;
-    pub(crate) const PRODUCT_POS: u16 = 85;
-    pub(crate) const PROT_POS: u16 = 86;
-    pub(crate) const SPLICED_EXON_CHUNK: u16 = 87;
-    pub(crate) const SCORE_SET: u16 = 89;
-    pub(crate) const SPLICE_SITE: u16 = 90;
-    pub(crate) const USER_OBJECT: u16 = 91;
-    pub(crate) const USER_FIELD: u16 = 92;
-    pub(crate) const SPLICED_SEG_MODIFIER: u16 = 101;
-    pub(crate) const SPARSE_SEG: u16 = 103;
-    pub(crate) const SPARSE_ALIGN: u16 = 104;
-    pub(crate) const SPARSE_SEG_EXT: u16 = 106;
-    pub(crate) const NUM_REAL: u16 = 111;
-    pub(crate) const PIR_BLOCK: u16 = 112;
-    pub(crate) const GB_BLOCK: u16 = 113;
-    pub(crate) const PUBDESC: u16 = 114;
-    pub(crate) const PUB_EQUIV: u16 = 115;
-    pub(crate) const PUB: u16 = 116;
-    pub(crate) const CIT_GEN: u16 = 117;
-    pub(crate) const AUTH_LIST: u16 = 118;
-    pub(crate) const AUTHOR: u16 = 119;
-    pub(crate) const PERSON_ID: u16 = 120;
-    pub(crate) const NAME_STD: u16 = 121;
-    pub(crate) const AFFIL: u16 = 124;
-    pub(crate) const TITLE: u16 = 128;
-    pub(crate) const PUBMEDID: u16 = 130;
-    pub(crate) const CIT_SUB: u16 = 131;
-    pub(crate) const IMPRINT: u16 = 132;
-    pub(crate) const CITRETRACT: u16 = 134;
-    pub(crate) const PUBSTATUS: u16 = 136;
-    pub(crate) const PUBSTATUSDATESET: u16 = 137;
-    pub(crate) const PUBSTATUSDATE: u16 = 138;
-    pub(crate) const MEDLINE_ENTRY: u16 = 140;
-    pub(crate) const CIT_ART: u16 = 141;
-    pub(crate) const CIT_JOUR: u16 = 142;
-    pub(crate) const CIT_BOOK: u16 = 143;
-    pub(crate) const CIT_PROC: u16 = 144;
-    pub(crate) const MEETING: u16 = 145;
-    pub(crate) const ARTICLEIDSET: u16 = 147;
-    pub(crate) const ARTICLEID: u16 = 148;
-    pub(crate) const MEDLINEUID: u16 = 149;
-    pub(crate) const DOI: u16 = 150;
-    pub(crate) const PII: u16 = 151;
-    pub(crate) const PMCID: u16 = 152;
-    pub(crate) const PMCPID: u16 = 153;
-    pub(crate) const PMPID: u16 = 154;
-    pub(crate) const MEDLINE_MESH: u16 = 155;
-    pub(crate) const MEDLINE_QUAL: u16 = 156;
-    pub(crate) const MEDLINE_RN: u16 = 159;
-    pub(crate) const MEDLINE_SI: u16 = 162;
-    pub(crate) const MEDLINE_FIELD: u16 = 165;
-    pub(crate) const DOCREF: u16 = 167;
-    pub(crate) const CIT_PAT: u16 = 172;
-    pub(crate) const PATENT_PRIORITY: u16 = 173;
-    pub(crate) const CIT_LET: u16 = 175;
-    pub(crate) const SP_BLOCK: u16 = 179;
-    pub(crate) const EMBL_BLOCK: u16 = 181;
-    pub(crate) const EMBL_XREF: u16 = 184;
-    pub(crate) const EMBL_DBNAME: u16 = 185;
-    pub(crate) const PRF_BLOCK: u16 = 188;
-    pub(crate) const PRF_EXTRASRC: u16 = 189;
-    pub(crate) const PDB_BLOCK: u16 = 190;
-    pub(crate) const PDB_REPLACE: u16 = 191;
-    pub(crate) const HETEROGEN: u16 = 192;
-    pub(crate) const BIOSOURCE: u16 = 193;
-    pub(crate) const SUBSOURCE: u16 = 196;
-    pub(crate) const PCRREACTIONSET: u16 = 199;
-    pub(crate) const PCRREACTION: u16 = 200;
-    pub(crate) const PCRPRIMERSET: u16 = 201;
-    pub(crate) const PCRPRIMER: u16 = 202;
-    pub(crate) const PCRPRIMERSEQ: u16 = 203;
-    pub(crate) const PCRPRIMERNAME: u16 = 204;
-    pub(crate) const MOLINFO: u16 = 205;
-    pub(crate) const MODELEVIDENCESUPPORT: u16 = 209;
-    pub(crate) const MODELEVIDENCEITEM: u16 = 210;
-    pub(crate) const SEQ_INST: u16 = 212;
-    pub(crate) const SEQ_DATA: u16 = 217;
-    pub(crate) const IUPACNA: u16 = 218;
-    pub(crate) const IUPACAA: u16 = 219;
-    pub(crate) const NCBI2NA: u16 = 220;
-    pub(crate) const NCBI4NA: u16 = 221;
-    pub(crate) const NCBI8NA: u16 = 222;
-    pub(crate) const NCBIPNA: u16 = 223;
-    pub(crate) const NCBI8AA: u16 = 224;
-    pub(crate) const NCBIEAA: u16 = 225;
-    pub(crate) const NCBIPAA: u16 = 226;
-    pub(crate) const NCBISTDAA: u16 = 227;
-    pub(crate) const SEQ_GAP: u16 = 228;
-    pub(crate) const LINKAGE_EVIDENCE: u16 = 231;
-    pub(crate) const SEQ_EXT: u16 = 234;
-    pub(crate) const SEG_EXT: u16 = 235;
-    pub(crate) const REF_EXT: u16 = 236;
-    pub(crate) const MAP_EXT: u16 = 237;
-    pub(crate) const SEQ_FEAT: u16 = 238;
-    pub(crate) const SEQFEATDATA: u16 = 239;
-    pub(crate) const GENE_REF: u16 = 240;
-    pub(crate) const GENE_NOMENCLATURE: u16 = 241;
-    pub(crate) const CDREGION: u16 = 243;
-    pub(crate) const GENETIC_CODE: u16 = 245;
-    pub(crate) const CODE_BREAK: u16 = 247;
-    pub(crate) const PROT_REF: u16 = 250;
-    pub(crate) const RNA_REF: u16 = 252;
-    pub(crate) const TRNA_EXT: u16 = 254;
-    pub(crate) const RNA_GEN: u16 = 257;
-    pub(crate) const RNA_QUAL_SET: u16 = 258;
-    pub(crate) const RNA_QUAL: u16 = 259;
-    pub(crate) const IMP_FEAT: u16 = 261;
-    pub(crate) const RSITE_REF: u16 = 264;
-    pub(crate) const TXINIT: u16 = 265;
-    pub(crate) const TX_EVIDENCE: u16 = 270;
-    pub(crate) const CLONE_REF: u16 = 275;
-    pub(crate) const CLONE_SEQ_SET: u16 = 277;
-    pub(crate) const CLONE_SEQ: u16 = 278;
-    pub(crate) const VARIATION_REF: u16 = 282;
-    pub(crate) const PHENOTYPE: u16 = 283;
-    pub(crate) const POPULATION_DATA: u16 = 288;
-    pub(crate) const VARIANTPROPERTIES: u16 = 292;
-    pub(crate) const VARIATION_INST: u16 = 306;
-    pub(crate) const DELTA_ITEM: u16 = 308;
-    pub(crate) const SEQ_LITERAL: u16 = 309;
-    pub(crate) const EXT_LOC: u16 = 322;
-    pub(crate) const GB_QUAL: u16 = 327;
-    pub(crate) const PUB_SET: u16 = 329;
-    pub(crate) const SEQFEATXREF: u16 = 338;
-    pub(crate) const SEQFEATSUPPORT: u16 = 342;
-    pub(crate) const EXPERIMENTSUPPORT: u16 = 343;
-    pub(crate) const EVIDENCECATEGORY: u16 = 344;
-    pub(crate) const INFERENCESUPPORT: u16 = 348;
-    pub(crate) const EVIDENCEBASIS: u16 = 350;
-    pub(crate) const PROGRAM_ID: u16 = 351;
-    pub(crate) const DELTA_EXT: u16 = 355;
-    pub(crate) const DELTA_SEQ: u16 = 356;
-    pub(crate) const SEQ_HIST: u16 = 357;
-    pub(crate) const SEQ_HIST_REC: u16 = 359;
-    pub(crate) const SEQ_ANNOT: u16 = 361;
-    pub(crate) const ANNOT_ID: u16 = 362;
-    pub(crate) const TEXTANNOT_ID: u16 = 363;
-    pub(crate) const ANNOT_DESCR: u16 = 366;
-    pub(crate) const ANNOTDESC: u16 = 367;
-    pub(crate) const ALIGN_DEF: u16 = 368;
-    pub(crate) const SEQ_GRAPH: u16 = 371;
-    pub(crate) const REAL_GRAPH: u16 = 372;
-    pub(crate) const INT_GRAPH: u16 = 373;
-    pub(crate) const BYTE_GRAPH: u16 = 374;
-    pub(crate) const SEQ_TABLE: u16 = 377;
-    pub(crate) const SEQTABLE_COLUMN: u16 = 378;
-    pub(crate) const SEQTABLE_COLUMN_INFO: u16 = 379;
-    pub(crate) const SEQTABLE_MULTI_DATA: u16 = 381;
-    pub(crate) const COMMONSTRING_TABLE: u16 = 382;
-    pub(crate) const COMMONBYTES_TABLE: u16 = 383;
-    pub(crate) const SCALED_INT_MULTI_DATA: u16 = 385;
-    pub(crate) const SCALED_REAL_MULTI_DATA: u16 = 386;
-    pub(crate) const BVECTOR_DATA: u16 = 387;
-    pub(crate) const SEQTABLE_SPARSE_INDEX: u16 = 391;
-    pub(crate) const SEQTABLE_SINGLE_DATA: u16 = 392;
-    pub(crate) const BIOSEQ_SET: u16 = 396;
-    pub(crate) const PSSMINTERMEDIATEDATA: u16 = 399;
-    pub(crate) const PSSMFINALDATA: u16 = 400;
-    pub(crate) const PSSMPARAMETERS: u16 = 401;
-    pub(crate) const FORMATRPSDBPARAMETERS: u16 = 402;
-    pub(crate) const COREDEF: u16 = 403;
-    pub(crate) const COREBLOCK: u16 = 404;
-    pub(crate) const BLOCKPROPERTY: u16 = 405;
-    pub(crate) const LOOPCONSTRAINT: u16 = 409;
-    pub(crate) const SITE_ANNOT_SET: u16 = 411;
-    pub(crate) const SITE_ANNOT: u16 = 412;
-    pub(crate) const BLAST_DB_MASK_INFO: u16 = 413;
-    pub(crate) const BLAST_FILTER_PROGRAM: u16 = 414;
-    pub(crate) const BLAST_MASK_LIST: u16 = 415;
-    pub(crate) const BLAST_DEF_LINE_SET: u16 = 416;
-    pub(crate) const BLAST_DEF_LINE: u16 = 417;
-    pub(crate) const BLAST4_ARCHIVE: u16 = 418;
-    pub(crate) const BLAST4_REQUEST: u16 = 419;
-    pub(crate) const BLAST4_REQUEST_BODY: u16 = 420;
-    pub(crate) const BLAST4_FINISH_PARAMS_REQUEST: u16 = 421;
-    pub(crate) const BLAST4_PARAMETERS: u16 = 422;
-    pub(crate) const BLAST4_PARAMETER: u16 = 423;
-    pub(crate) const BLAST4_VALUE: u16 = 424;
-    pub(crate) const BLAST4_CUTOFF: u16 = 425;
-    pub(crate) const BLAST4_STRAND_TYPE: u16 = 426;
-    pub(crate) const BLAST4_MASK: u16 = 433;
-    pub(crate) const BLAST4_FRAME_TYPE: u16 = 434;
-    pub(crate) const BLAST4_GET_SEARCH_RESULTS_REQUEST: u16 = 435;
-    pub(crate) const BLAST4_GET_SEQUENCES_REQUEST: u16 = 436;
-    pub(crate) const BLAST4_DATABASE: u16 = 437;
-    pub(crate) const BLAST4_RESIDUE_TYPE: u16 = 438;
-    pub(crate) const BLAST4_QUEUE_SEARCH_REQUEST: u16 = 439;
-    pub(crate) const BLAST4_QUERIES: u16 = 440;
-    pub(crate) const BLAST4_SUBJECT: u16 = 441;
-    pub(crate) const BLAST4_GET_REQUEST_INFO_REQUEST: u16 = 442;
-    pub(crate) const BLAST4_GET_SEQ_PARTS_REQUEST: u16 = 443;
-    pub(crate) const BLAST4_GET_PROTOCOL_INFO_REQUEST: u16 = 444;
-    pub(crate) const BLAST4_GET_SEARCH_INFO_REQUEST: u16 = 445;
-    pub(crate) const BLAST4_GET_DATABASES_EX_REQUEST: u16 = 446;
-    pub(crate) const BLAST4_GET_SEARCH_RESULTS_REPLY: u16 = 447;
-    pub(crate) const BLAST4_PHI_ALIGNMENTS: u16 = 448;
-    pub(crate) const BLAST4_KA_BLOCK: u16 = 450;
-    pub(crate) const BLAST4_SIMPLE_RESULTS: u16 = 452;
-    pub(crate) const BLAST4_ALIGNMENTS_FOR_QUERY: u16 = 453;
-    pub(crate) const BLAST4_SIMPLE_ALIGNMENT: u16 = 454;
-    pub(crate) const BLAST4_RANGE: u16 = 455;
-    pub(crate) const BLAST4_ERROR: u16 = 458;
-    pub(crate) const BLAST4_GET_SEARCH_STRATEGY_REPLY: u16 = 460;
+    pub(crate) const STD_SEG: u16 = 63;
+    pub(crate) const SEQ_LOC: u16 = 64;
+    pub(crate) const SEQ_INTERVAL: u16 = 66;
+    pub(crate) const INT_FUZZ: u16 = 67;
+    pub(crate) const PACKED_SEQINT: u16 = 71;
+    pub(crate) const SEQ_POINT: u16 = 72;
+    pub(crate) const PACKED_SEQPNT: u16 = 73;
+    pub(crate) const SEQ_LOC_MIX: u16 = 74;
+    pub(crate) const SEQ_LOC_EQUIV: u16 = 75;
+    pub(crate) const SEQ_BOND: u16 = 76;
+    pub(crate) const FEAT_ID: u16 = 77;
+    pub(crate) const PACKED_SEG: u16 = 80;
+    pub(crate) const SEQ_ALIGN_SET: u16 = 82;
+    pub(crate) const SPLICED_SEG: u16 = 83;
+    pub(crate) const SPLICED_EXON: u16 = 85;
+    pub(crate) const PRODUCT_POS: u16 = 86;
+    pub(crate) const PROT_POS: u16 = 87;
+    pub(crate) const SPLICED_EXON_CHUNK: u16 = 88;
+    pub(crate) const SCORE_SET: u16 = 90;
+    pub(crate) const SPLICE_SITE: u16 = 91;
+    pub(crate) const USER_OBJECT: u16 = 92;
+    pub(crate) const USER_FIELD: u16 = 93;
+    pub(crate) const SPLICED_SEG_MODIFIER: u16 = 103;
+    pub(crate) const SPARSE_SEG: u16 = 105;
+    pub(crate) const SPARSE_ALIGN: u16 = 106;
+    pub(crate) const SPARSE_SEG_EXT: u16 = 108;
+    pub(crate) const NUM_REAL: u16 = 113;
+    pub(crate) const PIR_BLOCK: u16 = 114;
+    pub(crate) const GB_BLOCK: u16 = 115;
+    pub(crate) const PUBDESC: u16 = 116;
+    pub(crate) const PUB_EQUIV: u16 = 117;
+    pub(crate) const PUB: u16 = 118;
+    pub(crate) const CIT_GEN: u16 = 119;
+    pub(crate) const AUTH_LIST: u16 = 120;
+    pub(crate) const AUTHOR: u16 = 121;
+    pub(crate) const PERSON_ID: u16 = 122;
+    pub(crate) const NAME_STD: u16 = 123;
+    pub(crate) const AFFIL: u16 = 126;
+    pub(crate) const TITLE: u16 = 130;
+    pub(crate) const PUBMEDID: u16 = 132;
+    pub(crate) const CIT_SUB: u16 = 133;
+    pub(crate) const IMPRINT: u16 = 134;
+    pub(crate) const CITRETRACT: u16 = 136;
+    pub(crate) const PUBSTATUS: u16 = 138;
+    pub(crate) const PUBSTATUSDATESET: u16 = 139;
+    pub(crate) const PUBSTATUSDATE: u16 = 140;
+    pub(crate) const MEDLINE_ENTRY: u16 = 142;
+    pub(crate) const CIT_ART: u16 = 143;
+    pub(crate) const CIT_JOUR: u16 = 144;
+    pub(crate) const CIT_BOOK: u16 = 145;
+    pub(crate) const CIT_PROC: u16 = 146;
+    pub(crate) const MEETING: u16 = 147;
+    pub(crate) const ARTICLEIDSET: u16 = 149;
+    pub(crate) const ARTICLEID: u16 = 150;
+    pub(crate) const MEDLINEUID: u16 = 151;
+    pub(crate) const DOI: u16 = 152;
+    pub(crate) const PII: u16 = 153;
+    pub(crate) const PMCID: u16 = 154;
+    pub(crate) const PMCPID: u16 = 155;
+    pub(crate) const PMPID: u16 = 156;
+    pub(crate) const MEDLINE_MESH: u16 = 157;
+    pub(crate) const MEDLINE_QUAL: u16 = 158;
+    pub(crate) const MEDLINE_RN: u16 = 161;
+    pub(crate) const MEDLINE_SI: u16 = 164;
+    pub(crate) const MEDLINE_FIELD: u16 = 167;
+    pub(crate) const DOCREF: u16 = 169;
+    pub(crate) const CIT_PAT: u16 = 174;
+    pub(crate) const PATENT_PRIORITY: u16 = 175;
+    pub(crate) const CIT_LET: u16 = 177;
+    pub(crate) const SP_BLOCK: u16 = 181;
+    pub(crate) const EMBL_BLOCK: u16 = 183;
+    pub(crate) const EMBL_XREF: u16 = 186;
+    pub(crate) const EMBL_DBNAME: u16 = 187;
+    pub(crate) const PRF_BLOCK: u16 = 190;
+    pub(crate) const PRF_EXTRASRC: u16 = 191;
+    pub(crate) const PDB_BLOCK: u16 = 192;
+    pub(crate) const PDB_REPLACE: u16 = 193;
+    pub(crate) const HETEROGEN: u16 = 194;
+    pub(crate) const BIOSOURCE: u16 = 195;
+    pub(crate) const SUBSOURCE: u16 = 198;
+    pub(crate) const PCRREACTIONSET: u16 = 201;
+    pub(crate) const PCRREACTION: u16 = 202;
+    pub(crate) const PCRPRIMERSET: u16 = 203;
+    pub(crate) const PCRPRIMER: u16 = 204;
+    pub(crate) const PCRPRIMERSEQ: u16 = 205;
+    pub(crate) const PCRPRIMERNAME: u16 = 206;
+    pub(crate) const MOLINFO: u16 = 207;
+    pub(crate) const MODELEVIDENCESUPPORT: u16 = 211;
+    pub(crate) const MODELEVIDENCEITEM: u16 = 212;
+    pub(crate) const SEQ_INST: u16 = 214;
+    pub(crate) const SEQ_DATA: u16 = 219;
+    pub(crate) const IUPACNA: u16 = 220;
+    pub(crate) const IUPACAA: u16 = 221;
+    pub(crate) const NCBI2NA: u16 = 222;
+    pub(crate) const NCBI4NA: u16 = 223;
+    pub(crate) const NCBI8NA: u16 = 224;
+    pub(crate) const NCBIPNA: u16 = 225;
+    pub(crate) const NCBI8AA: u16 = 226;
+    pub(crate) const NCBIEAA: u16 = 227;
+    pub(crate) const NCBIPAA: u16 = 228;
+    pub(crate) const NCBISTDAA: u16 = 229;
+    pub(crate) const SEQ_GAP: u16 = 230;
+    pub(crate) const LINKAGE_EVIDENCE: u16 = 233;
+    pub(crate) const SEQ_EXT: u16 = 236;
+    pub(crate) const SEG_EXT: u16 = 237;
+    pub(crate) const REF_EXT: u16 = 238;
+    pub(crate) const MAP_EXT: u16 = 239;
+    pub(crate) const SEQ_FEAT: u16 = 240;
+    pub(crate) const SEQFEATDATA: u16 = 241;
+    pub(crate) const GENE_REF: u16 = 242;
+    pub(crate) const GENE_NOMENCLATURE: u16 = 243;
+    pub(crate) const CDREGION: u16 = 245;
+    pub(crate) const GENETIC_CODE: u16 = 247;
+    pub(crate) const CODE_BREAK: u16 = 249;
+    pub(crate) const PROT_REF: u16 = 252;
+    pub(crate) const RNA_REF: u16 = 254;
+    pub(crate) const TRNA_EXT: u16 = 256;
+    pub(crate) const RNA_GEN: u16 = 259;
+    pub(crate) const RNA_QUAL_SET: u16 = 260;
+    pub(crate) const RNA_QUAL: u16 = 261;
+    pub(crate) const IMP_FEAT: u16 = 263;
+    pub(crate) const RSITE_REF: u16 = 266;
+    pub(crate) const TXINIT: u16 = 267;
+    pub(crate) const TX_EVIDENCE: u16 = 272;
+    pub(crate) const CLONE_REF: u16 = 277;
+    pub(crate) const CLONE_SEQ_SET: u16 = 279;
+    pub(crate) const CLONE_SEQ: u16 = 280;
+    pub(crate) const VARIATION_REF: u16 = 284;
+    pub(crate) const PHENOTYPE: u16 = 285;
+    pub(crate) const POPULATION_DATA: u16 = 290;
+    pub(crate) const VARIANTPROPERTIES: u16 = 294;
+    pub(crate) const VARIATION_INST: u16 = 308;
+    pub(crate) const DELTA_ITEM: u16 = 310;
+    pub(crate) const SEQ_LITERAL: u16 = 311;
+    pub(crate) const EXT_LOC: u16 = 324;
+    pub(crate) const GB_QUAL: u16 = 329;
+    pub(crate) const PUB_SET: u16 = 331;
+    pub(crate) const SEQFEATXREF: u16 = 340;
+    pub(crate) const SEQFEATSUPPORT: u16 = 344;
+    pub(crate) const EXPERIMENTSUPPORT: u16 = 345;
+    pub(crate) const EVIDENCECATEGORY: u16 = 346;
+    pub(crate) const INFERENCESUPPORT: u16 = 350;
+    pub(crate) const EVIDENCEBASIS: u16 = 352;
+    pub(crate) const PROGRAM_ID: u16 = 353;
+    pub(crate) const DELTA_EXT: u16 = 357;
+    pub(crate) const DELTA_SEQ: u16 = 358;
+    pub(crate) const SEQ_HIST: u16 = 359;
+    pub(crate) const SEQ_HIST_REC: u16 = 361;
+    pub(crate) const SEQ_ANNOT: u16 = 363;
+    pub(crate) const ANNOT_ID: u16 = 364;
+    pub(crate) const TEXTANNOT_ID: u16 = 365;
+    pub(crate) const ANNOT_DESCR: u16 = 368;
+    pub(crate) const ANNOTDESC: u16 = 369;
+    pub(crate) const ALIGN_DEF: u16 = 370;
+    pub(crate) const SEQ_GRAPH: u16 = 373;
+    pub(crate) const REAL_GRAPH: u16 = 374;
+    pub(crate) const INT_GRAPH: u16 = 375;
+    pub(crate) const BYTE_GRAPH: u16 = 376;
+    pub(crate) const SEQ_TABLE: u16 = 379;
+    pub(crate) const SEQTABLE_COLUMN: u16 = 380;
+    pub(crate) const SEQTABLE_COLUMN_INFO: u16 = 381;
+    pub(crate) const SEQTABLE_MULTI_DATA: u16 = 383;
+    pub(crate) const COMMONSTRING_TABLE: u16 = 384;
+    pub(crate) const COMMONBYTES_TABLE: u16 = 385;
+    pub(crate) const SCALED_INT_MULTI_DATA: u16 = 387;
+    pub(crate) const SCALED_REAL_MULTI_DATA: u16 = 388;
+    pub(crate) const BVECTOR_DATA: u16 = 389;
+    pub(crate) const SEQTABLE_SPARSE_INDEX: u16 = 393;
+    pub(crate) const SEQTABLE_SINGLE_DATA: u16 = 394;
+    pub(crate) const BIOSEQ_SET: u16 = 398;
+    pub(crate) const PSSMINTERMEDIATEDATA: u16 = 401;
+    pub(crate) const PSSMFINALDATA: u16 = 402;
+    pub(crate) const PSSMPARAMETERS: u16 = 403;
+    pub(crate) const FORMATRPSDBPARAMETERS: u16 = 404;
+    pub(crate) const COREDEF: u16 = 405;
+    pub(crate) const COREBLOCK: u16 = 406;
+    pub(crate) const BLOCKPROPERTY: u16 = 407;
+    pub(crate) const LOOPCONSTRAINT: u16 = 411;
+    pub(crate) const SITE_ANNOT_SET: u16 = 413;
+    pub(crate) const SITE_ANNOT: u16 = 414;
+    pub(crate) const BLAST_DB_MASK_INFO: u16 = 415;
+    pub(crate) const BLAST_FILTER_PROGRAM: u16 = 416;
+    pub(crate) const BLAST_MASK_LIST: u16 = 417;
+    pub(crate) const BLAST_DEF_LINE_SET: u16 = 418;
+    pub(crate) const BLAST_DEF_LINE: u16 = 419;
+    pub(crate) const BLAST4_ARCHIVE: u16 = 420;
+    pub(crate) const BLAST4_REQUEST: u16 = 421;
+    pub(crate) const BLAST4_REQUEST_BODY: u16 = 422;
+    pub(crate) const BLAST4_FINISH_PARAMS_REQUEST: u16 = 423;
+    pub(crate) const BLAST4_PARAMETERS: u16 = 424;
+    pub(crate) const BLAST4_PARAMETER: u16 = 425;
+    pub(crate) const BLAST4_VALUE: u16 = 426;
+    pub(crate) const BLAST4_CUTOFF: u16 = 427;
+    pub(crate) const BLAST4_STRAND_TYPE: u16 = 428;
+    pub(crate) const BLAST4_MASK: u16 = 435;
+    pub(crate) const BLAST4_FRAME_TYPE: u16 = 436;
+    pub(crate) const BLAST4_GET_SEARCH_RESULTS_REQUEST: u16 = 437;
+    pub(crate) const BLAST4_GET_SEQUENCES_REQUEST: u16 = 438;
+    pub(crate) const BLAST4_DATABASE: u16 = 439;
+    pub(crate) const BLAST4_RESIDUE_TYPE: u16 = 440;
+    pub(crate) const BLAST4_QUEUE_SEARCH_REQUEST: u16 = 441;
+    pub(crate) const BLAST4_QUERIES: u16 = 442;
+    pub(crate) const BLAST4_SUBJECT: u16 = 443;
+    pub(crate) const BLAST4_GET_REQUEST_INFO_REQUEST: u16 = 444;
+    pub(crate) const BLAST4_GET_SEQ_PARTS_REQUEST: u16 = 445;
+    pub(crate) const BLAST4_GET_PROTOCOL_INFO_REQUEST: u16 = 446;
+    pub(crate) const BLAST4_GET_SEARCH_INFO_REQUEST: u16 = 447;
+    pub(crate) const BLAST4_GET_DATABASES_EX_REQUEST: u16 = 448;
+    pub(crate) const BLAST4_GET_SEARCH_RESULTS_REPLY: u16 = 449;
+    pub(crate) const BLAST4_PHI_ALIGNMENTS: u16 = 450;
+    pub(crate) const BLAST4_KA_BLOCK: u16 = 452;
+    pub(crate) const BLAST4_SIMPLE_RESULTS: u16 = 454;
+    pub(crate) const BLAST4_ALIGNMENTS_FOR_QUERY: u16 = 455;
+    pub(crate) const BLAST4_SIMPLE_ALIGNMENT: u16 = 456;
+    pub(crate) const BLAST4_RANGE: u16 = 457;
+    pub(crate) const BLAST4_ERROR: u16 = 460;
+    pub(crate) const BLAST4_GET_SEARCH_STRATEGY_REPLY: u16 = 462;
 }
 
 /// Each member of a SEQUENCE and each variant of a CHOICE (`asn_types::M`: the type that has it,
@@ -288,7 +289,7 @@ pub(crate) mod member {
     pub(crate) mod pssmwithparameters {
         use crate::report::serial::asn_types::M;
         pub(crate) const PSSM: M = M { of: 0, at: 0, ty: 1 };
-        pub(crate) const PARAMS: M = M { of: 0, at: 1, ty: 401 };
+        pub(crate) const PARAMS: M = M { of: 0, at: 1, ty: 403 };
     }
 
     /// NCBI-ScoreMat Pssm (SEQUENCE, type 1).
@@ -301,8 +302,8 @@ pub(crate) mod member {
         pub(crate) const ROWLABELS: M = M { of: 1, at: 4, ty: 6 };
         pub(crate) const BYROW: M = M { of: 1, at: 5, ty: 2 };
         pub(crate) const QUERY: M = M { of: 1, at: 6, ty: 7 };
-        pub(crate) const INTERMEDIATEDATA: M = M { of: 1, at: 7, ty: 399 };
-        pub(crate) const FINALDATA: M = M { of: 1, at: 8, ty: 400 };
+        pub(crate) const INTERMEDIATEDATA: M = M { of: 1, at: 7, ty: 401 };
+        pub(crate) const FINALDATA: M = M { of: 1, at: 8, ty: 402 };
     }
 
     /// NCBI-General Object-id (CHOICE, type 3).
@@ -316,7 +317,7 @@ pub(crate) mod member {
     pub(crate) mod seq_entry {
         use crate::report::serial::asn_types::M;
         pub(crate) const SEQ: M = M { of: 7, at: 0, ty: 8 };
-        pub(crate) const SET: M = M { of: 7, at: 1, ty: 396 };
+        pub(crate) const SET: M = M { of: 7, at: 1, ty: 398 };
     }
 
     /// NCBI-Sequence Bioseq (SEQUENCE, type 8).
@@ -324,8 +325,8 @@ pub(crate) mod member {
         use crate::report::serial::asn_types::M;
         pub(crate) const ID: M = M { of: 8, at: 0, ty: 21 };
         pub(crate) const DESCR: M = M { of: 8, at: 1, ty: 22 };
-        pub(crate) const INST: M = M { of: 8, at: 2, ty: 212 };
-        pub(crate) const ANNOT: M = M { of: 8, at: 3, ty: 395 };
+        pub(crate) const INST: M = M { of: 8, at: 2, ty: 214 };
+        pub(crate) const ANNOT: M = M { of: 8, at: 3, ty: 397 };
     }
 
     /// NCBI-Seqloc Seq-id (CHOICE, type 9).
@@ -439,22 +440,22 @@ pub(crate) mod member {
         pub(crate) const COMMENT: M = M { of: 23, at: 6, ty: 5 };
         pub(crate) const NUM: M = M { of: 23, at: 7, ty: 41 };
         pub(crate) const MAPLOC: M = M { of: 23, at: 8, ty: 15 };
-        pub(crate) const PIR: M = M { of: 23, at: 9, ty: 112 };
-        pub(crate) const GENBANK: M = M { of: 23, at: 10, ty: 113 };
-        pub(crate) const PUB: M = M { of: 23, at: 11, ty: 114 };
+        pub(crate) const PIR: M = M { of: 23, at: 9, ty: 114 };
+        pub(crate) const GENBANK: M = M { of: 23, at: 10, ty: 115 };
+        pub(crate) const PUB: M = M { of: 23, at: 11, ty: 116 };
         pub(crate) const REGION: M = M { of: 23, at: 12, ty: 5 };
-        pub(crate) const USER: M = M { of: 23, at: 13, ty: 91 };
-        pub(crate) const SP: M = M { of: 23, at: 14, ty: 179 };
+        pub(crate) const USER: M = M { of: 23, at: 13, ty: 92 };
+        pub(crate) const SP: M = M { of: 23, at: 14, ty: 181 };
         pub(crate) const DBXREF: M = M { of: 23, at: 15, ty: 15 };
-        pub(crate) const EMBL: M = M { of: 23, at: 16, ty: 181 };
+        pub(crate) const EMBL: M = M { of: 23, at: 16, ty: 183 };
         pub(crate) const CREATE_DATE: M = M { of: 23, at: 17, ty: 19 };
         pub(crate) const UPDATE_DATE: M = M { of: 23, at: 18, ty: 19 };
-        pub(crate) const PRF: M = M { of: 23, at: 19, ty: 188 };
-        pub(crate) const PDB: M = M { of: 23, at: 20, ty: 190 };
-        pub(crate) const HET: M = M { of: 23, at: 21, ty: 192 };
-        pub(crate) const SOURCE: M = M { of: 23, at: 22, ty: 193 };
-        pub(crate) const MOLINFO: M = M { of: 23, at: 23, ty: 205 };
-        pub(crate) const MODELEV: M = M { of: 23, at: 24, ty: 209 };
+        pub(crate) const PRF: M = M { of: 23, at: 19, ty: 190 };
+        pub(crate) const PDB: M = M { of: 23, at: 20, ty: 192 };
+        pub(crate) const HET: M = M { of: 23, at: 21, ty: 194 };
+        pub(crate) const SOURCE: M = M { of: 23, at: 22, ty: 195 };
+        pub(crate) const MOLINFO: M = M { of: 23, at: 23, ty: 207 };
+        pub(crate) const MODELEV: M = M { of: 23, at: 24, ty: 211 };
     }
 
     /// NCBI-Organism Org-ref (SEQUENCE, type 28).
@@ -521,7 +522,7 @@ pub(crate) mod member {
         pub(crate) const CONT: M = M { of: 41, at: 0, ty: 42 };
         pub(crate) const ENUM: M = M { of: 41, at: 1, ty: 43 };
         pub(crate) const REF: M = M { of: 41, at: 2, ty: 45 };
-        pub(crate) const REAL: M = M { of: 41, at: 3, ty: 111 };
+        pub(crate) const REAL: M = M { of: 41, at: 3, ty: 113 };
     }
 
     /// NCBI-Sequence Num-cont (SEQUENCE, type 42).
@@ -552,21 +553,21 @@ pub(crate) mod member {
         pub(crate) const TYPE: M = M { of: 47, at: 0, ty: 48 };
         pub(crate) const DIM: M = M { of: 47, at: 1, ty: 4 };
         pub(crate) const SCORE: M = M { of: 47, at: 2, ty: 52 };
-        pub(crate) const SEGS: M = M { of: 47, at: 3, ty: 108 };
-        pub(crate) const BOUNDS: M = M { of: 47, at: 4, ty: 109 };
-        pub(crate) const ID: M = M { of: 47, at: 5, ty: 110 };
-        pub(crate) const EXT: M = M { of: 47, at: 6, ty: 98 };
+        pub(crate) const SEGS: M = M { of: 47, at: 3, ty: 110 };
+        pub(crate) const BOUNDS: M = M { of: 47, at: 4, ty: 111 };
+        pub(crate) const ID: M = M { of: 47, at: 5, ty: 112 };
+        pub(crate) const EXT: M = M { of: 47, at: 6, ty: 100 };
 
-        /// Seq-align.segs (CHOICE, type 108).
+        /// Seq-align.segs (CHOICE, type 110).
         pub(crate) mod segs {
             use crate::report::serial::asn_types::M;
-            pub(crate) const DENDIAG: M = M { of: 108, at: 0, ty: 58 };
-            pub(crate) const DENSEG: M = M { of: 108, at: 1, ty: 59 };
-            pub(crate) const STD: M = M { of: 108, at: 2, ty: 78 };
-            pub(crate) const PACKED: M = M { of: 108, at: 3, ty: 79 };
-            pub(crate) const DISC: M = M { of: 108, at: 4, ty: 81 };
-            pub(crate) const SPLICED: M = M { of: 108, at: 5, ty: 82 };
-            pub(crate) const SPARSE: M = M { of: 108, at: 6, ty: 103 };
+            pub(crate) const DENDIAG: M = M { of: 110, at: 0, ty: 58 };
+            pub(crate) const DENSEG: M = M { of: 110, at: 1, ty: 59 };
+            pub(crate) const STD: M = M { of: 110, at: 2, ty: 79 };
+            pub(crate) const PACKED: M = M { of: 110, at: 3, ty: 80 };
+            pub(crate) const DISC: M = M { of: 110, at: 4, ty: 82 };
+            pub(crate) const SPLICED: M = M { of: 110, at: 5, ty: 83 };
+            pub(crate) const SPARSE: M = M { of: 110, at: 6, ty: 105 };
         }
     }
 
@@ -601,1132 +602,1132 @@ pub(crate) mod member {
         pub(crate) const DIM: M = M { of: 59, at: 0, ty: 4 };
         pub(crate) const NUMSEG: M = M { of: 59, at: 1, ty: 4 };
         pub(crate) const IDS: M = M { of: 59, at: 2, ty: 54 };
-        pub(crate) const STARTS: M = M { of: 59, at: 3, ty: 60 };
+        pub(crate) const STARTS: M = M { of: 59, at: 3, ty: 61 };
         pub(crate) const LENS: M = M { of: 59, at: 4, ty: 55 };
         pub(crate) const STRANDS: M = M { of: 59, at: 5, ty: 57 };
-        pub(crate) const SCORES: M = M { of: 59, at: 6, ty: 61 };
+        pub(crate) const SCORES: M = M { of: 59, at: 6, ty: 62 };
     }
 
-    /// NCBI-Seqalign Std-seg (SEQUENCE, type 62).
+    /// NCBI-Seqalign Std-seg (SEQUENCE, type 63).
     pub(crate) mod std_seg {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DIM: M = M { of: 62, at: 0, ty: 4 };
-        pub(crate) const IDS: M = M { of: 62, at: 1, ty: 54 };
-        pub(crate) const LOC: M = M { of: 62, at: 2, ty: 77 };
-        pub(crate) const SCORES: M = M { of: 62, at: 3, ty: 52 };
+        pub(crate) const DIM: M = M { of: 63, at: 0, ty: 4 };
+        pub(crate) const IDS: M = M { of: 63, at: 1, ty: 54 };
+        pub(crate) const LOC: M = M { of: 63, at: 2, ty: 78 };
+        pub(crate) const SCORES: M = M { of: 63, at: 3, ty: 52 };
     }
 
-    /// NCBI-Seqloc Seq-loc (CHOICE, type 63).
+    /// NCBI-Seqloc Seq-loc (CHOICE, type 64).
     pub(crate) mod seq_loc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NULL: M = M { of: 63, at: 0, ty: 64 };
-        pub(crate) const EMPTY: M = M { of: 63, at: 1, ty: 9 };
-        pub(crate) const WHOLE: M = M { of: 63, at: 2, ty: 9 };
-        pub(crate) const INT: M = M { of: 63, at: 3, ty: 65 };
-        pub(crate) const PACKED_INT: M = M { of: 63, at: 4, ty: 70 };
-        pub(crate) const PNT: M = M { of: 63, at: 5, ty: 71 };
-        pub(crate) const PACKED_PNT: M = M { of: 63, at: 6, ty: 72 };
-        pub(crate) const MIX: M = M { of: 63, at: 7, ty: 73 };
-        pub(crate) const EQUIV: M = M { of: 63, at: 8, ty: 74 };
-        pub(crate) const BOND: M = M { of: 63, at: 9, ty: 75 };
-        pub(crate) const FEAT: M = M { of: 63, at: 10, ty: 76 };
+        pub(crate) const NULL: M = M { of: 64, at: 0, ty: 65 };
+        pub(crate) const EMPTY: M = M { of: 64, at: 1, ty: 9 };
+        pub(crate) const WHOLE: M = M { of: 64, at: 2, ty: 9 };
+        pub(crate) const INT: M = M { of: 64, at: 3, ty: 66 };
+        pub(crate) const PACKED_INT: M = M { of: 64, at: 4, ty: 71 };
+        pub(crate) const PNT: M = M { of: 64, at: 5, ty: 72 };
+        pub(crate) const PACKED_PNT: M = M { of: 64, at: 6, ty: 73 };
+        pub(crate) const MIX: M = M { of: 64, at: 7, ty: 74 };
+        pub(crate) const EQUIV: M = M { of: 64, at: 8, ty: 75 };
+        pub(crate) const BOND: M = M { of: 64, at: 9, ty: 76 };
+        pub(crate) const FEAT: M = M { of: 64, at: 10, ty: 77 };
     }
 
-    /// NCBI-Seqloc Seq-interval (SEQUENCE, type 65).
+    /// NCBI-Seqloc Seq-interval (SEQUENCE, type 66).
     pub(crate) mod seq_interval {
         use crate::report::serial::asn_types::M;
-        pub(crate) const FROM: M = M { of: 65, at: 0, ty: 44 };
-        pub(crate) const TO: M = M { of: 65, at: 1, ty: 44 };
-        pub(crate) const STRAND: M = M { of: 65, at: 2, ty: 56 };
-        pub(crate) const ID: M = M { of: 65, at: 3, ty: 9 };
-        pub(crate) const FUZZ_FROM: M = M { of: 65, at: 4, ty: 66 };
-        pub(crate) const FUZZ_TO: M = M { of: 65, at: 5, ty: 66 };
+        pub(crate) const FROM: M = M { of: 66, at: 0, ty: 44 };
+        pub(crate) const TO: M = M { of: 66, at: 1, ty: 44 };
+        pub(crate) const STRAND: M = M { of: 66, at: 2, ty: 56 };
+        pub(crate) const ID: M = M { of: 66, at: 3, ty: 9 };
+        pub(crate) const FUZZ_FROM: M = M { of: 66, at: 4, ty: 67 };
+        pub(crate) const FUZZ_TO: M = M { of: 66, at: 5, ty: 67 };
     }
 
-    /// NCBI-General Int-fuzz (CHOICE, type 66).
+    /// NCBI-General Int-fuzz (CHOICE, type 67).
     pub(crate) mod int_fuzz {
         use crate::report::serial::asn_types::M;
-        pub(crate) const P_M: M = M { of: 66, at: 0, ty: 44 };
-        pub(crate) const RANGE: M = M { of: 66, at: 1, ty: 67 };
-        pub(crate) const PCT: M = M { of: 66, at: 2, ty: 4 };
-        pub(crate) const LIM: M = M { of: 66, at: 3, ty: 68 };
-        pub(crate) const ALT: M = M { of: 66, at: 4, ty: 69 };
+        pub(crate) const P_M: M = M { of: 67, at: 0, ty: 44 };
+        pub(crate) const RANGE: M = M { of: 67, at: 1, ty: 68 };
+        pub(crate) const PCT: M = M { of: 67, at: 2, ty: 4 };
+        pub(crate) const LIM: M = M { of: 67, at: 3, ty: 69 };
+        pub(crate) const ALT: M = M { of: 67, at: 4, ty: 70 };
 
-        /// Int-fuzz.range (SEQUENCE, type 67).
+        /// Int-fuzz.range (SEQUENCE, type 68).
         pub(crate) mod range {
             use crate::report::serial::asn_types::M;
-            pub(crate) const MAX: M = M { of: 67, at: 0, ty: 44 };
-            pub(crate) const MIN: M = M { of: 67, at: 1, ty: 44 };
+            pub(crate) const MAX: M = M { of: 68, at: 0, ty: 44 };
+            pub(crate) const MIN: M = M { of: 68, at: 1, ty: 44 };
         }
     }
 
-    /// NCBI-Seqloc Seq-point (SEQUENCE, type 71).
+    /// NCBI-Seqloc Seq-point (SEQUENCE, type 72).
     pub(crate) mod seq_point {
         use crate::report::serial::asn_types::M;
-        pub(crate) const POINT: M = M { of: 71, at: 0, ty: 44 };
-        pub(crate) const STRAND: M = M { of: 71, at: 1, ty: 56 };
-        pub(crate) const ID: M = M { of: 71, at: 2, ty: 9 };
-        pub(crate) const FUZZ: M = M { of: 71, at: 3, ty: 66 };
+        pub(crate) const POINT: M = M { of: 72, at: 0, ty: 44 };
+        pub(crate) const STRAND: M = M { of: 72, at: 1, ty: 56 };
+        pub(crate) const ID: M = M { of: 72, at: 2, ty: 9 };
+        pub(crate) const FUZZ: M = M { of: 72, at: 3, ty: 67 };
     }
 
-    /// NCBI-Seqloc Packed-seqpnt (SEQUENCE, type 72).
+    /// NCBI-Seqloc Packed-seqpnt (SEQUENCE, type 73).
     pub(crate) mod packed_seqpnt {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STRAND: M = M { of: 72, at: 0, ty: 56 };
-        pub(crate) const ID: M = M { of: 72, at: 1, ty: 9 };
-        pub(crate) const FUZZ: M = M { of: 72, at: 2, ty: 66 };
-        pub(crate) const POINTS: M = M { of: 72, at: 3, ty: 55 };
+        pub(crate) const STRAND: M = M { of: 73, at: 0, ty: 56 };
+        pub(crate) const ID: M = M { of: 73, at: 1, ty: 9 };
+        pub(crate) const FUZZ: M = M { of: 73, at: 2, ty: 67 };
+        pub(crate) const POINTS: M = M { of: 73, at: 3, ty: 55 };
     }
 
-    /// NCBI-Seqloc Seq-bond (SEQUENCE, type 75).
+    /// NCBI-Seqloc Seq-bond (SEQUENCE, type 76).
     pub(crate) mod seq_bond {
         use crate::report::serial::asn_types::M;
-        pub(crate) const A: M = M { of: 75, at: 0, ty: 71 };
-        pub(crate) const B: M = M { of: 75, at: 1, ty: 71 };
+        pub(crate) const A: M = M { of: 76, at: 0, ty: 72 };
+        pub(crate) const B: M = M { of: 76, at: 1, ty: 72 };
     }
 
-    /// NCBI-Seqfeat Feat-id (CHOICE, type 76).
+    /// NCBI-Seqfeat Feat-id (CHOICE, type 77).
     pub(crate) mod feat_id {
         use crate::report::serial::asn_types::M;
-        pub(crate) const GIBB: M = M { of: 76, at: 0, ty: 4 };
-        pub(crate) const GIIM: M = M { of: 76, at: 1, ty: 10 };
-        pub(crate) const LOCAL: M = M { of: 76, at: 2, ty: 3 };
-        pub(crate) const GENERAL: M = M { of: 76, at: 3, ty: 15 };
+        pub(crate) const GIBB: M = M { of: 77, at: 0, ty: 4 };
+        pub(crate) const GIIM: M = M { of: 77, at: 1, ty: 10 };
+        pub(crate) const LOCAL: M = M { of: 77, at: 2, ty: 3 };
+        pub(crate) const GENERAL: M = M { of: 77, at: 3, ty: 15 };
     }
 
-    /// NCBI-Seqalign Packed-seg (SEQUENCE, type 79).
+    /// NCBI-Seqalign Packed-seg (SEQUENCE, type 80).
     pub(crate) mod packed_seg {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DIM: M = M { of: 79, at: 0, ty: 4 };
-        pub(crate) const NUMSEG: M = M { of: 79, at: 1, ty: 4 };
-        pub(crate) const IDS: M = M { of: 79, at: 2, ty: 54 };
-        pub(crate) const STARTS: M = M { of: 79, at: 3, ty: 55 };
-        pub(crate) const PRESENT: M = M { of: 79, at: 4, ty: 80 };
-        pub(crate) const LENS: M = M { of: 79, at: 5, ty: 55 };
-        pub(crate) const STRANDS: M = M { of: 79, at: 6, ty: 57 };
-        pub(crate) const SCORES: M = M { of: 79, at: 7, ty: 61 };
+        pub(crate) const DIM: M = M { of: 80, at: 0, ty: 4 };
+        pub(crate) const NUMSEG: M = M { of: 80, at: 1, ty: 4 };
+        pub(crate) const IDS: M = M { of: 80, at: 2, ty: 54 };
+        pub(crate) const STARTS: M = M { of: 80, at: 3, ty: 55 };
+        pub(crate) const PRESENT: M = M { of: 80, at: 4, ty: 81 };
+        pub(crate) const LENS: M = M { of: 80, at: 5, ty: 55 };
+        pub(crate) const STRANDS: M = M { of: 80, at: 6, ty: 57 };
+        pub(crate) const SCORES: M = M { of: 80, at: 7, ty: 62 };
     }
 
-    /// NCBI-Seqalign Spliced-seg (SEQUENCE, type 82).
+    /// NCBI-Seqalign Spliced-seg (SEQUENCE, type 83).
     pub(crate) mod spliced_seg {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PRODUCT_ID: M = M { of: 82, at: 0, ty: 9 };
-        pub(crate) const GENOMIC_ID: M = M { of: 82, at: 1, ty: 9 };
-        pub(crate) const PRODUCT_STRAND: M = M { of: 82, at: 2, ty: 56 };
-        pub(crate) const GENOMIC_STRAND: M = M { of: 82, at: 3, ty: 56 };
-        pub(crate) const PRODUCT_TYPE: M = M { of: 82, at: 4, ty: 83 };
-        pub(crate) const EXONS: M = M { of: 82, at: 5, ty: 100 };
-        pub(crate) const POLY_A: M = M { of: 82, at: 6, ty: 44 };
-        pub(crate) const PRODUCT_LENGTH: M = M { of: 82, at: 7, ty: 44 };
-        pub(crate) const MODIFIERS: M = M { of: 82, at: 8, ty: 102 };
+        pub(crate) const PRODUCT_ID: M = M { of: 83, at: 0, ty: 9 };
+        pub(crate) const GENOMIC_ID: M = M { of: 83, at: 1, ty: 9 };
+        pub(crate) const PRODUCT_STRAND: M = M { of: 83, at: 2, ty: 56 };
+        pub(crate) const GENOMIC_STRAND: M = M { of: 83, at: 3, ty: 56 };
+        pub(crate) const PRODUCT_TYPE: M = M { of: 83, at: 4, ty: 84 };
+        pub(crate) const EXONS: M = M { of: 83, at: 5, ty: 102 };
+        pub(crate) const POLY_A: M = M { of: 83, at: 6, ty: 44 };
+        pub(crate) const PRODUCT_LENGTH: M = M { of: 83, at: 7, ty: 44 };
+        pub(crate) const MODIFIERS: M = M { of: 83, at: 8, ty: 104 };
     }
 
-    /// NCBI-Seqalign Spliced-exon (SEQUENCE, type 84).
+    /// NCBI-Seqalign Spliced-exon (SEQUENCE, type 85).
     pub(crate) mod spliced_exon {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PRODUCT_START: M = M { of: 84, at: 0, ty: 85 };
-        pub(crate) const PRODUCT_END: M = M { of: 84, at: 1, ty: 85 };
-        pub(crate) const GENOMIC_START: M = M { of: 84, at: 2, ty: 44 };
-        pub(crate) const GENOMIC_END: M = M { of: 84, at: 3, ty: 44 };
-        pub(crate) const PRODUCT_ID: M = M { of: 84, at: 4, ty: 9 };
-        pub(crate) const GENOMIC_ID: M = M { of: 84, at: 5, ty: 9 };
-        pub(crate) const PRODUCT_STRAND: M = M { of: 84, at: 6, ty: 56 };
-        pub(crate) const GENOMIC_STRAND: M = M { of: 84, at: 7, ty: 56 };
-        pub(crate) const PARTS: M = M { of: 84, at: 8, ty: 88 };
-        pub(crate) const SCORES: M = M { of: 84, at: 9, ty: 89 };
-        pub(crate) const ACCEPTOR_BEFORE_EXON: M = M { of: 84, at: 10, ty: 90 };
-        pub(crate) const DONOR_AFTER_EXON: M = M { of: 84, at: 11, ty: 90 };
-        pub(crate) const PARTIAL: M = M { of: 84, at: 12, ty: 2 };
-        pub(crate) const EXT: M = M { of: 84, at: 13, ty: 98 };
+        pub(crate) const PRODUCT_START: M = M { of: 85, at: 0, ty: 86 };
+        pub(crate) const PRODUCT_END: M = M { of: 85, at: 1, ty: 86 };
+        pub(crate) const GENOMIC_START: M = M { of: 85, at: 2, ty: 44 };
+        pub(crate) const GENOMIC_END: M = M { of: 85, at: 3, ty: 44 };
+        pub(crate) const PRODUCT_ID: M = M { of: 85, at: 4, ty: 9 };
+        pub(crate) const GENOMIC_ID: M = M { of: 85, at: 5, ty: 9 };
+        pub(crate) const PRODUCT_STRAND: M = M { of: 85, at: 6, ty: 56 };
+        pub(crate) const GENOMIC_STRAND: M = M { of: 85, at: 7, ty: 56 };
+        pub(crate) const PARTS: M = M { of: 85, at: 8, ty: 89 };
+        pub(crate) const SCORES: M = M { of: 85, at: 9, ty: 90 };
+        pub(crate) const ACCEPTOR_BEFORE_EXON: M = M { of: 85, at: 10, ty: 91 };
+        pub(crate) const DONOR_AFTER_EXON: M = M { of: 85, at: 11, ty: 91 };
+        pub(crate) const PARTIAL: M = M { of: 85, at: 12, ty: 2 };
+        pub(crate) const EXT: M = M { of: 85, at: 13, ty: 100 };
     }
 
-    /// NCBI-Seqalign Product-pos (CHOICE, type 85).
+    /// NCBI-Seqalign Product-pos (CHOICE, type 86).
     pub(crate) mod product_pos {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NUCPOS: M = M { of: 85, at: 0, ty: 44 };
-        pub(crate) const PROTPOS: M = M { of: 85, at: 1, ty: 86 };
+        pub(crate) const NUCPOS: M = M { of: 86, at: 0, ty: 44 };
+        pub(crate) const PROTPOS: M = M { of: 86, at: 1, ty: 87 };
     }
 
-    /// NCBI-Seqalign Prot-pos (SEQUENCE, type 86).
+    /// NCBI-Seqalign Prot-pos (SEQUENCE, type 87).
     pub(crate) mod prot_pos {
         use crate::report::serial::asn_types::M;
-        pub(crate) const AMIN: M = M { of: 86, at: 0, ty: 44 };
-        pub(crate) const FRAME: M = M { of: 86, at: 1, ty: 44 };
+        pub(crate) const AMIN: M = M { of: 87, at: 0, ty: 44 };
+        pub(crate) const FRAME: M = M { of: 87, at: 1, ty: 44 };
     }
 
-    /// NCBI-Seqalign Spliced-exon-chunk (CHOICE, type 87).
+    /// NCBI-Seqalign Spliced-exon-chunk (CHOICE, type 88).
     pub(crate) mod spliced_exon_chunk {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MATCH: M = M { of: 87, at: 0, ty: 44 };
-        pub(crate) const MISMATCH: M = M { of: 87, at: 1, ty: 44 };
-        pub(crate) const DIAG: M = M { of: 87, at: 2, ty: 44 };
-        pub(crate) const PRODUCT_INS: M = M { of: 87, at: 3, ty: 44 };
-        pub(crate) const GENOMIC_INS: M = M { of: 87, at: 4, ty: 44 };
+        pub(crate) const MATCH: M = M { of: 88, at: 0, ty: 44 };
+        pub(crate) const MISMATCH: M = M { of: 88, at: 1, ty: 44 };
+        pub(crate) const DIAG: M = M { of: 88, at: 2, ty: 44 };
+        pub(crate) const PRODUCT_INS: M = M { of: 88, at: 3, ty: 44 };
+        pub(crate) const GENOMIC_INS: M = M { of: 88, at: 4, ty: 44 };
     }
 
-    /// NCBI-Seqalign Splice-site (SEQUENCE, type 90).
+    /// NCBI-Seqalign Splice-site (SEQUENCE, type 91).
     pub(crate) mod splice_site {
         use crate::report::serial::asn_types::M;
-        pub(crate) const BASES: M = M { of: 90, at: 0, ty: 5 };
+        pub(crate) const BASES: M = M { of: 91, at: 0, ty: 5 };
     }
 
-    /// NCBI-General User-object (SEQUENCE, type 91).
+    /// NCBI-General User-object (SEQUENCE, type 92).
     pub(crate) mod user_object {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CLASS: M = M { of: 91, at: 0, ty: 5 };
-        pub(crate) const TYPE: M = M { of: 91, at: 1, ty: 3 };
-        pub(crate) const DATA: M = M { of: 91, at: 2, ty: 97 };
+        pub(crate) const CLASS: M = M { of: 92, at: 0, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 92, at: 1, ty: 3 };
+        pub(crate) const DATA: M = M { of: 92, at: 2, ty: 99 };
     }
 
-    /// NCBI-General User-field (SEQUENCE, type 92).
+    /// NCBI-General User-field (SEQUENCE, type 93).
     pub(crate) mod user_field {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LABEL: M = M { of: 92, at: 0, ty: 3 };
-        pub(crate) const NUM: M = M { of: 92, at: 1, ty: 4 };
-        pub(crate) const DATA: M = M { of: 92, at: 2, ty: 99 };
+        pub(crate) const LABEL: M = M { of: 93, at: 0, ty: 3 };
+        pub(crate) const NUM: M = M { of: 93, at: 1, ty: 4 };
+        pub(crate) const DATA: M = M { of: 93, at: 2, ty: 101 };
 
-        /// User-field.data (CHOICE, type 99).
+        /// User-field.data (CHOICE, type 101).
         pub(crate) mod data {
             use crate::report::serial::asn_types::M;
-            pub(crate) const STR: M = M { of: 99, at: 0, ty: 93 };
-            pub(crate) const INT: M = M { of: 99, at: 1, ty: 4 };
-            pub(crate) const REAL: M = M { of: 99, at: 2, ty: 50 };
-            pub(crate) const BOOL: M = M { of: 99, at: 3, ty: 2 };
-            pub(crate) const OS: M = M { of: 99, at: 4, ty: 80 };
-            pub(crate) const OBJECT: M = M { of: 99, at: 5, ty: 91 };
-            pub(crate) const STRS: M = M { of: 99, at: 6, ty: 94 };
-            pub(crate) const INTS: M = M { of: 99, at: 7, ty: 60 };
-            pub(crate) const REALS: M = M { of: 99, at: 8, ty: 95 };
-            pub(crate) const OSS: M = M { of: 99, at: 9, ty: 96 };
-            pub(crate) const FIELDS: M = M { of: 99, at: 10, ty: 97 };
-            pub(crate) const OBJECTS: M = M { of: 99, at: 11, ty: 98 };
+            pub(crate) const STR: M = M { of: 101, at: 0, ty: 94 };
+            pub(crate) const INT: M = M { of: 101, at: 1, ty: 4 };
+            pub(crate) const REAL: M = M { of: 101, at: 2, ty: 50 };
+            pub(crate) const BOOL: M = M { of: 101, at: 3, ty: 2 };
+            pub(crate) const OS: M = M { of: 101, at: 4, ty: 81 };
+            pub(crate) const OBJECT: M = M { of: 101, at: 5, ty: 92 };
+            pub(crate) const STRS: M = M { of: 101, at: 6, ty: 95 };
+            pub(crate) const INTS: M = M { of: 101, at: 7, ty: 96 };
+            pub(crate) const REALS: M = M { of: 101, at: 8, ty: 97 };
+            pub(crate) const OSS: M = M { of: 101, at: 9, ty: 98 };
+            pub(crate) const FIELDS: M = M { of: 101, at: 10, ty: 99 };
+            pub(crate) const OBJECTS: M = M { of: 101, at: 11, ty: 100 };
         }
     }
 
-    /// NCBI-Seqalign Spliced-seg-modifier (CHOICE, type 101).
+    /// NCBI-Seqalign Spliced-seg-modifier (CHOICE, type 103).
     pub(crate) mod spliced_seg_modifier {
         use crate::report::serial::asn_types::M;
-        pub(crate) const START_CODON_FOUND: M = M { of: 101, at: 0, ty: 2 };
-        pub(crate) const STOP_CODON_FOUND: M = M { of: 101, at: 1, ty: 2 };
+        pub(crate) const START_CODON_FOUND: M = M { of: 103, at: 0, ty: 2 };
+        pub(crate) const STOP_CODON_FOUND: M = M { of: 103, at: 1, ty: 2 };
     }
 
-    /// NCBI-Seqalign Sparse-seg (SEQUENCE, type 103).
+    /// NCBI-Seqalign Sparse-seg (SEQUENCE, type 105).
     pub(crate) mod sparse_seg {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MASTER_ID: M = M { of: 103, at: 0, ty: 9 };
-        pub(crate) const ROWS: M = M { of: 103, at: 1, ty: 105 };
-        pub(crate) const ROW_SCORES: M = M { of: 103, at: 2, ty: 52 };
-        pub(crate) const EXT: M = M { of: 103, at: 3, ty: 107 };
+        pub(crate) const MASTER_ID: M = M { of: 105, at: 0, ty: 9 };
+        pub(crate) const ROWS: M = M { of: 105, at: 1, ty: 107 };
+        pub(crate) const ROW_SCORES: M = M { of: 105, at: 2, ty: 52 };
+        pub(crate) const EXT: M = M { of: 105, at: 3, ty: 109 };
     }
 
-    /// NCBI-Seqalign Sparse-align (SEQUENCE, type 104).
+    /// NCBI-Seqalign Sparse-align (SEQUENCE, type 106).
     pub(crate) mod sparse_align {
         use crate::report::serial::asn_types::M;
-        pub(crate) const FIRST_ID: M = M { of: 104, at: 0, ty: 9 };
-        pub(crate) const SECOND_ID: M = M { of: 104, at: 1, ty: 9 };
-        pub(crate) const NUMSEG: M = M { of: 104, at: 2, ty: 4 };
-        pub(crate) const FIRST_STARTS: M = M { of: 104, at: 3, ty: 60 };
-        pub(crate) const SECOND_STARTS: M = M { of: 104, at: 4, ty: 60 };
-        pub(crate) const LENS: M = M { of: 104, at: 5, ty: 55 };
-        pub(crate) const SECOND_STRANDS: M = M { of: 104, at: 6, ty: 57 };
-        pub(crate) const SEG_SCORES: M = M { of: 104, at: 7, ty: 52 };
+        pub(crate) const FIRST_ID: M = M { of: 106, at: 0, ty: 9 };
+        pub(crate) const SECOND_ID: M = M { of: 106, at: 1, ty: 9 };
+        pub(crate) const NUMSEG: M = M { of: 106, at: 2, ty: 4 };
+        pub(crate) const FIRST_STARTS: M = M { of: 106, at: 3, ty: 96 };
+        pub(crate) const SECOND_STARTS: M = M { of: 106, at: 4, ty: 96 };
+        pub(crate) const LENS: M = M { of: 106, at: 5, ty: 55 };
+        pub(crate) const SECOND_STRANDS: M = M { of: 106, at: 6, ty: 57 };
+        pub(crate) const SEG_SCORES: M = M { of: 106, at: 7, ty: 52 };
     }
 
-    /// NCBI-Seqalign Sparse-seg-ext (SEQUENCE, type 106).
+    /// NCBI-Seqalign Sparse-seg-ext (SEQUENCE, type 108).
     pub(crate) mod sparse_seg_ext {
         use crate::report::serial::asn_types::M;
-        pub(crate) const INDEX: M = M { of: 106, at: 0, ty: 4 };
+        pub(crate) const INDEX: M = M { of: 108, at: 0, ty: 4 };
     }
 
-    /// NCBI-Sequence Num-real (SEQUENCE, type 111).
+    /// NCBI-Sequence Num-real (SEQUENCE, type 113).
     pub(crate) mod num_real {
         use crate::report::serial::asn_types::M;
-        pub(crate) const A: M = M { of: 111, at: 0, ty: 50 };
-        pub(crate) const B: M = M { of: 111, at: 1, ty: 50 };
-        pub(crate) const UNITS: M = M { of: 111, at: 2, ty: 5 };
+        pub(crate) const A: M = M { of: 113, at: 0, ty: 50 };
+        pub(crate) const B: M = M { of: 113, at: 1, ty: 50 };
+        pub(crate) const UNITS: M = M { of: 113, at: 2, ty: 5 };
     }
 
-    /// PIR-General PIR-block (SEQUENCE, type 112).
+    /// PIR-General PIR-block (SEQUENCE, type 114).
     pub(crate) mod pir_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const HAD_PUNCT: M = M { of: 112, at: 0, ty: 2 };
-        pub(crate) const HOST: M = M { of: 112, at: 1, ty: 5 };
-        pub(crate) const SOURCE: M = M { of: 112, at: 2, ty: 5 };
-        pub(crate) const SUMMARY: M = M { of: 112, at: 3, ty: 5 };
-        pub(crate) const GENETIC: M = M { of: 112, at: 4, ty: 5 };
-        pub(crate) const INCLUDES: M = M { of: 112, at: 5, ty: 5 };
-        pub(crate) const PLACEMENT: M = M { of: 112, at: 6, ty: 5 };
-        pub(crate) const SUPERFAMILY: M = M { of: 112, at: 7, ty: 5 };
-        pub(crate) const KEYWORDS: M = M { of: 112, at: 8, ty: 6 };
-        pub(crate) const CROSS_REFERENCE: M = M { of: 112, at: 9, ty: 5 };
-        pub(crate) const DATE: M = M { of: 112, at: 10, ty: 5 };
-        pub(crate) const SEQ_RAW: M = M { of: 112, at: 11, ty: 5 };
-        pub(crate) const SEQREF: M = M { of: 112, at: 12, ty: 21 };
+        pub(crate) const HAD_PUNCT: M = M { of: 114, at: 0, ty: 2 };
+        pub(crate) const HOST: M = M { of: 114, at: 1, ty: 5 };
+        pub(crate) const SOURCE: M = M { of: 114, at: 2, ty: 5 };
+        pub(crate) const SUMMARY: M = M { of: 114, at: 3, ty: 5 };
+        pub(crate) const GENETIC: M = M { of: 114, at: 4, ty: 5 };
+        pub(crate) const INCLUDES: M = M { of: 114, at: 5, ty: 5 };
+        pub(crate) const PLACEMENT: M = M { of: 114, at: 6, ty: 5 };
+        pub(crate) const SUPERFAMILY: M = M { of: 114, at: 7, ty: 5 };
+        pub(crate) const KEYWORDS: M = M { of: 114, at: 8, ty: 6 };
+        pub(crate) const CROSS_REFERENCE: M = M { of: 114, at: 9, ty: 5 };
+        pub(crate) const DATE: M = M { of: 114, at: 10, ty: 5 };
+        pub(crate) const SEQ_RAW: M = M { of: 114, at: 11, ty: 5 };
+        pub(crate) const SEQREF: M = M { of: 114, at: 12, ty: 21 };
     }
 
-    /// GenBank-General GB-block (SEQUENCE, type 113).
+    /// GenBank-General GB-block (SEQUENCE, type 115).
     pub(crate) mod gb_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const EXTRA_ACCESSIONS: M = M { of: 113, at: 0, ty: 6 };
-        pub(crate) const SOURCE: M = M { of: 113, at: 1, ty: 5 };
-        pub(crate) const KEYWORDS: M = M { of: 113, at: 2, ty: 6 };
-        pub(crate) const ORIGIN: M = M { of: 113, at: 3, ty: 5 };
-        pub(crate) const DATE: M = M { of: 113, at: 4, ty: 5 };
-        pub(crate) const ENTRY_DATE: M = M { of: 113, at: 5, ty: 19 };
-        pub(crate) const DIV: M = M { of: 113, at: 6, ty: 5 };
-        pub(crate) const TAXONOMY: M = M { of: 113, at: 7, ty: 5 };
+        pub(crate) const EXTRA_ACCESSIONS: M = M { of: 115, at: 0, ty: 6 };
+        pub(crate) const SOURCE: M = M { of: 115, at: 1, ty: 5 };
+        pub(crate) const KEYWORDS: M = M { of: 115, at: 2, ty: 6 };
+        pub(crate) const ORIGIN: M = M { of: 115, at: 3, ty: 5 };
+        pub(crate) const DATE: M = M { of: 115, at: 4, ty: 5 };
+        pub(crate) const ENTRY_DATE: M = M { of: 115, at: 5, ty: 19 };
+        pub(crate) const DIV: M = M { of: 115, at: 6, ty: 5 };
+        pub(crate) const TAXONOMY: M = M { of: 115, at: 7, ty: 5 };
     }
 
-    /// NCBI-Sequence Pubdesc (SEQUENCE, type 114).
+    /// NCBI-Sequence Pubdesc (SEQUENCE, type 116).
     pub(crate) mod pubdesc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PUB: M = M { of: 114, at: 0, ty: 115 };
-        pub(crate) const NAME: M = M { of: 114, at: 1, ty: 5 };
-        pub(crate) const FIG: M = M { of: 114, at: 2, ty: 5 };
-        pub(crate) const NUM: M = M { of: 114, at: 3, ty: 41 };
-        pub(crate) const NUMEXC: M = M { of: 114, at: 4, ty: 2 };
-        pub(crate) const POLY_A: M = M { of: 114, at: 5, ty: 2 };
-        pub(crate) const MAPLOC: M = M { of: 114, at: 6, ty: 5 };
-        pub(crate) const SEQ_RAW: M = M { of: 114, at: 7, ty: 177 };
-        pub(crate) const ALIGN_GROUP: M = M { of: 114, at: 8, ty: 4 };
-        pub(crate) const COMMENT: M = M { of: 114, at: 9, ty: 5 };
-        pub(crate) const REFTYPE: M = M { of: 114, at: 10, ty: 178 };
+        pub(crate) const PUB: M = M { of: 116, at: 0, ty: 117 };
+        pub(crate) const NAME: M = M { of: 116, at: 1, ty: 5 };
+        pub(crate) const FIG: M = M { of: 116, at: 2, ty: 5 };
+        pub(crate) const NUM: M = M { of: 116, at: 3, ty: 41 };
+        pub(crate) const NUMEXC: M = M { of: 116, at: 4, ty: 2 };
+        pub(crate) const POLY_A: M = M { of: 116, at: 5, ty: 2 };
+        pub(crate) const MAPLOC: M = M { of: 116, at: 6, ty: 5 };
+        pub(crate) const SEQ_RAW: M = M { of: 116, at: 7, ty: 179 };
+        pub(crate) const ALIGN_GROUP: M = M { of: 116, at: 8, ty: 4 };
+        pub(crate) const COMMENT: M = M { of: 116, at: 9, ty: 5 };
+        pub(crate) const REFTYPE: M = M { of: 116, at: 10, ty: 180 };
     }
 
-    /// NCBI-Pub Pub (CHOICE, type 116).
+    /// NCBI-Pub Pub (CHOICE, type 118).
     pub(crate) mod r#pub {
         use crate::report::serial::asn_types::M;
-        pub(crate) const GEN: M = M { of: 116, at: 0, ty: 117 };
-        pub(crate) const SUB: M = M { of: 116, at: 1, ty: 131 };
-        pub(crate) const MEDLINE: M = M { of: 116, at: 2, ty: 140 };
-        pub(crate) const MUID: M = M { of: 116, at: 3, ty: 16 };
-        pub(crate) const ARTICLE: M = M { of: 116, at: 4, ty: 141 };
-        pub(crate) const JOURNAL: M = M { of: 116, at: 5, ty: 142 };
-        pub(crate) const BOOK: M = M { of: 116, at: 6, ty: 143 };
-        pub(crate) const PROC: M = M { of: 116, at: 7, ty: 144 };
-        pub(crate) const PATENT: M = M { of: 116, at: 8, ty: 172 };
-        pub(crate) const PAT_ID: M = M { of: 116, at: 9, ty: 13 };
-        pub(crate) const MAN: M = M { of: 116, at: 10, ty: 175 };
-        pub(crate) const EQUIV: M = M { of: 116, at: 11, ty: 115 };
-        pub(crate) const PMID: M = M { of: 116, at: 12, ty: 130 };
+        pub(crate) const GEN: M = M { of: 118, at: 0, ty: 119 };
+        pub(crate) const SUB: M = M { of: 118, at: 1, ty: 133 };
+        pub(crate) const MEDLINE: M = M { of: 118, at: 2, ty: 142 };
+        pub(crate) const MUID: M = M { of: 118, at: 3, ty: 16 };
+        pub(crate) const ARTICLE: M = M { of: 118, at: 4, ty: 143 };
+        pub(crate) const JOURNAL: M = M { of: 118, at: 5, ty: 144 };
+        pub(crate) const BOOK: M = M { of: 118, at: 6, ty: 145 };
+        pub(crate) const PROC: M = M { of: 118, at: 7, ty: 146 };
+        pub(crate) const PATENT: M = M { of: 118, at: 8, ty: 174 };
+        pub(crate) const PAT_ID: M = M { of: 118, at: 9, ty: 13 };
+        pub(crate) const MAN: M = M { of: 118, at: 10, ty: 177 };
+        pub(crate) const EQUIV: M = M { of: 118, at: 11, ty: 117 };
+        pub(crate) const PMID: M = M { of: 118, at: 12, ty: 132 };
     }
 
-    /// NCBI-Biblio Cit-gen (SEQUENCE, type 117).
+    /// NCBI-Biblio Cit-gen (SEQUENCE, type 119).
     pub(crate) mod cit_gen {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CIT: M = M { of: 117, at: 0, ty: 5 };
-        pub(crate) const AUTHORS: M = M { of: 117, at: 1, ty: 118 };
-        pub(crate) const MUID: M = M { of: 117, at: 2, ty: 16 };
-        pub(crate) const JOURNAL: M = M { of: 117, at: 3, ty: 128 };
-        pub(crate) const VOLUME: M = M { of: 117, at: 4, ty: 5 };
-        pub(crate) const ISSUE: M = M { of: 117, at: 5, ty: 5 };
-        pub(crate) const PAGES: M = M { of: 117, at: 6, ty: 5 };
-        pub(crate) const DATE: M = M { of: 117, at: 7, ty: 19 };
-        pub(crate) const SERIAL_NUMBER: M = M { of: 117, at: 8, ty: 4 };
-        pub(crate) const TITLE: M = M { of: 117, at: 9, ty: 5 };
-        pub(crate) const PMID: M = M { of: 117, at: 10, ty: 130 };
+        pub(crate) const CIT: M = M { of: 119, at: 0, ty: 5 };
+        pub(crate) const AUTHORS: M = M { of: 119, at: 1, ty: 120 };
+        pub(crate) const MUID: M = M { of: 119, at: 2, ty: 16 };
+        pub(crate) const JOURNAL: M = M { of: 119, at: 3, ty: 130 };
+        pub(crate) const VOLUME: M = M { of: 119, at: 4, ty: 5 };
+        pub(crate) const ISSUE: M = M { of: 119, at: 5, ty: 5 };
+        pub(crate) const PAGES: M = M { of: 119, at: 6, ty: 5 };
+        pub(crate) const DATE: M = M { of: 119, at: 7, ty: 19 };
+        pub(crate) const SERIAL_NUMBER: M = M { of: 119, at: 8, ty: 4 };
+        pub(crate) const TITLE: M = M { of: 119, at: 9, ty: 5 };
+        pub(crate) const PMID: M = M { of: 119, at: 10, ty: 132 };
     }
 
-    /// NCBI-Biblio Auth-list (SEQUENCE, type 118).
+    /// NCBI-Biblio Auth-list (SEQUENCE, type 120).
     pub(crate) mod auth_list {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAMES: M = M { of: 118, at: 0, ty: 127 };
-        pub(crate) const AFFIL: M = M { of: 118, at: 1, ty: 124 };
+        pub(crate) const NAMES: M = M { of: 120, at: 0, ty: 129 };
+        pub(crate) const AFFIL: M = M { of: 120, at: 1, ty: 126 };
 
-        /// Auth-list.names (CHOICE, type 127).
+        /// Auth-list.names (CHOICE, type 129).
         pub(crate) mod names {
             use crate::report::serial::asn_types::M;
-            pub(crate) const STD: M = M { of: 127, at: 0, ty: 126 };
-            pub(crate) const ML: M = M { of: 127, at: 1, ty: 6 };
-            pub(crate) const STR: M = M { of: 127, at: 2, ty: 6 };
+            pub(crate) const STD: M = M { of: 129, at: 0, ty: 128 };
+            pub(crate) const ML: M = M { of: 129, at: 1, ty: 6 };
+            pub(crate) const STR: M = M { of: 129, at: 2, ty: 6 };
         }
     }
 
-    /// NCBI-Biblio Author (SEQUENCE, type 119).
+    /// NCBI-Biblio Author (SEQUENCE, type 121).
     pub(crate) mod author {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 119, at: 0, ty: 120 };
-        pub(crate) const LEVEL: M = M { of: 119, at: 1, ty: 122 };
-        pub(crate) const ROLE: M = M { of: 119, at: 2, ty: 123 };
-        pub(crate) const AFFIL: M = M { of: 119, at: 3, ty: 124 };
-        pub(crate) const IS_CORR: M = M { of: 119, at: 4, ty: 2 };
+        pub(crate) const NAME: M = M { of: 121, at: 0, ty: 122 };
+        pub(crate) const LEVEL: M = M { of: 121, at: 1, ty: 124 };
+        pub(crate) const ROLE: M = M { of: 121, at: 2, ty: 125 };
+        pub(crate) const AFFIL: M = M { of: 121, at: 3, ty: 126 };
+        pub(crate) const IS_CORR: M = M { of: 121, at: 4, ty: 2 };
     }
 
-    /// NCBI-General Person-id (CHOICE, type 120).
+    /// NCBI-General Person-id (CHOICE, type 122).
     pub(crate) mod person_id {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DBTAG: M = M { of: 120, at: 0, ty: 15 };
-        pub(crate) const NAME: M = M { of: 120, at: 1, ty: 121 };
-        pub(crate) const ML: M = M { of: 120, at: 2, ty: 5 };
-        pub(crate) const STR: M = M { of: 120, at: 3, ty: 5 };
-        pub(crate) const CONSORTIUM: M = M { of: 120, at: 4, ty: 5 };
+        pub(crate) const DBTAG: M = M { of: 122, at: 0, ty: 15 };
+        pub(crate) const NAME: M = M { of: 122, at: 1, ty: 123 };
+        pub(crate) const ML: M = M { of: 122, at: 2, ty: 5 };
+        pub(crate) const STR: M = M { of: 122, at: 3, ty: 5 };
+        pub(crate) const CONSORTIUM: M = M { of: 122, at: 4, ty: 5 };
     }
 
-    /// NCBI-General Name-std (SEQUENCE, type 121).
+    /// NCBI-General Name-std (SEQUENCE, type 123).
     pub(crate) mod name_std {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LAST: M = M { of: 121, at: 0, ty: 5 };
-        pub(crate) const FIRST: M = M { of: 121, at: 1, ty: 5 };
-        pub(crate) const MIDDLE: M = M { of: 121, at: 2, ty: 5 };
-        pub(crate) const FULL: M = M { of: 121, at: 3, ty: 5 };
-        pub(crate) const INITIALS: M = M { of: 121, at: 4, ty: 5 };
-        pub(crate) const SUFFIX: M = M { of: 121, at: 5, ty: 5 };
-        pub(crate) const TITLE: M = M { of: 121, at: 6, ty: 5 };
+        pub(crate) const LAST: M = M { of: 123, at: 0, ty: 5 };
+        pub(crate) const FIRST: M = M { of: 123, at: 1, ty: 5 };
+        pub(crate) const MIDDLE: M = M { of: 123, at: 2, ty: 5 };
+        pub(crate) const FULL: M = M { of: 123, at: 3, ty: 5 };
+        pub(crate) const INITIALS: M = M { of: 123, at: 4, ty: 5 };
+        pub(crate) const SUFFIX: M = M { of: 123, at: 5, ty: 5 };
+        pub(crate) const TITLE: M = M { of: 123, at: 6, ty: 5 };
     }
 
-    /// NCBI-Biblio Affil (CHOICE, type 124).
+    /// NCBI-Biblio Affil (CHOICE, type 126).
     pub(crate) mod affil {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STR: M = M { of: 124, at: 0, ty: 5 };
-        pub(crate) const STD: M = M { of: 124, at: 1, ty: 125 };
+        pub(crate) const STR: M = M { of: 126, at: 0, ty: 5 };
+        pub(crate) const STD: M = M { of: 126, at: 1, ty: 127 };
 
-        /// Affil.std (SEQUENCE, type 125).
+        /// Affil.std (SEQUENCE, type 127).
         pub(crate) mod std {
             use crate::report::serial::asn_types::M;
-            pub(crate) const AFFIL: M = M { of: 125, at: 0, ty: 5 };
-            pub(crate) const DIV: M = M { of: 125, at: 1, ty: 5 };
-            pub(crate) const CITY: M = M { of: 125, at: 2, ty: 5 };
-            pub(crate) const SUB: M = M { of: 125, at: 3, ty: 5 };
-            pub(crate) const COUNTRY: M = M { of: 125, at: 4, ty: 5 };
-            pub(crate) const STREET: M = M { of: 125, at: 5, ty: 5 };
-            pub(crate) const EMAIL: M = M { of: 125, at: 6, ty: 5 };
-            pub(crate) const FAX: M = M { of: 125, at: 7, ty: 5 };
-            pub(crate) const PHONE: M = M { of: 125, at: 8, ty: 5 };
-            pub(crate) const POSTAL_CODE: M = M { of: 125, at: 9, ty: 5 };
+            pub(crate) const AFFIL: M = M { of: 127, at: 0, ty: 5 };
+            pub(crate) const DIV: M = M { of: 127, at: 1, ty: 5 };
+            pub(crate) const CITY: M = M { of: 127, at: 2, ty: 5 };
+            pub(crate) const SUB: M = M { of: 127, at: 3, ty: 5 };
+            pub(crate) const COUNTRY: M = M { of: 127, at: 4, ty: 5 };
+            pub(crate) const STREET: M = M { of: 127, at: 5, ty: 5 };
+            pub(crate) const EMAIL: M = M { of: 127, at: 6, ty: 5 };
+            pub(crate) const FAX: M = M { of: 127, at: 7, ty: 5 };
+            pub(crate) const PHONE: M = M { of: 127, at: 8, ty: 5 };
+            pub(crate) const POSTAL_CODE: M = M { of: 127, at: 9, ty: 5 };
         }
     }
 
     /// The anonymous types used in `title`.
     pub(crate) mod title {
 
-        /// Title.E (CHOICE, type 129).
+        /// Title.E (CHOICE, type 131).
         pub(crate) mod e {
             use crate::report::serial::asn_types::M;
-            pub(crate) const NAME: M = M { of: 129, at: 0, ty: 5 };
-            pub(crate) const TSUB: M = M { of: 129, at: 1, ty: 5 };
-            pub(crate) const TRANS: M = M { of: 129, at: 2, ty: 5 };
-            pub(crate) const JTA: M = M { of: 129, at: 3, ty: 5 };
-            pub(crate) const ISO_JTA: M = M { of: 129, at: 4, ty: 5 };
-            pub(crate) const ML_JTA: M = M { of: 129, at: 5, ty: 5 };
-            pub(crate) const CODEN: M = M { of: 129, at: 6, ty: 5 };
-            pub(crate) const ISSN: M = M { of: 129, at: 7, ty: 5 };
-            pub(crate) const ABR: M = M { of: 129, at: 8, ty: 5 };
-            pub(crate) const ISBN: M = M { of: 129, at: 9, ty: 5 };
+            pub(crate) const NAME: M = M { of: 131, at: 0, ty: 5 };
+            pub(crate) const TSUB: M = M { of: 131, at: 1, ty: 5 };
+            pub(crate) const TRANS: M = M { of: 131, at: 2, ty: 5 };
+            pub(crate) const JTA: M = M { of: 131, at: 3, ty: 5 };
+            pub(crate) const ISO_JTA: M = M { of: 131, at: 4, ty: 5 };
+            pub(crate) const ML_JTA: M = M { of: 131, at: 5, ty: 5 };
+            pub(crate) const CODEN: M = M { of: 131, at: 6, ty: 5 };
+            pub(crate) const ISSN: M = M { of: 131, at: 7, ty: 5 };
+            pub(crate) const ABR: M = M { of: 131, at: 8, ty: 5 };
+            pub(crate) const ISBN: M = M { of: 131, at: 9, ty: 5 };
         }
     }
 
-    /// NCBI-Biblio Cit-sub (SEQUENCE, type 131).
+    /// NCBI-Biblio Cit-sub (SEQUENCE, type 133).
     pub(crate) mod cit_sub {
         use crate::report::serial::asn_types::M;
-        pub(crate) const AUTHORS: M = M { of: 131, at: 0, ty: 118 };
-        pub(crate) const IMP: M = M { of: 131, at: 1, ty: 132 };
-        pub(crate) const MEDIUM: M = M { of: 131, at: 2, ty: 139 };
-        pub(crate) const DATE: M = M { of: 131, at: 3, ty: 19 };
-        pub(crate) const DESCR: M = M { of: 131, at: 4, ty: 5 };
+        pub(crate) const AUTHORS: M = M { of: 133, at: 0, ty: 120 };
+        pub(crate) const IMP: M = M { of: 133, at: 1, ty: 134 };
+        pub(crate) const MEDIUM: M = M { of: 133, at: 2, ty: 141 };
+        pub(crate) const DATE: M = M { of: 133, at: 3, ty: 19 };
+        pub(crate) const DESCR: M = M { of: 133, at: 4, ty: 5 };
     }
 
-    /// NCBI-Biblio Imprint (SEQUENCE, type 132).
+    /// NCBI-Biblio Imprint (SEQUENCE, type 134).
     pub(crate) mod imprint {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATE: M = M { of: 132, at: 0, ty: 19 };
-        pub(crate) const VOLUME: M = M { of: 132, at: 1, ty: 5 };
-        pub(crate) const ISSUE: M = M { of: 132, at: 2, ty: 5 };
-        pub(crate) const PAGES: M = M { of: 132, at: 3, ty: 5 };
-        pub(crate) const SECTION: M = M { of: 132, at: 4, ty: 5 };
-        pub(crate) const PUB: M = M { of: 132, at: 5, ty: 124 };
-        pub(crate) const CPRT: M = M { of: 132, at: 6, ty: 19 };
-        pub(crate) const PART_SUP: M = M { of: 132, at: 7, ty: 5 };
-        pub(crate) const LANGUAGE: M = M { of: 132, at: 8, ty: 5 };
-        pub(crate) const PREPUB: M = M { of: 132, at: 9, ty: 133 };
-        pub(crate) const PART_SUPI: M = M { of: 132, at: 10, ty: 5 };
-        pub(crate) const RETRACT: M = M { of: 132, at: 11, ty: 134 };
-        pub(crate) const PUBSTATUS: M = M { of: 132, at: 12, ty: 136 };
-        pub(crate) const HISTORY: M = M { of: 132, at: 13, ty: 137 };
+        pub(crate) const DATE: M = M { of: 134, at: 0, ty: 19 };
+        pub(crate) const VOLUME: M = M { of: 134, at: 1, ty: 5 };
+        pub(crate) const ISSUE: M = M { of: 134, at: 2, ty: 5 };
+        pub(crate) const PAGES: M = M { of: 134, at: 3, ty: 5 };
+        pub(crate) const SECTION: M = M { of: 134, at: 4, ty: 5 };
+        pub(crate) const PUB: M = M { of: 134, at: 5, ty: 126 };
+        pub(crate) const CPRT: M = M { of: 134, at: 6, ty: 19 };
+        pub(crate) const PART_SUP: M = M { of: 134, at: 7, ty: 5 };
+        pub(crate) const LANGUAGE: M = M { of: 134, at: 8, ty: 5 };
+        pub(crate) const PREPUB: M = M { of: 134, at: 9, ty: 135 };
+        pub(crate) const PART_SUPI: M = M { of: 134, at: 10, ty: 5 };
+        pub(crate) const RETRACT: M = M { of: 134, at: 11, ty: 136 };
+        pub(crate) const PUBSTATUS: M = M { of: 134, at: 12, ty: 138 };
+        pub(crate) const HISTORY: M = M { of: 134, at: 13, ty: 139 };
     }
 
-    /// NCBI-Biblio CitRetract (SEQUENCE, type 134).
+    /// NCBI-Biblio CitRetract (SEQUENCE, type 136).
     pub(crate) mod citretract {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 134, at: 0, ty: 135 };
-        pub(crate) const EXP: M = M { of: 134, at: 1, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 136, at: 0, ty: 137 };
+        pub(crate) const EXP: M = M { of: 136, at: 1, ty: 5 };
     }
 
-    /// NCBI-Biblio PubStatusDate (SEQUENCE, type 138).
+    /// NCBI-Biblio PubStatusDate (SEQUENCE, type 140).
     pub(crate) mod pubstatusdate {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PUBSTATUS: M = M { of: 138, at: 0, ty: 136 };
-        pub(crate) const DATE: M = M { of: 138, at: 1, ty: 19 };
+        pub(crate) const PUBSTATUS: M = M { of: 140, at: 0, ty: 138 };
+        pub(crate) const DATE: M = M { of: 140, at: 1, ty: 19 };
     }
 
-    /// NCBI-Medline Medline-entry (SEQUENCE, type 140).
+    /// NCBI-Medline Medline-entry (SEQUENCE, type 142).
     pub(crate) mod medline_entry {
         use crate::report::serial::asn_types::M;
-        pub(crate) const UID: M = M { of: 140, at: 0, ty: 16 };
-        pub(crate) const EM: M = M { of: 140, at: 1, ty: 19 };
-        pub(crate) const CIT: M = M { of: 140, at: 2, ty: 141 };
-        pub(crate) const ABSTRACT: M = M { of: 140, at: 3, ty: 5 };
-        pub(crate) const MESH: M = M { of: 140, at: 4, ty: 158 };
-        pub(crate) const SUBSTANCE: M = M { of: 140, at: 5, ty: 161 };
-        pub(crate) const XREF: M = M { of: 140, at: 6, ty: 164 };
-        pub(crate) const IDNUM: M = M { of: 140, at: 7, ty: 29 };
-        pub(crate) const GENE: M = M { of: 140, at: 8, ty: 29 };
-        pub(crate) const PMID: M = M { of: 140, at: 9, ty: 130 };
-        pub(crate) const PUB_TYPE: M = M { of: 140, at: 10, ty: 29 };
-        pub(crate) const MLFIELD: M = M { of: 140, at: 11, ty: 170 };
-        pub(crate) const STATUS: M = M { of: 140, at: 12, ty: 171 };
+        pub(crate) const UID: M = M { of: 142, at: 0, ty: 16 };
+        pub(crate) const EM: M = M { of: 142, at: 1, ty: 19 };
+        pub(crate) const CIT: M = M { of: 142, at: 2, ty: 143 };
+        pub(crate) const ABSTRACT: M = M { of: 142, at: 3, ty: 5 };
+        pub(crate) const MESH: M = M { of: 142, at: 4, ty: 160 };
+        pub(crate) const SUBSTANCE: M = M { of: 142, at: 5, ty: 163 };
+        pub(crate) const XREF: M = M { of: 142, at: 6, ty: 166 };
+        pub(crate) const IDNUM: M = M { of: 142, at: 7, ty: 29 };
+        pub(crate) const GENE: M = M { of: 142, at: 8, ty: 29 };
+        pub(crate) const PMID: M = M { of: 142, at: 9, ty: 132 };
+        pub(crate) const PUB_TYPE: M = M { of: 142, at: 10, ty: 29 };
+        pub(crate) const MLFIELD: M = M { of: 142, at: 11, ty: 172 };
+        pub(crate) const STATUS: M = M { of: 142, at: 12, ty: 173 };
     }
 
-    /// NCBI-Biblio Cit-art (SEQUENCE, type 141).
+    /// NCBI-Biblio Cit-art (SEQUENCE, type 143).
     pub(crate) mod cit_art {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 141, at: 0, ty: 128 };
-        pub(crate) const AUTHORS: M = M { of: 141, at: 1, ty: 118 };
-        pub(crate) const FROM: M = M { of: 141, at: 2, ty: 146 };
-        pub(crate) const IDS: M = M { of: 141, at: 3, ty: 147 };
+        pub(crate) const TITLE: M = M { of: 143, at: 0, ty: 130 };
+        pub(crate) const AUTHORS: M = M { of: 143, at: 1, ty: 120 };
+        pub(crate) const FROM: M = M { of: 143, at: 2, ty: 148 };
+        pub(crate) const IDS: M = M { of: 143, at: 3, ty: 149 };
 
-        /// Cit-art.from (CHOICE, type 146).
+        /// Cit-art.from (CHOICE, type 148).
         pub(crate) mod from {
             use crate::report::serial::asn_types::M;
-            pub(crate) const JOURNAL: M = M { of: 146, at: 0, ty: 142 };
-            pub(crate) const BOOK: M = M { of: 146, at: 1, ty: 143 };
-            pub(crate) const PROC: M = M { of: 146, at: 2, ty: 144 };
+            pub(crate) const JOURNAL: M = M { of: 148, at: 0, ty: 144 };
+            pub(crate) const BOOK: M = M { of: 148, at: 1, ty: 145 };
+            pub(crate) const PROC: M = M { of: 148, at: 2, ty: 146 };
         }
     }
 
-    /// NCBI-Biblio Cit-jour (SEQUENCE, type 142).
+    /// NCBI-Biblio Cit-jour (SEQUENCE, type 144).
     pub(crate) mod cit_jour {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 142, at: 0, ty: 128 };
-        pub(crate) const IMP: M = M { of: 142, at: 1, ty: 132 };
+        pub(crate) const TITLE: M = M { of: 144, at: 0, ty: 130 };
+        pub(crate) const IMP: M = M { of: 144, at: 1, ty: 134 };
     }
 
-    /// NCBI-Biblio Cit-book (SEQUENCE, type 143).
+    /// NCBI-Biblio Cit-book (SEQUENCE, type 145).
     pub(crate) mod cit_book {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 143, at: 0, ty: 128 };
-        pub(crate) const COLL: M = M { of: 143, at: 1, ty: 128 };
-        pub(crate) const AUTHORS: M = M { of: 143, at: 2, ty: 118 };
-        pub(crate) const IMP: M = M { of: 143, at: 3, ty: 132 };
+        pub(crate) const TITLE: M = M { of: 145, at: 0, ty: 130 };
+        pub(crate) const COLL: M = M { of: 145, at: 1, ty: 130 };
+        pub(crate) const AUTHORS: M = M { of: 145, at: 2, ty: 120 };
+        pub(crate) const IMP: M = M { of: 145, at: 3, ty: 134 };
     }
 
-    /// NCBI-Biblio Cit-proc (SEQUENCE, type 144).
+    /// NCBI-Biblio Cit-proc (SEQUENCE, type 146).
     pub(crate) mod cit_proc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const BOOK: M = M { of: 144, at: 0, ty: 143 };
-        pub(crate) const MEET: M = M { of: 144, at: 1, ty: 145 };
+        pub(crate) const BOOK: M = M { of: 146, at: 0, ty: 145 };
+        pub(crate) const MEET: M = M { of: 146, at: 1, ty: 147 };
     }
 
-    /// NCBI-Biblio Meeting (SEQUENCE, type 145).
+    /// NCBI-Biblio Meeting (SEQUENCE, type 147).
     pub(crate) mod meeting {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NUMBER: M = M { of: 145, at: 0, ty: 5 };
-        pub(crate) const DATE: M = M { of: 145, at: 1, ty: 19 };
-        pub(crate) const PLACE: M = M { of: 145, at: 2, ty: 124 };
+        pub(crate) const NUMBER: M = M { of: 147, at: 0, ty: 5 };
+        pub(crate) const DATE: M = M { of: 147, at: 1, ty: 19 };
+        pub(crate) const PLACE: M = M { of: 147, at: 2, ty: 126 };
     }
 
-    /// NCBI-Biblio ArticleId (CHOICE, type 148).
+    /// NCBI-Biblio ArticleId (CHOICE, type 150).
     pub(crate) mod articleid {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PUBMED: M = M { of: 148, at: 0, ty: 130 };
-        pub(crate) const MEDLINE: M = M { of: 148, at: 1, ty: 149 };
-        pub(crate) const DOI: M = M { of: 148, at: 2, ty: 150 };
-        pub(crate) const PII: M = M { of: 148, at: 3, ty: 151 };
-        pub(crate) const PMCID: M = M { of: 148, at: 4, ty: 152 };
-        pub(crate) const PMCPID: M = M { of: 148, at: 5, ty: 153 };
-        pub(crate) const PMPID: M = M { of: 148, at: 6, ty: 154 };
-        pub(crate) const OTHER: M = M { of: 148, at: 7, ty: 15 };
+        pub(crate) const PUBMED: M = M { of: 150, at: 0, ty: 132 };
+        pub(crate) const MEDLINE: M = M { of: 150, at: 1, ty: 151 };
+        pub(crate) const DOI: M = M { of: 150, at: 2, ty: 152 };
+        pub(crate) const PII: M = M { of: 150, at: 3, ty: 153 };
+        pub(crate) const PMCID: M = M { of: 150, at: 4, ty: 154 };
+        pub(crate) const PMCPID: M = M { of: 150, at: 5, ty: 155 };
+        pub(crate) const PMPID: M = M { of: 150, at: 6, ty: 156 };
+        pub(crate) const OTHER: M = M { of: 150, at: 7, ty: 15 };
     }
 
-    /// NCBI-Medline Medline-mesh (SEQUENCE, type 155).
+    /// NCBI-Medline Medline-mesh (SEQUENCE, type 157).
     pub(crate) mod medline_mesh {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MP: M = M { of: 155, at: 0, ty: 2 };
-        pub(crate) const TERM: M = M { of: 155, at: 1, ty: 5 };
-        pub(crate) const QUAL: M = M { of: 155, at: 2, ty: 157 };
+        pub(crate) const MP: M = M { of: 157, at: 0, ty: 2 };
+        pub(crate) const TERM: M = M { of: 157, at: 1, ty: 5 };
+        pub(crate) const QUAL: M = M { of: 157, at: 2, ty: 159 };
     }
 
-    /// NCBI-Medline Medline-qual (SEQUENCE, type 156).
+    /// NCBI-Medline Medline-qual (SEQUENCE, type 158).
     pub(crate) mod medline_qual {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MP: M = M { of: 156, at: 0, ty: 2 };
-        pub(crate) const SUBH: M = M { of: 156, at: 1, ty: 5 };
+        pub(crate) const MP: M = M { of: 158, at: 0, ty: 2 };
+        pub(crate) const SUBH: M = M { of: 158, at: 1, ty: 5 };
     }
 
-    /// NCBI-Medline Medline-rn (SEQUENCE, type 159).
+    /// NCBI-Medline Medline-rn (SEQUENCE, type 161).
     pub(crate) mod medline_rn {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 159, at: 0, ty: 160 };
-        pub(crate) const CIT: M = M { of: 159, at: 1, ty: 5 };
-        pub(crate) const NAME: M = M { of: 159, at: 2, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 161, at: 0, ty: 162 };
+        pub(crate) const CIT: M = M { of: 161, at: 1, ty: 5 };
+        pub(crate) const NAME: M = M { of: 161, at: 2, ty: 5 };
     }
 
-    /// NCBI-Medline Medline-si (SEQUENCE, type 162).
+    /// NCBI-Medline Medline-si (SEQUENCE, type 164).
     pub(crate) mod medline_si {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 162, at: 0, ty: 163 };
-        pub(crate) const CIT: M = M { of: 162, at: 1, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 164, at: 0, ty: 165 };
+        pub(crate) const CIT: M = M { of: 164, at: 1, ty: 5 };
     }
 
-    /// NCBI-Medline Medline-field (SEQUENCE, type 165).
+    /// NCBI-Medline Medline-field (SEQUENCE, type 167).
     pub(crate) mod medline_field {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 165, at: 0, ty: 166 };
-        pub(crate) const STR: M = M { of: 165, at: 1, ty: 5 };
-        pub(crate) const IDS: M = M { of: 165, at: 2, ty: 169 };
+        pub(crate) const TYPE: M = M { of: 167, at: 0, ty: 168 };
+        pub(crate) const STR: M = M { of: 167, at: 1, ty: 5 };
+        pub(crate) const IDS: M = M { of: 167, at: 2, ty: 171 };
     }
 
-    /// NCBI-Medline DocRef (SEQUENCE, type 167).
+    /// NCBI-Medline DocRef (SEQUENCE, type 169).
     pub(crate) mod docref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 167, at: 0, ty: 168 };
-        pub(crate) const UID: M = M { of: 167, at: 1, ty: 16 };
+        pub(crate) const TYPE: M = M { of: 169, at: 0, ty: 170 };
+        pub(crate) const UID: M = M { of: 169, at: 1, ty: 16 };
     }
 
-    /// NCBI-Biblio Cit-pat (SEQUENCE, type 172).
+    /// NCBI-Biblio Cit-pat (SEQUENCE, type 174).
     pub(crate) mod cit_pat {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 172, at: 0, ty: 5 };
-        pub(crate) const AUTHORS: M = M { of: 172, at: 1, ty: 118 };
-        pub(crate) const COUNTRY: M = M { of: 172, at: 2, ty: 5 };
-        pub(crate) const DOC_TYPE: M = M { of: 172, at: 3, ty: 5 };
-        pub(crate) const NUMBER: M = M { of: 172, at: 4, ty: 5 };
-        pub(crate) const DATE_ISSUE: M = M { of: 172, at: 5, ty: 19 };
-        pub(crate) const CLASS: M = M { of: 172, at: 6, ty: 6 };
-        pub(crate) const APP_NUMBER: M = M { of: 172, at: 7, ty: 5 };
-        pub(crate) const APP_DATE: M = M { of: 172, at: 8, ty: 19 };
-        pub(crate) const APPLICANTS: M = M { of: 172, at: 9, ty: 118 };
-        pub(crate) const ASSIGNEES: M = M { of: 172, at: 10, ty: 118 };
-        pub(crate) const PRIORITY: M = M { of: 172, at: 11, ty: 174 };
-        pub(crate) const ABSTRACT: M = M { of: 172, at: 12, ty: 5 };
+        pub(crate) const TITLE: M = M { of: 174, at: 0, ty: 5 };
+        pub(crate) const AUTHORS: M = M { of: 174, at: 1, ty: 120 };
+        pub(crate) const COUNTRY: M = M { of: 174, at: 2, ty: 5 };
+        pub(crate) const DOC_TYPE: M = M { of: 174, at: 3, ty: 5 };
+        pub(crate) const NUMBER: M = M { of: 174, at: 4, ty: 5 };
+        pub(crate) const DATE_ISSUE: M = M { of: 174, at: 5, ty: 19 };
+        pub(crate) const CLASS: M = M { of: 174, at: 6, ty: 6 };
+        pub(crate) const APP_NUMBER: M = M { of: 174, at: 7, ty: 5 };
+        pub(crate) const APP_DATE: M = M { of: 174, at: 8, ty: 19 };
+        pub(crate) const APPLICANTS: M = M { of: 174, at: 9, ty: 120 };
+        pub(crate) const ASSIGNEES: M = M { of: 174, at: 10, ty: 120 };
+        pub(crate) const PRIORITY: M = M { of: 174, at: 11, ty: 176 };
+        pub(crate) const ABSTRACT: M = M { of: 174, at: 12, ty: 5 };
     }
 
-    /// NCBI-Biblio Patent-priority (SEQUENCE, type 173).
+    /// NCBI-Biblio Patent-priority (SEQUENCE, type 175).
     pub(crate) mod patent_priority {
         use crate::report::serial::asn_types::M;
-        pub(crate) const COUNTRY: M = M { of: 173, at: 0, ty: 5 };
-        pub(crate) const NUMBER: M = M { of: 173, at: 1, ty: 5 };
-        pub(crate) const DATE: M = M { of: 173, at: 2, ty: 19 };
+        pub(crate) const COUNTRY: M = M { of: 175, at: 0, ty: 5 };
+        pub(crate) const NUMBER: M = M { of: 175, at: 1, ty: 5 };
+        pub(crate) const DATE: M = M { of: 175, at: 2, ty: 19 };
     }
 
-    /// NCBI-Biblio Cit-let (SEQUENCE, type 175).
+    /// NCBI-Biblio Cit-let (SEQUENCE, type 177).
     pub(crate) mod cit_let {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CIT: M = M { of: 175, at: 0, ty: 143 };
-        pub(crate) const MAN_ID: M = M { of: 175, at: 1, ty: 5 };
-        pub(crate) const TYPE: M = M { of: 175, at: 2, ty: 176 };
+        pub(crate) const CIT: M = M { of: 177, at: 0, ty: 145 };
+        pub(crate) const MAN_ID: M = M { of: 177, at: 1, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 177, at: 2, ty: 178 };
     }
 
-    /// SP-General SP-block (SEQUENCE, type 179).
+    /// SP-General SP-block (SEQUENCE, type 181).
     pub(crate) mod sp_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CLASS: M = M { of: 179, at: 0, ty: 180 };
-        pub(crate) const EXTRA_ACC: M = M { of: 179, at: 1, ty: 29 };
-        pub(crate) const IMETH: M = M { of: 179, at: 2, ty: 2 };
-        pub(crate) const PLASNM: M = M { of: 179, at: 3, ty: 29 };
-        pub(crate) const SEQREF: M = M { of: 179, at: 4, ty: 21 };
-        pub(crate) const DBREF: M = M { of: 179, at: 5, ty: 30 };
-        pub(crate) const KEYWORDS: M = M { of: 179, at: 6, ty: 29 };
-        pub(crate) const CREATED: M = M { of: 179, at: 7, ty: 19 };
-        pub(crate) const SEQUPD: M = M { of: 179, at: 8, ty: 19 };
-        pub(crate) const ANNOTUPD: M = M { of: 179, at: 9, ty: 19 };
+        pub(crate) const CLASS: M = M { of: 181, at: 0, ty: 182 };
+        pub(crate) const EXTRA_ACC: M = M { of: 181, at: 1, ty: 29 };
+        pub(crate) const IMETH: M = M { of: 181, at: 2, ty: 2 };
+        pub(crate) const PLASNM: M = M { of: 181, at: 3, ty: 29 };
+        pub(crate) const SEQREF: M = M { of: 181, at: 4, ty: 21 };
+        pub(crate) const DBREF: M = M { of: 181, at: 5, ty: 30 };
+        pub(crate) const KEYWORDS: M = M { of: 181, at: 6, ty: 29 };
+        pub(crate) const CREATED: M = M { of: 181, at: 7, ty: 19 };
+        pub(crate) const SEQUPD: M = M { of: 181, at: 8, ty: 19 };
+        pub(crate) const ANNOTUPD: M = M { of: 181, at: 9, ty: 19 };
     }
 
-    /// EMBL-General EMBL-block (SEQUENCE, type 181).
+    /// EMBL-General EMBL-block (SEQUENCE, type 183).
     pub(crate) mod embl_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CLASS: M = M { of: 181, at: 0, ty: 182 };
-        pub(crate) const DIV: M = M { of: 181, at: 1, ty: 183 };
-        pub(crate) const CREATION_DATE: M = M { of: 181, at: 2, ty: 19 };
-        pub(crate) const UPDATE_DATE: M = M { of: 181, at: 3, ty: 19 };
-        pub(crate) const EXTRA_ACC: M = M { of: 181, at: 4, ty: 6 };
-        pub(crate) const KEYWORDS: M = M { of: 181, at: 5, ty: 6 };
-        pub(crate) const XREF: M = M { of: 181, at: 6, ty: 187 };
+        pub(crate) const CLASS: M = M { of: 183, at: 0, ty: 184 };
+        pub(crate) const DIV: M = M { of: 183, at: 1, ty: 185 };
+        pub(crate) const CREATION_DATE: M = M { of: 183, at: 2, ty: 19 };
+        pub(crate) const UPDATE_DATE: M = M { of: 183, at: 3, ty: 19 };
+        pub(crate) const EXTRA_ACC: M = M { of: 183, at: 4, ty: 6 };
+        pub(crate) const KEYWORDS: M = M { of: 183, at: 5, ty: 6 };
+        pub(crate) const XREF: M = M { of: 183, at: 6, ty: 189 };
     }
 
-    /// EMBL-General EMBL-xref (SEQUENCE, type 184).
+    /// EMBL-General EMBL-xref (SEQUENCE, type 186).
     pub(crate) mod embl_xref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DBNAME: M = M { of: 184, at: 0, ty: 185 };
-        pub(crate) const ID: M = M { of: 184, at: 1, ty: 110 };
+        pub(crate) const DBNAME: M = M { of: 186, at: 0, ty: 187 };
+        pub(crate) const ID: M = M { of: 186, at: 1, ty: 112 };
     }
 
-    /// EMBL-General EMBL-dbname (CHOICE, type 185).
+    /// EMBL-General EMBL-dbname (CHOICE, type 187).
     pub(crate) mod embl_dbname {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CODE: M = M { of: 185, at: 0, ty: 186 };
-        pub(crate) const NAME: M = M { of: 185, at: 1, ty: 5 };
+        pub(crate) const CODE: M = M { of: 187, at: 0, ty: 188 };
+        pub(crate) const NAME: M = M { of: 187, at: 1, ty: 5 };
     }
 
-    /// PRF-General PRF-block (SEQUENCE, type 188).
+    /// PRF-General PRF-block (SEQUENCE, type 190).
     pub(crate) mod prf_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const EXTRA_SRC: M = M { of: 188, at: 0, ty: 189 };
-        pub(crate) const KEYWORDS: M = M { of: 188, at: 1, ty: 6 };
+        pub(crate) const EXTRA_SRC: M = M { of: 190, at: 0, ty: 191 };
+        pub(crate) const KEYWORDS: M = M { of: 190, at: 1, ty: 6 };
     }
 
-    /// PRF-General PRF-ExtraSrc (SEQUENCE, type 189).
+    /// PRF-General PRF-ExtraSrc (SEQUENCE, type 191).
     pub(crate) mod prf_extrasrc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const HOST: M = M { of: 189, at: 0, ty: 5 };
-        pub(crate) const PART: M = M { of: 189, at: 1, ty: 5 };
-        pub(crate) const STATE: M = M { of: 189, at: 2, ty: 5 };
-        pub(crate) const STRAIN: M = M { of: 189, at: 3, ty: 5 };
-        pub(crate) const TAXON: M = M { of: 189, at: 4, ty: 5 };
+        pub(crate) const HOST: M = M { of: 191, at: 0, ty: 5 };
+        pub(crate) const PART: M = M { of: 191, at: 1, ty: 5 };
+        pub(crate) const STATE: M = M { of: 191, at: 2, ty: 5 };
+        pub(crate) const STRAIN: M = M { of: 191, at: 3, ty: 5 };
+        pub(crate) const TAXON: M = M { of: 191, at: 4, ty: 5 };
     }
 
-    /// PDB-General PDB-block (SEQUENCE, type 190).
+    /// PDB-General PDB-block (SEQUENCE, type 192).
     pub(crate) mod pdb_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DEPOSITION: M = M { of: 190, at: 0, ty: 19 };
-        pub(crate) const CLASS: M = M { of: 190, at: 1, ty: 5 };
-        pub(crate) const COMPOUND: M = M { of: 190, at: 2, ty: 6 };
-        pub(crate) const SOURCE: M = M { of: 190, at: 3, ty: 6 };
-        pub(crate) const EXP_METHOD: M = M { of: 190, at: 4, ty: 5 };
-        pub(crate) const REPLACE: M = M { of: 190, at: 5, ty: 191 };
+        pub(crate) const DEPOSITION: M = M { of: 192, at: 0, ty: 19 };
+        pub(crate) const CLASS: M = M { of: 192, at: 1, ty: 5 };
+        pub(crate) const COMPOUND: M = M { of: 192, at: 2, ty: 6 };
+        pub(crate) const SOURCE: M = M { of: 192, at: 3, ty: 6 };
+        pub(crate) const EXP_METHOD: M = M { of: 192, at: 4, ty: 5 };
+        pub(crate) const REPLACE: M = M { of: 192, at: 5, ty: 193 };
     }
 
-    /// PDB-General PDB-replace (SEQUENCE, type 191).
+    /// PDB-General PDB-replace (SEQUENCE, type 193).
     pub(crate) mod pdb_replace {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATE: M = M { of: 191, at: 0, ty: 19 };
-        pub(crate) const IDS: M = M { of: 191, at: 1, ty: 6 };
+        pub(crate) const DATE: M = M { of: 193, at: 0, ty: 19 };
+        pub(crate) const IDS: M = M { of: 193, at: 1, ty: 6 };
     }
 
-    /// NCBI-BioSource BioSource (SEQUENCE, type 193).
+    /// NCBI-BioSource BioSource (SEQUENCE, type 195).
     pub(crate) mod biosource {
         use crate::report::serial::asn_types::M;
-        pub(crate) const GENOME: M = M { of: 193, at: 0, ty: 194 };
-        pub(crate) const ORIGIN: M = M { of: 193, at: 1, ty: 195 };
-        pub(crate) const ORG: M = M { of: 193, at: 2, ty: 28 };
-        pub(crate) const SUBTYPE: M = M { of: 193, at: 3, ty: 198 };
-        pub(crate) const IS_FOCUS: M = M { of: 193, at: 4, ty: 64 };
-        pub(crate) const PCR_PRIMERS: M = M { of: 193, at: 5, ty: 199 };
+        pub(crate) const GENOME: M = M { of: 195, at: 0, ty: 196 };
+        pub(crate) const ORIGIN: M = M { of: 195, at: 1, ty: 197 };
+        pub(crate) const ORG: M = M { of: 195, at: 2, ty: 28 };
+        pub(crate) const SUBTYPE: M = M { of: 195, at: 3, ty: 200 };
+        pub(crate) const IS_FOCUS: M = M { of: 195, at: 4, ty: 65 };
+        pub(crate) const PCR_PRIMERS: M = M { of: 195, at: 5, ty: 201 };
     }
 
-    /// NCBI-BioSource SubSource (SEQUENCE, type 196).
+    /// NCBI-BioSource SubSource (SEQUENCE, type 198).
     pub(crate) mod subsource {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SUBTYPE: M = M { of: 196, at: 0, ty: 197 };
-        pub(crate) const NAME: M = M { of: 196, at: 1, ty: 5 };
-        pub(crate) const ATTRIB: M = M { of: 196, at: 2, ty: 5 };
+        pub(crate) const SUBTYPE: M = M { of: 198, at: 0, ty: 199 };
+        pub(crate) const NAME: M = M { of: 198, at: 1, ty: 5 };
+        pub(crate) const ATTRIB: M = M { of: 198, at: 2, ty: 5 };
     }
 
-    /// NCBI-BioSource PCRReaction (SEQUENCE, type 200).
+    /// NCBI-BioSource PCRReaction (SEQUENCE, type 202).
     pub(crate) mod pcrreaction {
         use crate::report::serial::asn_types::M;
-        pub(crate) const FORWARD: M = M { of: 200, at: 0, ty: 201 };
-        pub(crate) const REVERSE: M = M { of: 200, at: 1, ty: 201 };
+        pub(crate) const FORWARD: M = M { of: 202, at: 0, ty: 203 };
+        pub(crate) const REVERSE: M = M { of: 202, at: 1, ty: 203 };
     }
 
-    /// NCBI-BioSource PCRPrimer (SEQUENCE, type 202).
+    /// NCBI-BioSource PCRPrimer (SEQUENCE, type 204).
     pub(crate) mod pcrprimer {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SEQ: M = M { of: 202, at: 0, ty: 203 };
-        pub(crate) const NAME: M = M { of: 202, at: 1, ty: 204 };
+        pub(crate) const SEQ: M = M { of: 204, at: 0, ty: 205 };
+        pub(crate) const NAME: M = M { of: 204, at: 1, ty: 206 };
     }
 
-    /// NCBI-Sequence MolInfo (SEQUENCE, type 205).
+    /// NCBI-Sequence MolInfo (SEQUENCE, type 207).
     pub(crate) mod molinfo {
         use crate::report::serial::asn_types::M;
-        pub(crate) const BIOMOL: M = M { of: 205, at: 0, ty: 206 };
-        pub(crate) const TECH: M = M { of: 205, at: 1, ty: 207 };
-        pub(crate) const TECHEXP: M = M { of: 205, at: 2, ty: 5 };
-        pub(crate) const COMPLETENESS: M = M { of: 205, at: 3, ty: 208 };
-        pub(crate) const GBMOLTYPE: M = M { of: 205, at: 4, ty: 5 };
+        pub(crate) const BIOMOL: M = M { of: 207, at: 0, ty: 208 };
+        pub(crate) const TECH: M = M { of: 207, at: 1, ty: 209 };
+        pub(crate) const TECHEXP: M = M { of: 207, at: 2, ty: 5 };
+        pub(crate) const COMPLETENESS: M = M { of: 207, at: 3, ty: 210 };
+        pub(crate) const GBMOLTYPE: M = M { of: 207, at: 4, ty: 5 };
     }
 
-    /// NCBI-Seqfeat ModelEvidenceSupport (SEQUENCE, type 209).
+    /// NCBI-Seqfeat ModelEvidenceSupport (SEQUENCE, type 211).
     pub(crate) mod modelevidencesupport {
         use crate::report::serial::asn_types::M;
-        pub(crate) const METHOD: M = M { of: 209, at: 0, ty: 5 };
-        pub(crate) const MRNA: M = M { of: 209, at: 1, ty: 211 };
-        pub(crate) const EST: M = M { of: 209, at: 2, ty: 211 };
-        pub(crate) const PROTEIN: M = M { of: 209, at: 3, ty: 211 };
-        pub(crate) const IDENTIFICATION: M = M { of: 209, at: 4, ty: 9 };
-        pub(crate) const DBXREF: M = M { of: 209, at: 5, ty: 30 };
-        pub(crate) const EXON_COUNT: M = M { of: 209, at: 6, ty: 4 };
-        pub(crate) const EXON_LENGTH: M = M { of: 209, at: 7, ty: 4 };
-        pub(crate) const FULL_LENGTH: M = M { of: 209, at: 8, ty: 2 };
-        pub(crate) const SUPPORTS_ALL_EXON_COMBO: M = M { of: 209, at: 9, ty: 2 };
+        pub(crate) const METHOD: M = M { of: 211, at: 0, ty: 5 };
+        pub(crate) const MRNA: M = M { of: 211, at: 1, ty: 213 };
+        pub(crate) const EST: M = M { of: 211, at: 2, ty: 213 };
+        pub(crate) const PROTEIN: M = M { of: 211, at: 3, ty: 213 };
+        pub(crate) const IDENTIFICATION: M = M { of: 211, at: 4, ty: 9 };
+        pub(crate) const DBXREF: M = M { of: 211, at: 5, ty: 30 };
+        pub(crate) const EXON_COUNT: M = M { of: 211, at: 6, ty: 4 };
+        pub(crate) const EXON_LENGTH: M = M { of: 211, at: 7, ty: 4 };
+        pub(crate) const FULL_LENGTH: M = M { of: 211, at: 8, ty: 2 };
+        pub(crate) const SUPPORTS_ALL_EXON_COMBO: M = M { of: 211, at: 9, ty: 2 };
     }
 
-    /// NCBI-Seqfeat ModelEvidenceItem (SEQUENCE, type 210).
+    /// NCBI-Seqfeat ModelEvidenceItem (SEQUENCE, type 212).
     pub(crate) mod modelevidenceitem {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 210, at: 0, ty: 9 };
-        pub(crate) const EXON_COUNT: M = M { of: 210, at: 1, ty: 4 };
-        pub(crate) const EXON_LENGTH: M = M { of: 210, at: 2, ty: 4 };
-        pub(crate) const FULL_LENGTH: M = M { of: 210, at: 3, ty: 2 };
-        pub(crate) const SUPPORTS_ALL_EXON_COMBO: M = M { of: 210, at: 4, ty: 2 };
+        pub(crate) const ID: M = M { of: 212, at: 0, ty: 9 };
+        pub(crate) const EXON_COUNT: M = M { of: 212, at: 1, ty: 4 };
+        pub(crate) const EXON_LENGTH: M = M { of: 212, at: 2, ty: 4 };
+        pub(crate) const FULL_LENGTH: M = M { of: 212, at: 3, ty: 2 };
+        pub(crate) const SUPPORTS_ALL_EXON_COMBO: M = M { of: 212, at: 4, ty: 2 };
     }
 
-    /// NCBI-Sequence Seq-inst (SEQUENCE, type 212).
+    /// NCBI-Sequence Seq-inst (SEQUENCE, type 214).
     pub(crate) mod seq_inst {
         use crate::report::serial::asn_types::M;
-        pub(crate) const REPR: M = M { of: 212, at: 0, ty: 213 };
-        pub(crate) const MOL: M = M { of: 212, at: 1, ty: 214 };
-        pub(crate) const LENGTH: M = M { of: 212, at: 2, ty: 44 };
-        pub(crate) const FUZZ: M = M { of: 212, at: 3, ty: 66 };
-        pub(crate) const TOPOLOGY: M = M { of: 212, at: 4, ty: 215 };
-        pub(crate) const STRAND: M = M { of: 212, at: 5, ty: 216 };
-        pub(crate) const SEQ_DATA: M = M { of: 212, at: 6, ty: 217 };
-        pub(crate) const EXT: M = M { of: 212, at: 7, ty: 234 };
-        pub(crate) const HIST: M = M { of: 212, at: 8, ty: 357 };
+        pub(crate) const REPR: M = M { of: 214, at: 0, ty: 215 };
+        pub(crate) const MOL: M = M { of: 214, at: 1, ty: 216 };
+        pub(crate) const LENGTH: M = M { of: 214, at: 2, ty: 44 };
+        pub(crate) const FUZZ: M = M { of: 214, at: 3, ty: 67 };
+        pub(crate) const TOPOLOGY: M = M { of: 214, at: 4, ty: 217 };
+        pub(crate) const STRAND: M = M { of: 214, at: 5, ty: 218 };
+        pub(crate) const SEQ_DATA: M = M { of: 214, at: 6, ty: 219 };
+        pub(crate) const EXT: M = M { of: 214, at: 7, ty: 236 };
+        pub(crate) const HIST: M = M { of: 214, at: 8, ty: 359 };
     }
 
-    /// NCBI-Sequence Seq-data (CHOICE, type 217).
+    /// NCBI-Sequence Seq-data (CHOICE, type 219).
     pub(crate) mod seq_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const IUPACNA: M = M { of: 217, at: 0, ty: 218 };
-        pub(crate) const IUPACAA: M = M { of: 217, at: 1, ty: 219 };
-        pub(crate) const NCBI2NA: M = M { of: 217, at: 2, ty: 220 };
-        pub(crate) const NCBI4NA: M = M { of: 217, at: 3, ty: 221 };
-        pub(crate) const NCBI8NA: M = M { of: 217, at: 4, ty: 222 };
-        pub(crate) const NCBIPNA: M = M { of: 217, at: 5, ty: 223 };
-        pub(crate) const NCBI8AA: M = M { of: 217, at: 6, ty: 224 };
-        pub(crate) const NCBIEAA: M = M { of: 217, at: 7, ty: 225 };
-        pub(crate) const NCBIPAA: M = M { of: 217, at: 8, ty: 226 };
-        pub(crate) const NCBISTDAA: M = M { of: 217, at: 9, ty: 227 };
-        pub(crate) const GAP: M = M { of: 217, at: 10, ty: 228 };
+        pub(crate) const IUPACNA: M = M { of: 219, at: 0, ty: 220 };
+        pub(crate) const IUPACAA: M = M { of: 219, at: 1, ty: 221 };
+        pub(crate) const NCBI2NA: M = M { of: 219, at: 2, ty: 222 };
+        pub(crate) const NCBI4NA: M = M { of: 219, at: 3, ty: 223 };
+        pub(crate) const NCBI8NA: M = M { of: 219, at: 4, ty: 224 };
+        pub(crate) const NCBIPNA: M = M { of: 219, at: 5, ty: 225 };
+        pub(crate) const NCBI8AA: M = M { of: 219, at: 6, ty: 226 };
+        pub(crate) const NCBIEAA: M = M { of: 219, at: 7, ty: 227 };
+        pub(crate) const NCBIPAA: M = M { of: 219, at: 8, ty: 228 };
+        pub(crate) const NCBISTDAA: M = M { of: 219, at: 9, ty: 229 };
+        pub(crate) const GAP: M = M { of: 219, at: 10, ty: 230 };
     }
 
-    /// NCBI-Sequence Seq-gap (SEQUENCE, type 228).
+    /// NCBI-Sequence Seq-gap (SEQUENCE, type 230).
     pub(crate) mod seq_gap {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 228, at: 0, ty: 229 };
-        pub(crate) const LINKAGE: M = M { of: 228, at: 1, ty: 230 };
-        pub(crate) const LINKAGE_EVIDENCE: M = M { of: 228, at: 2, ty: 233 };
+        pub(crate) const TYPE: M = M { of: 230, at: 0, ty: 231 };
+        pub(crate) const LINKAGE: M = M { of: 230, at: 1, ty: 232 };
+        pub(crate) const LINKAGE_EVIDENCE: M = M { of: 230, at: 2, ty: 235 };
     }
 
-    /// NCBI-Sequence Linkage-evidence (SEQUENCE, type 231).
+    /// NCBI-Sequence Linkage-evidence (SEQUENCE, type 233).
     pub(crate) mod linkage_evidence {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 231, at: 0, ty: 232 };
+        pub(crate) const TYPE: M = M { of: 233, at: 0, ty: 234 };
     }
 
-    /// NCBI-Sequence Seq-ext (CHOICE, type 234).
+    /// NCBI-Sequence Seq-ext (CHOICE, type 236).
     pub(crate) mod seq_ext {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SEG: M = M { of: 234, at: 0, ty: 235 };
-        pub(crate) const REF: M = M { of: 234, at: 1, ty: 236 };
-        pub(crate) const MAP: M = M { of: 234, at: 2, ty: 237 };
-        pub(crate) const DELTA: M = M { of: 234, at: 3, ty: 355 };
+        pub(crate) const SEG: M = M { of: 236, at: 0, ty: 237 };
+        pub(crate) const REF: M = M { of: 236, at: 1, ty: 238 };
+        pub(crate) const MAP: M = M { of: 236, at: 2, ty: 239 };
+        pub(crate) const DELTA: M = M { of: 236, at: 3, ty: 357 };
     }
 
-    /// NCBI-Seqfeat Seq-feat (SEQUENCE, type 238).
+    /// NCBI-Seqfeat Seq-feat (SEQUENCE, type 240).
     pub(crate) mod seq_feat {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 238, at: 0, ty: 76 };
-        pub(crate) const DATA: M = M { of: 238, at: 1, ty: 239 };
-        pub(crate) const PARTIAL: M = M { of: 238, at: 2, ty: 2 };
-        pub(crate) const EXCEPT: M = M { of: 238, at: 3, ty: 2 };
-        pub(crate) const COMMENT: M = M { of: 238, at: 4, ty: 5 };
-        pub(crate) const PRODUCT: M = M { of: 238, at: 5, ty: 63 };
-        pub(crate) const LOCATION: M = M { of: 238, at: 6, ty: 63 };
-        pub(crate) const QUAL: M = M { of: 238, at: 7, ty: 328 };
-        pub(crate) const TITLE: M = M { of: 238, at: 8, ty: 5 };
-        pub(crate) const EXT: M = M { of: 238, at: 9, ty: 91 };
-        pub(crate) const CIT: M = M { of: 238, at: 10, ty: 329 };
-        pub(crate) const EXP_EV: M = M { of: 238, at: 11, ty: 337 };
-        pub(crate) const XREF: M = M { of: 238, at: 12, ty: 339 };
-        pub(crate) const DBXREF: M = M { of: 238, at: 13, ty: 30 };
-        pub(crate) const PSEUDO: M = M { of: 238, at: 14, ty: 2 };
-        pub(crate) const EXCEPT_TEXT: M = M { of: 238, at: 15, ty: 5 };
-        pub(crate) const IDS: M = M { of: 238, at: 16, ty: 340 };
-        pub(crate) const EXTS: M = M { of: 238, at: 17, ty: 341 };
-        pub(crate) const SUPPORT: M = M { of: 238, at: 18, ty: 342 };
+        pub(crate) const ID: M = M { of: 240, at: 0, ty: 77 };
+        pub(crate) const DATA: M = M { of: 240, at: 1, ty: 241 };
+        pub(crate) const PARTIAL: M = M { of: 240, at: 2, ty: 2 };
+        pub(crate) const EXCEPT: M = M { of: 240, at: 3, ty: 2 };
+        pub(crate) const COMMENT: M = M { of: 240, at: 4, ty: 5 };
+        pub(crate) const PRODUCT: M = M { of: 240, at: 5, ty: 64 };
+        pub(crate) const LOCATION: M = M { of: 240, at: 6, ty: 64 };
+        pub(crate) const QUAL: M = M { of: 240, at: 7, ty: 330 };
+        pub(crate) const TITLE: M = M { of: 240, at: 8, ty: 5 };
+        pub(crate) const EXT: M = M { of: 240, at: 9, ty: 92 };
+        pub(crate) const CIT: M = M { of: 240, at: 10, ty: 331 };
+        pub(crate) const EXP_EV: M = M { of: 240, at: 11, ty: 339 };
+        pub(crate) const XREF: M = M { of: 240, at: 12, ty: 341 };
+        pub(crate) const DBXREF: M = M { of: 240, at: 13, ty: 30 };
+        pub(crate) const PSEUDO: M = M { of: 240, at: 14, ty: 2 };
+        pub(crate) const EXCEPT_TEXT: M = M { of: 240, at: 15, ty: 5 };
+        pub(crate) const IDS: M = M { of: 240, at: 16, ty: 342 };
+        pub(crate) const EXTS: M = M { of: 240, at: 17, ty: 343 };
+        pub(crate) const SUPPORT: M = M { of: 240, at: 18, ty: 344 };
     }
 
-    /// NCBI-Seqfeat SeqFeatData (CHOICE, type 239).
+    /// NCBI-Seqfeat SeqFeatData (CHOICE, type 241).
     pub(crate) mod seqfeatdata {
         use crate::report::serial::asn_types::M;
-        pub(crate) const GENE: M = M { of: 239, at: 0, ty: 240 };
-        pub(crate) const ORG: M = M { of: 239, at: 1, ty: 28 };
-        pub(crate) const CDREGION: M = M { of: 239, at: 2, ty: 243 };
-        pub(crate) const PROT: M = M { of: 239, at: 3, ty: 250 };
-        pub(crate) const RNA: M = M { of: 239, at: 4, ty: 252 };
-        pub(crate) const PUB: M = M { of: 239, at: 5, ty: 114 };
-        pub(crate) const SEQ: M = M { of: 239, at: 6, ty: 63 };
-        pub(crate) const IMP: M = M { of: 239, at: 7, ty: 261 };
-        pub(crate) const REGION: M = M { of: 239, at: 8, ty: 5 };
-        pub(crate) const COMMENT: M = M { of: 239, at: 9, ty: 64 };
-        pub(crate) const BOND: M = M { of: 239, at: 10, ty: 262 };
-        pub(crate) const SITE: M = M { of: 239, at: 11, ty: 263 };
-        pub(crate) const RSITE: M = M { of: 239, at: 12, ty: 264 };
-        pub(crate) const USER: M = M { of: 239, at: 13, ty: 91 };
-        pub(crate) const TXINIT: M = M { of: 239, at: 14, ty: 265 };
-        pub(crate) const NUM: M = M { of: 239, at: 15, ty: 41 };
-        pub(crate) const PSEC_STR: M = M { of: 239, at: 16, ty: 274 };
-        pub(crate) const NON_STD_RESIDUE: M = M { of: 239, at: 17, ty: 5 };
-        pub(crate) const HET: M = M { of: 239, at: 18, ty: 192 };
-        pub(crate) const BIOSRC: M = M { of: 239, at: 19, ty: 193 };
-        pub(crate) const CLONE: M = M { of: 239, at: 20, ty: 275 };
-        pub(crate) const VARIATION: M = M { of: 239, at: 21, ty: 282 };
+        pub(crate) const GENE: M = M { of: 241, at: 0, ty: 242 };
+        pub(crate) const ORG: M = M { of: 241, at: 1, ty: 28 };
+        pub(crate) const CDREGION: M = M { of: 241, at: 2, ty: 245 };
+        pub(crate) const PROT: M = M { of: 241, at: 3, ty: 252 };
+        pub(crate) const RNA: M = M { of: 241, at: 4, ty: 254 };
+        pub(crate) const PUB: M = M { of: 241, at: 5, ty: 116 };
+        pub(crate) const SEQ: M = M { of: 241, at: 6, ty: 64 };
+        pub(crate) const IMP: M = M { of: 241, at: 7, ty: 263 };
+        pub(crate) const REGION: M = M { of: 241, at: 8, ty: 5 };
+        pub(crate) const COMMENT: M = M { of: 241, at: 9, ty: 65 };
+        pub(crate) const BOND: M = M { of: 241, at: 10, ty: 264 };
+        pub(crate) const SITE: M = M { of: 241, at: 11, ty: 265 };
+        pub(crate) const RSITE: M = M { of: 241, at: 12, ty: 266 };
+        pub(crate) const USER: M = M { of: 241, at: 13, ty: 92 };
+        pub(crate) const TXINIT: M = M { of: 241, at: 14, ty: 267 };
+        pub(crate) const NUM: M = M { of: 241, at: 15, ty: 41 };
+        pub(crate) const PSEC_STR: M = M { of: 241, at: 16, ty: 276 };
+        pub(crate) const NON_STD_RESIDUE: M = M { of: 241, at: 17, ty: 5 };
+        pub(crate) const HET: M = M { of: 241, at: 18, ty: 194 };
+        pub(crate) const BIOSRC: M = M { of: 241, at: 19, ty: 195 };
+        pub(crate) const CLONE: M = M { of: 241, at: 20, ty: 277 };
+        pub(crate) const VARIATION: M = M { of: 241, at: 21, ty: 284 };
     }
 
-    /// NCBI-Gene Gene-ref (SEQUENCE, type 240).
+    /// NCBI-Gene Gene-ref (SEQUENCE, type 242).
     pub(crate) mod gene_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LOCUS: M = M { of: 240, at: 0, ty: 5 };
-        pub(crate) const ALLELE: M = M { of: 240, at: 1, ty: 5 };
-        pub(crate) const DESC: M = M { of: 240, at: 2, ty: 5 };
-        pub(crate) const MAPLOC: M = M { of: 240, at: 3, ty: 5 };
-        pub(crate) const PSEUDO: M = M { of: 240, at: 4, ty: 2 };
-        pub(crate) const DB: M = M { of: 240, at: 5, ty: 30 };
-        pub(crate) const SYN: M = M { of: 240, at: 6, ty: 29 };
-        pub(crate) const LOCUS_TAG: M = M { of: 240, at: 7, ty: 5 };
-        pub(crate) const FORMAL_NAME: M = M { of: 240, at: 8, ty: 241 };
+        pub(crate) const LOCUS: M = M { of: 242, at: 0, ty: 5 };
+        pub(crate) const ALLELE: M = M { of: 242, at: 1, ty: 5 };
+        pub(crate) const DESC: M = M { of: 242, at: 2, ty: 5 };
+        pub(crate) const MAPLOC: M = M { of: 242, at: 3, ty: 5 };
+        pub(crate) const PSEUDO: M = M { of: 242, at: 4, ty: 2 };
+        pub(crate) const DB: M = M { of: 242, at: 5, ty: 30 };
+        pub(crate) const SYN: M = M { of: 242, at: 6, ty: 29 };
+        pub(crate) const LOCUS_TAG: M = M { of: 242, at: 7, ty: 5 };
+        pub(crate) const FORMAL_NAME: M = M { of: 242, at: 8, ty: 243 };
     }
 
-    /// NCBI-Gene Gene-nomenclature (SEQUENCE, type 241).
+    /// NCBI-Gene Gene-nomenclature (SEQUENCE, type 243).
     pub(crate) mod gene_nomenclature {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STATUS: M = M { of: 241, at: 0, ty: 242 };
-        pub(crate) const SYMBOL: M = M { of: 241, at: 1, ty: 5 };
-        pub(crate) const NAME: M = M { of: 241, at: 2, ty: 5 };
-        pub(crate) const SOURCE: M = M { of: 241, at: 3, ty: 15 };
+        pub(crate) const STATUS: M = M { of: 243, at: 0, ty: 244 };
+        pub(crate) const SYMBOL: M = M { of: 243, at: 1, ty: 5 };
+        pub(crate) const NAME: M = M { of: 243, at: 2, ty: 5 };
+        pub(crate) const SOURCE: M = M { of: 243, at: 3, ty: 15 };
     }
 
-    /// NCBI-Seqfeat Cdregion (SEQUENCE, type 243).
+    /// NCBI-Seqfeat Cdregion (SEQUENCE, type 245).
     pub(crate) mod cdregion {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ORF: M = M { of: 243, at: 0, ty: 2 };
-        pub(crate) const FRAME: M = M { of: 243, at: 1, ty: 244 };
-        pub(crate) const CONFLICT: M = M { of: 243, at: 2, ty: 2 };
-        pub(crate) const GAPS: M = M { of: 243, at: 3, ty: 44 };
-        pub(crate) const MISMATCH: M = M { of: 243, at: 4, ty: 44 };
-        pub(crate) const CODE: M = M { of: 243, at: 5, ty: 245 };
-        pub(crate) const CODE_BREAK: M = M { of: 243, at: 6, ty: 249 };
-        pub(crate) const STOPS: M = M { of: 243, at: 7, ty: 44 };
+        pub(crate) const ORF: M = M { of: 245, at: 0, ty: 2 };
+        pub(crate) const FRAME: M = M { of: 245, at: 1, ty: 246 };
+        pub(crate) const CONFLICT: M = M { of: 245, at: 2, ty: 2 };
+        pub(crate) const GAPS: M = M { of: 245, at: 3, ty: 44 };
+        pub(crate) const MISMATCH: M = M { of: 245, at: 4, ty: 44 };
+        pub(crate) const CODE: M = M { of: 245, at: 5, ty: 247 };
+        pub(crate) const CODE_BREAK: M = M { of: 245, at: 6, ty: 251 };
+        pub(crate) const STOPS: M = M { of: 245, at: 7, ty: 44 };
     }
 
     /// The anonymous types used in `genetic_code`.
     pub(crate) mod genetic_code {
 
-        /// Genetic-code.E (CHOICE, type 246).
+        /// Genetic-code.E (CHOICE, type 248).
         pub(crate) mod e {
             use crate::report::serial::asn_types::M;
-            pub(crate) const NAME: M = M { of: 246, at: 0, ty: 5 };
-            pub(crate) const ID: M = M { of: 246, at: 1, ty: 4 };
-            pub(crate) const NCBIEAA: M = M { of: 246, at: 2, ty: 5 };
-            pub(crate) const NCBI8AA: M = M { of: 246, at: 3, ty: 80 };
-            pub(crate) const NCBISTDAA: M = M { of: 246, at: 4, ty: 80 };
-            pub(crate) const SNCBIEAA: M = M { of: 246, at: 5, ty: 5 };
-            pub(crate) const SNCBI8AA: M = M { of: 246, at: 6, ty: 80 };
-            pub(crate) const SNCBISTDAA: M = M { of: 246, at: 7, ty: 80 };
+            pub(crate) const NAME: M = M { of: 248, at: 0, ty: 5 };
+            pub(crate) const ID: M = M { of: 248, at: 1, ty: 4 };
+            pub(crate) const NCBIEAA: M = M { of: 248, at: 2, ty: 5 };
+            pub(crate) const NCBI8AA: M = M { of: 248, at: 3, ty: 81 };
+            pub(crate) const NCBISTDAA: M = M { of: 248, at: 4, ty: 81 };
+            pub(crate) const SNCBIEAA: M = M { of: 248, at: 5, ty: 5 };
+            pub(crate) const SNCBI8AA: M = M { of: 248, at: 6, ty: 81 };
+            pub(crate) const SNCBISTDAA: M = M { of: 248, at: 7, ty: 81 };
         }
     }
 
-    /// NCBI-Seqfeat Code-break (SEQUENCE, type 247).
+    /// NCBI-Seqfeat Code-break (SEQUENCE, type 249).
     pub(crate) mod code_break {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LOC: M = M { of: 247, at: 0, ty: 63 };
-        pub(crate) const AA: M = M { of: 247, at: 1, ty: 248 };
+        pub(crate) const LOC: M = M { of: 249, at: 0, ty: 64 };
+        pub(crate) const AA: M = M { of: 249, at: 1, ty: 250 };
 
-        /// Code-break.aa (CHOICE, type 248).
+        /// Code-break.aa (CHOICE, type 250).
         pub(crate) mod aa {
             use crate::report::serial::asn_types::M;
-            pub(crate) const NCBIEAA: M = M { of: 248, at: 0, ty: 4 };
-            pub(crate) const NCBI8AA: M = M { of: 248, at: 1, ty: 4 };
-            pub(crate) const NCBISTDAA: M = M { of: 248, at: 2, ty: 4 };
+            pub(crate) const NCBIEAA: M = M { of: 250, at: 0, ty: 4 };
+            pub(crate) const NCBI8AA: M = M { of: 250, at: 1, ty: 4 };
+            pub(crate) const NCBISTDAA: M = M { of: 250, at: 2, ty: 4 };
         }
     }
 
-    /// NCBI-Protein Prot-ref (SEQUENCE, type 250).
+    /// NCBI-Protein Prot-ref (SEQUENCE, type 252).
     pub(crate) mod prot_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 250, at: 0, ty: 29 };
-        pub(crate) const DESC: M = M { of: 250, at: 1, ty: 5 };
-        pub(crate) const EC: M = M { of: 250, at: 2, ty: 29 };
-        pub(crate) const ACTIVITY: M = M { of: 250, at: 3, ty: 29 };
-        pub(crate) const DB: M = M { of: 250, at: 4, ty: 30 };
-        pub(crate) const PROCESSED: M = M { of: 250, at: 5, ty: 251 };
+        pub(crate) const NAME: M = M { of: 252, at: 0, ty: 29 };
+        pub(crate) const DESC: M = M { of: 252, at: 1, ty: 5 };
+        pub(crate) const EC: M = M { of: 252, at: 2, ty: 29 };
+        pub(crate) const ACTIVITY: M = M { of: 252, at: 3, ty: 29 };
+        pub(crate) const DB: M = M { of: 252, at: 4, ty: 30 };
+        pub(crate) const PROCESSED: M = M { of: 252, at: 5, ty: 253 };
     }
 
-    /// NCBI-RNA RNA-ref (SEQUENCE, type 252).
+    /// NCBI-RNA RNA-ref (SEQUENCE, type 254).
     pub(crate) mod rna_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 252, at: 0, ty: 253 };
-        pub(crate) const PSEUDO: M = M { of: 252, at: 1, ty: 2 };
-        pub(crate) const EXT: M = M { of: 252, at: 2, ty: 260 };
+        pub(crate) const TYPE: M = M { of: 254, at: 0, ty: 255 };
+        pub(crate) const PSEUDO: M = M { of: 254, at: 1, ty: 2 };
+        pub(crate) const EXT: M = M { of: 254, at: 2, ty: 262 };
 
-        /// RNA-ref.ext (CHOICE, type 260).
+        /// RNA-ref.ext (CHOICE, type 262).
         pub(crate) mod ext {
             use crate::report::serial::asn_types::M;
-            pub(crate) const NAME: M = M { of: 260, at: 0, ty: 5 };
-            pub(crate) const TRNA: M = M { of: 260, at: 1, ty: 254 };
-            pub(crate) const GEN: M = M { of: 260, at: 2, ty: 257 };
+            pub(crate) const NAME: M = M { of: 262, at: 0, ty: 5 };
+            pub(crate) const TRNA: M = M { of: 262, at: 1, ty: 256 };
+            pub(crate) const GEN: M = M { of: 262, at: 2, ty: 259 };
         }
     }
 
-    /// NCBI-RNA Trna-ext (SEQUENCE, type 254).
+    /// NCBI-RNA Trna-ext (SEQUENCE, type 256).
     pub(crate) mod trna_ext {
         use crate::report::serial::asn_types::M;
-        pub(crate) const AA: M = M { of: 254, at: 0, ty: 255 };
-        pub(crate) const CODON: M = M { of: 254, at: 1, ty: 256 };
-        pub(crate) const ANTICODON: M = M { of: 254, at: 2, ty: 63 };
+        pub(crate) const AA: M = M { of: 256, at: 0, ty: 257 };
+        pub(crate) const CODON: M = M { of: 256, at: 1, ty: 258 };
+        pub(crate) const ANTICODON: M = M { of: 256, at: 2, ty: 64 };
 
-        /// Trna-ext.aa (CHOICE, type 255).
+        /// Trna-ext.aa (CHOICE, type 257).
         pub(crate) mod aa {
             use crate::report::serial::asn_types::M;
-            pub(crate) const IUPACAA: M = M { of: 255, at: 0, ty: 4 };
-            pub(crate) const NCBIEAA: M = M { of: 255, at: 1, ty: 4 };
-            pub(crate) const NCBI8AA: M = M { of: 255, at: 2, ty: 4 };
-            pub(crate) const NCBISTDAA: M = M { of: 255, at: 3, ty: 4 };
+            pub(crate) const IUPACAA: M = M { of: 257, at: 0, ty: 4 };
+            pub(crate) const NCBIEAA: M = M { of: 257, at: 1, ty: 4 };
+            pub(crate) const NCBI8AA: M = M { of: 257, at: 2, ty: 4 };
+            pub(crate) const NCBISTDAA: M = M { of: 257, at: 3, ty: 4 };
         }
     }
 
-    /// NCBI-RNA RNA-gen (SEQUENCE, type 257).
+    /// NCBI-RNA RNA-gen (SEQUENCE, type 259).
     pub(crate) mod rna_gen {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CLASS: M = M { of: 257, at: 0, ty: 5 };
-        pub(crate) const PRODUCT: M = M { of: 257, at: 1, ty: 5 };
-        pub(crate) const QUALS: M = M { of: 257, at: 2, ty: 258 };
+        pub(crate) const CLASS: M = M { of: 259, at: 0, ty: 5 };
+        pub(crate) const PRODUCT: M = M { of: 259, at: 1, ty: 5 };
+        pub(crate) const QUALS: M = M { of: 259, at: 2, ty: 260 };
     }
 
-    /// NCBI-RNA RNA-qual (SEQUENCE, type 259).
+    /// NCBI-RNA RNA-qual (SEQUENCE, type 261).
     pub(crate) mod rna_qual {
         use crate::report::serial::asn_types::M;
-        pub(crate) const QUAL: M = M { of: 259, at: 0, ty: 5 };
-        pub(crate) const VAL: M = M { of: 259, at: 1, ty: 5 };
+        pub(crate) const QUAL: M = M { of: 261, at: 0, ty: 5 };
+        pub(crate) const VAL: M = M { of: 261, at: 1, ty: 5 };
     }
 
-    /// NCBI-Seqfeat Imp-feat (SEQUENCE, type 261).
+    /// NCBI-Seqfeat Imp-feat (SEQUENCE, type 263).
     pub(crate) mod imp_feat {
         use crate::report::serial::asn_types::M;
-        pub(crate) const KEY: M = M { of: 261, at: 0, ty: 5 };
-        pub(crate) const LOC: M = M { of: 261, at: 1, ty: 5 };
-        pub(crate) const DESCR: M = M { of: 261, at: 2, ty: 5 };
+        pub(crate) const KEY: M = M { of: 263, at: 0, ty: 5 };
+        pub(crate) const LOC: M = M { of: 263, at: 1, ty: 5 };
+        pub(crate) const DESCR: M = M { of: 263, at: 2, ty: 5 };
     }
 
-    /// NCBI-Rsite Rsite-ref (CHOICE, type 264).
+    /// NCBI-Rsite Rsite-ref (CHOICE, type 266).
     pub(crate) mod rsite_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STR: M = M { of: 264, at: 0, ty: 5 };
-        pub(crate) const DB: M = M { of: 264, at: 1, ty: 15 };
+        pub(crate) const STR: M = M { of: 266, at: 0, ty: 5 };
+        pub(crate) const DB: M = M { of: 266, at: 1, ty: 15 };
     }
 
-    /// NCBI-TxInit Txinit (SEQUENCE, type 265).
+    /// NCBI-TxInit Txinit (SEQUENCE, type 267).
     pub(crate) mod txinit {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 265, at: 0, ty: 5 };
-        pub(crate) const SYN: M = M { of: 265, at: 1, ty: 6 };
-        pub(crate) const GENE: M = M { of: 265, at: 2, ty: 266 };
-        pub(crate) const PROTEIN: M = M { of: 265, at: 3, ty: 267 };
-        pub(crate) const RNA: M = M { of: 265, at: 4, ty: 6 };
-        pub(crate) const EXPRESSION: M = M { of: 265, at: 5, ty: 5 };
-        pub(crate) const TXSYSTEM: M = M { of: 265, at: 6, ty: 268 };
-        pub(crate) const TXDESCR: M = M { of: 265, at: 7, ty: 5 };
-        pub(crate) const TXORG: M = M { of: 265, at: 8, ty: 28 };
-        pub(crate) const MAPPING_PRECISE: M = M { of: 265, at: 9, ty: 2 };
-        pub(crate) const LOCATION_ACCURATE: M = M { of: 265, at: 10, ty: 2 };
-        pub(crate) const INITTYPE: M = M { of: 265, at: 11, ty: 269 };
-        pub(crate) const EVIDENCE: M = M { of: 265, at: 12, ty: 273 };
+        pub(crate) const NAME: M = M { of: 267, at: 0, ty: 5 };
+        pub(crate) const SYN: M = M { of: 267, at: 1, ty: 6 };
+        pub(crate) const GENE: M = M { of: 267, at: 2, ty: 268 };
+        pub(crate) const PROTEIN: M = M { of: 267, at: 3, ty: 269 };
+        pub(crate) const RNA: M = M { of: 267, at: 4, ty: 6 };
+        pub(crate) const EXPRESSION: M = M { of: 267, at: 5, ty: 5 };
+        pub(crate) const TXSYSTEM: M = M { of: 267, at: 6, ty: 270 };
+        pub(crate) const TXDESCR: M = M { of: 267, at: 7, ty: 5 };
+        pub(crate) const TXORG: M = M { of: 267, at: 8, ty: 28 };
+        pub(crate) const MAPPING_PRECISE: M = M { of: 267, at: 9, ty: 2 };
+        pub(crate) const LOCATION_ACCURATE: M = M { of: 267, at: 10, ty: 2 };
+        pub(crate) const INITTYPE: M = M { of: 267, at: 11, ty: 271 };
+        pub(crate) const EVIDENCE: M = M { of: 267, at: 12, ty: 275 };
     }
 
-    /// NCBI-TxInit Tx-evidence (SEQUENCE, type 270).
+    /// NCBI-TxInit Tx-evidence (SEQUENCE, type 272).
     pub(crate) mod tx_evidence {
         use crate::report::serial::asn_types::M;
-        pub(crate) const EXP_CODE: M = M { of: 270, at: 0, ty: 271 };
-        pub(crate) const EXPRESSION_SYSTEM: M = M { of: 270, at: 1, ty: 272 };
-        pub(crate) const LOW_PREC_DATA: M = M { of: 270, at: 2, ty: 2 };
-        pub(crate) const FROM_HOMOLOG: M = M { of: 270, at: 3, ty: 2 };
+        pub(crate) const EXP_CODE: M = M { of: 272, at: 0, ty: 273 };
+        pub(crate) const EXPRESSION_SYSTEM: M = M { of: 272, at: 1, ty: 274 };
+        pub(crate) const LOW_PREC_DATA: M = M { of: 272, at: 2, ty: 2 };
+        pub(crate) const FROM_HOMOLOG: M = M { of: 272, at: 3, ty: 2 };
     }
 
-    /// NCBI-Seqfeat Clone-ref (SEQUENCE, type 275).
+    /// NCBI-Seqfeat Clone-ref (SEQUENCE, type 277).
     pub(crate) mod clone_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 275, at: 0, ty: 5 };
-        pub(crate) const LIBRARY: M = M { of: 275, at: 1, ty: 5 };
-        pub(crate) const CONCORDANT: M = M { of: 275, at: 2, ty: 2 };
-        pub(crate) const UNIQUE: M = M { of: 275, at: 3, ty: 2 };
-        pub(crate) const PLACEMENT_METHOD: M = M { of: 275, at: 4, ty: 276 };
-        pub(crate) const CLONE_SEQ: M = M { of: 275, at: 5, ty: 277 };
+        pub(crate) const NAME: M = M { of: 277, at: 0, ty: 5 };
+        pub(crate) const LIBRARY: M = M { of: 277, at: 1, ty: 5 };
+        pub(crate) const CONCORDANT: M = M { of: 277, at: 2, ty: 2 };
+        pub(crate) const UNIQUE: M = M { of: 277, at: 3, ty: 2 };
+        pub(crate) const PLACEMENT_METHOD: M = M { of: 277, at: 4, ty: 278 };
+        pub(crate) const CLONE_SEQ: M = M { of: 277, at: 5, ty: 279 };
     }
 
-    /// NCBI-Seqfeat Clone-seq (SEQUENCE, type 278).
+    /// NCBI-Seqfeat Clone-seq (SEQUENCE, type 280).
     pub(crate) mod clone_seq {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 278, at: 0, ty: 279 };
-        pub(crate) const CONFIDENCE: M = M { of: 278, at: 1, ty: 280 };
-        pub(crate) const LOCATION: M = M { of: 278, at: 2, ty: 63 };
-        pub(crate) const SEQ: M = M { of: 278, at: 3, ty: 63 };
-        pub(crate) const ALIGN_ID: M = M { of: 278, at: 4, ty: 15 };
-        pub(crate) const SUPPORT: M = M { of: 278, at: 5, ty: 281 };
+        pub(crate) const TYPE: M = M { of: 280, at: 0, ty: 281 };
+        pub(crate) const CONFIDENCE: M = M { of: 280, at: 1, ty: 282 };
+        pub(crate) const LOCATION: M = M { of: 280, at: 2, ty: 64 };
+        pub(crate) const SEQ: M = M { of: 280, at: 3, ty: 64 };
+        pub(crate) const ALIGN_ID: M = M { of: 280, at: 4, ty: 15 };
+        pub(crate) const SUPPORT: M = M { of: 280, at: 5, ty: 283 };
     }
 
-    /// NCBI-Variation Variation-ref (SEQUENCE, type 282).
+    /// NCBI-Variation Variation-ref (SEQUENCE, type 284).
     pub(crate) mod variation_ref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 282, at: 0, ty: 15 };
-        pub(crate) const PARENT_ID: M = M { of: 282, at: 1, ty: 15 };
-        pub(crate) const SAMPLE_ID: M = M { of: 282, at: 2, ty: 3 };
-        pub(crate) const OTHER_IDS: M = M { of: 282, at: 3, ty: 30 };
-        pub(crate) const NAME: M = M { of: 282, at: 4, ty: 5 };
-        pub(crate) const SYNONYMS: M = M { of: 282, at: 5, ty: 29 };
-        pub(crate) const DESCRIPTION: M = M { of: 282, at: 6, ty: 5 };
-        pub(crate) const PHENOTYPE: M = M { of: 282, at: 7, ty: 285 };
-        pub(crate) const METHOD: M = M { of: 282, at: 8, ty: 287 };
-        pub(crate) const POPULATION_DATA: M = M { of: 282, at: 9, ty: 291 };
-        pub(crate) const VARIANT_PROP: M = M { of: 282, at: 10, ty: 292 };
-        pub(crate) const VALIDATED: M = M { of: 282, at: 11, ty: 2 };
-        pub(crate) const CLINICAL_TEST: M = M { of: 282, at: 12, ty: 30 };
-        pub(crate) const ALLELE_ORIGIN: M = M { of: 282, at: 13, ty: 304 };
-        pub(crate) const ALLELE_STATE: M = M { of: 282, at: 14, ty: 305 };
-        pub(crate) const ALLELE_FREQUENCY: M = M { of: 282, at: 15, ty: 50 };
-        pub(crate) const IS_ANCESTRAL_ALLELE: M = M { of: 282, at: 16, ty: 2 };
-        pub(crate) const PUB: M = M { of: 282, at: 17, ty: 116 };
-        pub(crate) const DATA: M = M { of: 282, at: 18, ty: 317 };
-        pub(crate) const CONSEQUENCE: M = M { of: 282, at: 19, ty: 321 };
-        pub(crate) const LOCATION: M = M { of: 282, at: 20, ty: 63 };
-        pub(crate) const EXT_LOCS: M = M { of: 282, at: 21, ty: 323 };
-        pub(crate) const EXT: M = M { of: 282, at: 22, ty: 91 };
-        pub(crate) const SOMATIC_ORIGIN: M = M { of: 282, at: 23, ty: 326 };
+        pub(crate) const ID: M = M { of: 284, at: 0, ty: 15 };
+        pub(crate) const PARENT_ID: M = M { of: 284, at: 1, ty: 15 };
+        pub(crate) const SAMPLE_ID: M = M { of: 284, at: 2, ty: 3 };
+        pub(crate) const OTHER_IDS: M = M { of: 284, at: 3, ty: 30 };
+        pub(crate) const NAME: M = M { of: 284, at: 4, ty: 5 };
+        pub(crate) const SYNONYMS: M = M { of: 284, at: 5, ty: 29 };
+        pub(crate) const DESCRIPTION: M = M { of: 284, at: 6, ty: 5 };
+        pub(crate) const PHENOTYPE: M = M { of: 284, at: 7, ty: 287 };
+        pub(crate) const METHOD: M = M { of: 284, at: 8, ty: 289 };
+        pub(crate) const POPULATION_DATA: M = M { of: 284, at: 9, ty: 293 };
+        pub(crate) const VARIANT_PROP: M = M { of: 284, at: 10, ty: 294 };
+        pub(crate) const VALIDATED: M = M { of: 284, at: 11, ty: 2 };
+        pub(crate) const CLINICAL_TEST: M = M { of: 284, at: 12, ty: 30 };
+        pub(crate) const ALLELE_ORIGIN: M = M { of: 284, at: 13, ty: 306 };
+        pub(crate) const ALLELE_STATE: M = M { of: 284, at: 14, ty: 307 };
+        pub(crate) const ALLELE_FREQUENCY: M = M { of: 284, at: 15, ty: 50 };
+        pub(crate) const IS_ANCESTRAL_ALLELE: M = M { of: 284, at: 16, ty: 2 };
+        pub(crate) const PUB: M = M { of: 284, at: 17, ty: 118 };
+        pub(crate) const DATA: M = M { of: 284, at: 18, ty: 319 };
+        pub(crate) const CONSEQUENCE: M = M { of: 284, at: 19, ty: 323 };
+        pub(crate) const LOCATION: M = M { of: 284, at: 20, ty: 64 };
+        pub(crate) const EXT_LOCS: M = M { of: 284, at: 21, ty: 325 };
+        pub(crate) const EXT: M = M { of: 284, at: 22, ty: 92 };
+        pub(crate) const SOMATIC_ORIGIN: M = M { of: 284, at: 23, ty: 328 };
 
-        /// Variation-ref.data (CHOICE, type 317).
+        /// Variation-ref.data (CHOICE, type 319).
         pub(crate) mod data {
             use crate::report::serial::asn_types::M;
-            pub(crate) const UNKNOWN: M = M { of: 317, at: 0, ty: 64 };
-            pub(crate) const NOTE: M = M { of: 317, at: 1, ty: 5 };
-            pub(crate) const UNIPARENTAL_DISOMY: M = M { of: 317, at: 2, ty: 64 };
-            pub(crate) const INSTANCE: M = M { of: 317, at: 3, ty: 306 };
-            pub(crate) const SET: M = M { of: 317, at: 4, ty: 316 };
-            pub(crate) const COMPLEX: M = M { of: 317, at: 5, ty: 64 };
+            pub(crate) const UNKNOWN: M = M { of: 319, at: 0, ty: 65 };
+            pub(crate) const NOTE: M = M { of: 319, at: 1, ty: 5 };
+            pub(crate) const UNIPARENTAL_DISOMY: M = M { of: 319, at: 2, ty: 65 };
+            pub(crate) const INSTANCE: M = M { of: 319, at: 3, ty: 308 };
+            pub(crate) const SET: M = M { of: 319, at: 4, ty: 318 };
+            pub(crate) const COMPLEX: M = M { of: 319, at: 5, ty: 65 };
 
-            /// Variation-ref.data.set (SEQUENCE, type 316).
+            /// Variation-ref.data.set (SEQUENCE, type 318).
             pub(crate) mod set {
                 use crate::report::serial::asn_types::M;
-                pub(crate) const TYPE: M = M { of: 316, at: 0, ty: 314 };
-                pub(crate) const VARIATIONS: M = M { of: 316, at: 1, ty: 315 };
-                pub(crate) const NAME: M = M { of: 316, at: 2, ty: 5 };
+                pub(crate) const TYPE: M = M { of: 318, at: 0, ty: 316 };
+                pub(crate) const VARIATIONS: M = M { of: 318, at: 1, ty: 317 };
+                pub(crate) const NAME: M = M { of: 318, at: 2, ty: 5 };
             }
         }
 
         /// The anonymous types used in `consequence`.
         pub(crate) mod consequence {
 
-            /// Variation-ref.consequence.E (CHOICE, type 320).
+            /// Variation-ref.consequence.E (CHOICE, type 322).
             pub(crate) mod e {
                 use crate::report::serial::asn_types::M;
-                pub(crate) const UNKNOWN: M = M { of: 320, at: 0, ty: 64 };
-                pub(crate) const SPLICING: M = M { of: 320, at: 1, ty: 64 };
-                pub(crate) const NOTE: M = M { of: 320, at: 2, ty: 5 };
-                pub(crate) const VARIATION: M = M { of: 320, at: 3, ty: 282 };
-                pub(crate) const FRAMESHIFT: M = M { of: 320, at: 4, ty: 318 };
-                pub(crate) const LOSS_OF_HETEROZYGOSITY: M = M { of: 320, at: 5, ty: 319 };
+                pub(crate) const UNKNOWN: M = M { of: 322, at: 0, ty: 65 };
+                pub(crate) const SPLICING: M = M { of: 322, at: 1, ty: 65 };
+                pub(crate) const NOTE: M = M { of: 322, at: 2, ty: 5 };
+                pub(crate) const VARIATION: M = M { of: 322, at: 3, ty: 284 };
+                pub(crate) const FRAMESHIFT: M = M { of: 322, at: 4, ty: 320 };
+                pub(crate) const LOSS_OF_HETEROZYGOSITY: M = M { of: 322, at: 5, ty: 321 };
 
-                /// Variation-ref.consequence.E.frameshift (SEQUENCE, type 318).
+                /// Variation-ref.consequence.E.frameshift (SEQUENCE, type 320).
                 pub(crate) mod frameshift {
                     use crate::report::serial::asn_types::M;
-                    pub(crate) const PHASE: M = M { of: 318, at: 0, ty: 4 };
-                    pub(crate) const X_LENGTH: M = M { of: 318, at: 1, ty: 4 };
+                    pub(crate) const PHASE: M = M { of: 320, at: 0, ty: 4 };
+                    pub(crate) const X_LENGTH: M = M { of: 320, at: 1, ty: 4 };
                 }
 
-                /// Variation-ref.consequence.E.loss-of-heterozygosity (SEQUENCE, type 319).
+                /// Variation-ref.consequence.E.loss-of-heterozygosity (SEQUENCE, type 321).
                 pub(crate) mod loss_of_heterozygosity {
                     use crate::report::serial::asn_types::M;
-                    pub(crate) const REFERENCE: M = M { of: 319, at: 0, ty: 5 };
-                    pub(crate) const TEST: M = M { of: 319, at: 1, ty: 5 };
+                    pub(crate) const REFERENCE: M = M { of: 321, at: 0, ty: 5 };
+                    pub(crate) const TEST: M = M { of: 321, at: 1, ty: 5 };
                 }
             }
         }
@@ -1734,807 +1735,807 @@ pub(crate) mod member {
         /// The anonymous types used in `somatic_origin`.
         pub(crate) mod somatic_origin {
 
-            /// Variation-ref.somatic-origin.E (SEQUENCE, type 325).
+            /// Variation-ref.somatic-origin.E (SEQUENCE, type 327).
             pub(crate) mod e {
                 use crate::report::serial::asn_types::M;
-                pub(crate) const SOURCE: M = M { of: 325, at: 0, ty: 196 };
-                pub(crate) const CONDITION: M = M { of: 325, at: 1, ty: 324 };
+                pub(crate) const SOURCE: M = M { of: 327, at: 0, ty: 198 };
+                pub(crate) const CONDITION: M = M { of: 327, at: 1, ty: 326 };
 
-                /// Variation-ref.somatic-origin.E.condition (SEQUENCE, type 324).
+                /// Variation-ref.somatic-origin.E.condition (SEQUENCE, type 326).
                 pub(crate) mod condition {
                     use crate::report::serial::asn_types::M;
-                    pub(crate) const DESCRIPTION: M = M { of: 324, at: 0, ty: 5 };
-                    pub(crate) const OBJECT_ID: M = M { of: 324, at: 1, ty: 30 };
+                    pub(crate) const DESCRIPTION: M = M { of: 326, at: 0, ty: 5 };
+                    pub(crate) const OBJECT_ID: M = M { of: 326, at: 1, ty: 30 };
                 }
             }
         }
     }
 
-    /// NCBI-Variation Phenotype (SEQUENCE, type 283).
+    /// NCBI-Variation Phenotype (SEQUENCE, type 285).
     pub(crate) mod phenotype {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SOURCE: M = M { of: 283, at: 0, ty: 5 };
-        pub(crate) const TERM: M = M { of: 283, at: 1, ty: 5 };
-        pub(crate) const XREF: M = M { of: 283, at: 2, ty: 30 };
-        pub(crate) const CLINICAL_SIGNIFICANCE: M = M { of: 283, at: 3, ty: 284 };
+        pub(crate) const SOURCE: M = M { of: 285, at: 0, ty: 5 };
+        pub(crate) const TERM: M = M { of: 285, at: 1, ty: 5 };
+        pub(crate) const XREF: M = M { of: 285, at: 2, ty: 30 };
+        pub(crate) const CLINICAL_SIGNIFICANCE: M = M { of: 285, at: 3, ty: 286 };
     }
 
-    /// NCBI-Variation Population-data (SEQUENCE, type 288).
+    /// NCBI-Variation Population-data (SEQUENCE, type 290).
     pub(crate) mod population_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const POPULATION: M = M { of: 288, at: 0, ty: 5 };
-        pub(crate) const GENOTYPE_FREQUENCY: M = M { of: 288, at: 1, ty: 50 };
-        pub(crate) const CHROMOSOMES_TESTED: M = M { of: 288, at: 2, ty: 4 };
-        pub(crate) const SAMPLE_IDS: M = M { of: 288, at: 3, ty: 289 };
-        pub(crate) const ALLELE_FREQUENCY: M = M { of: 288, at: 4, ty: 50 };
-        pub(crate) const FLAGS: M = M { of: 288, at: 5, ty: 290 };
+        pub(crate) const POPULATION: M = M { of: 290, at: 0, ty: 5 };
+        pub(crate) const GENOTYPE_FREQUENCY: M = M { of: 290, at: 1, ty: 50 };
+        pub(crate) const CHROMOSOMES_TESTED: M = M { of: 290, at: 2, ty: 4 };
+        pub(crate) const SAMPLE_IDS: M = M { of: 290, at: 3, ty: 291 };
+        pub(crate) const ALLELE_FREQUENCY: M = M { of: 290, at: 4, ty: 50 };
+        pub(crate) const FLAGS: M = M { of: 290, at: 5, ty: 292 };
     }
 
-    /// NCBI-Variation VariantProperties (SEQUENCE, type 292).
+    /// NCBI-Variation VariantProperties (SEQUENCE, type 294).
     pub(crate) mod variantproperties {
         use crate::report::serial::asn_types::M;
-        pub(crate) const VERSION: M = M { of: 292, at: 0, ty: 4 };
-        pub(crate) const RESOURCE_LINK: M = M { of: 292, at: 1, ty: 293 };
-        pub(crate) const GENE_LOCATION: M = M { of: 292, at: 2, ty: 294 };
-        pub(crate) const EFFECT: M = M { of: 292, at: 3, ty: 295 };
-        pub(crate) const MAPPING: M = M { of: 292, at: 4, ty: 296 };
-        pub(crate) const MAP_WEIGHT: M = M { of: 292, at: 5, ty: 297 };
-        pub(crate) const FREQUENCY_BASED_VALIDATION: M = M { of: 292, at: 6, ty: 298 };
-        pub(crate) const GENOTYPE: M = M { of: 292, at: 7, ty: 299 };
-        pub(crate) const PROJECT_DATA: M = M { of: 292, at: 8, ty: 256 };
-        pub(crate) const QUALITY_CHECK: M = M { of: 292, at: 9, ty: 300 };
-        pub(crate) const CONFIDENCE: M = M { of: 292, at: 10, ty: 301 };
-        pub(crate) const OTHER_VALIDATION: M = M { of: 292, at: 11, ty: 2 };
-        pub(crate) const ALLELE_ORIGIN: M = M { of: 292, at: 12, ty: 302 };
-        pub(crate) const ALLELE_STATE: M = M { of: 292, at: 13, ty: 303 };
-        pub(crate) const ALLELE_FREQUENCY: M = M { of: 292, at: 14, ty: 50 };
-        pub(crate) const IS_ANCESTRAL_ALLELE: M = M { of: 292, at: 15, ty: 2 };
+        pub(crate) const VERSION: M = M { of: 294, at: 0, ty: 4 };
+        pub(crate) const RESOURCE_LINK: M = M { of: 294, at: 1, ty: 295 };
+        pub(crate) const GENE_LOCATION: M = M { of: 294, at: 2, ty: 296 };
+        pub(crate) const EFFECT: M = M { of: 294, at: 3, ty: 297 };
+        pub(crate) const MAPPING: M = M { of: 294, at: 4, ty: 298 };
+        pub(crate) const MAP_WEIGHT: M = M { of: 294, at: 5, ty: 299 };
+        pub(crate) const FREQUENCY_BASED_VALIDATION: M = M { of: 294, at: 6, ty: 300 };
+        pub(crate) const GENOTYPE: M = M { of: 294, at: 7, ty: 301 };
+        pub(crate) const PROJECT_DATA: M = M { of: 294, at: 8, ty: 258 };
+        pub(crate) const QUALITY_CHECK: M = M { of: 294, at: 9, ty: 302 };
+        pub(crate) const CONFIDENCE: M = M { of: 294, at: 10, ty: 303 };
+        pub(crate) const OTHER_VALIDATION: M = M { of: 294, at: 11, ty: 2 };
+        pub(crate) const ALLELE_ORIGIN: M = M { of: 294, at: 12, ty: 304 };
+        pub(crate) const ALLELE_STATE: M = M { of: 294, at: 13, ty: 305 };
+        pub(crate) const ALLELE_FREQUENCY: M = M { of: 294, at: 14, ty: 50 };
+        pub(crate) const IS_ANCESTRAL_ALLELE: M = M { of: 294, at: 15, ty: 2 };
     }
 
-    /// NCBI-Variation Variation-inst (SEQUENCE, type 306).
+    /// NCBI-Variation Variation-inst (SEQUENCE, type 308).
     pub(crate) mod variation_inst {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 306, at: 0, ty: 307 };
-        pub(crate) const DELTA: M = M { of: 306, at: 1, ty: 312 };
-        pub(crate) const OBSERVATION: M = M { of: 306, at: 2, ty: 313 };
+        pub(crate) const TYPE: M = M { of: 308, at: 0, ty: 309 };
+        pub(crate) const DELTA: M = M { of: 308, at: 1, ty: 314 };
+        pub(crate) const OBSERVATION: M = M { of: 308, at: 2, ty: 315 };
     }
 
-    /// NCBI-Variation Delta-item (SEQUENCE, type 308).
+    /// NCBI-Variation Delta-item (SEQUENCE, type 310).
     pub(crate) mod delta_item {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SEQ: M = M { of: 308, at: 0, ty: 310 };
-        pub(crate) const MULTIPLIER: M = M { of: 308, at: 1, ty: 4 };
-        pub(crate) const MULTIPLIER_FUZZ: M = M { of: 308, at: 2, ty: 66 };
-        pub(crate) const ACTION: M = M { of: 308, at: 3, ty: 311 };
+        pub(crate) const SEQ: M = M { of: 310, at: 0, ty: 312 };
+        pub(crate) const MULTIPLIER: M = M { of: 310, at: 1, ty: 4 };
+        pub(crate) const MULTIPLIER_FUZZ: M = M { of: 310, at: 2, ty: 67 };
+        pub(crate) const ACTION: M = M { of: 310, at: 3, ty: 313 };
 
-        /// Delta-item.seq (CHOICE, type 310).
+        /// Delta-item.seq (CHOICE, type 312).
         pub(crate) mod seq {
             use crate::report::serial::asn_types::M;
-            pub(crate) const LITERAL: M = M { of: 310, at: 0, ty: 309 };
-            pub(crate) const LOC: M = M { of: 310, at: 1, ty: 63 };
-            pub(crate) const THIS: M = M { of: 310, at: 2, ty: 64 };
+            pub(crate) const LITERAL: M = M { of: 312, at: 0, ty: 311 };
+            pub(crate) const LOC: M = M { of: 312, at: 1, ty: 64 };
+            pub(crate) const THIS: M = M { of: 312, at: 2, ty: 65 };
         }
     }
 
-    /// NCBI-Sequence Seq-literal (SEQUENCE, type 309).
+    /// NCBI-Sequence Seq-literal (SEQUENCE, type 311).
     pub(crate) mod seq_literal {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LENGTH: M = M { of: 309, at: 0, ty: 44 };
-        pub(crate) const FUZZ: M = M { of: 309, at: 1, ty: 66 };
-        pub(crate) const SEQ_DATA: M = M { of: 309, at: 2, ty: 217 };
+        pub(crate) const LENGTH: M = M { of: 311, at: 0, ty: 44 };
+        pub(crate) const FUZZ: M = M { of: 311, at: 1, ty: 67 };
+        pub(crate) const SEQ_DATA: M = M { of: 311, at: 2, ty: 219 };
     }
 
-    /// NCBI-Variation Ext-loc (SEQUENCE, type 322).
+    /// NCBI-Variation Ext-loc (SEQUENCE, type 324).
     pub(crate) mod ext_loc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 322, at: 0, ty: 3 };
-        pub(crate) const LOCATION: M = M { of: 322, at: 1, ty: 63 };
+        pub(crate) const ID: M = M { of: 324, at: 0, ty: 3 };
+        pub(crate) const LOCATION: M = M { of: 324, at: 1, ty: 64 };
     }
 
-    /// NCBI-Seqfeat Gb-qual (SEQUENCE, type 327).
+    /// NCBI-Seqfeat Gb-qual (SEQUENCE, type 329).
     pub(crate) mod gb_qual {
         use crate::report::serial::asn_types::M;
-        pub(crate) const QUAL: M = M { of: 327, at: 0, ty: 5 };
-        pub(crate) const VAL: M = M { of: 327, at: 1, ty: 5 };
+        pub(crate) const QUAL: M = M { of: 329, at: 0, ty: 5 };
+        pub(crate) const VAL: M = M { of: 329, at: 1, ty: 5 };
     }
 
-    /// NCBI-Pub Pub-set (CHOICE, type 329).
+    /// NCBI-Pub Pub-set (CHOICE, type 331).
     pub(crate) mod pub_set {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PUB: M = M { of: 329, at: 0, ty: 330 };
-        pub(crate) const MEDLINE: M = M { of: 329, at: 1, ty: 331 };
-        pub(crate) const ARTICLE: M = M { of: 329, at: 2, ty: 332 };
-        pub(crate) const JOURNAL: M = M { of: 329, at: 3, ty: 333 };
-        pub(crate) const BOOK: M = M { of: 329, at: 4, ty: 334 };
-        pub(crate) const PROC: M = M { of: 329, at: 5, ty: 335 };
-        pub(crate) const PATENT: M = M { of: 329, at: 6, ty: 336 };
+        pub(crate) const PUB: M = M { of: 331, at: 0, ty: 332 };
+        pub(crate) const MEDLINE: M = M { of: 331, at: 1, ty: 333 };
+        pub(crate) const ARTICLE: M = M { of: 331, at: 2, ty: 334 };
+        pub(crate) const JOURNAL: M = M { of: 331, at: 3, ty: 335 };
+        pub(crate) const BOOK: M = M { of: 331, at: 4, ty: 336 };
+        pub(crate) const PROC: M = M { of: 331, at: 5, ty: 337 };
+        pub(crate) const PATENT: M = M { of: 331, at: 6, ty: 338 };
     }
 
-    /// NCBI-Seqfeat SeqFeatXref (SEQUENCE, type 338).
+    /// NCBI-Seqfeat SeqFeatXref (SEQUENCE, type 340).
     pub(crate) mod seqfeatxref {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 338, at: 0, ty: 76 };
-        pub(crate) const DATA: M = M { of: 338, at: 1, ty: 239 };
+        pub(crate) const ID: M = M { of: 340, at: 0, ty: 77 };
+        pub(crate) const DATA: M = M { of: 340, at: 1, ty: 241 };
     }
 
-    /// NCBI-Seqfeat SeqFeatSupport (SEQUENCE, type 342).
+    /// NCBI-Seqfeat SeqFeatSupport (SEQUENCE, type 344).
     pub(crate) mod seqfeatsupport {
         use crate::report::serial::asn_types::M;
-        pub(crate) const EXPERIMENT: M = M { of: 342, at: 0, ty: 347 };
-        pub(crate) const INFERENCE: M = M { of: 342, at: 1, ty: 353 };
-        pub(crate) const MODEL_EVIDENCE: M = M { of: 342, at: 2, ty: 354 };
+        pub(crate) const EXPERIMENT: M = M { of: 344, at: 0, ty: 349 };
+        pub(crate) const INFERENCE: M = M { of: 344, at: 1, ty: 355 };
+        pub(crate) const MODEL_EVIDENCE: M = M { of: 344, at: 2, ty: 356 };
     }
 
-    /// NCBI-Seqfeat ExperimentSupport (SEQUENCE, type 343).
+    /// NCBI-Seqfeat ExperimentSupport (SEQUENCE, type 345).
     pub(crate) mod experimentsupport {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CATEGORY: M = M { of: 343, at: 0, ty: 344 };
-        pub(crate) const EXPLANATION: M = M { of: 343, at: 1, ty: 5 };
-        pub(crate) const PMIDS: M = M { of: 343, at: 2, ty: 345 };
-        pub(crate) const DOIS: M = M { of: 343, at: 3, ty: 346 };
+        pub(crate) const CATEGORY: M = M { of: 345, at: 0, ty: 346 };
+        pub(crate) const EXPLANATION: M = M { of: 345, at: 1, ty: 5 };
+        pub(crate) const PMIDS: M = M { of: 345, at: 2, ty: 347 };
+        pub(crate) const DOIS: M = M { of: 345, at: 3, ty: 348 };
     }
 
-    /// NCBI-Seqfeat InferenceSupport (SEQUENCE, type 348).
+    /// NCBI-Seqfeat InferenceSupport (SEQUENCE, type 350).
     pub(crate) mod inferencesupport {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CATEGORY: M = M { of: 348, at: 0, ty: 344 };
-        pub(crate) const TYPE: M = M { of: 348, at: 1, ty: 349 };
-        pub(crate) const OTHER_TYPE: M = M { of: 348, at: 2, ty: 5 };
-        pub(crate) const SAME_SPECIES: M = M { of: 348, at: 3, ty: 2 };
-        pub(crate) const BASIS: M = M { of: 348, at: 4, ty: 350 };
-        pub(crate) const PMIDS: M = M { of: 348, at: 5, ty: 345 };
-        pub(crate) const DOIS: M = M { of: 348, at: 6, ty: 346 };
+        pub(crate) const CATEGORY: M = M { of: 350, at: 0, ty: 346 };
+        pub(crate) const TYPE: M = M { of: 350, at: 1, ty: 351 };
+        pub(crate) const OTHER_TYPE: M = M { of: 350, at: 2, ty: 5 };
+        pub(crate) const SAME_SPECIES: M = M { of: 350, at: 3, ty: 2 };
+        pub(crate) const BASIS: M = M { of: 350, at: 4, ty: 352 };
+        pub(crate) const PMIDS: M = M { of: 350, at: 5, ty: 347 };
+        pub(crate) const DOIS: M = M { of: 350, at: 6, ty: 348 };
     }
 
-    /// NCBI-Seqfeat EvidenceBasis (SEQUENCE, type 350).
+    /// NCBI-Seqfeat EvidenceBasis (SEQUENCE, type 352).
     pub(crate) mod evidencebasis {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PROGRAMS: M = M { of: 350, at: 0, ty: 352 };
-        pub(crate) const ACCESSIONS: M = M { of: 350, at: 1, ty: 21 };
+        pub(crate) const PROGRAMS: M = M { of: 352, at: 0, ty: 354 };
+        pub(crate) const ACCESSIONS: M = M { of: 352, at: 1, ty: 21 };
     }
 
-    /// NCBI-Seqfeat Program-id (SEQUENCE, type 351).
+    /// NCBI-Seqfeat Program-id (SEQUENCE, type 353).
     pub(crate) mod program_id {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 351, at: 0, ty: 5 };
-        pub(crate) const VERSION: M = M { of: 351, at: 1, ty: 5 };
+        pub(crate) const NAME: M = M { of: 353, at: 0, ty: 5 };
+        pub(crate) const VERSION: M = M { of: 353, at: 1, ty: 5 };
     }
 
-    /// NCBI-Sequence Delta-seq (CHOICE, type 356).
+    /// NCBI-Sequence Delta-seq (CHOICE, type 358).
     pub(crate) mod delta_seq {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LOC: M = M { of: 356, at: 0, ty: 63 };
-        pub(crate) const LITERAL: M = M { of: 356, at: 1, ty: 309 };
+        pub(crate) const LOC: M = M { of: 358, at: 0, ty: 64 };
+        pub(crate) const LITERAL: M = M { of: 358, at: 1, ty: 311 };
     }
 
-    /// NCBI-Sequence Seq-hist (SEQUENCE, type 357).
+    /// NCBI-Sequence Seq-hist (SEQUENCE, type 359).
     pub(crate) mod seq_hist {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ASSEMBLY: M = M { of: 357, at: 0, ty: 358 };
-        pub(crate) const REPLACES: M = M { of: 357, at: 1, ty: 359 };
-        pub(crate) const REPLACED_BY: M = M { of: 357, at: 2, ty: 359 };
-        pub(crate) const DELETED: M = M { of: 357, at: 3, ty: 360 };
+        pub(crate) const ASSEMBLY: M = M { of: 359, at: 0, ty: 360 };
+        pub(crate) const REPLACES: M = M { of: 359, at: 1, ty: 361 };
+        pub(crate) const REPLACED_BY: M = M { of: 359, at: 2, ty: 361 };
+        pub(crate) const DELETED: M = M { of: 359, at: 3, ty: 362 };
 
-        /// Seq-hist.deleted (CHOICE, type 360).
+        /// Seq-hist.deleted (CHOICE, type 362).
         pub(crate) mod deleted {
             use crate::report::serial::asn_types::M;
-            pub(crate) const BOOL: M = M { of: 360, at: 0, ty: 2 };
-            pub(crate) const DATE: M = M { of: 360, at: 1, ty: 19 };
+            pub(crate) const BOOL: M = M { of: 362, at: 0, ty: 2 };
+            pub(crate) const DATE: M = M { of: 362, at: 1, ty: 19 };
         }
     }
 
-    /// NCBI-Sequence Seq-hist-rec (SEQUENCE, type 359).
+    /// NCBI-Sequence Seq-hist-rec (SEQUENCE, type 361).
     pub(crate) mod seq_hist_rec {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATE: M = M { of: 359, at: 0, ty: 19 };
-        pub(crate) const IDS: M = M { of: 359, at: 1, ty: 21 };
+        pub(crate) const DATE: M = M { of: 361, at: 0, ty: 19 };
+        pub(crate) const IDS: M = M { of: 361, at: 1, ty: 21 };
     }
 
-    /// NCBI-Sequence Seq-annot (SEQUENCE, type 361).
+    /// NCBI-Sequence Seq-annot (SEQUENCE, type 363).
     pub(crate) mod seq_annot {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 361, at: 0, ty: 364 };
-        pub(crate) const DB: M = M { of: 361, at: 1, ty: 365 };
-        pub(crate) const NAME: M = M { of: 361, at: 2, ty: 5 };
-        pub(crate) const DESC: M = M { of: 361, at: 3, ty: 366 };
-        pub(crate) const DATA: M = M { of: 361, at: 4, ty: 394 };
+        pub(crate) const ID: M = M { of: 363, at: 0, ty: 366 };
+        pub(crate) const DB: M = M { of: 363, at: 1, ty: 367 };
+        pub(crate) const NAME: M = M { of: 363, at: 2, ty: 5 };
+        pub(crate) const DESC: M = M { of: 363, at: 3, ty: 368 };
+        pub(crate) const DATA: M = M { of: 363, at: 4, ty: 396 };
 
-        /// Seq-annot.data (CHOICE, type 394).
+        /// Seq-annot.data (CHOICE, type 396).
         pub(crate) mod data {
             use crate::report::serial::asn_types::M;
-            pub(crate) const FTABLE: M = M { of: 394, at: 0, ty: 370 };
-            pub(crate) const ALIGN: M = M { of: 394, at: 1, ty: 358 };
-            pub(crate) const GRAPH: M = M { of: 394, at: 2, ty: 376 };
-            pub(crate) const IDS: M = M { of: 394, at: 3, ty: 21 };
-            pub(crate) const LOCS: M = M { of: 394, at: 4, ty: 109 };
-            pub(crate) const SEQ_TABLE: M = M { of: 394, at: 5, ty: 377 };
+            pub(crate) const FTABLE: M = M { of: 396, at: 0, ty: 372 };
+            pub(crate) const ALIGN: M = M { of: 396, at: 1, ty: 360 };
+            pub(crate) const GRAPH: M = M { of: 396, at: 2, ty: 378 };
+            pub(crate) const IDS: M = M { of: 396, at: 3, ty: 21 };
+            pub(crate) const LOCS: M = M { of: 396, at: 4, ty: 111 };
+            pub(crate) const SEQ_TABLE: M = M { of: 396, at: 5, ty: 379 };
         }
     }
 
-    /// NCBI-Sequence Annot-id (CHOICE, type 362).
+    /// NCBI-Sequence Annot-id (CHOICE, type 364).
     pub(crate) mod annot_id {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LOCAL: M = M { of: 362, at: 0, ty: 3 };
-        pub(crate) const NCBI: M = M { of: 362, at: 1, ty: 16 };
-        pub(crate) const GENERAL: M = M { of: 362, at: 2, ty: 15 };
-        pub(crate) const OTHER: M = M { of: 362, at: 3, ty: 363 };
+        pub(crate) const LOCAL: M = M { of: 364, at: 0, ty: 3 };
+        pub(crate) const NCBI: M = M { of: 364, at: 1, ty: 16 };
+        pub(crate) const GENERAL: M = M { of: 364, at: 2, ty: 15 };
+        pub(crate) const OTHER: M = M { of: 364, at: 3, ty: 365 };
     }
 
-    /// NCBI-Sequence Textannot-id (SEQUENCE, type 363).
+    /// NCBI-Sequence Textannot-id (SEQUENCE, type 365).
     pub(crate) mod textannot_id {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 363, at: 0, ty: 5 };
-        pub(crate) const ACCESSION: M = M { of: 363, at: 1, ty: 5 };
-        pub(crate) const RELEASE: M = M { of: 363, at: 2, ty: 5 };
-        pub(crate) const VERSION: M = M { of: 363, at: 3, ty: 4 };
+        pub(crate) const NAME: M = M { of: 365, at: 0, ty: 5 };
+        pub(crate) const ACCESSION: M = M { of: 365, at: 1, ty: 5 };
+        pub(crate) const RELEASE: M = M { of: 365, at: 2, ty: 5 };
+        pub(crate) const VERSION: M = M { of: 365, at: 3, ty: 4 };
     }
 
-    /// NCBI-Sequence Annotdesc (CHOICE, type 367).
+    /// NCBI-Sequence Annotdesc (CHOICE, type 369).
     pub(crate) mod annotdesc {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 367, at: 0, ty: 5 };
-        pub(crate) const TITLE: M = M { of: 367, at: 1, ty: 5 };
-        pub(crate) const COMMENT: M = M { of: 367, at: 2, ty: 5 };
-        pub(crate) const PUB: M = M { of: 367, at: 3, ty: 114 };
-        pub(crate) const USER: M = M { of: 367, at: 4, ty: 91 };
-        pub(crate) const CREATE_DATE: M = M { of: 367, at: 5, ty: 19 };
-        pub(crate) const UPDATE_DATE: M = M { of: 367, at: 6, ty: 19 };
-        pub(crate) const SRC: M = M { of: 367, at: 7, ty: 9 };
-        pub(crate) const ALIGN: M = M { of: 367, at: 8, ty: 368 };
-        pub(crate) const REGION: M = M { of: 367, at: 9, ty: 63 };
+        pub(crate) const NAME: M = M { of: 369, at: 0, ty: 5 };
+        pub(crate) const TITLE: M = M { of: 369, at: 1, ty: 5 };
+        pub(crate) const COMMENT: M = M { of: 369, at: 2, ty: 5 };
+        pub(crate) const PUB: M = M { of: 369, at: 3, ty: 116 };
+        pub(crate) const USER: M = M { of: 369, at: 4, ty: 92 };
+        pub(crate) const CREATE_DATE: M = M { of: 369, at: 5, ty: 19 };
+        pub(crate) const UPDATE_DATE: M = M { of: 369, at: 6, ty: 19 };
+        pub(crate) const SRC: M = M { of: 369, at: 7, ty: 9 };
+        pub(crate) const ALIGN: M = M { of: 369, at: 8, ty: 370 };
+        pub(crate) const REGION: M = M { of: 369, at: 9, ty: 64 };
     }
 
-    /// NCBI-Sequence Align-def (SEQUENCE, type 368).
+    /// NCBI-Sequence Align-def (SEQUENCE, type 370).
     pub(crate) mod align_def {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ALIGN_TYPE: M = M { of: 368, at: 0, ty: 369 };
-        pub(crate) const IDS: M = M { of: 368, at: 1, ty: 21 };
+        pub(crate) const ALIGN_TYPE: M = M { of: 370, at: 0, ty: 371 };
+        pub(crate) const IDS: M = M { of: 370, at: 1, ty: 21 };
     }
 
-    /// NCBI-Seqres Seq-graph (SEQUENCE, type 371).
+    /// NCBI-Seqres Seq-graph (SEQUENCE, type 373).
     pub(crate) mod seq_graph {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 371, at: 0, ty: 5 };
-        pub(crate) const COMMENT: M = M { of: 371, at: 1, ty: 5 };
-        pub(crate) const LOC: M = M { of: 371, at: 2, ty: 63 };
-        pub(crate) const TITLE_X: M = M { of: 371, at: 3, ty: 5 };
-        pub(crate) const TITLE_Y: M = M { of: 371, at: 4, ty: 5 };
-        pub(crate) const COMP: M = M { of: 371, at: 5, ty: 44 };
-        pub(crate) const A: M = M { of: 371, at: 6, ty: 50 };
-        pub(crate) const B: M = M { of: 371, at: 7, ty: 50 };
-        pub(crate) const NUMVAL: M = M { of: 371, at: 8, ty: 44 };
-        pub(crate) const GRAPH: M = M { of: 371, at: 9, ty: 375 };
+        pub(crate) const TITLE: M = M { of: 373, at: 0, ty: 5 };
+        pub(crate) const COMMENT: M = M { of: 373, at: 1, ty: 5 };
+        pub(crate) const LOC: M = M { of: 373, at: 2, ty: 64 };
+        pub(crate) const TITLE_X: M = M { of: 373, at: 3, ty: 5 };
+        pub(crate) const TITLE_Y: M = M { of: 373, at: 4, ty: 5 };
+        pub(crate) const COMP: M = M { of: 373, at: 5, ty: 44 };
+        pub(crate) const A: M = M { of: 373, at: 6, ty: 50 };
+        pub(crate) const B: M = M { of: 373, at: 7, ty: 50 };
+        pub(crate) const NUMVAL: M = M { of: 373, at: 8, ty: 44 };
+        pub(crate) const GRAPH: M = M { of: 373, at: 9, ty: 377 };
 
-        /// Seq-graph.graph (CHOICE, type 375).
+        /// Seq-graph.graph (CHOICE, type 377).
         pub(crate) mod graph {
             use crate::report::serial::asn_types::M;
-            pub(crate) const REAL: M = M { of: 375, at: 0, ty: 372 };
-            pub(crate) const INT: M = M { of: 375, at: 1, ty: 373 };
-            pub(crate) const BYTE: M = M { of: 375, at: 2, ty: 374 };
+            pub(crate) const REAL: M = M { of: 377, at: 0, ty: 374 };
+            pub(crate) const INT: M = M { of: 377, at: 1, ty: 375 };
+            pub(crate) const BYTE: M = M { of: 377, at: 2, ty: 376 };
         }
     }
 
-    /// NCBI-Seqres Real-graph (SEQUENCE, type 372).
+    /// NCBI-Seqres Real-graph (SEQUENCE, type 374).
     pub(crate) mod real_graph {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MAX: M = M { of: 372, at: 0, ty: 50 };
-        pub(crate) const MIN: M = M { of: 372, at: 1, ty: 50 };
-        pub(crate) const AXIS: M = M { of: 372, at: 2, ty: 50 };
-        pub(crate) const VALUES: M = M { of: 372, at: 3, ty: 95 };
+        pub(crate) const MAX: M = M { of: 374, at: 0, ty: 50 };
+        pub(crate) const MIN: M = M { of: 374, at: 1, ty: 50 };
+        pub(crate) const AXIS: M = M { of: 374, at: 2, ty: 50 };
+        pub(crate) const VALUES: M = M { of: 374, at: 3, ty: 97 };
     }
 
-    /// NCBI-Seqres Int-graph (SEQUENCE, type 373).
+    /// NCBI-Seqres Int-graph (SEQUENCE, type 375).
     pub(crate) mod int_graph {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MAX: M = M { of: 373, at: 0, ty: 4 };
-        pub(crate) const MIN: M = M { of: 373, at: 1, ty: 4 };
-        pub(crate) const AXIS: M = M { of: 373, at: 2, ty: 4 };
-        pub(crate) const VALUES: M = M { of: 373, at: 3, ty: 60 };
+        pub(crate) const MAX: M = M { of: 375, at: 0, ty: 4 };
+        pub(crate) const MIN: M = M { of: 375, at: 1, ty: 4 };
+        pub(crate) const AXIS: M = M { of: 375, at: 2, ty: 4 };
+        pub(crate) const VALUES: M = M { of: 375, at: 3, ty: 96 };
     }
 
-    /// NCBI-Seqres Byte-graph (SEQUENCE, type 374).
+    /// NCBI-Seqres Byte-graph (SEQUENCE, type 376).
     pub(crate) mod byte_graph {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MAX: M = M { of: 374, at: 0, ty: 4 };
-        pub(crate) const MIN: M = M { of: 374, at: 1, ty: 4 };
-        pub(crate) const AXIS: M = M { of: 374, at: 2, ty: 4 };
-        pub(crate) const VALUES: M = M { of: 374, at: 3, ty: 80 };
+        pub(crate) const MAX: M = M { of: 376, at: 0, ty: 4 };
+        pub(crate) const MIN: M = M { of: 376, at: 1, ty: 4 };
+        pub(crate) const AXIS: M = M { of: 376, at: 2, ty: 4 };
+        pub(crate) const VALUES: M = M { of: 376, at: 3, ty: 81 };
     }
 
-    /// NCBI-SeqTable Seq-table (SEQUENCE, type 377).
+    /// NCBI-SeqTable Seq-table (SEQUENCE, type 379).
     pub(crate) mod seq_table {
         use crate::report::serial::asn_types::M;
-        pub(crate) const FEAT_TYPE: M = M { of: 377, at: 0, ty: 4 };
-        pub(crate) const FEAT_SUBTYPE: M = M { of: 377, at: 1, ty: 4 };
-        pub(crate) const NUM_ROWS: M = M { of: 377, at: 2, ty: 4 };
-        pub(crate) const COLUMNS: M = M { of: 377, at: 3, ty: 393 };
+        pub(crate) const FEAT_TYPE: M = M { of: 379, at: 0, ty: 4 };
+        pub(crate) const FEAT_SUBTYPE: M = M { of: 379, at: 1, ty: 4 };
+        pub(crate) const NUM_ROWS: M = M { of: 379, at: 2, ty: 4 };
+        pub(crate) const COLUMNS: M = M { of: 379, at: 3, ty: 395 };
     }
 
-    /// NCBI-SeqTable SeqTable-column (SEQUENCE, type 378).
+    /// NCBI-SeqTable SeqTable-column (SEQUENCE, type 380).
     pub(crate) mod seqtable_column {
         use crate::report::serial::asn_types::M;
-        pub(crate) const HEADER: M = M { of: 378, at: 0, ty: 379 };
-        pub(crate) const DATA: M = M { of: 378, at: 1, ty: 381 };
-        pub(crate) const SPARSE: M = M { of: 378, at: 2, ty: 391 };
-        pub(crate) const DEFAULT: M = M { of: 378, at: 3, ty: 392 };
-        pub(crate) const SPARSE_OTHER: M = M { of: 378, at: 4, ty: 392 };
+        pub(crate) const HEADER: M = M { of: 380, at: 0, ty: 381 };
+        pub(crate) const DATA: M = M { of: 380, at: 1, ty: 383 };
+        pub(crate) const SPARSE: M = M { of: 380, at: 2, ty: 393 };
+        pub(crate) const DEFAULT: M = M { of: 380, at: 3, ty: 394 };
+        pub(crate) const SPARSE_OTHER: M = M { of: 380, at: 4, ty: 394 };
     }
 
-    /// NCBI-SeqTable SeqTable-column-info (SEQUENCE, type 379).
+    /// NCBI-SeqTable SeqTable-column-info (SEQUENCE, type 381).
     pub(crate) mod seqtable_column_info {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 379, at: 0, ty: 5 };
-        pub(crate) const FIELD_ID: M = M { of: 379, at: 1, ty: 380 };
-        pub(crate) const FIELD_NAME: M = M { of: 379, at: 2, ty: 5 };
+        pub(crate) const TITLE: M = M { of: 381, at: 0, ty: 5 };
+        pub(crate) const FIELD_ID: M = M { of: 381, at: 1, ty: 382 };
+        pub(crate) const FIELD_NAME: M = M { of: 381, at: 2, ty: 5 };
     }
 
-    /// NCBI-SeqTable SeqTable-multi-data (CHOICE, type 381).
+    /// NCBI-SeqTable SeqTable-multi-data (CHOICE, type 383).
     pub(crate) mod seqtable_multi_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const INT: M = M { of: 381, at: 0, ty: 60 };
-        pub(crate) const REAL: M = M { of: 381, at: 1, ty: 95 };
-        pub(crate) const STRING: M = M { of: 381, at: 2, ty: 94 };
-        pub(crate) const BYTES: M = M { of: 381, at: 3, ty: 96 };
-        pub(crate) const COMMON_STRING: M = M { of: 381, at: 4, ty: 382 };
-        pub(crate) const COMMON_BYTES: M = M { of: 381, at: 5, ty: 383 };
-        pub(crate) const BIT: M = M { of: 381, at: 6, ty: 80 };
-        pub(crate) const LOC: M = M { of: 381, at: 7, ty: 77 };
-        pub(crate) const ID: M = M { of: 381, at: 8, ty: 54 };
-        pub(crate) const INTERVAL: M = M { of: 381, at: 9, ty: 384 };
-        pub(crate) const INT_DELTA: M = M { of: 381, at: 10, ty: 381 };
-        pub(crate) const INT_SCALED: M = M { of: 381, at: 11, ty: 385 };
-        pub(crate) const REAL_SCALED: M = M { of: 381, at: 12, ty: 386 };
-        pub(crate) const BIT_BVECTOR: M = M { of: 381, at: 13, ty: 387 };
-        pub(crate) const INT1: M = M { of: 381, at: 14, ty: 80 };
-        pub(crate) const INT2: M = M { of: 381, at: 15, ty: 389 };
-        pub(crate) const INT8: M = M { of: 381, at: 16, ty: 390 };
+        pub(crate) const INT: M = M { of: 383, at: 0, ty: 96 };
+        pub(crate) const REAL: M = M { of: 383, at: 1, ty: 97 };
+        pub(crate) const STRING: M = M { of: 383, at: 2, ty: 95 };
+        pub(crate) const BYTES: M = M { of: 383, at: 3, ty: 98 };
+        pub(crate) const COMMON_STRING: M = M { of: 383, at: 4, ty: 384 };
+        pub(crate) const COMMON_BYTES: M = M { of: 383, at: 5, ty: 385 };
+        pub(crate) const BIT: M = M { of: 383, at: 6, ty: 81 };
+        pub(crate) const LOC: M = M { of: 383, at: 7, ty: 78 };
+        pub(crate) const ID: M = M { of: 383, at: 8, ty: 54 };
+        pub(crate) const INTERVAL: M = M { of: 383, at: 9, ty: 386 };
+        pub(crate) const INT_DELTA: M = M { of: 383, at: 10, ty: 383 };
+        pub(crate) const INT_SCALED: M = M { of: 383, at: 11, ty: 387 };
+        pub(crate) const REAL_SCALED: M = M { of: 383, at: 12, ty: 388 };
+        pub(crate) const BIT_BVECTOR: M = M { of: 383, at: 13, ty: 389 };
+        pub(crate) const INT1: M = M { of: 383, at: 14, ty: 81 };
+        pub(crate) const INT2: M = M { of: 383, at: 15, ty: 391 };
+        pub(crate) const INT8: M = M { of: 383, at: 16, ty: 392 };
     }
 
-    /// NCBI-SeqTable CommonString-table (SEQUENCE, type 382).
+    /// NCBI-SeqTable CommonString-table (SEQUENCE, type 384).
     pub(crate) mod commonstring_table {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STRINGS: M = M { of: 382, at: 0, ty: 94 };
-        pub(crate) const INDEXES: M = M { of: 382, at: 1, ty: 60 };
+        pub(crate) const STRINGS: M = M { of: 384, at: 0, ty: 95 };
+        pub(crate) const INDEXES: M = M { of: 384, at: 1, ty: 96 };
     }
 
-    /// NCBI-SeqTable CommonBytes-table (SEQUENCE, type 383).
+    /// NCBI-SeqTable CommonBytes-table (SEQUENCE, type 385).
     pub(crate) mod commonbytes_table {
         use crate::report::serial::asn_types::M;
-        pub(crate) const BYTES: M = M { of: 383, at: 0, ty: 96 };
-        pub(crate) const INDEXES: M = M { of: 383, at: 1, ty: 60 };
+        pub(crate) const BYTES: M = M { of: 385, at: 0, ty: 98 };
+        pub(crate) const INDEXES: M = M { of: 385, at: 1, ty: 96 };
     }
 
-    /// NCBI-SeqTable Scaled-int-multi-data (SEQUENCE, type 385).
+    /// NCBI-SeqTable Scaled-int-multi-data (SEQUENCE, type 387).
     pub(crate) mod scaled_int_multi_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MUL: M = M { of: 385, at: 0, ty: 4 };
-        pub(crate) const ADD: M = M { of: 385, at: 1, ty: 4 };
-        pub(crate) const DATA: M = M { of: 385, at: 2, ty: 381 };
-        pub(crate) const MIN: M = M { of: 385, at: 3, ty: 16 };
-        pub(crate) const MAX: M = M { of: 385, at: 4, ty: 16 };
+        pub(crate) const MUL: M = M { of: 387, at: 0, ty: 4 };
+        pub(crate) const ADD: M = M { of: 387, at: 1, ty: 4 };
+        pub(crate) const DATA: M = M { of: 387, at: 2, ty: 383 };
+        pub(crate) const MIN: M = M { of: 387, at: 3, ty: 16 };
+        pub(crate) const MAX: M = M { of: 387, at: 4, ty: 16 };
     }
 
-    /// NCBI-SeqTable Scaled-real-multi-data (SEQUENCE, type 386).
+    /// NCBI-SeqTable Scaled-real-multi-data (SEQUENCE, type 388).
     pub(crate) mod scaled_real_multi_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MUL: M = M { of: 386, at: 0, ty: 50 };
-        pub(crate) const ADD: M = M { of: 386, at: 1, ty: 50 };
-        pub(crate) const DATA: M = M { of: 386, at: 2, ty: 381 };
+        pub(crate) const MUL: M = M { of: 388, at: 0, ty: 50 };
+        pub(crate) const ADD: M = M { of: 388, at: 1, ty: 50 };
+        pub(crate) const DATA: M = M { of: 388, at: 2, ty: 383 };
     }
 
-    /// NCBI-SeqTable BVector-data (SEQUENCE, type 387).
+    /// NCBI-SeqTable BVector-data (SEQUENCE, type 389).
     pub(crate) mod bvector_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SIZE: M = M { of: 387, at: 0, ty: 44 };
-        pub(crate) const DATA: M = M { of: 387, at: 1, ty: 80 };
+        pub(crate) const SIZE: M = M { of: 389, at: 0, ty: 44 };
+        pub(crate) const DATA: M = M { of: 389, at: 1, ty: 81 };
     }
 
-    /// NCBI-SeqTable SeqTable-sparse-index (CHOICE, type 391).
+    /// NCBI-SeqTable SeqTable-sparse-index (CHOICE, type 393).
     pub(crate) mod seqtable_sparse_index {
         use crate::report::serial::asn_types::M;
-        pub(crate) const INDEXES: M = M { of: 391, at: 0, ty: 55 };
-        pub(crate) const BIT_SET: M = M { of: 391, at: 1, ty: 80 };
-        pub(crate) const INDEXES_DELTA: M = M { of: 391, at: 2, ty: 55 };
-        pub(crate) const BIT_SET_BVECTOR: M = M { of: 391, at: 3, ty: 387 };
+        pub(crate) const INDEXES: M = M { of: 393, at: 0, ty: 55 };
+        pub(crate) const BIT_SET: M = M { of: 393, at: 1, ty: 81 };
+        pub(crate) const INDEXES_DELTA: M = M { of: 393, at: 2, ty: 55 };
+        pub(crate) const BIT_SET_BVECTOR: M = M { of: 393, at: 3, ty: 389 };
     }
 
-    /// NCBI-SeqTable SeqTable-single-data (CHOICE, type 392).
+    /// NCBI-SeqTable SeqTable-single-data (CHOICE, type 394).
     pub(crate) mod seqtable_single_data {
         use crate::report::serial::asn_types::M;
-        pub(crate) const INT: M = M { of: 392, at: 0, ty: 4 };
-        pub(crate) const REAL: M = M { of: 392, at: 1, ty: 50 };
-        pub(crate) const STRING: M = M { of: 392, at: 2, ty: 93 };
-        pub(crate) const BYTES: M = M { of: 392, at: 3, ty: 80 };
-        pub(crate) const BIT: M = M { of: 392, at: 4, ty: 2 };
-        pub(crate) const LOC: M = M { of: 392, at: 5, ty: 63 };
-        pub(crate) const ID: M = M { of: 392, at: 6, ty: 9 };
-        pub(crate) const INTERVAL: M = M { of: 392, at: 7, ty: 65 };
-        pub(crate) const INT8: M = M { of: 392, at: 8, ty: 16 };
+        pub(crate) const INT: M = M { of: 394, at: 0, ty: 4 };
+        pub(crate) const REAL: M = M { of: 394, at: 1, ty: 50 };
+        pub(crate) const STRING: M = M { of: 394, at: 2, ty: 94 };
+        pub(crate) const BYTES: M = M { of: 394, at: 3, ty: 81 };
+        pub(crate) const BIT: M = M { of: 394, at: 4, ty: 2 };
+        pub(crate) const LOC: M = M { of: 394, at: 5, ty: 64 };
+        pub(crate) const ID: M = M { of: 394, at: 6, ty: 9 };
+        pub(crate) const INTERVAL: M = M { of: 394, at: 7, ty: 66 };
+        pub(crate) const INT8: M = M { of: 394, at: 8, ty: 16 };
     }
 
-    /// NCBI-Seqset Bioseq-set (SEQUENCE, type 396).
+    /// NCBI-Seqset Bioseq-set (SEQUENCE, type 398).
     pub(crate) mod bioseq_set {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ID: M = M { of: 396, at: 0, ty: 3 };
-        pub(crate) const COLL: M = M { of: 396, at: 1, ty: 15 };
-        pub(crate) const LEVEL: M = M { of: 396, at: 2, ty: 4 };
-        pub(crate) const CLASS: M = M { of: 396, at: 3, ty: 397 };
-        pub(crate) const RELEASE: M = M { of: 396, at: 4, ty: 5 };
-        pub(crate) const DATE: M = M { of: 396, at: 5, ty: 19 };
-        pub(crate) const DESCR: M = M { of: 396, at: 6, ty: 22 };
-        pub(crate) const SEQ_SET: M = M { of: 396, at: 7, ty: 398 };
-        pub(crate) const ANNOT: M = M { of: 396, at: 8, ty: 395 };
+        pub(crate) const ID: M = M { of: 398, at: 0, ty: 3 };
+        pub(crate) const COLL: M = M { of: 398, at: 1, ty: 15 };
+        pub(crate) const LEVEL: M = M { of: 398, at: 2, ty: 4 };
+        pub(crate) const CLASS: M = M { of: 398, at: 3, ty: 399 };
+        pub(crate) const RELEASE: M = M { of: 398, at: 4, ty: 5 };
+        pub(crate) const DATE: M = M { of: 398, at: 5, ty: 19 };
+        pub(crate) const DESCR: M = M { of: 398, at: 6, ty: 22 };
+        pub(crate) const SEQ_SET: M = M { of: 398, at: 7, ty: 400 };
+        pub(crate) const ANNOT: M = M { of: 398, at: 8, ty: 397 };
     }
 
-    /// NCBI-ScoreMat PssmIntermediateData (SEQUENCE, type 399).
+    /// NCBI-ScoreMat PssmIntermediateData (SEQUENCE, type 401).
     pub(crate) mod pssmintermediatedata {
         use crate::report::serial::asn_types::M;
-        pub(crate) const RESFREQSPERPOS: M = M { of: 399, at: 0, ty: 60 };
-        pub(crate) const WEIGHTEDRESFREQSPERPOS: M = M { of: 399, at: 1, ty: 95 };
-        pub(crate) const FREQRATIOS: M = M { of: 399, at: 2, ty: 95 };
-        pub(crate) const INFORMATIONCONTENT: M = M { of: 399, at: 3, ty: 95 };
-        pub(crate) const GAPLESSCOLUMNWEIGHTS: M = M { of: 399, at: 4, ty: 95 };
-        pub(crate) const SIGMA: M = M { of: 399, at: 5, ty: 95 };
-        pub(crate) const INTERVALSIZES: M = M { of: 399, at: 6, ty: 60 };
-        pub(crate) const NUMMATCHINGSEQS: M = M { of: 399, at: 7, ty: 60 };
-        pub(crate) const NUMINDEPTOBSR: M = M { of: 399, at: 8, ty: 95 };
+        pub(crate) const RESFREQSPERPOS: M = M { of: 401, at: 0, ty: 96 };
+        pub(crate) const WEIGHTEDRESFREQSPERPOS: M = M { of: 401, at: 1, ty: 97 };
+        pub(crate) const FREQRATIOS: M = M { of: 401, at: 2, ty: 97 };
+        pub(crate) const INFORMATIONCONTENT: M = M { of: 401, at: 3, ty: 97 };
+        pub(crate) const GAPLESSCOLUMNWEIGHTS: M = M { of: 401, at: 4, ty: 97 };
+        pub(crate) const SIGMA: M = M { of: 401, at: 5, ty: 97 };
+        pub(crate) const INTERVALSIZES: M = M { of: 401, at: 6, ty: 96 };
+        pub(crate) const NUMMATCHINGSEQS: M = M { of: 401, at: 7, ty: 96 };
+        pub(crate) const NUMINDEPTOBSR: M = M { of: 401, at: 8, ty: 97 };
     }
 
-    /// NCBI-ScoreMat PssmFinalData (SEQUENCE, type 400).
+    /// NCBI-ScoreMat PssmFinalData (SEQUENCE, type 402).
     pub(crate) mod pssmfinaldata {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SCORES: M = M { of: 400, at: 0, ty: 60 };
-        pub(crate) const LAMBDA: M = M { of: 400, at: 1, ty: 50 };
-        pub(crate) const KAPPA: M = M { of: 400, at: 2, ty: 50 };
-        pub(crate) const H: M = M { of: 400, at: 3, ty: 50 };
-        pub(crate) const SCALINGFACTOR: M = M { of: 400, at: 4, ty: 4 };
-        pub(crate) const LAMBDAUNGAPPED: M = M { of: 400, at: 5, ty: 50 };
-        pub(crate) const KAPPAUNGAPPED: M = M { of: 400, at: 6, ty: 50 };
-        pub(crate) const HUNGAPPED: M = M { of: 400, at: 7, ty: 50 };
-        pub(crate) const WORDSCORETHRESHOLD: M = M { of: 400, at: 8, ty: 50 };
+        pub(crate) const SCORES: M = M { of: 402, at: 0, ty: 96 };
+        pub(crate) const LAMBDA: M = M { of: 402, at: 1, ty: 50 };
+        pub(crate) const KAPPA: M = M { of: 402, at: 2, ty: 50 };
+        pub(crate) const H: M = M { of: 402, at: 3, ty: 50 };
+        pub(crate) const SCALINGFACTOR: M = M { of: 402, at: 4, ty: 4 };
+        pub(crate) const LAMBDAUNGAPPED: M = M { of: 402, at: 5, ty: 50 };
+        pub(crate) const KAPPAUNGAPPED: M = M { of: 402, at: 6, ty: 50 };
+        pub(crate) const HUNGAPPED: M = M { of: 402, at: 7, ty: 50 };
+        pub(crate) const WORDSCORETHRESHOLD: M = M { of: 402, at: 8, ty: 50 };
     }
 
-    /// NCBI-ScoreMat PssmParameters (SEQUENCE, type 401).
+    /// NCBI-ScoreMat PssmParameters (SEQUENCE, type 403).
     pub(crate) mod pssmparameters {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PSEUDOCOUNT: M = M { of: 401, at: 0, ty: 4 };
-        pub(crate) const RPSDBPARAMS: M = M { of: 401, at: 1, ty: 402 };
-        pub(crate) const CONSTRAINTS: M = M { of: 401, at: 2, ty: 403 };
-        pub(crate) const BITSCORETHRESH: M = M { of: 401, at: 3, ty: 50 };
-        pub(crate) const BITSCOREREPORTINGTHRESH: M = M { of: 401, at: 4, ty: 50 };
-        pub(crate) const ANNOTATEDSITES: M = M { of: 401, at: 5, ty: 411 };
+        pub(crate) const PSEUDOCOUNT: M = M { of: 403, at: 0, ty: 4 };
+        pub(crate) const RPSDBPARAMS: M = M { of: 403, at: 1, ty: 404 };
+        pub(crate) const CONSTRAINTS: M = M { of: 403, at: 2, ty: 405 };
+        pub(crate) const BITSCORETHRESH: M = M { of: 403, at: 3, ty: 50 };
+        pub(crate) const BITSCOREREPORTINGTHRESH: M = M { of: 403, at: 4, ty: 50 };
+        pub(crate) const ANNOTATEDSITES: M = M { of: 403, at: 5, ty: 413 };
     }
 
-    /// NCBI-ScoreMat FormatRpsDbParameters (SEQUENCE, type 402).
+    /// NCBI-ScoreMat FormatRpsDbParameters (SEQUENCE, type 404).
     pub(crate) mod formatrpsdbparameters {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MATRIXNAME: M = M { of: 402, at: 0, ty: 5 };
-        pub(crate) const GAPOPEN: M = M { of: 402, at: 1, ty: 4 };
-        pub(crate) const GAPEXTEND: M = M { of: 402, at: 2, ty: 4 };
+        pub(crate) const MATRIXNAME: M = M { of: 404, at: 0, ty: 5 };
+        pub(crate) const GAPOPEN: M = M { of: 404, at: 1, ty: 4 };
+        pub(crate) const GAPEXTEND: M = M { of: 404, at: 2, ty: 4 };
     }
 
-    /// NCBI-ScoreMat CoreDef (SEQUENCE, type 403).
+    /// NCBI-ScoreMat CoreDef (SEQUENCE, type 405).
     pub(crate) mod coredef {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NBLOCKS: M = M { of: 403, at: 0, ty: 4 };
-        pub(crate) const BLOCKS: M = M { of: 403, at: 1, ty: 408 };
-        pub(crate) const LOOPS: M = M { of: 403, at: 2, ty: 410 };
-        pub(crate) const ISDISCONTINUOUS: M = M { of: 403, at: 3, ty: 2 };
-        pub(crate) const INSERTIONS: M = M { of: 403, at: 4, ty: 60 };
+        pub(crate) const NBLOCKS: M = M { of: 405, at: 0, ty: 4 };
+        pub(crate) const BLOCKS: M = M { of: 405, at: 1, ty: 410 };
+        pub(crate) const LOOPS: M = M { of: 405, at: 2, ty: 412 };
+        pub(crate) const ISDISCONTINUOUS: M = M { of: 405, at: 3, ty: 2 };
+        pub(crate) const INSERTIONS: M = M { of: 405, at: 4, ty: 96 };
     }
 
-    /// NCBI-ScoreMat CoreBlock (SEQUENCE, type 404).
+    /// NCBI-ScoreMat CoreBlock (SEQUENCE, type 406).
     pub(crate) mod coreblock {
         use crate::report::serial::asn_types::M;
-        pub(crate) const START: M = M { of: 404, at: 0, ty: 4 };
-        pub(crate) const STOP: M = M { of: 404, at: 1, ty: 4 };
-        pub(crate) const MINSTART: M = M { of: 404, at: 2, ty: 4 };
-        pub(crate) const MAXSTOP: M = M { of: 404, at: 3, ty: 4 };
-        pub(crate) const PROPERTY: M = M { of: 404, at: 4, ty: 407 };
+        pub(crate) const START: M = M { of: 406, at: 0, ty: 4 };
+        pub(crate) const STOP: M = M { of: 406, at: 1, ty: 4 };
+        pub(crate) const MINSTART: M = M { of: 406, at: 2, ty: 4 };
+        pub(crate) const MAXSTOP: M = M { of: 406, at: 3, ty: 4 };
+        pub(crate) const PROPERTY: M = M { of: 406, at: 4, ty: 409 };
     }
 
-    /// NCBI-ScoreMat BlockProperty (SEQUENCE, type 405).
+    /// NCBI-ScoreMat BlockProperty (SEQUENCE, type 407).
     pub(crate) mod blockproperty {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TYPE: M = M { of: 405, at: 0, ty: 406 };
-        pub(crate) const INTVALUE: M = M { of: 405, at: 1, ty: 4 };
-        pub(crate) const TEXTVALUE: M = M { of: 405, at: 2, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 407, at: 0, ty: 408 };
+        pub(crate) const INTVALUE: M = M { of: 407, at: 1, ty: 4 };
+        pub(crate) const TEXTVALUE: M = M { of: 407, at: 2, ty: 5 };
     }
 
-    /// NCBI-ScoreMat LoopConstraint (SEQUENCE, type 409).
+    /// NCBI-ScoreMat LoopConstraint (SEQUENCE, type 411).
     pub(crate) mod loopconstraint {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MINLENGTH: M = M { of: 409, at: 0, ty: 4 };
-        pub(crate) const MAXLENGTH: M = M { of: 409, at: 1, ty: 4 };
+        pub(crate) const MINLENGTH: M = M { of: 411, at: 0, ty: 4 };
+        pub(crate) const MAXLENGTH: M = M { of: 411, at: 1, ty: 4 };
     }
 
-    /// NCBI-ScoreMat Site-annot (SEQUENCE, type 412).
+    /// NCBI-ScoreMat Site-annot (SEQUENCE, type 414).
     pub(crate) mod site_annot {
         use crate::report::serial::asn_types::M;
-        pub(crate) const STARTPOSITION: M = M { of: 412, at: 0, ty: 4 };
-        pub(crate) const STOPPOSITION: M = M { of: 412, at: 1, ty: 4 };
-        pub(crate) const DESCRIPTION: M = M { of: 412, at: 2, ty: 5 };
-        pub(crate) const TYPE: M = M { of: 412, at: 3, ty: 4 };
-        pub(crate) const ALIASES: M = M { of: 412, at: 4, ty: 6 };
-        pub(crate) const MOTIF: M = M { of: 412, at: 5, ty: 5 };
-        pub(crate) const MOTIFUSE: M = M { of: 412, at: 6, ty: 4 };
+        pub(crate) const STARTPOSITION: M = M { of: 414, at: 0, ty: 4 };
+        pub(crate) const STOPPOSITION: M = M { of: 414, at: 1, ty: 4 };
+        pub(crate) const DESCRIPTION: M = M { of: 414, at: 2, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 414, at: 3, ty: 4 };
+        pub(crate) const ALIASES: M = M { of: 414, at: 4, ty: 6 };
+        pub(crate) const MOTIF: M = M { of: 414, at: 5, ty: 5 };
+        pub(crate) const MOTIFUSE: M = M { of: 414, at: 6, ty: 4 };
     }
 
-    /// NCBI-BlastDL Blast-db-mask-info (SEQUENCE, type 413).
+    /// NCBI-BlastDL Blast-db-mask-info (SEQUENCE, type 415).
     pub(crate) mod blast_db_mask_info {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ALGO_ID: M = M { of: 413, at: 0, ty: 4 };
-        pub(crate) const ALGO_PROGRAM: M = M { of: 413, at: 1, ty: 414 };
-        pub(crate) const ALGO_OPTIONS: M = M { of: 413, at: 2, ty: 5 };
-        pub(crate) const MASKS: M = M { of: 413, at: 3, ty: 415 };
+        pub(crate) const ALGO_ID: M = M { of: 415, at: 0, ty: 4 };
+        pub(crate) const ALGO_PROGRAM: M = M { of: 415, at: 1, ty: 416 };
+        pub(crate) const ALGO_OPTIONS: M = M { of: 415, at: 2, ty: 5 };
+        pub(crate) const MASKS: M = M { of: 415, at: 3, ty: 417 };
     }
 
-    /// NCBI-BlastDL Blast-mask-list (SEQUENCE, type 415).
+    /// NCBI-BlastDL Blast-mask-list (SEQUENCE, type 417).
     pub(crate) mod blast_mask_list {
         use crate::report::serial::asn_types::M;
-        pub(crate) const MASKS: M = M { of: 415, at: 0, ty: 77 };
-        pub(crate) const MORE: M = M { of: 415, at: 1, ty: 2 };
+        pub(crate) const MASKS: M = M { of: 417, at: 0, ty: 78 };
+        pub(crate) const MORE: M = M { of: 417, at: 1, ty: 2 };
     }
 
-    /// NCBI-BlastDL Blast-def-line (SEQUENCE, type 417).
+    /// NCBI-BlastDL Blast-def-line (SEQUENCE, type 419).
     pub(crate) mod blast_def_line {
         use crate::report::serial::asn_types::M;
-        pub(crate) const TITLE: M = M { of: 417, at: 0, ty: 5 };
-        pub(crate) const SEQID: M = M { of: 417, at: 1, ty: 54 };
-        pub(crate) const TAXID: M = M { of: 417, at: 2, ty: 4 };
-        pub(crate) const MEMBERSHIPS: M = M { of: 417, at: 3, ty: 60 };
-        pub(crate) const LINKS: M = M { of: 417, at: 4, ty: 60 };
-        pub(crate) const OTHER_INFO: M = M { of: 417, at: 5, ty: 60 };
+        pub(crate) const TITLE: M = M { of: 419, at: 0, ty: 5 };
+        pub(crate) const SEQID: M = M { of: 419, at: 1, ty: 54 };
+        pub(crate) const TAXID: M = M { of: 419, at: 2, ty: 4 };
+        pub(crate) const MEMBERSHIPS: M = M { of: 419, at: 3, ty: 96 };
+        pub(crate) const LINKS: M = M { of: 419, at: 4, ty: 96 };
+        pub(crate) const OTHER_INFO: M = M { of: 419, at: 5, ty: 96 };
     }
 
-    /// NCBI-Blast4 Blast4-archive (SEQUENCE, type 418).
+    /// NCBI-Blast4 Blast4-archive (SEQUENCE, type 420).
     pub(crate) mod blast4_archive {
         use crate::report::serial::asn_types::M;
-        pub(crate) const REQUEST: M = M { of: 418, at: 0, ty: 419 };
-        pub(crate) const RESULTS: M = M { of: 418, at: 1, ty: 447 };
-        pub(crate) const MESSAGES: M = M { of: 418, at: 2, ty: 459 };
+        pub(crate) const REQUEST: M = M { of: 420, at: 0, ty: 421 };
+        pub(crate) const RESULTS: M = M { of: 420, at: 1, ty: 449 };
+        pub(crate) const MESSAGES: M = M { of: 420, at: 2, ty: 461 };
     }
 
-    /// NCBI-Blast4 Blast4-request (SEQUENCE, type 419).
+    /// NCBI-Blast4 Blast4-request (SEQUENCE, type 421).
     pub(crate) mod blast4_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const IDENT: M = M { of: 419, at: 0, ty: 5 };
-        pub(crate) const BODY: M = M { of: 419, at: 1, ty: 420 };
+        pub(crate) const IDENT: M = M { of: 421, at: 0, ty: 5 };
+        pub(crate) const BODY: M = M { of: 421, at: 1, ty: 422 };
     }
 
-    /// NCBI-Blast4 Blast4-request-body (CHOICE, type 420).
+    /// NCBI-Blast4 Blast4-request-body (CHOICE, type 422).
     pub(crate) mod blast4_request_body {
         use crate::report::serial::asn_types::M;
-        pub(crate) const FINISH_PARAMS: M = M { of: 420, at: 0, ty: 421 };
-        pub(crate) const GET_DATABASES: M = M { of: 420, at: 1, ty: 64 };
-        pub(crate) const GET_MATRICES: M = M { of: 420, at: 2, ty: 64 };
-        pub(crate) const GET_PARAMETERS: M = M { of: 420, at: 3, ty: 64 };
-        pub(crate) const GET_PARAMSETS: M = M { of: 420, at: 4, ty: 64 };
-        pub(crate) const GET_PROGRAMS: M = M { of: 420, at: 5, ty: 64 };
-        pub(crate) const GET_SEARCH_RESULTS: M = M { of: 420, at: 6, ty: 435 };
-        pub(crate) const GET_SEQUENCES: M = M { of: 420, at: 7, ty: 436 };
-        pub(crate) const QUEUE_SEARCH: M = M { of: 420, at: 8, ty: 439 };
-        pub(crate) const GET_REQUEST_INFO: M = M { of: 420, at: 9, ty: 442 };
-        pub(crate) const GET_SEQUENCE_PARTS: M = M { of: 420, at: 10, ty: 443 };
-        pub(crate) const GET_WINDOWMASKED_TAXIDS: M = M { of: 420, at: 11, ty: 64 };
-        pub(crate) const GET_PROTOCOL_INFO: M = M { of: 420, at: 12, ty: 444 };
-        pub(crate) const GET_SEARCH_INFO: M = M { of: 420, at: 13, ty: 445 };
-        pub(crate) const GET_DATABASES_EX: M = M { of: 420, at: 14, ty: 446 };
+        pub(crate) const FINISH_PARAMS: M = M { of: 422, at: 0, ty: 423 };
+        pub(crate) const GET_DATABASES: M = M { of: 422, at: 1, ty: 65 };
+        pub(crate) const GET_MATRICES: M = M { of: 422, at: 2, ty: 65 };
+        pub(crate) const GET_PARAMETERS: M = M { of: 422, at: 3, ty: 65 };
+        pub(crate) const GET_PARAMSETS: M = M { of: 422, at: 4, ty: 65 };
+        pub(crate) const GET_PROGRAMS: M = M { of: 422, at: 5, ty: 65 };
+        pub(crate) const GET_SEARCH_RESULTS: M = M { of: 422, at: 6, ty: 437 };
+        pub(crate) const GET_SEQUENCES: M = M { of: 422, at: 7, ty: 438 };
+        pub(crate) const QUEUE_SEARCH: M = M { of: 422, at: 8, ty: 441 };
+        pub(crate) const GET_REQUEST_INFO: M = M { of: 422, at: 9, ty: 444 };
+        pub(crate) const GET_SEQUENCE_PARTS: M = M { of: 422, at: 10, ty: 445 };
+        pub(crate) const GET_WINDOWMASKED_TAXIDS: M = M { of: 422, at: 11, ty: 65 };
+        pub(crate) const GET_PROTOCOL_INFO: M = M { of: 422, at: 12, ty: 446 };
+        pub(crate) const GET_SEARCH_INFO: M = M { of: 422, at: 13, ty: 447 };
+        pub(crate) const GET_DATABASES_EX: M = M { of: 422, at: 14, ty: 448 };
     }
 
-    /// NCBI-Blast4 Blast4-finish-params-request (SEQUENCE, type 421).
+    /// NCBI-Blast4 Blast4-finish-params-request (SEQUENCE, type 423).
     pub(crate) mod blast4_finish_params_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PROGRAM: M = M { of: 421, at: 0, ty: 5 };
-        pub(crate) const SERVICE: M = M { of: 421, at: 1, ty: 5 };
-        pub(crate) const PARAMSET: M = M { of: 421, at: 2, ty: 5 };
-        pub(crate) const PARAMS: M = M { of: 421, at: 3, ty: 422 };
+        pub(crate) const PROGRAM: M = M { of: 423, at: 0, ty: 5 };
+        pub(crate) const SERVICE: M = M { of: 423, at: 1, ty: 5 };
+        pub(crate) const PARAMSET: M = M { of: 423, at: 2, ty: 5 };
+        pub(crate) const PARAMS: M = M { of: 423, at: 3, ty: 424 };
     }
 
-    /// NCBI-Blast4 Blast4-parameter (SEQUENCE, type 423).
+    /// NCBI-Blast4 Blast4-parameter (SEQUENCE, type 425).
     pub(crate) mod blast4_parameter {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 423, at: 0, ty: 5 };
-        pub(crate) const VALUE: M = M { of: 423, at: 1, ty: 424 };
+        pub(crate) const NAME: M = M { of: 425, at: 0, ty: 5 };
+        pub(crate) const VALUE: M = M { of: 425, at: 1, ty: 426 };
     }
 
-    /// NCBI-Blast4 Blast4-value (CHOICE, type 424).
+    /// NCBI-Blast4 Blast4-value (CHOICE, type 426).
     pub(crate) mod blast4_value {
         use crate::report::serial::asn_types::M;
-        pub(crate) const BIG_INTEGER: M = M { of: 424, at: 0, ty: 16 };
-        pub(crate) const BIOSEQ: M = M { of: 424, at: 1, ty: 8 };
-        pub(crate) const BOOLEAN: M = M { of: 424, at: 2, ty: 2 };
-        pub(crate) const CUTOFF: M = M { of: 424, at: 3, ty: 425 };
-        pub(crate) const INTEGER: M = M { of: 424, at: 4, ty: 4 };
-        pub(crate) const MATRIX: M = M { of: 424, at: 5, ty: 0 };
-        pub(crate) const REAL: M = M { of: 424, at: 6, ty: 50 };
-        pub(crate) const SEQ_ALIGN: M = M { of: 424, at: 7, ty: 47 };
-        pub(crate) const SEQ_ID: M = M { of: 424, at: 8, ty: 9 };
-        pub(crate) const SEQ_LOC: M = M { of: 424, at: 9, ty: 63 };
-        pub(crate) const STRAND_TYPE: M = M { of: 424, at: 10, ty: 426 };
-        pub(crate) const STRING: M = M { of: 424, at: 11, ty: 5 };
-        pub(crate) const BIG_INTEGER_LIST: M = M { of: 424, at: 12, ty: 390 };
-        pub(crate) const BIOSEQ_LIST: M = M { of: 424, at: 13, ty: 427 };
-        pub(crate) const BOOLEAN_LIST: M = M { of: 424, at: 14, ty: 428 };
-        pub(crate) const CUTOFF_LIST: M = M { of: 424, at: 15, ty: 429 };
-        pub(crate) const INTEGER_LIST: M = M { of: 424, at: 16, ty: 60 };
-        pub(crate) const MATRIX_LIST: M = M { of: 424, at: 17, ty: 430 };
-        pub(crate) const REAL_LIST: M = M { of: 424, at: 18, ty: 95 };
-        pub(crate) const SEQ_ALIGN_LIST: M = M { of: 424, at: 19, ty: 431 };
-        pub(crate) const SEQ_ID_LIST: M = M { of: 424, at: 20, ty: 54 };
-        pub(crate) const SEQ_LOC_LIST: M = M { of: 424, at: 21, ty: 77 };
-        pub(crate) const STRAND_TYPE_LIST: M = M { of: 424, at: 22, ty: 432 };
-        pub(crate) const STRING_LIST: M = M { of: 424, at: 23, ty: 6 };
-        pub(crate) const BIOSEQ_SET: M = M { of: 424, at: 24, ty: 396 };
-        pub(crate) const SEQ_ALIGN_SET: M = M { of: 424, at: 25, ty: 81 };
-        pub(crate) const QUERY_MASK: M = M { of: 424, at: 26, ty: 433 };
+        pub(crate) const BIG_INTEGER: M = M { of: 426, at: 0, ty: 16 };
+        pub(crate) const BIOSEQ: M = M { of: 426, at: 1, ty: 8 };
+        pub(crate) const BOOLEAN: M = M { of: 426, at: 2, ty: 2 };
+        pub(crate) const CUTOFF: M = M { of: 426, at: 3, ty: 427 };
+        pub(crate) const INTEGER: M = M { of: 426, at: 4, ty: 4 };
+        pub(crate) const MATRIX: M = M { of: 426, at: 5, ty: 0 };
+        pub(crate) const REAL: M = M { of: 426, at: 6, ty: 50 };
+        pub(crate) const SEQ_ALIGN: M = M { of: 426, at: 7, ty: 47 };
+        pub(crate) const SEQ_ID: M = M { of: 426, at: 8, ty: 9 };
+        pub(crate) const SEQ_LOC: M = M { of: 426, at: 9, ty: 64 };
+        pub(crate) const STRAND_TYPE: M = M { of: 426, at: 10, ty: 428 };
+        pub(crate) const STRING: M = M { of: 426, at: 11, ty: 5 };
+        pub(crate) const BIG_INTEGER_LIST: M = M { of: 426, at: 12, ty: 392 };
+        pub(crate) const BIOSEQ_LIST: M = M { of: 426, at: 13, ty: 429 };
+        pub(crate) const BOOLEAN_LIST: M = M { of: 426, at: 14, ty: 430 };
+        pub(crate) const CUTOFF_LIST: M = M { of: 426, at: 15, ty: 431 };
+        pub(crate) const INTEGER_LIST: M = M { of: 426, at: 16, ty: 96 };
+        pub(crate) const MATRIX_LIST: M = M { of: 426, at: 17, ty: 432 };
+        pub(crate) const REAL_LIST: M = M { of: 426, at: 18, ty: 97 };
+        pub(crate) const SEQ_ALIGN_LIST: M = M { of: 426, at: 19, ty: 433 };
+        pub(crate) const SEQ_ID_LIST: M = M { of: 426, at: 20, ty: 54 };
+        pub(crate) const SEQ_LOC_LIST: M = M { of: 426, at: 21, ty: 78 };
+        pub(crate) const STRAND_TYPE_LIST: M = M { of: 426, at: 22, ty: 434 };
+        pub(crate) const STRING_LIST: M = M { of: 426, at: 23, ty: 6 };
+        pub(crate) const BIOSEQ_SET: M = M { of: 426, at: 24, ty: 398 };
+        pub(crate) const SEQ_ALIGN_SET: M = M { of: 426, at: 25, ty: 82 };
+        pub(crate) const QUERY_MASK: M = M { of: 426, at: 26, ty: 435 };
     }
 
-    /// NCBI-Blast4 Blast4-cutoff (CHOICE, type 425).
+    /// NCBI-Blast4 Blast4-cutoff (CHOICE, type 427).
     pub(crate) mod blast4_cutoff {
         use crate::report::serial::asn_types::M;
-        pub(crate) const E_VALUE: M = M { of: 425, at: 0, ty: 50 };
-        pub(crate) const RAW_SCORE: M = M { of: 425, at: 1, ty: 4 };
+        pub(crate) const E_VALUE: M = M { of: 427, at: 0, ty: 50 };
+        pub(crate) const RAW_SCORE: M = M { of: 427, at: 1, ty: 4 };
     }
 
-    /// NCBI-Blast4 Blast4-mask (SEQUENCE, type 433).
+    /// NCBI-Blast4 Blast4-mask (SEQUENCE, type 435).
     pub(crate) mod blast4_mask {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LOCATIONS: M = M { of: 433, at: 0, ty: 77 };
-        pub(crate) const FRAME: M = M { of: 433, at: 1, ty: 434 };
+        pub(crate) const LOCATIONS: M = M { of: 435, at: 0, ty: 78 };
+        pub(crate) const FRAME: M = M { of: 435, at: 1, ty: 436 };
     }
 
-    /// NCBI-Blast4 Blast4-get-search-results-request (SEQUENCE, type 435).
+    /// NCBI-Blast4 Blast4-get-search-results-request (SEQUENCE, type 437).
     pub(crate) mod blast4_get_search_results_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const REQUEST_ID: M = M { of: 435, at: 0, ty: 5 };
-        pub(crate) const RESULT_TYPES: M = M { of: 435, at: 1, ty: 4 };
+        pub(crate) const REQUEST_ID: M = M { of: 437, at: 0, ty: 5 };
+        pub(crate) const RESULT_TYPES: M = M { of: 437, at: 1, ty: 4 };
     }
 
-    /// NCBI-Blast4 Blast4-get-sequences-request (SEQUENCE, type 436).
+    /// NCBI-Blast4 Blast4-get-sequences-request (SEQUENCE, type 438).
     pub(crate) mod blast4_get_sequences_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATABASE: M = M { of: 436, at: 0, ty: 437 };
-        pub(crate) const SEQ_IDS: M = M { of: 436, at: 1, ty: 54 };
-        pub(crate) const SKIP_SEQ_DATA: M = M { of: 436, at: 2, ty: 2 };
-        pub(crate) const TARGET_ONLY: M = M { of: 436, at: 3, ty: 2 };
+        pub(crate) const DATABASE: M = M { of: 438, at: 0, ty: 439 };
+        pub(crate) const SEQ_IDS: M = M { of: 438, at: 1, ty: 54 };
+        pub(crate) const SKIP_SEQ_DATA: M = M { of: 438, at: 2, ty: 2 };
+        pub(crate) const TARGET_ONLY: M = M { of: 438, at: 3, ty: 2 };
     }
 
-    /// NCBI-Blast4 Blast4-database (SEQUENCE, type 437).
+    /// NCBI-Blast4 Blast4-database (SEQUENCE, type 439).
     pub(crate) mod blast4_database {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NAME: M = M { of: 437, at: 0, ty: 5 };
-        pub(crate) const TYPE: M = M { of: 437, at: 1, ty: 438 };
+        pub(crate) const NAME: M = M { of: 439, at: 0, ty: 5 };
+        pub(crate) const TYPE: M = M { of: 439, at: 1, ty: 440 };
     }
 
-    /// NCBI-Blast4 Blast4-queue-search-request (SEQUENCE, type 439).
+    /// NCBI-Blast4 Blast4-queue-search-request (SEQUENCE, type 441).
     pub(crate) mod blast4_queue_search_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PROGRAM: M = M { of: 439, at: 0, ty: 5 };
-        pub(crate) const SERVICE: M = M { of: 439, at: 1, ty: 5 };
-        pub(crate) const QUERIES: M = M { of: 439, at: 2, ty: 440 };
-        pub(crate) const SUBJECT: M = M { of: 439, at: 3, ty: 441 };
-        pub(crate) const PARAMSET: M = M { of: 439, at: 4, ty: 5 };
-        pub(crate) const ALGORITHM_OPTIONS: M = M { of: 439, at: 5, ty: 422 };
-        pub(crate) const PROGRAM_OPTIONS: M = M { of: 439, at: 6, ty: 422 };
-        pub(crate) const FORMAT_OPTIONS: M = M { of: 439, at: 7, ty: 422 };
+        pub(crate) const PROGRAM: M = M { of: 441, at: 0, ty: 5 };
+        pub(crate) const SERVICE: M = M { of: 441, at: 1, ty: 5 };
+        pub(crate) const QUERIES: M = M { of: 441, at: 2, ty: 442 };
+        pub(crate) const SUBJECT: M = M { of: 441, at: 3, ty: 443 };
+        pub(crate) const PARAMSET: M = M { of: 441, at: 4, ty: 5 };
+        pub(crate) const ALGORITHM_OPTIONS: M = M { of: 441, at: 5, ty: 424 };
+        pub(crate) const PROGRAM_OPTIONS: M = M { of: 441, at: 6, ty: 424 };
+        pub(crate) const FORMAT_OPTIONS: M = M { of: 441, at: 7, ty: 424 };
     }
 
-    /// NCBI-Blast4 Blast4-queries (CHOICE, type 440).
+    /// NCBI-Blast4 Blast4-queries (CHOICE, type 442).
     pub(crate) mod blast4_queries {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PSSM: M = M { of: 440, at: 0, ty: 0 };
-        pub(crate) const SEQ_LOC_LIST: M = M { of: 440, at: 1, ty: 77 };
-        pub(crate) const BIOSEQ_SET: M = M { of: 440, at: 2, ty: 396 };
+        pub(crate) const PSSM: M = M { of: 442, at: 0, ty: 0 };
+        pub(crate) const SEQ_LOC_LIST: M = M { of: 442, at: 1, ty: 78 };
+        pub(crate) const BIOSEQ_SET: M = M { of: 442, at: 2, ty: 398 };
     }
 
-    /// NCBI-Blast4 Blast4-subject (CHOICE, type 441).
+    /// NCBI-Blast4 Blast4-subject (CHOICE, type 443).
     pub(crate) mod blast4_subject {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATABASE: M = M { of: 441, at: 0, ty: 5 };
-        pub(crate) const SEQUENCES: M = M { of: 441, at: 1, ty: 427 };
-        pub(crate) const SEQ_LOC_LIST: M = M { of: 441, at: 2, ty: 77 };
+        pub(crate) const DATABASE: M = M { of: 443, at: 0, ty: 5 };
+        pub(crate) const SEQUENCES: M = M { of: 443, at: 1, ty: 429 };
+        pub(crate) const SEQ_LOC_LIST: M = M { of: 443, at: 2, ty: 78 };
     }
 
-    /// NCBI-Blast4 Blast4-get-request-info-request (SEQUENCE, type 442).
+    /// NCBI-Blast4 Blast4-get-request-info-request (SEQUENCE, type 444).
     pub(crate) mod blast4_get_request_info_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const REQUEST_ID: M = M { of: 442, at: 0, ty: 5 };
+        pub(crate) const REQUEST_ID: M = M { of: 444, at: 0, ty: 5 };
     }
 
-    /// NCBI-Blast4 Blast4-get-seq-parts-request (SEQUENCE, type 443).
+    /// NCBI-Blast4 Blast4-get-seq-parts-request (SEQUENCE, type 445).
     pub(crate) mod blast4_get_seq_parts_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const DATABASE: M = M { of: 443, at: 0, ty: 437 };
-        pub(crate) const SEQ_LOCATIONS: M = M { of: 443, at: 1, ty: 384 };
+        pub(crate) const DATABASE: M = M { of: 445, at: 0, ty: 439 };
+        pub(crate) const SEQ_LOCATIONS: M = M { of: 445, at: 1, ty: 386 };
     }
 
-    /// NCBI-Blast4 Blast4-get-search-info-request (SEQUENCE, type 445).
+    /// NCBI-Blast4 Blast4-get-search-info-request (SEQUENCE, type 447).
     pub(crate) mod blast4_get_search_info_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const REQUEST_ID: M = M { of: 445, at: 0, ty: 5 };
-        pub(crate) const INFO: M = M { of: 445, at: 1, ty: 422 };
+        pub(crate) const REQUEST_ID: M = M { of: 447, at: 0, ty: 5 };
+        pub(crate) const INFO: M = M { of: 447, at: 1, ty: 424 };
     }
 
-    /// NCBI-Blast4 Blast4-get-databases-ex-request (SEQUENCE, type 446).
+    /// NCBI-Blast4 Blast4-get-databases-ex-request (SEQUENCE, type 448).
     pub(crate) mod blast4_get_databases_ex_request {
         use crate::report::serial::asn_types::M;
-        pub(crate) const PARAMS: M = M { of: 446, at: 0, ty: 422 };
+        pub(crate) const PARAMS: M = M { of: 448, at: 0, ty: 424 };
     }
 
-    /// NCBI-Blast4 Blast4-get-search-results-reply (SEQUENCE, type 447).
+    /// NCBI-Blast4 Blast4-get-search-results-reply (SEQUENCE, type 449).
     pub(crate) mod blast4_get_search_results_reply {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ALIGNMENTS: M = M { of: 447, at: 0, ty: 81 };
-        pub(crate) const PHI_ALIGNMENTS: M = M { of: 447, at: 1, ty: 448 };
-        pub(crate) const MASKS: M = M { of: 447, at: 2, ty: 449 };
-        pub(crate) const KA_BLOCKS: M = M { of: 447, at: 3, ty: 451 };
-        pub(crate) const SEARCH_STATS: M = M { of: 447, at: 4, ty: 6 };
-        pub(crate) const PSSM: M = M { of: 447, at: 5, ty: 0 };
-        pub(crate) const SIMPLE_RESULTS: M = M { of: 447, at: 6, ty: 452 };
+        pub(crate) const ALIGNMENTS: M = M { of: 449, at: 0, ty: 82 };
+        pub(crate) const PHI_ALIGNMENTS: M = M { of: 449, at: 1, ty: 450 };
+        pub(crate) const MASKS: M = M { of: 449, at: 2, ty: 451 };
+        pub(crate) const KA_BLOCKS: M = M { of: 449, at: 3, ty: 453 };
+        pub(crate) const SEARCH_STATS: M = M { of: 449, at: 4, ty: 6 };
+        pub(crate) const PSSM: M = M { of: 449, at: 5, ty: 0 };
+        pub(crate) const SIMPLE_RESULTS: M = M { of: 449, at: 6, ty: 454 };
     }
 
-    /// NCBI-Blast4 Blast4-phi-alignments (SEQUENCE, type 448).
+    /// NCBI-Blast4 Blast4-phi-alignments (SEQUENCE, type 450).
     pub(crate) mod blast4_phi_alignments {
         use crate::report::serial::asn_types::M;
-        pub(crate) const NUM_ALIGNMENTS: M = M { of: 448, at: 0, ty: 4 };
-        pub(crate) const SEQ_LOCS: M = M { of: 448, at: 1, ty: 77 };
+        pub(crate) const NUM_ALIGNMENTS: M = M { of: 450, at: 0, ty: 4 };
+        pub(crate) const SEQ_LOCS: M = M { of: 450, at: 1, ty: 78 };
     }
 
-    /// NCBI-Blast4 Blast4-ka-block (SEQUENCE, type 450).
+    /// NCBI-Blast4 Blast4-ka-block (SEQUENCE, type 452).
     pub(crate) mod blast4_ka_block {
         use crate::report::serial::asn_types::M;
-        pub(crate) const LAMBDA: M = M { of: 450, at: 0, ty: 50 };
-        pub(crate) const K: M = M { of: 450, at: 1, ty: 50 };
-        pub(crate) const H: M = M { of: 450, at: 2, ty: 50 };
-        pub(crate) const GAPPED: M = M { of: 450, at: 3, ty: 2 };
+        pub(crate) const LAMBDA: M = M { of: 452, at: 0, ty: 50 };
+        pub(crate) const K: M = M { of: 452, at: 1, ty: 50 };
+        pub(crate) const H: M = M { of: 452, at: 2, ty: 50 };
+        pub(crate) const GAPPED: M = M { of: 452, at: 3, ty: 2 };
     }
 
-    /// NCBI-Blast4 Blast4-simple-results (SEQUENCE, type 452).
+    /// NCBI-Blast4 Blast4-simple-results (SEQUENCE, type 454).
     pub(crate) mod blast4_simple_results {
         use crate::report::serial::asn_types::M;
-        pub(crate) const ALL_ALIGNMENTS: M = M { of: 452, at: 0, ty: 457 };
+        pub(crate) const ALL_ALIGNMENTS: M = M { of: 454, at: 0, ty: 459 };
     }
 
-    /// NCBI-Blast4 Blast4-alignments-for-query (SEQUENCE, type 453).
+    /// NCBI-Blast4 Blast4-alignments-for-query (SEQUENCE, type 455).
     pub(crate) mod blast4_alignments_for_query {
         use crate::report::serial::asn_types::M;
-        pub(crate) const QUERY_ID: M = M { of: 453, at: 0, ty: 5 };
-        pub(crate) const ALIGNMENTS: M = M { of: 453, at: 1, ty: 456 };
+        pub(crate) const QUERY_ID: M = M { of: 455, at: 0, ty: 5 };
+        pub(crate) const ALIGNMENTS: M = M { of: 455, at: 1, ty: 458 };
     }
 
-    /// NCBI-Blast4 Blast4-simple-alignment (SEQUENCE, type 454).
+    /// NCBI-Blast4 Blast4-simple-alignment (SEQUENCE, type 456).
     pub(crate) mod blast4_simple_alignment {
         use crate::report::serial::asn_types::M;
-        pub(crate) const SUBJECT_ID: M = M { of: 454, at: 0, ty: 5 };
-        pub(crate) const E_VALUE: M = M { of: 454, at: 1, ty: 50 };
-        pub(crate) const BIT_SCORE: M = M { of: 454, at: 2, ty: 50 };
-        pub(crate) const NUM_IDENTITIES: M = M { of: 454, at: 3, ty: 4 };
-        pub(crate) const NUM_INDELS: M = M { of: 454, at: 4, ty: 4 };
-        pub(crate) const FULL_QUERY_RANGE: M = M { of: 454, at: 5, ty: 455 };
-        pub(crate) const FULL_SUBJECT_RANGE: M = M { of: 454, at: 6, ty: 455 };
+        pub(crate) const SUBJECT_ID: M = M { of: 456, at: 0, ty: 5 };
+        pub(crate) const E_VALUE: M = M { of: 456, at: 1, ty: 50 };
+        pub(crate) const BIT_SCORE: M = M { of: 456, at: 2, ty: 50 };
+        pub(crate) const NUM_IDENTITIES: M = M { of: 456, at: 3, ty: 4 };
+        pub(crate) const NUM_INDELS: M = M { of: 456, at: 4, ty: 4 };
+        pub(crate) const FULL_QUERY_RANGE: M = M { of: 456, at: 5, ty: 457 };
+        pub(crate) const FULL_SUBJECT_RANGE: M = M { of: 456, at: 6, ty: 457 };
     }
 
-    /// NCBI-Blast4 Blast4-range (SEQUENCE, type 455).
+    /// NCBI-Blast4 Blast4-range (SEQUENCE, type 457).
     pub(crate) mod blast4_range {
         use crate::report::serial::asn_types::M;
-        pub(crate) const START: M = M { of: 455, at: 0, ty: 4 };
-        pub(crate) const END: M = M { of: 455, at: 1, ty: 4 };
-        pub(crate) const STRAND: M = M { of: 455, at: 2, ty: 4 };
+        pub(crate) const START: M = M { of: 457, at: 0, ty: 4 };
+        pub(crate) const END: M = M { of: 457, at: 1, ty: 4 };
+        pub(crate) const STRAND: M = M { of: 457, at: 2, ty: 4 };
     }
 
-    /// NCBI-Blast4 Blast4-error (SEQUENCE, type 458).
+    /// NCBI-Blast4 Blast4-error (SEQUENCE, type 460).
     pub(crate) mod blast4_error {
         use crate::report::serial::asn_types::M;
-        pub(crate) const CODE: M = M { of: 458, at: 0, ty: 4 };
-        pub(crate) const MESSAGE: M = M { of: 458, at: 1, ty: 5 };
+        pub(crate) const CODE: M = M { of: 460, at: 0, ty: 4 };
+        pub(crate) const MESSAGE: M = M { of: 460, at: 1, ty: 5 };
     }
 }
 
 /// Every name of the table, once.
 pub(crate) const NAMES: &str = "PssmWithParametersNCBI-ScoreMatpssmparamsPssmTRUEisProteinidentifiernumRowsnumColumnsrowLabelsFALSEbyRowqueryintermediateDatafinalDataObject-idNCBI-GeneralidstrSeq-entryNCBI-SeqsetseqsetBioseqNCBI-SequencedescrinstannotSeq-idNCBI-Seqloclocalgibbsqgibbmtgiimgenbankemblpirswissprotpatentothergeneralgiddbjprfpdbtpgtpetpdgpipenamed-annot-trackGiimport-iddbreleaseTextseq-idnameaccessionversionPatent-seq-idseqidcitId-patNCBI-Bibliocountrydoc-typenumberapp-numberDbtagtagPDB-seq-idmol32chainrelchain-idPDB-mol-idDatestdDate-stdyearmonthdayseasonhourminutesecondSeq-descrSeqdescmol-typemodifmethodtitleorgcommentnummaplocpubregionuserspdbxrefcreate-dateupdate-datehetsourcemolinfomodelevGIBB-molunknowngenomicpre-mRNAmRNArRNAtRNAsnRNAscRNApeptideother-geneticgenomic-mRNAGIBB-moddnarnaextrachromplasmidmitochondrialchloroplastkinetoplastcyanellesyntheticrecombinantpartialcompletemutagennatmuttransposoninsertion-seqno-leftno-rightmacronuclearproviraleststssurveychromoplastgenemaprestmapphysmapGIBB-methodconcept-transseq-peptbothseq-pept-overlapseq-pept-homolconcept-trans-aOrg-refNCBI-OrganismtaxnamecommonmodsynorgnameOrgNameattriblineagegcodemgcodedivpgcodeBinomialOrgNamegenusspeciessubspeciesMultiOrgNamePartialOrgNameTaxElementfixed-levellevelfamilyorderclassbinomialvirushybridnamedhybridOrgModsubtypesubnamestrainsubstraintypevarietyserotypeserogroupserovarcultivarpathovarchemovarbiovarbiotypegroupsubgroupisolateacronymdosagenat-hostsub-speciesspecimen-voucherauthorityformaforma-specialisecotypesynonymanamorphteleomorphbreedgb-acronymgb-anamorphgb-synonymculture-collectionbio-materialmetagenome-sourcetype-materialnomenclatureold-lineageold-nameNumberingcontenumrefrealNum-cont1refnumhas-zeroascendingNum-enumnamesNum-refalignsnot-setsourcesSeq-alignNCBI-SeqaligndimscoresegsboundsextglobaldiagsdiscScorevalueintDense-diag2idsstartslenstrandsscoresNa-strandplusminusboth-revDense-segnumseglensStd-seglocSeq-locnullemptywholepacked-intpntpacked-pntmixequivbondfeatSeq-intervalfromtostrandfuzz-fromfuzz-toInt-fuzzp-mrangepctlimaltmaxminunkgtlttrtlcirclePacked-seqintSeq-pointpointfuzzPacked-seqpntpointsSeq-loc-mixSeq-loc-equivSeq-bondabFeat-idNCBI-SeqfeatgibbPacked-segpresentSeq-align-setSpliced-segproduct-idgenomic-idproduct-strandgenomic-strandproduct-typeexonspoly-aproduct-lengthmodifierstranscriptproteinSpliced-exonproduct-startproduct-endgenomic-startgenomic-endpartsacceptor-before-exondonor-after-exonProduct-posnucposprotposProt-posamin0frameSpliced-exon-chunkmatchmismatchdiagproduct-insgenomic-insScore-setSplice-sitebasesUser-objectdataUser-fieldlabelboolosobjectstrsintsrealsossfieldsobjectsSpliced-seg-modifierstart-codon-foundstop-codon-foundSparse-segmaster-idrowsrow-scoresSparse-alignfirst-idsecond-idfirst-startssecond-startssecond-strandsseg-scoresSparse-seg-extindexdendiagdensegpackedsplicedsparseNum-realunitsPIR-blockPIR-Generalhad-puncthostsummarygeneticincludesplacementsuperfamilykeywordscross-referencedateseq-rawseqrefGB-blockGenBank-Generalextra-accessionsoriginentry-datetaxonomyPubdescfignumexcalign-groupreftypePub-equivNCBI-PubPubgensubmedlinemuidarticlejournalbookprocpat-idmanpmidCit-genauthorsvolumeissuepagesserial-numberAuth-listaffilAuthorroleis-corrPerson-iddbtagmlconsortiumName-stdlastfirstmiddlefullinitialssuffixprimarysecondarycompilereditorpatent-assigneetranslatorAffilcitystreetemailfaxphonepostal-codeTitletsubtransjtaiso-jtaml-jtacodenissnabrisbnPubMedIdCit-subimpmediumImprintsectioncprtpart-sup\"ENG\"languageprepubpart-supiretractpubstatushistorysubmittedin-pressCitRetractexpretractednoticein-errorerratumPubStatusreceivedacceptedepublishppublishrevisedpmcpmcrpubmedpubmedraheadofprintpremedlinePubStatusDateSetPubStatusDatepapertapefloppyMedline-entryNCBI-Medlineuidemabstractmeshsubstancexrefidnumgenepub-typemlfieldstatusCit-artCit-jourCit-bookcollCit-procmeetMeetingplaceArticleIdSetArticleIddoipiipmcidpmcpidpmpidMedlineUIDDOIPIIPmcIDPmcPidPmPidMedline-meshmptermqualMedline-qualsubhMedline-rnnameonlycasecMedline-sicarbbankhdbhgmlmimmsdprfseqdbpsdgdbMedline-fieldDocRefncbigipublisherCit-patdate-issueapp-dateapplicantsassigneespriorityPatent-priorityCit-letman-idmanuscriptletterthesissitesfeatsno-targetSP-blockSP-Generalextra-accimethplasnmdbrefcreatedsequpdannotupdstandardprelimEMBL-blockEMBL-Generalcreation-dateunannotatedfuninvmamphgplnpriprorodunavrlvrtpatEMBL-xrefdbnameEMBL-dbnamecodegeninfoepdecdtfdflybaseprositeenzymeecoseqhivPRF-blockPRF-Generalextra-srcPRF-ExtraSrcpartstatetaxonPDB-blockPDB-Generaldepositioncompoundexp-methodreplacePDB-replaceHeterogenBioSourceNCBI-BioSourcegenomeis-focuspcr-primersmitochondrionplastidvirionnucleomorphapicoplastleucoplastproplastidendogenous-virushydrogenosomechromosomechromatophoreplasmid-in-mitochondrionplasmid-in-plastidnaturalmutartificialSubSourcemapclonesubclonehaplotypegenotypesexcell-linecell-typetissue-typeclone-libdev-stagefrequencygermlinerearrangedlab-hostpop-varianttissue-libplasmid-nametransposon-nameinsertion-seq-nameplastid-namesegmentendogenous-virus-nametransgenicenvironmental-sampleisolation-sourcelat-loncollection-datecollected-byidentified-byfwd-primer-seqrev-primer-seqfwd-primer-namerev-primer-namemetagenomicmating-typelinkage-grouphaplogroupwhole-repliconphenotypealtitudePCRReactionSetPCRReactionforwardreversePCRPrimerSetPCRPrimerPCRPrimerSeqPCRPrimerNameMolInfobiomoltechtechexpcompletenessgbmoltypepre-RNAcRNAsnoRNAtranscribed-RNAncRNAtmRNAderivedhtgs-1htgs-2htgs-3fli-cdnahtgs-0htcwgsbarcodecomposite-wgs-htgstsatargetedno-endshas-lefthas-rightModelEvidenceSupportmrnaidentificationexon-countexon-lengthfull-lengthsupports-all-exon-comboModelEvidenceItemSeq-instreprlengthlineartopologyseq-datahistvirtualrawsegconstconsendeltaaanacirculartandemssdsmixedSeq-dataiupacnaiupacaancbi2nancbi4nancbi8nancbipnancbi8aancbieaancbipaancbistdaagapIUPACnaIUPACaaNCBI2naNCBI4naNCBI8naNCBIpnaNCBI8aaNCBIeaaNCBIpaaNCBIstdaaSeq-gaplinkagelinkage-evidencefragmentshort-armheterochromatincentromeretelomererepeatcontigscaffoldcontaminationunlinkedlinkedLinkage-evidencepaired-endsalign-genusalign-xgenusalign-trnscptwithin-cloneclone-contigstrobeunspecifiedpcrproximity-ligationSeq-extSeg-extRef-extMap-extSeq-featexceptproductlocationexp-evpseudoexcept-textextssupportSeqFeatDatacdregionprotsitersitetxinitpsec-strnon-std-residuebiosrcvariationGene-refNCBI-Genelocusalleledesclocus-tagformal-nameGene-nomenclaturesymbolofficialinterimCdregionorfconflictgapscode-breakstopsonetwothreeGenetic-codesncbieaasncbi8aasncbistdaaCode-breakProt-refNCBI-Proteinactivityprocessedpreproteinmaturesignal-peptidetransit-peptidepropeptideRNA-refNCBI-RNApremsgmiscRNATrna-extcodonanticodonRNA-genqualsRNA-qual-setRNA-qualvalImp-featkeydisulfidethiolesterxlinkthioetheractivebindingcleavageinhibitmodifiedglycosylationmyristoylationmutagenizedmetal-bindingphosphorylationacetylationamidationmethylationhydroxylationsulfatationoxidative-deaminationpyrrolidone-carboxylic-acidgamma-carboxyglutamic-acidblockedlipid-bindingnp-bindingdna-bindingtransmembrane-regionnitrosylationRsite-refNCBI-RsiteTxinitNCBI-TxInitexpressiontxsystemtxdescrtxorgmapping-preciselocation-accurateinittypeevidencepol1pol2pol3bacterialviralorganellesinglemultipleTx-evidenceexp-codephysiologicalexpression-systemlow-prec-datafrom-homologrna-seqrna-sizenp-mapnp-sizepe-seqcDNA-seqpe-mappe-sizepseudo-seqrev-pe-mapin-vitrooocytetransfectionhelixsheetturnClone-reflibraryconcordantuniqueplacement-methodclone-seqend-seqinsert-alignmentfishfingerprintend-seq-insert-alignmentexternalcuratedClone-seq-setClone-seqconfidencealign-idinsertendnohit-repnohitnorepother-chrmmultiple-repmultiplenorepno-hitprototypesupportingsupports-othernon-supportingVariation-refNCBI-Variationparent-idsample-idother-idssynonymsdescriptionpopulation-datavariant-propvalidatedclinical-testallele-originallele-stateallele-frequencyis-ancestral-alleleconsequenceext-locssomatic-originPhenotypeclinical-significanceuntestednon-pathogenicprobable-non-pathogenicprobable-pathogenicpathogenicdrug-responsehistocompatibilitybac-acghcomputationaldigital-arrayexpression-arrayflanking-sequencemaphmcd-analysismlpaoea-assemblyoligo-acghpaired-endqpcrread-depthromart-pcrsagesequence-alignmentsequencingsnp-arraysnp-genoytypingsouthernwesternoptical-mappingPopulation-datapopulationgenotype-frequencychromosomes-testedsample-idsflagsis-default-populationis-minor-alleleis-rare-alleleVariantPropertiesresource-linkgene-locationeffectmappingmap-weightfrequency-based-validationproject-dataquality-checkother-validationpreservedprovisionalhas3DsubmitterLinkoutclinicalgenotypeKitin-genenear-gene-5near-gene-3introndonoracceptorutr-5utr-3in-start-codonin-stop-codonintergenicconserved-noncodingno-changesynonymousnonsensemissenseframeshiftup-regulatordown-regulatorstop-gainstop-losshas-other-snphas-assembly-conflictis-assembly-specificis-uniquely-placedplaced-twice-on-same-chromplaced-twice-on-diff-chrommany-placementsis-mutationabove-5pct-allabove-5pct-1plusabove-1pct-allabove-1pct-1plusin-haplotype-sethas-genotypescontig-allele-missingwithdrawn-by-submitternon-overlapping-allelesstrain-specificgenotype-conflictlikely-artifactsomaticinheritedpaternalmaternalde-novobiparentaluniparentalnot-testedtested-inconclusivenot-reportedhomozygousheterozygoushemizygousnullizygousVariation-instobservationidentitysnvmnpdelinsdelinsmicrosatellitecnvdirect-copyrev-direct-copyinverted-copyeverted-copytranslocationprot-missenseprot-nonsenseprot-neutralprot-silentprot-otherDelta-itemmultipliermultiplier-fuzzmorphactionSeq-literalliteralthisoffsetdel-atins-beforeassertedreferencevariantproductsmosaicindividualallelespackagevariationsnoteuniparental-disomyinstancecomplexphasex-lengthtestsplicingloss-of-heterozygosityExt-locobject-idconditionGb-qualPub-setexperimentalnot-experimentalSeqFeatXrefSeqFeatSupportexperimentinferencemodel-evidenceExperimentSupportcategoryexplanationpmidsdoisEvidenceCategorycoordinatesexistenceInferenceSupportother-typesame-speciesbasissimilar-to-sequencesimilar-to-aasimilar-to-dnasimilar-to-rnasimilar-to-mrnasimiliar-to-estsimilar-to-other-rnaprofilenucleotide-motifprotein-motifab-initio-predictionalignmentEvidenceBasisprogramsaccessionsProgram-idDelta-extDelta-seqSeq-histassemblyreplacesreplaced-bydeletedSeq-hist-recSeq-annotAnnot-idncbiTextannot-idbboneAnnot-descrAnnotdescsrcalignAlign-defalign-typeblocksSeq-graphNCBI-Seqrestitle-xtitle-ycompnumvalgraphReal-graphaxisvaluesInt-graphByte-graphbyteSeq-tableNCBI-SeqTablefeat-typefeat-subtypenum-rowscolumnsSeqTable-columnheaderdefaultsparse-otherSeqTable-column-infofield-idfield-namelocation-idlocation-gilocation-fromlocation-tolocation-strandlocation-fuzz-from-limlocation-fuzz-to-limproduct-giproduct-fromproduct-toproduct-fuzz-from-limproduct-fuzz-to-limid-localxref-id-localdata-imp-keydata-regiondata-cdregion-frameext-typequal-qualqual-valdbxref-dbdbxref-tagSeqTable-multi-datastringbytescommon-stringcommon-bytesbitintervalint-deltaint-scaledreal-scaledbit-bvectorint1int2int8CommonString-tablestringsindexesCommonBytes-tableScaled-int-multi-datamuladdScaled-real-multi-dataBVector-datasizeSeqTable-sparse-indexbit-setindexes-deltabit-set-bvectorSeqTable-single-dataftablelocsseq-tableBioseq-setseq-setnuc-protsegsetconsetpub-setpdb-entrymut-setpop-setphy-seteco-setgen-prod-setwgs-setnamed-annotnamed-annot-prodread-setpaired-end-readssmall-genome-setPssmIntermediateDataresFreqsPerPosweightedResFreqsPerPosfreqRatiosinformationContentgaplessColumnWeightssigmaintervalSizesnumMatchingSeqsnumIndeptObsrPssmFinalDatalambdakappahscalingFactorlambdaUngappedkappaUngappedhUngappedwordScoreThresholdPssmParameterspseudocountrpsdbparamsconstraintsbitScoreThreshbitScoreReportingThreshannotatedSitesFormatRpsDbParametersmatrixNamegapOpengapExtendCoreDefnblocksloopsisDiscontinuousinsertionsCoreBlockstartstopminstartmaxstoppropertyBlockPropertyintvaluetextvalueunassignedthresholdminscoremaxscoremeanscorevarianceis-optionalLoopConstraintminlength100000maxlengthSite-annot-setSite-annotstartPositionstopPositionaliasesmotifmotifuseBlast-db-mask-infoNCBI-BlastDLalgo-idalgo-programalgo-optionsmasksBlast-filter-programdustwindowmaskerBlast-mask-listmoreBlast-def-line-setBlast-def-linetaxidmembershipslinksother-infoBlast4-archiveNCBI-Blast4requestresultsmessagesBlast4-requestidentbodyBlast4-request-bodyfinish-paramsget-databasesget-matricesget-parametersget-paramsetsget-programsget-search-resultsget-sequencesqueue-searchget-request-infoget-sequence-partsget-windowmasked-taxidsget-protocol-infoget-search-infoget-databases-exBlast4-finish-params-requestprogramserviceparamsetBlast4-parametersBlast4-parameterBlast4-valuebig-integerbioseqbooleancutoffintegermatrixseq-alignseq-idseq-locstrand-typebig-integer-listbioseq-listboolean-listcutoff-listinteger-listmatrix-listreal-listseq-align-listseq-id-listseq-loc-liststrand-type-liststring-listbioseq-setseq-align-setquery-maskBlast4-cutoffe-valueraw-scoreBlast4-strand-typeforward-strandreverse-strandboth-strandsBlast4-masklocationsBlast4-frame-typenotsetplus1plus2plus3minus1minus2minus3Blast4-get-search-results-requestrequest-idresult-typesBlast4-get-sequences-requestdatabaseseq-idsskip-seq-datatarget-onlyBlast4-databaseBlast4-residue-typenucleotideBlast4-queue-search-requestqueriessubjectalgorithm-optionsprogram-optionsformat-optionsBlast4-queriesBlast4-subjectsequencesBlast4-get-request-info-requestBlast4-get-seq-parts-requestseq-locationsBlast4-get-protocol-info-requestBlast4-get-search-info-requestinfoBlast4-get-databases-ex-requestBlast4-get-search-results-replyalignmentsphi-alignmentska-blockssearch-statssimple-resultsBlast4-phi-alignmentsnum-alignmentsseq-locsBlast4-ka-blockkgappedBlast4-simple-resultsall-alignmentsBlast4-alignments-for-queryquery-idBlast4-simple-alignmentsubject-idbit-scorenum-identitiesnum-indelsfull-query-rangefull-subject-rangeBlast4-rangeBlast4-errormessageBlast4-get-search-strategy-reply";
 
-pub(crate) static TYPES: [TypeInfo; 461] = [
+pub(crate) static TYPES: [TypeInfo; 463] = [
     // 0: NCBI-ScoreMat PssmWithParameters
     TypeInfo { name: Name(0, 18), module: Name(18, 13), kind: Kind::Sequence(Span(0, 2)) },
     // 1: NCBI-ScoreMat Pssm
@@ -2656,551 +2657,551 @@ pub(crate) static TYPES: [TypeInfo; 461] = [
     // 59: NCBI-Seqalign Dense-seg
     TypeInfo { name: Name(1885, 9), module: Name(1761, 13), kind: Kind::Sequence(Span(149, 7)) },
     // 60: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 4, set: false, refs: false } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Integer(Storage::Position) },
     // 61: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 60, set: false, refs: false } },
+    // 62: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 49, set: false, refs: true } },
-    // 62: NCBI-Seqalign Std-seg
+    // 63: NCBI-Seqalign Std-seg
     TypeInfo { name: Name(1904, 7), module: Name(1761, 13), kind: Kind::Sequence(Span(156, 4)) },
-    // 63: NCBI-Seqloc Seq-loc
+    // 64: NCBI-Seqloc Seq-loc
     TypeInfo { name: Name(1914, 7), module: Name(225, 11), kind: Kind::Choice(Span(160, 11)) },
-    // 64: (shared)
+    // 65: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Null },
-    // 65: NCBI-Seqloc Seq-interval
+    // 66: NCBI-Seqloc Seq-interval
     TypeInfo { name: Name(1974, 12), module: Name(225, 11), kind: Kind::Sequence(Span(171, 6)) },
-    // 66: NCBI-General Int-fuzz
+    // 67: NCBI-General Int-fuzz
     TypeInfo { name: Name(2014, 8), module: Name(143, 12), kind: Kind::Choice(Span(177, 5)) },
-    // 67: Int-fuzz.range
+    // 68: Int-fuzz.range
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(182, 2)) },
-    // 68: Int-fuzz.lim
+    // 69: Int-fuzz.lim
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(107, 7) } },
-    // 69: (shared)
+    // 70: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 44, set: true, refs: false } },
-    // 70: NCBI-Seqloc Packed-seqint
-    TypeInfo { name: Name(2062, 13), module: Name(225, 11), kind: Kind::List { element: 65, set: false, refs: true } },
-    // 71: NCBI-Seqloc Seq-point
+    // 71: NCBI-Seqloc Packed-seqint
+    TypeInfo { name: Name(2062, 13), module: Name(225, 11), kind: Kind::List { element: 66, set: false, refs: true } },
+    // 72: NCBI-Seqloc Seq-point
     TypeInfo { name: Name(2075, 9), module: Name(225, 11), kind: Kind::Sequence(Span(184, 4)) },
-    // 72: NCBI-Seqloc Packed-seqpnt
+    // 73: NCBI-Seqloc Packed-seqpnt
     TypeInfo { name: Name(2093, 13), module: Name(225, 11), kind: Kind::Sequence(Span(188, 4)) },
-    // 73: NCBI-Seqloc Seq-loc-mix
-    TypeInfo { name: Name(2112, 11), module: Name(225, 11), kind: Kind::List { element: 63, set: false, refs: true } },
-    // 74: NCBI-Seqloc Seq-loc-equiv
-    TypeInfo { name: Name(2123, 13), module: Name(225, 11), kind: Kind::List { element: 63, set: true, refs: true } },
-    // 75: NCBI-Seqloc Seq-bond
+    // 74: NCBI-Seqloc Seq-loc-mix
+    TypeInfo { name: Name(2112, 11), module: Name(225, 11), kind: Kind::List { element: 64, set: false, refs: true } },
+    // 75: NCBI-Seqloc Seq-loc-equiv
+    TypeInfo { name: Name(2123, 13), module: Name(225, 11), kind: Kind::List { element: 64, set: true, refs: true } },
+    // 76: NCBI-Seqloc Seq-bond
     TypeInfo { name: Name(2136, 8), module: Name(225, 11), kind: Kind::Sequence(Span(192, 2)) },
-    // 76: NCBI-Seqfeat Feat-id
+    // 77: NCBI-Seqfeat Feat-id
     TypeInfo { name: Name(2146, 7), module: Name(2153, 12), kind: Kind::Choice(Span(194, 4)) },
-    // 77: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 63, set: false, refs: true } },
     // 78: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 62, set: false, refs: true } },
-    // 79: NCBI-Seqalign Packed-seg
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 64, set: false, refs: true } },
+    // 79: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 63, set: false, refs: true } },
+    // 80: NCBI-Seqalign Packed-seg
     TypeInfo { name: Name(2169, 10), module: Name(1761, 13), kind: Kind::Sequence(Span(198, 8)) },
-    // 80: (shared)
+    // 81: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Octets },
-    // 81: NCBI-Seqalign Seq-align-set
+    // 82: NCBI-Seqalign Seq-align-set
     TypeInfo { name: Name(2186, 13), module: Name(1761, 13), kind: Kind::List { element: 47, set: true, refs: true } },
-    // 82: NCBI-Seqalign Spliced-seg
+    // 83: NCBI-Seqalign Spliced-seg
     TypeInfo { name: Name(2199, 11), module: Name(1761, 13), kind: Kind::Sequence(Span(206, 9)) },
-    // 83: Spliced-seg.product-type
+    // 84: Spliced-seg.product-type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(114, 2) } },
-    // 84: NCBI-Seqalign Spliced-exon
+    // 85: NCBI-Seqalign Spliced-exon
     TypeInfo { name: Name(2321, 12), module: Name(1761, 13), kind: Kind::Sequence(Span(215, 14)) },
-    // 85: NCBI-Seqalign Product-pos
+    // 86: NCBI-Seqalign Product-pos
     TypeInfo { name: Name(2422, 11), module: Name(1761, 13), kind: Kind::Choice(Span(229, 2)) },
-    // 86: NCBI-Seqalign Prot-pos
+    // 87: NCBI-Seqalign Prot-pos
     TypeInfo { name: Name(2446, 8), module: Name(1761, 13), kind: Kind::Sequence(Span(231, 2)) },
-    // 87: NCBI-Seqalign Spliced-exon-chunk
+    // 88: NCBI-Seqalign Spliced-exon-chunk
     TypeInfo { name: Name(2464, 18), module: Name(1761, 13), kind: Kind::Choice(Span(233, 5)) },
-    // 88: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 87, set: false, refs: true } },
-    // 89: NCBI-Seqalign Score-set
+    // 89: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 88, set: false, refs: true } },
+    // 90: NCBI-Seqalign Score-set
     TypeInfo { name: Name(2521, 9), module: Name(1761, 13), kind: Kind::List { element: 49, set: true, refs: true } },
-    // 90: NCBI-Seqalign Splice-site
+    // 91: NCBI-Seqalign Splice-site
     TypeInfo { name: Name(2530, 11), module: Name(1761, 13), kind: Kind::Sequence(Span(238, 1)) },
-    // 91: NCBI-General User-object
+    // 92: NCBI-General User-object
     TypeInfo { name: Name(2546, 11), module: Name(143, 12), kind: Kind::Sequence(Span(239, 3)) },
-    // 92: NCBI-General User-field
+    // 93: NCBI-General User-field
     TypeInfo { name: Name(2561, 10), module: Name(143, 12), kind: Kind::Sequence(Span(242, 3)) },
-    // 93: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::String(StringKind::Utf8) },
     // 94: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 93, set: false, refs: false } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::String(StringKind::Utf8) },
     // 95: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 50, set: false, refs: false } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 94, set: false, refs: false } },
     // 96: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 80, set: false, refs: false } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 4, set: false, refs: false } },
     // 97: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 92, set: false, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 50, set: false, refs: false } },
     // 98: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 91, set: false, refs: true } },
-    // 99: User-field.data
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(245, 12)) },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 81, set: false, refs: false } },
+    // 99: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 93, set: false, refs: true } },
     // 100: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 84, set: false, refs: true } },
-    // 101: NCBI-Seqalign Spliced-seg-modifier
-    TypeInfo { name: Name(2617, 20), module: Name(1761, 13), kind: Kind::Choice(Span(257, 2)) },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 92, set: false, refs: true } },
+    // 101: User-field.data
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(245, 12)) },
     // 102: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 101, set: true, refs: true } },
-    // 103: NCBI-Seqalign Sparse-seg
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 85, set: false, refs: true } },
+    // 103: NCBI-Seqalign Spliced-seg-modifier
+    TypeInfo { name: Name(2617, 20), module: Name(1761, 13), kind: Kind::Choice(Span(257, 2)) },
+    // 104: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 103, set: true, refs: true } },
+    // 105: NCBI-Seqalign Sparse-seg
     TypeInfo { name: Name(2670, 10), module: Name(1761, 13), kind: Kind::Sequence(Span(259, 4)) },
-    // 104: NCBI-Seqalign Sparse-align
+    // 106: NCBI-Seqalign Sparse-align
     TypeInfo { name: Name(2703, 12), module: Name(1761, 13), kind: Kind::Sequence(Span(263, 8)) },
-    // 105: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 104, set: true, refs: true } },
-    // 106: NCBI-Seqalign Sparse-seg-ext
-    TypeInfo { name: Name(2781, 14), module: Name(1761, 13), kind: Kind::Sequence(Span(271, 1)) },
     // 107: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 106, set: true, refs: true } },
-    // 108: Seq-align.segs
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(272, 7)) },
+    // 108: NCBI-Seqalign Sparse-seg-ext
+    TypeInfo { name: Name(2781, 14), module: Name(1761, 13), kind: Kind::Sequence(Span(271, 1)) },
     // 109: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 63, set: true, refs: true } },
-    // 110: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 108, set: true, refs: true } },
+    // 110: Seq-align.segs
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(272, 7)) },
+    // 111: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 64, set: true, refs: true } },
+    // 112: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 3, set: false, refs: true } },
-    // 111: NCBI-Sequence Num-real
+    // 113: NCBI-Sequence Num-real
     TypeInfo { name: Name(2832, 8), module: Name(192, 13), kind: Kind::Sequence(Span(279, 3)) },
-    // 112: PIR-General PIR-block
+    // 114: PIR-General PIR-block
     TypeInfo { name: Name(2845, 9), module: Name(2854, 11), kind: Kind::Sequence(Span(282, 13)) },
-    // 113: GenBank-General GB-block
+    // 115: GenBank-General GB-block
     TypeInfo { name: Name(2960, 8), module: Name(2968, 15), kind: Kind::Sequence(Span(295, 8)) },
-    // 114: NCBI-Sequence Pubdesc
+    // 116: NCBI-Sequence Pubdesc
     TypeInfo { name: Name(3023, 7), module: Name(192, 13), kind: Kind::Sequence(Span(303, 11)) },
-    // 115: NCBI-Pub Pub-equiv
-    TypeInfo { name: Name(3057, 9), module: Name(3066, 8), kind: Kind::List { element: 116, set: true, refs: true } },
-    // 116: NCBI-Pub Pub
+    // 117: NCBI-Pub Pub-equiv
+    TypeInfo { name: Name(3057, 9), module: Name(3066, 8), kind: Kind::List { element: 118, set: true, refs: true } },
+    // 118: NCBI-Pub Pub
     TypeInfo { name: Name(3074, 3), module: Name(3066, 8), kind: Kind::Choice(Span(314, 13)) },
-    // 117: NCBI-Biblio Cit-gen
+    // 119: NCBI-Biblio Cit-gen
     TypeInfo { name: Name(3129, 7), module: Name(418, 11), kind: Kind::Sequence(Span(327, 11)) },
-    // 118: NCBI-Biblio Auth-list
+    // 120: NCBI-Biblio Auth-list
     TypeInfo { name: Name(3172, 9), module: Name(418, 11), kind: Kind::Sequence(Span(338, 2)) },
-    // 119: NCBI-Biblio Author
+    // 121: NCBI-Biblio Author
     TypeInfo { name: Name(3186, 6), module: Name(418, 11), kind: Kind::Sequence(Span(340, 5)) },
-    // 120: NCBI-General Person-id
+    // 122: NCBI-General Person-id
     TypeInfo { name: Name(3203, 9), module: Name(143, 12), kind: Kind::Choice(Span(345, 5)) },
-    // 121: NCBI-General Name-std
+    // 123: NCBI-General Name-std
     TypeInfo { name: Name(3229, 8), module: Name(143, 12), kind: Kind::Sequence(Span(350, 7)) },
-    // 122: Author.level
+    // 124: Author.level
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(116, 2) } },
-    // 123: Author.role
+    // 125: Author.role
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(118, 4) } },
-    // 124: NCBI-Biblio Affil
+    // 126: NCBI-Biblio Affil
     TypeInfo { name: Name(3325, 5), module: Name(418, 11), kind: Kind::Choice(Span(357, 2)) },
-    // 125: Affil.std
+    // 127: Affil.std
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(359, 10)) },
-    // 126: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 119, set: false, refs: true } },
-    // 127: Auth-list.names
+    // 128: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 121, set: false, refs: true } },
+    // 129: Auth-list.names
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(369, 3)) },
-    // 128: NCBI-Biblio Title
-    TypeInfo { name: Name(3364, 5), module: Name(418, 11), kind: Kind::List { element: 129, set: true, refs: true } },
-    // 129: Title.E
+    // 130: NCBI-Biblio Title
+    TypeInfo { name: Name(3364, 5), module: Name(418, 11), kind: Kind::List { element: 131, set: true, refs: true } },
+    // 131: Title.E
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(372, 10)) },
-    // 130: NCBI-Biblio PubMedId
+    // 132: NCBI-Biblio PubMedId
     TypeInfo { name: Name(3410, 8), module: Name(418, 11), kind: Kind::Integer(Storage::Int8) },
-    // 131: NCBI-Biblio Cit-sub
+    // 133: NCBI-Biblio Cit-sub
     TypeInfo { name: Name(3418, 7), module: Name(418, 11), kind: Kind::Sequence(Span(382, 5)) },
-    // 132: NCBI-Biblio Imprint
+    // 134: NCBI-Biblio Imprint
     TypeInfo { name: Name(3434, 7), module: Name(418, 11), kind: Kind::Sequence(Span(387, 14)) },
-    // 133: Imprint.prepub
+    // 135: Imprint.prepub
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(122, 3) } },
-    // 134: NCBI-Biblio CitRetract
+    // 136: NCBI-Biblio CitRetract
     TypeInfo { name: Name(3528, 10), module: Name(418, 11), kind: Kind::Sequence(Span(401, 2)) },
-    // 135: CitRetract.type
+    // 137: CitRetract.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(125, 4) } },
-    // 136: NCBI-Biblio PubStatus
+    // 138: NCBI-Biblio PubStatus
     TypeInfo { name: Name(3571, 9), module: Name(418, 11), kind: Kind::Enumerated { integer: true, values: Span(129, 13) } },
-    // 137: NCBI-Biblio PubStatusDateSet
-    TypeInfo { name: Name(3661, 16), module: Name(418, 11), kind: Kind::List { element: 138, set: true, refs: true } },
-    // 138: NCBI-Biblio PubStatusDate
+    // 139: NCBI-Biblio PubStatusDateSet
+    TypeInfo { name: Name(3661, 16), module: Name(418, 11), kind: Kind::List { element: 140, set: true, refs: true } },
+    // 140: NCBI-Biblio PubStatusDate
     TypeInfo { name: Name(3677, 13), module: Name(418, 11), kind: Kind::Sequence(Span(403, 2)) },
-    // 139: Cit-sub.medium
+    // 141: Cit-sub.medium
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(142, 5) } },
-    // 140: NCBI-Medline Medline-entry
+    // 142: NCBI-Medline Medline-entry
     TypeInfo { name: Name(3705, 13), module: Name(3718, 12), kind: Kind::Sequence(Span(405, 13)) },
-    // 141: NCBI-Biblio Cit-art
+    // 143: NCBI-Biblio Cit-art
     TypeInfo { name: Name(3790, 7), module: Name(418, 11), kind: Kind::Sequence(Span(418, 4)) },
-    // 142: NCBI-Biblio Cit-jour
+    // 144: NCBI-Biblio Cit-jour
     TypeInfo { name: Name(3797, 8), module: Name(418, 11), kind: Kind::Sequence(Span(422, 2)) },
-    // 143: NCBI-Biblio Cit-book
+    // 145: NCBI-Biblio Cit-book
     TypeInfo { name: Name(3805, 8), module: Name(418, 11), kind: Kind::Sequence(Span(424, 4)) },
-    // 144: NCBI-Biblio Cit-proc
+    // 146: NCBI-Biblio Cit-proc
     TypeInfo { name: Name(3817, 8), module: Name(418, 11), kind: Kind::Sequence(Span(428, 2)) },
-    // 145: NCBI-Biblio Meeting
+    // 147: NCBI-Biblio Meeting
     TypeInfo { name: Name(3829, 7), module: Name(418, 11), kind: Kind::Sequence(Span(430, 3)) },
-    // 146: Cit-art.from
+    // 148: Cit-art.from
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(433, 3)) },
-    // 147: NCBI-Biblio ArticleIdSet
-    TypeInfo { name: Name(3841, 12), module: Name(418, 11), kind: Kind::List { element: 148, set: true, refs: true } },
-    // 148: NCBI-Biblio ArticleId
+    // 149: NCBI-Biblio ArticleIdSet
+    TypeInfo { name: Name(3841, 12), module: Name(418, 11), kind: Kind::List { element: 150, set: true, refs: true } },
+    // 150: NCBI-Biblio ArticleId
     TypeInfo { name: Name(3853, 9), module: Name(418, 11), kind: Kind::Choice(Span(436, 8)) },
-    // 149: NCBI-Biblio MedlineUID
+    // 151: NCBI-Biblio MedlineUID
     TypeInfo { name: Name(3884, 10), module: Name(418, 11), kind: Kind::Integer(Storage::Int8) },
-    // 150: NCBI-Biblio DOI
+    // 152: NCBI-Biblio DOI
     TypeInfo { name: Name(3894, 3), module: Name(418, 11), kind: Kind::String(StringKind::Visible) },
-    // 151: NCBI-Biblio PII
+    // 153: NCBI-Biblio PII
     TypeInfo { name: Name(3897, 3), module: Name(418, 11), kind: Kind::String(StringKind::Visible) },
-    // 152: NCBI-Biblio PmcID
+    // 154: NCBI-Biblio PmcID
     TypeInfo { name: Name(3900, 5), module: Name(418, 11), kind: Kind::Integer(Storage::Int8) },
-    // 153: NCBI-Biblio PmcPid
+    // 155: NCBI-Biblio PmcPid
     TypeInfo { name: Name(3905, 6), module: Name(418, 11), kind: Kind::String(StringKind::Visible) },
-    // 154: NCBI-Biblio PmPid
+    // 156: NCBI-Biblio PmPid
     TypeInfo { name: Name(3911, 5), module: Name(418, 11), kind: Kind::String(StringKind::Visible) },
-    // 155: NCBI-Medline Medline-mesh
+    // 157: NCBI-Medline Medline-mesh
     TypeInfo { name: Name(3916, 12), module: Name(3718, 12), kind: Kind::Sequence(Span(444, 3)) },
-    // 156: NCBI-Medline Medline-qual
+    // 158: NCBI-Medline Medline-qual
     TypeInfo { name: Name(3938, 12), module: Name(3718, 12), kind: Kind::Sequence(Span(447, 2)) },
-    // 157: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 156, set: true, refs: true } },
-    // 158: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 155, set: true, refs: true } },
-    // 159: NCBI-Medline Medline-rn
+    // 159: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 158, set: true, refs: true } },
+    // 160: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 157, set: true, refs: true } },
+    // 161: NCBI-Medline Medline-rn
     TypeInfo { name: Name(3954, 10), module: Name(3718, 12), kind: Kind::Sequence(Span(449, 3)) },
-    // 160: Medline-rn.type
+    // 162: Medline-rn.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(147, 3) } },
-    // 161: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 159, set: true, refs: true } },
-    // 162: NCBI-Medline Medline-si
+    // 163: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 161, set: true, refs: true } },
+    // 164: NCBI-Medline Medline-si
     TypeInfo { name: Name(3977, 10), module: Name(3718, 12), kind: Kind::Sequence(Span(452, 2)) },
-    // 163: Medline-si.type
+    // 165: Medline-si.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(150, 14) } },
-    // 164: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 162, set: true, refs: true } },
-    // 165: NCBI-Medline Medline-field
+    // 166: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 164, set: true, refs: true } },
+    // 167: NCBI-Medline Medline-field
     TypeInfo { name: Name(4022, 13), module: Name(3718, 12), kind: Kind::Sequence(Span(454, 3)) },
-    // 166: Medline-field.type
+    // 168: Medline-field.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(164, 3) } },
-    // 167: NCBI-Medline DocRef
+    // 169: NCBI-Medline DocRef
     TypeInfo { name: Name(4035, 6), module: Name(3718, 12), kind: Kind::Sequence(Span(457, 2)) },
-    // 168: DocRef.type
+    // 170: DocRef.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(167, 3) } },
-    // 169: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 167, set: false, refs: true } },
-    // 170: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 165, set: true, refs: true } },
-    // 171: Medline-entry.status
+    // 171: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 169, set: false, refs: true } },
+    // 172: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 167, set: true, refs: true } },
+    // 173: Medline-entry.status
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(170, 3) } },
-    // 172: NCBI-Biblio Cit-pat
+    // 174: NCBI-Biblio Cit-pat
     TypeInfo { name: Name(4056, 7), module: Name(418, 11), kind: Kind::Sequence(Span(459, 13)) },
-    // 173: NCBI-Biblio Patent-priority
+    // 175: NCBI-Biblio Patent-priority
     TypeInfo { name: Name(4108, 15), module: Name(418, 11), kind: Kind::Sequence(Span(472, 3)) },
-    // 174: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 173, set: false, refs: true } },
-    // 175: NCBI-Biblio Cit-let
+    // 176: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 175, set: false, refs: true } },
+    // 177: NCBI-Biblio Cit-let
     TypeInfo { name: Name(4123, 7), module: Name(418, 11), kind: Kind::Sequence(Span(475, 3)) },
-    // 176: Cit-let.type
+    // 178: Cit-let.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(173, 3) } },
-    // 177: (shared)
+    // 179: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::String(StringKind::Store) },
-    // 178: Pubdesc.reftype
+    // 180: Pubdesc.reftype
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(176, 4) } },
-    // 179: SP-General SP-block
+    // 181: SP-General SP-block
     TypeInfo { name: Name(4177, 8), module: Name(4185, 10), kind: Kind::Sequence(Span(478, 10)) },
-    // 180: SP-block.class
+    // 182: SP-block.class
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(180, 4) } },
-    // 181: EMBL-General EMBL-block
+    // 183: EMBL-General EMBL-block
     TypeInfo { name: Name(4255, 10), module: Name(4265, 12), kind: Kind::Sequence(Span(488, 7)) },
-    // 182: EMBL-block.class
+    // 184: EMBL-block.class
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(184, 4) } },
-    // 183: EMBL-block.div
+    // 185: EMBL-block.div
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(188, 17) } },
-    // 184: EMBL-General EMBL-xref
+    // 186: EMBL-General EMBL-xref
     TypeInfo { name: Name(4337, 9), module: Name(4265, 12), kind: Kind::Sequence(Span(495, 2)) },
-    // 185: EMBL-General EMBL-dbname
+    // 187: EMBL-General EMBL-dbname
     TypeInfo { name: Name(4352, 11), module: Name(4265, 12), kind: Kind::Choice(Span(497, 2)) },
-    // 186: EMBL-dbname.code
+    // 188: EMBL-dbname.code
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(205, 18) } },
-    // 187: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 184, set: false, refs: true } },
-    // 188: PRF-General PRF-block
+    // 189: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 186, set: false, refs: true } },
+    // 190: PRF-General PRF-block
     TypeInfo { name: Name(4412, 9), module: Name(4421, 11), kind: Kind::Sequence(Span(499, 2)) },
-    // 189: PRF-General PRF-ExtraSrc
+    // 191: PRF-General PRF-ExtraSrc
     TypeInfo { name: Name(4441, 12), module: Name(4421, 11), kind: Kind::Sequence(Span(501, 5)) },
-    // 190: PDB-General PDB-block
+    // 192: PDB-General PDB-block
     TypeInfo { name: Name(4467, 9), module: Name(4476, 11), kind: Kind::Sequence(Span(506, 6)) },
-    // 191: PDB-General PDB-replace
+    // 193: PDB-General PDB-replace
     TypeInfo { name: Name(4522, 11), module: Name(4476, 11), kind: Kind::Sequence(Span(512, 2)) },
-    // 192: NCBI-Sequence Heterogen
+    // 194: NCBI-Sequence Heterogen
     TypeInfo { name: Name(4533, 9), module: Name(192, 13), kind: Kind::String(StringKind::Visible) },
-    // 193: NCBI-BioSource BioSource
+    // 195: NCBI-BioSource BioSource
     TypeInfo { name: Name(4542, 9), module: Name(4551, 14), kind: Kind::Sequence(Span(514, 6)) },
-    // 194: BioSource.genome
+    // 196: BioSource.genome
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(223, 25) } },
-    // 195: BioSource.origin
+    // 197: BioSource.origin
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(248, 7) } },
-    // 196: NCBI-BioSource SubSource
+    // 198: NCBI-BioSource SubSource
     TypeInfo { name: Name(4771, 9), module: Name(4551, 14), kind: Kind::Sequence(Span(520, 3)) },
-    // 197: SubSource.subtype
+    // 199: SubSource.subtype
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(255, 44) } },
-    // 198: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 196, set: false, refs: true } },
-    // 199: NCBI-BioSource PCRReactionSet
-    TypeInfo { name: Name(5231, 14), module: Name(4551, 14), kind: Kind::List { element: 200, set: true, refs: true } },
-    // 200: NCBI-BioSource PCRReaction
+    // 200: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 198, set: false, refs: true } },
+    // 201: NCBI-BioSource PCRReactionSet
+    TypeInfo { name: Name(5231, 14), module: Name(4551, 14), kind: Kind::List { element: 202, set: true, refs: true } },
+    // 202: NCBI-BioSource PCRReaction
     TypeInfo { name: Name(5245, 11), module: Name(4551, 14), kind: Kind::Sequence(Span(523, 2)) },
-    // 201: NCBI-BioSource PCRPrimerSet
-    TypeInfo { name: Name(5270, 12), module: Name(4551, 14), kind: Kind::List { element: 202, set: true, refs: true } },
-    // 202: NCBI-BioSource PCRPrimer
+    // 203: NCBI-BioSource PCRPrimerSet
+    TypeInfo { name: Name(5270, 12), module: Name(4551, 14), kind: Kind::List { element: 204, set: true, refs: true } },
+    // 204: NCBI-BioSource PCRPrimer
     TypeInfo { name: Name(5282, 9), module: Name(4551, 14), kind: Kind::Sequence(Span(525, 2)) },
-    // 203: NCBI-BioSource PCRPrimerSeq
+    // 205: NCBI-BioSource PCRPrimerSeq
     TypeInfo { name: Name(5291, 12), module: Name(4551, 14), kind: Kind::String(StringKind::Visible) },
-    // 204: NCBI-BioSource PCRPrimerName
+    // 206: NCBI-BioSource PCRPrimerName
     TypeInfo { name: Name(5303, 13), module: Name(4551, 14), kind: Kind::String(StringKind::Visible) },
-    // 205: NCBI-Sequence MolInfo
+    // 207: NCBI-Sequence MolInfo
     TypeInfo { name: Name(5316, 7), module: Name(192, 13), kind: Kind::Sequence(Span(527, 5)) },
-    // 206: MolInfo.biomol
+    // 208: MolInfo.biomol
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(299, 17) } },
-    // 207: MolInfo.tech
+    // 209: MolInfo.tech
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(316, 26) } },
-    // 208: MolInfo.completeness
+    // 210: MolInfo.completeness
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(342, 9) } },
-    // 209: NCBI-Seqfeat ModelEvidenceSupport
+    // 211: NCBI-Seqfeat ModelEvidenceSupport
     TypeInfo { name: Name(5508, 20), module: Name(2153, 12), kind: Kind::Sequence(Span(532, 10)) },
-    // 210: NCBI-Seqfeat ModelEvidenceItem
+    // 212: NCBI-Seqfeat ModelEvidenceItem
     TypeInfo { name: Name(5601, 17), module: Name(2153, 12), kind: Kind::Sequence(Span(542, 5)) },
-    // 211: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 210, set: true, refs: true } },
-    // 212: NCBI-Sequence Seq-inst
+    // 213: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 212, set: true, refs: true } },
+    // 214: NCBI-Sequence Seq-inst
     TypeInfo { name: Name(5618, 8), module: Name(192, 13), kind: Kind::Sequence(Span(547, 9)) },
-    // 213: Seq-inst.repr
+    // 215: Seq-inst.repr
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(351, 10) } },
-    // 214: Seq-inst.mol
+    // 216: Seq-inst.mol
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(361, 6) } },
-    // 215: Seq-inst.topology
+    // 217: Seq-inst.topology
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(367, 5) } },
-    // 216: Seq-inst.strand
+    // 218: Seq-inst.strand
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(372, 5) } },
-    // 217: NCBI-Sequence Seq-data
+    // 219: NCBI-Sequence Seq-data
     TypeInfo { name: Name(5718, 8), module: Name(192, 13), kind: Kind::Choice(Span(556, 11)) },
-    // 218: NCBI-Sequence IUPACna
+    // 220: NCBI-Sequence IUPACna
     TypeInfo { name: Name(5801, 7), module: Name(192, 13), kind: Kind::String(StringKind::Store) },
-    // 219: NCBI-Sequence IUPACaa
+    // 221: NCBI-Sequence IUPACaa
     TypeInfo { name: Name(5808, 7), module: Name(192, 13), kind: Kind::String(StringKind::Store) },
-    // 220: NCBI-Sequence NCBI2na
+    // 222: NCBI-Sequence NCBI2na
     TypeInfo { name: Name(5815, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 221: NCBI-Sequence NCBI4na
+    // 223: NCBI-Sequence NCBI4na
     TypeInfo { name: Name(5822, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 222: NCBI-Sequence NCBI8na
+    // 224: NCBI-Sequence NCBI8na
     TypeInfo { name: Name(5829, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 223: NCBI-Sequence NCBIpna
+    // 225: NCBI-Sequence NCBIpna
     TypeInfo { name: Name(5836, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 224: NCBI-Sequence NCBI8aa
+    // 226: NCBI-Sequence NCBI8aa
     TypeInfo { name: Name(5843, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 225: NCBI-Sequence NCBIeaa
+    // 227: NCBI-Sequence NCBIeaa
     TypeInfo { name: Name(5850, 7), module: Name(192, 13), kind: Kind::String(StringKind::Store) },
-    // 226: NCBI-Sequence NCBIpaa
+    // 228: NCBI-Sequence NCBIpaa
     TypeInfo { name: Name(5857, 7), module: Name(192, 13), kind: Kind::Octets },
-    // 227: NCBI-Sequence NCBIstdaa
+    // 229: NCBI-Sequence NCBIstdaa
     TypeInfo { name: Name(5864, 9), module: Name(192, 13), kind: Kind::Octets },
-    // 228: NCBI-Sequence Seq-gap
+    // 230: NCBI-Sequence Seq-gap
     TypeInfo { name: Name(5873, 7), module: Name(192, 13), kind: Kind::Sequence(Span(567, 3)) },
-    // 229: Seq-gap.type
+    // 231: Seq-gap.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(377, 12) } },
-    // 230: Seq-gap.linkage
+    // 232: Seq-gap.linkage
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(389, 3) } },
-    // 231: NCBI-Sequence Linkage-evidence
+    // 233: NCBI-Sequence Linkage-evidence
     TypeInfo { name: Name(6000, 16), module: Name(192, 13), kind: Kind::Sequence(Span(570, 1)) },
-    // 232: Linkage-evidence.type
+    // 234: Linkage-evidence.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(392, 12) } },
-    // 233: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 231, set: true, refs: true } },
-    // 234: NCBI-Sequence Seq-ext
+    // 235: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 233, set: true, refs: true } },
+    // 236: NCBI-Sequence Seq-ext
     TypeInfo { name: Name(6125, 7), module: Name(192, 13), kind: Kind::Choice(Span(571, 4)) },
-    // 235: NCBI-Sequence Seg-ext
-    TypeInfo { name: Name(6132, 7), module: Name(192, 13), kind: Kind::List { element: 63, set: false, refs: true } },
-    // 236: NCBI-Sequence Ref-ext
-    TypeInfo { name: Name(6139, 7), module: Name(192, 13), kind: Kind::Alias(63) },
-    // 237: NCBI-Sequence Map-ext
-    TypeInfo { name: Name(6146, 7), module: Name(192, 13), kind: Kind::List { element: 238, set: false, refs: true } },
-    // 238: NCBI-Seqfeat Seq-feat
+    // 237: NCBI-Sequence Seg-ext
+    TypeInfo { name: Name(6132, 7), module: Name(192, 13), kind: Kind::List { element: 64, set: false, refs: true } },
+    // 238: NCBI-Sequence Ref-ext
+    TypeInfo { name: Name(6139, 7), module: Name(192, 13), kind: Kind::Alias(64) },
+    // 239: NCBI-Sequence Map-ext
+    TypeInfo { name: Name(6146, 7), module: Name(192, 13), kind: Kind::List { element: 240, set: false, refs: true } },
+    // 240: NCBI-Seqfeat Seq-feat
     TypeInfo { name: Name(6153, 8), module: Name(2153, 12), kind: Kind::Sequence(Span(575, 19)) },
-    // 239: NCBI-Seqfeat SeqFeatData
+    // 241: NCBI-Seqfeat SeqFeatData
     TypeInfo { name: Name(6216, 11), module: Name(2153, 12), kind: Kind::Choice(Span(594, 22)) },
-    // 240: NCBI-Gene Gene-ref
+    // 242: NCBI-Gene Gene-ref
     TypeInfo { name: Name(6292, 8), module: Name(6300, 9), kind: Kind::Sequence(Span(616, 9)) },
-    // 241: NCBI-Gene Gene-nomenclature
+    // 243: NCBI-Gene Gene-nomenclature
     TypeInfo { name: Name(6344, 17), module: Name(6300, 9), kind: Kind::Sequence(Span(625, 4)) },
-    // 242: Gene-nomenclature.status
+    // 244: Gene-nomenclature.status
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(404, 3) } },
-    // 243: NCBI-Seqfeat Cdregion
+    // 245: NCBI-Seqfeat Cdregion
     TypeInfo { name: Name(6382, 8), module: Name(2153, 12), kind: Kind::Sequence(Span(629, 8)) },
-    // 244: Cdregion.frame
+    // 246: Cdregion.frame
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(407, 4) } },
-    // 245: NCBI-Seqfeat Genetic-code
-    TypeInfo { name: Name(6431, 12), module: Name(2153, 12), kind: Kind::List { element: 246, set: true, refs: true } },
-    // 246: Genetic-code.E
+    // 247: NCBI-Seqfeat Genetic-code
+    TypeInfo { name: Name(6431, 12), module: Name(2153, 12), kind: Kind::List { element: 248, set: true, refs: true } },
+    // 248: Genetic-code.E
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(637, 8)) },
-    // 247: NCBI-Seqfeat Code-break
+    // 249: NCBI-Seqfeat Code-break
     TypeInfo { name: Name(6469, 10), module: Name(2153, 12), kind: Kind::Sequence(Span(645, 2)) },
-    // 248: Code-break.aa
+    // 250: Code-break.aa
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(647, 3)) },
-    // 249: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 247, set: false, refs: true } },
-    // 250: NCBI-Protein Prot-ref
+    // 251: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 249, set: false, refs: true } },
+    // 252: NCBI-Protein Prot-ref
     TypeInfo { name: Name(6479, 8), module: Name(6487, 12), kind: Kind::Sequence(Span(650, 6)) },
-    // 251: Prot-ref.processed
+    // 253: Prot-ref.processed
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(411, 6) } },
-    // 252: NCBI-RNA RNA-ref
+    // 254: NCBI-RNA RNA-ref
     TypeInfo { name: Name(6571, 7), module: Name(6578, 8), kind: Kind::Sequence(Span(656, 3)) },
-    // 253: RNA-ref.type
+    // 255: RNA-ref.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(417, 12) } },
-    // 254: NCBI-RNA Trna-ext
+    // 256: NCBI-RNA Trna-ext
     TypeInfo { name: Name(6599, 8), module: Name(6578, 8), kind: Kind::Sequence(Span(659, 3)) },
-    // 255: Trna-ext.aa
+    // 257: Trna-ext.aa
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(662, 4)) },
-    // 256: (shared)
+    // 258: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 4, set: true, refs: false } },
-    // 257: NCBI-RNA RNA-gen
+    // 259: NCBI-RNA RNA-gen
     TypeInfo { name: Name(6621, 7), module: Name(6578, 8), kind: Kind::Sequence(Span(666, 3)) },
-    // 258: NCBI-RNA RNA-qual-set
-    TypeInfo { name: Name(6633, 12), module: Name(6578, 8), kind: Kind::List { element: 259, set: false, refs: true } },
-    // 259: NCBI-RNA RNA-qual
+    // 260: NCBI-RNA RNA-qual-set
+    TypeInfo { name: Name(6633, 12), module: Name(6578, 8), kind: Kind::List { element: 261, set: false, refs: true } },
+    // 261: NCBI-RNA RNA-qual
     TypeInfo { name: Name(6645, 8), module: Name(6578, 8), kind: Kind::Sequence(Span(669, 2)) },
-    // 260: RNA-ref.ext
+    // 262: RNA-ref.ext
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(671, 3)) },
-    // 261: NCBI-Seqfeat Imp-feat
+    // 263: NCBI-Seqfeat Imp-feat
     TypeInfo { name: Name(6656, 8), module: Name(2153, 12), kind: Kind::Sequence(Span(674, 3)) },
-    // 262: SeqFeatData.bond
+    // 264: SeqFeatData.bond
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(429, 5) } },
-    // 263: SeqFeatData.site
+    // 265: SeqFeatData.site
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(434, 27) } },
-    // 264: NCBI-Rsite Rsite-ref
+    // 266: NCBI-Rsite Rsite-ref
     TypeInfo { name: Name(7005, 9), module: Name(7014, 10), kind: Kind::Choice(Span(677, 2)) },
-    // 265: NCBI-TxInit Txinit
+    // 267: NCBI-TxInit Txinit
     TypeInfo { name: Name(7024, 6), module: Name(7030, 11), kind: Kind::Sequence(Span(679, 13)) },
-    // 266: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 240, set: false, refs: true } },
-    // 267: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 250, set: false, refs: true } },
-    // 268: Txinit.txsystem
+    // 268: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 242, set: false, refs: true } },
+    // 269: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 252, set: false, refs: true } },
+    // 270: Txinit.txsystem
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(461, 9) } },
-    // 269: Txinit.inittype
+    // 271: Txinit.inittype
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(470, 4) } },
-    // 270: NCBI-TxInit Tx-evidence
+    // 272: NCBI-TxInit Tx-evidence
     TypeInfo { name: Name(7168, 11), module: Name(7030, 11), kind: Kind::Sequence(Span(692, 4)) },
-    // 271: Tx-evidence.exp-code
+    // 273: Tx-evidence.exp-code
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(474, 12) } },
-    // 272: Tx-evidence.expression-system
+    // 274: Tx-evidence.expression-system
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(486, 7) } },
-    // 273: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 270, set: true, refs: true } },
-    // 274: SeqFeatData.psec-str
+    // 275: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 272, set: true, refs: true } },
+    // 276: SeqFeatData.psec-str
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(493, 3) } },
-    // 275: NCBI-Seqfeat Clone-ref
+    // 277: NCBI-Seqfeat Clone-ref
     TypeInfo { name: Name(7357, 9), module: Name(2153, 12), kind: Kind::Sequence(Span(696, 6)) },
-    // 276: Clone-ref.placement-method
+    // 278: Clone-ref.placement-method
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(496, 9) } },
-    // 277: NCBI-Seqfeat Clone-seq-set
-    TypeInfo { name: Name(7491, 13), module: Name(2153, 12), kind: Kind::List { element: 278, set: true, refs: true } },
-    // 278: NCBI-Seqfeat Clone-seq
+    // 279: NCBI-Seqfeat Clone-seq-set
+    TypeInfo { name: Name(7491, 13), module: Name(2153, 12), kind: Kind::List { element: 280, set: true, refs: true } },
+    // 280: NCBI-Seqfeat Clone-seq
     TypeInfo { name: Name(7504, 9), module: Name(2153, 12), kind: Kind::Sequence(Span(702, 6)) },
-    // 279: Clone-seq.type
+    // 281: Clone-seq.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(505, 3) } },
-    // 280: Clone-seq.confidence
+    // 282: Clone-seq.confidence
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(508, 11) } },
-    // 281: Clone-seq.support
+    // 283: Clone-seq.support
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(519, 4) } },
-    // 282: NCBI-Variation Variation-ref
+    // 284: NCBI-Variation Variation-ref
     TypeInfo { name: Name(7647, 13), module: Name(7660, 14), kind: Kind::Sequence(Span(708, 24)) },
-    // 283: NCBI-Variation Phenotype
+    // 285: NCBI-Variation Phenotype
     TypeInfo { name: Name(7862, 9), module: Name(7660, 14), kind: Kind::Sequence(Span(732, 4)) },
-    // 284: Phenotype.clinical-significance
+    // 286: Phenotype.clinical-significance
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(523, 9) } },
-    // 285: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 283, set: true, refs: true } },
-    // 286: Variation-ref.method.E
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(532, 28) } },
     // 287: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 286, set: true, refs: false } },
-    // 288: NCBI-Variation Population-data
-    TypeInfo { name: Name(8226, 15), module: Name(7660, 14), kind: Kind::Sequence(Span(736, 6)) },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 285, set: true, refs: true } },
+    // 288: Variation-ref.method.E
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(532, 28) } },
     // 289: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 3, set: true, refs: true } },
-    // 290: Population-data.flags
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(560, 3) } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 288, set: true, refs: false } },
+    // 290: NCBI-Variation Population-data
+    TypeInfo { name: Name(8226, 15), module: Name(7660, 14), kind: Kind::Sequence(Span(736, 6)) },
     // 291: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 288, set: true, refs: true } },
-    // 292: NCBI-Variation VariantProperties
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 3, set: true, refs: true } },
+    // 292: Population-data.flags
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(560, 3) } },
+    // 293: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 290, set: true, refs: true } },
+    // 294: NCBI-Variation VariantProperties
     TypeInfo { name: Name(8352, 17), module: Name(7660, 14), kind: Kind::Sequence(Span(742, 16)) },
-    // 293: VariantProperties.resource-link
+    // 295: VariantProperties.resource-link
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(563, 6) } },
-    // 294: VariantProperties.gene-location
+    // 296: VariantProperties.gene-location
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(569, 12) } },
-    // 295: VariantProperties.effect
+    // 297: VariantProperties.effect
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(581, 10) } },
-    // 296: VariantProperties.mapping
+    // 298: VariantProperties.mapping
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(591, 3) } },
-    // 297: VariantProperties.map-weight
+    // 299: VariantProperties.map-weight
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(594, 4) } },
-    // 298: VariantProperties.frequency-based-validation
+    // 300: VariantProperties.frequency-based-validation
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(598, 6) } },
-    // 299: VariantProperties.genotype
+    // 301: VariantProperties.genotype
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(604, 2) } },
-    // 300: VariantProperties.quality-check
+    // 302: VariantProperties.quality-check
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(606, 5) } },
-    // 301: VariantProperties.confidence
+    // 303: VariantProperties.confidence
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(611, 3) } },
-    // 302: VariantProperties.allele-origin
+    // 304: VariantProperties.allele-origin
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(614, 13) } },
-    // 303: VariantProperties.allele-state
+    // 305: VariantProperties.allele-state
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(627, 6) } },
-    // 304: Variation-ref.allele-origin
+    // 306: Variation-ref.allele-origin
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(633, 12) } },
-    // 305: Variation-ref.allele-state
+    // 307: Variation-ref.allele-state
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(645, 6) } },
-    // 306: NCBI-Variation Variation-inst
+    // 308: NCBI-Variation Variation-inst
     TypeInfo { name: Name(9244, 14), module: Name(7660, 14), kind: Kind::Sequence(Span(758, 3)) },
-    // 307: Variation-inst.type
+    // 309: Variation-inst.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(651, 22) } },
-    // 308: NCBI-Variation Delta-item
+    // 310: NCBI-Variation Delta-item
     TypeInfo { name: Name(9435, 10), module: Name(7660, 14), kind: Kind::Sequence(Span(761, 4)) },
-    // 309: NCBI-Sequence Seq-literal
+    // 311: NCBI-Sequence Seq-literal
     TypeInfo { name: Name(9481, 11), module: Name(192, 13), kind: Kind::Sequence(Span(765, 3)) },
-    // 310: Delta-item.seq
+    // 312: Delta-item.seq
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(768, 3)) },
-    // 311: Delta-item.action
+    // 313: Delta-item.action
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(673, 4) } },
-    // 312: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 308, set: false, refs: true } },
-    // 313: Variation-inst.observation
+    // 314: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 310, set: false, refs: true } },
+    // 315: Variation-inst.observation
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(677, 3) } },
-    // 314: Variation-ref.data.set.type
+    // 316: Variation-ref.data.set.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(680, 11) } },
-    // 315: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 282, set: true, refs: true } },
-    // 316: Variation-ref.data.set
+    // 317: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 284, set: true, refs: true } },
+    // 318: Variation-ref.data.set
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(771, 3)) },
-    // 317: Variation-ref.data
+    // 319: Variation-ref.data
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(774, 6)) },
-    // 318: Variation-ref.consequence.E.frameshift
+    // 320: Variation-ref.consequence.E.frameshift
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(780, 2)) },
-    // 319: Variation-ref.consequence.E.loss-of-heterozygosity
+    // 321: Variation-ref.consequence.E.loss-of-heterozygosity
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(782, 2)) },
-    // 320: Variation-ref.consequence.E
+    // 322: Variation-ref.consequence.E
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(784, 6)) },
-    // 321: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 320, set: true, refs: true } },
-    // 322: NCBI-Variation Ext-loc
-    TypeInfo { name: Name(9681, 7), module: Name(7660, 14), kind: Kind::Sequence(Span(790, 2)) },
     // 323: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 322, set: true, refs: true } },
-    // 324: Variation-ref.somatic-origin.E.condition
+    // 324: NCBI-Variation Ext-loc
+    TypeInfo { name: Name(9681, 7), module: Name(7660, 14), kind: Kind::Sequence(Span(790, 2)) },
+    // 325: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 324, set: true, refs: true } },
+    // 326: Variation-ref.somatic-origin.E.condition
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(792, 2)) },
-    // 325: Variation-ref.somatic-origin.E
+    // 327: Variation-ref.somatic-origin.E
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Sequence(Span(794, 2)) },
-    // 326: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 325, set: true, refs: true } },
-    // 327: NCBI-Seqfeat Gb-qual
-    TypeInfo { name: Name(9706, 7), module: Name(2153, 12), kind: Kind::Sequence(Span(796, 2)) },
     // 328: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 327, set: false, refs: true } },
-    // 329: NCBI-Pub Pub-set
-    TypeInfo { name: Name(9713, 7), module: Name(3066, 8), kind: Kind::Choice(Span(798, 7)) },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 327, set: true, refs: true } },
+    // 329: NCBI-Seqfeat Gb-qual
+    TypeInfo { name: Name(9706, 7), module: Name(2153, 12), kind: Kind::Sequence(Span(796, 2)) },
     // 330: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 116, set: true, refs: true } },
-    // 331: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 140, set: true, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 329, set: false, refs: true } },
+    // 331: NCBI-Pub Pub-set
+    TypeInfo { name: Name(9713, 7), module: Name(3066, 8), kind: Kind::Choice(Span(798, 7)) },
     // 332: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 141, set: true, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 118, set: true, refs: true } },
     // 333: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 142, set: true, refs: true } },
     // 334: (shared)
@@ -3208,260 +3209,264 @@ pub(crate) static TYPES: [TypeInfo; 461] = [
     // 335: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 144, set: true, refs: true } },
     // 336: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 172, set: true, refs: true } },
-    // 337: Seq-feat.exp-ev
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 145, set: true, refs: true } },
+    // 337: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 146, set: true, refs: true } },
+    // 338: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 174, set: true, refs: true } },
+    // 339: Seq-feat.exp-ev
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(691, 2) } },
-    // 338: NCBI-Seqfeat SeqFeatXref
+    // 340: NCBI-Seqfeat SeqFeatXref
     TypeInfo { name: Name(9748, 11), module: Name(2153, 12), kind: Kind::Sequence(Span(805, 2)) },
-    // 339: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 338, set: true, refs: true } },
-    // 340: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 76, set: true, refs: true } },
     // 341: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 91, set: true, refs: true } },
-    // 342: NCBI-Seqfeat SeqFeatSupport
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 340, set: true, refs: true } },
+    // 342: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 77, set: true, refs: true } },
+    // 343: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 92, set: true, refs: true } },
+    // 344: NCBI-Seqfeat SeqFeatSupport
     TypeInfo { name: Name(9759, 14), module: Name(2153, 12), kind: Kind::Sequence(Span(807, 3)) },
-    // 343: NCBI-Seqfeat ExperimentSupport
+    // 345: NCBI-Seqfeat ExperimentSupport
     TypeInfo { name: Name(9806, 17), module: Name(2153, 12), kind: Kind::Sequence(Span(810, 4)) },
-    // 344: NCBI-Seqfeat EvidenceCategory
+    // 346: NCBI-Seqfeat EvidenceCategory
     TypeInfo { name: Name(9851, 16), module: Name(2153, 12), kind: Kind::Enumerated { integer: true, values: Span(693, 4) } },
-    // 345: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 130, set: true, refs: false } },
-    // 346: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 150, set: true, refs: false } },
     // 347: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 343, set: true, refs: true } },
-    // 348: NCBI-Seqfeat InferenceSupport
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 132, set: true, refs: false } },
+    // 348: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 152, set: true, refs: false } },
+    // 349: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 345, set: true, refs: true } },
+    // 350: NCBI-Seqfeat InferenceSupport
     TypeInfo { name: Name(9887, 16), module: Name(2153, 12), kind: Kind::Sequence(Span(814, 7)) },
-    // 349: InferenceSupport.type
+    // 351: InferenceSupport.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(697, 14) } },
-    // 350: NCBI-Seqfeat EvidenceBasis
+    // 352: NCBI-Seqfeat EvidenceBasis
     TypeInfo { name: Name(10105, 13), module: Name(2153, 12), kind: Kind::Sequence(Span(821, 2)) },
-    // 351: NCBI-Seqfeat Program-id
+    // 353: NCBI-Seqfeat Program-id
     TypeInfo { name: Name(10136, 10), module: Name(2153, 12), kind: Kind::Sequence(Span(823, 2)) },
-    // 352: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 351, set: true, refs: true } },
-    // 353: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 348, set: true, refs: true } },
     // 354: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 209, set: true, refs: true } },
-    // 355: NCBI-Sequence Delta-ext
-    TypeInfo { name: Name(10146, 9), module: Name(192, 13), kind: Kind::List { element: 356, set: false, refs: true } },
-    // 356: NCBI-Sequence Delta-seq
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 353, set: true, refs: true } },
+    // 355: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 350, set: true, refs: true } },
+    // 356: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 211, set: true, refs: true } },
+    // 357: NCBI-Sequence Delta-ext
+    TypeInfo { name: Name(10146, 9), module: Name(192, 13), kind: Kind::List { element: 358, set: false, refs: true } },
+    // 358: NCBI-Sequence Delta-seq
     TypeInfo { name: Name(10155, 9), module: Name(192, 13), kind: Kind::Choice(Span(825, 2)) },
-    // 357: NCBI-Sequence Seq-hist
+    // 359: NCBI-Sequence Seq-hist
     TypeInfo { name: Name(10164, 8), module: Name(192, 13), kind: Kind::Sequence(Span(827, 4)) },
-    // 358: (shared)
+    // 360: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 47, set: true, refs: true } },
-    // 359: NCBI-Sequence Seq-hist-rec
+    // 361: NCBI-Sequence Seq-hist-rec
     TypeInfo { name: Name(10206, 12), module: Name(192, 13), kind: Kind::Sequence(Span(831, 2)) },
-    // 360: Seq-hist.deleted
+    // 362: Seq-hist.deleted
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(833, 2)) },
-    // 361: NCBI-Sequence Seq-annot
+    // 363: NCBI-Sequence Seq-annot
     TypeInfo { name: Name(10218, 9), module: Name(192, 13), kind: Kind::Sequence(Span(835, 5)) },
-    // 362: NCBI-Sequence Annot-id
+    // 364: NCBI-Sequence Annot-id
     TypeInfo { name: Name(10227, 8), module: Name(192, 13), kind: Kind::Choice(Span(840, 4)) },
-    // 363: NCBI-Sequence Textannot-id
+    // 365: NCBI-Sequence Textannot-id
     TypeInfo { name: Name(10239, 12), module: Name(192, 13), kind: Kind::Sequence(Span(844, 4)) },
-    // 364: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 362, set: true, refs: true } },
-    // 365: Seq-annot.db
+    // 366: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 364, set: true, refs: true } },
+    // 367: Seq-annot.db
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(711, 8) } },
-    // 366: NCBI-Sequence Annot-descr
-    TypeInfo { name: Name(10256, 11), module: Name(192, 13), kind: Kind::List { element: 367, set: true, refs: true } },
-    // 367: NCBI-Sequence Annotdesc
+    // 368: NCBI-Sequence Annot-descr
+    TypeInfo { name: Name(10256, 11), module: Name(192, 13), kind: Kind::List { element: 369, set: true, refs: true } },
+    // 369: NCBI-Sequence Annotdesc
     TypeInfo { name: Name(10267, 9), module: Name(192, 13), kind: Kind::Choice(Span(848, 10)) },
-    // 368: NCBI-Sequence Align-def
+    // 370: NCBI-Sequence Align-def
     TypeInfo { name: Name(10284, 9), module: Name(192, 13), kind: Kind::Sequence(Span(858, 2)) },
-    // 369: Align-def.align-type
+    // 371: Align-def.align-type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(719, 4) } },
-    // 370: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 238, set: true, refs: true } },
-    // 371: NCBI-Seqres Seq-graph
+    // 372: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 240, set: true, refs: true } },
+    // 373: NCBI-Seqres Seq-graph
     TypeInfo { name: Name(10309, 9), module: Name(10318, 11), kind: Kind::Sequence(Span(860, 10)) },
-    // 372: NCBI-Seqres Real-graph
+    // 374: NCBI-Seqres Real-graph
     TypeInfo { name: Name(10358, 10), module: Name(10318, 11), kind: Kind::Sequence(Span(870, 4)) },
-    // 373: NCBI-Seqres Int-graph
+    // 375: NCBI-Seqres Int-graph
     TypeInfo { name: Name(10378, 9), module: Name(10318, 11), kind: Kind::Sequence(Span(874, 4)) },
-    // 374: NCBI-Seqres Byte-graph
+    // 376: NCBI-Seqres Byte-graph
     TypeInfo { name: Name(10387, 10), module: Name(10318, 11), kind: Kind::Sequence(Span(878, 4)) },
-    // 375: Seq-graph.graph
+    // 377: Seq-graph.graph
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(882, 3)) },
-    // 376: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 371, set: true, refs: true } },
-    // 377: NCBI-SeqTable Seq-table
+    // 378: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 373, set: true, refs: true } },
+    // 379: NCBI-SeqTable Seq-table
     TypeInfo { name: Name(10401, 9), module: Name(10410, 13), kind: Kind::Sequence(Span(885, 4)) },
-    // 378: NCBI-SeqTable SeqTable-column
+    // 380: NCBI-SeqTable SeqTable-column
     TypeInfo { name: Name(10459, 15), module: Name(10410, 13), kind: Kind::Sequence(Span(889, 5)) },
-    // 379: NCBI-SeqTable SeqTable-column-info
+    // 381: NCBI-SeqTable SeqTable-column-info
     TypeInfo { name: Name(10499, 20), module: Name(10410, 13), kind: Kind::Sequence(Span(894, 3)) },
-    // 380: SeqTable-column-info.field-id
+    // 382: SeqTable-column-info.field-id
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(723, 32) } },
-    // 381: NCBI-SeqTable SeqTable-multi-data
+    // 383: NCBI-SeqTable SeqTable-multi-data
     TypeInfo { name: Name(10819, 19), module: Name(10410, 13), kind: Kind::Choice(Span(897, 17)) },
-    // 382: NCBI-SeqTable CommonString-table
+    // 384: NCBI-SeqTable CommonString-table
     TypeInfo { name: Name(10938, 18), module: Name(10410, 13), kind: Kind::Sequence(Span(914, 2)) },
-    // 383: NCBI-SeqTable CommonBytes-table
+    // 385: NCBI-SeqTable CommonBytes-table
     TypeInfo { name: Name(10970, 17), module: Name(10410, 13), kind: Kind::Sequence(Span(916, 2)) },
-    // 384: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 65, set: false, refs: true } },
-    // 385: NCBI-SeqTable Scaled-int-multi-data
+    // 386: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 66, set: false, refs: true } },
+    // 387: NCBI-SeqTable Scaled-int-multi-data
     TypeInfo { name: Name(10987, 21), module: Name(10410, 13), kind: Kind::Sequence(Span(918, 5)) },
-    // 386: NCBI-SeqTable Scaled-real-multi-data
+    // 388: NCBI-SeqTable Scaled-real-multi-data
     TypeInfo { name: Name(11014, 22), module: Name(10410, 13), kind: Kind::Sequence(Span(923, 3)) },
-    // 387: NCBI-SeqTable BVector-data
+    // 389: NCBI-SeqTable BVector-data
     TypeInfo { name: Name(11036, 12), module: Name(10410, 13), kind: Kind::Sequence(Span(926, 2)) },
-    // 388: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Integer(Storage::Int2) },
-    // 389: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 388, set: false, refs: false } },
     // 390: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Integer(Storage::Int2) },
+    // 391: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 390, set: false, refs: false } },
+    // 392: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 16, set: false, refs: false } },
-    // 391: NCBI-SeqTable SeqTable-sparse-index
+    // 393: NCBI-SeqTable SeqTable-sparse-index
     TypeInfo { name: Name(11052, 21), module: Name(10410, 13), kind: Kind::Choice(Span(928, 4)) },
-    // 392: NCBI-SeqTable SeqTable-single-data
+    // 394: NCBI-SeqTable SeqTable-single-data
     TypeInfo { name: Name(11108, 20), module: Name(10410, 13), kind: Kind::Choice(Span(932, 9)) },
-    // 393: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 378, set: false, refs: true } },
-    // 394: Seq-annot.data
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(941, 6)) },
     // 395: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 361, set: true, refs: true } },
-    // 396: NCBI-Seqset Bioseq-set
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 380, set: false, refs: true } },
+    // 396: Seq-annot.data
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Choice(Span(941, 6)) },
+    // 397: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 363, set: true, refs: true } },
+    // 398: NCBI-Seqset Bioseq-set
     TypeInfo { name: Name(11147, 10), module: Name(169, 11), kind: Kind::Sequence(Span(947, 9)) },
-    // 397: Bioseq-set.class
+    // 399: Bioseq-set.class
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: false, values: Span(755, 25) } },
-    // 398: (shared)
+    // 400: (shared)
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 7, set: false, refs: true } },
-    // 399: NCBI-ScoreMat PssmIntermediateData
+    // 401: NCBI-ScoreMat PssmIntermediateData
     TypeInfo { name: Name(11314, 20), module: Name(18, 13), kind: Kind::Sequence(Span(956, 9)) },
-    // 400: NCBI-ScoreMat PssmFinalData
+    // 402: NCBI-ScoreMat PssmFinalData
     TypeInfo { name: Name(11464, 13), module: Name(18, 13), kind: Kind::Sequence(Span(965, 9)) },
-    // 401: NCBI-ScoreMat PssmParameters
+    // 403: NCBI-ScoreMat PssmParameters
     TypeInfo { name: Name(11556, 14), module: Name(18, 13), kind: Kind::Sequence(Span(974, 6)) },
-    // 402: NCBI-ScoreMat FormatRpsDbParameters
+    // 404: NCBI-ScoreMat FormatRpsDbParameters
     TypeInfo { name: Name(11654, 21), module: Name(18, 13), kind: Kind::Sequence(Span(980, 3)) },
-    // 403: NCBI-ScoreMat CoreDef
+    // 405: NCBI-ScoreMat CoreDef
     TypeInfo { name: Name(11701, 7), module: Name(18, 13), kind: Kind::Sequence(Span(983, 5)) },
-    // 404: NCBI-ScoreMat CoreBlock
+    // 406: NCBI-ScoreMat CoreBlock
     TypeInfo { name: Name(11745, 9), module: Name(18, 13), kind: Kind::Sequence(Span(988, 5)) },
-    // 405: NCBI-ScoreMat BlockProperty
+    // 407: NCBI-ScoreMat BlockProperty
     TypeInfo { name: Name(11786, 13), module: Name(18, 13), kind: Kind::Sequence(Span(993, 3)) },
-    // 406: BlockProperty.type
+    // 408: BlockProperty.type
     TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::Enumerated { integer: true, values: Span(780, 9) } },
-    // 407: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 405, set: false, refs: true } },
-    // 408: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 404, set: false, refs: true } },
-    // 409: NCBI-ScoreMat LoopConstraint
-    TypeInfo { name: Name(11879, 14), module: Name(18, 13), kind: Kind::Sequence(Span(996, 2)) },
+    // 409: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 407, set: false, refs: true } },
     // 410: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 409, set: false, refs: true } },
-    // 411: NCBI-ScoreMat Site-annot-set
-    TypeInfo { name: Name(11917, 14), module: Name(18, 13), kind: Kind::List { element: 412, set: false, refs: true } },
-    // 412: NCBI-ScoreMat Site-annot
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 406, set: false, refs: true } },
+    // 411: NCBI-ScoreMat LoopConstraint
+    TypeInfo { name: Name(11879, 14), module: Name(18, 13), kind: Kind::Sequence(Span(996, 2)) },
+    // 412: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 411, set: false, refs: true } },
+    // 413: NCBI-ScoreMat Site-annot-set
+    TypeInfo { name: Name(11917, 14), module: Name(18, 13), kind: Kind::List { element: 414, set: false, refs: true } },
+    // 414: NCBI-ScoreMat Site-annot
     TypeInfo { name: Name(11931, 10), module: Name(18, 13), kind: Kind::Sequence(Span(998, 7)) },
-    // 413: NCBI-BlastDL Blast-db-mask-info
+    // 415: NCBI-BlastDL Blast-db-mask-info
     TypeInfo { name: Name(11986, 18), module: Name(12004, 12), kind: Kind::Sequence(Span(1005, 4)) },
-    // 414: NCBI-BlastDL Blast-filter-program
+    // 416: NCBI-BlastDL Blast-filter-program
     TypeInfo { name: Name(12052, 20), module: Name(12004, 12), kind: Kind::Enumerated { integer: true, values: Span(789, 7) } },
-    // 415: NCBI-BlastDL Blast-mask-list
+    // 417: NCBI-BlastDL Blast-mask-list
     TypeInfo { name: Name(12088, 15), module: Name(12004, 12), kind: Kind::Sequence(Span(1009, 2)) },
-    // 416: NCBI-BlastDL Blast-def-line-set
-    TypeInfo { name: Name(12107, 18), module: Name(12004, 12), kind: Kind::List { element: 417, set: false, refs: true } },
-    // 417: NCBI-BlastDL Blast-def-line
+    // 418: NCBI-BlastDL Blast-def-line-set
+    TypeInfo { name: Name(12107, 18), module: Name(12004, 12), kind: Kind::List { element: 419, set: false, refs: true } },
+    // 419: NCBI-BlastDL Blast-def-line
     TypeInfo { name: Name(12125, 14), module: Name(12004, 12), kind: Kind::Sequence(Span(1011, 6)) },
-    // 418: NCBI-Blast4 Blast4-archive
+    // 420: NCBI-Blast4 Blast4-archive
     TypeInfo { name: Name(12170, 14), module: Name(12184, 11), kind: Kind::Sequence(Span(1017, 3)) },
-    // 419: NCBI-Blast4 Blast4-request
+    // 421: NCBI-Blast4 Blast4-request
     TypeInfo { name: Name(12217, 14), module: Name(12184, 11), kind: Kind::Sequence(Span(1020, 2)) },
-    // 420: NCBI-Blast4 Blast4-request-body
+    // 422: NCBI-Blast4 Blast4-request-body
     TypeInfo { name: Name(12240, 19), module: Name(12184, 11), kind: Kind::Choice(Span(1022, 15)) },
-    // 421: NCBI-Blast4 Blast4-finish-params-request
+    // 423: NCBI-Blast4 Blast4-finish-params-request
     TypeInfo { name: Name(12484, 28), module: Name(12184, 11), kind: Kind::Sequence(Span(1037, 4)) },
-    // 422: NCBI-Blast4 Blast4-parameters
-    TypeInfo { name: Name(12534, 17), module: Name(12184, 11), kind: Kind::List { element: 423, set: false, refs: true } },
-    // 423: NCBI-Blast4 Blast4-parameter
+    // 424: NCBI-Blast4 Blast4-parameters
+    TypeInfo { name: Name(12534, 17), module: Name(12184, 11), kind: Kind::List { element: 425, set: false, refs: true } },
+    // 425: NCBI-Blast4 Blast4-parameter
     TypeInfo { name: Name(12551, 16), module: Name(12184, 11), kind: Kind::Sequence(Span(1041, 2)) },
-    // 424: NCBI-Blast4 Blast4-value
+    // 426: NCBI-Blast4 Blast4-value
     TypeInfo { name: Name(12567, 12), module: Name(12184, 11), kind: Kind::Choice(Span(1043, 27)) },
-    // 425: NCBI-Blast4 Blast4-cutoff
+    // 427: NCBI-Blast4 Blast4-cutoff
     TypeInfo { name: Name(12834, 13), module: Name(12184, 11), kind: Kind::Choice(Span(1070, 2)) },
-    // 426: NCBI-Blast4 Blast4-strand-type
+    // 428: NCBI-Blast4 Blast4-strand-type
     TypeInfo { name: Name(12863, 18), module: Name(12184, 11), kind: Kind::Enumerated { integer: false, values: Span(796, 3) } },
-    // 427: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 8, set: false, refs: true } },
-    // 428: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 2, set: false, refs: false } },
     // 429: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 425, set: false, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 8, set: false, refs: true } },
     // 430: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 0, set: false, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 2, set: false, refs: false } },
     // 431: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 47, set: false, refs: true } },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 427, set: false, refs: true } },
     // 432: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 426, set: false, refs: false } },
-    // 433: NCBI-Blast4 Blast4-mask
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 0, set: false, refs: true } },
+    // 433: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 47, set: false, refs: true } },
+    // 434: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 428, set: false, refs: false } },
+    // 435: NCBI-Blast4 Blast4-mask
     TypeInfo { name: Name(12921, 11), module: Name(12184, 11), kind: Kind::Sequence(Span(1072, 2)) },
-    // 434: NCBI-Blast4 Blast4-frame-type
+    // 436: NCBI-Blast4 Blast4-frame-type
     TypeInfo { name: Name(12941, 17), module: Name(12184, 11), kind: Kind::Enumerated { integer: false, values: Span(799, 7) } },
-    // 435: NCBI-Blast4 Blast4-get-search-results-request
+    // 437: NCBI-Blast4 Blast4-get-search-results-request
     TypeInfo { name: Name(12997, 33), module: Name(12184, 11), kind: Kind::Sequence(Span(1074, 2)) },
-    // 436: NCBI-Blast4 Blast4-get-sequences-request
+    // 438: NCBI-Blast4 Blast4-get-sequences-request
     TypeInfo { name: Name(13052, 28), module: Name(12184, 11), kind: Kind::Sequence(Span(1076, 4)) },
-    // 437: NCBI-Blast4 Blast4-database
+    // 439: NCBI-Blast4 Blast4-database
     TypeInfo { name: Name(13119, 15), module: Name(12184, 11), kind: Kind::Sequence(Span(1080, 2)) },
-    // 438: NCBI-Blast4 Blast4-residue-type
+    // 440: NCBI-Blast4 Blast4-residue-type
     TypeInfo { name: Name(13134, 19), module: Name(12184, 11), kind: Kind::Enumerated { integer: false, values: Span(806, 3) } },
-    // 439: NCBI-Blast4 Blast4-queue-search-request
+    // 441: NCBI-Blast4 Blast4-queue-search-request
     TypeInfo { name: Name(13163, 27), module: Name(12184, 11), kind: Kind::Sequence(Span(1082, 8)) },
-    // 440: NCBI-Blast4 Blast4-queries
+    // 442: NCBI-Blast4 Blast4-queries
     TypeInfo { name: Name(13250, 14), module: Name(12184, 11), kind: Kind::Choice(Span(1090, 3)) },
-    // 441: NCBI-Blast4 Blast4-subject
+    // 443: NCBI-Blast4 Blast4-subject
     TypeInfo { name: Name(13264, 14), module: Name(12184, 11), kind: Kind::Choice(Span(1093, 3)) },
-    // 442: NCBI-Blast4 Blast4-get-request-info-request
+    // 444: NCBI-Blast4 Blast4-get-request-info-request
     TypeInfo { name: Name(13287, 31), module: Name(12184, 11), kind: Kind::Sequence(Span(1096, 1)) },
-    // 443: NCBI-Blast4 Blast4-get-seq-parts-request
+    // 445: NCBI-Blast4 Blast4-get-seq-parts-request
     TypeInfo { name: Name(13318, 28), module: Name(12184, 11), kind: Kind::Sequence(Span(1097, 2)) },
-    // 444: NCBI-Blast4 Blast4-get-protocol-info-request
-    TypeInfo { name: Name(13359, 32), module: Name(12184, 11), kind: Kind::Alias(422) },
-    // 445: NCBI-Blast4 Blast4-get-search-info-request
+    // 446: NCBI-Blast4 Blast4-get-protocol-info-request
+    TypeInfo { name: Name(13359, 32), module: Name(12184, 11), kind: Kind::Alias(424) },
+    // 447: NCBI-Blast4 Blast4-get-search-info-request
     TypeInfo { name: Name(13391, 30), module: Name(12184, 11), kind: Kind::Sequence(Span(1099, 2)) },
-    // 446: NCBI-Blast4 Blast4-get-databases-ex-request
+    // 448: NCBI-Blast4 Blast4-get-databases-ex-request
     TypeInfo { name: Name(13425, 31), module: Name(12184, 11), kind: Kind::Sequence(Span(1101, 1)) },
-    // 447: NCBI-Blast4 Blast4-get-search-results-reply
+    // 449: NCBI-Blast4 Blast4-get-search-results-reply
     TypeInfo { name: Name(13456, 31), module: Name(12184, 11), kind: Kind::Sequence(Span(1102, 7)) },
-    // 448: NCBI-Blast4 Blast4-phi-alignments
+    // 450: NCBI-Blast4 Blast4-phi-alignments
     TypeInfo { name: Name(13546, 21), module: Name(12184, 11), kind: Kind::Sequence(Span(1109, 2)) },
-    // 449: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 433, set: false, refs: true } },
-    // 450: NCBI-Blast4 Blast4-ka-block
-    TypeInfo { name: Name(13589, 15), module: Name(12184, 11), kind: Kind::Sequence(Span(1111, 4)) },
     // 451: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 450, set: false, refs: true } },
-    // 452: NCBI-Blast4 Blast4-simple-results
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 435, set: false, refs: true } },
+    // 452: NCBI-Blast4 Blast4-ka-block
+    TypeInfo { name: Name(13589, 15), module: Name(12184, 11), kind: Kind::Sequence(Span(1111, 4)) },
+    // 453: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 452, set: false, refs: true } },
+    // 454: NCBI-Blast4 Blast4-simple-results
     TypeInfo { name: Name(13611, 21), module: Name(12184, 11), kind: Kind::Sequence(Span(1115, 1)) },
-    // 453: NCBI-Blast4 Blast4-alignments-for-query
+    // 455: NCBI-Blast4 Blast4-alignments-for-query
     TypeInfo { name: Name(13646, 27), module: Name(12184, 11), kind: Kind::Sequence(Span(1116, 2)) },
-    // 454: NCBI-Blast4 Blast4-simple-alignment
+    // 456: NCBI-Blast4 Blast4-simple-alignment
     TypeInfo { name: Name(13681, 23), module: Name(12184, 11), kind: Kind::Sequence(Span(1118, 7)) },
-    // 455: NCBI-Blast4 Blast4-range
+    // 457: NCBI-Blast4 Blast4-range
     TypeInfo { name: Name(13781, 12), module: Name(12184, 11), kind: Kind::Sequence(Span(1125, 3)) },
-    // 456: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 454, set: false, refs: true } },
-    // 457: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 453, set: false, refs: true } },
-    // 458: NCBI-Blast4 Blast4-error
-    TypeInfo { name: Name(13793, 12), module: Name(12184, 11), kind: Kind::Sequence(Span(1128, 2)) },
+    // 458: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 456, set: false, refs: true } },
     // 459: (shared)
-    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 458, set: false, refs: true } },
-    // 460: NCBI-Blast4 Blast4-get-search-strategy-reply
-    TypeInfo { name: Name(13812, 32), module: Name(12184, 11), kind: Kind::Alias(419) },
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 455, set: false, refs: true } },
+    // 460: NCBI-Blast4 Blast4-error
+    TypeInfo { name: Name(13793, 12), module: Name(12184, 11), kind: Kind::Sequence(Span(1128, 2)) },
+    // 461: (shared)
+    TypeInfo { name: Name(134, 0), module: Name(134, 0), kind: Kind::List { element: 460, set: false, refs: true } },
+    // 462: NCBI-Blast4 Blast4-get-search-strategy-reply
+    TypeInfo { name: Name(13812, 32), module: Name(12184, 11), kind: Kind::Alias(421) },
 ];
 
 pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(31, 4), ty: 1, flags: REF, default: None }, // 0: PssmWithParameters.pssm
-    Member { name: Name(35, 6), ty: 401, flags: OPTIONAL | REF, default: None }, // 1: PssmWithParameters.params
+    Member { name: Name(35, 6), ty: 403, flags: OPTIONAL | REF, default: None }, // 1: PssmWithParameters.params
     Member { name: Name(49, 9), ty: 2, flags: DEFAULT, default: Some(Name(45, 4)) }, // 2: Pssm.isProtein
     Member { name: Name(58, 10), ty: 3, flags: OPTIONAL | REF, default: None }, // 3: Pssm.identifier
     Member { name: Name(68, 7), ty: 4, flags: 0, default: None }, // 4: Pssm.numRows
@@ -3469,16 +3474,16 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(85, 9), ty: 6, flags: OPTIONAL, default: None }, // 6: Pssm.rowLabels
     Member { name: Name(99, 5), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 7: Pssm.byRow
     Member { name: Name(104, 5), ty: 7, flags: OPTIONAL | REF, default: None }, // 8: Pssm.query
-    Member { name: Name(109, 16), ty: 399, flags: OPTIONAL | REF, default: None }, // 9: Pssm.intermediateData
-    Member { name: Name(125, 9), ty: 400, flags: OPTIONAL | REF, default: None }, // 10: Pssm.finalData
+    Member { name: Name(109, 16), ty: 401, flags: OPTIONAL | REF, default: None }, // 9: Pssm.intermediateData
+    Member { name: Name(125, 9), ty: 402, flags: OPTIONAL | REF, default: None }, // 10: Pssm.finalData
     Member { name: Name(155, 2), ty: 4, flags: 0, default: None }, // 11: Object-id.id
     Member { name: Name(157, 3), ty: 5, flags: 0, default: None }, // 12: Object-id.str
     Member { name: Name(180, 3), ty: 8, flags: 0, default: None }, // 13: Seq-entry.seq
-    Member { name: Name(183, 3), ty: 396, flags: 0, default: None }, // 14: Seq-entry.set
+    Member { name: Name(183, 3), ty: 398, flags: 0, default: None }, // 14: Seq-entry.set
     Member { name: Name(155, 2), ty: 21, flags: 0, default: None }, // 15: Bioseq.id
     Member { name: Name(205, 5), ty: 22, flags: OPTIONAL | REF, default: None }, // 16: Bioseq.descr
-    Member { name: Name(210, 4), ty: 212, flags: REF, default: None }, // 17: Bioseq.inst
-    Member { name: Name(214, 5), ty: 395, flags: OPTIONAL, default: None }, // 18: Bioseq.annot
+    Member { name: Name(210, 4), ty: 214, flags: REF, default: None }, // 17: Bioseq.inst
+    Member { name: Name(214, 5), ty: 397, flags: OPTIONAL, default: None }, // 18: Bioseq.annot
     Member { name: Name(236, 5), ty: 3, flags: 0, default: None }, // 19: Seq-id.local
     Member { name: Name(241, 6), ty: 4, flags: 0, default: None }, // 20: Seq-id.gibbsq
     Member { name: Name(247, 6), ty: 4, flags: 0, default: None }, // 21: Seq-id.gibbmt
@@ -3537,22 +3542,22 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(601, 7), ty: 5, flags: 0, default: None }, // 74: Seqdesc.comment
     Member { name: Name(608, 3), ty: 41, flags: 0, default: None }, // 75: Seqdesc.num
     Member { name: Name(611, 6), ty: 15, flags: 0, default: None }, // 76: Seqdesc.maploc
-    Member { name: Name(268, 3), ty: 112, flags: 0, default: None }, // 77: Seqdesc.pir
-    Member { name: Name(257, 7), ty: 113, flags: 0, default: None }, // 78: Seqdesc.genbank
-    Member { name: Name(617, 3), ty: 114, flags: 0, default: None }, // 79: Seqdesc.pub
+    Member { name: Name(268, 3), ty: 114, flags: 0, default: None }, // 77: Seqdesc.pir
+    Member { name: Name(257, 7), ty: 115, flags: 0, default: None }, // 78: Seqdesc.genbank
+    Member { name: Name(617, 3), ty: 116, flags: 0, default: None }, // 79: Seqdesc.pub
     Member { name: Name(620, 6), ty: 5, flags: 0, default: None }, // 80: Seqdesc.region
-    Member { name: Name(626, 4), ty: 91, flags: 0, default: None }, // 81: Seqdesc.user
-    Member { name: Name(630, 2), ty: 179, flags: 0, default: None }, // 82: Seqdesc.sp
+    Member { name: Name(626, 4), ty: 92, flags: 0, default: None }, // 81: Seqdesc.user
+    Member { name: Name(630, 2), ty: 181, flags: 0, default: None }, // 82: Seqdesc.sp
     Member { name: Name(632, 6), ty: 15, flags: 0, default: None }, // 83: Seqdesc.dbxref
-    Member { name: Name(264, 4), ty: 181, flags: 0, default: None }, // 84: Seqdesc.embl
+    Member { name: Name(264, 4), ty: 183, flags: 0, default: None }, // 84: Seqdesc.embl
     Member { name: Name(638, 11), ty: 19, flags: 0, default: None }, // 85: Seqdesc.create-date
     Member { name: Name(649, 11), ty: 19, flags: 0, default: None }, // 86: Seqdesc.update-date
-    Member { name: Name(304, 3), ty: 188, flags: 0, default: None }, // 87: Seqdesc.prf
-    Member { name: Name(307, 3), ty: 190, flags: 0, default: None }, // 88: Seqdesc.pdb
-    Member { name: Name(660, 3), ty: 192, flags: 0, default: None }, // 89: Seqdesc.het
-    Member { name: Name(663, 6), ty: 193, flags: 0, default: None }, // 90: Seqdesc.source
-    Member { name: Name(669, 7), ty: 205, flags: 0, default: None }, // 91: Seqdesc.molinfo
-    Member { name: Name(676, 7), ty: 209, flags: 0, default: None }, // 92: Seqdesc.modelev
+    Member { name: Name(304, 3), ty: 190, flags: 0, default: None }, // 87: Seqdesc.prf
+    Member { name: Name(307, 3), ty: 192, flags: 0, default: None }, // 88: Seqdesc.pdb
+    Member { name: Name(660, 3), ty: 194, flags: 0, default: None }, // 89: Seqdesc.het
+    Member { name: Name(663, 6), ty: 195, flags: 0, default: None }, // 90: Seqdesc.source
+    Member { name: Name(669, 7), ty: 207, flags: 0, default: None }, // 91: Seqdesc.molinfo
+    Member { name: Name(676, 7), ty: 211, flags: 0, default: None }, // 92: Seqdesc.modelev
     Member { name: Name(1092, 7), ty: 5, flags: OPTIONAL, default: None }, // 93: Org-ref.taxname
     Member { name: Name(1099, 6), ty: 5, flags: OPTIONAL, default: None }, // 94: Org-ref.common
     Member { name: Name(1105, 3), ty: 29, flags: OPTIONAL, default: None }, // 95: Org-ref.mod
@@ -3584,7 +3589,7 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1665, 4), ty: 42, flags: 0, default: None }, // 121: Numbering.cont
     Member { name: Name(1669, 4), ty: 43, flags: 0, default: None }, // 122: Numbering.enum
     Member { name: Name(1673, 3), ty: 45, flags: 0, default: None }, // 123: Numbering.ref
-    Member { name: Name(1676, 4), ty: 111, flags: 0, default: None }, // 124: Numbering.real
+    Member { name: Name(1676, 4), ty: 113, flags: 0, default: None }, // 124: Numbering.real
     Member { name: Name(1689, 6), ty: 4, flags: DEFAULT, default: Some(Name(1688, 1)) }, // 125: Num-cont.refnum
     Member { name: Name(1695, 8), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 126: Num-cont.has-zero
     Member { name: Name(1703, 9), ty: 2, flags: DEFAULT, default: Some(Name(45, 4)) }, // 127: Num-cont.ascending
@@ -3595,10 +3600,10 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1328, 4), ty: 48, flags: 0, default: None }, // 132: Seq-align.type
     Member { name: Name(1774, 3), ty: 4, flags: OPTIONAL, default: None }, // 133: Seq-align.dim
     Member { name: Name(1777, 5), ty: 52, flags: OPTIONAL, default: None }, // 134: Seq-align.score
-    Member { name: Name(1782, 4), ty: 108, flags: REF, default: None }, // 135: Seq-align.segs
-    Member { name: Name(1786, 6), ty: 109, flags: OPTIONAL, default: None }, // 136: Seq-align.bounds
-    Member { name: Name(155, 2), ty: 110, flags: OPTIONAL, default: None }, // 137: Seq-align.id
-    Member { name: Name(1792, 3), ty: 98, flags: OPTIONAL, default: None }, // 138: Seq-align.ext
+    Member { name: Name(1782, 4), ty: 110, flags: REF, default: None }, // 135: Seq-align.segs
+    Member { name: Name(1786, 6), ty: 111, flags: OPTIONAL, default: None }, // 136: Seq-align.bounds
+    Member { name: Name(155, 2), ty: 112, flags: OPTIONAL, default: None }, // 137: Seq-align.id
+    Member { name: Name(1792, 3), ty: 100, flags: OPTIONAL, default: None }, // 138: Seq-align.ext
     Member { name: Name(155, 2), ty: 3, flags: OPTIONAL | REF, default: None }, // 139: Score.id
     Member { name: Name(1815, 5), ty: 51, flags: 0, default: None }, // 140: Score.value
     Member { name: Name(1676, 4), ty: 50, flags: 0, default: None }, // 141: Score.value.real
@@ -3612,48 +3617,48 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1774, 3), ty: 4, flags: DEFAULT, default: Some(Name(1833, 1)) }, // 149: Dense-seg.dim
     Member { name: Name(1894, 6), ty: 4, flags: 0, default: None }, // 150: Dense-seg.numseg
     Member { name: Name(1834, 3), ty: 54, flags: 0, default: None }, // 151: Dense-seg.ids
-    Member { name: Name(1837, 6), ty: 60, flags: 0, default: None }, // 152: Dense-seg.starts
+    Member { name: Name(1837, 6), ty: 61, flags: 0, default: None }, // 152: Dense-seg.starts
     Member { name: Name(1900, 4), ty: 55, flags: 0, default: None }, // 153: Dense-seg.lens
     Member { name: Name(1846, 7), ty: 57, flags: OPTIONAL, default: None }, // 154: Dense-seg.strands
-    Member { name: Name(1853, 6), ty: 61, flags: OPTIONAL, default: None }, // 155: Dense-seg.scores
+    Member { name: Name(1853, 6), ty: 62, flags: OPTIONAL, default: None }, // 155: Dense-seg.scores
     Member { name: Name(1774, 3), ty: 4, flags: DEFAULT, default: Some(Name(1833, 1)) }, // 156: Std-seg.dim
     Member { name: Name(1834, 3), ty: 54, flags: OPTIONAL, default: None }, // 157: Std-seg.ids
-    Member { name: Name(1911, 3), ty: 77, flags: 0, default: None }, // 158: Std-seg.loc
+    Member { name: Name(1911, 3), ty: 78, flags: 0, default: None }, // 158: Std-seg.loc
     Member { name: Name(1853, 6), ty: 52, flags: OPTIONAL, default: None }, // 159: Std-seg.scores
-    Member { name: Name(1921, 4), ty: 64, flags: 0, default: None }, // 160: Seq-loc.null
+    Member { name: Name(1921, 4), ty: 65, flags: 0, default: None }, // 160: Seq-loc.null
     Member { name: Name(1925, 5), ty: 9, flags: 0, default: None }, // 161: Seq-loc.empty
     Member { name: Name(1930, 5), ty: 9, flags: 0, default: None }, // 162: Seq-loc.whole
-    Member { name: Name(1820, 3), ty: 65, flags: 0, default: None }, // 163: Seq-loc.int
-    Member { name: Name(1935, 10), ty: 70, flags: 0, default: None }, // 164: Seq-loc.packed-int
-    Member { name: Name(1945, 3), ty: 71, flags: 0, default: None }, // 165: Seq-loc.pnt
-    Member { name: Name(1948, 10), ty: 72, flags: 0, default: None }, // 166: Seq-loc.packed-pnt
-    Member { name: Name(1958, 3), ty: 73, flags: 0, default: None }, // 167: Seq-loc.mix
-    Member { name: Name(1961, 5), ty: 74, flags: 0, default: None }, // 168: Seq-loc.equiv
-    Member { name: Name(1966, 4), ty: 75, flags: 0, default: None }, // 169: Seq-loc.bond
-    Member { name: Name(1970, 4), ty: 76, flags: 0, default: None }, // 170: Seq-loc.feat
+    Member { name: Name(1820, 3), ty: 66, flags: 0, default: None }, // 163: Seq-loc.int
+    Member { name: Name(1935, 10), ty: 71, flags: 0, default: None }, // 164: Seq-loc.packed-int
+    Member { name: Name(1945, 3), ty: 72, flags: 0, default: None }, // 165: Seq-loc.pnt
+    Member { name: Name(1948, 10), ty: 73, flags: 0, default: None }, // 166: Seq-loc.packed-pnt
+    Member { name: Name(1958, 3), ty: 74, flags: 0, default: None }, // 167: Seq-loc.mix
+    Member { name: Name(1961, 5), ty: 75, flags: 0, default: None }, // 168: Seq-loc.equiv
+    Member { name: Name(1966, 4), ty: 76, flags: 0, default: None }, // 169: Seq-loc.bond
+    Member { name: Name(1970, 4), ty: 77, flags: 0, default: None }, // 170: Seq-loc.feat
     Member { name: Name(1986, 4), ty: 44, flags: 0, default: None }, // 171: Seq-interval.from
     Member { name: Name(1990, 2), ty: 44, flags: 0, default: None }, // 172: Seq-interval.to
     Member { name: Name(1992, 6), ty: 56, flags: OPTIONAL, default: None }, // 173: Seq-interval.strand
     Member { name: Name(155, 2), ty: 9, flags: REF, default: None }, // 174: Seq-interval.id
-    Member { name: Name(1998, 9), ty: 66, flags: OPTIONAL | REF, default: None }, // 175: Seq-interval.fuzz-from
-    Member { name: Name(2007, 7), ty: 66, flags: OPTIONAL | REF, default: None }, // 176: Seq-interval.fuzz-to
+    Member { name: Name(1998, 9), ty: 67, flags: OPTIONAL | REF, default: None }, // 175: Seq-interval.fuzz-from
+    Member { name: Name(2007, 7), ty: 67, flags: OPTIONAL | REF, default: None }, // 176: Seq-interval.fuzz-to
     Member { name: Name(2022, 3), ty: 44, flags: 0, default: None }, // 177: Int-fuzz.p-m
-    Member { name: Name(2025, 5), ty: 67, flags: 0, default: None }, // 178: Int-fuzz.range
+    Member { name: Name(2025, 5), ty: 68, flags: 0, default: None }, // 178: Int-fuzz.range
     Member { name: Name(2030, 3), ty: 4, flags: 0, default: None }, // 179: Int-fuzz.pct
-    Member { name: Name(2033, 3), ty: 68, flags: 0, default: None }, // 180: Int-fuzz.lim
-    Member { name: Name(2036, 3), ty: 69, flags: 0, default: None }, // 181: Int-fuzz.alt
+    Member { name: Name(2033, 3), ty: 69, flags: 0, default: None }, // 180: Int-fuzz.lim
+    Member { name: Name(2036, 3), ty: 70, flags: 0, default: None }, // 181: Int-fuzz.alt
     Member { name: Name(2039, 3), ty: 44, flags: 0, default: None }, // 182: Int-fuzz.range.max
     Member { name: Name(2042, 3), ty: 44, flags: 0, default: None }, // 183: Int-fuzz.range.min
     Member { name: Name(2084, 5), ty: 44, flags: 0, default: None }, // 184: Seq-point.point
     Member { name: Name(1992, 6), ty: 56, flags: OPTIONAL, default: None }, // 185: Seq-point.strand
     Member { name: Name(155, 2), ty: 9, flags: REF, default: None }, // 186: Seq-point.id
-    Member { name: Name(2089, 4), ty: 66, flags: OPTIONAL | REF, default: None }, // 187: Seq-point.fuzz
+    Member { name: Name(2089, 4), ty: 67, flags: OPTIONAL | REF, default: None }, // 187: Seq-point.fuzz
     Member { name: Name(1992, 6), ty: 56, flags: OPTIONAL, default: None }, // 188: Packed-seqpnt.strand
     Member { name: Name(155, 2), ty: 9, flags: REF, default: None }, // 189: Packed-seqpnt.id
-    Member { name: Name(2089, 4), ty: 66, flags: OPTIONAL | REF, default: None }, // 190: Packed-seqpnt.fuzz
+    Member { name: Name(2089, 4), ty: 67, flags: OPTIONAL | REF, default: None }, // 190: Packed-seqpnt.fuzz
     Member { name: Name(2106, 6), ty: 55, flags: 0, default: None }, // 191: Packed-seqpnt.points
-    Member { name: Name(2144, 1), ty: 71, flags: REF, default: None }, // 192: Seq-bond.a
-    Member { name: Name(2145, 1), ty: 71, flags: OPTIONAL | REF, default: None }, // 193: Seq-bond.b
+    Member { name: Name(2144, 1), ty: 72, flags: REF, default: None }, // 192: Seq-bond.a
+    Member { name: Name(2145, 1), ty: 72, flags: OPTIONAL | REF, default: None }, // 193: Seq-bond.b
     Member { name: Name(2165, 4), ty: 4, flags: 0, default: None }, // 194: Feat-id.gibb
     Member { name: Name(253, 4), ty: 10, flags: 0, default: None }, // 195: Feat-id.giim
     Member { name: Name(236, 5), ty: 3, flags: 0, default: None }, // 196: Feat-id.local
@@ -3662,35 +3667,35 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1894, 6), ty: 4, flags: 0, default: None }, // 199: Packed-seg.numseg
     Member { name: Name(1834, 3), ty: 54, flags: 0, default: None }, // 200: Packed-seg.ids
     Member { name: Name(1837, 6), ty: 55, flags: 0, default: None }, // 201: Packed-seg.starts
-    Member { name: Name(2179, 7), ty: 80, flags: 0, default: None }, // 202: Packed-seg.present
+    Member { name: Name(2179, 7), ty: 81, flags: 0, default: None }, // 202: Packed-seg.present
     Member { name: Name(1900, 4), ty: 55, flags: 0, default: None }, // 203: Packed-seg.lens
     Member { name: Name(1846, 7), ty: 57, flags: OPTIONAL, default: None }, // 204: Packed-seg.strands
-    Member { name: Name(1853, 6), ty: 61, flags: OPTIONAL, default: None }, // 205: Packed-seg.scores
+    Member { name: Name(1853, 6), ty: 62, flags: OPTIONAL, default: None }, // 205: Packed-seg.scores
     Member { name: Name(2210, 10), ty: 9, flags: OPTIONAL | REF, default: None }, // 206: Spliced-seg.product-id
     Member { name: Name(2220, 10), ty: 9, flags: OPTIONAL | REF, default: None }, // 207: Spliced-seg.genomic-id
     Member { name: Name(2230, 14), ty: 56, flags: OPTIONAL, default: None }, // 208: Spliced-seg.product-strand
     Member { name: Name(2244, 14), ty: 56, flags: OPTIONAL, default: None }, // 209: Spliced-seg.genomic-strand
-    Member { name: Name(2258, 12), ty: 83, flags: 0, default: None }, // 210: Spliced-seg.product-type
-    Member { name: Name(2270, 5), ty: 100, flags: 0, default: None }, // 211: Spliced-seg.exons
+    Member { name: Name(2258, 12), ty: 84, flags: 0, default: None }, // 210: Spliced-seg.product-type
+    Member { name: Name(2270, 5), ty: 102, flags: 0, default: None }, // 211: Spliced-seg.exons
     Member { name: Name(2275, 6), ty: 44, flags: OPTIONAL, default: None }, // 212: Spliced-seg.poly-a
     Member { name: Name(2281, 14), ty: 44, flags: OPTIONAL, default: None }, // 213: Spliced-seg.product-length
-    Member { name: Name(2295, 9), ty: 102, flags: OPTIONAL, default: None }, // 214: Spliced-seg.modifiers
-    Member { name: Name(2333, 13), ty: 85, flags: REF, default: None }, // 215: Spliced-exon.product-start
-    Member { name: Name(2346, 11), ty: 85, flags: REF, default: None }, // 216: Spliced-exon.product-end
+    Member { name: Name(2295, 9), ty: 104, flags: OPTIONAL, default: None }, // 214: Spliced-seg.modifiers
+    Member { name: Name(2333, 13), ty: 86, flags: REF, default: None }, // 215: Spliced-exon.product-start
+    Member { name: Name(2346, 11), ty: 86, flags: REF, default: None }, // 216: Spliced-exon.product-end
     Member { name: Name(2357, 13), ty: 44, flags: 0, default: None }, // 217: Spliced-exon.genomic-start
     Member { name: Name(2370, 11), ty: 44, flags: 0, default: None }, // 218: Spliced-exon.genomic-end
     Member { name: Name(2210, 10), ty: 9, flags: OPTIONAL | REF, default: None }, // 219: Spliced-exon.product-id
     Member { name: Name(2220, 10), ty: 9, flags: OPTIONAL | REF, default: None }, // 220: Spliced-exon.genomic-id
     Member { name: Name(2230, 14), ty: 56, flags: OPTIONAL, default: None }, // 221: Spliced-exon.product-strand
     Member { name: Name(2244, 14), ty: 56, flags: OPTIONAL, default: None }, // 222: Spliced-exon.genomic-strand
-    Member { name: Name(2381, 5), ty: 88, flags: OPTIONAL, default: None }, // 223: Spliced-exon.parts
-    Member { name: Name(1853, 6), ty: 89, flags: OPTIONAL | REF, default: None }, // 224: Spliced-exon.scores
-    Member { name: Name(2386, 20), ty: 90, flags: OPTIONAL | REF, default: None }, // 225: Spliced-exon.acceptor-before-exon
-    Member { name: Name(2406, 16), ty: 90, flags: OPTIONAL | REF, default: None }, // 226: Spliced-exon.donor-after-exon
+    Member { name: Name(2381, 5), ty: 89, flags: OPTIONAL, default: None }, // 223: Spliced-exon.parts
+    Member { name: Name(1853, 6), ty: 90, flags: OPTIONAL | REF, default: None }, // 224: Spliced-exon.scores
+    Member { name: Name(2386, 20), ty: 91, flags: OPTIONAL | REF, default: None }, // 225: Spliced-exon.acceptor-before-exon
+    Member { name: Name(2406, 16), ty: 91, flags: OPTIONAL | REF, default: None }, // 226: Spliced-exon.donor-after-exon
     Member { name: Name(861, 7), ty: 2, flags: OPTIONAL, default: None }, // 227: Spliced-exon.partial
-    Member { name: Name(1792, 3), ty: 98, flags: OPTIONAL, default: None }, // 228: Spliced-exon.ext
+    Member { name: Name(1792, 3), ty: 100, flags: OPTIONAL, default: None }, // 228: Spliced-exon.ext
     Member { name: Name(2433, 6), ty: 44, flags: 0, default: None }, // 229: Product-pos.nucpos
-    Member { name: Name(2439, 7), ty: 86, flags: 0, default: None }, // 230: Product-pos.protpos
+    Member { name: Name(2439, 7), ty: 87, flags: 0, default: None }, // 230: Product-pos.protpos
     Member { name: Name(2454, 4), ty: 44, flags: 0, default: None }, // 231: Prot-pos.amin
     Member { name: Name(2459, 5), ty: 44, flags: DEFAULT, default: Some(Name(2458, 1)) }, // 232: Prot-pos.frame
     Member { name: Name(2482, 5), ty: 44, flags: 0, default: None }, // 233: Spliced-exon-chunk.match
@@ -3701,44 +3706,44 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(2541, 5), ty: 5, flags: 0, default: None }, // 238: Splice-site.bases
     Member { name: Name(1258, 5), ty: 5, flags: OPTIONAL, default: None }, // 239: User-object.class
     Member { name: Name(1328, 4), ty: 3, flags: REF, default: None }, // 240: User-object.type
-    Member { name: Name(2557, 4), ty: 97, flags: 0, default: None }, // 241: User-object.data
+    Member { name: Name(2557, 4), ty: 99, flags: 0, default: None }, // 241: User-object.data
     Member { name: Name(2571, 5), ty: 3, flags: REF, default: None }, // 242: User-field.label
     Member { name: Name(608, 3), ty: 4, flags: OPTIONAL, default: None }, // 243: User-field.num
-    Member { name: Name(2557, 4), ty: 99, flags: REF, default: None }, // 244: User-field.data
-    Member { name: Name(157, 3), ty: 93, flags: 0, default: None }, // 245: User-field.data.str
+    Member { name: Name(2557, 4), ty: 101, flags: REF, default: None }, // 244: User-field.data
+    Member { name: Name(157, 3), ty: 94, flags: 0, default: None }, // 245: User-field.data.str
     Member { name: Name(1820, 3), ty: 4, flags: 0, default: None }, // 246: User-field.data.int
     Member { name: Name(1676, 4), ty: 50, flags: 0, default: None }, // 247: User-field.data.real
     Member { name: Name(2576, 4), ty: 2, flags: 0, default: None }, // 248: User-field.data.bool
-    Member { name: Name(2580, 2), ty: 80, flags: 0, default: None }, // 249: User-field.data.os
-    Member { name: Name(2582, 6), ty: 91, flags: 0, default: None }, // 250: User-field.data.object
-    Member { name: Name(2588, 4), ty: 94, flags: 0, default: None }, // 251: User-field.data.strs
-    Member { name: Name(2592, 4), ty: 60, flags: 0, default: None }, // 252: User-field.data.ints
-    Member { name: Name(2596, 5), ty: 95, flags: 0, default: None }, // 253: User-field.data.reals
-    Member { name: Name(2601, 3), ty: 96, flags: 0, default: None }, // 254: User-field.data.oss
-    Member { name: Name(2604, 6), ty: 97, flags: 0, default: None }, // 255: User-field.data.fields
-    Member { name: Name(2610, 7), ty: 98, flags: 0, default: None }, // 256: User-field.data.objects
+    Member { name: Name(2580, 2), ty: 81, flags: 0, default: None }, // 249: User-field.data.os
+    Member { name: Name(2582, 6), ty: 92, flags: 0, default: None }, // 250: User-field.data.object
+    Member { name: Name(2588, 4), ty: 95, flags: 0, default: None }, // 251: User-field.data.strs
+    Member { name: Name(2592, 4), ty: 96, flags: 0, default: None }, // 252: User-field.data.ints
+    Member { name: Name(2596, 5), ty: 97, flags: 0, default: None }, // 253: User-field.data.reals
+    Member { name: Name(2601, 3), ty: 98, flags: 0, default: None }, // 254: User-field.data.oss
+    Member { name: Name(2604, 6), ty: 99, flags: 0, default: None }, // 255: User-field.data.fields
+    Member { name: Name(2610, 7), ty: 100, flags: 0, default: None }, // 256: User-field.data.objects
     Member { name: Name(2637, 17), ty: 2, flags: 0, default: None }, // 257: Spliced-seg-modifier.start-codon-found
     Member { name: Name(2654, 16), ty: 2, flags: 0, default: None }, // 258: Spliced-seg-modifier.stop-codon-found
     Member { name: Name(2680, 9), ty: 9, flags: OPTIONAL | REF, default: None }, // 259: Sparse-seg.master-id
-    Member { name: Name(2689, 4), ty: 105, flags: 0, default: None }, // 260: Sparse-seg.rows
+    Member { name: Name(2689, 4), ty: 107, flags: 0, default: None }, // 260: Sparse-seg.rows
     Member { name: Name(2693, 10), ty: 52, flags: OPTIONAL, default: None }, // 261: Sparse-seg.row-scores
-    Member { name: Name(1792, 3), ty: 107, flags: OPTIONAL, default: None }, // 262: Sparse-seg.ext
+    Member { name: Name(1792, 3), ty: 109, flags: OPTIONAL, default: None }, // 262: Sparse-seg.ext
     Member { name: Name(2715, 8), ty: 9, flags: REF, default: None }, // 263: Sparse-align.first-id
     Member { name: Name(2723, 9), ty: 9, flags: REF, default: None }, // 264: Sparse-align.second-id
     Member { name: Name(1894, 6), ty: 4, flags: 0, default: None }, // 265: Sparse-align.numseg
-    Member { name: Name(2732, 12), ty: 60, flags: 0, default: None }, // 266: Sparse-align.first-starts
-    Member { name: Name(2744, 13), ty: 60, flags: 0, default: None }, // 267: Sparse-align.second-starts
+    Member { name: Name(2732, 12), ty: 96, flags: 0, default: None }, // 266: Sparse-align.first-starts
+    Member { name: Name(2744, 13), ty: 96, flags: 0, default: None }, // 267: Sparse-align.second-starts
     Member { name: Name(1900, 4), ty: 55, flags: 0, default: None }, // 268: Sparse-align.lens
     Member { name: Name(2757, 14), ty: 57, flags: OPTIONAL, default: None }, // 269: Sparse-align.second-strands
     Member { name: Name(2771, 10), ty: 52, flags: OPTIONAL, default: None }, // 270: Sparse-align.seg-scores
     Member { name: Name(2795, 5), ty: 4, flags: 0, default: None }, // 271: Sparse-seg-ext.index
     Member { name: Name(2800, 7), ty: 58, flags: 0, default: None }, // 272: Seq-align.segs.dendiag
     Member { name: Name(2807, 6), ty: 59, flags: 0, default: None }, // 273: Seq-align.segs.denseg
-    Member { name: Name(513, 3), ty: 78, flags: 0, default: None }, // 274: Seq-align.segs.std
-    Member { name: Name(2813, 6), ty: 79, flags: 0, default: None }, // 275: Seq-align.segs.packed
-    Member { name: Name(1806, 4), ty: 81, flags: 0, default: None }, // 276: Seq-align.segs.disc
-    Member { name: Name(2819, 7), ty: 82, flags: 0, default: None }, // 277: Seq-align.segs.spliced
-    Member { name: Name(2826, 6), ty: 103, flags: 0, default: None }, // 278: Seq-align.segs.sparse
+    Member { name: Name(513, 3), ty: 79, flags: 0, default: None }, // 274: Seq-align.segs.std
+    Member { name: Name(2813, 6), ty: 80, flags: 0, default: None }, // 275: Seq-align.segs.packed
+    Member { name: Name(1806, 4), ty: 82, flags: 0, default: None }, // 276: Seq-align.segs.disc
+    Member { name: Name(2819, 7), ty: 83, flags: 0, default: None }, // 277: Seq-align.segs.spliced
+    Member { name: Name(2826, 6), ty: 105, flags: 0, default: None }, // 278: Seq-align.segs.sparse
     Member { name: Name(2144, 1), ty: 50, flags: 0, default: None }, // 279: Num-real.a
     Member { name: Name(2145, 1), ty: 50, flags: 0, default: None }, // 280: Num-real.b
     Member { name: Name(2840, 5), ty: 5, flags: OPTIONAL, default: None }, // 281: Num-real.units
@@ -3763,50 +3768,50 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3005, 10), ty: 19, flags: OPTIONAL | REF, default: None }, // 300: GB-block.entry-date
     Member { name: Name(1149, 3), ty: 5, flags: OPTIONAL, default: None }, // 301: GB-block.div
     Member { name: Name(3015, 8), ty: 5, flags: OPTIONAL, default: None }, // 302: GB-block.taxonomy
-    Member { name: Name(617, 3), ty: 115, flags: REF, default: None }, // 303: Pubdesc.pub
+    Member { name: Name(617, 3), ty: 117, flags: REF, default: None }, // 303: Pubdesc.pub
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 304: Pubdesc.name
     Member { name: Name(3030, 3), ty: 5, flags: OPTIONAL, default: None }, // 305: Pubdesc.fig
     Member { name: Name(608, 3), ty: 41, flags: OPTIONAL | REF, default: None }, // 306: Pubdesc.num
     Member { name: Name(3033, 6), ty: 2, flags: OPTIONAL, default: None }, // 307: Pubdesc.numexc
     Member { name: Name(2275, 6), ty: 2, flags: OPTIONAL, default: None }, // 308: Pubdesc.poly-a
     Member { name: Name(611, 6), ty: 5, flags: OPTIONAL, default: None }, // 309: Pubdesc.maploc
-    Member { name: Name(2947, 7), ty: 177, flags: OPTIONAL, default: None }, // 310: Pubdesc.seq-raw
+    Member { name: Name(2947, 7), ty: 179, flags: OPTIONAL, default: None }, // 310: Pubdesc.seq-raw
     Member { name: Name(3039, 11), ty: 4, flags: OPTIONAL, default: None }, // 311: Pubdesc.align-group
     Member { name: Name(601, 7), ty: 5, flags: OPTIONAL, default: None }, // 312: Pubdesc.comment
-    Member { name: Name(3050, 7), ty: 178, flags: DEFAULT, default: Some(Name(180, 3)) }, // 313: Pubdesc.reftype
-    Member { name: Name(3077, 3), ty: 117, flags: 0, default: None }, // 314: Pub.gen
-    Member { name: Name(3080, 3), ty: 131, flags: 0, default: None }, // 315: Pub.sub
-    Member { name: Name(3083, 7), ty: 140, flags: 0, default: None }, // 316: Pub.medline
+    Member { name: Name(3050, 7), ty: 180, flags: DEFAULT, default: Some(Name(180, 3)) }, // 313: Pubdesc.reftype
+    Member { name: Name(3077, 3), ty: 119, flags: 0, default: None }, // 314: Pub.gen
+    Member { name: Name(3080, 3), ty: 133, flags: 0, default: None }, // 315: Pub.sub
+    Member { name: Name(3083, 7), ty: 142, flags: 0, default: None }, // 316: Pub.medline
     Member { name: Name(3090, 4), ty: 16, flags: 0, default: None }, // 317: Pub.muid
-    Member { name: Name(3094, 7), ty: 141, flags: 0, default: None }, // 318: Pub.article
-    Member { name: Name(3101, 7), ty: 142, flags: 0, default: None }, // 319: Pub.journal
-    Member { name: Name(3108, 4), ty: 143, flags: 0, default: None }, // 320: Pub.book
-    Member { name: Name(3112, 4), ty: 144, flags: 0, default: None }, // 321: Pub.proc
-    Member { name: Name(280, 6), ty: 172, flags: 0, default: None }, // 322: Pub.patent
+    Member { name: Name(3094, 7), ty: 143, flags: 0, default: None }, // 318: Pub.article
+    Member { name: Name(3101, 7), ty: 144, flags: 0, default: None }, // 319: Pub.journal
+    Member { name: Name(3108, 4), ty: 145, flags: 0, default: None }, // 320: Pub.book
+    Member { name: Name(3112, 4), ty: 146, flags: 0, default: None }, // 321: Pub.proc
+    Member { name: Name(280, 6), ty: 174, flags: 0, default: None }, // 322: Pub.patent
     Member { name: Name(3116, 6), ty: 13, flags: 0, default: None }, // 323: Pub.pat-id
-    Member { name: Name(3122, 3), ty: 175, flags: 0, default: None }, // 324: Pub.man
-    Member { name: Name(1961, 5), ty: 115, flags: 0, default: None }, // 325: Pub.equiv
-    Member { name: Name(3125, 4), ty: 130, flags: 0, default: None }, // 326: Pub.pmid
+    Member { name: Name(3122, 3), ty: 177, flags: 0, default: None }, // 324: Pub.man
+    Member { name: Name(1961, 5), ty: 117, flags: 0, default: None }, // 325: Pub.equiv
+    Member { name: Name(3125, 4), ty: 132, flags: 0, default: None }, // 326: Pub.pmid
     Member { name: Name(409, 3), ty: 5, flags: OPTIONAL, default: None }, // 327: Cit-gen.cit
-    Member { name: Name(3136, 7), ty: 118, flags: OPTIONAL | REF, default: None }, // 328: Cit-gen.authors
+    Member { name: Name(3136, 7), ty: 120, flags: OPTIONAL | REF, default: None }, // 328: Cit-gen.authors
     Member { name: Name(3090, 4), ty: 16, flags: OPTIONAL, default: None }, // 329: Cit-gen.muid
-    Member { name: Name(3101, 7), ty: 128, flags: OPTIONAL | REF, default: None }, // 330: Cit-gen.journal
+    Member { name: Name(3101, 7), ty: 130, flags: OPTIONAL | REF, default: None }, // 330: Cit-gen.journal
     Member { name: Name(3143, 6), ty: 5, flags: OPTIONAL, default: None }, // 331: Cit-gen.volume
     Member { name: Name(3149, 5), ty: 5, flags: OPTIONAL, default: None }, // 332: Cit-gen.issue
     Member { name: Name(3154, 5), ty: 5, flags: OPTIONAL, default: None }, // 333: Cit-gen.pages
     Member { name: Name(2943, 4), ty: 19, flags: OPTIONAL | REF, default: None }, // 334: Cit-gen.date
     Member { name: Name(3159, 13), ty: 4, flags: OPTIONAL, default: None }, // 335: Cit-gen.serial-number
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 336: Cit-gen.title
-    Member { name: Name(3125, 4), ty: 130, flags: OPTIONAL, default: None }, // 337: Cit-gen.pmid
-    Member { name: Name(1720, 5), ty: 127, flags: DELAYED | REF, default: None }, // 338: Auth-list.names
-    Member { name: Name(3181, 5), ty: 124, flags: OPTIONAL | REF, default: None }, // 339: Auth-list.affil
-    Member { name: Name(371, 4), ty: 120, flags: REF, default: None }, // 340: Author.name
-    Member { name: Name(1242, 5), ty: 122, flags: OPTIONAL, default: None }, // 341: Author.level
-    Member { name: Name(3192, 4), ty: 123, flags: OPTIONAL, default: None }, // 342: Author.role
-    Member { name: Name(3181, 5), ty: 124, flags: OPTIONAL | REF, default: None }, // 343: Author.affil
+    Member { name: Name(3125, 4), ty: 132, flags: OPTIONAL, default: None }, // 337: Cit-gen.pmid
+    Member { name: Name(1720, 5), ty: 129, flags: DELAYED | REF, default: None }, // 338: Auth-list.names
+    Member { name: Name(3181, 5), ty: 126, flags: OPTIONAL | REF, default: None }, // 339: Auth-list.affil
+    Member { name: Name(371, 4), ty: 122, flags: REF, default: None }, // 340: Author.name
+    Member { name: Name(1242, 5), ty: 124, flags: OPTIONAL, default: None }, // 341: Author.level
+    Member { name: Name(3192, 4), ty: 125, flags: OPTIONAL, default: None }, // 342: Author.role
+    Member { name: Name(3181, 5), ty: 126, flags: OPTIONAL | REF, default: None }, // 343: Author.affil
     Member { name: Name(3196, 7), ty: 2, flags: OPTIONAL, default: None }, // 344: Author.is-corr
     Member { name: Name(3212, 5), ty: 15, flags: 0, default: None }, // 345: Person-id.dbtag
-    Member { name: Name(371, 4), ty: 121, flags: 0, default: None }, // 346: Person-id.name
+    Member { name: Name(371, 4), ty: 123, flags: 0, default: None }, // 346: Person-id.name
     Member { name: Name(3217, 2), ty: 5, flags: 0, default: None }, // 347: Person-id.ml
     Member { name: Name(157, 3), ty: 5, flags: 0, default: None }, // 348: Person-id.str
     Member { name: Name(3219, 10), ty: 5, flags: 0, default: None }, // 349: Person-id.consortium
@@ -3818,7 +3823,7 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3264, 6), ty: 5, flags: OPTIONAL, default: None }, // 355: Name-std.suffix
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 356: Name-std.title
     Member { name: Name(157, 3), ty: 5, flags: 0, default: None }, // 357: Affil.str
-    Member { name: Name(513, 3), ty: 125, flags: 0, default: None }, // 358: Affil.std
+    Member { name: Name(513, 3), ty: 127, flags: 0, default: None }, // 358: Affil.std
     Member { name: Name(3181, 5), ty: 5, flags: OPTIONAL, default: None }, // 359: Affil.std.affil
     Member { name: Name(1149, 3), ty: 5, flags: OPTIONAL, default: None }, // 360: Affil.std.div
     Member { name: Name(3330, 4), ty: 5, flags: OPTIONAL, default: None }, // 361: Affil.std.city
@@ -3829,7 +3834,7 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3345, 3), ty: 5, flags: OPTIONAL, default: None }, // 366: Affil.std.fax
     Member { name: Name(3348, 5), ty: 5, flags: OPTIONAL, default: None }, // 367: Affil.std.phone
     Member { name: Name(3353, 11), ty: 5, flags: OPTIONAL, default: None }, // 368: Affil.std.postal-code
-    Member { name: Name(513, 3), ty: 126, flags: 0, default: None }, // 369: Auth-list.names.std
+    Member { name: Name(513, 3), ty: 128, flags: 0, default: None }, // 369: Auth-list.names.std
     Member { name: Name(3217, 2), ty: 6, flags: 0, default: None }, // 370: Auth-list.names.ml
     Member { name: Name(157, 3), ty: 6, flags: 0, default: None }, // 371: Auth-list.names.str
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 372: Title.E.name
@@ -3842,9 +3847,9 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3399, 4), ty: 5, flags: 0, default: None }, // 379: Title.E.issn
     Member { name: Name(3403, 3), ty: 5, flags: 0, default: None }, // 380: Title.E.abr
     Member { name: Name(3406, 4), ty: 5, flags: 0, default: None }, // 381: Title.E.isbn
-    Member { name: Name(3136, 7), ty: 118, flags: REF, default: None }, // 382: Cit-sub.authors
-    Member { name: Name(3425, 3), ty: 132, flags: OPTIONAL | REF, default: None }, // 383: Cit-sub.imp
-    Member { name: Name(3428, 6), ty: 139, flags: OPTIONAL, default: None }, // 384: Cit-sub.medium
+    Member { name: Name(3136, 7), ty: 120, flags: REF, default: None }, // 382: Cit-sub.authors
+    Member { name: Name(3425, 3), ty: 134, flags: OPTIONAL | REF, default: None }, // 383: Cit-sub.imp
+    Member { name: Name(3428, 6), ty: 141, flags: OPTIONAL, default: None }, // 384: Cit-sub.medium
     Member { name: Name(2943, 4), ty: 19, flags: OPTIONAL | REF, default: None }, // 385: Cit-sub.date
     Member { name: Name(205, 5), ty: 5, flags: OPTIONAL, default: None }, // 386: Cit-sub.descr
     Member { name: Name(2943, 4), ty: 19, flags: REF, default: None }, // 387: Imprint.date
@@ -3852,75 +3857,75 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3149, 5), ty: 5, flags: OPTIONAL, default: None }, // 389: Imprint.issue
     Member { name: Name(3154, 5), ty: 5, flags: OPTIONAL, default: None }, // 390: Imprint.pages
     Member { name: Name(3441, 7), ty: 5, flags: OPTIONAL, default: None }, // 391: Imprint.section
-    Member { name: Name(617, 3), ty: 124, flags: OPTIONAL | REF, default: None }, // 392: Imprint.pub
+    Member { name: Name(617, 3), ty: 126, flags: OPTIONAL | REF, default: None }, // 392: Imprint.pub
     Member { name: Name(3448, 4), ty: 19, flags: OPTIONAL | REF, default: None }, // 393: Imprint.cprt
     Member { name: Name(3452, 8), ty: 5, flags: OPTIONAL, default: None }, // 394: Imprint.part-sup
     Member { name: Name(3465, 8), ty: 5, flags: DEFAULT, default: Some(Name(3460, 5)) }, // 395: Imprint.language
-    Member { name: Name(3473, 6), ty: 133, flags: OPTIONAL, default: None }, // 396: Imprint.prepub
+    Member { name: Name(3473, 6), ty: 135, flags: OPTIONAL, default: None }, // 396: Imprint.prepub
     Member { name: Name(3479, 9), ty: 5, flags: OPTIONAL, default: None }, // 397: Imprint.part-supi
-    Member { name: Name(3488, 7), ty: 134, flags: OPTIONAL | REF, default: None }, // 398: Imprint.retract
-    Member { name: Name(3495, 9), ty: 136, flags: OPTIONAL, default: None }, // 399: Imprint.pubstatus
-    Member { name: Name(3504, 7), ty: 137, flags: OPTIONAL | REF, default: None }, // 400: Imprint.history
-    Member { name: Name(1328, 4), ty: 135, flags: 0, default: None }, // 401: CitRetract.type
+    Member { name: Name(3488, 7), ty: 136, flags: OPTIONAL | REF, default: None }, // 398: Imprint.retract
+    Member { name: Name(3495, 9), ty: 138, flags: OPTIONAL, default: None }, // 399: Imprint.pubstatus
+    Member { name: Name(3504, 7), ty: 139, flags: OPTIONAL | REF, default: None }, // 400: Imprint.history
+    Member { name: Name(1328, 4), ty: 137, flags: 0, default: None }, // 401: CitRetract.type
     Member { name: Name(3538, 3), ty: 5, flags: OPTIONAL, default: None }, // 402: CitRetract.exp
-    Member { name: Name(3495, 9), ty: 136, flags: 0, default: None }, // 403: PubStatusDate.pubstatus
+    Member { name: Name(3495, 9), ty: 138, flags: 0, default: None }, // 403: PubStatusDate.pubstatus
     Member { name: Name(2943, 4), ty: 19, flags: REF, default: None }, // 404: PubStatusDate.date
     Member { name: Name(3730, 3), ty: 16, flags: OPTIONAL, default: None }, // 405: Medline-entry.uid
     Member { name: Name(3733, 2), ty: 19, flags: REF, default: None }, // 406: Medline-entry.em
-    Member { name: Name(409, 3), ty: 141, flags: REF, default: None }, // 407: Medline-entry.cit
+    Member { name: Name(409, 3), ty: 143, flags: REF, default: None }, // 407: Medline-entry.cit
     Member { name: Name(3735, 8), ty: 5, flags: OPTIONAL, default: None }, // 408: Medline-entry.abstract
-    Member { name: Name(3743, 4), ty: 158, flags: OPTIONAL, default: None }, // 409: Medline-entry.mesh
-    Member { name: Name(3747, 9), ty: 161, flags: OPTIONAL, default: None }, // 410: Medline-entry.substance
-    Member { name: Name(3756, 4), ty: 164, flags: OPTIONAL, default: None }, // 411: Medline-entry.xref
+    Member { name: Name(3743, 4), ty: 160, flags: OPTIONAL, default: None }, // 409: Medline-entry.mesh
+    Member { name: Name(3747, 9), ty: 163, flags: OPTIONAL, default: None }, // 410: Medline-entry.substance
+    Member { name: Name(3756, 4), ty: 166, flags: OPTIONAL, default: None }, // 411: Medline-entry.xref
     Member { name: Name(3760, 5), ty: 29, flags: OPTIONAL, default: None }, // 412: Medline-entry.idnum
     Member { name: Name(3765, 4), ty: 29, flags: OPTIONAL, default: None }, // 413: Medline-entry.gene
-    Member { name: Name(3125, 4), ty: 130, flags: OPTIONAL, default: None }, // 414: Medline-entry.pmid
+    Member { name: Name(3125, 4), ty: 132, flags: OPTIONAL, default: None }, // 414: Medline-entry.pmid
     Member { name: Name(3769, 8), ty: 29, flags: OPTIONAL, default: None }, // 415: Medline-entry.pub-type
-    Member { name: Name(3777, 7), ty: 170, flags: OPTIONAL, default: None }, // 416: Medline-entry.mlfield
-    Member { name: Name(3784, 6), ty: 171, flags: DEFAULT, default: Some(Name(3083, 7)) }, // 417: Medline-entry.status
-    Member { name: Name(593, 5), ty: 128, flags: OPTIONAL | REF, default: None }, // 418: Cit-art.title
-    Member { name: Name(3136, 7), ty: 118, flags: OPTIONAL | REF, default: None }, // 419: Cit-art.authors
-    Member { name: Name(1986, 4), ty: 146, flags: REF, default: None }, // 420: Cit-art.from
-    Member { name: Name(1834, 3), ty: 147, flags: OPTIONAL | REF, default: None }, // 421: Cit-art.ids
-    Member { name: Name(593, 5), ty: 128, flags: REF, default: None }, // 422: Cit-jour.title
-    Member { name: Name(3425, 3), ty: 132, flags: REF, default: None }, // 423: Cit-jour.imp
-    Member { name: Name(593, 5), ty: 128, flags: REF, default: None }, // 424: Cit-book.title
-    Member { name: Name(3813, 4), ty: 128, flags: OPTIONAL | REF, default: None }, // 425: Cit-book.coll
-    Member { name: Name(3136, 7), ty: 118, flags: REF, default: None }, // 426: Cit-book.authors
-    Member { name: Name(3425, 3), ty: 132, flags: REF, default: None }, // 427: Cit-book.imp
-    Member { name: Name(3108, 4), ty: 143, flags: REF, default: None }, // 428: Cit-proc.book
-    Member { name: Name(3825, 4), ty: 145, flags: REF, default: None }, // 429: Cit-proc.meet
+    Member { name: Name(3777, 7), ty: 172, flags: OPTIONAL, default: None }, // 416: Medline-entry.mlfield
+    Member { name: Name(3784, 6), ty: 173, flags: DEFAULT, default: Some(Name(3083, 7)) }, // 417: Medline-entry.status
+    Member { name: Name(593, 5), ty: 130, flags: OPTIONAL | REF, default: None }, // 418: Cit-art.title
+    Member { name: Name(3136, 7), ty: 120, flags: OPTIONAL | REF, default: None }, // 419: Cit-art.authors
+    Member { name: Name(1986, 4), ty: 148, flags: REF, default: None }, // 420: Cit-art.from
+    Member { name: Name(1834, 3), ty: 149, flags: OPTIONAL | REF, default: None }, // 421: Cit-art.ids
+    Member { name: Name(593, 5), ty: 130, flags: REF, default: None }, // 422: Cit-jour.title
+    Member { name: Name(3425, 3), ty: 134, flags: REF, default: None }, // 423: Cit-jour.imp
+    Member { name: Name(593, 5), ty: 130, flags: REF, default: None }, // 424: Cit-book.title
+    Member { name: Name(3813, 4), ty: 130, flags: OPTIONAL | REF, default: None }, // 425: Cit-book.coll
+    Member { name: Name(3136, 7), ty: 120, flags: REF, default: None }, // 426: Cit-book.authors
+    Member { name: Name(3425, 3), ty: 134, flags: REF, default: None }, // 427: Cit-book.imp
+    Member { name: Name(3108, 4), ty: 145, flags: REF, default: None }, // 428: Cit-proc.book
+    Member { name: Name(3825, 4), ty: 147, flags: REF, default: None }, // 429: Cit-proc.meet
     Member { name: Name(444, 6), ty: 5, flags: 0, default: None }, // 430: Meeting.number
     Member { name: Name(2943, 4), ty: 19, flags: REF, default: None }, // 431: Meeting.date
-    Member { name: Name(3836, 5), ty: 124, flags: OPTIONAL | REF, default: None }, // 432: Meeting.place
-    Member { name: Name(3101, 7), ty: 142, flags: 0, default: None }, // 433: Cit-art.from.journal
-    Member { name: Name(3108, 4), ty: 143, flags: 0, default: None }, // 434: Cit-art.from.book
-    Member { name: Name(3112, 4), ty: 144, flags: 0, default: None }, // 435: Cit-art.from.proc
-    Member { name: Name(3626, 6), ty: 130, flags: 0, default: None }, // 436: ArticleId.pubmed
-    Member { name: Name(3083, 7), ty: 149, flags: 0, default: None }, // 437: ArticleId.medline
-    Member { name: Name(3862, 3), ty: 150, flags: 0, default: None }, // 438: ArticleId.doi
-    Member { name: Name(3865, 3), ty: 151, flags: 0, default: None }, // 439: ArticleId.pii
-    Member { name: Name(3868, 5), ty: 152, flags: 0, default: None }, // 440: ArticleId.pmcid
-    Member { name: Name(3873, 6), ty: 153, flags: 0, default: None }, // 441: ArticleId.pmcpid
-    Member { name: Name(3879, 5), ty: 154, flags: 0, default: None }, // 442: ArticleId.pmpid
+    Member { name: Name(3836, 5), ty: 126, flags: OPTIONAL | REF, default: None }, // 432: Meeting.place
+    Member { name: Name(3101, 7), ty: 144, flags: 0, default: None }, // 433: Cit-art.from.journal
+    Member { name: Name(3108, 4), ty: 145, flags: 0, default: None }, // 434: Cit-art.from.book
+    Member { name: Name(3112, 4), ty: 146, flags: 0, default: None }, // 435: Cit-art.from.proc
+    Member { name: Name(3626, 6), ty: 132, flags: 0, default: None }, // 436: ArticleId.pubmed
+    Member { name: Name(3083, 7), ty: 151, flags: 0, default: None }, // 437: ArticleId.medline
+    Member { name: Name(3862, 3), ty: 152, flags: 0, default: None }, // 438: ArticleId.doi
+    Member { name: Name(3865, 3), ty: 153, flags: 0, default: None }, // 439: ArticleId.pii
+    Member { name: Name(3868, 5), ty: 154, flags: 0, default: None }, // 440: ArticleId.pmcid
+    Member { name: Name(3873, 6), ty: 155, flags: 0, default: None }, // 441: ArticleId.pmcpid
+    Member { name: Name(3879, 5), ty: 156, flags: 0, default: None }, // 442: ArticleId.pmpid
     Member { name: Name(286, 5), ty: 15, flags: 0, default: None }, // 443: ArticleId.other
     Member { name: Name(3928, 2), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 444: Medline-mesh.mp
     Member { name: Name(3930, 4), ty: 5, flags: 0, default: None }, // 445: Medline-mesh.term
-    Member { name: Name(3934, 4), ty: 157, flags: OPTIONAL, default: None }, // 446: Medline-mesh.qual
+    Member { name: Name(3934, 4), ty: 159, flags: OPTIONAL, default: None }, // 446: Medline-mesh.qual
     Member { name: Name(3928, 2), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 447: Medline-qual.mp
     Member { name: Name(3950, 4), ty: 5, flags: 0, default: None }, // 448: Medline-qual.subh
-    Member { name: Name(1328, 4), ty: 160, flags: 0, default: None }, // 449: Medline-rn.type
+    Member { name: Name(1328, 4), ty: 162, flags: 0, default: None }, // 449: Medline-rn.type
     Member { name: Name(409, 3), ty: 5, flags: OPTIONAL, default: None }, // 450: Medline-rn.cit
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 451: Medline-rn.name
-    Member { name: Name(1328, 4), ty: 163, flags: 0, default: None }, // 452: Medline-si.type
+    Member { name: Name(1328, 4), ty: 165, flags: 0, default: None }, // 452: Medline-si.type
     Member { name: Name(409, 3), ty: 5, flags: OPTIONAL, default: None }, // 453: Medline-si.cit
-    Member { name: Name(1328, 4), ty: 166, flags: 0, default: None }, // 454: Medline-field.type
+    Member { name: Name(1328, 4), ty: 168, flags: 0, default: None }, // 454: Medline-field.type
     Member { name: Name(157, 3), ty: 5, flags: 0, default: None }, // 455: Medline-field.str
-    Member { name: Name(1834, 3), ty: 169, flags: OPTIONAL, default: None }, // 456: Medline-field.ids
-    Member { name: Name(1328, 4), ty: 168, flags: 0, default: None }, // 457: DocRef.type
+    Member { name: Name(1834, 3), ty: 171, flags: OPTIONAL, default: None }, // 456: Medline-field.ids
+    Member { name: Name(1328, 4), ty: 170, flags: 0, default: None }, // 457: DocRef.type
     Member { name: Name(3730, 3), ty: 16, flags: 0, default: None }, // 458: DocRef.uid
     Member { name: Name(593, 5), ty: 5, flags: 0, default: None }, // 459: Cit-pat.title
-    Member { name: Name(3136, 7), ty: 118, flags: REF, default: None }, // 460: Cit-pat.authors
+    Member { name: Name(3136, 7), ty: 120, flags: REF, default: None }, // 460: Cit-pat.authors
     Member { name: Name(429, 7), ty: 5, flags: 0, default: None }, // 461: Cit-pat.country
     Member { name: Name(436, 8), ty: 5, flags: 0, default: None }, // 462: Cit-pat.doc-type
     Member { name: Name(444, 6), ty: 5, flags: OPTIONAL, default: None }, // 463: Cit-pat.number
@@ -3928,17 +3933,17 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(1258, 5), ty: 6, flags: OPTIONAL, default: None }, // 465: Cit-pat.class
     Member { name: Name(450, 10), ty: 5, flags: OPTIONAL, default: None }, // 466: Cit-pat.app-number
     Member { name: Name(4073, 8), ty: 19, flags: OPTIONAL | REF, default: None }, // 467: Cit-pat.app-date
-    Member { name: Name(4081, 10), ty: 118, flags: OPTIONAL | REF, default: None }, // 468: Cit-pat.applicants
-    Member { name: Name(4091, 9), ty: 118, flags: OPTIONAL | REF, default: None }, // 469: Cit-pat.assignees
-    Member { name: Name(4100, 8), ty: 174, flags: OPTIONAL, default: None }, // 470: Cit-pat.priority
+    Member { name: Name(4081, 10), ty: 120, flags: OPTIONAL | REF, default: None }, // 468: Cit-pat.applicants
+    Member { name: Name(4091, 9), ty: 120, flags: OPTIONAL | REF, default: None }, // 469: Cit-pat.assignees
+    Member { name: Name(4100, 8), ty: 176, flags: OPTIONAL, default: None }, // 470: Cit-pat.priority
     Member { name: Name(3735, 8), ty: 5, flags: OPTIONAL, default: None }, // 471: Cit-pat.abstract
     Member { name: Name(429, 7), ty: 5, flags: 0, default: None }, // 472: Patent-priority.country
     Member { name: Name(444, 6), ty: 5, flags: 0, default: None }, // 473: Patent-priority.number
     Member { name: Name(2943, 4), ty: 19, flags: REF, default: None }, // 474: Patent-priority.date
-    Member { name: Name(409, 3), ty: 143, flags: REF, default: None }, // 475: Cit-let.cit
+    Member { name: Name(409, 3), ty: 145, flags: REF, default: None }, // 475: Cit-let.cit
     Member { name: Name(4130, 6), ty: 5, flags: OPTIONAL, default: None }, // 476: Cit-let.man-id
-    Member { name: Name(1328, 4), ty: 176, flags: OPTIONAL, default: None }, // 477: Cit-let.type
-    Member { name: Name(1258, 5), ty: 180, flags: 0, default: None }, // 478: SP-block.class
+    Member { name: Name(1328, 4), ty: 178, flags: OPTIONAL, default: None }, // 477: Cit-let.type
+    Member { name: Name(1258, 5), ty: 182, flags: 0, default: None }, // 478: SP-block.class
     Member { name: Name(4195, 9), ty: 29, flags: OPTIONAL, default: None }, // 479: SP-block.extra-acc
     Member { name: Name(4204, 5), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 480: SP-block.imeth
     Member { name: Name(4209, 6), ty: 29, flags: OPTIONAL, default: None }, // 481: SP-block.plasnm
@@ -3948,18 +3953,18 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(4220, 7), ty: 19, flags: OPTIONAL | REF, default: None }, // 485: SP-block.created
     Member { name: Name(4227, 6), ty: 19, flags: OPTIONAL | REF, default: None }, // 486: SP-block.sequpd
     Member { name: Name(4233, 8), ty: 19, flags: OPTIONAL | REF, default: None }, // 487: SP-block.annotupd
-    Member { name: Name(1258, 5), ty: 182, flags: DEFAULT, default: Some(Name(4241, 8)) }, // 488: EMBL-block.class
-    Member { name: Name(1149, 3), ty: 183, flags: OPTIONAL, default: None }, // 489: EMBL-block.div
+    Member { name: Name(1258, 5), ty: 184, flags: DEFAULT, default: Some(Name(4241, 8)) }, // 488: EMBL-block.class
+    Member { name: Name(1149, 3), ty: 185, flags: OPTIONAL, default: None }, // 489: EMBL-block.div
     Member { name: Name(4277, 13), ty: 19, flags: REF, default: None }, // 490: EMBL-block.creation-date
     Member { name: Name(649, 11), ty: 19, flags: REF, default: None }, // 491: EMBL-block.update-date
     Member { name: Name(4195, 9), ty: 6, flags: OPTIONAL, default: None }, // 492: EMBL-block.extra-acc
     Member { name: Name(2920, 8), ty: 6, flags: OPTIONAL, default: None }, // 493: EMBL-block.keywords
-    Member { name: Name(3756, 4), ty: 187, flags: OPTIONAL, default: None }, // 494: EMBL-block.xref
-    Member { name: Name(4346, 6), ty: 185, flags: REF, default: None }, // 495: EMBL-xref.dbname
-    Member { name: Name(155, 2), ty: 110, flags: 0, default: None }, // 496: EMBL-xref.id
-    Member { name: Name(4363, 4), ty: 186, flags: 0, default: None }, // 497: EMBL-dbname.code
+    Member { name: Name(3756, 4), ty: 189, flags: OPTIONAL, default: None }, // 494: EMBL-block.xref
+    Member { name: Name(4346, 6), ty: 187, flags: REF, default: None }, // 495: EMBL-xref.dbname
+    Member { name: Name(155, 2), ty: 112, flags: 0, default: None }, // 496: EMBL-xref.id
+    Member { name: Name(4363, 4), ty: 188, flags: 0, default: None }, // 497: EMBL-dbname.code
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 498: EMBL-dbname.name
-    Member { name: Name(4432, 9), ty: 189, flags: OPTIONAL | REF, default: None }, // 499: PRF-block.extra-src
+    Member { name: Name(4432, 9), ty: 191, flags: OPTIONAL | REF, default: None }, // 499: PRF-block.extra-src
     Member { name: Name(2920, 8), ty: 6, flags: OPTIONAL, default: None }, // 500: PRF-block.keywords
     Member { name: Name(2874, 4), ty: 5, flags: OPTIONAL, default: None }, // 501: PRF-ExtraSrc.host
     Member { name: Name(4453, 4), ty: 5, flags: OPTIONAL, default: None }, // 502: PRF-ExtraSrc.part
@@ -3971,31 +3976,31 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(4497, 8), ty: 6, flags: 0, default: None }, // 508: PDB-block.compound
     Member { name: Name(663, 6), ty: 6, flags: 0, default: None }, // 509: PDB-block.source
     Member { name: Name(4505, 10), ty: 5, flags: OPTIONAL, default: None }, // 510: PDB-block.exp-method
-    Member { name: Name(4515, 7), ty: 191, flags: OPTIONAL | REF, default: None }, // 511: PDB-block.replace
+    Member { name: Name(4515, 7), ty: 193, flags: OPTIONAL | REF, default: None }, // 511: PDB-block.replace
     Member { name: Name(2943, 4), ty: 19, flags: REF, default: None }, // 512: PDB-replace.date
     Member { name: Name(1834, 3), ty: 6, flags: 0, default: None }, // 513: PDB-replace.ids
-    Member { name: Name(4565, 6), ty: 194, flags: DEFAULT, default: Some(Name(691, 7)) }, // 514: BioSource.genome
-    Member { name: Name(2999, 6), ty: 195, flags: DEFAULT, default: Some(Name(691, 7)) }, // 515: BioSource.origin
+    Member { name: Name(4565, 6), ty: 196, flags: DEFAULT, default: Some(Name(691, 7)) }, // 514: BioSource.genome
+    Member { name: Name(2999, 6), ty: 197, flags: DEFAULT, default: Some(Name(691, 7)) }, // 515: BioSource.origin
     Member { name: Name(598, 3), ty: 28, flags: REF, default: None }, // 516: BioSource.org
-    Member { name: Name(1299, 7), ty: 198, flags: OPTIONAL, default: None }, // 517: BioSource.subtype
-    Member { name: Name(4571, 8), ty: 64, flags: OPTIONAL, default: None }, // 518: BioSource.is-focus
-    Member { name: Name(4579, 11), ty: 199, flags: OPTIONAL | REF, default: None }, // 519: BioSource.pcr-primers
-    Member { name: Name(1299, 7), ty: 197, flags: 0, default: None }, // 520: SubSource.subtype
+    Member { name: Name(1299, 7), ty: 200, flags: OPTIONAL, default: None }, // 517: BioSource.subtype
+    Member { name: Name(4571, 8), ty: 65, flags: OPTIONAL, default: None }, // 518: BioSource.is-focus
+    Member { name: Name(4579, 11), ty: 201, flags: OPTIONAL | REF, default: None }, // 519: BioSource.pcr-primers
+    Member { name: Name(1299, 7), ty: 199, flags: 0, default: None }, // 520: SubSource.subtype
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 521: SubSource.name
     Member { name: Name(1125, 6), ty: 5, flags: OPTIONAL, default: None }, // 522: SubSource.attrib
-    Member { name: Name(5256, 7), ty: 201, flags: OPTIONAL | REF, default: None }, // 523: PCRReaction.forward
-    Member { name: Name(5263, 7), ty: 201, flags: OPTIONAL | REF, default: None }, // 524: PCRReaction.reverse
-    Member { name: Name(180, 3), ty: 203, flags: OPTIONAL, default: None }, // 525: PCRPrimer.seq
-    Member { name: Name(371, 4), ty: 204, flags: OPTIONAL, default: None }, // 526: PCRPrimer.name
-    Member { name: Name(5323, 6), ty: 206, flags: DEFAULT, default: Some(Name(691, 7)) }, // 527: MolInfo.biomol
-    Member { name: Name(5329, 4), ty: 207, flags: DEFAULT, default: Some(Name(691, 7)) }, // 528: MolInfo.tech
+    Member { name: Name(5256, 7), ty: 203, flags: OPTIONAL | REF, default: None }, // 523: PCRReaction.forward
+    Member { name: Name(5263, 7), ty: 203, flags: OPTIONAL | REF, default: None }, // 524: PCRReaction.reverse
+    Member { name: Name(180, 3), ty: 205, flags: OPTIONAL, default: None }, // 525: PCRPrimer.seq
+    Member { name: Name(371, 4), ty: 206, flags: OPTIONAL, default: None }, // 526: PCRPrimer.name
+    Member { name: Name(5323, 6), ty: 208, flags: DEFAULT, default: Some(Name(691, 7)) }, // 527: MolInfo.biomol
+    Member { name: Name(5329, 4), ty: 209, flags: DEFAULT, default: Some(Name(691, 7)) }, // 528: MolInfo.tech
     Member { name: Name(5333, 7), ty: 5, flags: OPTIONAL, default: None }, // 529: MolInfo.techexp
-    Member { name: Name(5340, 12), ty: 208, flags: DEFAULT, default: Some(Name(691, 7)) }, // 530: MolInfo.completeness
+    Member { name: Name(5340, 12), ty: 210, flags: DEFAULT, default: Some(Name(691, 7)) }, // 530: MolInfo.completeness
     Member { name: Name(5352, 9), ty: 5, flags: OPTIONAL, default: None }, // 531: MolInfo.gbmoltype
     Member { name: Name(587, 6), ty: 5, flags: OPTIONAL, default: None }, // 532: ModelEvidenceSupport.method
-    Member { name: Name(5528, 4), ty: 211, flags: OPTIONAL, default: None }, // 533: ModelEvidenceSupport.mrna
-    Member { name: Name(947, 3), ty: 211, flags: OPTIONAL, default: None }, // 534: ModelEvidenceSupport.est
-    Member { name: Name(2314, 7), ty: 211, flags: OPTIONAL, default: None }, // 535: ModelEvidenceSupport.protein
+    Member { name: Name(5528, 4), ty: 213, flags: OPTIONAL, default: None }, // 533: ModelEvidenceSupport.mrna
+    Member { name: Name(947, 3), ty: 213, flags: OPTIONAL, default: None }, // 534: ModelEvidenceSupport.est
+    Member { name: Name(2314, 7), ty: 213, flags: OPTIONAL, default: None }, // 535: ModelEvidenceSupport.protein
     Member { name: Name(5532, 14), ty: 9, flags: OPTIONAL | REF, default: None }, // 536: ModelEvidenceSupport.identification
     Member { name: Name(632, 6), ty: 30, flags: OPTIONAL, default: None }, // 537: ModelEvidenceSupport.dbxref
     Member { name: Name(5546, 10), ty: 4, flags: OPTIONAL, default: None }, // 538: ModelEvidenceSupport.exon-count
@@ -4007,75 +4012,75 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(5556, 11), ty: 4, flags: OPTIONAL, default: None }, // 544: ModelEvidenceItem.exon-length
     Member { name: Name(5567, 11), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 545: ModelEvidenceItem.full-length
     Member { name: Name(5578, 23), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 546: ModelEvidenceItem.supports-all-exon-combo
-    Member { name: Name(5626, 4), ty: 213, flags: 0, default: None }, // 547: Seq-inst.repr
-    Member { name: Name(478, 3), ty: 214, flags: 0, default: None }, // 548: Seq-inst.mol
+    Member { name: Name(5626, 4), ty: 215, flags: 0, default: None }, // 547: Seq-inst.repr
+    Member { name: Name(478, 3), ty: 216, flags: 0, default: None }, // 548: Seq-inst.mol
     Member { name: Name(5630, 6), ty: 44, flags: OPTIONAL, default: None }, // 549: Seq-inst.length
-    Member { name: Name(2089, 4), ty: 66, flags: OPTIONAL | REF, default: None }, // 550: Seq-inst.fuzz
-    Member { name: Name(5642, 8), ty: 215, flags: DEFAULT, default: Some(Name(5636, 6)) }, // 551: Seq-inst.topology
-    Member { name: Name(1992, 6), ty: 216, flags: OPTIONAL, default: None }, // 552: Seq-inst.strand
-    Member { name: Name(5650, 8), ty: 217, flags: OPTIONAL | REF, default: None }, // 553: Seq-inst.seq-data
-    Member { name: Name(1792, 3), ty: 234, flags: OPTIONAL | REF, default: None }, // 554: Seq-inst.ext
-    Member { name: Name(5658, 4), ty: 357, flags: OPTIONAL | REF, default: None }, // 555: Seq-inst.hist
-    Member { name: Name(5726, 7), ty: 218, flags: 0, default: None }, // 556: Seq-data.iupacna
-    Member { name: Name(5733, 7), ty: 219, flags: 0, default: None }, // 557: Seq-data.iupacaa
-    Member { name: Name(5740, 7), ty: 220, flags: 0, default: None }, // 558: Seq-data.ncbi2na
-    Member { name: Name(5747, 7), ty: 221, flags: 0, default: None }, // 559: Seq-data.ncbi4na
-    Member { name: Name(5754, 7), ty: 222, flags: 0, default: None }, // 560: Seq-data.ncbi8na
-    Member { name: Name(5761, 7), ty: 223, flags: 0, default: None }, // 561: Seq-data.ncbipna
-    Member { name: Name(5768, 7), ty: 224, flags: 0, default: None }, // 562: Seq-data.ncbi8aa
-    Member { name: Name(5775, 7), ty: 225, flags: 0, default: None }, // 563: Seq-data.ncbieaa
-    Member { name: Name(5782, 7), ty: 226, flags: 0, default: None }, // 564: Seq-data.ncbipaa
-    Member { name: Name(5789, 9), ty: 227, flags: 0, default: None }, // 565: Seq-data.ncbistdaa
-    Member { name: Name(5798, 3), ty: 228, flags: 0, default: None }, // 566: Seq-data.gap
-    Member { name: Name(1328, 4), ty: 229, flags: 0, default: None }, // 567: Seq-gap.type
-    Member { name: Name(5880, 7), ty: 230, flags: OPTIONAL, default: None }, // 568: Seq-gap.linkage
-    Member { name: Name(5887, 16), ty: 233, flags: OPTIONAL, default: None }, // 569: Seq-gap.linkage-evidence
-    Member { name: Name(1328, 4), ty: 232, flags: 0, default: None }, // 570: Linkage-evidence.type
-    Member { name: Name(5672, 3), ty: 235, flags: 0, default: None }, // 571: Seq-ext.seg
-    Member { name: Name(1673, 3), ty: 236, flags: 0, default: None }, // 572: Seq-ext.ref
-    Member { name: Name(4780, 3), ty: 237, flags: 0, default: None }, // 573: Seq-ext.map
-    Member { name: Name(5686, 5), ty: 355, flags: 0, default: None }, // 574: Seq-ext.delta
-    Member { name: Name(155, 2), ty: 76, flags: OPTIONAL | REF, default: None }, // 575: Seq-feat.id
-    Member { name: Name(2557, 4), ty: 239, flags: REF, default: None }, // 576: Seq-feat.data
+    Member { name: Name(2089, 4), ty: 67, flags: OPTIONAL | REF, default: None }, // 550: Seq-inst.fuzz
+    Member { name: Name(5642, 8), ty: 217, flags: DEFAULT, default: Some(Name(5636, 6)) }, // 551: Seq-inst.topology
+    Member { name: Name(1992, 6), ty: 218, flags: OPTIONAL, default: None }, // 552: Seq-inst.strand
+    Member { name: Name(5650, 8), ty: 219, flags: OPTIONAL | REF, default: None }, // 553: Seq-inst.seq-data
+    Member { name: Name(1792, 3), ty: 236, flags: OPTIONAL | REF, default: None }, // 554: Seq-inst.ext
+    Member { name: Name(5658, 4), ty: 359, flags: OPTIONAL | REF, default: None }, // 555: Seq-inst.hist
+    Member { name: Name(5726, 7), ty: 220, flags: 0, default: None }, // 556: Seq-data.iupacna
+    Member { name: Name(5733, 7), ty: 221, flags: 0, default: None }, // 557: Seq-data.iupacaa
+    Member { name: Name(5740, 7), ty: 222, flags: 0, default: None }, // 558: Seq-data.ncbi2na
+    Member { name: Name(5747, 7), ty: 223, flags: 0, default: None }, // 559: Seq-data.ncbi4na
+    Member { name: Name(5754, 7), ty: 224, flags: 0, default: None }, // 560: Seq-data.ncbi8na
+    Member { name: Name(5761, 7), ty: 225, flags: 0, default: None }, // 561: Seq-data.ncbipna
+    Member { name: Name(5768, 7), ty: 226, flags: 0, default: None }, // 562: Seq-data.ncbi8aa
+    Member { name: Name(5775, 7), ty: 227, flags: 0, default: None }, // 563: Seq-data.ncbieaa
+    Member { name: Name(5782, 7), ty: 228, flags: 0, default: None }, // 564: Seq-data.ncbipaa
+    Member { name: Name(5789, 9), ty: 229, flags: 0, default: None }, // 565: Seq-data.ncbistdaa
+    Member { name: Name(5798, 3), ty: 230, flags: 0, default: None }, // 566: Seq-data.gap
+    Member { name: Name(1328, 4), ty: 231, flags: 0, default: None }, // 567: Seq-gap.type
+    Member { name: Name(5880, 7), ty: 232, flags: OPTIONAL, default: None }, // 568: Seq-gap.linkage
+    Member { name: Name(5887, 16), ty: 235, flags: OPTIONAL, default: None }, // 569: Seq-gap.linkage-evidence
+    Member { name: Name(1328, 4), ty: 234, flags: 0, default: None }, // 570: Linkage-evidence.type
+    Member { name: Name(5672, 3), ty: 237, flags: 0, default: None }, // 571: Seq-ext.seg
+    Member { name: Name(1673, 3), ty: 238, flags: 0, default: None }, // 572: Seq-ext.ref
+    Member { name: Name(4780, 3), ty: 239, flags: 0, default: None }, // 573: Seq-ext.map
+    Member { name: Name(5686, 5), ty: 357, flags: 0, default: None }, // 574: Seq-ext.delta
+    Member { name: Name(155, 2), ty: 77, flags: OPTIONAL | REF, default: None }, // 575: Seq-feat.id
+    Member { name: Name(2557, 4), ty: 241, flags: REF, default: None }, // 576: Seq-feat.data
     Member { name: Name(861, 7), ty: 2, flags: OPTIONAL, default: None }, // 577: Seq-feat.partial
     Member { name: Name(6161, 6), ty: 2, flags: OPTIONAL, default: None }, // 578: Seq-feat.except
     Member { name: Name(601, 7), ty: 5, flags: OPTIONAL, default: None }, // 579: Seq-feat.comment
-    Member { name: Name(6167, 7), ty: 63, flags: OPTIONAL | REF, default: None }, // 580: Seq-feat.product
-    Member { name: Name(6174, 8), ty: 63, flags: REF, default: None }, // 581: Seq-feat.location
-    Member { name: Name(3934, 4), ty: 328, flags: OPTIONAL, default: None }, // 582: Seq-feat.qual
+    Member { name: Name(6167, 7), ty: 64, flags: OPTIONAL | REF, default: None }, // 580: Seq-feat.product
+    Member { name: Name(6174, 8), ty: 64, flags: REF, default: None }, // 581: Seq-feat.location
+    Member { name: Name(3934, 4), ty: 330, flags: OPTIONAL, default: None }, // 582: Seq-feat.qual
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 583: Seq-feat.title
-    Member { name: Name(1792, 3), ty: 91, flags: OPTIONAL | REF, default: None }, // 584: Seq-feat.ext
-    Member { name: Name(409, 3), ty: 329, flags: OPTIONAL | REF, default: None }, // 585: Seq-feat.cit
-    Member { name: Name(6182, 6), ty: 337, flags: OPTIONAL, default: None }, // 586: Seq-feat.exp-ev
-    Member { name: Name(3756, 4), ty: 339, flags: OPTIONAL, default: None }, // 587: Seq-feat.xref
+    Member { name: Name(1792, 3), ty: 92, flags: OPTIONAL | REF, default: None }, // 584: Seq-feat.ext
+    Member { name: Name(409, 3), ty: 331, flags: OPTIONAL | REF, default: None }, // 585: Seq-feat.cit
+    Member { name: Name(6182, 6), ty: 339, flags: OPTIONAL, default: None }, // 586: Seq-feat.exp-ev
+    Member { name: Name(3756, 4), ty: 341, flags: OPTIONAL, default: None }, // 587: Seq-feat.xref
     Member { name: Name(632, 6), ty: 30, flags: OPTIONAL, default: None }, // 588: Seq-feat.dbxref
     Member { name: Name(6188, 6), ty: 2, flags: OPTIONAL, default: None }, // 589: Seq-feat.pseudo
     Member { name: Name(6194, 11), ty: 5, flags: OPTIONAL, default: None }, // 590: Seq-feat.except-text
-    Member { name: Name(1834, 3), ty: 340, flags: OPTIONAL, default: None }, // 591: Seq-feat.ids
-    Member { name: Name(6205, 4), ty: 341, flags: OPTIONAL, default: None }, // 592: Seq-feat.exts
-    Member { name: Name(6209, 7), ty: 342, flags: OPTIONAL | REF, default: None }, // 593: Seq-feat.support
-    Member { name: Name(3765, 4), ty: 240, flags: 0, default: None }, // 594: SeqFeatData.gene
+    Member { name: Name(1834, 3), ty: 342, flags: OPTIONAL, default: None }, // 591: Seq-feat.ids
+    Member { name: Name(6205, 4), ty: 343, flags: OPTIONAL, default: None }, // 592: Seq-feat.exts
+    Member { name: Name(6209, 7), ty: 344, flags: OPTIONAL | REF, default: None }, // 593: Seq-feat.support
+    Member { name: Name(3765, 4), ty: 242, flags: 0, default: None }, // 594: SeqFeatData.gene
     Member { name: Name(598, 3), ty: 28, flags: 0, default: None }, // 595: SeqFeatData.org
-    Member { name: Name(6227, 8), ty: 243, flags: 0, default: None }, // 596: SeqFeatData.cdregion
-    Member { name: Name(6235, 4), ty: 250, flags: 0, default: None }, // 597: SeqFeatData.prot
-    Member { name: Name(778, 3), ty: 252, flags: 0, default: None }, // 598: SeqFeatData.rna
-    Member { name: Name(617, 3), ty: 114, flags: 0, default: None }, // 599: SeqFeatData.pub
-    Member { name: Name(180, 3), ty: 63, flags: 0, default: None }, // 600: SeqFeatData.seq
-    Member { name: Name(3425, 3), ty: 261, flags: 0, default: None }, // 601: SeqFeatData.imp
+    Member { name: Name(6227, 8), ty: 245, flags: 0, default: None }, // 596: SeqFeatData.cdregion
+    Member { name: Name(6235, 4), ty: 252, flags: 0, default: None }, // 597: SeqFeatData.prot
+    Member { name: Name(778, 3), ty: 254, flags: 0, default: None }, // 598: SeqFeatData.rna
+    Member { name: Name(617, 3), ty: 116, flags: 0, default: None }, // 599: SeqFeatData.pub
+    Member { name: Name(180, 3), ty: 64, flags: 0, default: None }, // 600: SeqFeatData.seq
+    Member { name: Name(3425, 3), ty: 263, flags: 0, default: None }, // 601: SeqFeatData.imp
     Member { name: Name(620, 6), ty: 5, flags: 0, default: None }, // 602: SeqFeatData.region
-    Member { name: Name(601, 7), ty: 64, flags: 0, default: None }, // 603: SeqFeatData.comment
-    Member { name: Name(1966, 4), ty: 262, flags: 0, default: None }, // 604: SeqFeatData.bond
-    Member { name: Name(6239, 4), ty: 263, flags: 0, default: None }, // 605: SeqFeatData.site
-    Member { name: Name(6243, 5), ty: 264, flags: 0, default: None }, // 606: SeqFeatData.rsite
-    Member { name: Name(626, 4), ty: 91, flags: 0, default: None }, // 607: SeqFeatData.user
-    Member { name: Name(6248, 6), ty: 265, flags: 0, default: None }, // 608: SeqFeatData.txinit
+    Member { name: Name(601, 7), ty: 65, flags: 0, default: None }, // 603: SeqFeatData.comment
+    Member { name: Name(1966, 4), ty: 264, flags: 0, default: None }, // 604: SeqFeatData.bond
+    Member { name: Name(6239, 4), ty: 265, flags: 0, default: None }, // 605: SeqFeatData.site
+    Member { name: Name(6243, 5), ty: 266, flags: 0, default: None }, // 606: SeqFeatData.rsite
+    Member { name: Name(626, 4), ty: 92, flags: 0, default: None }, // 607: SeqFeatData.user
+    Member { name: Name(6248, 6), ty: 267, flags: 0, default: None }, // 608: SeqFeatData.txinit
     Member { name: Name(608, 3), ty: 41, flags: 0, default: None }, // 609: SeqFeatData.num
-    Member { name: Name(6254, 8), ty: 274, flags: 0, default: None }, // 610: SeqFeatData.psec-str
+    Member { name: Name(6254, 8), ty: 276, flags: 0, default: None }, // 610: SeqFeatData.psec-str
     Member { name: Name(6262, 15), ty: 5, flags: 0, default: None }, // 611: SeqFeatData.non-std-residue
-    Member { name: Name(660, 3), ty: 192, flags: 0, default: None }, // 612: SeqFeatData.het
-    Member { name: Name(6277, 6), ty: 193, flags: 0, default: None }, // 613: SeqFeatData.biosrc
-    Member { name: Name(4783, 5), ty: 275, flags: 0, default: None }, // 614: SeqFeatData.clone
-    Member { name: Name(6283, 9), ty: 282, flags: 0, default: None }, // 615: SeqFeatData.variation
+    Member { name: Name(660, 3), ty: 194, flags: 0, default: None }, // 612: SeqFeatData.het
+    Member { name: Name(6277, 6), ty: 195, flags: 0, default: None }, // 613: SeqFeatData.biosrc
+    Member { name: Name(4783, 5), ty: 277, flags: 0, default: None }, // 614: SeqFeatData.clone
+    Member { name: Name(6283, 9), ty: 284, flags: 0, default: None }, // 615: SeqFeatData.variation
     Member { name: Name(6309, 5), ty: 5, flags: OPTIONAL, default: None }, // 616: Gene-ref.locus
     Member { name: Name(6314, 6), ty: 5, flags: OPTIONAL, default: None }, // 617: Gene-ref.allele
     Member { name: Name(6320, 4), ty: 5, flags: OPTIONAL, default: None }, // 618: Gene-ref.desc
@@ -4084,29 +4089,29 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(352, 2), ty: 30, flags: OPTIONAL, default: None }, // 621: Gene-ref.db
     Member { name: Name(1108, 3), ty: 29, flags: OPTIONAL, default: None }, // 622: Gene-ref.syn
     Member { name: Name(6324, 9), ty: 5, flags: OPTIONAL, default: None }, // 623: Gene-ref.locus-tag
-    Member { name: Name(6333, 11), ty: 241, flags: OPTIONAL | REF, default: None }, // 624: Gene-ref.formal-name
-    Member { name: Name(3784, 6), ty: 242, flags: 0, default: None }, // 625: Gene-nomenclature.status
+    Member { name: Name(6333, 11), ty: 243, flags: OPTIONAL | REF, default: None }, // 624: Gene-ref.formal-name
+    Member { name: Name(3784, 6), ty: 244, flags: 0, default: None }, // 625: Gene-nomenclature.status
     Member { name: Name(6361, 6), ty: 5, flags: OPTIONAL, default: None }, // 626: Gene-nomenclature.symbol
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 627: Gene-nomenclature.name
     Member { name: Name(663, 6), ty: 15, flags: OPTIONAL | REF, default: None }, // 628: Gene-nomenclature.source
     Member { name: Name(6390, 3), ty: 2, flags: OPTIONAL, default: None }, // 629: Cdregion.orf
-    Member { name: Name(2459, 5), ty: 244, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 630: Cdregion.frame
+    Member { name: Name(2459, 5), ty: 246, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 630: Cdregion.frame
     Member { name: Name(6393, 8), ty: 2, flags: OPTIONAL, default: None }, // 631: Cdregion.conflict
     Member { name: Name(6401, 4), ty: 44, flags: OPTIONAL, default: None }, // 632: Cdregion.gaps
     Member { name: Name(2487, 8), ty: 44, flags: OPTIONAL, default: None }, // 633: Cdregion.mismatch
-    Member { name: Name(4363, 4), ty: 245, flags: OPTIONAL | REF, default: None }, // 634: Cdregion.code
-    Member { name: Name(6405, 10), ty: 249, flags: OPTIONAL, default: None }, // 635: Cdregion.code-break
+    Member { name: Name(4363, 4), ty: 247, flags: OPTIONAL | REF, default: None }, // 634: Cdregion.code
+    Member { name: Name(6405, 10), ty: 251, flags: OPTIONAL, default: None }, // 635: Cdregion.code-break
     Member { name: Name(6415, 5), ty: 44, flags: OPTIONAL, default: None }, // 636: Cdregion.stops
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 637: Genetic-code.E.name
     Member { name: Name(155, 2), ty: 4, flags: 0, default: None }, // 638: Genetic-code.E.id
     Member { name: Name(5775, 7), ty: 5, flags: 0, default: None }, // 639: Genetic-code.E.ncbieaa
-    Member { name: Name(5768, 7), ty: 80, flags: 0, default: None }, // 640: Genetic-code.E.ncbi8aa
-    Member { name: Name(5789, 9), ty: 80, flags: 0, default: None }, // 641: Genetic-code.E.ncbistdaa
+    Member { name: Name(5768, 7), ty: 81, flags: 0, default: None }, // 640: Genetic-code.E.ncbi8aa
+    Member { name: Name(5789, 9), ty: 81, flags: 0, default: None }, // 641: Genetic-code.E.ncbistdaa
     Member { name: Name(6443, 8), ty: 5, flags: 0, default: None }, // 642: Genetic-code.E.sncbieaa
-    Member { name: Name(6451, 8), ty: 80, flags: 0, default: None }, // 643: Genetic-code.E.sncbi8aa
-    Member { name: Name(6459, 10), ty: 80, flags: 0, default: None }, // 644: Genetic-code.E.sncbistdaa
-    Member { name: Name(1911, 3), ty: 63, flags: REF, default: None }, // 645: Code-break.loc
-    Member { name: Name(5691, 2), ty: 248, flags: REF, default: None }, // 646: Code-break.aa
+    Member { name: Name(6451, 8), ty: 81, flags: 0, default: None }, // 643: Genetic-code.E.sncbi8aa
+    Member { name: Name(6459, 10), ty: 81, flags: 0, default: None }, // 644: Genetic-code.E.sncbistdaa
+    Member { name: Name(1911, 3), ty: 64, flags: REF, default: None }, // 645: Code-break.loc
+    Member { name: Name(5691, 2), ty: 250, flags: REF, default: None }, // 646: Code-break.aa
     Member { name: Name(5775, 7), ty: 4, flags: 0, default: None }, // 647: Code-break.aa.ncbieaa
     Member { name: Name(5768, 7), ty: 4, flags: 0, default: None }, // 648: Code-break.aa.ncbi8aa
     Member { name: Name(5789, 9), ty: 4, flags: 0, default: None }, // 649: Code-break.aa.ncbistdaa
@@ -4115,25 +4120,25 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(3975, 2), ty: 29, flags: OPTIONAL, default: None }, // 652: Prot-ref.ec
     Member { name: Name(6499, 8), ty: 29, flags: OPTIONAL, default: None }, // 653: Prot-ref.activity
     Member { name: Name(352, 2), ty: 30, flags: OPTIONAL, default: None }, // 654: Prot-ref.db
-    Member { name: Name(6507, 9), ty: 251, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 655: Prot-ref.processed
-    Member { name: Name(1328, 4), ty: 253, flags: 0, default: None }, // 656: RNA-ref.type
+    Member { name: Name(6507, 9), ty: 253, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 655: Prot-ref.processed
+    Member { name: Name(1328, 4), ty: 255, flags: 0, default: None }, // 656: RNA-ref.type
     Member { name: Name(6188, 6), ty: 2, flags: OPTIONAL, default: None }, // 657: RNA-ref.pseudo
-    Member { name: Name(1792, 3), ty: 260, flags: OPTIONAL | REF, default: None }, // 658: RNA-ref.ext
-    Member { name: Name(5691, 2), ty: 255, flags: OPTIONAL | REF, default: None }, // 659: Trna-ext.aa
-    Member { name: Name(6607, 5), ty: 256, flags: OPTIONAL, default: None }, // 660: Trna-ext.codon
-    Member { name: Name(6612, 9), ty: 63, flags: OPTIONAL | REF, default: None }, // 661: Trna-ext.anticodon
+    Member { name: Name(1792, 3), ty: 262, flags: OPTIONAL | REF, default: None }, // 658: RNA-ref.ext
+    Member { name: Name(5691, 2), ty: 257, flags: OPTIONAL | REF, default: None }, // 659: Trna-ext.aa
+    Member { name: Name(6607, 5), ty: 258, flags: OPTIONAL, default: None }, // 660: Trna-ext.codon
+    Member { name: Name(6612, 9), ty: 64, flags: OPTIONAL | REF, default: None }, // 661: Trna-ext.anticodon
     Member { name: Name(5733, 7), ty: 4, flags: 0, default: None }, // 662: Trna-ext.aa.iupacaa
     Member { name: Name(5775, 7), ty: 4, flags: 0, default: None }, // 663: Trna-ext.aa.ncbieaa
     Member { name: Name(5768, 7), ty: 4, flags: 0, default: None }, // 664: Trna-ext.aa.ncbi8aa
     Member { name: Name(5789, 9), ty: 4, flags: 0, default: None }, // 665: Trna-ext.aa.ncbistdaa
     Member { name: Name(1258, 5), ty: 5, flags: OPTIONAL, default: None }, // 666: RNA-gen.class
     Member { name: Name(6167, 7), ty: 5, flags: OPTIONAL, default: None }, // 667: RNA-gen.product
-    Member { name: Name(6628, 5), ty: 258, flags: OPTIONAL | REF, default: None }, // 668: RNA-gen.quals
+    Member { name: Name(6628, 5), ty: 260, flags: OPTIONAL | REF, default: None }, // 668: RNA-gen.quals
     Member { name: Name(3934, 4), ty: 5, flags: 0, default: None }, // 669: RNA-qual.qual
     Member { name: Name(6653, 3), ty: 5, flags: 0, default: None }, // 670: RNA-qual.val
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 671: RNA-ref.ext.name
-    Member { name: Name(721, 4), ty: 254, flags: 0, default: None }, // 672: RNA-ref.ext.tRNA
-    Member { name: Name(3077, 3), ty: 257, flags: 0, default: None }, // 673: RNA-ref.ext.gen
+    Member { name: Name(721, 4), ty: 256, flags: 0, default: None }, // 672: RNA-ref.ext.tRNA
+    Member { name: Name(3077, 3), ty: 259, flags: 0, default: None }, // 673: RNA-ref.ext.gen
     Member { name: Name(6664, 3), ty: 5, flags: 0, default: None }, // 674: Imp-feat.key
     Member { name: Name(1911, 3), ty: 5, flags: OPTIONAL, default: None }, // 675: Imp-feat.loc
     Member { name: Name(205, 5), ty: 5, flags: OPTIONAL, default: None }, // 676: Imp-feat.descr
@@ -4141,33 +4146,33 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(352, 2), ty: 15, flags: 0, default: None }, // 678: Rsite-ref.db
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 679: Txinit.name
     Member { name: Name(1108, 3), ty: 6, flags: OPTIONAL, default: None }, // 680: Txinit.syn
-    Member { name: Name(3765, 4), ty: 266, flags: OPTIONAL, default: None }, // 681: Txinit.gene
-    Member { name: Name(2314, 7), ty: 267, flags: OPTIONAL, default: None }, // 682: Txinit.protein
+    Member { name: Name(3765, 4), ty: 268, flags: OPTIONAL, default: None }, // 681: Txinit.gene
+    Member { name: Name(2314, 7), ty: 269, flags: OPTIONAL, default: None }, // 682: Txinit.protein
     Member { name: Name(778, 3), ty: 6, flags: OPTIONAL, default: None }, // 683: Txinit.rna
     Member { name: Name(7041, 10), ty: 5, flags: OPTIONAL, default: None }, // 684: Txinit.expression
-    Member { name: Name(7051, 8), ty: 268, flags: 0, default: None }, // 685: Txinit.txsystem
+    Member { name: Name(7051, 8), ty: 270, flags: 0, default: None }, // 685: Txinit.txsystem
     Member { name: Name(7059, 7), ty: 5, flags: OPTIONAL, default: None }, // 686: Txinit.txdescr
     Member { name: Name(7066, 5), ty: 28, flags: OPTIONAL | REF, default: None }, // 687: Txinit.txorg
     Member { name: Name(7071, 15), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 688: Txinit.mapping-precise
     Member { name: Name(7086, 17), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 689: Txinit.location-accurate
-    Member { name: Name(7103, 8), ty: 269, flags: OPTIONAL, default: None }, // 690: Txinit.inittype
-    Member { name: Name(7111, 8), ty: 273, flags: OPTIONAL, default: None }, // 691: Txinit.evidence
-    Member { name: Name(7179, 8), ty: 271, flags: 0, default: None }, // 692: Tx-evidence.exp-code
-    Member { name: Name(7200, 17), ty: 272, flags: DEFAULT, default: Some(Name(7187, 13)) }, // 693: Tx-evidence.expression-system
+    Member { name: Name(7103, 8), ty: 271, flags: OPTIONAL, default: None }, // 690: Txinit.inittype
+    Member { name: Name(7111, 8), ty: 275, flags: OPTIONAL, default: None }, // 691: Txinit.evidence
+    Member { name: Name(7179, 8), ty: 273, flags: 0, default: None }, // 692: Tx-evidence.exp-code
+    Member { name: Name(7200, 17), ty: 274, flags: DEFAULT, default: Some(Name(7187, 13)) }, // 693: Tx-evidence.expression-system
     Member { name: Name(7217, 13), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 694: Tx-evidence.low-prec-data
     Member { name: Name(7230, 12), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 695: Tx-evidence.from-homolog
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 696: Clone-ref.name
     Member { name: Name(7366, 7), ty: 5, flags: OPTIONAL, default: None }, // 697: Clone-ref.library
     Member { name: Name(7373, 10), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 698: Clone-ref.concordant
     Member { name: Name(7383, 6), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 699: Clone-ref.unique
-    Member { name: Name(7389, 16), ty: 276, flags: OPTIONAL, default: None }, // 700: Clone-ref.placement-method
-    Member { name: Name(7405, 9), ty: 277, flags: OPTIONAL | REF, default: None }, // 701: Clone-ref.clone-seq
-    Member { name: Name(1328, 4), ty: 279, flags: 0, default: None }, // 702: Clone-seq.type
-    Member { name: Name(7513, 10), ty: 280, flags: OPTIONAL, default: None }, // 703: Clone-seq.confidence
-    Member { name: Name(6174, 8), ty: 63, flags: REF, default: None }, // 704: Clone-seq.location
-    Member { name: Name(180, 3), ty: 63, flags: OPTIONAL | REF, default: None }, // 705: Clone-seq.seq
+    Member { name: Name(7389, 16), ty: 278, flags: OPTIONAL, default: None }, // 700: Clone-ref.placement-method
+    Member { name: Name(7405, 9), ty: 279, flags: OPTIONAL | REF, default: None }, // 701: Clone-ref.clone-seq
+    Member { name: Name(1328, 4), ty: 281, flags: 0, default: None }, // 702: Clone-seq.type
+    Member { name: Name(7513, 10), ty: 282, flags: OPTIONAL, default: None }, // 703: Clone-seq.confidence
+    Member { name: Name(6174, 8), ty: 64, flags: REF, default: None }, // 704: Clone-seq.location
+    Member { name: Name(180, 3), ty: 64, flags: OPTIONAL | REF, default: None }, // 705: Clone-seq.seq
     Member { name: Name(7523, 8), ty: 15, flags: OPTIONAL | REF, default: None }, // 706: Clone-seq.align-id
-    Member { name: Name(6209, 7), ty: 281, flags: OPTIONAL, default: None }, // 707: Clone-seq.support
+    Member { name: Name(6209, 7), ty: 283, flags: OPTIONAL, default: None }, // 707: Clone-seq.support
     Member { name: Name(155, 2), ty: 15, flags: OPTIONAL | REF, default: None }, // 708: Variation-ref.id
     Member { name: Name(7674, 9), ty: 15, flags: OPTIONAL | REF, default: None }, // 709: Variation-ref.parent-id
     Member { name: Name(7683, 9), ty: 3, flags: OPTIONAL | REF, default: None }, // 710: Variation-ref.sample-id
@@ -4175,135 +4180,135 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 712: Variation-ref.name
     Member { name: Name(7701, 8), ty: 29, flags: OPTIONAL, default: None }, // 713: Variation-ref.synonyms
     Member { name: Name(7709, 11), ty: 5, flags: OPTIONAL, default: None }, // 714: Variation-ref.description
-    Member { name: Name(5214, 9), ty: 285, flags: OPTIONAL, default: None }, // 715: Variation-ref.phenotype
-    Member { name: Name(587, 6), ty: 287, flags: OPTIONAL, default: None }, // 716: Variation-ref.method
-    Member { name: Name(7720, 15), ty: 291, flags: OPTIONAL, default: None }, // 717: Variation-ref.population-data
-    Member { name: Name(7735, 12), ty: 292, flags: OPTIONAL | REF, default: None }, // 718: Variation-ref.variant-prop
+    Member { name: Name(5214, 9), ty: 287, flags: OPTIONAL, default: None }, // 715: Variation-ref.phenotype
+    Member { name: Name(587, 6), ty: 289, flags: OPTIONAL, default: None }, // 716: Variation-ref.method
+    Member { name: Name(7720, 15), ty: 293, flags: OPTIONAL, default: None }, // 717: Variation-ref.population-data
+    Member { name: Name(7735, 12), ty: 294, flags: OPTIONAL | REF, default: None }, // 718: Variation-ref.variant-prop
     Member { name: Name(7747, 9), ty: 2, flags: OPTIONAL, default: None }, // 719: Variation-ref.validated
     Member { name: Name(7756, 13), ty: 30, flags: OPTIONAL, default: None }, // 720: Variation-ref.clinical-test
-    Member { name: Name(7769, 13), ty: 304, flags: OPTIONAL, default: None }, // 721: Variation-ref.allele-origin
-    Member { name: Name(7782, 12), ty: 305, flags: OPTIONAL, default: None }, // 722: Variation-ref.allele-state
+    Member { name: Name(7769, 13), ty: 306, flags: OPTIONAL, default: None }, // 721: Variation-ref.allele-origin
+    Member { name: Name(7782, 12), ty: 307, flags: OPTIONAL, default: None }, // 722: Variation-ref.allele-state
     Member { name: Name(7794, 16), ty: 50, flags: OPTIONAL, default: None }, // 723: Variation-ref.allele-frequency
     Member { name: Name(7810, 19), ty: 2, flags: OPTIONAL, default: None }, // 724: Variation-ref.is-ancestral-allele
-    Member { name: Name(617, 3), ty: 116, flags: OPTIONAL | REF, default: None }, // 725: Variation-ref.pub
-    Member { name: Name(2557, 4), ty: 317, flags: REF, default: None }, // 726: Variation-ref.data
-    Member { name: Name(7829, 11), ty: 321, flags: OPTIONAL, default: None }, // 727: Variation-ref.consequence
-    Member { name: Name(6174, 8), ty: 63, flags: OPTIONAL | REF, default: None }, // 728: Variation-ref.location
-    Member { name: Name(7840, 8), ty: 323, flags: OPTIONAL, default: None }, // 729: Variation-ref.ext-locs
-    Member { name: Name(1792, 3), ty: 91, flags: OPTIONAL | REF, default: None }, // 730: Variation-ref.ext
-    Member { name: Name(7848, 14), ty: 326, flags: OPTIONAL, default: None }, // 731: Variation-ref.somatic-origin
+    Member { name: Name(617, 3), ty: 118, flags: OPTIONAL | REF, default: None }, // 725: Variation-ref.pub
+    Member { name: Name(2557, 4), ty: 319, flags: REF, default: None }, // 726: Variation-ref.data
+    Member { name: Name(7829, 11), ty: 323, flags: OPTIONAL, default: None }, // 727: Variation-ref.consequence
+    Member { name: Name(6174, 8), ty: 64, flags: OPTIONAL | REF, default: None }, // 728: Variation-ref.location
+    Member { name: Name(7840, 8), ty: 325, flags: OPTIONAL, default: None }, // 729: Variation-ref.ext-locs
+    Member { name: Name(1792, 3), ty: 92, flags: OPTIONAL | REF, default: None }, // 730: Variation-ref.ext
+    Member { name: Name(7848, 14), ty: 328, flags: OPTIONAL, default: None }, // 731: Variation-ref.somatic-origin
     Member { name: Name(663, 6), ty: 5, flags: OPTIONAL, default: None }, // 732: Phenotype.source
     Member { name: Name(3930, 4), ty: 5, flags: OPTIONAL, default: None }, // 733: Phenotype.term
     Member { name: Name(3756, 4), ty: 30, flags: OPTIONAL, default: None }, // 734: Phenotype.xref
-    Member { name: Name(7871, 21), ty: 284, flags: OPTIONAL, default: None }, // 735: Phenotype.clinical-significance
+    Member { name: Name(7871, 21), ty: 286, flags: OPTIONAL, default: None }, // 735: Phenotype.clinical-significance
     Member { name: Name(8241, 10), ty: 5, flags: 0, default: None }, // 736: Population-data.population
     Member { name: Name(8251, 18), ty: 50, flags: OPTIONAL, default: None }, // 737: Population-data.genotype-frequency
     Member { name: Name(8269, 18), ty: 4, flags: OPTIONAL, default: None }, // 738: Population-data.chromosomes-tested
-    Member { name: Name(8287, 10), ty: 289, flags: OPTIONAL, default: None }, // 739: Population-data.sample-ids
+    Member { name: Name(8287, 10), ty: 291, flags: OPTIONAL, default: None }, // 739: Population-data.sample-ids
     Member { name: Name(7794, 16), ty: 50, flags: OPTIONAL, default: None }, // 740: Population-data.allele-frequency
-    Member { name: Name(8297, 5), ty: 290, flags: OPTIONAL, default: None }, // 741: Population-data.flags
+    Member { name: Name(8297, 5), ty: 292, flags: OPTIONAL, default: None }, // 741: Population-data.flags
     Member { name: Name(384, 7), ty: 4, flags: 0, default: None }, // 742: VariantProperties.version
-    Member { name: Name(8369, 13), ty: 293, flags: OPTIONAL, default: None }, // 743: VariantProperties.resource-link
-    Member { name: Name(8382, 13), ty: 294, flags: OPTIONAL, default: None }, // 744: VariantProperties.gene-location
-    Member { name: Name(8395, 6), ty: 295, flags: OPTIONAL, default: None }, // 745: VariantProperties.effect
-    Member { name: Name(8401, 7), ty: 296, flags: OPTIONAL, default: None }, // 746: VariantProperties.mapping
-    Member { name: Name(8408, 10), ty: 297, flags: OPTIONAL, default: None }, // 747: VariantProperties.map-weight
-    Member { name: Name(8418, 26), ty: 298, flags: OPTIONAL, default: None }, // 748: VariantProperties.frequency-based-validation
-    Member { name: Name(4805, 8), ty: 299, flags: OPTIONAL, default: None }, // 749: VariantProperties.genotype
-    Member { name: Name(8444, 12), ty: 256, flags: OPTIONAL, default: None }, // 750: VariantProperties.project-data
-    Member { name: Name(8456, 13), ty: 300, flags: OPTIONAL, default: None }, // 751: VariantProperties.quality-check
-    Member { name: Name(7513, 10), ty: 301, flags: OPTIONAL, default: None }, // 752: VariantProperties.confidence
+    Member { name: Name(8369, 13), ty: 295, flags: OPTIONAL, default: None }, // 743: VariantProperties.resource-link
+    Member { name: Name(8382, 13), ty: 296, flags: OPTIONAL, default: None }, // 744: VariantProperties.gene-location
+    Member { name: Name(8395, 6), ty: 297, flags: OPTIONAL, default: None }, // 745: VariantProperties.effect
+    Member { name: Name(8401, 7), ty: 298, flags: OPTIONAL, default: None }, // 746: VariantProperties.mapping
+    Member { name: Name(8408, 10), ty: 299, flags: OPTIONAL, default: None }, // 747: VariantProperties.map-weight
+    Member { name: Name(8418, 26), ty: 300, flags: OPTIONAL, default: None }, // 748: VariantProperties.frequency-based-validation
+    Member { name: Name(4805, 8), ty: 301, flags: OPTIONAL, default: None }, // 749: VariantProperties.genotype
+    Member { name: Name(8444, 12), ty: 258, flags: OPTIONAL, default: None }, // 750: VariantProperties.project-data
+    Member { name: Name(8456, 13), ty: 302, flags: OPTIONAL, default: None }, // 751: VariantProperties.quality-check
+    Member { name: Name(7513, 10), ty: 303, flags: OPTIONAL, default: None }, // 752: VariantProperties.confidence
     Member { name: Name(8469, 16), ty: 2, flags: OPTIONAL, default: None }, // 753: VariantProperties.other-validation
-    Member { name: Name(7769, 13), ty: 302, flags: OPTIONAL, default: None }, // 754: VariantProperties.allele-origin
-    Member { name: Name(7782, 12), ty: 303, flags: OPTIONAL, default: None }, // 755: VariantProperties.allele-state
+    Member { name: Name(7769, 13), ty: 304, flags: OPTIONAL, default: None }, // 754: VariantProperties.allele-origin
+    Member { name: Name(7782, 12), ty: 305, flags: OPTIONAL, default: None }, // 755: VariantProperties.allele-state
     Member { name: Name(7794, 16), ty: 50, flags: OPTIONAL, default: None }, // 756: VariantProperties.allele-frequency
     Member { name: Name(7810, 19), ty: 2, flags: OPTIONAL, default: None }, // 757: VariantProperties.is-ancestral-allele
-    Member { name: Name(1328, 4), ty: 307, flags: 0, default: None }, // 758: Variation-inst.type
-    Member { name: Name(5686, 5), ty: 312, flags: 0, default: None }, // 759: Variation-inst.delta
-    Member { name: Name(9258, 11), ty: 313, flags: OPTIONAL, default: None }, // 760: Variation-inst.observation
-    Member { name: Name(180, 3), ty: 310, flags: OPTIONAL | REF, default: None }, // 761: Delta-item.seq
+    Member { name: Name(1328, 4), ty: 309, flags: 0, default: None }, // 758: Variation-inst.type
+    Member { name: Name(5686, 5), ty: 314, flags: 0, default: None }, // 759: Variation-inst.delta
+    Member { name: Name(9258, 11), ty: 315, flags: OPTIONAL, default: None }, // 760: Variation-inst.observation
+    Member { name: Name(180, 3), ty: 312, flags: OPTIONAL | REF, default: None }, // 761: Delta-item.seq
     Member { name: Name(9445, 10), ty: 4, flags: OPTIONAL, default: None }, // 762: Delta-item.multiplier
-    Member { name: Name(9455, 15), ty: 66, flags: OPTIONAL | REF, default: None }, // 763: Delta-item.multiplier-fuzz
-    Member { name: Name(9475, 6), ty: 311, flags: DEFAULT, default: Some(Name(9470, 5)) }, // 764: Delta-item.action
+    Member { name: Name(9455, 15), ty: 67, flags: OPTIONAL | REF, default: None }, // 763: Delta-item.multiplier-fuzz
+    Member { name: Name(9475, 6), ty: 313, flags: DEFAULT, default: Some(Name(9470, 5)) }, // 764: Delta-item.action
     Member { name: Name(5630, 6), ty: 44, flags: 0, default: None }, // 765: Seq-literal.length
-    Member { name: Name(2089, 4), ty: 66, flags: OPTIONAL | REF, default: None }, // 766: Seq-literal.fuzz
-    Member { name: Name(5650, 8), ty: 217, flags: OPTIONAL | REF, default: None }, // 767: Seq-literal.seq-data
-    Member { name: Name(9492, 7), ty: 309, flags: 0, default: None }, // 768: Delta-item.seq.literal
-    Member { name: Name(1911, 3), ty: 63, flags: 0, default: None }, // 769: Delta-item.seq.loc
-    Member { name: Name(9499, 4), ty: 64, flags: 0, default: None }, // 770: Delta-item.seq.this
-    Member { name: Name(1328, 4), ty: 314, flags: 0, default: None }, // 771: Variation-ref.data.set.type
-    Member { name: Name(9587, 10), ty: 315, flags: 0, default: None }, // 772: Variation-ref.data.set.variations
+    Member { name: Name(2089, 4), ty: 67, flags: OPTIONAL | REF, default: None }, // 766: Seq-literal.fuzz
+    Member { name: Name(5650, 8), ty: 219, flags: OPTIONAL | REF, default: None }, // 767: Seq-literal.seq-data
+    Member { name: Name(9492, 7), ty: 311, flags: 0, default: None }, // 768: Delta-item.seq.literal
+    Member { name: Name(1911, 3), ty: 64, flags: 0, default: None }, // 769: Delta-item.seq.loc
+    Member { name: Name(9499, 4), ty: 65, flags: 0, default: None }, // 770: Delta-item.seq.this
+    Member { name: Name(1328, 4), ty: 316, flags: 0, default: None }, // 771: Variation-ref.data.set.type
+    Member { name: Name(9587, 10), ty: 317, flags: 0, default: None }, // 772: Variation-ref.data.set.variations
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 773: Variation-ref.data.set.name
-    Member { name: Name(691, 7), ty: 64, flags: 0, default: None }, // 774: Variation-ref.data.unknown
+    Member { name: Name(691, 7), ty: 65, flags: 0, default: None }, // 774: Variation-ref.data.unknown
     Member { name: Name(9597, 4), ty: 5, flags: 0, default: None }, // 775: Variation-ref.data.note
-    Member { name: Name(9601, 18), ty: 64, flags: 0, default: None }, // 776: Variation-ref.data.uniparental-disomy
-    Member { name: Name(9619, 8), ty: 306, flags: 0, default: None }, // 777: Variation-ref.data.instance
-    Member { name: Name(183, 3), ty: 316, flags: 0, default: None }, // 778: Variation-ref.data.set
-    Member { name: Name(9627, 7), ty: 64, flags: 0, default: None }, // 779: Variation-ref.data.complex
+    Member { name: Name(9601, 18), ty: 65, flags: 0, default: None }, // 776: Variation-ref.data.uniparental-disomy
+    Member { name: Name(9619, 8), ty: 308, flags: 0, default: None }, // 777: Variation-ref.data.instance
+    Member { name: Name(183, 3), ty: 318, flags: 0, default: None }, // 778: Variation-ref.data.set
+    Member { name: Name(9627, 7), ty: 65, flags: 0, default: None }, // 779: Variation-ref.data.complex
     Member { name: Name(9634, 5), ty: 4, flags: OPTIONAL, default: None }, // 780: Variation-ref.consequence.E.frameshift.phase
     Member { name: Name(9639, 8), ty: 4, flags: OPTIONAL, default: None }, // 781: Variation-ref.consequence.E.frameshift.x-length
     Member { name: Name(9533, 9), ty: 5, flags: OPTIONAL, default: None }, // 782: Variation-ref.consequence.E.loss-of-heterozygosity.reference
     Member { name: Name(9647, 4), ty: 5, flags: OPTIONAL, default: None }, // 783: Variation-ref.consequence.E.loss-of-heterozygosity.test
-    Member { name: Name(691, 7), ty: 64, flags: 0, default: None }, // 784: Variation-ref.consequence.E.unknown
-    Member { name: Name(9651, 8), ty: 64, flags: 0, default: None }, // 785: Variation-ref.consequence.E.splicing
+    Member { name: Name(691, 7), ty: 65, flags: 0, default: None }, // 784: Variation-ref.consequence.E.unknown
+    Member { name: Name(9651, 8), ty: 65, flags: 0, default: None }, // 785: Variation-ref.consequence.E.splicing
     Member { name: Name(9597, 4), ty: 5, flags: 0, default: None }, // 786: Variation-ref.consequence.E.note
-    Member { name: Name(6283, 9), ty: 282, flags: 0, default: None }, // 787: Variation-ref.consequence.E.variation
-    Member { name: Name(8694, 10), ty: 318, flags: 0, default: None }, // 788: Variation-ref.consequence.E.frameshift
-    Member { name: Name(9659, 22), ty: 319, flags: 0, default: None }, // 789: Variation-ref.consequence.E.loss-of-heterozygosity
+    Member { name: Name(6283, 9), ty: 284, flags: 0, default: None }, // 787: Variation-ref.consequence.E.variation
+    Member { name: Name(8694, 10), ty: 320, flags: 0, default: None }, // 788: Variation-ref.consequence.E.frameshift
+    Member { name: Name(9659, 22), ty: 321, flags: 0, default: None }, // 789: Variation-ref.consequence.E.loss-of-heterozygosity
     Member { name: Name(155, 2), ty: 3, flags: REF, default: None }, // 790: Ext-loc.id
-    Member { name: Name(6174, 8), ty: 63, flags: REF, default: None }, // 791: Ext-loc.location
+    Member { name: Name(6174, 8), ty: 64, flags: REF, default: None }, // 791: Ext-loc.location
     Member { name: Name(7709, 11), ty: 5, flags: OPTIONAL, default: None }, // 792: Variation-ref.somatic-origin.E.condition.description
     Member { name: Name(9688, 9), ty: 30, flags: OPTIONAL, default: None }, // 793: Variation-ref.somatic-origin.E.condition.object-id
-    Member { name: Name(663, 6), ty: 196, flags: OPTIONAL | REF, default: None }, // 794: Variation-ref.somatic-origin.E.source
-    Member { name: Name(9697, 9), ty: 324, flags: OPTIONAL | REF, default: None }, // 795: Variation-ref.somatic-origin.E.condition
+    Member { name: Name(663, 6), ty: 198, flags: OPTIONAL | REF, default: None }, // 794: Variation-ref.somatic-origin.E.source
+    Member { name: Name(9697, 9), ty: 326, flags: OPTIONAL | REF, default: None }, // 795: Variation-ref.somatic-origin.E.condition
     Member { name: Name(3934, 4), ty: 5, flags: 0, default: None }, // 796: Gb-qual.qual
     Member { name: Name(6653, 3), ty: 5, flags: 0, default: None }, // 797: Gb-qual.val
-    Member { name: Name(617, 3), ty: 330, flags: 0, default: None }, // 798: Pub-set.pub
-    Member { name: Name(3083, 7), ty: 331, flags: 0, default: None }, // 799: Pub-set.medline
-    Member { name: Name(3094, 7), ty: 332, flags: 0, default: None }, // 800: Pub-set.article
-    Member { name: Name(3101, 7), ty: 333, flags: 0, default: None }, // 801: Pub-set.journal
-    Member { name: Name(3108, 4), ty: 334, flags: 0, default: None }, // 802: Pub-set.book
-    Member { name: Name(3112, 4), ty: 335, flags: 0, default: None }, // 803: Pub-set.proc
-    Member { name: Name(280, 6), ty: 336, flags: 0, default: None }, // 804: Pub-set.patent
-    Member { name: Name(155, 2), ty: 76, flags: OPTIONAL | REF, default: None }, // 805: SeqFeatXref.id
-    Member { name: Name(2557, 4), ty: 239, flags: OPTIONAL | REF, default: None }, // 806: SeqFeatXref.data
-    Member { name: Name(9773, 10), ty: 347, flags: OPTIONAL, default: None }, // 807: SeqFeatSupport.experiment
-    Member { name: Name(9783, 9), ty: 353, flags: OPTIONAL, default: None }, // 808: SeqFeatSupport.inference
-    Member { name: Name(9792, 14), ty: 354, flags: OPTIONAL, default: None }, // 809: SeqFeatSupport.model-evidence
-    Member { name: Name(9823, 8), ty: 344, flags: OPTIONAL, default: None }, // 810: ExperimentSupport.category
+    Member { name: Name(617, 3), ty: 332, flags: 0, default: None }, // 798: Pub-set.pub
+    Member { name: Name(3083, 7), ty: 333, flags: 0, default: None }, // 799: Pub-set.medline
+    Member { name: Name(3094, 7), ty: 334, flags: 0, default: None }, // 800: Pub-set.article
+    Member { name: Name(3101, 7), ty: 335, flags: 0, default: None }, // 801: Pub-set.journal
+    Member { name: Name(3108, 4), ty: 336, flags: 0, default: None }, // 802: Pub-set.book
+    Member { name: Name(3112, 4), ty: 337, flags: 0, default: None }, // 803: Pub-set.proc
+    Member { name: Name(280, 6), ty: 338, flags: 0, default: None }, // 804: Pub-set.patent
+    Member { name: Name(155, 2), ty: 77, flags: OPTIONAL | REF, default: None }, // 805: SeqFeatXref.id
+    Member { name: Name(2557, 4), ty: 241, flags: OPTIONAL | REF, default: None }, // 806: SeqFeatXref.data
+    Member { name: Name(9773, 10), ty: 349, flags: OPTIONAL, default: None }, // 807: SeqFeatSupport.experiment
+    Member { name: Name(9783, 9), ty: 355, flags: OPTIONAL, default: None }, // 808: SeqFeatSupport.inference
+    Member { name: Name(9792, 14), ty: 356, flags: OPTIONAL, default: None }, // 809: SeqFeatSupport.model-evidence
+    Member { name: Name(9823, 8), ty: 346, flags: OPTIONAL, default: None }, // 810: ExperimentSupport.category
     Member { name: Name(9831, 11), ty: 5, flags: 0, default: None }, // 811: ExperimentSupport.explanation
-    Member { name: Name(9842, 5), ty: 345, flags: OPTIONAL, default: None }, // 812: ExperimentSupport.pmids
-    Member { name: Name(9847, 4), ty: 346, flags: OPTIONAL, default: None }, // 813: ExperimentSupport.dois
-    Member { name: Name(9823, 8), ty: 344, flags: OPTIONAL, default: None }, // 814: InferenceSupport.category
-    Member { name: Name(1328, 4), ty: 349, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 815: InferenceSupport.type
+    Member { name: Name(9842, 5), ty: 347, flags: OPTIONAL, default: None }, // 812: ExperimentSupport.pmids
+    Member { name: Name(9847, 4), ty: 348, flags: OPTIONAL, default: None }, // 813: ExperimentSupport.dois
+    Member { name: Name(9823, 8), ty: 346, flags: OPTIONAL, default: None }, // 814: InferenceSupport.category
+    Member { name: Name(1328, 4), ty: 351, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 815: InferenceSupport.type
     Member { name: Name(9903, 10), ty: 5, flags: OPTIONAL, default: None }, // 816: InferenceSupport.other-type
     Member { name: Name(9913, 12), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 817: InferenceSupport.same-species
-    Member { name: Name(9925, 5), ty: 350, flags: REF, default: None }, // 818: InferenceSupport.basis
-    Member { name: Name(9842, 5), ty: 345, flags: OPTIONAL, default: None }, // 819: InferenceSupport.pmids
-    Member { name: Name(9847, 4), ty: 346, flags: OPTIONAL, default: None }, // 820: InferenceSupport.dois
-    Member { name: Name(10118, 8), ty: 352, flags: OPTIONAL, default: None }, // 821: EvidenceBasis.programs
+    Member { name: Name(9925, 5), ty: 352, flags: REF, default: None }, // 818: InferenceSupport.basis
+    Member { name: Name(9842, 5), ty: 347, flags: OPTIONAL, default: None }, // 819: InferenceSupport.pmids
+    Member { name: Name(9847, 4), ty: 348, flags: OPTIONAL, default: None }, // 820: InferenceSupport.dois
+    Member { name: Name(10118, 8), ty: 354, flags: OPTIONAL, default: None }, // 821: EvidenceBasis.programs
     Member { name: Name(10126, 10), ty: 21, flags: OPTIONAL, default: None }, // 822: EvidenceBasis.accessions
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 823: Program-id.name
     Member { name: Name(384, 7), ty: 5, flags: OPTIONAL, default: None }, // 824: Program-id.version
-    Member { name: Name(1911, 3), ty: 63, flags: 0, default: None }, // 825: Delta-seq.loc
-    Member { name: Name(9492, 7), ty: 309, flags: 0, default: None }, // 826: Delta-seq.literal
-    Member { name: Name(10172, 8), ty: 358, flags: OPTIONAL, default: None }, // 827: Seq-hist.assembly
-    Member { name: Name(10180, 8), ty: 359, flags: OPTIONAL | REF, default: None }, // 828: Seq-hist.replaces
-    Member { name: Name(10188, 11), ty: 359, flags: OPTIONAL | REF, default: None }, // 829: Seq-hist.replaced-by
-    Member { name: Name(10199, 7), ty: 360, flags: OPTIONAL | REF, default: None }, // 830: Seq-hist.deleted
+    Member { name: Name(1911, 3), ty: 64, flags: 0, default: None }, // 825: Delta-seq.loc
+    Member { name: Name(9492, 7), ty: 311, flags: 0, default: None }, // 826: Delta-seq.literal
+    Member { name: Name(10172, 8), ty: 360, flags: OPTIONAL, default: None }, // 827: Seq-hist.assembly
+    Member { name: Name(10180, 8), ty: 361, flags: OPTIONAL | REF, default: None }, // 828: Seq-hist.replaces
+    Member { name: Name(10188, 11), ty: 361, flags: OPTIONAL | REF, default: None }, // 829: Seq-hist.replaced-by
+    Member { name: Name(10199, 7), ty: 362, flags: OPTIONAL | REF, default: None }, // 830: Seq-hist.deleted
     Member { name: Name(2943, 4), ty: 19, flags: OPTIONAL | REF, default: None }, // 831: Seq-hist-rec.date
     Member { name: Name(1834, 3), ty: 21, flags: 0, default: None }, // 832: Seq-hist-rec.ids
     Member { name: Name(2576, 4), ty: 2, flags: 0, default: None }, // 833: Seq-hist.deleted.bool
     Member { name: Name(2943, 4), ty: 19, flags: 0, default: None }, // 834: Seq-hist.deleted.date
-    Member { name: Name(155, 2), ty: 364, flags: OPTIONAL, default: None }, // 835: Seq-annot.id
-    Member { name: Name(352, 2), ty: 365, flags: OPTIONAL, default: None }, // 836: Seq-annot.db
+    Member { name: Name(155, 2), ty: 366, flags: OPTIONAL, default: None }, // 835: Seq-annot.id
+    Member { name: Name(352, 2), ty: 367, flags: OPTIONAL, default: None }, // 836: Seq-annot.db
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 837: Seq-annot.name
-    Member { name: Name(6320, 4), ty: 366, flags: OPTIONAL | REF, default: None }, // 838: Seq-annot.desc
-    Member { name: Name(2557, 4), ty: 394, flags: REF, default: None }, // 839: Seq-annot.data
+    Member { name: Name(6320, 4), ty: 368, flags: OPTIONAL | REF, default: None }, // 838: Seq-annot.desc
+    Member { name: Name(2557, 4), ty: 396, flags: REF, default: None }, // 839: Seq-annot.data
     Member { name: Name(236, 5), ty: 3, flags: 0, default: None }, // 840: Annot-id.local
     Member { name: Name(10235, 4), ty: 16, flags: 0, default: None }, // 841: Annot-id.ncbi
     Member { name: Name(291, 7), ty: 15, flags: 0, default: None }, // 842: Annot-id.general
-    Member { name: Name(286, 5), ty: 363, flags: 0, default: None }, // 843: Annot-id.other
+    Member { name: Name(286, 5), ty: 365, flags: 0, default: None }, // 843: Annot-id.other
     Member { name: Name(371, 4), ty: 5, flags: OPTIONAL, default: None }, // 844: Textannot-id.name
     Member { name: Name(375, 9), ty: 5, flags: OPTIONAL, default: None }, // 845: Textannot-id.accession
     Member { name: Name(354, 7), ty: 5, flags: OPTIONAL, default: None }, // 846: Textannot-id.release
@@ -4311,121 +4316,121 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 848: Annotdesc.name
     Member { name: Name(593, 5), ty: 5, flags: 0, default: None }, // 849: Annotdesc.title
     Member { name: Name(601, 7), ty: 5, flags: 0, default: None }, // 850: Annotdesc.comment
-    Member { name: Name(617, 3), ty: 114, flags: 0, default: None }, // 851: Annotdesc.pub
-    Member { name: Name(626, 4), ty: 91, flags: 0, default: None }, // 852: Annotdesc.user
+    Member { name: Name(617, 3), ty: 116, flags: 0, default: None }, // 851: Annotdesc.pub
+    Member { name: Name(626, 4), ty: 92, flags: 0, default: None }, // 852: Annotdesc.user
     Member { name: Name(638, 11), ty: 19, flags: 0, default: None }, // 853: Annotdesc.create-date
     Member { name: Name(649, 11), ty: 19, flags: 0, default: None }, // 854: Annotdesc.update-date
     Member { name: Name(10276, 3), ty: 9, flags: 0, default: None }, // 855: Annotdesc.src
-    Member { name: Name(10279, 5), ty: 368, flags: 0, default: None }, // 856: Annotdesc.align
-    Member { name: Name(620, 6), ty: 63, flags: 0, default: None }, // 857: Annotdesc.region
-    Member { name: Name(10293, 10), ty: 369, flags: 0, default: None }, // 858: Align-def.align-type
+    Member { name: Name(10279, 5), ty: 370, flags: 0, default: None }, // 856: Annotdesc.align
+    Member { name: Name(620, 6), ty: 64, flags: 0, default: None }, // 857: Annotdesc.region
+    Member { name: Name(10293, 10), ty: 371, flags: 0, default: None }, // 858: Align-def.align-type
     Member { name: Name(1834, 3), ty: 21, flags: OPTIONAL, default: None }, // 859: Align-def.ids
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 860: Seq-graph.title
     Member { name: Name(601, 7), ty: 5, flags: OPTIONAL, default: None }, // 861: Seq-graph.comment
-    Member { name: Name(1911, 3), ty: 63, flags: REF, default: None }, // 862: Seq-graph.loc
+    Member { name: Name(1911, 3), ty: 64, flags: REF, default: None }, // 862: Seq-graph.loc
     Member { name: Name(10329, 7), ty: 5, flags: OPTIONAL, default: None }, // 863: Seq-graph.title-x
     Member { name: Name(10336, 7), ty: 5, flags: OPTIONAL, default: None }, // 864: Seq-graph.title-y
     Member { name: Name(10343, 4), ty: 44, flags: OPTIONAL, default: None }, // 865: Seq-graph.comp
     Member { name: Name(2144, 1), ty: 50, flags: OPTIONAL, default: None }, // 866: Seq-graph.a
     Member { name: Name(2145, 1), ty: 50, flags: OPTIONAL, default: None }, // 867: Seq-graph.b
     Member { name: Name(10347, 6), ty: 44, flags: 0, default: None }, // 868: Seq-graph.numval
-    Member { name: Name(10353, 5), ty: 375, flags: REF, default: None }, // 869: Seq-graph.graph
+    Member { name: Name(10353, 5), ty: 377, flags: REF, default: None }, // 869: Seq-graph.graph
     Member { name: Name(2039, 3), ty: 50, flags: 0, default: None }, // 870: Real-graph.max
     Member { name: Name(2042, 3), ty: 50, flags: 0, default: None }, // 871: Real-graph.min
     Member { name: Name(10368, 4), ty: 50, flags: 0, default: None }, // 872: Real-graph.axis
-    Member { name: Name(10372, 6), ty: 95, flags: 0, default: None }, // 873: Real-graph.values
+    Member { name: Name(10372, 6), ty: 97, flags: 0, default: None }, // 873: Real-graph.values
     Member { name: Name(2039, 3), ty: 4, flags: 0, default: None }, // 874: Int-graph.max
     Member { name: Name(2042, 3), ty: 4, flags: 0, default: None }, // 875: Int-graph.min
     Member { name: Name(10368, 4), ty: 4, flags: 0, default: None }, // 876: Int-graph.axis
-    Member { name: Name(10372, 6), ty: 60, flags: 0, default: None }, // 877: Int-graph.values
+    Member { name: Name(10372, 6), ty: 96, flags: 0, default: None }, // 877: Int-graph.values
     Member { name: Name(2039, 3), ty: 4, flags: 0, default: None }, // 878: Byte-graph.max
     Member { name: Name(2042, 3), ty: 4, flags: 0, default: None }, // 879: Byte-graph.min
     Member { name: Name(10368, 4), ty: 4, flags: 0, default: None }, // 880: Byte-graph.axis
-    Member { name: Name(10372, 6), ty: 80, flags: 0, default: None }, // 881: Byte-graph.values
-    Member { name: Name(1676, 4), ty: 372, flags: 0, default: None }, // 882: Seq-graph.graph.real
-    Member { name: Name(1820, 3), ty: 373, flags: 0, default: None }, // 883: Seq-graph.graph.int
-    Member { name: Name(10397, 4), ty: 374, flags: 0, default: None }, // 884: Seq-graph.graph.byte
+    Member { name: Name(10372, 6), ty: 81, flags: 0, default: None }, // 881: Byte-graph.values
+    Member { name: Name(1676, 4), ty: 374, flags: 0, default: None }, // 882: Seq-graph.graph.real
+    Member { name: Name(1820, 3), ty: 375, flags: 0, default: None }, // 883: Seq-graph.graph.int
+    Member { name: Name(10397, 4), ty: 376, flags: 0, default: None }, // 884: Seq-graph.graph.byte
     Member { name: Name(10423, 9), ty: 4, flags: 0, default: None }, // 885: Seq-table.feat-type
     Member { name: Name(10432, 12), ty: 4, flags: OPTIONAL, default: None }, // 886: Seq-table.feat-subtype
     Member { name: Name(10444, 8), ty: 4, flags: 0, default: None }, // 887: Seq-table.num-rows
-    Member { name: Name(10452, 7), ty: 393, flags: 0, default: None }, // 888: Seq-table.columns
-    Member { name: Name(10474, 6), ty: 379, flags: REF, default: None }, // 889: SeqTable-column.header
-    Member { name: Name(2557, 4), ty: 381, flags: OPTIONAL | REF, default: None }, // 890: SeqTable-column.data
-    Member { name: Name(2826, 6), ty: 391, flags: OPTIONAL | REF, default: None }, // 891: SeqTable-column.sparse
-    Member { name: Name(10480, 7), ty: 392, flags: OPTIONAL | REF, default: None }, // 892: SeqTable-column.default
-    Member { name: Name(10487, 12), ty: 392, flags: OPTIONAL | REF, default: None }, // 893: SeqTable-column.sparse-other
+    Member { name: Name(10452, 7), ty: 395, flags: 0, default: None }, // 888: Seq-table.columns
+    Member { name: Name(10474, 6), ty: 381, flags: REF, default: None }, // 889: SeqTable-column.header
+    Member { name: Name(2557, 4), ty: 383, flags: OPTIONAL | REF, default: None }, // 890: SeqTable-column.data
+    Member { name: Name(2826, 6), ty: 393, flags: OPTIONAL | REF, default: None }, // 891: SeqTable-column.sparse
+    Member { name: Name(10480, 7), ty: 394, flags: OPTIONAL | REF, default: None }, // 892: SeqTable-column.default
+    Member { name: Name(10487, 12), ty: 394, flags: OPTIONAL | REF, default: None }, // 893: SeqTable-column.sparse-other
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 894: SeqTable-column-info.title
-    Member { name: Name(10519, 8), ty: 380, flags: OPTIONAL, default: None }, // 895: SeqTable-column-info.field-id
+    Member { name: Name(10519, 8), ty: 382, flags: OPTIONAL, default: None }, // 895: SeqTable-column-info.field-id
     Member { name: Name(10527, 10), ty: 5, flags: OPTIONAL, default: None }, // 896: SeqTable-column-info.field-name
-    Member { name: Name(1820, 3), ty: 60, flags: 0, default: None }, // 897: SeqTable-multi-data.int
-    Member { name: Name(1676, 4), ty: 95, flags: 0, default: None }, // 898: SeqTable-multi-data.real
-    Member { name: Name(10838, 6), ty: 94, flags: 0, default: None }, // 899: SeqTable-multi-data.string
-    Member { name: Name(10844, 5), ty: 96, flags: 0, default: None }, // 900: SeqTable-multi-data.bytes
-    Member { name: Name(10849, 13), ty: 382, flags: 0, default: None }, // 901: SeqTable-multi-data.common-string
-    Member { name: Name(10862, 12), ty: 383, flags: 0, default: None }, // 902: SeqTable-multi-data.common-bytes
-    Member { name: Name(10874, 3), ty: 80, flags: 0, default: None }, // 903: SeqTable-multi-data.bit
-    Member { name: Name(1911, 3), ty: 77, flags: 0, default: None }, // 904: SeqTable-multi-data.loc
+    Member { name: Name(1820, 3), ty: 96, flags: 0, default: None }, // 897: SeqTable-multi-data.int
+    Member { name: Name(1676, 4), ty: 97, flags: 0, default: None }, // 898: SeqTable-multi-data.real
+    Member { name: Name(10838, 6), ty: 95, flags: 0, default: None }, // 899: SeqTable-multi-data.string
+    Member { name: Name(10844, 5), ty: 98, flags: 0, default: None }, // 900: SeqTable-multi-data.bytes
+    Member { name: Name(10849, 13), ty: 384, flags: 0, default: None }, // 901: SeqTable-multi-data.common-string
+    Member { name: Name(10862, 12), ty: 385, flags: 0, default: None }, // 902: SeqTable-multi-data.common-bytes
+    Member { name: Name(10874, 3), ty: 81, flags: 0, default: None }, // 903: SeqTable-multi-data.bit
+    Member { name: Name(1911, 3), ty: 78, flags: 0, default: None }, // 904: SeqTable-multi-data.loc
     Member { name: Name(155, 2), ty: 54, flags: 0, default: None }, // 905: SeqTable-multi-data.id
-    Member { name: Name(10877, 8), ty: 384, flags: 0, default: None }, // 906: SeqTable-multi-data.interval
-    Member { name: Name(10885, 9), ty: 381, flags: 0, default: None }, // 907: SeqTable-multi-data.int-delta
-    Member { name: Name(10894, 10), ty: 385, flags: 0, default: None }, // 908: SeqTable-multi-data.int-scaled
-    Member { name: Name(10904, 11), ty: 386, flags: 0, default: None }, // 909: SeqTable-multi-data.real-scaled
-    Member { name: Name(10915, 11), ty: 387, flags: 0, default: None }, // 910: SeqTable-multi-data.bit-bvector
-    Member { name: Name(10926, 4), ty: 80, flags: 0, default: None }, // 911: SeqTable-multi-data.int1
-    Member { name: Name(10930, 4), ty: 389, flags: 0, default: None }, // 912: SeqTable-multi-data.int2
-    Member { name: Name(10934, 4), ty: 390, flags: 0, default: None }, // 913: SeqTable-multi-data.int8
-    Member { name: Name(10956, 7), ty: 94, flags: 0, default: None }, // 914: CommonString-table.strings
-    Member { name: Name(10963, 7), ty: 60, flags: 0, default: None }, // 915: CommonString-table.indexes
-    Member { name: Name(10844, 5), ty: 96, flags: 0, default: None }, // 916: CommonBytes-table.bytes
-    Member { name: Name(10963, 7), ty: 60, flags: 0, default: None }, // 917: CommonBytes-table.indexes
+    Member { name: Name(10877, 8), ty: 386, flags: 0, default: None }, // 906: SeqTable-multi-data.interval
+    Member { name: Name(10885, 9), ty: 383, flags: 0, default: None }, // 907: SeqTable-multi-data.int-delta
+    Member { name: Name(10894, 10), ty: 387, flags: 0, default: None }, // 908: SeqTable-multi-data.int-scaled
+    Member { name: Name(10904, 11), ty: 388, flags: 0, default: None }, // 909: SeqTable-multi-data.real-scaled
+    Member { name: Name(10915, 11), ty: 389, flags: 0, default: None }, // 910: SeqTable-multi-data.bit-bvector
+    Member { name: Name(10926, 4), ty: 81, flags: 0, default: None }, // 911: SeqTable-multi-data.int1
+    Member { name: Name(10930, 4), ty: 391, flags: 0, default: None }, // 912: SeqTable-multi-data.int2
+    Member { name: Name(10934, 4), ty: 392, flags: 0, default: None }, // 913: SeqTable-multi-data.int8
+    Member { name: Name(10956, 7), ty: 95, flags: 0, default: None }, // 914: CommonString-table.strings
+    Member { name: Name(10963, 7), ty: 96, flags: 0, default: None }, // 915: CommonString-table.indexes
+    Member { name: Name(10844, 5), ty: 98, flags: 0, default: None }, // 916: CommonBytes-table.bytes
+    Member { name: Name(10963, 7), ty: 96, flags: 0, default: None }, // 917: CommonBytes-table.indexes
     Member { name: Name(11008, 3), ty: 4, flags: 0, default: None }, // 918: Scaled-int-multi-data.mul
     Member { name: Name(11011, 3), ty: 4, flags: 0, default: None }, // 919: Scaled-int-multi-data.add
-    Member { name: Name(2557, 4), ty: 381, flags: REF, default: None }, // 920: Scaled-int-multi-data.data
+    Member { name: Name(2557, 4), ty: 383, flags: REF, default: None }, // 920: Scaled-int-multi-data.data
     Member { name: Name(2042, 3), ty: 16, flags: OPTIONAL, default: None }, // 921: Scaled-int-multi-data.min
     Member { name: Name(2039, 3), ty: 16, flags: OPTIONAL, default: None }, // 922: Scaled-int-multi-data.max
     Member { name: Name(11008, 3), ty: 50, flags: 0, default: None }, // 923: Scaled-real-multi-data.mul
     Member { name: Name(11011, 3), ty: 50, flags: 0, default: None }, // 924: Scaled-real-multi-data.add
-    Member { name: Name(2557, 4), ty: 381, flags: REF, default: None }, // 925: Scaled-real-multi-data.data
+    Member { name: Name(2557, 4), ty: 383, flags: REF, default: None }, // 925: Scaled-real-multi-data.data
     Member { name: Name(11048, 4), ty: 44, flags: 0, default: None }, // 926: BVector-data.size
-    Member { name: Name(2557, 4), ty: 80, flags: 0, default: None }, // 927: BVector-data.data
+    Member { name: Name(2557, 4), ty: 81, flags: 0, default: None }, // 927: BVector-data.data
     Member { name: Name(10963, 7), ty: 55, flags: 0, default: None }, // 928: SeqTable-sparse-index.indexes
-    Member { name: Name(11073, 7), ty: 80, flags: 0, default: None }, // 929: SeqTable-sparse-index.bit-set
+    Member { name: Name(11073, 7), ty: 81, flags: 0, default: None }, // 929: SeqTable-sparse-index.bit-set
     Member { name: Name(11080, 13), ty: 55, flags: 0, default: None }, // 930: SeqTable-sparse-index.indexes-delta
-    Member { name: Name(11093, 15), ty: 387, flags: 0, default: None }, // 931: SeqTable-sparse-index.bit-set-bvector
+    Member { name: Name(11093, 15), ty: 389, flags: 0, default: None }, // 931: SeqTable-sparse-index.bit-set-bvector
     Member { name: Name(1820, 3), ty: 4, flags: 0, default: None }, // 932: SeqTable-single-data.int
     Member { name: Name(1676, 4), ty: 50, flags: 0, default: None }, // 933: SeqTable-single-data.real
-    Member { name: Name(10838, 6), ty: 93, flags: 0, default: None }, // 934: SeqTable-single-data.string
-    Member { name: Name(10844, 5), ty: 80, flags: 0, default: None }, // 935: SeqTable-single-data.bytes
+    Member { name: Name(10838, 6), ty: 94, flags: 0, default: None }, // 934: SeqTable-single-data.string
+    Member { name: Name(10844, 5), ty: 81, flags: 0, default: None }, // 935: SeqTable-single-data.bytes
     Member { name: Name(10874, 3), ty: 2, flags: 0, default: None }, // 936: SeqTable-single-data.bit
-    Member { name: Name(1911, 3), ty: 63, flags: 0, default: None }, // 937: SeqTable-single-data.loc
+    Member { name: Name(1911, 3), ty: 64, flags: 0, default: None }, // 937: SeqTable-single-data.loc
     Member { name: Name(155, 2), ty: 9, flags: 0, default: None }, // 938: SeqTable-single-data.id
-    Member { name: Name(10877, 8), ty: 65, flags: 0, default: None }, // 939: SeqTable-single-data.interval
+    Member { name: Name(10877, 8), ty: 66, flags: 0, default: None }, // 939: SeqTable-single-data.interval
     Member { name: Name(10934, 4), ty: 16, flags: 0, default: None }, // 940: SeqTable-single-data.int8
-    Member { name: Name(11128, 6), ty: 370, flags: 0, default: None }, // 941: Seq-annot.data.ftable
-    Member { name: Name(10279, 5), ty: 358, flags: 0, default: None }, // 942: Seq-annot.data.align
-    Member { name: Name(10353, 5), ty: 376, flags: 0, default: None }, // 943: Seq-annot.data.graph
+    Member { name: Name(11128, 6), ty: 372, flags: 0, default: None }, // 941: Seq-annot.data.ftable
+    Member { name: Name(10279, 5), ty: 360, flags: 0, default: None }, // 942: Seq-annot.data.align
+    Member { name: Name(10353, 5), ty: 378, flags: 0, default: None }, // 943: Seq-annot.data.graph
     Member { name: Name(1834, 3), ty: 21, flags: 0, default: None }, // 944: Seq-annot.data.ids
-    Member { name: Name(11134, 4), ty: 109, flags: 0, default: None }, // 945: Seq-annot.data.locs
-    Member { name: Name(11138, 9), ty: 377, flags: 0, default: None }, // 946: Seq-annot.data.seq-table
+    Member { name: Name(11134, 4), ty: 111, flags: 0, default: None }, // 945: Seq-annot.data.locs
+    Member { name: Name(11138, 9), ty: 379, flags: 0, default: None }, // 946: Seq-annot.data.seq-table
     Member { name: Name(155, 2), ty: 3, flags: OPTIONAL | REF, default: None }, // 947: Bioseq-set.id
     Member { name: Name(3813, 4), ty: 15, flags: OPTIONAL | REF, default: None }, // 948: Bioseq-set.coll
     Member { name: Name(1242, 5), ty: 4, flags: OPTIONAL, default: None }, // 949: Bioseq-set.level
-    Member { name: Name(1258, 5), ty: 397, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 950: Bioseq-set.class
+    Member { name: Name(1258, 5), ty: 399, flags: DEFAULT, default: Some(Name(1738, 7)) }, // 950: Bioseq-set.class
     Member { name: Name(354, 7), ty: 5, flags: OPTIONAL, default: None }, // 951: Bioseq-set.release
     Member { name: Name(2943, 4), ty: 19, flags: OPTIONAL | REF, default: None }, // 952: Bioseq-set.date
     Member { name: Name(205, 5), ty: 22, flags: OPTIONAL | REF, default: None }, // 953: Bioseq-set.descr
-    Member { name: Name(11157, 7), ty: 398, flags: 0, default: None }, // 954: Bioseq-set.seq-set
-    Member { name: Name(214, 5), ty: 395, flags: OPTIONAL, default: None }, // 955: Bioseq-set.annot
-    Member { name: Name(11334, 14), ty: 60, flags: OPTIONAL, default: None }, // 956: PssmIntermediateData.resFreqsPerPos
-    Member { name: Name(11348, 22), ty: 95, flags: OPTIONAL, default: None }, // 957: PssmIntermediateData.weightedResFreqsPerPos
-    Member { name: Name(11370, 10), ty: 95, flags: 0, default: None }, // 958: PssmIntermediateData.freqRatios
-    Member { name: Name(11380, 18), ty: 95, flags: OPTIONAL, default: None }, // 959: PssmIntermediateData.informationContent
-    Member { name: Name(11398, 20), ty: 95, flags: OPTIONAL, default: None }, // 960: PssmIntermediateData.gaplessColumnWeights
-    Member { name: Name(11418, 5), ty: 95, flags: OPTIONAL, default: None }, // 961: PssmIntermediateData.sigma
-    Member { name: Name(11423, 13), ty: 60, flags: OPTIONAL, default: None }, // 962: PssmIntermediateData.intervalSizes
-    Member { name: Name(11436, 15), ty: 60, flags: OPTIONAL, default: None }, // 963: PssmIntermediateData.numMatchingSeqs
-    Member { name: Name(11451, 13), ty: 95, flags: OPTIONAL, default: None }, // 964: PssmIntermediateData.numIndeptObsr
-    Member { name: Name(1853, 6), ty: 60, flags: 0, default: None }, // 965: PssmFinalData.scores
+    Member { name: Name(11157, 7), ty: 400, flags: 0, default: None }, // 954: Bioseq-set.seq-set
+    Member { name: Name(214, 5), ty: 397, flags: OPTIONAL, default: None }, // 955: Bioseq-set.annot
+    Member { name: Name(11334, 14), ty: 96, flags: OPTIONAL, default: None }, // 956: PssmIntermediateData.resFreqsPerPos
+    Member { name: Name(11348, 22), ty: 97, flags: OPTIONAL, default: None }, // 957: PssmIntermediateData.weightedResFreqsPerPos
+    Member { name: Name(11370, 10), ty: 97, flags: 0, default: None }, // 958: PssmIntermediateData.freqRatios
+    Member { name: Name(11380, 18), ty: 97, flags: OPTIONAL, default: None }, // 959: PssmIntermediateData.informationContent
+    Member { name: Name(11398, 20), ty: 97, flags: OPTIONAL, default: None }, // 960: PssmIntermediateData.gaplessColumnWeights
+    Member { name: Name(11418, 5), ty: 97, flags: OPTIONAL, default: None }, // 961: PssmIntermediateData.sigma
+    Member { name: Name(11423, 13), ty: 96, flags: OPTIONAL, default: None }, // 962: PssmIntermediateData.intervalSizes
+    Member { name: Name(11436, 15), ty: 96, flags: OPTIONAL, default: None }, // 963: PssmIntermediateData.numMatchingSeqs
+    Member { name: Name(11451, 13), ty: 97, flags: OPTIONAL, default: None }, // 964: PssmIntermediateData.numIndeptObsr
+    Member { name: Name(1853, 6), ty: 96, flags: 0, default: None }, // 965: PssmFinalData.scores
     Member { name: Name(11477, 6), ty: 50, flags: 0, default: None }, // 966: PssmFinalData.lambda
     Member { name: Name(11483, 5), ty: 50, flags: 0, default: None }, // 967: PssmFinalData.kappa
     Member { name: Name(11488, 1), ty: 50, flags: 0, default: None }, // 968: PssmFinalData.h
@@ -4435,25 +4440,25 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(11529, 9), ty: 50, flags: OPTIONAL, default: None }, // 972: PssmFinalData.hUngapped
     Member { name: Name(11538, 18), ty: 50, flags: OPTIONAL, default: None }, // 973: PssmFinalData.wordScoreThreshold
     Member { name: Name(11570, 11), ty: 4, flags: OPTIONAL, default: None }, // 974: PssmParameters.pseudocount
-    Member { name: Name(11581, 11), ty: 402, flags: OPTIONAL | REF, default: None }, // 975: PssmParameters.rpsdbparams
-    Member { name: Name(11592, 11), ty: 403, flags: OPTIONAL | REF, default: None }, // 976: PssmParameters.constraints
+    Member { name: Name(11581, 11), ty: 404, flags: OPTIONAL | REF, default: None }, // 975: PssmParameters.rpsdbparams
+    Member { name: Name(11592, 11), ty: 405, flags: OPTIONAL | REF, default: None }, // 976: PssmParameters.constraints
     Member { name: Name(11603, 14), ty: 50, flags: OPTIONAL, default: None }, // 977: PssmParameters.bitScoreThresh
     Member { name: Name(11617, 23), ty: 50, flags: OPTIONAL, default: None }, // 978: PssmParameters.bitScoreReportingThresh
-    Member { name: Name(11640, 14), ty: 411, flags: OPTIONAL | REF, default: None }, // 979: PssmParameters.annotatedSites
+    Member { name: Name(11640, 14), ty: 413, flags: OPTIONAL | REF, default: None }, // 979: PssmParameters.annotatedSites
     Member { name: Name(11675, 10), ty: 5, flags: 0, default: None }, // 980: FormatRpsDbParameters.matrixName
     Member { name: Name(11685, 7), ty: 4, flags: OPTIONAL, default: None }, // 981: FormatRpsDbParameters.gapOpen
     Member { name: Name(11692, 9), ty: 4, flags: OPTIONAL, default: None }, // 982: FormatRpsDbParameters.gapExtend
     Member { name: Name(11708, 7), ty: 4, flags: 0, default: None }, // 983: CoreDef.nblocks
-    Member { name: Name(10303, 6), ty: 408, flags: 0, default: None }, // 984: CoreDef.blocks
-    Member { name: Name(11715, 5), ty: 410, flags: 0, default: None }, // 985: CoreDef.loops
+    Member { name: Name(10303, 6), ty: 410, flags: 0, default: None }, // 984: CoreDef.blocks
+    Member { name: Name(11715, 5), ty: 412, flags: 0, default: None }, // 985: CoreDef.loops
     Member { name: Name(11720, 15), ty: 2, flags: OPTIONAL, default: None }, // 986: CoreDef.isDiscontinuous
-    Member { name: Name(11735, 10), ty: 60, flags: OPTIONAL, default: None }, // 987: CoreDef.insertions
+    Member { name: Name(11735, 10), ty: 96, flags: OPTIONAL, default: None }, // 987: CoreDef.insertions
     Member { name: Name(11754, 5), ty: 4, flags: 0, default: None }, // 988: CoreBlock.start
     Member { name: Name(11759, 4), ty: 4, flags: 0, default: None }, // 989: CoreBlock.stop
     Member { name: Name(11763, 8), ty: 4, flags: OPTIONAL, default: None }, // 990: CoreBlock.minstart
     Member { name: Name(11771, 7), ty: 4, flags: OPTIONAL, default: None }, // 991: CoreBlock.maxstop
-    Member { name: Name(11778, 8), ty: 407, flags: OPTIONAL, default: None }, // 992: CoreBlock.property
-    Member { name: Name(1328, 4), ty: 406, flags: 0, default: None }, // 993: BlockProperty.type
+    Member { name: Name(11778, 8), ty: 409, flags: OPTIONAL, default: None }, // 992: CoreBlock.property
+    Member { name: Name(1328, 4), ty: 408, flags: 0, default: None }, // 993: BlockProperty.type
     Member { name: Name(11799, 8), ty: 4, flags: OPTIONAL, default: None }, // 994: BlockProperty.intvalue
     Member { name: Name(11807, 9), ty: 5, flags: OPTIONAL, default: None }, // 995: BlockProperty.textvalue
     Member { name: Name(11893, 9), ty: 4, flags: DEFAULT, default: Some(Name(2458, 1)) }, // 996: LoopConstraint.minlength
@@ -4466,125 +4471,125 @@ pub(crate) static MEMBERS: [Member; 1130] = [
     Member { name: Name(11973, 5), ty: 5, flags: OPTIONAL, default: None }, // 1003: Site-annot.motif
     Member { name: Name(11978, 8), ty: 4, flags: OPTIONAL, default: None }, // 1004: Site-annot.motifuse
     Member { name: Name(12016, 7), ty: 4, flags: 0, default: None }, // 1005: Blast-db-mask-info.algo-id
-    Member { name: Name(12023, 12), ty: 414, flags: 0, default: None }, // 1006: Blast-db-mask-info.algo-program
+    Member { name: Name(12023, 12), ty: 416, flags: 0, default: None }, // 1006: Blast-db-mask-info.algo-program
     Member { name: Name(12035, 12), ty: 5, flags: 0, default: None }, // 1007: Blast-db-mask-info.algo-options
-    Member { name: Name(12047, 5), ty: 415, flags: REF, default: None }, // 1008: Blast-db-mask-info.masks
-    Member { name: Name(12047, 5), ty: 77, flags: 0, default: None }, // 1009: Blast-mask-list.masks
+    Member { name: Name(12047, 5), ty: 417, flags: REF, default: None }, // 1008: Blast-db-mask-info.masks
+    Member { name: Name(12047, 5), ty: 78, flags: 0, default: None }, // 1009: Blast-mask-list.masks
     Member { name: Name(12103, 4), ty: 2, flags: 0, default: None }, // 1010: Blast-mask-list.more
     Member { name: Name(593, 5), ty: 5, flags: OPTIONAL, default: None }, // 1011: Blast-def-line.title
     Member { name: Name(404, 5), ty: 54, flags: 0, default: None }, // 1012: Blast-def-line.seqid
     Member { name: Name(12139, 5), ty: 4, flags: OPTIONAL, default: None }, // 1013: Blast-def-line.taxid
-    Member { name: Name(12144, 11), ty: 60, flags: OPTIONAL, default: None }, // 1014: Blast-def-line.memberships
-    Member { name: Name(12155, 5), ty: 60, flags: OPTIONAL, default: None }, // 1015: Blast-def-line.links
-    Member { name: Name(12160, 10), ty: 60, flags: OPTIONAL, default: None }, // 1016: Blast-def-line.other-info
-    Member { name: Name(12195, 7), ty: 419, flags: REF, default: None }, // 1017: Blast4-archive.request
-    Member { name: Name(12202, 7), ty: 447, flags: REF, default: None }, // 1018: Blast4-archive.results
-    Member { name: Name(12209, 8), ty: 459, flags: OPTIONAL, default: None }, // 1019: Blast4-archive.messages
+    Member { name: Name(12144, 11), ty: 96, flags: OPTIONAL, default: None }, // 1014: Blast-def-line.memberships
+    Member { name: Name(12155, 5), ty: 96, flags: OPTIONAL, default: None }, // 1015: Blast-def-line.links
+    Member { name: Name(12160, 10), ty: 96, flags: OPTIONAL, default: None }, // 1016: Blast-def-line.other-info
+    Member { name: Name(12195, 7), ty: 421, flags: REF, default: None }, // 1017: Blast4-archive.request
+    Member { name: Name(12202, 7), ty: 449, flags: REF, default: None }, // 1018: Blast4-archive.results
+    Member { name: Name(12209, 8), ty: 461, flags: OPTIONAL, default: None }, // 1019: Blast4-archive.messages
     Member { name: Name(12231, 5), ty: 5, flags: OPTIONAL, default: None }, // 1020: Blast4-request.ident
-    Member { name: Name(12236, 4), ty: 420, flags: REF, default: None }, // 1021: Blast4-request.body
-    Member { name: Name(12259, 13), ty: 421, flags: 0, default: None }, // 1022: Blast4-request-body.finish-params
-    Member { name: Name(12272, 13), ty: 64, flags: 0, default: None }, // 1023: Blast4-request-body.get-databases
-    Member { name: Name(12285, 12), ty: 64, flags: 0, default: None }, // 1024: Blast4-request-body.get-matrices
-    Member { name: Name(12297, 14), ty: 64, flags: 0, default: None }, // 1025: Blast4-request-body.get-parameters
-    Member { name: Name(12311, 13), ty: 64, flags: 0, default: None }, // 1026: Blast4-request-body.get-paramsets
-    Member { name: Name(12324, 12), ty: 64, flags: 0, default: None }, // 1027: Blast4-request-body.get-programs
-    Member { name: Name(12336, 18), ty: 435, flags: 0, default: None }, // 1028: Blast4-request-body.get-search-results
-    Member { name: Name(12354, 13), ty: 436, flags: 0, default: None }, // 1029: Blast4-request-body.get-sequences
-    Member { name: Name(12367, 12), ty: 439, flags: 0, default: None }, // 1030: Blast4-request-body.queue-search
-    Member { name: Name(12379, 16), ty: 442, flags: 0, default: None }, // 1031: Blast4-request-body.get-request-info
-    Member { name: Name(12395, 18), ty: 443, flags: 0, default: None }, // 1032: Blast4-request-body.get-sequence-parts
-    Member { name: Name(12413, 23), ty: 64, flags: 0, default: None }, // 1033: Blast4-request-body.get-windowmasked-taxids
-    Member { name: Name(12436, 17), ty: 444, flags: 0, default: None }, // 1034: Blast4-request-body.get-protocol-info
-    Member { name: Name(12453, 15), ty: 445, flags: 0, default: None }, // 1035: Blast4-request-body.get-search-info
-    Member { name: Name(12468, 16), ty: 446, flags: 0, default: None }, // 1036: Blast4-request-body.get-databases-ex
+    Member { name: Name(12236, 4), ty: 422, flags: REF, default: None }, // 1021: Blast4-request.body
+    Member { name: Name(12259, 13), ty: 423, flags: 0, default: None }, // 1022: Blast4-request-body.finish-params
+    Member { name: Name(12272, 13), ty: 65, flags: 0, default: None }, // 1023: Blast4-request-body.get-databases
+    Member { name: Name(12285, 12), ty: 65, flags: 0, default: None }, // 1024: Blast4-request-body.get-matrices
+    Member { name: Name(12297, 14), ty: 65, flags: 0, default: None }, // 1025: Blast4-request-body.get-parameters
+    Member { name: Name(12311, 13), ty: 65, flags: 0, default: None }, // 1026: Blast4-request-body.get-paramsets
+    Member { name: Name(12324, 12), ty: 65, flags: 0, default: None }, // 1027: Blast4-request-body.get-programs
+    Member { name: Name(12336, 18), ty: 437, flags: 0, default: None }, // 1028: Blast4-request-body.get-search-results
+    Member { name: Name(12354, 13), ty: 438, flags: 0, default: None }, // 1029: Blast4-request-body.get-sequences
+    Member { name: Name(12367, 12), ty: 441, flags: 0, default: None }, // 1030: Blast4-request-body.queue-search
+    Member { name: Name(12379, 16), ty: 444, flags: 0, default: None }, // 1031: Blast4-request-body.get-request-info
+    Member { name: Name(12395, 18), ty: 445, flags: 0, default: None }, // 1032: Blast4-request-body.get-sequence-parts
+    Member { name: Name(12413, 23), ty: 65, flags: 0, default: None }, // 1033: Blast4-request-body.get-windowmasked-taxids
+    Member { name: Name(12436, 17), ty: 446, flags: 0, default: None }, // 1034: Blast4-request-body.get-protocol-info
+    Member { name: Name(12453, 15), ty: 447, flags: 0, default: None }, // 1035: Blast4-request-body.get-search-info
+    Member { name: Name(12468, 16), ty: 448, flags: 0, default: None }, // 1036: Blast4-request-body.get-databases-ex
     Member { name: Name(12512, 7), ty: 5, flags: 0, default: None }, // 1037: Blast4-finish-params-request.program
     Member { name: Name(12519, 7), ty: 5, flags: 0, default: None }, // 1038: Blast4-finish-params-request.service
     Member { name: Name(12526, 8), ty: 5, flags: OPTIONAL, default: None }, // 1039: Blast4-finish-params-request.paramset
-    Member { name: Name(35, 6), ty: 422, flags: OPTIONAL | REF, default: None }, // 1040: Blast4-finish-params-request.params
+    Member { name: Name(35, 6), ty: 424, flags: OPTIONAL | REF, default: None }, // 1040: Blast4-finish-params-request.params
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 1041: Blast4-parameter.name
-    Member { name: Name(1815, 5), ty: 424, flags: REF, default: None }, // 1042: Blast4-parameter.value
+    Member { name: Name(1815, 5), ty: 426, flags: REF, default: None }, // 1042: Blast4-parameter.value
     Member { name: Name(12579, 11), ty: 16, flags: 0, default: None }, // 1043: Blast4-value.big-integer
     Member { name: Name(12590, 6), ty: 8, flags: 0, default: None }, // 1044: Blast4-value.bioseq
     Member { name: Name(12596, 7), ty: 2, flags: 0, default: None }, // 1045: Blast4-value.boolean
-    Member { name: Name(12603, 6), ty: 425, flags: 0, default: None }, // 1046: Blast4-value.cutoff
+    Member { name: Name(12603, 6), ty: 427, flags: 0, default: None }, // 1046: Blast4-value.cutoff
     Member { name: Name(12609, 7), ty: 4, flags: 0, default: None }, // 1047: Blast4-value.integer
     Member { name: Name(12616, 6), ty: 0, flags: 0, default: None }, // 1048: Blast4-value.matrix
     Member { name: Name(1676, 4), ty: 50, flags: 0, default: None }, // 1049: Blast4-value.real
     Member { name: Name(12622, 9), ty: 47, flags: 0, default: None }, // 1050: Blast4-value.seq-align
     Member { name: Name(12631, 6), ty: 9, flags: 0, default: None }, // 1051: Blast4-value.seq-id
-    Member { name: Name(12637, 7), ty: 63, flags: 0, default: None }, // 1052: Blast4-value.seq-loc
-    Member { name: Name(12644, 11), ty: 426, flags: 0, default: None }, // 1053: Blast4-value.strand-type
+    Member { name: Name(12637, 7), ty: 64, flags: 0, default: None }, // 1052: Blast4-value.seq-loc
+    Member { name: Name(12644, 11), ty: 428, flags: 0, default: None }, // 1053: Blast4-value.strand-type
     Member { name: Name(10838, 6), ty: 5, flags: 0, default: None }, // 1054: Blast4-value.string
-    Member { name: Name(12655, 16), ty: 390, flags: 0, default: None }, // 1055: Blast4-value.big-integer-list
-    Member { name: Name(12671, 11), ty: 427, flags: 0, default: None }, // 1056: Blast4-value.bioseq-list
-    Member { name: Name(12682, 12), ty: 428, flags: 0, default: None }, // 1057: Blast4-value.boolean-list
-    Member { name: Name(12694, 11), ty: 429, flags: 0, default: None }, // 1058: Blast4-value.cutoff-list
-    Member { name: Name(12705, 12), ty: 60, flags: 0, default: None }, // 1059: Blast4-value.integer-list
-    Member { name: Name(12717, 11), ty: 430, flags: 0, default: None }, // 1060: Blast4-value.matrix-list
-    Member { name: Name(12728, 9), ty: 95, flags: 0, default: None }, // 1061: Blast4-value.real-list
-    Member { name: Name(12737, 14), ty: 431, flags: 0, default: None }, // 1062: Blast4-value.seq-align-list
+    Member { name: Name(12655, 16), ty: 392, flags: 0, default: None }, // 1055: Blast4-value.big-integer-list
+    Member { name: Name(12671, 11), ty: 429, flags: 0, default: None }, // 1056: Blast4-value.bioseq-list
+    Member { name: Name(12682, 12), ty: 430, flags: 0, default: None }, // 1057: Blast4-value.boolean-list
+    Member { name: Name(12694, 11), ty: 431, flags: 0, default: None }, // 1058: Blast4-value.cutoff-list
+    Member { name: Name(12705, 12), ty: 96, flags: 0, default: None }, // 1059: Blast4-value.integer-list
+    Member { name: Name(12717, 11), ty: 432, flags: 0, default: None }, // 1060: Blast4-value.matrix-list
+    Member { name: Name(12728, 9), ty: 97, flags: 0, default: None }, // 1061: Blast4-value.real-list
+    Member { name: Name(12737, 14), ty: 433, flags: 0, default: None }, // 1062: Blast4-value.seq-align-list
     Member { name: Name(12751, 11), ty: 54, flags: 0, default: None }, // 1063: Blast4-value.seq-id-list
-    Member { name: Name(12762, 12), ty: 77, flags: 0, default: None }, // 1064: Blast4-value.seq-loc-list
-    Member { name: Name(12774, 16), ty: 432, flags: 0, default: None }, // 1065: Blast4-value.strand-type-list
+    Member { name: Name(12762, 12), ty: 78, flags: 0, default: None }, // 1064: Blast4-value.seq-loc-list
+    Member { name: Name(12774, 16), ty: 434, flags: 0, default: None }, // 1065: Blast4-value.strand-type-list
     Member { name: Name(12790, 11), ty: 6, flags: 0, default: None }, // 1066: Blast4-value.string-list
-    Member { name: Name(12801, 10), ty: 396, flags: 0, default: None }, // 1067: Blast4-value.bioseq-set
-    Member { name: Name(12811, 13), ty: 81, flags: 0, default: None }, // 1068: Blast4-value.seq-align-set
-    Member { name: Name(12824, 10), ty: 433, flags: 0, default: None }, // 1069: Blast4-value.query-mask
+    Member { name: Name(12801, 10), ty: 398, flags: 0, default: None }, // 1067: Blast4-value.bioseq-set
+    Member { name: Name(12811, 13), ty: 82, flags: 0, default: None }, // 1068: Blast4-value.seq-align-set
+    Member { name: Name(12824, 10), ty: 435, flags: 0, default: None }, // 1069: Blast4-value.query-mask
     Member { name: Name(12847, 7), ty: 50, flags: 0, default: None }, // 1070: Blast4-cutoff.e-value
     Member { name: Name(12854, 9), ty: 4, flags: 0, default: None }, // 1071: Blast4-cutoff.raw-score
-    Member { name: Name(12932, 9), ty: 77, flags: 0, default: None }, // 1072: Blast4-mask.locations
-    Member { name: Name(2459, 5), ty: 434, flags: 0, default: None }, // 1073: Blast4-mask.frame
+    Member { name: Name(12932, 9), ty: 78, flags: 0, default: None }, // 1072: Blast4-mask.locations
+    Member { name: Name(2459, 5), ty: 436, flags: 0, default: None }, // 1073: Blast4-mask.frame
     Member { name: Name(13030, 10), ty: 5, flags: 0, default: None }, // 1074: Blast4-get-search-results-request.request-id
     Member { name: Name(13040, 12), ty: 4, flags: OPTIONAL, default: None }, // 1075: Blast4-get-search-results-request.result-types
-    Member { name: Name(13080, 8), ty: 437, flags: REF, default: None }, // 1076: Blast4-get-sequences-request.database
+    Member { name: Name(13080, 8), ty: 439, flags: REF, default: None }, // 1076: Blast4-get-sequences-request.database
     Member { name: Name(13088, 7), ty: 54, flags: 0, default: None }, // 1077: Blast4-get-sequences-request.seq-ids
     Member { name: Name(13095, 13), ty: 2, flags: DEFAULT, default: Some(Name(94, 5)) }, // 1078: Blast4-get-sequences-request.skip-seq-data
     Member { name: Name(13108, 11), ty: 2, flags: OPTIONAL, default: None }, // 1079: Blast4-get-sequences-request.target-only
     Member { name: Name(371, 4), ty: 5, flags: 0, default: None }, // 1080: Blast4-database.name
-    Member { name: Name(1328, 4), ty: 438, flags: 0, default: None }, // 1081: Blast4-database.type
+    Member { name: Name(1328, 4), ty: 440, flags: 0, default: None }, // 1081: Blast4-database.type
     Member { name: Name(12512, 7), ty: 5, flags: 0, default: None }, // 1082: Blast4-queue-search-request.program
     Member { name: Name(12519, 7), ty: 5, flags: 0, default: None }, // 1083: Blast4-queue-search-request.service
-    Member { name: Name(13190, 7), ty: 440, flags: REF, default: None }, // 1084: Blast4-queue-search-request.queries
-    Member { name: Name(13197, 7), ty: 441, flags: REF, default: None }, // 1085: Blast4-queue-search-request.subject
+    Member { name: Name(13190, 7), ty: 442, flags: REF, default: None }, // 1084: Blast4-queue-search-request.queries
+    Member { name: Name(13197, 7), ty: 443, flags: REF, default: None }, // 1085: Blast4-queue-search-request.subject
     Member { name: Name(12526, 8), ty: 5, flags: OPTIONAL, default: None }, // 1086: Blast4-queue-search-request.paramset
-    Member { name: Name(13204, 17), ty: 422, flags: OPTIONAL | REF, default: None }, // 1087: Blast4-queue-search-request.algorithm-options
-    Member { name: Name(13221, 15), ty: 422, flags: OPTIONAL | REF, default: None }, // 1088: Blast4-queue-search-request.program-options
-    Member { name: Name(13236, 14), ty: 422, flags: OPTIONAL | REF, default: None }, // 1089: Blast4-queue-search-request.format-options
+    Member { name: Name(13204, 17), ty: 424, flags: OPTIONAL | REF, default: None }, // 1087: Blast4-queue-search-request.algorithm-options
+    Member { name: Name(13221, 15), ty: 424, flags: OPTIONAL | REF, default: None }, // 1088: Blast4-queue-search-request.program-options
+    Member { name: Name(13236, 14), ty: 424, flags: OPTIONAL | REF, default: None }, // 1089: Blast4-queue-search-request.format-options
     Member { name: Name(31, 4), ty: 0, flags: 0, default: None }, // 1090: Blast4-queries.pssm
-    Member { name: Name(12762, 12), ty: 77, flags: 0, default: None }, // 1091: Blast4-queries.seq-loc-list
-    Member { name: Name(12801, 10), ty: 396, flags: 0, default: None }, // 1092: Blast4-queries.bioseq-set
+    Member { name: Name(12762, 12), ty: 78, flags: 0, default: None }, // 1091: Blast4-queries.seq-loc-list
+    Member { name: Name(12801, 10), ty: 398, flags: 0, default: None }, // 1092: Blast4-queries.bioseq-set
     Member { name: Name(13080, 8), ty: 5, flags: 0, default: None }, // 1093: Blast4-subject.database
-    Member { name: Name(13278, 9), ty: 427, flags: 0, default: None }, // 1094: Blast4-subject.sequences
-    Member { name: Name(12762, 12), ty: 77, flags: 0, default: None }, // 1095: Blast4-subject.seq-loc-list
+    Member { name: Name(13278, 9), ty: 429, flags: 0, default: None }, // 1094: Blast4-subject.sequences
+    Member { name: Name(12762, 12), ty: 78, flags: 0, default: None }, // 1095: Blast4-subject.seq-loc-list
     Member { name: Name(13030, 10), ty: 5, flags: 0, default: None }, // 1096: Blast4-get-request-info-request.request-id
-    Member { name: Name(13080, 8), ty: 437, flags: REF, default: None }, // 1097: Blast4-get-seq-parts-request.database
-    Member { name: Name(13346, 13), ty: 384, flags: 0, default: None }, // 1098: Blast4-get-seq-parts-request.seq-locations
+    Member { name: Name(13080, 8), ty: 439, flags: REF, default: None }, // 1097: Blast4-get-seq-parts-request.database
+    Member { name: Name(13346, 13), ty: 386, flags: 0, default: None }, // 1098: Blast4-get-seq-parts-request.seq-locations
     Member { name: Name(13030, 10), ty: 5, flags: 0, default: None }, // 1099: Blast4-get-search-info-request.request-id
-    Member { name: Name(13421, 4), ty: 422, flags: OPTIONAL | REF, default: None }, // 1100: Blast4-get-search-info-request.info
-    Member { name: Name(35, 6), ty: 422, flags: OPTIONAL | REF, default: None }, // 1101: Blast4-get-databases-ex-request.params
-    Member { name: Name(13487, 10), ty: 81, flags: OPTIONAL | REF, default: None }, // 1102: Blast4-get-search-results-reply.alignments
-    Member { name: Name(13497, 14), ty: 448, flags: OPTIONAL | REF, default: None }, // 1103: Blast4-get-search-results-reply.phi-alignments
-    Member { name: Name(12047, 5), ty: 449, flags: OPTIONAL, default: None }, // 1104: Blast4-get-search-results-reply.masks
-    Member { name: Name(13511, 9), ty: 451, flags: OPTIONAL, default: None }, // 1105: Blast4-get-search-results-reply.ka-blocks
+    Member { name: Name(13421, 4), ty: 424, flags: OPTIONAL | REF, default: None }, // 1100: Blast4-get-search-info-request.info
+    Member { name: Name(35, 6), ty: 424, flags: OPTIONAL | REF, default: None }, // 1101: Blast4-get-databases-ex-request.params
+    Member { name: Name(13487, 10), ty: 82, flags: OPTIONAL | REF, default: None }, // 1102: Blast4-get-search-results-reply.alignments
+    Member { name: Name(13497, 14), ty: 450, flags: OPTIONAL | REF, default: None }, // 1103: Blast4-get-search-results-reply.phi-alignments
+    Member { name: Name(12047, 5), ty: 451, flags: OPTIONAL, default: None }, // 1104: Blast4-get-search-results-reply.masks
+    Member { name: Name(13511, 9), ty: 453, flags: OPTIONAL, default: None }, // 1105: Blast4-get-search-results-reply.ka-blocks
     Member { name: Name(13520, 12), ty: 6, flags: OPTIONAL, default: None }, // 1106: Blast4-get-search-results-reply.search-stats
     Member { name: Name(31, 4), ty: 0, flags: OPTIONAL | REF, default: None }, // 1107: Blast4-get-search-results-reply.pssm
-    Member { name: Name(13532, 14), ty: 452, flags: OPTIONAL | REF, default: None }, // 1108: Blast4-get-search-results-reply.simple-results
+    Member { name: Name(13532, 14), ty: 454, flags: OPTIONAL | REF, default: None }, // 1108: Blast4-get-search-results-reply.simple-results
     Member { name: Name(13567, 14), ty: 4, flags: 0, default: None }, // 1109: Blast4-phi-alignments.num-alignments
-    Member { name: Name(13581, 8), ty: 77, flags: 0, default: None }, // 1110: Blast4-phi-alignments.seq-locs
+    Member { name: Name(13581, 8), ty: 78, flags: 0, default: None }, // 1110: Blast4-phi-alignments.seq-locs
     Member { name: Name(11477, 6), ty: 50, flags: 0, default: None }, // 1111: Blast4-ka-block.lambda
     Member { name: Name(13604, 1), ty: 50, flags: 0, default: None }, // 1112: Blast4-ka-block.k
     Member { name: Name(11488, 1), ty: 50, flags: 0, default: None }, // 1113: Blast4-ka-block.h
     Member { name: Name(13605, 6), ty: 2, flags: 0, default: None }, // 1114: Blast4-ka-block.gapped
-    Member { name: Name(13632, 14), ty: 457, flags: 0, default: None }, // 1115: Blast4-simple-results.all-alignments
+    Member { name: Name(13632, 14), ty: 459, flags: 0, default: None }, // 1115: Blast4-simple-results.all-alignments
     Member { name: Name(13673, 8), ty: 5, flags: 0, default: None }, // 1116: Blast4-alignments-for-query.query-id
-    Member { name: Name(13487, 10), ty: 456, flags: 0, default: None }, // 1117: Blast4-alignments-for-query.alignments
+    Member { name: Name(13487, 10), ty: 458, flags: 0, default: None }, // 1117: Blast4-alignments-for-query.alignments
     Member { name: Name(13704, 10), ty: 5, flags: 0, default: None }, // 1118: Blast4-simple-alignment.subject-id
     Member { name: Name(12847, 7), ty: 50, flags: 0, default: None }, // 1119: Blast4-simple-alignment.e-value
     Member { name: Name(13714, 9), ty: 50, flags: 0, default: None }, // 1120: Blast4-simple-alignment.bit-score
     Member { name: Name(13723, 14), ty: 4, flags: OPTIONAL, default: None }, // 1121: Blast4-simple-alignment.num-identities
     Member { name: Name(13737, 10), ty: 4, flags: OPTIONAL, default: None }, // 1122: Blast4-simple-alignment.num-indels
-    Member { name: Name(13747, 16), ty: 455, flags: REF, default: None }, // 1123: Blast4-simple-alignment.full-query-range
-    Member { name: Name(13763, 18), ty: 455, flags: REF, default: None }, // 1124: Blast4-simple-alignment.full-subject-range
+    Member { name: Name(13747, 16), ty: 457, flags: REF, default: None }, // 1123: Blast4-simple-alignment.full-query-range
+    Member { name: Name(13763, 18), ty: 457, flags: REF, default: None }, // 1124: Blast4-simple-alignment.full-subject-range
     Member { name: Name(11754, 5), ty: 4, flags: OPTIONAL, default: None }, // 1125: Blast4-range.start
     Member { name: Name(7537, 3), ty: 4, flags: OPTIONAL, default: None }, // 1126: Blast4-range.end
     Member { name: Name(1992, 6), ty: 4, flags: OPTIONAL, default: None }, // 1127: Blast4-range.strand

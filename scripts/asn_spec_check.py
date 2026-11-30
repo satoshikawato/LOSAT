@@ -11,8 +11,9 @@ The companion of `asn_spec_gen.py` (a maintainer tool; LOSAT's build runs neithe
   3. every value list (ENUMERATED and INTEGER with named values) against its
      `BEGIN_NAMED_ENUM_*INFO` block: the names and numbers in order, and whether it is an INTEGER;
   4. the C++ storage of every INTEGER member and list element against the `typedef` of the
-     generated `*_.hpp` (`TSeqPos` Uint4, `int` Int4, `Int8`/`TGi`/`TEntrezId` Int8, ...), and of
-     every named INTEGER against its `BEGIN_ALIAS_INFO` (`PubMedId` Int8);
+     generated `*_.hpp` (`TSeqPos` Uint4, `int` Int4, `Int8`/`TGi`/`TEntrezId` Int8, ...; a
+     widening of the generator's `WIDENED` against the storage it widens), and of every named
+     INTEGER against its `BEGIN_ALIAS_INFO` (`PubMedId` Int8);
   5. no class of the table is read in random order (`SetRandomOrder` with true) and all are
      `DataSpec` of `EDataSpec::eASN` where the block names a data spec;
   6. the kind of every member's and variant's value (VisibleString, UTF8String, StringStore,
@@ -337,7 +338,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                     element = table.entries[target.element]
                     if element.kind == "Integer" and not element.name:
                         got = {CXX_STORAGE.get(x, x) for x in (element_cxx(t) for t in cxx) if x}
-                        if got and got != {element.storage}:
+                        # LOSAT's widenings: NCBI's storage is the one widened.
+                        ncbi, losat = gen.WIDENED.get((owner, f"{spec.name}.E"),
+                                                      (element.storage, element.storage))
+                        if got and (got != {ncbi} or element.storage != losat):
                             problems.append(f"{key}.{spec.name}.E: storage {element.storage}, NCBI {sorted(cxx)}")
                         checked["storage"] += 1 if got else 0
         elif e.kind == "List" and e.name:

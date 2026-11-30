@@ -1504,3 +1504,53 @@ fn a_strategy_request_needs_no_ident() {
         other => panic!("{other:?}"),
     }
 }
+
+/// A Dense-seg start of 2^31 or more, a subject's of 2^31 letters or more (line RG-D2 item ls):
+/// LOSAT's archive holds its true INTEGER (Owner 2026-11-30 Q-LS-OUT=A), which the archive reader
+/// reads (`Storage::Position`), the alignment reader takes and the writer writes back as read.
+/// The same Dense-seg in a document other than a BLAST archive overflows NCBI's `TSignedSeqPos`,
+/// as NCBI's reader does.
+#[test]
+fn a_dense_seg_start_past_int4_is_read_from_an_archive() {
+    use crate::report::serial::seqalign_read::read_set;
+    let text = String::from_utf8(fixture("blastn_multi.asn")).expect("a text fixture");
+    let starts =
+        |start: i64| format!("starts {{\n            0,\n            {start}\n          }}");
+    assert!(text.contains(&starts(50)));
+    for start in [
+        i64::from(i32::MAX),
+        1 << 31,
+        (1 << 32) - 1,
+        1 << 32,
+        (1 << 33) + 5,
+    ] {
+        let edited = text.replacen(&starts(50), &starts(start), 1);
+        let (read, error) = archives(edited.as_bytes());
+        assert_eq!(error, None, "{start}");
+        let aligns = search_of(&read[0]).results.alignments();
+        let ds = read_set(&aligns[..1], false)[0]
+            .pair_dense_seg()
+            .unwrap_or_else(|stop| panic!("{start}: {stop:?}"));
+        assert_eq!(ds.starts, [0, start], "{start}");
+        let mut stream = text_stream(edited.as_bytes(), b"", Names::BLAST_ARCHIVE);
+        let mut out = Vec::new();
+        while !stream.end_of_data() {
+            let (value, posts) = stream.read_object(named::BLAST4_ARCHIVE);
+            assert!(posts.is_empty(), "{posts:?}");
+            let mut enc = AsnTextEncoder::new(&mut out);
+            write_document(&mut enc, named::BLAST4_ARCHIVE, &value.expect("an archive"));
+            assert_eq!(enc.error(), None);
+        }
+        assert!(out == edited.as_bytes(), "{start}: written back as read");
+    }
+    let align = |start: i64| {
+        format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ numseg 1, ids {{ local str \
+             \"q\", local str \"s\" }}, starts {{ 0, {start} }}, lens {{ 5 }} }} }}"
+        )
+    };
+    let read = |start: i64| read_document(align(start).as_bytes(), named::SEQ_ALIGN, Names::TEST).0;
+    assert!(read(i64::from(i32::MAX)).is_ok());
+    let overflow = format!("{:?}", read(1 << 31).expect_err("an Int4 overflow"));
+    assert!(overflow.contains("overflow"), "{overflow}");
+}

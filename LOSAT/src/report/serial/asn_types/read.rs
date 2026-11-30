@@ -48,6 +48,7 @@
 //! not take.
 
 use super::read_xml::{XmlInput, XmlStyle, MISSING_VALUE};
+use super::table::named;
 use super::typed::NestLevel;
 use super::Encoding;
 use super::{resolved, EnumValue, Kind, Member, Storage, Value, DELAYED};
@@ -1674,6 +1675,8 @@ impl<I: Input, P: PostSink> TypedReader<I, P> {
     pub(super) fn read_integer(&mut self, storage: Storage) -> R<i64> {
         let value = match storage {
             Storage::Int4 => i64::from(self.inp.read_i32()?),
+            Storage::Position if self.root == named::BLAST4_ARCHIVE => self.inp.read_i64()?,
+            Storage::Position => i64::from(self.inp.read_i32()?),
             Storage::Uint4 => i64::from(self.inp.read_u32()?),
             Storage::Int8 => self.inp.read_i64()?,
             Storage::Int2 => {

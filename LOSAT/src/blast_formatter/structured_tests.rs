@@ -133,8 +133,24 @@ fn structured_format_predicate_covers_5_and_13_to_16() {
 
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:165-238
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:228-259
+/// The HSP's 1-based positions (`build_xml_hsp`: `AlnMap::seq_start` / `seq_stop` plus one) are
+/// `CDense_seg::GetSeqStart` / `GetSeqStop`'s: on a minus row the last / first segment's.
 #[test]
 fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
+    use crate::report::serial::seqalign::Strand;
+    let positions = |ds: &PairDenseg| {
+        let denseg = Denseg::pair(
+            [SeqKey::Query, SeqKey::Subject(0)],
+            &ds.starts,
+            &ds.lens,
+            ds.strands,
+            ds.widths,
+            ds.first_minus,
+        );
+        let mut bufs = MapBuffers::default();
+        let aln = AlnMap::new_in(&denseg, &mut bufs).expect("a two-row Dense-seg");
+        [0, 1].map(|row| (aln.seq_start(row) + 1, aln.seq_stop(row) + 1))
+    };
     // Mixed-strand Dense-seg (`strands_mp.asn`): seg 0 has (0, 100, len 60), seg 1 has
     // (60, 160, len 60), first-segment strands are (minus, minus).
     let ds = PairDenseg {
@@ -145,10 +161,7 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         translated: false,
         first_minus: true,
     };
-    assert_eq!(dense_seg_start(&ds, 0) + 1, 61);
-    assert_eq!(dense_seg_stop(&ds, 0) + 1, 60);
-    assert_eq!(dense_seg_start(&ds, 1) + 1, 161);
-    assert_eq!(dense_seg_stop(&ds, 1) + 1, 160);
+    assert_eq!(positions(&ds), [(61, 60), (161, 160)]);
 
     // Standard minus-strand blastn alignment: starts decrease on minus query, increase on plus subject.
     let normal_minus = PairDenseg {
@@ -159,10 +172,7 @@ fn dense_seg_start_and_stop_match_ncbi_on_mixed_strands() {
         translated: false,
         first_minus: true,
     };
-    assert_eq!(dense_seg_start(&normal_minus, 0) + 1, 1);
-    assert_eq!(dense_seg_stop(&normal_minus, 0) + 1, 120);
-    assert_eq!(dense_seg_start(&normal_minus, 1) + 1, 101);
-    assert_eq!(dense_seg_stop(&normal_minus, 1) + 1, 220);
+    assert_eq!(positions(&normal_minus), [(1, 120), (101, 220)]);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486

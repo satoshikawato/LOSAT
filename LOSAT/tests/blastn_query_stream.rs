@@ -690,7 +690,7 @@ fn errors_and_refusals_give_the_off_bytes() {
         "{:?}",
         String::from_utf8_lossy(&off.stderr)
     );
-    assert!(String::from_utf8_lossy(&off.stderr).contains("Empty CBlastQueryVector"));
+    assert!(String::from_utf8_lossy(&off.stderr).contains("Empty sequence list"));
     read_batch_by_batch("skipped", &numbers);
     // LOSAT's refusals: a subject id that only the last batches reach, scoring without
     // Karlin-Altschul values, a negative CHUNK_SIZE.

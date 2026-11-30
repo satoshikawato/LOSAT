@@ -826,7 +826,7 @@ fn a_query_of_comment_lines_only_is_a_batch_without_a_query() {
         let (cli_report, cli_error) = command_line(case.program, query, &case.subject);
         let cli_error = cli_error.unwrap_or_else(|| panic!("{name}: the command line fails"));
         assert!(
-            cli_error.contains("Empty CBlastQueryVector"),
+            cli_error.contains("Empty sequence list"),
             "{name}: {cli_error}"
         );
         let search = validate(case.program, &[]).unwrap();

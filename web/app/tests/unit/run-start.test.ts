@@ -1011,7 +1011,7 @@ describe("the Engine worker's runtime and the files of a run", () => {
     close();
     // A failed run without warnings ends with `fail` too; a stop sends nothing after its chunks.
     const silent = workerRun([]);
-    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty CBlastQueryVector' }).abi)
+    const failed = await runtimeWith(fakeAbi({ fail: 'LOSAT engine error: Empty sequence list' }).abi)
       .run(silent.run, () => undefined)
       .catch((e: unknown) => e);
     expect(runOutputFailedOf(failed)).toBe(true);

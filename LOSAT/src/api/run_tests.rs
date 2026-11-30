@@ -216,7 +216,7 @@ fn the_run_writes_to_the_callers_outputs_and_the_errors_are_the_command_lines() 
     let error = run_collect(&search, Inputs::new(&query, &empty), &["6"]).unwrap_err();
     assert!(matches!(error, Error::Search(_)), "{error}");
     assert!(
-        error.to_string().contains("Empty CBlastQueryVector"),
+        error.to_string().contains("Empty sequence list"),
         "{error}"
     );
 }

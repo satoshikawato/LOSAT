@@ -224,7 +224,11 @@ fn run_inner(
     let list = match args.database_name() {
         Some(_) => args
             .db_filter
-            .resolve(&settings, args.app_name(), &mut stderr)
+            .resolve(
+                &settings,
+                args.app_name(),
+                &mut crate::report::archive::RunDiagnostics::new(&mut *stderr, archive.as_ref()),
+            )
             .map_err(early_archive_error)?,
         None => None,
     };

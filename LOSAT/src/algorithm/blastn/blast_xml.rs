@@ -168,13 +168,9 @@ pub(crate) fn write_blastn_xml<W: StructuredXml>(
     // document's start waits for the output's first write or flush (`StartFirst`), as NCBI's start
     // waits in its stream's buffer, so that a refused first report leaves nothing.
     document.start((reports > 0).then_some(&xml.run), &mut buf)?;
-    // The start is copied out (`split_off(0)` would give `buf`'s allocation away and allocate
-    // another of its capacity), so that `buf` keeps its allocation for the reports.
-    let start = buf.to_vec();
-    buf.clear();
     let mut writer = StartFirst {
         inner: writer,
-        start,
+        start: buf.split_off(0),
     };
     if !per_report {
         writer.emit()?;

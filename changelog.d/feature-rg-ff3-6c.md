@@ -25,7 +25,10 @@
   version that the archive's subjects loaded before). Before, such an archive was refused.
 - `losat blast_formatter` writes the taxonomy database's messages (a damaged `taxdb.bti` or
   `taxdb.btd`) as NCBI BLAST+ 2.17.0's blast_formatter writes them, without a `[blast_formatter]`
-  prefix.
+  prefix, and in the tabular formats where NCBI BLAST+ opens the database: at the first load of
+  a sequence with a taxid (the subjects' prefetch, a query, or a row's query) where it comes
+  before the first row that looks a taxonomy name up. Before, the messages of opening always
+  came before that row.
 - `losat blast_formatter -outfmt 6`, `7`, `10` and `20`, and for archives of query sequences also
   `-outfmt 0` to `4` (with or without `-html`), now also write archives of `-subject` sequences
   where one sequence has a local id among other ids (or several local ids), as NCBI BLAST+ 2.17.0

@@ -7327,7 +7327,8 @@ impl TaxdbRun {
     /// after the batch's prefetch ([`prefetch_messages`]) and before the next batch's: NCBI writes
     /// a batch's rows before it fetches the next batch, and a plural name looks taxid 0 up, which
     /// the prefetch does not, so the run's first lookup can be such a row's. The texts of opening,
-    /// when this call opens the database, are kept for the rows ([`tabular_names`]). Nothing
+    /// when this call opens the database, are kept for the rows ([`tabular_names`]). blast_formatter
+    /// calls it at the first row that looks a name up, after the loads before that row. Nothing
     /// without `taxdb.bti` on the search path.
     pub(crate) fn open_for_rows(&self, db: &SeqDb, program: &str) -> Result<()> {
         if !self.found(db) {

@@ -85,9 +85,10 @@ fn translated(program: EProgram) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:987-1000
 /// The end of a query's report at a Seq-align whose subject id or scores do not read (`stop`):
-/// `GetSeq_id(1)` and `GetAlnScores` are outside `x_InitTaxInfoMap`'s `try`, so NCBI's exception
-/// ends the run after the query's `Query=` block (`archive::stop_error`). A null pointer, an
-/// `abort` and a read of memory the input does not decide are refused before any byte.
+/// the reads of the subject id (`GetSeq_id` of row 1) and of the scores (`GetAlnScores`) are
+/// outside `x_InitTaxInfoMap`'s `try`, so NCBI's exception ends the run after the query's
+/// `Query=` block (`archive::stop_error`). A null pointer, an `abort` and a read of memory the
+/// input does not decide are refused before any byte.
 fn report_stop(stop: Stop) -> Result<Stop> {
     match stop {
         Stop::Exception(_) | Stop::InvalidSelection { .. } | Stop::Unassigned { .. } => Ok(stop),

@@ -5532,6 +5532,24 @@ impl ParsedSubject {
         self.tabular_ids_in(protein, None)
     }
 
+    /// `sseqid` of the subject, `id` (its [`ParsedSubject::tabular_ids`]' first), as the handles of
+    /// the run that hold `family` print it (item 6g, [`ParsedSubject::tabular_ids_in`]): `id`
+    /// itself where no record retypes one of its ids, without a lookup where none does.
+    pub fn handle_tabular_id<'i>(
+        &self,
+        protein: bool,
+        id: &'i [u8],
+        family: Option<&crate::seqid::family::FamilyRun>,
+    ) -> std::borrow::Cow<'i, [u8]> {
+        match family
+            .filter(|family| family.retypes())
+            .map(|family| self.tabular_ids_in(protein, Some(family)))
+        {
+            Some(Ok(Some([retyped, _, _]))) if retyped != id => std::borrow::Cow::Owned(retyped),
+            _ => std::borrow::Cow::Borrowed(id),
+        }
+    }
+
     /// [`ParsedSubject::tabular_ids`] where the handles of the run hold `family` (item 6g): the
     /// ids print as the handles' Seq-ids (`CSeq_id_Handle::GetSeqId`).
     pub fn tabular_ids_in(

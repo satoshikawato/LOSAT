@@ -1419,6 +1419,8 @@ pub(super) fn write_custom_tabular(
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),
+            // Item 6g (WIP): the run's record is not planned for blastp yet.
+            family: None,
         },
         _ => tabular::TabularSubjects::Records {
             records: subject_records,
@@ -1426,6 +1428,7 @@ pub(super) fn write_custom_tabular(
             accessions: subject_accessions,
             parsed: listed_parsed,
             length: &subject_length,
+            family: None,
         },
     };
     let program_version = format!(

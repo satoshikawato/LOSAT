@@ -92,6 +92,7 @@ fn report(
             accessions: &[],
             parsed: &[],
             length: &length,
+            family: None,
         },
         unsearched: &[false, true],
         hits_found: None,

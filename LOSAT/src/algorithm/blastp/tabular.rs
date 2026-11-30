@@ -104,6 +104,9 @@ pub(super) enum TabularSubjects<'a> {
         accessions: &'a [Option<[Arc<[u8]>; 2]>],
         parsed: &'a [Option<Arc<ParsedSubject>>],
         length: &'a dyn Fn(usize) -> usize,
+        /// The type of each gb/emb/dbj family that the run's handles hold, where a run met two of
+        /// them (item 6g; `None` for a run that did not).
+        family: Option<&'a crate::seqid::family::FamilyPlan>,
     },
     /// The reported sequences of a database: their tabular ids (`sseqid`, and `sacc` and
     /// `saccver` of a sequence with parsed Seq-ids; the default report's), ordinal ids, stored
@@ -130,12 +133,15 @@ pub(super) enum TabularSubjects<'a> {
         /// query and the ordinal id (`report::query_bioseq`): such a row shows the query's
         /// (`TabularSubjects::values_for`).
         seen: crate::report::query_bioseq::SeenFrom<'a>,
+        /// As `Records::family`.
+        family: Option<&'a crate::seqid::family::FamilyPlan>,
     },
 }
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
 struct SubjectValues<'a> {
-    id: &'a [u8],
+    /// `sseqid`: the handle's id where the run's record of gb/emb/dbj families retypes it (item 6g).
+    id: Cow<'a, [u8]>,
     accession: &'a [u8],
     accession_version: &'a [u8],
     gi: i64,
@@ -156,7 +162,7 @@ impl<'a> SubjectValues<'a> {
     ) -> Self {
         let [id, accession, accession_version] = bioseq.tabular_ids();
         SubjectValues {
-            id: id.as_slice(),
+            id: Cow::Borrowed(id.as_slice()),
             accession: accession.as_slice(),
             accession_version: accession_version.as_slice(),
             gi: bioseq.gi(),
@@ -182,7 +188,7 @@ impl<'a> SubjectValues<'a> {
         length: usize,
     ) -> Self {
         SubjectValues {
-            id: &[],
+            id: Cow::Borrowed(&[]),
             accession: &[],
             accession_version: &[],
             gi: 0,
@@ -205,7 +211,7 @@ impl SubjectValues<'_> {
         index: usize,
     ) -> TabularSubject<'s> {
         TabularSubject {
-            id: self.id,
+            id: &self.id,
             accession: self.accession,
             accession_version: self.accession_version,
             gi: self.gi,
@@ -288,16 +294,37 @@ impl<'a> TabularSubjects<'a> {
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(s_idx, spec, app),
+            None => self.values(s_idx, spec, app, self.family_at(q_idx)),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The run's record of gb/emb/dbj families as the handles of the query `q_idx`'s batch hold it
+    /// (`seqid::family::FamilyPlan::run_for`).
+    fn family_at(&self, q_idx: usize) -> Option<&'a crate::seqid::family::FamilyRun> {
+        match *self {
+            TabularSubjects::Records { family, .. } | TabularSubjects::Database { family, .. } => {
+                family.and_then(|plan| plan.run_for(q_idx))
+            }
+        }
+    }
+
+    /// The `qseqid` of query `q_idx` where the run's record of gb/emb/dbj families retypes it.
+    fn query_id(&self, q_idx: usize) -> Option<&'a [u8]> {
+        match *self {
+            TabularSubjects::Records { family, .. } | TabularSubjects::Database { family, .. } => {
+                family.and_then(|plan| plan.query_id(q_idx))
+            }
+        }
+    }
+
+    /// The values of subject `s_idx` that the fields of `spec` show, where the handles of the run
+    /// hold `family`.
     fn values(
         &self,
         s_idx: usize,
         spec: &TabularSpec,
         app: BlastpApp,
+        family: Option<&crate::seqid::family::FamilyRun>,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
@@ -312,6 +339,7 @@ impl<'a> TabularSubjects<'a> {
                 accessions,
                 parsed,
                 length,
+                ..
             } => {
                 // `None`: the lookup throws (`common::tabular::SubjectId`).
                 let found = ids.get(s_idx).and_then(Option::as_deref);
@@ -323,7 +351,7 @@ impl<'a> TabularSubjects<'a> {
                             None => (id, id),
                         };
                     let all = if needs.all_deflines {
-                        subject.all_tabular_ids(true).map_err(|problem| {
+                        subject.all_tabular_ids_in(true, family).map_err(|problem| {
                             anyhow::anyhow!(
                                 "the subject record {} has {problem}, which is not supported by \
                                  LOSAT's {}",
@@ -335,7 +363,7 @@ impl<'a> TabularSubjects<'a> {
                         Default::default()
                     };
                     return Ok(SubjectValues {
-                        id,
+                        id: subject.handle_tabular_id(true, id, family),
                         accession,
                         accession_version,
                         gi: subject.tabular_gi(),
@@ -371,7 +399,7 @@ impl<'a> TabularSubjects<'a> {
                     _ => None,
                 };
                 Ok(SubjectValues {
-                    id,
+                    id: Cow::Borrowed(id),
                     accession: id,
                     accession_version: id,
                     gi: 0,
@@ -419,7 +447,7 @@ impl<'a> TabularSubjects<'a> {
                     // titles.
                     Some(subject) => {
                         let all = if needs.all_deflines {
-                            subject.all_tabular_ids(true).map_err(|problem| {
+                            subject.all_tabular_ids_in(true, family).map_err(|problem| {
                                 crate::algorithm::common::database::parsed_refusal(
                                     oids.oid(ordinals.get(s_idx).copied().unwrap_or_default()),
                                     &format!("has {problem}"),
@@ -431,7 +459,7 @@ impl<'a> TabularSubjects<'a> {
                         };
                         let failed = FailedValues::of_parsed(subject, found.is_none(), all.failed);
                         Ok(SubjectValues {
-                            id,
+                            id: subject.handle_tabular_id(true, id, family),
                             accession,
                             accession_version,
                             gi: subject.tabular_gi(),
@@ -457,7 +485,7 @@ impl<'a> TabularSubjects<'a> {
                     // where `GetSeqIdList` throws for the general id
                     // (`TabularSubjectId::Unknown`), in `SetSubjectId` and `x_SetSubjectIds`.
                     None => Ok(SubjectValues {
-                        id,
+                        id: Cow::Borrowed(id),
                         accession,
                         accession_version,
                         gi: 0,
@@ -796,7 +824,8 @@ fn write_tabular_rows<const RPS: bool>(
             tab.query_records.get(q_idx).and_then(FastaRecord::believed),
             tab.query_ids.get(q_idx).map_or(&b""[..], |id| id.as_ref()),
             query_length,
-        );
+        )
+        .with_id(tab.subjects.query_id(q_idx));
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1277-1278
         // A query of a batch that NCBI did not search has no Seq-align set, so no count.
         let num_hits = (!tab.unsearched.get(q_idx).copied().unwrap_or(false)).then(|| {

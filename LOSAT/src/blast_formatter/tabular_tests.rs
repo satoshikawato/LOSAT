@@ -170,10 +170,27 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     let gi = ParsedSeqId::Gi(5);
     assert!(one_handle(&gb, &emb) && one_handle(&emb, &ddbj));
     assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
-    assert!(refuse_mixed_alternatives([&gb, &gb_2, &gi], [&gb, &gb_2]).is_ok());
-    assert!(refuse_mixed_alternatives([&gb, &emb], [&gb]).is_err());
-    assert!(refuse_mixed_alternatives([&ddbj, &emb], [&emb]).is_err());
-    assert!(refuse_mixed_alternatives([&gb, &emb_14], [&emb_14]).is_err());
-    assert!(refuse_mixed_alternatives([&gb_2, &emb], [&emb, &gb_2]).is_ok());
-    assert!(refuse_mixed_alternatives([&gb, &emb, &gb_2], [&gi, &gb_2]).is_ok());
+    let refuse =
+        |met: &[&ParsedSeqId], order: &[(bool, Vec<&ParsedSeqId>)], shown: &[&ParsedSeqId]| {
+            refuse_mixed_alternatives(met.iter().copied(), order, shown.iter().copied()).is_err()
+        };
+    // One alternative of each family: nothing is refused.
+    assert!(!refuse(&[&gb, &gb_2, &gi], &[], &[&gb, &gb_2]));
+    // Two alternatives and no known first handle.
+    assert!(refuse(&[&gb, &emb], &[], &[&gb]));
+    assert!(refuse(&[&ddbj, &emb], &[], &[&emb]));
+    assert!(refuse(&[&gb, &emb_14], &[], &[&emb_14]));
+    // Another version is another family; a shown id outside the family.
+    assert!(!refuse(&[&gb_2, &emb], &[], &[&emb, &gb_2]));
+    assert!(!refuse(&[&gb, &emb, &gb_2], &[], &[&gi, &gb_2]));
+    // The first group that holds the family decides where its ids have one alternative.
+    let gb_first = [(true, vec![&gi]), (true, vec![&gb]), (true, vec![&emb])];
+    assert!(!refuse(&[&gb, &emb], &gb_first, &[&gb]));
+    assert!(refuse(&[&gb, &emb], &gb_first, &[&emb_14]));
+    assert!(refuse(&[&gb, &emb], &[(true, vec![&gb, &emb])], &[&gb]));
+    assert!(refuse(
+        &[&gb, &emb],
+        &[(false, vec![&gb]), (true, vec![&gb])],
+        &[&gb]
+    ));
 }

@@ -152,15 +152,22 @@ fn one_handle(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:810-816, 825-880, 1161-1185
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:509-532
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-698
 /// Refuses rows whose `qseqid` or `sseqid` show (`shown`) a GenBank, EMBL or DDBJ id that packs,
 /// where the run's ids (`met`) hold its family (`mask_info_key`: its accession's prefix, digit
-/// count and version) under two of those three alternatives. NCBI BLAST+ keeps one record of each
-/// family, whatever the alternative, made by the first such id the run makes a handle of, and
-/// prints that id's alternative for every id of the family (`SetQueryId` and `SetSubjectId` print
-/// the handles' Seq-ids); `sallseqid` keeps the definition lines' own. LOSAT prints the
-/// definition line's alternative, which is NCBI's where the run meets one alternative only.
+/// count and version) under two of those three alternatives, unless LOSAT knows that the first
+/// id of the family that NCBI BLAST+ makes a handle of has the shown id's alternative. NCBI keeps
+/// one record of each family, whatever the alternative, made by that first id, and prints its
+/// alternative for every id of the family (`SetQueryId` and `SetSubjectId` print the handles'
+/// Seq-ids); `sallseqid` keeps the definition lines' own, as LOSAT prints every id.
+///
+/// `order` holds the run's first handles in NCBI's order, each group `(decides, ids)`: the first
+/// group that holds an id of the family gives its alternative where `decides` is set and its ids
+/// of the family have one alternative; else (the order inside the group, or of what comes after
+/// the last group, is not known) the family stays undecided.
 fn refuse_mixed_alternatives<'i>(
     met: impl IntoIterator<Item = &'i ParsedSeqId>,
+    order: &[(bool, Vec<&'i ParsedSeqId>)],
     shown: impl IntoIterator<Item = &'i ParsedSeqId>,
 ) -> Result<()> {
     let mut families: HashMap<Vec<u8>, (u8, bool)> = HashMap::new();
@@ -173,9 +180,23 @@ fn refuse_mixed_alternatives<'i>(
                 .or_insert((alternative, false));
         }
     }
+    let first_alternative = |key: &[u8]| -> Option<u8> {
+        let (decides, ids) = order.iter().find(|(_, ids)| {
+            ids.iter()
+                .any(|id| mask_info_key(id).ok().flatten().as_deref() == Some(key))
+        })?;
+        let mut alternatives = ids
+            .iter()
+            .filter(|id| mask_info_key(id).ok().flatten().as_deref() == Some(key))
+            .map(|id| id.alternative());
+        let first = alternatives.next()?;
+        (*decides && alternatives.all(|other| other == first)).then_some(first)
+    };
     for id in shown {
         if let Ok(Some(key)) = mask_info_key(id) {
-            if families.get(&key).is_some_and(|&(_, mixed)| mixed) {
+            if families.get(&key).is_some_and(|&(_, mixed)| mixed)
+                && first_alternative(&key) != Some(id.alternative())
+            {
                 return Err(refused(
                     "a qseqid or sseqid of a GenBank, EMBL or DDBJ id whose accession prefix, \
                      digit count and version the run also meets under another of these three \
@@ -2064,9 +2085,36 @@ pub(super) fn print_object(
                     .iter()
                     .flat_map(|source| source_ids(source, &scope)),
             );
+        // The first handles in NCBI's order: the request's Bioseqs at the scope's setup (their
+        // order is not known here), the prefetch's (the Seq-aligns' subject ids, then the ids of
+        // the sequences that it loads), then the first block's query location; nothing after.
+        let mut order: Vec<(bool, Vec<&ParsedSeqId>)> = vec![(
+            false,
+            queries
+                .iter()
+                .filter(|query| query.bioseq().is_some())
+                .flat_map(QueryEntry::met_ids)
+                .chain(scope.subjects.iter().flat_map(|bioseq| bioseq.ids()))
+                .collect(),
+        )];
+        if prefetched {
+            let aligned = sets
+                .iter()
+                .flat_map(|set| &alignments[set.clone()])
+                .filter_map(|&align| seq_align_id(align, 1).ok());
+            order.push((true, aligned.collect()));
+            let loaded = subjects.sources[..prefetched_subjects]
+                .iter()
+                .flat_map(|source| source_ids(source, &scope));
+            order.push((true, loaded.collect()));
+        }
+        if prefetched || !prefetches {
+            let location = queries.first().and_then(|query| query.location.as_ref());
+            order.push((true, location.into_iter().collect()));
+        }
         let mut shown: Vec<&ParsedSeqId> = Vec::new();
         if spec.has(TabularField::QuerySeqId) {
-            shown.extend(row_queries.flat_map(QueryEntry::met_ids));
+            shown.extend(row_queries.flat_map(|query| &query.ids.ids));
         }
         if spec.has(TabularField::SubjectSeqId) {
             for (s_idx, source) in subjects.sources.iter().enumerate() {
@@ -2075,7 +2123,7 @@ pub(super) fn print_object(
                 }
             }
         }
-        refuse_mixed_alternatives(met, shown)?;
+        refuse_mixed_alternatives(met, &order, shown)?;
     }
     let records = BioseqRecords::of(
         &subjects.sources,

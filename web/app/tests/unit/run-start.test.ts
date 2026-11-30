@@ -1368,12 +1368,16 @@ describe.skipIf(reactors === undefined)('the start and the files of a run in the
     const argv = ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-conffile', 'settings.ini'];
     const missing = { ok: false, message: 'Critical: (106.23) Registry file "settings.ini" not found, aborting.' };
     expect(await control.validate(argv)).toEqual(missing);
+    // A validation without a file runs on the shared instance, so it comes before the shared instance's size is taken:
+    // the size measured is that of the validations with a file only. Where it was measured across this one too, a
+    // build whose heap had no room for the blastn validation after the tblastx one grew by a page (64 KiB) in every run
+    // (PR #1806 at 74ec2d6acd and 65bc3376ff; line WQA's D47, 2026-12-01), though no file came near the shared instance.
+    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     const before = shared.memoryBytes();
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     // The registry's `[BLAST] DATA_LOADERS=none` turns the data loaders off, as the CLI reads it (line WQA's D16, 2026-11-20).
     expect(await control.validate(argv, { name: 'settings.ini', file: new Blob(['[BLAST]\nDATA_LOADERS=none\n']) })).toEqual({ ok: true, dataLoaders: false, parseDeflines: false });
     expect(await control.validate([...argv, '-parse_deflines'], { name: 'settings.ini', file: new Blob(['[BLAST]\n']) })).toEqual({ ok: true, dataLoaders: true, parseDeflines: true });
-    expect(await control.validate(['blastn', '-query', 'q.fa', '-subject', 's.fa', '-parse_deflines', '-dryrun'])).toEqual({ ok: true, dataLoaders: true, parseDeflines: false });
     expect((await control.validate(argv, { name: 'settings.ini', file: new Blob(['[x\n']) })).ok).toBe(false);
     // A file of 24 MiB and 26 bytes (four chunks, the last of 26 bytes): a section and comment lines.
     const large = new Blob(['[BLAST]\n', '; a comment line of the registry file\n'.repeat(Math.ceil((24 * 1024 * 1024) / 38))]);

@@ -200,7 +200,7 @@ fn refuse_mixed_alternatives<'i>(
                 return Err(refused(
                     "a qseqid or sseqid of a GenBank, EMBL or DDBJ id whose accession prefix, \
                      digit count and version the run also meets under another of these three \
-                     types: NCBI BLAST+ then prints the type of the first such id that it meets",
+                     types (NCBI BLAST+ then prints the type of the first such id that it meets)",
                 ));
             }
         }

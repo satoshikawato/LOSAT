@@ -49,6 +49,7 @@
 - `losat blast_formatter -outfmt 6`, `7`, `10` and `20` now refuse an archive whose `qseqid` or
   `sseqid` would show a GenBank, EMBL or DDBJ id when the run also meets an id of the same
   accession prefix, digit count and version under another of these three types (such as
-  `gb|AB000011.1|` in the archive and `emb|AB000014.1|` in its database). NCBI BLAST+ 2.17.0 then
-  prints the type of the first such id it meets, which can differ from the definition line's;
-  before, LOSAT printed the definition line's type there.
+  `gb|AB000011.1|` in the archive and `emb|AB000014.1|` in its database), unless LOSAT can show
+  that NCBI BLAST+ 2.17.0 meets an id of the shown type first (the prefetched subjects' ids or the
+  first query location). NCBI BLAST+ prints the type of the first such id it meets, which can
+  differ from the definition line's; before, LOSAT printed the definition line's type there.

@@ -20,7 +20,7 @@ use crate::seqdb::isam::{seqdb_simplify_accession, SimplifyError};
 use crate::seqdb::lookup::{IdLookup, ID_OVERFLOWS};
 use crate::seqdb::tax_files::NO_ACCESSION_INFO;
 use crate::seqdb::taxdb::{SourceNames, TaxCache};
-use crate::seqdb::{MaskBlock, MaskRanges, SeqDb, SeqDbError, SeqLocation, SeqType};
+use crate::seqdb::{MaskBlock, MaskRanges, RebuildDna, SeqDb, SeqDbError, SeqLocation, SeqType};
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, DEFAULT, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::label::{content, fasta};
 use crate::seqid::parse::seq_id_from_text;
@@ -375,11 +375,14 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_string_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, true)
+            self.nucleotide_letters(oid, range, true, RebuildDna::Na8)
         }
     }
 
-    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`).
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/blastdb_dataextract.cpp:111-114
+    /// The letters of the FASTA path (`CSeqVector` in `Ncbieaa` or `Iupacna`) of the Bioseq that
+    /// `GetBioseq` makes, whose nucleotide `Seq-data` is NCBI's `RebuildDna::Na4` of the whole
+    /// sequence.
     pub fn fasta_letters(&self, oid: u32, range: Option<(u32, u32)>) -> Result<Vec<u8>, Stop> {
         if self.protein {
             let at = self.at(oid)?;
@@ -390,16 +393,19 @@ impl<'a> Source<'a> {
             let block = self.db.read_sequence_at(at)?;
             Ok(protein_fasta_letters(slice(block.protein(0), range)))
         } else {
-            self.nucleotide_letters(oid, range, false)
+            self.nucleotide_letters(oid, range, false, RebuildDna::Na4)
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1619-1628
+    /// The IUPAC letters of nucleotide `oid` (of `range` when one is given) as NCBI's `rebuild`
+    /// writes them: `Na8` for `GetSequenceAsString`, `Na4` for `GetBioseq`.
     fn nucleotide_letters(
         &self,
         oid: u32,
         range: Option<(u32, u32)>,
         error_when_empty: bool,
+        rebuild: RebuildDna,
     ) -> Result<Vec<u8>, Stop> {
         let at = self.at(oid)?;
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1627-1628
@@ -416,9 +422,9 @@ impl<'a> Source<'a> {
         Ok(match range {
             Some((from, to)) => {
                 self.db
-                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1)?
+                    .nucleotide_iupac_range_at(at, from as usize, to as usize + 1, rebuild)?
             }
-            None => self.db.nucleotide_iupac_at(at)?,
+            None => self.db.nucleotide_iupac_at(at, rebuild)?,
         })
     }
 

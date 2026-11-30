@@ -1769,9 +1769,11 @@ fn gapped_row_range_and_aln_vec_row_gaps_only() {
 // against `-subject` stop (rc 255) where a Seq-align's query and subject ids, each record's best
 // id, `CSeq_id::Match`: the query `ref|NP_000001|` beside the subject `ref|NP_000001.1|`; not where
 // the query's best id is another (`gb|AB000002.1|` of `gb|AB000002.1|ref|NP_000001.1|`), nor
-// where the pair has no Seq-align (`-evalue 1e-200`).
+// where the pair has no Seq-align (`-evalue 1e-200`). Review 3 of X7-1w (H1): not where the ids
+// `Match` without being one sequence to the remap's mapper (`tr||NAMEA_HUMAN` beside
+// `sp||NAMEA_HUMAN`, NCBI rc 0).
 #[test]
-fn a_subject_remap_stops_where_a_seq_align_s_ids_match() {
+fn a_subject_remap_stops_where_the_mapper_takes_a_seq_align_s_ids_for_one() {
     use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord, ReaderConfig};
     let record = |defline: &str, config: ReaderConfig| -> FastaRecord {
         let fasta = format!(">{defline}\nMKVLAAGIVALLLAAGCSSSKEE\n");
@@ -1785,8 +1787,9 @@ fn a_subject_remap_stops_where_a_seq_align_s_ids_match() {
         query("lcl|other a"),
         query("ref|NP_000001| b"),
         query("gb|AB000002.1|ref|NP_000001.1| c"),
+        query("tr||NAMEA_HUMAN d"),
     ];
-    let subjects = [subject("ref|NP_000001.1| s")];
+    let subjects = [subject("ref|NP_000001.1| s"), subject("sp||NAMEA_HUMAN t")];
     let stop = |aligned: &[(usize, usize)]| {
         crate::report::serial::seqalign::subject_remap_stop(
             &queries,
@@ -1808,5 +1811,7 @@ fn a_subject_remap_stops_where_a_seq_align_s_ids_match() {
         "{text}"
     );
     assert!(stop(&[(0, 0), (2, 0)]).is_none());
+    assert!(stop(&[(3, 1), (1, 1)]).is_none());
+    assert!(stop(&[(3, 0), (0, 1)]).is_none());
     assert!(stop(&[]).is_none());
 }

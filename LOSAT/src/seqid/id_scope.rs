@@ -124,9 +124,10 @@ impl IdScope {
     /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
     /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
     /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
-    /// fs of fix round 2 of X7-1w). A pair that the scope does not find, of ids that match
-    /// (`ref|NP_1|` beside `-subject` `ref|NP_1.1|`, and the reverse), runs: its report-time stop
-    /// is `serial::seqalign::subject_remap_stop`'s.
+    /// fs of fix round 2 of X7-1w). A pair that the scope does not find runs, though its ids
+    /// `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject` `ref|NP_1.1|`, which the scope
+    /// finds the other way round; `tr||N` beside `sp||N`); where an alignment's remap takes them for
+    /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],

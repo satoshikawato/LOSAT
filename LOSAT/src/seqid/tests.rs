@@ -2228,3 +2228,181 @@ fn a_subject_found_as_a_query_is_refused_and_a_versioned_subject_beside_a_bare_q
     });
     assert_eq!(refused(&bare, &other, "BLASTX"), None);
 }
+
+/// `CSeq_id::GetMatchingIds` (Seq_id.cpp:3268-3388), case by case from NCBI's code: the forms of a
+/// Textseq-id by what it has (accession A, version v, name N, release r), in its own alternative;
+/// a PDB id without its release date; a local or `general` tag as the other kind of tag.
+#[test]
+fn matching_ids_are_the_less_specific_forms_ncbi_gives() {
+    use super::relation::matching_ids;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    let text = |a: Option<&str>, v: Option<i32>, n: Option<&str>, r: Option<&str>| TextseqId {
+        accession: a.map(|a| a.as_bytes().to_vec()),
+        version: v,
+        name: n.map(|n| n.as_bytes().to_vec()),
+        release: r.map(|r| r.as_bytes().to_vec()),
+    };
+    let sp = |a, v, n, r| ParsedSeqId::Swissprot(text(a, v, n, r));
+    let refseq = |a, v, n| ParsedSeqId::Other(text(a, v, n, None));
+    // A alone and N alone (no version or release) give nothing.
+    assert!(matching_ids(&id("ref|NP_000001|")).is_empty());
+    assert!(matching_ids(&id("gb||LOCUSY")).is_empty());
+    // A.v: A.
+    assert_eq!(
+        matching_ids(&id("ref|NP_000001.1|")),
+        [refseq(Some("NP_000001"), None, None)]
+    );
+    // A.v + N: A, A.v, N, A + N.
+    assert_eq!(
+        matching_ids(&id("ref|NP_000001.1|NAME1")),
+        [
+            refseq(Some("NP_000001"), None, None),
+            refseq(Some("NP_000001"), Some(1), None),
+            refseq(None, None, Some("NAME1")),
+            refseq(Some("NP_000001"), None, Some("NAME1")),
+        ]
+    );
+    // FASTA's `sp|` and `tr|` set a release: N.r gives N; A.v + N.r gives A, A.v, N, N.r, A + N,
+    // A.v + N and A + N.r; A + N.r (no version) gives A, N, N.r and A + N.
+    let reviewed = Some("reviewed");
+    assert_eq!(
+        id("sp||NAMEA_HUMAN"),
+        sp(None, None, Some("NAMEA_HUMAN"), reviewed)
+    );
+    assert_eq!(
+        matching_ids(&id("sp||NAMEA_HUMAN")),
+        [sp(None, None, Some("NAMEA_HUMAN"), None)]
+    );
+    assert_eq!(
+        matching_ids(&id("tr||NAMEA_HUMAN")),
+        [sp(None, None, Some("NAMEA_HUMAN"), None)]
+    );
+    assert_eq!(
+        matching_ids(&id("sp|P01001.1|NAMEA")),
+        [
+            sp(Some("P01001"), None, None, None),
+            sp(Some("P01001"), Some(1), None, None),
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+            sp(Some("P01001"), None, Some("NAMEA"), None),
+            sp(Some("P01001"), Some(1), Some("NAMEA"), None),
+            sp(Some("P01001"), None, Some("NAMEA"), reviewed),
+        ]
+    );
+    assert_eq!(
+        matching_ids(&sp(Some("P01001"), None, Some("NAMEA"), reviewed)),
+        [
+            sp(Some("P01001"), None, None, None),
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+            sp(Some("P01001"), None, Some("NAMEA"), None),
+        ]
+    );
+    // N.v (no accession): N; N.v.r: N and N.r.
+    assert_eq!(
+        matching_ids(&sp(None, Some(2), Some("NAMEA"), None)),
+        [sp(None, None, Some("NAMEA"), None)]
+    );
+    assert_eq!(
+        matching_ids(&sp(None, Some(2), Some("NAMEA"), reviewed)),
+        [
+            sp(None, None, Some("NAMEA"), None),
+            sp(None, None, Some("NAMEA"), reviewed),
+        ]
+    );
+    // PDB: without the release date; FASTA's has none.
+    let pdb = PdbSeqId {
+        mol: b"1ABC".to_vec(),
+        chain: Some(65),
+        rel: Some(super::model::Date::Str(b"2001".to_vec())),
+        chain_id: None,
+    };
+    assert_eq!(
+        matching_ids(&ParsedSeqId::Pdb(pdb.clone())),
+        [ParsedSeqId::Pdb(PdbSeqId { rel: None, ..pdb })]
+    );
+    assert!(matching_ids(&id("pdb|1ABC|A")).is_empty());
+    // Local and general tags: an integer as its string, a positive integer string as the integer
+    // (not "0", "007" or "+7"); the database as written.
+    let local = ParsedSeqId::Local;
+    let str_tag = |s: &str| ObjectId::Str(s.as_bytes().to_vec());
+    assert_eq!(
+        matching_ids(&local(ObjectId::Id(42))),
+        [local(str_tag("42"))]
+    );
+    assert_eq!(
+        matching_ids(&local(str_tag("42"))),
+        [local(ObjectId::Id(42))]
+    );
+    for tag in ["0", "007", "+7", "seq1", "2147483648"] {
+        assert!(matching_ids(&local(str_tag(tag))).is_empty(), "{tag}");
+    }
+    let general = |db: &str, tag| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    assert_eq!(
+        matching_ids(&general("myDb", ObjectId::Id(5))),
+        [general("myDb", str_tag("5"))]
+    );
+    assert!(matching_ids(&ParsedSeqId::Gi(5)).is_empty());
+}
+
+/// The pairs of a query's and a `-subject`'s Seq-align ids that `-subject`'s remap takes for one
+/// sequence (`mapper_synonyms`: one handle, or one's handle among the other's matching ids), and
+/// pairs that `CSeq_id::Match`es but it does not (NCBI BLAST+ 2.17.0, BLASTX and TBLASTN
+/// `-subject`, rc 0: `tr||NAMEA_HUMAN` beside `sp||NAMEA_HUMAN`, review 3 of X7-1w, H1).
+#[test]
+fn the_remap_mapper_takes_ids_for_one_sequence_by_handle_and_matching_ids() {
+    use super::relation::mapper_synonyms;
+    let id = |text: &str| -> ParsedSeqId {
+        let mut ids = super::parse::parse_ids(text.as_bytes(), 0, &mut |_| {}).expect("an id");
+        ids.remove(0).expect("a Seq-id")
+    };
+    let pair = |a: &str, b: &str| {
+        let (a, b) = (id(a), id(b));
+        let one = mapper_synonyms(&a, &b);
+        assert_eq!(one, mapper_synonyms(&b, &a), "{a:?} {b:?}");
+        (one, compare(&a, &b) == Sic::Yes)
+    };
+    // One sequence, and `Match`.
+    for (a, b) in [
+        ("ref|NP_000001.1|", "ref|NP_000001.1|"),
+        ("ref|NP_000001|", "ref|NP_000001.1|"),
+        ("emb|AB000005|", "gb|AB000005.1|"),
+        ("gb|AB000005.1|", "dbj|ab000005.1|"),
+        ("sp||NAMEA", "sp|P01001.1|NAMEA"),
+        ("tr||NAMEA", "tr|P01001.1|NAMEA"),
+        ("lcl|seq1", "lcl|SEQ1"),
+        ("lcl|42", "lcl|42"),
+        ("gnl|db|7", "gnl|DB|7"),
+    ] {
+        assert_eq!(pair(a, b), (true, true), "{a} {b}");
+    }
+    // Not one sequence, though they `Match`: two releases of a name; a Swiss-Prot accession, whose
+    // FASTA release ("reviewed") its matching ids drop, beside its version; two alternatives' trees.
+    for (a, b) in [
+        ("tr||NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
+        ("tr|A0A001.1|NAMEA_HUMAN", "sp||NAMEA_HUMAN"),
+        ("sp|P01001|", "sp|P01001.1|"),
+        ("sp|P01001|", "sp|P01001.1|NAMEA"),
+        ("gb|X00001.1|", "tpg|X00001.1|"),
+        ("gb||LOCUSY", "tpg||LOCUSY"),
+    ] {
+        assert_eq!(pair(a, b), (false, true), "{a} {b}");
+    }
+    // Neither.
+    for (a, b) in [
+        ("ref|NP_000001.1|", "ref|NP_000001.2|"),
+        ("gb|AB000002.1|", "ref|NP_000001.1|"),
+        ("pir|ABCD|", "gb||ABCD"),
+        ("gi|5", "lcl|5"),
+    ] {
+        assert_eq!(pair(a, b), (false, false), "{a} {b}");
+    }
+}

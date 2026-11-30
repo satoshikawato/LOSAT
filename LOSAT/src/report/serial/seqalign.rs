@@ -1486,13 +1486,13 @@ pub(crate) fn std_seg_lengths_not_accurate() -> NcbiException {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1540-1546,1630-1637
 // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1436
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:1295-1303,2259-2313
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:453-478
 /// `-subject`'s remap of a BLASTX or TBLASTN Seq-align (`s_RemapToSubjectLoc`, `RemapAlignToLoc`)
-/// whose query and subject ids `CSeq_id::Match`: the mapper, which has no scope, gives the
-/// subject's molecule type to the subject's id and the ids that match it, so the query row's
-/// segment lengths, of the other molecule type, contradict it and `CSeq_align_Mapper_Base::x_Init`
-/// throws `CAnnotMapperException::eBadAlignment` (`subject_remap_stop`).
+/// whose query and subject ids the mapper takes for one sequence
+/// (`seqid::relation::mapper_synonyms`): the mapper, which has no scope, gives the subject's
+/// molecule type to the query row too, whose segment lengths, of the other molecule type,
+/// contradict it, and `CSeq_align_Mapper_Base::x_Init` throws `CAnnotMapperException::
+/// eBadAlignment` (`subject_remap_stop`).
 pub(crate) fn subject_remap_exception() -> NcbiException {
     NcbiException::new(
         ThrowSite {
@@ -1508,22 +1508,25 @@ pub(crate) fn subject_remap_exception() -> NcbiException {
 /// The stop of a BLASTX or TBLASTN query batch searched against `-subject`'s records
 /// (`subject_remap_exception`): `aligned` names the query and the subject (indices of `queries`
 /// and `subjects`) of each of the batch's hit lists that gets a Seq-align, and the batch stops
-/// where one of them has a query and a subject whose Seq-align ids match
-/// (`query_anchored::alignment_ids_match`, each record's own id: its best id, a PSSM's first).
-/// NCBI makes a batch's Seq-aligns at the end of its search, so the run ends there, rc 255, before
-/// any byte of the batch's reports, after those of the batches before (no epilog). A pair that
-/// NCBI's scope takes for one sequence is refused before (`seqid::id_scope::IdScope::add_record`).
-/// `None`: the batch goes on.
+/// where one of them has a query and a subject whose Seq-align ids
+/// (`query_anchored::record_alignment_id`) the remap's mapper takes for one sequence
+/// (`seqid::relation::mapper_synonyms`; not every pair that `CSeq_id::Match`es: `tr||N` and
+/// `sp||N` run). NCBI makes a batch's Seq-aligns at the end of its search, so the run ends there,
+/// rc 255, before any byte of the batch's reports, after those of the batches before (no epilog).
+/// A pair that NCBI's scope takes for one sequence is refused before
+/// (`seqid::id_scope::IdScope::add_record`). `None`: the batch goes on.
 pub(crate) fn subject_remap_stop<R: crate::blastinput::fasta_reader::NamedRecord>(
     queries: &[R],
     subjects: &[R],
     aligned: impl IntoIterator<Item = (usize, usize)>,
 ) -> Option<anyhow::Error> {
+    use crate::report::query_anchored::record_alignment_id;
     let stops = aligned.into_iter().any(|(query, subject)| {
-        match (u32::try_from(query), u32::try_from(subject)) {
-            (Ok(query), Ok(subject)) => crate::report::query_anchored::alignment_ids_match(
-                queries, subjects, None, query, subject,
-            ),
+        match (
+            record_alignment_id(queries, query),
+            record_alignment_id(subjects, subject),
+        ) {
+            (Some(query), Some(subject)) => crate::seqid::relation::mapper_synonyms(query, subject),
             _ => false,
         }
     });

@@ -1588,19 +1588,13 @@ pub(crate) fn alignment_keys_match<R: crate::blastinput::fasta_reader::NamedReco
         return true;
     }
     let id = |key: SeqKey| match key {
-        SeqKey::Query => query_records
-            .get(q_idx as usize)
-            .and_then(|record| record.names().believed)
-            .map(|ids| &ids.best),
+        SeqKey::Query => record_alignment_id(query_records, q_idx as usize),
         SeqKey::Subject(s_idx) => match listed {
             Some(listed) => listed
                 .get(s_idx as usize)
                 .and_then(Option::as_deref)
                 .map(crate::report::db_subject::ParsedSubject::alignment_id),
-            None => subject_records
-                .get(s_idx as usize)
-                .and_then(|record| record.names().believed)
-                .map(|ids| &ids.best),
+            None => record_alignment_id(subject_records, s_idx as usize),
         },
     };
     match (id(a), id(b)) {
@@ -1609,6 +1603,19 @@ pub(crate) fn alignment_keys_match<R: crate::blastinput::fasta_reader::NamedReco
         }
         _ => false,
     }
+}
+
+/// The Seq-align id of record `index` of `records` (queries, or `-subject`'s records) read with
+/// `-parse_deflines`: its best id (`FindBestChoice` with `BestRank`; a PSSM's first id). `None`
+/// without the option: the generated local id matches no other sequence's.
+pub(crate) fn record_alignment_id<R: crate::blastinput::fasta_reader::NamedRecord>(
+    records: &[R],
+    index: usize,
+) -> Option<&crate::seqid::model::ParsedSeqId> {
+    records
+        .get(index)
+        .and_then(|record| record.names().believed)
+        .map(|ids| &ids.best)
 }
 
 /// One row of an HSP's own alignment of two rows as `fill_row_loc_list` reads it: its columns,

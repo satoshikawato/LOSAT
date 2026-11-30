@@ -11,13 +11,16 @@
 //! RG-KB item 12d) and the questions of a reported subject against the queries of its scope
 //! (whether the scope finds it as a query, by its own or a weak key, and by its display id) come
 //! here too (lines XT X7-2, RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its
-//! callers.
+//! callers. So do an id's less specific forms ([`matching_ids`], `CSeq_id::GetMatchingIds`) and
+//! the ids that a Seq-loc mapper without a scope takes for one sequence ([`mapper_synonyms`]:
+//! BLASTX and TBLASTN `-subject`'s remap of their alignments; line RG-X item X7-1w).
 
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::defline_set::{scope_keys, upper_part, KEY_PART};
-use super::model::ParsedSeqId;
+use super::mask_handle::mask_handle_key;
+use super::model::{Dbtag, ObjectId, ParsedSeqId, PdbSeqId, TextseqId};
 
 /// For a text Seq-id with a name, the key of its name with its kind (with or without an accession)
 /// and the key of the other kind, whatever the release: the two ids of two records that hold them
@@ -312,4 +315,133 @@ pub(crate) fn scope_finds(held: &ParsedSeqId, id: &ParsedSeqId) -> bool {
     kind_keys(held, &mut held_keys);
     weak_keys(id, &mut id_keys);
     held_keys.iter().any(|key| id_keys.contains(key))
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3268-3388
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:67-90
+// NCBI reference (598d8ae6): c++/src/objects/general/Dbtag.cpp:166-173
+/// `CSeq_id::GetMatchingIds`: the less specific ids that `id` also stands for. A Textseq-id with
+/// an accession and a version, name or release gives its accession alone; with a version and a
+/// name or release, also its accession and version; with a name, the name alone, and where it has
+/// a version or release, the name with its release (if it has one) and the accession with the
+/// name; with both a version and a release, also the accession and version with the name and the
+/// accession with the name and release. A Textseq-id with no accession but a name and a version or
+/// release gives the name alone and, with both, the name with its release. All keep `id`'s
+/// alternative (`sp||N` gives no `gb` id, and `tr||N`, with the release "unreviewed", gives
+/// `sp||N` without a release, not `sp||N` with "reviewed"). A PDB id with a release date gives it
+/// without one; a local id or a `general` id's tag, an integer as its decimal string and a string
+/// that `NStr::StringToNonNegativeInt` reads as more than 0, without a first `0` or `+`, as that
+/// integer (the database of a `general` id is kept as written). The other alternatives give none.
+pub(crate) fn matching_ids(id: &ParsedSeqId) -> Vec<ParsedSeqId> {
+    let mut matches = Vec::new();
+    if let Some(text) = id.textseq() {
+        let keep = |on: bool, value: &Option<Vec<u8>>| if on { value.clone() } else { None };
+        let mut push = |accession: bool, version: bool, name: bool, release: bool| {
+            let mut matching = id.clone();
+            *matching.textseq_mut().expect("a Textseq-id") = TextseqId {
+                accession: keep(accession, &text.accession),
+                version: if version { text.version } else { None },
+                name: keep(name, &text.name),
+                release: keep(release, &text.release),
+            };
+            matches.push(matching);
+        };
+        let (a, v, n, r) = (
+            text.accession.is_some(),
+            text.version.is_some(),
+            text.name.is_some(),
+            text.release.is_some(),
+        );
+        if a && (v || n || r) {
+            push(true, false, false, false);
+            if v && (n || r) {
+                push(true, true, false, false);
+            }
+            if n {
+                push(false, false, true, false);
+                if v || r {
+                    if r {
+                        push(false, false, true, true);
+                    }
+                    push(true, false, true, false);
+                    if v && r {
+                        push(true, true, true, false);
+                        push(true, false, true, true);
+                    }
+                }
+            }
+        } else if n && (v || r) {
+            push(false, false, true, false);
+            if v && r {
+                push(false, false, true, true);
+            }
+        }
+        return matches;
+    }
+    match id {
+        ParsedSeqId::Pdb(pdb) if pdb.rel.is_some() => {
+            matches.push(ParsedSeqId::Pdb(PdbSeqId {
+                rel: None,
+                ..pdb.clone()
+            }));
+        }
+        ParsedSeqId::General(dbtag) => {
+            if let Some(tag) = matching_object_id(&dbtag.tag) {
+                matches.push(ParsedSeqId::General(Dbtag {
+                    db: dbtag.db.clone(),
+                    tag,
+                }));
+            }
+        }
+        ParsedSeqId::Local(tag) => {
+            if let Some(tag) = matching_object_id(tag) {
+                matches.push(ParsedSeqId::Local(tag));
+            }
+        }
+        _ => {}
+    }
+    matches
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/general/Object_id.cpp:67-90
+/// `CObject_id::SetAsMatchingTo`: an integer's decimal string; a string's integer where
+/// `NStr::StringToNonNegativeInt` reads more than 0 and the string starts with neither `0` nor `+`.
+fn matching_object_id(tag: &ObjectId) -> Option<ObjectId> {
+    match tag {
+        ObjectId::Id(id) => Some(ObjectId::Str(id.to_string().into_bytes())),
+        ObjectId::Str(text) => {
+            let id = crate::ncbi_str::string_to_non_negative_int(text);
+            (id > 0 && !matches!(text[0], b'0' | b'+')).then_some(ObjectId::Id(id))
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_loc_mapper_base.cpp:2259-2280
+// NCBI reference (598d8ae6): c++/include/objects/seq/seq_loc_mapper_base.hpp:1295-1303
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_align_mapper_base.cpp:466-492
+/// Whether a `CSeq_loc_Mapper_Base` with no scope (no other synonyms) that maps the location of
+/// the sequence `b` takes the other row `a` of an alignment it maps for `b`'s sequence, one
+/// `CSeq_id_Handle` ([`super::mask_handle::mask_handle_key`]) standing for the other:
+/// `CollectSynonyms` gives `b`'s handle and those of its [`matching_ids`] to `b`, so `a` is `b`
+/// where `a`'s handle is among them; else `a` gets its own handle and those of its matching ids,
+/// even where `b` had one of them, so `b` is `a` where `b`'s handle is one of `a`'s matching ids.
+/// Symmetric. So `ref|NP_1|` and `ref|NP_1.1|`, `emb|AB1|` and `gb|AB1.1|` (an accession alone
+/// that packs is one handle in GenBank, EMBL and DDBJ), `sp||N` and `sp|P1.1|N` are one; `tr||N`
+/// and `sp||N` (the releases "unreviewed" and "reviewed", whose matching ids meet only in `sp||N`
+/// without a release), `sp|P1|` and `sp|P1.1|` (FASTA's `sp|` sets the release, which the matching
+/// accession drops) and `gb|X1.1|` and `tpg|X1.1|` (two trees) are not, though `CSeq_id::Match`
+/// takes each pair for one. A `giim` id, whose handle depends on those made before it, is not taken
+/// for another here: two `giim` ids of one number are a pair that NCBI's scope finds, which
+/// `id_scope` refuses first.
+pub(crate) fn mapper_synonyms(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
+    let handle = |id: &ParsedSeqId| mask_handle_key(id).ok().flatten();
+    let (Some(a_handle), Some(b_handle)) = (handle(a), handle(b)) else {
+        return false;
+    };
+    let among = |id: &ParsedSeqId, wanted: &[u8]| {
+        matching_ids(id)
+            .iter()
+            .any(|matching| handle(matching).as_deref() == Some(wanted))
+    };
+    a_handle == b_handle || among(b, &a_handle) || among(a, &b_handle)
 }

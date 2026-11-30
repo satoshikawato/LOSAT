@@ -62,6 +62,7 @@ use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, SeqDb, SeqType};
 use crate::seqid::defline_set::{compare_ordered, tabular_id, TabularId};
 use crate::seqid::id_scope::{scope_finds, ScopeIndex};
+use crate::seqid::mask_handle::{mask_handle_order, mask_handle_packed};
 use crate::seqid::model::ObjectId;
 use crate::seqid::ParsedSeqId;
 
@@ -894,9 +895,11 @@ impl<'r> QueryLookups<'r> {
     /// `database`): of those that hold it, the first loaded (`x_IsBetter`: whether the sequence
     /// resolved a Bioseq of the id, true for each loaded one, whose Bioseq's record in the scope
     /// indexes every id of it; then the blob order, equal for a database's sequences; then the
-    /// load index), else of those that it matches weakly, by an accession without a version, the
-    /// one of the latest version (`IsBetter`), of the sequences that hold that version's id the
-    /// first loaded; `None` where no loaded sequence has it.
+    /// load index), else of those that it matches weakly, by an accession without a version: of
+    /// the ids by which they hold it, the last of the latest version in the order of NCBI's
+    /// handles (`IsBetter`; a handle that packs before one that does not), the first loaded of its
+    /// holders; refused where two such ids have the same place in that order, which memory
+    /// addresses decide in NCBI BLAST+. `None` where no loaded sequence has it.
     fn loaded_sequence(
         &self,
         scope: &ScopeBioseqs<'_, '_>,
@@ -912,40 +915,53 @@ impl<'r> QueryLookups<'r> {
             [at] => return Ok(Some(self.loaded[*at])),
             _ => {}
         }
-        let several = "a query id that two loaded database sequences of the same latest version \
-                       match, by an accession without a version, with ids that differ";
         if !id
             .textseq()
             .is_some_and(|text| text.accession.is_some() && text.version.is_none())
         {
-            return Err(several);
+            return Err(
+                "a query id that two loaded database sequences match, by an id that is \
+                        not an accession without a version",
+            );
         }
-        // The id of the latest version that each loaded sequence has for the accession.
-        let latest = |at: usize| {
-            self.ids(scope, subjects, self.loaded[at])
-                .iter()
-                .filter(|held| scope_finds(held, id))
-                .filter_map(|held| Some((held.textseq()?.version?, held)))
-                .max_by_key(|&(version, _)| version)
-        };
-        let mut best: Option<(i32, &ParsedSeqId, usize)> = None;
-        let mut tie = false;
+        // The ids by which the loaded sequences hold the accession (`GetMatchingHandles`), each
+        // with the first loaded of its holders (`x_FindBestTSE` of that id).
+        let mut held: Vec<(&ParsedSeqId, usize)> = Vec::new();
         for &at in &found {
-            let Some((version, held)) = latest(at) else {
-                return Err(several);
-            };
-            match best {
-                Some((high, _, _)) if version < high => {}
-                Some((high, first, _)) if version == high => tie |= first != held,
-                _ => {
-                    best = Some((version, held, at));
-                    tie = false;
+            for id_held in self.ids(scope, subjects, self.loaded[at]) {
+                if scope_finds(id_held, id) && !held.iter().any(|&(other, _)| other == id_held) {
+                    held.push((id_held, at));
                 }
             }
         }
-        match best {
-            Some((_, _, at)) if !tie => Ok(Some(self.loaded[at])),
-            _ => Err(several),
+        // NCBI walks those ids in their handles' order and takes each one that the id before
+        // is not better than (`IsBetter`: a version beats none and a higher one a lower), so the
+        // last of the latest version wins: in that order the handles that pack come first, by
+        // their packed value, the others after them (`mask_handle_order`), and two of the same
+        // value by memory address.
+        let latest = held
+            .iter()
+            .map(|(id_held, _)| id_held.textseq().and_then(|text| text.version))
+            .max()
+            .flatten();
+        let last = held
+            .iter()
+            .filter(|(id_held, _)| id_held.textseq().and_then(|text| text.version) == latest)
+            .map(|&(id_held, at)| (mask_handle_order(mask_handle_packed(id_held)), at))
+            .collect::<Vec<_>>();
+        let order = last.iter().map(|&(order, _)| order).max();
+        match last
+            .iter()
+            .filter(|&&(at_order, _)| Some(at_order) == order)
+            .collect::<Vec<_>>()
+            .as_slice()
+        {
+            [(_, at)] => Ok(Some(self.loaded[*at])),
+            _ => Err(
+                "a query id that two loaded database sequences of the same latest version match, \
+                 by an accession without a version, where NCBI BLAST+'s choice between them \
+                 depends on memory addresses",
+            ),
         }
     }
 }

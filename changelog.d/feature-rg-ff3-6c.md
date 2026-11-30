@@ -22,9 +22,9 @@
   query id at that row (with the taxonomy database's messages of its load there), and each
   query's header (outfmt 7) the sequence that NCBI BLAST+ gives
   for its location's id when it writes that query (with an id without a version, the latest
-  version loaded before it: by a subject, an earlier query or a row). Where two sequences of a
-  database list hold that id (one accession in two databases), NCBI BLAST+ takes the one it
-  loaded first, as LOSAT does. Before, such an archive was refused.
+  version loaded before it: by a subject, an earlier query or a row). This also holds where two
+  sequences of a database list hold that id (one accession in two databases), in any order of the
+  Seq-aligns, with the prefetch of the subjects on or off. Before, such an archive was refused.
 - `losat blast_formatter` writes the taxonomy database's messages (a damaged `taxdb.bti` or
   `taxdb.btd`) as NCBI BLAST+ 2.17.0's blast_formatter writes them, without a `[blast_formatter]`
   prefix, and in the tabular formats where NCBI BLAST+ opens the database: at the first load of

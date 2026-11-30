@@ -185,8 +185,10 @@ impl ScopeIndex {
     /// id that the scope takes for `id` itself (`x_FindBestTSE`), else those with an id that `id`
     /// matches weakly (`GetMatchingHandles` with `eAllowWeakMatch`: an accession without a version
     /// finds every version of it, one with a version only that version, `x_FindMatchByAcc`).
-    /// Of several, NCBI takes the better weak match (`IsBetter`) or throws its conflict of TSEs;
-    /// the callers refuse them.
+    /// Of several, NCBI takes the better weak match (`IsBetter`, else the later handle) or throws
+    /// its conflict of TSEs: `blast_formatter`'s loaded database sequences take NCBI's choice
+    /// (`QueryLookups::loaded_sequence`); its query Bioseqs and query locations of the request
+    /// (`ScopeBioseqs::row_query`) refuse several.
     pub(crate) fn finds(&self, id: &ParsedSeqId) -> Vec<usize> {
         let mut keys = Vec::new();
         scope_keys(id, &mut keys);

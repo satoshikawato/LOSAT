@@ -2507,9 +2507,9 @@ pub(super) fn run_query_batches(
                 };
                 // The reader's events, queued; with `x_wave` units queued, a long unit, the end
                 // of the reading, or nothing more come from the reader while it reads on (it may
-                // wait on its input), they are flushed. The reader reads ahead while at most
-                // `2 * x_wave` batches are read and not written: one wave is read while one is
-                // searched.
+                // wait on its input), they are flushed. The reader reads its next batch while
+                // fewer than `2 * x_wave` units are queued, one batch at a time
+                // (`ReadAhead::ask`).
                 let mut x_events = Vec::<XEvent>::new();
                 let mut x_queued = 0usize;
                 // The events of the reader's last event not yet queued (a batch's units).
@@ -3356,7 +3356,8 @@ fn x_flow(
         // A message taken while this thread waited, not yet handled.
         let mut got = None;
         loop {
-            // The reader reads on while fewer than `bound` units are read and not yet written.
+            // The reader reads its next batch while fewer than `bound` units are unwritten, one
+            // batch at a time (`ReadAhead::ask`).
             reader.ask(state.unwritten, bound);
             while let Some(event) = reader.take() {
                 if queue(&mut state, event) {
@@ -3424,15 +3425,20 @@ fn x_flow(
                 }
                 super::x_timing::run(XRun::Render, x_t);
             }
-            // Nothing is to be written while the first unit to write is held and the reader reads
-            // on (it may wait on its input): the held units are searched alone.
+            // Nothing is to be written while the first unit to write is held, no search runs, and
+            // the reader reads on (it may wait on its input): the held units are searched alone.
+            // Then a search runs, or none is held and this thread sleeps below until its next
+            // event.
             if reader.pending() {
                 let front = match state.events.front() {
                     Some(XEvent::Batch(index, _)) => Some(*index),
                     _ => None,
                 };
                 let mut held = launch.held();
-                if front.is_some() && held.batches.front().map(|(index, _)| *index) == front {
+                if held.live == 0
+                    && front.is_some()
+                    && held.batches.front().map(|(index, _)| *index) == front
+                {
                     held.idle = true;
                     drop(held);
                     release();

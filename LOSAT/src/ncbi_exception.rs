@@ -675,8 +675,9 @@ impl MainDiag {
         CURRENT.with(|current| current.borrow().clone())
     }
 
-    /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes
-    /// that run's stream (`current` on the thread that made it) for the rest of its life.
+    /// A thread made for one search of a run (a worker of its pool, `with_search_pool`, or the
+    /// reader of its query batches, `blastx::read_ahead`) takes that run's stream (`current` on
+    /// the thread that made it) for the rest of its life.
     #[cfg(feature = "parallel")]
     pub(crate) fn adopt(diag: Option<std::sync::Arc<MainDiag>>) {
         CURRENT.with(|current| *current.borrow_mut() = diag);

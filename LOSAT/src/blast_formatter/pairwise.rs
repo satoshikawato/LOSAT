@@ -349,6 +349,9 @@ pub(super) fn print_object(
         let mut range_failed = false;
         let mut sorted_failures: Vec<(usize, Stop)> = Vec::new();
         let mut range_failures: Vec<(usize, [Option<Stop>; 2])> = Vec::new();
+        // Under a sort, the Seq-aligns whose conversion LOSAT does not write: refused only where
+        // the sort or the report reaches that conversion (`sorted_conversions`).
+        let mut sorted_unsupported: Vec<(usize, &'static str)> = Vec::new();
         let mut end: Option<(usize, crate::ncbi_exception::NcbiException)> = None;
         for align in all {
             if align.variant() == "disc" {
@@ -428,6 +431,9 @@ pub(super) fn print_object(
                         sorted_failures.push((aligns.len(), stop))
                     }
                     Err(ReadStop::Stop(stop)) => unconverted = Some(stop),
+                    Err(ReadStop::Unsupported(what)) if sort.sorts() => {
+                        sorted_unsupported.push((aligns.len(), what))
+                    }
                     Err(ReadStop::Unsupported(what)) => return Err(refused(what)),
                 }
             } else if !sort.sorts()
@@ -451,7 +457,10 @@ pub(super) fn print_object(
             aligns.push((align, s_idx as u32));
         }
         let mut sorted_placeholders = Vec::new();
-        if !sorted_failures.is_empty() || !range_failures.is_empty() {
+        if !sorted_failures.is_empty()
+            || !range_failures.is_empty()
+            || !sorted_unsupported.is_empty()
+        {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1007-1012
             // The writer's groups (`QuerySections::joins`): database copies shown in one hit.
             let joins = |before: u32, s_idx: u32| {
@@ -469,6 +478,7 @@ pub(super) fn print_object(
             match sorted_conversions(
                 &aligns,
                 (sorted_failures, range_failures),
+                &sorted_unsupported,
                 joins,
                 sort,
                 translated == Some(Translated::Tblastx),
@@ -2566,6 +2576,7 @@ fn std_range_stops(align: &ReadAlign<'_>) -> Result<Option<[Option<Stop>; 2]>> {
 fn sorted_conversions(
     aligns: &[(ReadAlign<'_>, u32)],
     (failures, range_failures): (Vec<(usize, Stop)>, Vec<(usize, [Option<Stop>; 2])>),
+    unsupported: &[(usize, &'static str)],
     joins: impl Fn(u32, u32) -> bool,
     sort: crate::report::hit_sort::ReportSort,
     tblastx: bool,
@@ -2575,6 +2586,7 @@ fn sorted_conversions(
     let mut scratch = HspScratch::new();
     let mut values = Vec::with_capacity(aligns.len());
     let mut failed = failures.iter().map(|(at, _)| *at).peekable();
+    let mut not_written = unsupported.iter().map(|(at, _)| *at).peekable();
     let mut unread = range_failures.iter().peekable();
     for (i, (align, _)) in aligns.iter().enumerate() {
         let scores = align.scores().map_err(read_stop)?;
@@ -2583,33 +2595,34 @@ fn sorted_conversions(
             .map_or([false; 2], |(_, stops)| {
                 stops.each_ref().map(Option::is_some)
             });
-        let (length, query, subject, unconverted) = if failed.next_if_eq(&i).is_some() {
-            // The ends of a row that does not read are never read (`unread_rows`).
-            let range = |row: usize| {
-                align
-                    .row_range(row)
-                    .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
+        let (length, query, subject, unconverted) =
+            if failed.next_if_eq(&i).is_some() | not_written.next_if_eq(&i).is_some() {
+                // The ends of a row that does not read are never read (`unread_rows`).
+                let range = |row: usize| {
+                    align
+                        .row_range(row)
+                        .map_or((0, 0), |(from, to)| (from as usize + 1, to as usize + 1))
+                };
+                (0, range(0), range(1), true)
+            } else {
+                let ds = align.dense_seg(tblastx).map_err(read_stop)?;
+                scratch.denseg.set_pair(
+                    &ds.starts,
+                    ds.lens.iter().copied(),
+                    ds.strands,
+                    ds.widths,
+                    ds.first_minus,
+                );
+                let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)
+                    .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
+                let ends = |row: usize| {
+                    (
+                        aln.seq_start(row) as usize + 1,
+                        aln.seq_stop(row) as usize + 1,
+                    )
+                };
+                (aln.align_lengths().0 as usize, ends(0), ends(1), false)
             };
-            (0, range(0), range(1), true)
-        } else {
-            let ds = align.dense_seg(tblastx).map_err(read_stop)?;
-            scratch.denseg.set_pair(
-                &ds.starts,
-                ds.lens.iter().copied(),
-                ds.strands,
-                ds.widths,
-                ds.first_minus,
-            );
-            let aln = AlnMap::new_in(&scratch.denseg, &mut scratch.map)
-                .map_err(|what| read_stop(ReadStop::Unsupported(what)))?;
-            let ends = |row: usize| {
-                (
-                    aln.seq_start(row) as usize + 1,
-                    aln.seq_stop(row) as usize + 1,
-                )
-            };
-            (aln.align_lengths().0 as usize, ends(0), ends(1), false)
-        };
         values.push(SortValues {
             bits: scores.bit_score,
             evalue: scores.evalue,
@@ -2628,6 +2641,21 @@ fn sorted_conversions(
     )
     .unwrap_or_default();
     let failure = |i: usize| failures.binary_search_by_key(&i, |(at, _)| *at).ok();
+    // The refusal of a conversion that LOSAT does not write, where the report reaches it.
+    let not_written = |i: usize| {
+        unsupported
+            .binary_search_by_key(&i, |(at, _)| *at)
+            .ok()
+            .map(|u| refused(unsupported[u].1))
+    };
+    // The first Seq-align of `group` (by its place in it) that does not convert.
+    let first_unconverted = |group: &[usize]| {
+        group.iter().enumerate().find_map(|(k, &i)| {
+            failure(i)
+                .map(|f| Ok((k, f)))
+                .or_else(|| not_written(i).map(Err))
+        })
+    };
     // The stop of row `row` of Seq-align `i`, or of its first row that does not read.
     let range_stop = |i: usize, row: Option<usize>| {
         let at = range_failures
@@ -2642,7 +2670,10 @@ fn sorted_conversions(
     let take = |f: usize| Ok(SortedConversions::Stop(failures[f].1.clone()));
     match read {
         Some((i, FailedRead::Length)) => {
-            return take(failure(i).expect("a Seq-align that does not convert"))
+            return match failure(i) {
+                Some(f) => take(f),
+                None => Err(not_written(i).expect("a Seq-align that does not convert")),
+            }
         }
         Some((i, FailedRead::Range(row))) => {
             let stop = range_stop(i, Some(row)).expect("a row that does not read");
@@ -2654,24 +2685,34 @@ fn sorted_conversions(
         if let Some(stop) = group.iter().find_map(|&i| range_stop(i, None)) {
             return Ok(SortedConversions::Stop(stop));
         }
-        if let Some(f) = group.iter().find_map(|&i| failure(i)) {
-            return take(f);
+        if let Some(first) = first_unconverted(group) {
+            return take(first?.1);
         }
     }
     let placeholder = |i: usize| (i, values[i]);
-    for (g, group) in groups.iter().enumerate().take(num_alignments) {
-        let Some((k, f)) = group
+    // The placeholders of the Seq-aligns that do not convert but `except`, in their order
+    // (`PlannedQuery::never_converted` searches them).
+    let unconverted_placeholders = |except: Option<usize>| {
+        let mut at: Vec<usize> = failures
             .iter()
-            .enumerate()
-            .find_map(|(k, &i)| failure(i).map(|f| (k, f)))
-        else {
+            .map(|(i, _)| *i)
+            .chain(unsupported.iter().map(|(i, _)| *i))
+            .filter(|&i| Some(i) != except)
+            .collect();
+        at.sort_unstable();
+        at.into_iter().map(placeholder).collect::<Vec<_>>()
+    };
+    for (g, group) in groups.iter().enumerate().take(num_alignments) {
+        let Some(first) = first_unconverted(group) else {
             continue;
         };
+        let (k, f) = first?;
         let at = failures[f].0;
         match &failures[f].1 {
             Stop::Exception(exception) if !super::archive::is_serial_exception(exception) => {
                 // The Seq-aligns from it on in the display's order are never converted.
                 let mut never: Vec<usize> = failures.iter().map(|(i, _)| *i).collect();
+                never.extend(unsupported.iter().map(|(i, _)| *i));
                 never.extend(group[k..].iter().chain(groups[g + 1..].iter().flatten()));
                 never.sort_unstable();
                 never.dedup();
@@ -2682,20 +2723,10 @@ fn sorted_conversions(
                 });
             }
             // A stop of another kind is `validate_object_hits`'s.
-            _ => {
-                return Ok(SortedConversions::Never(
-                    failures
-                        .iter()
-                        .filter(|(i, _)| *i != at)
-                        .map(|(i, _)| placeholder(*i))
-                        .collect(),
-                ))
-            }
+            _ => return Ok(SortedConversions::Never(unconverted_placeholders(Some(at)))),
         }
     }
-    Ok(SortedConversions::Never(
-        failures.iter().map(|(i, _)| placeholder(*i)).collect(),
-    ))
+    Ok(SortedConversions::Never(unconverted_placeholders(None)))
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948

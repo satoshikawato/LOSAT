@@ -18,6 +18,7 @@
 
 pub use super::out_buffer::{BufferPiece, Stream};
 use super::out_buffer::{OutBuffer, Piece};
+use crate::utils::byte_search::count_byte;
 
 /// An error that NCBI's object stream raises while it writes a value, which LOSAT reports
 /// instead of writing the document.
@@ -921,7 +922,7 @@ impl std::io::Write for Counted<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.sink.write(buf)?;
         self.bytes += written as u64;
-        self.lines += buf[..written].iter().filter(|&&byte| byte == b'\n').count() as u64;
+        self.lines += count_byte(&buf[..written], b'\n') as u64;
         Ok(written)
     }
 

@@ -15,6 +15,7 @@
 
 use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, Stream, StreamPosition};
 use super::real::write_asn_text_double;
+use crate::utils::byte_search::count_byte;
 
 /// The column after which a VisibleString is wrapped (`WrapAt` at 78 with `true`).
 const STRING_WRAP: usize = 78;
@@ -98,7 +99,7 @@ impl<'b> AsnTextEncoder<'b> {
         }
         let tail = &self.out[self.lines_to..];
         if let Some(last) = tail.iter().rposition(|&byte| byte == b'\n') {
-            self.lines += tail[..=last].iter().filter(|&&byte| byte == b'\n').count() as u64;
+            self.lines += count_byte(&tail[..=last], b'\n') as u64;
             self.lines_to += last + 1;
         }
         1 + self.lines

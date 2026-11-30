@@ -42,6 +42,7 @@ use super::encoder::{Encoder, Replaced, ReplacedChar, SerialError, StreamPositio
 use super::real::write_xml_double;
 use crate::ncbi_exception::NcbiException;
 use crate::ncbi_str::utf8::{decode_to_ascii, Utf8Error};
+use crate::utils::byte_search::count_byte;
 
 /// Whether `type_name`, the name that a writer gives `begin_sequence` or `variant`, stands for an
 /// anonymous ASN.1 type (NCBI's `GetName()` is empty for it): the typed writers pass the open
@@ -690,10 +691,7 @@ impl<'b, const OBJECT: bool> XmlEncoder<'b, OBJECT> {
             self.lines = 0;
         }
         self.lines_to = self.lines_to.min(self.out.len());
-        self.lines += self.out[self.lines_to..]
-            .iter()
-            .filter(|&&byte| byte == b'\n')
-            .count() as u64;
+        self.lines += count_byte(&self.out[self.lines_to..], b'\n') as u64;
         self.lines_to = self.out.len();
     }
 

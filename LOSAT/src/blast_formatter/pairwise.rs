@@ -851,9 +851,9 @@ pub(super) fn print_object(
         let epilog = stopped.is_none() && q + 1 == write_end;
         let q_sequences = if view != PairwiseView::Pairwise {
             Some(QueryArchiveSequences::new(
-                q,
-                block_queries[q],
-                &queries,
+                (q, block_queries[q]),
+                (&pq.self_runs, &pq.hsp_queries),
+                (&queries, &lookups),
                 &subject_bioseqs,
                 &subjects.sources,
                 &pq.runs,
@@ -1354,6 +1354,14 @@ struct QueryArchiveSequences<'a, 'r> {
     query_idx: usize,
     query_letters: Vec<u8>,
     query_label: Vec<u8>,
+    /// Each run's subject is the block query's own sequence (`PlannedQuery::self_runs`).
+    self_runs: &'a [bool],
+    /// The sequence of each HSP's query row, by its index in the query's hits (one hit per
+    /// Seq-align, `PlannedQuery::hsp_queries`).
+    hsp_queries: &'a [SeqKey],
+    /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
+    /// index of `QueryLookups::entry`).
+    rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
     queries: &'a [QueryEntry<'r>],
     subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
     sources: &'a [SubjectSource],
@@ -1368,9 +1376,9 @@ struct QueryArchiveSequences<'a, 'r> {
 impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
     #[allow(clippy::too_many_arguments)]
     fn new(
-        query_idx: usize,
-        query: &QueryEntry<'r>,
-        queries: &'a [QueryEntry<'r>],
+        (query_idx, query): (usize, &QueryEntry<'r>),
+        (self_runs, hsp_queries): (&'a [bool], &'a [SeqKey]),
+        (queries, lookups): (&'a [QueryEntry<'r>], &QueryLookups<'r>),
         subject_bioseqs: &'a [crate::report::archive::read::request::Bioseq<'r>],
         sources: &'a [SubjectSource],
         q_runs: &'a [u32],
@@ -1379,29 +1387,23 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         query_masks: &'a [Vec<(i32, i32)>],
         show_gis: bool,
     ) -> Result<Self> {
-        // The block's query: a query Bioseq of the request (or the `-subject` Bioseq of a query
-        // location), or a query location's database sequence (its letters whole and the ids of
-        // its definition line, the Bioseq that the database's loader gives).
-        let (query_letters, query_ids): (Vec<u8>, Vec<ParsedSeqId>) =
-            match (query.bioseq(), query.database_sequence(), db) {
-                (Some(bioseq), _, _) => (
-                    read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
-                    bioseq.ids().cloned().collect(),
-                ),
-                (None, Some((ordinal, _)), Some(db)) => (
-                    super::tabular::database_letters(db, ordinal).map_err(|error| {
-                        crate::algorithm::common::database::database_error(error, PROGRAM)
-                    })?,
-                    query.located_ids().to_vec(),
-                ),
-                _ => unreachable!("a block's query that NCBI's scope gives"),
-            };
-        let mut query_label = Vec::new();
-        fill_seqid(&query_ids, show_gis, &mut query_label);
+        let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
+        let mut rows = HashMap::new();
+        for &key in hsp_queries {
+            if let SeqKey::Row(row) = key {
+                if let std::collections::hash_map::Entry::Vacant(vacant) = rows.entry(row) {
+                    let entry = lookups.entry(queries, row as usize);
+                    vacant.insert(anchored_query_sequence(entry, db, show_gis)?);
+                }
+            }
+        }
         Ok(Self {
             query_idx,
             query_letters,
             query_label,
+            self_runs,
+            hsp_queries,
+            rows,
             queries,
             subject_bioseqs,
             sources,
@@ -1413,6 +1415,34 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             show_gis,
         })
     }
+}
+
+/// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
+/// the request (or the `-subject` Bioseq of a query location), or a query location's database
+/// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
+/// loader gives).
+fn anchored_query_sequence(
+    query: &QueryEntry<'_>,
+    db: Option<&crate::seqdb::SeqDb>,
+    show_gis: bool,
+) -> Result<(Vec<u8>, Vec<u8>)> {
+    let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) =
+        match (query.bioseq(), query.database_sequence(), db) {
+            (Some(bioseq), _, _) => (
+                read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
+                bioseq.ids().cloned().collect(),
+            ),
+            (None, Some((ordinal, _)), Some(db)) => (
+                super::tabular::database_letters(db, ordinal).map_err(|error| {
+                    crate::algorithm::common::database::database_error(error, PROGRAM)
+                })?,
+                query.located_ids().to_vec(),
+            ),
+            _ => unreachable!("a query row's sequence that NCBI's scope gives"),
+        };
+    let mut label = Vec::new();
+    fill_seqid(&ids, show_gis, &mut label);
+    Ok((letters, label))
 }
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
@@ -1429,9 +1459,25 @@ fn push_letters(letters: &[u8], start: u32, from: u32, to: u32, out: &mut Vec<u8
 
 impl ReportSequences for QueryArchiveSequences<'_, '_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
-        self.q_runs.get(s_idx as usize).is_some_and(
-            |&at| matches!(self.sources[at as usize], SubjectSource::Query(q) if q == q_idx),
-        )
+        debug_assert_eq!(q_idx, self.query_idx);
+        self.self_runs.get(s_idx as usize).copied().unwrap_or(false)
+    }
+
+    fn hsp_query(&self, q_idx: usize, hsp: crate::api::local_blast::HspIndex) -> SeqKey {
+        debug_assert_eq!(q_idx, self.query_idx);
+        self.hsp_queries.get(hsp).copied().unwrap_or(SeqKey::Query)
+    }
+
+    fn row_letters(&self, row: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+        if let Some((letters, _)) = self.rows.get(&row) {
+            push_letters(letters, 0, from, to, out);
+        }
+    }
+
+    fn row_label(&self, row: u32, out: &mut Vec<u8>) {
+        if let Some((_, label)) = self.rows.get(&row) {
+            out.extend_from_slice(label);
+        }
     }
 
     fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {

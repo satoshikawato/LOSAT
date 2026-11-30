@@ -596,9 +596,10 @@ pub(super) fn reads_subject(list: &KappaResultList, rows: SubjectFetch) -> bool 
 
 /// The query batches of a call before a batch's prefetch (`shared::LoadedBefore`, read by
 /// `TblastnDatabase::loaded_subjects`): their final hit lists by searched query (`hits`, named by
-/// rank), the searched queries of each batch (`spans`; those past `hits` are not of them),
-/// which rows of the first format read a subject where a batch's prefetch is off (`rows`), and
-/// the outfmt 5 reports cut before their hits (`cuts`).
+/// rank), the searched queries of each batch (`spans`; those past `hits` are not of them), the
+/// run's `PRE_FETCH_SEQS_LIMIT` (`limit`, `RunPrefetch::loaded_before`), which rows of the first
+/// format read a subject where a batch's prefetch is off (`rows`), and the outfmt 5 reports cut
+/// before their hits (`cuts`).
 pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, KappaResultHitList>;
 
 /// The headers of the database sequences that the final hit lists of the query batches searched
@@ -1384,9 +1385,11 @@ fn prefetch_format(
 /// The prefetch of a TBLASTN run's query batches, made once by the run (review 3 of line RG-KB
 /// item 9b-2, R3-L2): the first format, whose prefetch each batch asks (`prefetch_format`), the
 /// run's `PRE_FETCH_SEQS_LIMIT`, read once (`shared::prefetch_seqs_limit`; the run's one reader
-/// of it: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1), and what the reports
-/// show of the reported sequences at it (`parsed_shown`), for every batch and the reported
-/// sequences (`reported_subjects`).
+/// of the limit: each batch asks `off`, the run `prefetches_subjects`, review 5, R5a-N1, and the
+/// record of the batches before a batch's prefetch takes it, `loaded_before`, review 6, R6-N1;
+/// `app::check_prefetch_environment` reads the value only to refuse one that NCBI cannot
+/// convert), and what the reports show of the reported sequences at it (`parsed_shown`), for
+/// every batch and the reported sequences (`reported_subjects`).
 #[derive(Clone, Copy)]
 pub(super) struct RunPrefetch {
     pub(super) format: shared::PrefetchFormat,
@@ -1423,6 +1426,26 @@ impl RunPrefetch {
     /// (`shared::prefetch_off`; `shared::PrefetchFormat::runs_at`, the one rule).
     pub(super) fn off(self, seq_aligns: usize) -> bool {
         !self.format.runs_at(self.limit, seq_aligns)
+    }
+
+    /// The record of the query batches before a batch's prefetch (`LoadedBefore`) at the run's
+    /// first format and limit: the final hit lists `hits` of the batches `spans`, which rows of
+    /// the first format read a subject where a batch's prefetch is off (`rows`), and the outfmt 5
+    /// reports cut before their hits (`cuts`).
+    pub(super) fn loaded_before<'a>(
+        self,
+        (hits, spans): (&'a [KappaResultHitList], &'a [std::ops::Range<usize>]),
+        rows: SubjectFetch,
+        cuts: shared::XmlCuts<'a>,
+    ) -> LoadedBefore<'a> {
+        LoadedBefore {
+            hits,
+            spans,
+            format: self.format,
+            limit: self.limit,
+            rows,
+            cuts,
+        }
     }
 
     /// With the run's formats `all`, as the batches' checks and the reports read them.

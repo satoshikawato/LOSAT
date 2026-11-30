@@ -855,6 +855,7 @@ impl BlastnDatabase {
                         hits: hit_lists,
                         spans: &batch,
                         format,
+                        limit: shared::prefetch_seqs_limit(),
                         rows,
                         cuts: shared::XmlCuts::NONE,
                     },
@@ -2015,7 +2016,8 @@ pub(super) fn prefetch_format(output_formats: &[BlastnOutputFormat]) -> shared::
 /// for each subject of an ungapped one (`shared::subject_seq_aligns`).
 /// The query batches of a call before a batch's prefetch that the loop holds
 /// (`shared::LoadedBefore`, read by `BlastnDatabase::loaded_subjects`): their final hit lists by
-/// query (`hits`), the queries of each batch (`spans`; those past `hits` are not held), and which
+/// query (`hits`), the queries of each batch (`spans`; those past `hits` are not held), the
+/// `PRE_FETCH_SEQS_LIMIT` read where it is made (`limit`, `shared::prefetch_seqs_limit`), and which
 /// rows of the first format read a subject where a batch's prefetch is off (`rows`).
 pub(super) type LoadedBefore<'a> = shared::LoadedBefore<'a, Option<BlastnHitList>>;
 

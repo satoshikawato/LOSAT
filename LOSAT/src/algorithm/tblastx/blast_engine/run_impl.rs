@@ -4583,6 +4583,7 @@ fn run_batch_loop(
                                 hits: &done.hits,
                                 spans: &done.spans,
                                 format: prefetch_format,
+                                limit: reports.prefetch_limit,
                                 rows,
                                 cuts: xml_cuts,
                             },
@@ -5052,7 +5053,11 @@ impl BatchReports<'_> {
                     &hits,
                     (first, done.searched.len()),
                     &self.titles.borrow(),
-                    (prefetch_format, first_format_rows(outputs)),
+                    (
+                        prefetch_format,
+                        self.prefetch_limit,
+                        first_format_rows(outputs),
+                    ),
                     self.writes.get() != report_stream::Writes::Whole,
                 );
                 reported_subjects = super::super::database::reported_subjects(

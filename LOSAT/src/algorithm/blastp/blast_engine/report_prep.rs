@@ -768,6 +768,7 @@ pub(super) fn prefetch_reported_subjects(
             hits: &hit_lists[..start],
             spans: batch_ranges,
             format: prefetch_format,
+            limit: batch_prefetch.limit(),
             rows,
             cuts: xml_cuts,
         }

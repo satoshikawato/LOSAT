@@ -392,4 +392,14 @@ fn the_run_prefetch_answers_at_its_own_limit() {
         assert_eq!(seq_aligns.off(0), !int_max, "{limit:?}");
         assert_eq!(seq_aligns.off(usize::MAX), !int_max, "{limit:?}");
     }
+    // The record of the batches before a batch's prefetch walks them at the run's limit too
+    // (`RunPrefetch::loaded_before`; review 6, R6-N1): a batch of 3 Seq-aligns (of no query
+    // here) is prefetched, which loads it whole, at the unset limit, and not at the limit 2.
+    let walked = |prefetch: RunPrefetch| {
+        prefetch
+            .loaded_before((&[], &[0..0]), SubjectFetch::Every, shared::XmlCuts::NONE)
+            .subjects(|hits, span| hits.get(span), |_, _| 3, |_, _, loads| [loads])
+            .count()
+    };
+    assert_eq!((walked(unset), walked(two)), (1, 0));
 }

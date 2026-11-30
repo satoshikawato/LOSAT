@@ -1,5 +1,6 @@
 //! blast_formatter's tabular driver: the formatter's matrix, the options' matrix name, the
-//! ids that the rows show for a local id and the GenBank/EMBL/DDBJ families whose ids it refuses.
+//! ids that the rows show for a local id, the GenBank/EMBL/DDBJ families whose ids it refuses and
+//! the handles by which a row's query id finds its sequence.
 
 use super::*;
 
@@ -193,4 +194,23 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
         &[(false, vec![&gb]), (true, vec![&gb])],
         &[&gb]
     ));
+}
+
+#[test]
+fn a_row_query_id_finds_what_the_scope_found_for_its_handle() {
+    let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
+        accession: Some(accession.to_vec()),
+        version: Some(version),
+        ..Default::default()
+    };
+    let gb = FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 1)));
+    // One handle without case, and one for GenBank, EMBL and DDBJ where the accession packs.
+    assert!(gb.is_some());
+    assert!(gb == FoundKey::of(&ParsedSeqId::Genbank(text(b"ab000011", 1))));
+    assert!(gb == FoundKey::of(&ParsedSeqId::Embl(text(b"AB000011", 1))));
+    assert!(gb != FoundKey::of(&ParsedSeqId::Genbank(text(b"AB000011", 2))));
+    assert!(gb != FoundKey::of(&ParsedSeqId::Embl(text(b"AB000014", 1))));
+    // No record: a Textseq-id with neither accession nor name gets a new handle on every call.
+    let nameless = ParsedSeqId::Genbank(crate::seqid::model::TextseqId::default());
+    assert!(FoundKey::of(&nameless).is_none());
 }

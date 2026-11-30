@@ -201,9 +201,9 @@ fn the_texts_of_the_reads_follow_the_report_up_to_each_read() {
 fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     // XML2 and JSON: every `Hit` loads its subject at the report's start, after outfmt 15's
     // separator; the report written before is flushed first (LOSAT's buffer before the stream,
-    // `ReportChunks`).
+    // `ostream::Insertions`).
     let log = Log::default();
-    let mut report = crate::report::ostream::ReportChunks::new(log.clone());
+    let mut report = crate::report::ostream::Insertions::new(log.clone());
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);

@@ -1473,11 +1473,12 @@ fn a_full_buffers_write_is_one_write_and_an_insertion_past_the_file_buffer_one_w
     }
 }
 
-/// A report written to LOSAT's buffer before the stream (`ReportChunks`) in writes of any sizes
-/// makes the same write calls of the device: the buffer's insertions depend on the report's
-/// bytes and NCBI's flushes alone.
+/// The insertions of a writer through LOSAT's hold before the stream (`Insertions`): the bytes
+/// written in any number of writes up to `end_insertion` (or `insertion`, `put`, a flush) reach
+/// the stream as one insertion, so the device's writes are those of the writer's insertions
+/// alone, as if each were inserted into the stream itself.
 #[test]
-fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
+fn lossats_hold_before_the_stream_inserts_the_writers_insertions() {
     let report: Vec<u8> = (0..40_000u32)
         .map(|i| {
             if i % 61 == 60 {
@@ -1487,56 +1488,66 @@ fn lossats_buffer_before_the_stream_makes_the_same_writes_in_any_split() {
             }
         })
         .collect();
-    // NCBI flushes after the report's first 30,000 bytes.
-    let flush_at = 30_000;
-    let splits: [&[usize]; 6] = [
+    // The writer's insertions: short ones, and some of more than a buffer.
+    let mut ends = Vec::new();
+    let mut at = 0;
+    for size in [1usize, 61, 7, 9_000, 300, 4_096, 2, 8_191, 13]
+        .iter()
+        .cycle()
+    {
+        at = (at + size).min(report.len());
+        ends.push(at);
+        if at == report.len() {
+            break;
+        }
+    }
+    // NCBI flushes after the insertion that ends past 30,000 bytes first.
+    let flush_after = ends.iter().position(|&end| end >= 30_000).unwrap();
+    let splits: [&[usize]; 4] = [
         &[usize::MAX],
         &[1],
         &[7, 100, 3_000],
         &[8_191, 8_192, 8_193],
-        &[20_000],
-        &[4_096],
     ];
     for stream in [STANDARD_OUTPUT, NcbiStdio::File] {
-        let mut seen = Vec::new();
+        let (mut direct, kinds) = report_over_kinds(stream);
+        let mut start = 0;
+        for (index, &end) in ends.iter().enumerate() {
+            direct.insertion(&report[start..end]).unwrap();
+            if index == flush_after {
+                direct.ncbi_flush().unwrap();
+            }
+            start = end;
+        }
+        drop(direct);
+        let expected = lock(&kinds.0).clone();
+        assert!(expected.len() > 2, "{stream:?}: {expected:?}");
         for split in splits {
             let (mut report_stream, kinds) = report_over_kinds(stream);
             {
-                let mut chunks = ReportChunks::new(&mut report_stream);
-                let mut at = 0;
-                for &size in split.iter().cycle() {
-                    if at == report.len() {
-                        break;
+                let mut hold = Insertions::new(&mut report_stream);
+                let mut start = 0;
+                for (index, &end) in ends.iter().enumerate() {
+                    let mut at = start;
+                    for &size in split.iter().cycle() {
+                        if at == end {
+                            break;
+                        }
+                        let next = end.min(at.saturating_add(size));
+                        std::io::Write::write_all(&mut hold, &report[at..next]).unwrap();
+                        at = next;
                     }
-                    let limit = if at < flush_at {
-                        flush_at
+                    if index == flush_after {
+                        hold.ncbi_flush().unwrap();
                     } else {
-                        report.len()
-                    };
-                    let end = limit.min(at.saturating_add(size));
-                    std::io::Write::write_all(&mut chunks, &report[at..end]).unwrap();
-                    if end == flush_at {
-                        chunks.ncbi_flush().unwrap();
+                        hold.end_insertion().unwrap();
                     }
-                    at = end;
+                    start = end;
                 }
             }
             drop(report_stream);
-            let calls = lock(&kinds.0).clone();
-            assert_eq!(
-                calls.iter().map(|&(_, size)| size).sum::<usize>(),
-                report.len(),
-                "{stream:?}"
-            );
-            if stream == STANDARD_OUTPUT {
-                assert!(calls.iter().all(|&(gathered, _)| !gathered), "{calls:?}");
-            }
-            seen.push(calls);
+            assert_eq!(*lock(&kinds.0), expected, "{stream:?}: {split:?}");
         }
-        assert!(
-            seen.windows(2).all(|pair| pair[0] == pair[1]),
-            "{stream:?}: {seen:?}"
-        );
     }
 }
 

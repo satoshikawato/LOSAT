@@ -15,7 +15,7 @@
 use super::{
     alignment_id_local, database_description_label, shown_hsp, table_scores,
     write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
+    write_no_hits_found, write_query_footer, write_query_preamble,
     write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
     HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
     RowDecoration,
@@ -42,6 +42,22 @@ impl ReportWrite for RoundWriter<'_> {
 
     fn ncbi_flush(&mut self) -> io::Result<()> {
         self.0.ncbi_flush()
+    }
+
+    fn end_insertion(&mut self) -> io::Result<()> {
+        self.0.end_insertion()
+    }
+
+    fn insertion(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.insertion(bytes)
+    }
+
+    fn put(&mut self, byte: u8) -> io::Result<()> {
+        self.0.put(byte)
+    }
+
+    fn spaces(&mut self, count: usize) -> io::Result<()> {
+        self.0.spaces(count)
     }
 }
 
@@ -94,7 +110,7 @@ pub(crate) fn write_psiblast_round_report(
     round: ReportRound<'_>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::Insertions::new(RoundWriter(writer));
     let writer = &mut buffered;
     let mut hits_by_query: Vec<Vec<(HspIndex, &PairwiseHit)>> = vec![Vec::new(); query_range.len()];
     for (hsp_index, hit) in hits.iter().enumerate() {
@@ -196,7 +212,7 @@ impl<'a> RoundSections<'a> {
     /// own over its HSPs (its own column widths), whose rows are its subjects; then the blank line
     /// of `x_DisplayDeflines`. `x_ConfigCShowBlastDefline` is called without the number of
     /// descriptions, so neither part leaves its header out.
-    fn write_two_part_table<W: Write>(
+    fn write_two_part_table<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
         group: &QueryGroup<'_>,
@@ -232,7 +248,7 @@ impl<'a> RoundSections<'a> {
     /// the part counted: its `m_NumToShow` is the number of its Seq-aligns, and its `-html`
     /// `blast_rank` counts its rows from 1). A part without rows keeps the header's widths of
     /// "(Bits)" and "Value" (`x_InitDeflineTable`).
-    fn write_part<W: Write>(
+    fn write_part<W: crate::report::ostream::ReportWrite>(
         &self,
         writer: &mut W,
         group: &QueryGroup<'_>,
@@ -274,23 +290,18 @@ impl<'a> RoundSections<'a> {
                 max_total = max_total.max(total_len);
             }
         }
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:757-848
+        // Each text and each space of `AddSpace` one insertion.
+        writer.end_insertion()?;
         if repeat_pass {
-            write_spaces(writer, 70)?;
-            writeln!(writer, "{:<max_score$}    E", "Score")?;
-            write!(
-                writer,
-                "{:<69}",
-                "Sequences producing significant alignments:"
-            )?;
-            writeln!(writer, "{:<max_score$}  Value", super::ncbi_k_bits())?;
-            writeln!(writer, "Sequences used in model and found again:")?;
+            super::write_description_header(writer, max_score, max_evalue, 0, false, false)?;
+            writer.insertion(b"Sequences used in model and found again:")?;
         } else {
-            writeln!(
-                writer,
-                "Sequences not found previously or not previously below threshold:"
-            )?;
+            writer
+                .insertion(b"Sequences not found previously or not previously below threshold:")?;
         }
-        writeln!(writer)?;
+        writer.insertion(b"\n")?;
+        writer.insertion(b"\n")?;
         let end = html.and_then(|html| html.end(&rows.iter().map(|row| row.0).collect::<Vec<_>>()));
         for (index, (s_idx, best, _)) in rows.iter().enumerate() {
             // Each line loads its subject (`write_description_table`).
@@ -307,7 +318,11 @@ impl<'a> RoundSections<'a> {
                 html,
                 &mut *place,
             )?;
-            writeln!(writer, "  {:<max_evalue$}", format_evalue_ncbi(e_value))?;
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:956-957, 986
+            let evalue = format_evalue_ncbi(e_value);
+            crate::report::ostream::insert_each(writer, &[&"  ", &evalue])?;
+            writer.spaces(max_evalue.saturating_sub(evalue.len()))?;
+            writer.insertion(b"\n")?;
         }
         Ok(())
     }
@@ -345,11 +360,7 @@ impl<'a> RoundSections<'a> {
     /// space of 0.
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:445-478
     fn invalid_foot<W: crate::report::ostream::ReportWrite>(writer: &mut W) -> io::Result<()> {
-        // `x_PrintOneQueryFooter`'s first `NcbiEndl` flushes the stream.
-        crate::report::ostream::ncbi_endl(writer)?;
-        writeln!(writer)?;
-        writeln!(writer)?;
-        writeln!(writer, "Effective search space used: 0")
+        super::write_invalid_query_footer(writer)
     }
 }
 
@@ -539,7 +550,7 @@ pub(crate) fn write_psiblast_epilog(
     database: Option<&PairwiseDatabase>,
     html: bool,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
+    let mut buffered = crate::report::ostream::Insertions::new(RoundWriter(writer));
     let writer = &mut buffered;
     // The blank lines before the epilog (blast_format.cpp:2249), each a flush.
     crate::report::ostream::ncbi_endl(writer)?;

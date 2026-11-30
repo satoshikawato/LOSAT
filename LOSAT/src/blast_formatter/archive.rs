@@ -786,6 +786,14 @@ impl super::tabular::ReportSink for TabularSink<'_, '_, '_> {
         Ok(self.output.writer().write_all(bytes)?)
     }
 
+    fn insertion(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        Ok(self.output.writer().insertion(bytes)?)
+    }
+
+    fn put(&mut self, byte: u8) -> anyhow::Result<()> {
+        Ok(self.output.writer().put(byte)?)
+    }
+
     fn flush(&mut self) -> anyhow::Result<()> {
         Ok(self.output.writer().ncbi_flush()?)
     }

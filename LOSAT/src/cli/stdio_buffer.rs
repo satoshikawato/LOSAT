@@ -150,6 +150,11 @@ impl NcbiBuffer {
     #[inline]
     pub fn sputn(&mut self, n: usize, stream: &[u8]) {
         if n == 0 {
+            // An insertion of no byte: the file's full buffer is written (`xsputn`'s gathered
+            // write with no byte); C's `stdout` takes it with nothing.
+            if self.stream == NcbiStdio::File && self.held >= NCBI_BUFSIZ - 1 {
+                self.held = 0;
+            }
             return;
         }
         match self.stream {

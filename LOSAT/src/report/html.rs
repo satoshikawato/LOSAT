@@ -3,7 +3,7 @@
 //! writers call only when `-html` is set, once per query or per subject (the plain path does not
 //! reach this module).
 
-use std::io::{self, Write};
+use std::io;
 
 // NCBI reference (598d8ae6): c++/src/html/htmlhelper.cpp:146-149
 // NCBI reference (598d8ae6): c++/src/html/htmlhelper.cpp:58-130 (`s_HTMLEncode`): `"` -> `&quot;`,
@@ -66,7 +66,7 @@ enum Score {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:279-294
 /// `x_WrapOutputLine` of `text` at `width` with HTML on: `text` HTML-encoded and wrapped by
 /// `NStr::Wrap` with `fWrap_HTMLPre` (`wrap_html_pre`), each line followed by `\n`.
-pub(crate) fn write_html_wrapped<W: Write + ?Sized>(
+pub(crate) fn write_html_wrapped<W: crate::report::ostream::ReportWrite + ?Sized>(
     writer: &mut W,
     text: &[u8],
     width: usize,

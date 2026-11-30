@@ -155,7 +155,7 @@ const FORMAT_LINE_LENGTH: usize = 68;
 /// (`BlastGetVersion`), in bold under `-html`, and a newline.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:60-73
-pub(crate) fn write_version_line<W: Write + ?Sized>(
+pub(crate) fn write_version_line<W: crate::report::ostream::ReportWrite + ?Sized>(
     out: &mut W,
     html: bool,
     program: &str,
@@ -197,7 +197,7 @@ pub(crate) fn write_version_line<W: Write + ?Sized>(
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastfmtutil.cpp:75-121
 /// (The read of `./.ncbirc` is the caller's: `protocol`.)
-pub(crate) fn write_reference<W: Write + ?Sized>(
+pub(crate) fn write_reference<W: crate::report::ostream::ReportWrite + ?Sized>(
     out: &mut W,
     html: bool,
     protocol: &[u8],
@@ -290,7 +290,7 @@ pub(crate) fn write_reference<W: Write + ?Sized>(
 /// own reference first and psiblast's compositionally adjusted matrices, and none for the
 /// composition-based statistics; the lines of the domain database of `-show_domain_hits` come
 /// after, with the database's, `pairwise::write_blast_database_header`.)
-pub(crate) fn write_prolog_references<W: Write + ?Sized>(
+pub(crate) fn write_prolog_references<W: crate::report::ostream::ReportWrite + ?Sized>(
     out: &mut W,
     mut html: Option<(&super::formatter_registry::FormatterNcbirc, &mut dyn Write)>,
     program: &str,

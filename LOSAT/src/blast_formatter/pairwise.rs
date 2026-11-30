@@ -807,7 +807,7 @@ fn write_prolog(
     blastp_report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
 ) -> io::Result<()> {
-    let mut buffered = crate::report::ostream::ReportChunks::new(out);
+    let mut buffered = crate::report::ostream::Insertions::new(out);
     let html = config
         .html_links()
         .map(|links| (links, warnings.html_posts_sink()));
@@ -2077,6 +2077,16 @@ impl Write for StreamOut<'_, '_> {
 impl ReportWrite for StreamOut<'_, '_> {
     fn site(&mut self, site: Site) -> io::Result<()> {
         let result = self.0.sink.borrow_mut().site(site);
+        self.0.keep(result)
+    }
+
+    fn insertion(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let result = self.0.sink.borrow_mut().insertion(bytes);
+        self.0.keep(result)
+    }
+
+    fn put(&mut self, byte: u8) -> io::Result<()> {
+        let result = self.0.sink.borrow_mut().put(byte);
         self.0.keep(result)
     }
 

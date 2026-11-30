@@ -232,6 +232,14 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/proc/1/map_files/../../../tmp/run.log",
         "/proc/1/exe/../../../tmp/run.log",
         "/proc/self/autogroup",
+        // Procfs's links to its entries (`/proc/net` is `self/net`; line WQA D34 review r3,
+        // M-c): the system checks the folder through the link (`/proc/net/../..` is `/proc`,
+        // which has no `home`), and NCBI opens the name with its `..` taken from the words
+        // (`/proc/cwd/run.log`, not there). Both give no file on the command line (LOSAT dev
+        // 5d360f851b and NCBI BLAST+ 2.17.0 on Linux 5.15, 2026-11-30).
+        "/proc/net/../../home/me/run.log",
+        "/proc/net/../cwd/run.log",
+        "/proc/mounts/../cwd/run.log",
     ] {
         assert!(
             matches!(target(Some(name)), Ok(DiagTarget::Stderr)),
@@ -337,8 +345,9 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         ("run.log ", "run.log"),
         (" logs/run.log", "logs/run.log"),
         ("/proc/self/cwd/run.log", "run.log"),
-        // Procfs's links to its entries (`/proc/net` is `self/net`; line WQA D34 review r3, M-c).
-        ("/proc/net/../cwd/run.log", "run.log"),
+        // `..` after a link of procfs to its entries (`/proc/self/net`, a folder of the run's
+        // process): its folder is the run's process for the system and for NCBI's opened name.
+        ("/proc/self/net/../../../home/me/run.log", "/home/me/run.log"),
         ("/proc/self/root/tmp/run.log", "/proc/self/root/tmp/run.log"),
         ("/home/me/run.log", "/home/me/run.log"),
         ("/home/me/logs/run.log", "/home/me/logs/run.log"),

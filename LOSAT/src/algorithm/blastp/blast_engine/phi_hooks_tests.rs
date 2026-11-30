@@ -140,6 +140,7 @@ fn split_hit_list_by_occurrence_keeps_indices_past_u16_max_and_reordered_ties_se
             num_positives: 40,
             comp_adjustment_method: 0,
             seqalign_ends_from_ops: false,
+            engine_uncounted: false,
             num: 1,
         }
         .with_phi_occurrence(PhiOccurrenceIndex::new(occ))

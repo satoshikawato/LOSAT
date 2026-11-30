@@ -1,0 +1,2 @@
+ID  YKN
+PA  Y-K-N-T

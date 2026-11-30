@@ -395,7 +395,11 @@ pub fn link_uneven(
                         subject_length,
                         link,
                     );
-                    if evalue < best_evalue.min(work[candidate].value.evalue) {
+                    if crate::core::link_hsps::link_candidate_wins(
+                        evalue,
+                        best_evalue,
+                        work[candidate].value.evalue,
+                    ) {
                         best = Some(candidate);
                         best_evalue = evalue;
                         best_sum_score = sum_score;
@@ -418,10 +422,7 @@ pub fn link_uneven(
     }
     work.sort_by(|a, b| compare_score(&a.value.hsp, &b.value.hsp));
     let hsps: Vec<_> = work.into_iter().map(|item| item.value).collect();
-    let best_evalue = hsps
-        .iter()
-        .map(|hsp| hsp.evalue)
-        .reduce(f64::min)
+    let best_evalue = crate::core::link_hsps::linked_best_evalue(hsps.iter().map(|hsp| hsp.evalue))
         .unwrap_or(f64::MAX);
     Ok(LinkedHspList { hsps, best_evalue })
 }
@@ -477,18 +478,8 @@ pub(crate) fn link_even(
     let mut hsps = linked;
     hsps.sort_by(|a, b| compare_score(&a.hsp, &b.hsp));
     // `best_evalue` from the first HSP, lowered by each smaller one (the empty list keeps 0).
-    let best_evalue = hsps.split_first().map_or(0.0, |(first, rest)| {
-        rest.iter().fold(
-            first.evalue,
-            |best, h| {
-                if h.evalue < best {
-                    h.evalue
-                } else {
-                    best
-                }
-            },
-        )
-    });
+    let best_evalue =
+        crate::core::link_hsps::linked_best_evalue(hsps.iter().map(|h| h.evalue)).unwrap_or(0.0);
     LinkedHspList { hsps, best_evalue }
 }
 

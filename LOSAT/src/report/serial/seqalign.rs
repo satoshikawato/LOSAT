@@ -2481,36 +2481,59 @@ pub fn write_query(
 }
 
 /// Appends to `buf` the Seq-annot of `document` in `format` (the one wrapper: `write_seq_annot`).
-/// On an error of NCBI's object stream, `buf` is left as it was.
+/// On an error of NCBI's object stream, `buf` is left as it was (also where the JSON stream threw
+/// at a NaN or an infinity: `SerialError::JsonDouble`; `write_document_thrown` keeps its bytes).
 pub(crate) fn write_document<D: SeqAnnotDocument>(
     format: SerialFormat,
     document: &D,
     buf: &mut Vec<u8>,
 ) -> Result<(), SerialError> {
     let start = buf.len();
-    let error = match format {
+    match write_document_thrown(format, document, buf)? {
+        None => Ok(()),
+        Some(thrown) => {
+            buf.truncate(start);
+            Err(SerialError::JsonDouble(thrown.error))
+        }
+    }
+}
+
+/// `write_document`, but where NCBI's JSON stream threw at a NaN or an infinity (`JsonThrow`,
+/// outfmt 12) `buf` keeps the bytes that the stream wrote before the value, and the throw is
+/// returned. On another error of NCBI's object stream, `buf` is left as it was.
+pub(crate) fn write_document_thrown<D: SeqAnnotDocument>(
+    format: SerialFormat,
+    document: &D,
+    buf: &mut Vec<u8>,
+) -> Result<Option<Box<super::json::JsonThrow>>, SerialError> {
+    let start = buf.len();
+    let (error, thrown) = match format {
         SerialFormat::AsnText => {
             let mut enc = AsnTextEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), None)
         }
         SerialFormat::AsnBinary => {
             let mut enc = AsnBinaryEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), None)
         }
         SerialFormat::Json => {
             let mut enc = JsonEncoder::new(buf);
             write_seq_annot(&mut enc, document);
-            enc.error()
+            (enc.error(), enc.take_thrown())
         }
     };
-    match error {
-        Some(error) => {
+    match (error, thrown) {
+        (Some(SerialError::JsonDouble(_)), Some(thrown)) => {
+            buf.truncate(start + thrown.at);
+            Ok(Some(thrown))
+        }
+        (Some(error), _) => {
             buf.truncate(start);
             Err(error)
         }
-        None => Ok(()),
+        (None, _) => Ok(None),
     }
 }
 
@@ -2520,9 +2543,13 @@ pub(crate) fn write_document<D: SeqAnnotDocument>(
 /// `eFNP_ReplaceAndWarn`: a database title, a `-parse_deflines` local id with DEL, ...) is
 /// written again through `Traced` (`write_document_to`), with NCBI's posts of those bytes (the
 /// prefix of the running application `app`) on `diagnostics`; a document without one is written
-/// as before.
+/// as before. Where NCBI's JSON stream throws at a NaN or an infinity (outfmt 12: a PSSM whose
+/// Lambda is infinite gives infinite bit scores), the bytes before the value reach the report,
+/// then the stream's post (`JsonThrow::post`, 802.5: NCBI's bytes come first on a shared pipe),
+/// and the exception ends the run (`CATCH_ALL`, exit status 255; `JsonThrow::exception`).
 ///
 /// NCBI reference (598d8ae6): c++/src/serial/objostr.cpp:268-279
+/// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:695-698
 ///
 /// Each document is one object of NCBI's object stream on the report's stream
 /// (`ostream::Site::Serial`): its bytes, then `~CObjectOStream`'s flush. The plain document is
@@ -2550,8 +2577,17 @@ pub(crate) fn write_query_to(
         hsps,
     };
     buf.clear();
-    match write_document(format, &document, buf) {
-        Ok(()) => {
+    match write_document_thrown(format, &document, buf) {
+        Ok(Some(thrown)) => {
+            writer.site(Site::Serial { whole: false })?;
+            writer.write_all(buf)?;
+            writer.ncbi_flush()?;
+            diagnostics.write_all(&thrown.post(Some(app)))?;
+            return Err(crate::report::blast_xml::writer::run_ending_exception(
+                &thrown.exception(),
+            ));
+        }
+        Ok(None) => {
             writer.site(Site::Serial { whole: true })?;
             match writer.write_all(buf).and_then(|()| writer.ncbi_flush()) {
                 Err(error) if crate::report::ostream::is_undecided_report_write_failure(&error) => {

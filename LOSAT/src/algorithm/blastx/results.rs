@@ -5,7 +5,7 @@ use super::{
     preliminary::{compare_score, PreliminaryHsp},
     split::QueryChunk,
 };
-use crate::common::GapEditOp;
+use crate::common::{evalue_comp, GapEditOp};
 use anyhow::{ensure, Result};
 use std::cmp::Ordering;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3243-3298
@@ -97,15 +97,8 @@ impl Hsp {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1390-1435
-pub(crate) fn compare_evalue(a: f64, b: f64) -> Ordering {
-    if a < 1.0e-180 && b < 1.0e-180 {
-        Ordering::Equal
-    } else {
-        a.partial_cmp(&b).expect("finite BLAST E-value")
-    }
-}
 pub(crate) fn compare_hsp(a: &Hsp, b: &Hsp) -> Ordering {
-    compare_evalue(a.evalue, b.evalue).then_with(|| compare_score(&a.hsp, &b.hsp))
+    evalue_comp(a.evalue, b.evalue).then_with(|| compare_score(&a.hsp, &b.hsp))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:3078-3106
@@ -119,10 +112,7 @@ pub struct HspList {
 impl HspList {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1737-1749
     pub(crate) fn refresh(&mut self) {
-        self.best_evalue = self
-            .hsps
-            .iter()
-            .fold(i32::MAX as f64, |best, h| h.evalue.min(best));
+        self.best_evalue = crate::common::best_evalue(self.hsps.iter().map(|h| h.evalue));
     }
     pub(crate) fn sort_evalue(&mut self) {
         self.hsps.sort_by(compare_hsp);
@@ -190,7 +180,7 @@ pub(crate) fn compare_list(a: &HspList, b: &HspList) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Greater,
         (Some(_), None) => Ordering::Less,
-        (Some(ah), Some(bh)) => compare_evalue(a.best_evalue, b.best_evalue)
+        (Some(ah), Some(bh)) => evalue_comp(a.best_evalue, b.best_evalue)
             .then_with(|| bh.hsp.score.cmp(&ah.hsp.score))
             .then_with(|| b.oid.cmp(&a.oid)),
     }
@@ -676,14 +666,42 @@ pub struct HeapEntry {
     pub list: HspList,
     pub best_score: i32,
 }
+impl HeapEntry {
+    fn record(&self) -> HeapRecord {
+        HeapRecord {
+            best_evalue: self.list.best_evalue,
+            best_score: self.best_score,
+            oid: self.list.oid,
+        }
+    }
+}
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:75-84
+/// The keys of a heap record: its best e-value, its best score and its subject.
+#[derive(Clone, Copy)]
+struct HeapRecord {
+    best_evalue: f64,
+    best_score: i32,
+    oid: usize,
+}
+// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:88-99
+/// `s_CompoHeapRecordCompare`: whether `a` is worse than `b`, by `CMP` of the best e-values, then
+/// of the scores, then of the subjects (a NaN e-value compares as neither, as `CMP` gives 0; the
+/// form of `tblastn::kappa_heap`).
+fn worse_record(a: HeapRecord, b: HeapRecord) -> bool {
+    if a.best_evalue > b.best_evalue {
+        return true;
+    }
+    if a.best_evalue < b.best_evalue {
+        return false;
+    }
+    match b.best_score.cmp(&a.best_score) {
+        Ordering::Equal => b.oid > a.oid,
+        order => order == Ordering::Greater,
+    }
+}
+/// [`worse_record`] of two entries.
 fn worse(a: &HeapEntry, b: &HeapEntry) -> bool {
-    a.list
-        .best_evalue
-        .partial_cmp(&b.list.best_evalue)
-        .unwrap()
-        .then_with(|| b.best_score.cmp(&a.best_score))
-        .then_with(|| b.list.oid.cmp(&a.list.oid))
-        == Ordering::Greater
+    worse_record(a.record(), b.record())
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:402-419
@@ -750,14 +768,14 @@ impl CompoHeap {
             return true;
         }
         self.heapify();
-        let root = &self.entries[0];
-        root.list
-            .best_evalue
-            .partial_cmp(&e)
-            .unwrap()
-            .then_with(|| score.cmp(&root.best_score))
-            .then_with(|| oid.cmp(&root.list.oid))
-            == Ordering::Greater
+        worse_record(
+            self.entries[0].record(),
+            HeapRecord {
+                best_evalue: e,
+                best_score: score,
+                oid,
+            },
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:330-391
@@ -766,8 +784,12 @@ impl CompoHeap {
             self.heapify();
         }
         if !self.heapified {
-            self.worst = self.worst.max(entry.list.best_evalue);
+            let e = entry.list.best_evalue;
             self.entries.push(entry);
+            // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/compo_heap.c:351-352
+            if self.worst < e {
+                self.worst = e;
+            }
             return None;
         }
         let discarded = if self.entries.len() < self.threshold
@@ -836,9 +858,11 @@ impl CompoHeap {
     /// it), and no insert takes one away. `x_early_ahead` counts so; `results_boundary_tests.rs`
     /// checks the equivalence over random inserts.
     pub fn early(e: f64, heaps: &[Self]) -> bool {
-        heaps
-            .iter()
-            .all(|h| h.entries.len() >= h.threshold && h.worst <= h.cutoff && e > 5.0 * h.cutoff)
+        heaps.iter().all(|h| {
+            h.entries.len() >= h.threshold
+                && h.worst <= h.cutoff
+                && crate::common::evalue_not_at_most(e, 5.0 * h.cutoff)
+        })
     }
 
     /// No NCBI counterpart: scheduling only. The guess of the composition redo that offers matches
@@ -854,7 +878,7 @@ impl CompoHeap {
             let needed = h.threshold.saturating_sub(ahead[q]);
             // A heap whose worst entry is at or below the cutoff has all its entries there; one
             // above it holds `threshold` entries at most, so the count reads that many.
-            e > 5.0 * h.cutoff
+            crate::common::evalue_not_at_most(e, 5.0 * h.cutoff)
                 && h.entries.len() >= needed
                 && (h.worst <= h.cutoff
                     || h.entries

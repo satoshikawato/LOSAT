@@ -570,7 +570,7 @@ struct RefusedRow {
 }
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 30] = [
+const REFUSED_ROWS: [RefusedRow; 31] = [
     // NCBI's database reader does not open it: NCBI then asks its servers (its remote loader's
     // failure under `unshare -rn`).
     RefusedRow {
@@ -852,6 +852,18 @@ const REFUSED_ROWS: [RefusedRow; 30] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "a query location of a local or general id that the database holds",
+    },
+    // A BLASTX archive after a BLASTP one at outfmt 5: NCBI writes the BLASTX HSPs, their query
+    // rows translated with the formatter's query genetic code; LOSAT refuses a translated (Std-seg)
+    // Seq-align whose rows translate (the translated programs' structured reports, PR 5c of line
+    // RG-F3).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "refused_struct_mix_p_bx",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a translated (Std-seg) Seq-align whose rows translate",
     },
 ];
 

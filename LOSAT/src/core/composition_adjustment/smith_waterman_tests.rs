@@ -981,3 +981,330 @@ fn letters_read_their_own_column() {
 fn a_letter_past_ncbistdaa_fails_a_debug_build() {
     row_column(BLASTAA_SIZE as u8);
 }
+
+/// A window length for the incremental scan's tests: often 0 to 5 (`checkpoint_rows` 1 or 2,
+/// at or above the length), otherwise up to `high`.
+fn window_length(random: &mut XorShift, high: u64) -> usize {
+    if random.below(4) == 0 {
+        random.below(6) as usize
+    } else {
+        random.below(high + 1) as usize
+    }
+}
+
+/// A round's push as the round loop makes it after an alignment that ends at `end`
+/// (`ForbiddenRanges::push`: query positions `[q0, q1)`, subject positions `[s0, s1]`), or now
+/// and then a range overlapping, next to or holding no query position of an earlier one.
+fn round_push(random: &mut XorShift, m: usize, n: usize, end: SwEnd, last: (i32, i32)) -> [i32; 4] {
+    let (m, n) = (m as i32, n as i32);
+    let q1 = (end.query_end as i32 + 1).min(m);
+    let s1 = end.match_end as i32;
+    let (q0, q1) = match random.below(8) {
+        // Next to the earlier range, above or below it.
+        0 => (last.1, (last.1 + 1 + random.below(4) as i32).min(m)),
+        1 => ((last.0 - 1 - random.below(4) as i32).max(0), last.0),
+        // Within the earlier range again.
+        2 => (last.0, last.1),
+        // No query position.
+        3 => (q1, q1),
+        _ => ((q1 - 1 - random.below(q1 as u64 + 1) as i32).max(0), q1),
+    };
+    let s0 = (s1 - random.below(n as u64 / 2 + 2) as i32).max(-1);
+    [q0, q1.max(q0), s0, s1]
+}
+
+// The recording scan of the changed rows only (the round loop's scans after the first of a window
+// that can scan again) gives the scan of every row that records nothing (`smith_waterman_score_only`,
+// the one `LOSAT_X_SWINC=0` runs) in every round of random windows, and its row bests and recorded
+// columns are those of the recording scan of every row: with the round loop's pushes, ranges that
+// overlap, adjoin or hold no row, scores of few values for ties, and one scratch across windows of
+// every size; on small windows the result is also NCBI's whole-matrix recurrence's. Both cell types
+// (`Lane0` on a CPU with AVX2, `i32`) scan, and the scans after a window's first compute fewer rows
+// than the scans of every row.
+#[test]
+fn the_incremental_scan_equals_the_full_scan_in_every_round() {
+    let mut random = XorShift(0x5717_1c00_dead_beef);
+    let (mut auto_scratch, mut lanes_scratch, mut full_scratch, mut plain_scratch) = (
+        SwScratch::new(),
+        SwScratch::new(),
+        SwScratch::new(),
+        SwScratch::new(),
+    );
+    let (mut later_scans, mut scans) = (0, 0);
+    let (mut later_rows, mut later_full_rows) = (0, 0);
+    for window in 0..1500 {
+        let m = window_length(&mut random, 260);
+        let n = window_length(&mut random, 260);
+        let (gap_open, gap_extend) = GAP_COSTS[window % 6];
+        let alphabet = 1 + random.below(3) as u8;
+        let subject: Vec<u8> = (0..n)
+            .map(|_| 1 + random.below(alphabet.into()) as u8)
+            .collect();
+        let scores = if window % 2 == 0 {
+            (-1, 2, 1)
+        } else {
+            (-3, 3, 2)
+        };
+        let rows = random_rows(&mut random, m, window % 3 == 0, scores);
+        let mut incremental = [ForbiddenRanges::new(), ForbiddenRanges::new()];
+        let mut full = ForbiddenRanges::new();
+        for forbidden in incremental.iter_mut().chain([&mut full]) {
+            forbidden.initialize(m);
+            forbidden.clear();
+        }
+        let mut last = (0, 0);
+        for round in 0..1 + random.below(9) {
+            if round > 0 {
+                assert_ne!(incremental[0].changed, RowSpan::ALL);
+                later_scans += 1;
+            }
+            scans += 1;
+            let (auto, auto_rows) = smith_waterman_score_only_recorded(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &incremental[0],
+                &mut auto_scratch,
+            );
+            let (lanes, lanes_rows) = recorded_scan::<i32, _>(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &incremental[1],
+                &mut lanes_scratch,
+            );
+            // `full` is never `scanned`: every row changed at every scan.
+            let (full_end, full_rows) = smith_waterman_score_only_recorded(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &full,
+                &mut full_scratch,
+            );
+            let every_row = smith_waterman_score_only(
+                &subject,
+                m,
+                pssm(&rows),
+                gap_open,
+                gap_extend,
+                &full,
+                &mut plain_scratch,
+            );
+            let context = format!("window {window} m {m} n {n} round {round}");
+            assert_eq!(auto, every_row, "{context}");
+            assert_eq!(lanes, every_row, "{context}");
+            assert_eq!(full_end, every_row, "{context}");
+            assert_eq!(full_rows, m, "{context}");
+            assert_eq!(auto_rows, lanes_rows, "{context}");
+            assert!(auto_rows <= m, "{context}: {auto_rows} rows");
+            if round > 0 {
+                later_rows += auto_rows;
+                later_full_rows += m;
+            }
+            for scratch in [&auto_scratch, &lanes_scratch] {
+                assert_eq!(
+                    scratch.record.row_bests[..m],
+                    full_scratch.record.row_bests[..m],
+                    "{context}"
+                );
+                assert_eq!(
+                    scratch.record.checkpoints, full_scratch.record.checkpoints,
+                    "{context}"
+                );
+            }
+            if m * n <= 2500 {
+                let forbidden = |i: usize, j: usize| {
+                    full.at(i)
+                        .iter()
+                        .any(|&(a, b)| a <= j as i32 && j as i32 <= b)
+                };
+                let (score, match_end, query_end) =
+                    reference_score_only(&subject, &rows, gap_open, gap_extend, &forbidden);
+                assert_eq!(
+                    (score, match_end, query_end),
+                    (auto.score, auto.match_end, auto.query_end),
+                    "{context}"
+                );
+            }
+            for forbidden in &mut incremental {
+                forbidden.scanned();
+            }
+            if every_row.score <= 0 {
+                break;
+            }
+            let [q0, q1, s0, s1] = round_push(&mut random, m, n, every_row, last);
+            last = (q0, q1);
+            for forbidden in incremental.iter_mut().chain([&mut full]) {
+                forbidden.push(q0, q1, s0, s1);
+            }
+        }
+    }
+    // Most windows had rounds after their first, which scan from the record and so compute fewer
+    // rows than the scans of every row.
+    assert!(later_scans > 1000, "{later_scans} of {scans} scans");
+    assert!(
+        later_rows < later_full_rows,
+        "{later_rows} of {later_full_rows} rows after the first rounds"
+    );
+}
+
+/// The round loop of a window with the scans of every row (NCBI's loop, redo_alignment.c:1438-1529,
+/// for windows whose cutoff score is above 0): the alignments' ends and scores, the traceback
+/// giving the cells from the start to the end.
+fn rounds_of_every_row(
+    subject: &[u8],
+    rows: &[[i32; BLASTAA_SIZE]],
+    (gap_open, gap_extend): (i32, i32),
+    cutoff: i32,
+    hspcnt: usize,
+) -> Vec<SwAlignment> {
+    let mut forbidden = ForbiddenRanges::new();
+    forbidden.initialize(rows.len());
+    let mut alignments = Vec::new();
+    loop {
+        let end = smith_waterman_score_only(
+            subject,
+            rows.len(),
+            pssm(rows),
+            gap_open,
+            gap_extend,
+            &forbidden,
+            &mut SwScratch::new(),
+        );
+        if end.score < cutoff {
+            break;
+        }
+        let start = smith_waterman_find_start(
+            subject,
+            pssm(rows),
+            gap_open,
+            gap_extend,
+            end.match_end,
+            end.query_end,
+            end.score,
+            &forbidden,
+            &mut SwScratch::new(),
+        );
+        let (query_start, match_start) = (start.query_start as i32, start.match_start as i32);
+        let (query_end, match_end) = (end.query_end as i32 + 1, end.match_end as i32 + 1);
+        alignments.push(SwAlignment {
+            score: end.score,
+            query_start,
+            query_end,
+            match_start,
+            match_end,
+            edit_script: vec![crate::common::GapEditOp::Sub(1)],
+        });
+        if hspcnt <= 1 {
+            break;
+        }
+        forbidden.push(query_start, query_end, match_start, match_end);
+    }
+    alignments
+}
+
+// A window resumed after its first round (`smith_waterman_redo_window_from` with that round's
+// end) has nothing of its own recorded, so its next scan computes every row: its alignments are
+// those of the loop with the scans of every row, even right after another window of the same size
+// several rounds deep, as are those of the window scanned from its first round. A window of one
+// HSP (every third) makes one round with the scan of every row that records nothing. The loop
+// frees each window's record at its end.
+#[test]
+fn a_resumed_first_round_scans_every_row_next() {
+    let mut random = XorShift(0x0e50_0000_7357);
+    let mut rounds = SwRounds::default();
+    for window in 0..300 {
+        let m = 1 + window_length(&mut random, 70);
+        let n = 1 + window_length(&mut random, 70);
+        let costs = GAP_COSTS[4 + window % 2];
+        let alphabet = 1 + random.below(3) as u8;
+        let letters = |random: &mut XorShift| -> Vec<u8> {
+            (0..n)
+                .map(|_| 1 + random.below(alphabet.into()) as u8)
+                .collect()
+        };
+        let (subject, other_subject) = (letters(&mut random), letters(&mut random));
+        // Scores below 0 on average: local alignments, a few rounds each.
+        let rows = random_rows(&mut random, m, false, (-3, 2, 1));
+        let other_rows = random_rows(&mut random, m, false, (-3, 2, 1));
+        let cutoff = 3 + random.below(6) as i32;
+        let hspcnt = if window % 3 == 0 {
+            1
+        } else {
+            2 + random.below(6) as usize
+        };
+        let expected = rounds_of_every_row(&subject, &rows, costs, cutoff, hspcnt);
+        let redo = |subject: &[u8],
+                    rows: &[[i32; BLASTAA_SIZE]],
+                    resumed: Option<SwEnd>,
+                    rounds: &mut SwRounds| {
+            let mut from_sentinel = vec![0];
+            from_sentinel.extend_from_slice(subject);
+            let window = SwWindow {
+                subject_from_sentinel: &from_sentinel,
+                subject_length: n,
+                query_length: m,
+                // The round loop's row source is `Copy` (`pssm`'s type does not say so).
+                rows: move |pos: usize| &rows[pos],
+                gap_open: costs.0,
+                gap_extend: costs.1,
+                hspcnt,
+            };
+            smith_waterman_redo_window_from(
+                &window,
+                SwSignificance::CutoffScore(cutoff),
+                true,
+                resumed,
+                |_, _| true,
+                |(query_start, query_end), (match_start, match_end), score| SwXdropTraceback {
+                    query_extent: (query_end - query_start + 1) as i32,
+                    match_extent: (match_end - match_start + 1) as i32,
+                    score,
+                    edit_script: vec![crate::common::GapEditOp::Sub(1)],
+                },
+                rounds,
+            )
+        };
+        let released = |rounds: &SwRounds| {
+            let record = &rounds.scan.record;
+            record.row_bests.capacity() == 0 && record.checkpoints.capacity() == 0
+        };
+        let expected = SwWindowRedo::Alignments(expected);
+        assert_eq!(
+            redo(&subject, &rows, None, &mut rounds),
+            expected,
+            "window {window}"
+        );
+        assert!(released(&rounds), "window {window}");
+        let first = smith_waterman_score_only(
+            &subject,
+            m,
+            pssm(&rows),
+            costs.0,
+            costs.1,
+            &{
+                let mut forbidden = ForbiddenRanges::new();
+                forbidden.initialize(m);
+                forbidden
+            },
+            &mut SwScratch::new(),
+        );
+        if first.score < cutoff {
+            continue;
+        }
+        // The scratch last scanned another window of the same size, several rounds deep.
+        let _ = redo(&other_subject, &other_rows, None, &mut rounds);
+        assert_eq!(
+            redo(&subject, &rows, Some(first), &mut rounds),
+            expected,
+            "window {window}"
+        );
+        assert!(released(&rounds), "window {window}");
+    }
+}

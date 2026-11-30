@@ -21,7 +21,7 @@ use crate::utils::glibc_fma_libm::GlibcLibm;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:38-43
 /// `SwGapInfo`: one column of the row that the scans keep.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SwGapInfo {
     no_gap: i32,
     gap_exists: i32,
@@ -35,6 +35,88 @@ pub(crate) struct SwScratch {
     /// forbidden ranges is scanned, `FORBIDDEN_LETTER` at the positions they hold
     /// (`forbid_cells`).
     letters: Vec<u8>,
+    /// The recording scan's record of the live window (`recorded_scan`).
+    record: ScanRecord,
+}
+
+/// The best cell of one row of the recording scan (`recorded_scan`): its score and subject
+/// position, the row's first cell with the row's largest score; score 0 when no cell of the row is
+/// above 0. The position is an `i32`, as NCBI's positions are `Int4` (`bestMatchSeqPos`): 8 bytes
+/// a row (`ScanRecord::resize` checks that the window's subject positions fit).
+// No NCBI counterpart: NCBI keeps only the best cell of the whole scan (smith_waterman.c:326-330);
+// the row bests combined in row order give that cell (`recorded_scan`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct RowBest {
+    score: i32,
+    match_seq_pos: i32,
+}
+
+/// The rows of the recording scan between two checkpoints (`ScanRecord`): `ceil(sqrt(rows))`,
+/// at least 1, so that a scan from the checkpoint before a changed row computes fewer than that
+/// many rows before it and the record keeps fewer than that many checkpoints.
+// No NCBI counterpart: the spacing of the record's checkpoints.
+fn checkpoint_rows(query_length: usize) -> usize {
+    let root = query_length.isqrt();
+    if root * root < query_length {
+        root + 1
+    } else {
+        root.max(1)
+    }
+}
+
+/// What the recording scan keeps of its last scan of a window for the round loop's next scan of
+/// it (`recorded_scan`): the best cell of each row (`RowBest`) and the columns (`score_vector`)
+/// before each row `c * step` (`c >= 1`, `step = checkpoint_rows(rows)`; only the rows below
+/// `rows`, as only those are read). Sized at the window's first scan, on the thread's scratch, and
+/// freed when the window's round loop ends (`release`), so that a thread holds the record of its
+/// live window only. Per window: `(rows - 1) / step * columns * 8` bytes of checkpoints, at most
+/// about `sqrt(rows) * columns * 8` (34,350 x 34,350, titin's length: 184 checkpoints, 50.6 MB),
+/// and `rows * 8` bytes of row bests, besides the scans' own `columns * 9` bytes (`score_vector`,
+/// `letters`), which the scratch keeps.
+// No NCBI counterpart: NCBI scans every row each round (redo_alignment.c:1444); the record lets
+// the scan compute only the rows a new forbidden range can change, with the same values.
+#[derive(Debug, Default)]
+struct ScanRecord {
+    rows: usize,
+    columns: usize,
+    step: usize,
+    row_bests: Vec<RowBest>,
+    checkpoints: Vec<SwGapInfo>,
+}
+
+impl ScanRecord {
+    /// Whether the record is sized for a window of `rows` query positions and `columns` subject
+    /// positions.
+    fn fits(&self, rows: usize, columns: usize) -> bool {
+        self.rows == rows && self.columns == columns
+    }
+
+    /// Sizes the record for a window of `rows` query positions and `columns` subject positions;
+    /// a full scan then writes every value read later.
+    fn resize(&mut self, rows: usize, columns: usize) {
+        debug_assert!(
+            i32::try_from(columns).is_ok(),
+            "the window's subject positions are NCBI's Int4 positions"
+        );
+        let step = checkpoint_rows(rows);
+        self.rows = rows;
+        self.columns = columns;
+        self.step = step;
+        self.row_bests.resize(rows, RowBest::default());
+        let checkpoints = rows.saturating_sub(1) / step;
+        self.checkpoints.resize(
+            checkpoints * columns,
+            SwGapInfo {
+                no_gap: 0,
+                gap_exists: 0,
+            },
+        );
+    }
+
+    /// Frees the record at the end of a window's round loop: no later window reads it.
+    fn release(&mut self) {
+        *self = Self::default();
+    }
 }
 
 /// The column of a score row that subject letter `letter` reads, in the scans (`SwScratch::scan`)
@@ -103,6 +185,16 @@ impl SwScratch {
     ///
     /// With it the subject's letters as the scans read them (`ScanRow`).
     fn scan(&mut self, subject: &[u8], gap_open: i32) -> SwScan<'_> {
+        let (letters, score_vector, _) = self.scan_recorded(subject, gap_open);
+        (letters, score_vector)
+    }
+
+    /// `scan` with the recording scan's record (`ScanRecord`).
+    fn scan_recorded(
+        &mut self,
+        subject: &[u8],
+        gap_open: i32,
+    ) -> (&mut [u8], &mut [SwGapInfo], &mut ScanRecord) {
         let length = subject.len();
         self.score_vector.clear();
         self.score_vector.resize(
@@ -116,7 +208,7 @@ impl SwScratch {
         // `row_column` is below `BLASTAA_SIZE`, so the cast keeps it.
         self.letters
             .extend(subject.iter().map(|&letter| row_column(letter) as u8));
-        (&mut self.letters, &mut self.score_vector)
+        (&mut self.letters, &mut self.score_vector, &mut self.record)
     }
 }
 
@@ -159,6 +251,35 @@ pub(crate) struct ForbiddenRanges {
     is_empty: bool,
     /// `ranges[f]` with its `numForbidden[f]` pairs; `capacity` is the vector's length.
     ranges: Vec<Vec<(i32, i32)>>,
+    /// The query positions whose ranges may have changed since the round loop's last recording
+    /// scan (`recorded_scan`): every position, except between that scan and the next one.
+    // No NCBI counterpart: NCBI's round loop scans every row (redo_alignment.c:1444).
+    changed: RowSpan,
+}
+
+/// The query positions `first..=last` (none when `first > last`).
+// No NCBI counterpart: the rows the recording scan computes again (`ForbiddenRanges::changed`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowSpan {
+    first: usize,
+    last: usize,
+}
+
+impl RowSpan {
+    const ALL: Self = Self {
+        first: 0,
+        last: usize::MAX,
+    };
+    const NONE: Self = Self {
+        first: usize::MAX,
+        last: 0,
+    };
+}
+
+impl Default for RowSpan {
+    fn default() -> Self {
+        Self::ALL
+    }
 }
 
 impl ForbiddenRanges {
@@ -166,6 +287,7 @@ impl ForbiddenRanges {
         Self {
             is_empty: true,
             ranges: Vec::new(),
+            changed: RowSpan::ALL,
         }
     }
 
@@ -187,6 +309,8 @@ impl ForbiddenRanges {
             ranges.clear();
         }
         self.is_empty = true;
+        // A new window (or no window): nothing of it is recorded (`ScanRecord`).
+        self.changed = RowSpan::ALL;
     }
 
     /// `Blast_ForbiddenRangesPush`: the subject range `[match_start, match_end]` for each query
@@ -204,6 +328,18 @@ impl ForbiddenRanges {
             self.ranges[f as usize].push((match_start, match_end));
         }
         self.is_empty = false;
+        if query_start < query_end {
+            // `query_start >= 0`: the loop above indexed it.
+            let (first, last) = (query_start as usize, query_end as usize - 1);
+            self.changed.first = self.changed.first.min(first);
+            self.changed.last = self.changed.last.max(last);
+        }
+    }
+
+    /// After the round loop's recording scan: no position changed since (LOSAT_X_SWINC).
+    // No NCBI counterpart (see `changed`).
+    fn scanned(&mut self) {
+        self.changed = RowSpan::NONE;
     }
 
     /// The ranges of query position `query_pos` (none while `isEmpty`).
@@ -484,11 +620,12 @@ fn cmov_max(a: i32, b: i32) -> i32 {
 }
 
 /// One row of the score-only scan (subject positions up) after the cells of the rows before it,
-/// whose best score is `best`: the row's first cell above it and its score, if any. `letters` and
-/// `row` are as `ScanRow` says. Two cells for each pass of the loop: the loop's own count, test and
-/// jump, and the moves of the carried values between registers, come once for two cells (ws,
-/// X4-mt kernel benchmark: 6.25 G instructions and 1.42 G cycles against 7.17 G and 1.52 G for one
-/// cell a pass).
+/// whose best score is `best`: the row's first cell above it and its score, if any (from `best` 0,
+/// as the recording scan asks, the row's first cell with its largest score if that is above 0:
+/// `RowBest`). `letters` and `row` are as `ScanRow` says. Two cells for each pass of the loop: the
+/// loop's own count, test and jump, and the moves of the carried values between registers, come
+/// once for two cells (ws, X4-mt kernel benchmark: 6.25 G instructions and 1.42 G cycles against
+/// 7.17 G and 1.52 G for one cell a pass).
 #[inline(always)]
 fn score_only_row<V: CellValue>(
     letters: &[u8],
@@ -688,6 +825,216 @@ where
         score: best_score.max(0),
         match_end: best_match_seq_pos,
         query_end: best_query_pos,
+    }
+}
+
+/// `smith_waterman_score_only` in the round loop of a window that can scan again after its first
+/// round (`window.hspcnt > 1`, LOSAT_X_SWINC): the same end, and the rows it computed. It records
+/// what a later scan of the window reads (`ScanRecord`) and computes only the rows that the ranges
+/// pushed since its last scan of the window can change (`ForbiddenRanges::changed`), every row at
+/// the window's first scan (`recorded_scan`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:243-341
+// One call per scan, out of line, as `smith_waterman_score_only`. On a CPU with AVX2 the scan
+// compiled for it runs (`recorded_scan_avx2`); both compute the same values.
+#[inline(never)]
+fn smith_waterman_score_only_recorded<'r, F>(
+    subject: &[u8],
+    query_length: usize,
+    rows: F,
+    gap_open: i32,
+    gap_extend: i32,
+    forbidden: &ForbiddenRanges,
+    scratch: &mut SwScratch,
+) -> (SwEnd, usize)
+where
+    F: Fn(usize) -> &'r [i32; BLASTAA_SIZE],
+{
+    #[cfg(target_arch = "x86_64")]
+    if std::is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2, which `recorded_scan_avx2`'s `#[target_feature]` needs.
+        return unsafe {
+            recorded_scan_avx2(
+                subject,
+                query_length,
+                rows,
+                gap_open,
+                gap_extend,
+                forbidden,
+                scratch,
+            )
+        };
+    }
+    recorded_scan::<i32, F>(
+        subject,
+        query_length,
+        rows,
+        gap_open,
+        gap_extend,
+        forbidden,
+        scratch,
+    )
+}
+
+/// `smith_waterman_score_only_recorded` compiled for AVX2, its cells in `Lane0`.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+fn recorded_scan_avx2<'r, F>(
+    subject: &[u8],
+    query_length: usize,
+    rows: F,
+    gap_open: i32,
+    gap_extend: i32,
+    forbidden: &ForbiddenRanges,
+    scratch: &mut SwScratch,
+) -> (SwEnd, usize)
+where
+    F: Fn(usize) -> &'r [i32; BLASTAA_SIZE],
+{
+    recorded_scan::<Lane0, F>(
+        subject,
+        query_length,
+        rows,
+        gap_open,
+        gap_extend,
+        forbidden,
+        scratch,
+    )
+}
+
+/// The recording scan (`smith_waterman_score_only_recorded`) with its cells in `V`: the cells of
+/// `score_only_scan` (the same `score_only_row`, from `best` 0 in each row), each row's best and
+/// the columns at the checkpoints kept in `ScanRecord`. It computes every row where every row
+/// changed (the window's first scan) and otherwise only the rows that the ranges pushed since its
+/// last scan of the window can change; the result is the scan of every row's either way:
+///
+/// - A cell reads only the cell above it, the cell to its left and the cell up and to the left
+///   (`cell`; NCBI's `scoreVector[j]`, `prevScoreNoGap` and `newScore`/`prevScoreGap`, each row
+///   restarting the values carried along it), so a row's cells depend only on its score row, its
+///   forbidden ranges and the columns (`score_vector`) that the row before it leaves.
+/// - The rows before the first changed row keep their inputs since the last scan, so their bests
+///   and the columns after each of them are the recorded ones (`ScanRecord`); the scan starts at
+///   the checkpoint before that row (before row 0, NCBI's start `{0, -gapOpen}`).
+/// - At a checkpoint at or after the last changed row, columns equal to the recorded ones give
+///   every later row the same inputs as at the last scan, and so the same cells: the record from
+///   there on is that scan's, and the scan stops.
+/// - NCBI's result is the first cell, in row order and then subject order, whose score is above
+///   0 and above every cell before it (strict `>`): the first cell with the largest score of the
+///   first row whose largest score is the largest of all and above 0, which the row bests, each
+///   with strict `>` from 0, combined in row order with strict `>` from 0, give.
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/smith_waterman.c:276-339
+#[inline(always)]
+fn recorded_scan<'r, V: CellValue, F>(
+    subject: &[u8],
+    query_length: usize,
+    rows: F,
+    gap_open: i32,
+    gap_extend: i32,
+    forbidden: &ForbiddenRanges,
+    scratch: &mut SwScratch,
+) -> (SwEnd, usize)
+where
+    F: Fn(usize) -> &'r [i32; BLASTAA_SIZE],
+{
+    let (letters, score_vector, record) = scratch.scan_recorded(subject, gap_open);
+    let costs = CellCosts::<V>::new(gap_open, gap_extend);
+    let columns = subject.len();
+    let changed = forbidden.changed;
+    let every_row = changed.first == 0 && changed.last >= query_length.saturating_sub(1);
+    debug_assert!(
+        every_row || record.fits(query_length, columns),
+        "a scan of some rows follows a scan of the same window"
+    );
+    let (first, last) = if every_row || !record.fits(query_length, columns) {
+        record.resize(query_length, columns);
+        (0, usize::MAX)
+    } else {
+        (changed.first, changed.last)
+    };
+    let step = record.step;
+    let mut computed = 0;
+    if first < query_length {
+        let start = first / step * step;
+        if start > 0 {
+            score_vector
+                .copy_from_slice(&record.checkpoints[(start / step - 1) * columns..][..columns]);
+        }
+        let mut scan_row = ScanRow::new();
+        for query_pos in start..query_length {
+            let row = scan_row.load(rows(query_pos));
+            let ranges = forbidden.at(query_pos);
+            forbid_cells(letters, subject, ranges, true);
+            let found = score_only_row::<V>(letters, row, score_vector, costs, 0);
+            forbid_cells(letters, subject, ranges, false);
+            let (score, match_seq_pos) = found.unwrap_or((0, 0));
+            record.row_bests[query_pos] = RowBest {
+                score,
+                // Below the window's length, which `resize` checked fits an `i32`.
+                match_seq_pos: match_seq_pos as i32,
+            };
+            computed += 1;
+            let next = query_pos + 1;
+            if next.is_multiple_of(step) && next < query_length {
+                let checkpoint = &mut record.checkpoints[(next / step - 1) * columns..][..columns];
+                if query_pos >= last && *checkpoint == *score_vector {
+                    break;
+                }
+                checkpoint.copy_from_slice(score_vector);
+            }
+        }
+    }
+    let mut best = RowBest::default();
+    let mut best_query_pos = 0;
+    for (query_pos, row_best) in record.row_bests[..query_length].iter().enumerate() {
+        if row_best.score > best.score {
+            best = *row_best;
+            best_query_pos = query_pos;
+        }
+    }
+    let end = SwEnd {
+        score: best.score,
+        // A subject position (at least 0).
+        match_end: best.match_seq_pos as usize,
+        query_end: best_query_pos,
+    };
+    (end, computed)
+}
+
+// No NCBI counterpart (the rows the score-only scan computes; it changes no value):
+// LOSAT_X_SWINC, in the strict set (on unless `LOSAT_X_SWINC=0`, which runs the scan of every row,
+// `smith_waterman_score_only`, at every round).
+/// Whether the round loop's windows that can scan again record their scans and compute only the
+/// rows that changed since the last scan of the window (`smith_waterman_score_only_recorded`).
+fn x_swinc() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_SWINC"))
+}
+
+// No NCBI counterpart: counters (with the `xstats` feature) of the round loop's score-only scans,
+// the rows they computed and the rows of their windows, for the line at exit; they change no
+// value.
+static X_SWINC_SCANS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_SWINC_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static X_SWINC_FULL_ROWS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// LOSAT_X_SWINC: with LOSAT_X_STATS, the `[X_STATS] SWINC scans=N rows=R full_rows=F` line at
+/// exit (only when N is not zero): the round loop's score-only scans, the rows they computed and
+/// the rows a scan of every row computes.
+// No NCBI counterpart: prints counters; it does not change any value NCBI computes.
+pub(crate) fn x_swinc_print_summary() {
+    if std::env::var_os("LOSAT_X_STATS").is_none() {
+        return;
+    }
+    let load =
+        |counter: &std::sync::atomic::AtomicU64| counter.load(std::sync::atomic::Ordering::Relaxed);
+    let scans = load(&X_SWINC_SCANS);
+    if scans > 0 {
+        eprintln!(
+            "[X_STATS] SWINC scans={scans} rows={} full_rows={}",
+            load(&X_SWINC_ROWS),
+            load(&X_SWINC_FULL_ROWS)
+        );
     }
 }
 
@@ -1034,6 +1381,38 @@ pub(crate) fn smith_waterman_redo_window_from<'r, F, H, T>(
     significance: SwSignificance,
     query_had_none: bool,
     resumed: Option<SwEnd>,
+    would_insert: H,
+    traceback: T,
+    rounds: &mut SwRounds,
+) -> SwWindowRedo
+where
+    F: Fn(usize) -> &'r [i32; BLASTAA_SIZE] + Copy,
+    H: FnMut(f64, SwEnd) -> bool,
+    T: FnMut((usize, usize), (usize, usize), i32) -> SwXdropTraceback,
+{
+    let redo = window_rounds(
+        window,
+        significance,
+        query_had_none,
+        resumed,
+        would_insert,
+        traceback,
+        rounds,
+    );
+    // Only the window's own rounds read its record (`ScanRecord`): the thread keeps no record
+    // from one window to the next.
+    rounds.scan.record.release();
+    redo
+}
+
+/// The rounds of `smith_waterman_redo_window_from`'s window.
+// One call, from `smith_waterman_redo_window_from`, which frees the window's record after it.
+#[inline(always)]
+fn window_rounds<'r, F, H, T>(
+    window: &SwWindow<'_, F>,
+    significance: SwSignificance,
+    query_had_none: bool,
+    resumed: Option<SwEnd>,
     mut would_insert: H,
     mut traceback: T,
     rounds: &mut SwRounds,
@@ -1045,6 +1424,13 @@ where
 {
     let letters = &window.subject_from_sentinel[1..=window.subject_length];
     let rows = window.rows;
+    // The window's scans. A window of one preliminary HSP makes one round: the loop ends after its
+    // first alignment (`window.hspcnt <= 1` below; NCBI redo_alignment.c:1517,1529), so no later
+    // round reads a record, and its scan is the scan of every row that records nothing
+    // (`smith_waterman_score_only`), as is every scan with `LOSAT_X_SWINC=0` (the previous path).
+    // Every other window records its scans (`smith_waterman_score_only_recorded`), whatever its
+    // size: the choice is the loop's own test of whether a round can follow, not a rule on sizes.
+    let recorded = window.hspcnt > 1 && x_swinc();
     rounds.forbidden.initialize(window.query_length);
     rounds.forbidden.clear();
     let mut alignments: Vec<SwAlignment> = Vec::new();
@@ -1058,15 +1444,33 @@ where
             );
             end
         } else {
-            let end = smith_waterman_score_only(
-                letters,
-                window.query_length,
-                rows,
-                window.gap_open,
-                window.gap_extend,
-                &rounds.forbidden,
-                &mut rounds.scan,
-            );
+            let (end, computed) = if recorded {
+                let scanned = smith_waterman_score_only_recorded(
+                    letters,
+                    window.query_length,
+                    rows,
+                    window.gap_open,
+                    window.gap_extend,
+                    &rounds.forbidden,
+                    &mut rounds.scan,
+                );
+                rounds.forbidden.scanned();
+                scanned
+            } else {
+                let end = smith_waterman_score_only(
+                    letters,
+                    window.query_length,
+                    rows,
+                    window.gap_open,
+                    window.gap_extend,
+                    &rounds.forbidden,
+                    &mut rounds.scan,
+                );
+                (end, window.query_length)
+            };
+            crate::utils::xstats::add(&X_SWINC_SCANS, 1);
+            crate::utils::xstats::add(&X_SWINC_ROWS, computed as u64);
+            crate::utils::xstats::add(&X_SWINC_FULL_ROWS, window.query_length as u64);
             let (evalue, mut alignment_is_significant) = significance.test(end.score);
             if let (Some(evalue), true) = (evalue, query_had_none && alignments.is_empty()) {
                 alignment_is_significant = alignment_is_significant && would_insert(evalue, end);

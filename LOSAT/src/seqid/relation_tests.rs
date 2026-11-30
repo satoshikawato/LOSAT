@@ -65,3 +65,71 @@ fn row_pairs_hold_the_pairs_whose_ids_match() {
     assert!(!pairs.matches(1, 1));
     assert!(!RowPairs::default().matches(0, 0));
 }
+
+// `row_matches` compares the generated ids without building their Seq-ids
+// (`defline_set::local_str_match`, `general_id_match`, `object_str_match`); `matches` of the
+// built Seq-ids is the oracle: integer strings, signs and leading zeros, letter case, an integer
+// and a string tag, another database (line RG-KB item 12d r11).
+#[test]
+fn reported_ids_match_as_their_built_seq_ids() {
+    use crate::seqid::model::{Dbtag, ObjectId};
+    fn built(id: SeqId<'_>) -> ParsedSeqId {
+        match id {
+            SeqId::Db(id) => id.clone(),
+            SeqId::Local(text) => ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec())),
+            SeqId::BlOrdId(oid) => ParsedSeqId::General(Dbtag {
+                db: b"BL_ORD_ID".to_vec(),
+                tag: ObjectId::Id(oid.get() as i32),
+            }),
+        }
+    }
+    let texts = [
+        "Query_1",
+        "query_1",
+        "Subject_1",
+        "5",
+        "05",
+        "+5",
+        "-5",
+        "0",
+        "-0",
+        "",
+    ];
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let str_tag = |text: &str| ObjectId::Str(text.as_bytes().to_vec());
+    let mut parsed: Vec<ParsedSeqId> = texts
+        .iter()
+        .map(|text| ParsedSeqId::Local(str_tag(text)))
+        .collect();
+    parsed.extend([
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        ParsedSeqId::Local(ObjectId::Id(0)),
+        general("BL_ORD_ID", ObjectId::Id(5)),
+        general("bl_ord_id", ObjectId::Id(5)),
+        general("BL_ORD_ID", str_tag("5")),
+        general("BL_ORD_ID", str_tag("05")),
+        general("BL_ORD_ID", ObjectId::Id(6)),
+        general("OTHER", ObjectId::Id(5)),
+        id("gb|KCW91010.1|"),
+        id("lcl|Query_1"),
+    ]);
+    let mut ids: Vec<SeqId<'_>> = texts.iter().map(|&text| SeqId::Local(text)).collect();
+    ids.extend([0, 5, 6].map(|n| SeqId::BlOrdId(Oid::of_unrestricted(n))));
+    ids.extend(parsed.iter().map(SeqId::Db));
+    let mut found = 0;
+    for &a in &ids {
+        for &b in &ids {
+            let expected = matches(&built(a), &built(b));
+            assert_eq!(row_matches(a, b), expected, "{a:?} {b:?}");
+            found += usize::from(expected);
+        }
+    }
+    // Some pairs of different forms match (a local string and a local integer, a database
+    // sequence's OID and its `general` id), so the oracle is not trivially false.
+    assert!(found > ids.len());
+}

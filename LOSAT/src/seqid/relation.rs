@@ -20,12 +20,14 @@
 //! it as a query, by its own or a weak key, and by its display id) come here too (lines XT X7-2,
 //! RG-KB X7-3). `seqid::id_scope` re-exports the scope's keys for its callers.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::defline_set::{compare, scope_keys, upper_part, Sic, KEY_PART};
-use super::model::{Dbtag, ObjectId, ParsedSeqId};
+use super::defline_set::{
+    compare, general_id_match, local_str_match, object_str_match, scope_keys, upper_part, Sic,
+    KEY_PART,
+};
+use super::model::ParsedSeqId;
 use crate::report::seqid::SeqId;
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1065-1070
@@ -41,30 +43,30 @@ pub(crate) fn matches(a: &ParsedSeqId, b: &ParsedSeqId) -> bool {
 /// Whether the Seq-ids `a` and `b` of two reported sequences match (`CSeq_id::Match`, [`matches()`]):
 /// a generated id (`Query_N`, `Subject_N`) as the local id of that string, a sequence of a
 /// database without parsed Seq-ids as the `general` id of the database `BL_ORD_ID` and its OID.
+/// The generated ids are compared as those Seq-ids without building them
+/// (`defline_set::local_str_match`, `general_id_match`, `object_str_match`: `compare`'s own
+/// matchers).
 pub(crate) fn row_matches(a: SeqId<'_>, b: SeqId<'_>) -> bool {
     match (a, b) {
+        (SeqId::Db(a), SeqId::Db(b)) => matches(a, b),
         // Two `general` ids of one database: their tags, two numbers (`CDbtag::Match`).
         (SeqId::BlOrdId(a), SeqId::BlOrdId(b)) => a == b,
         // A `local` and a `general` id: `Compare` gives `e_DIFF`.
         (SeqId::Local(_), SeqId::BlOrdId(_)) | (SeqId::BlOrdId(_), SeqId::Local(_)) => false,
-        _ => matches(&as_parsed(a), &as_parsed(b)),
+        (SeqId::Local(a), SeqId::Local(b)) => object_str_match(a.as_bytes(), b.as_bytes()),
+        (SeqId::Local(text), SeqId::Db(id)) | (SeqId::Db(id), SeqId::Local(text)) => {
+            local_str_match(text.as_bytes(), id)
+        }
+        (SeqId::BlOrdId(oid), SeqId::Db(id)) | (SeqId::Db(id), SeqId::BlOrdId(oid)) => {
+            // An OID is below 2^31 (an `Int4` in NCBI, `report::seqid::SeqId::write`).
+            general_id_match(BL_ORD_ID, oid.get() as i32, id)
+        }
     }
 }
 
-/// The Seq-id `id` as a [`ParsedSeqId`] (`row_matches`).
-fn as_parsed(id: SeqId<'_>) -> Cow<'_, ParsedSeqId> {
-    match id {
-        SeqId::Db(id) => Cow::Borrowed(id),
-        SeqId::Local(text) => {
-            Cow::Owned(ParsedSeqId::Local(ObjectId::Str(text.as_bytes().to_vec())))
-        }
-        SeqId::BlOrdId(oid) => Cow::Owned(ParsedSeqId::General(Dbtag {
-            db: b"BL_ORD_ID".to_vec(),
-            // An OID is below 2^31 (an `Int4` in NCBI, `report::seqid::SeqId::write`).
-            tag: ObjectId::Id(oid.get() as i32),
-        })),
-    }
-}
+/// The database of the `general` id of a database sequence without parsed Seq-ids
+/// (`gnl|BL_ORD_ID|n`, `row_matches`).
+const BL_ORD_ID: &[u8] = b"BL_ORD_ID";
 
 // No NCBI counterpart: the pairs whose rows match, found once for a report, so that the rows of
 // each HSP ask a set (empty in nearly every search) and not the ids.

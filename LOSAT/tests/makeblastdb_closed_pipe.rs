@@ -61,6 +61,12 @@ fn closed_pipe() -> Stdio {
 
 /// `losat makeblastdb` in `dir` with `words`, its standard output `stdout`.
 fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
+    makeblastdb_with(dir, words, stdout, Stdio::piped())
+}
+
+/// `losat makeblastdb` in `dir` with `words`, its standard output `stdout` and its standard error
+/// `stderr`.
+fn makeblastdb_with(dir: &Path, words: &[&str], stdout: Stdio, stderr: Stdio) -> Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     command
         .current_dir(dir)
@@ -69,7 +75,7 @@ fn makeblastdb(dir: &Path, words: &[&str], stdout: Stdio) -> Output {
         .args(words)
         .stdin(Stdio::null())
         .stdout(stdout)
-        .stderr(Stdio::piped());
+        .stderr(stderr);
     for (name, _) in std::env::vars_os() {
         let name = name.to_string_lossy().into_owned();
         if name.starts_with("LOSAT_")
@@ -1082,3 +1088,63 @@ const ROWS: &[Row] = &[
         files: &[("d.pdb", 32768, 0), ("d.phr", 119, 0xa720_632b_8ab4_b354), ("d.pin", 0, 0), ("d.pjs", 0, 0), ("d.pog", 36, 0x4501_919c_e010_9275), ("d.pos", 22, 0xb01f_2af2_e4a2_c8d1), ("d.pot", 24, 0x4f55_9dd4_d3c6_b945), ("d.psq", 8, 0xd6ee_f5bc_5a48_95ce), ("d.ptf", 16384, 0), ("d.pto", 16, 0x581c_d0fa_58d9_9645)],
     },
 ];
+
+/// A refusal of LOSAT's own is followed by no message of `~CBuildDatabase` (line RG item T8c
+/// round 6, review 4's N1): a version 5 database with `-parse_seqids` whose GI-only sequence lies
+/// between sequences with other ids, with a `-taxid_map` that matches none of them (probe p2).
+/// NCBI's makeblastdb 2.17.0 (the official Linux x64 release, 2026-11-30) aborts in the
+/// destructor of its LMDB writer ("Input id list not in ascending oid order", SIGABRT, exit
+/// status 134) and never reaches `~CBuildDatabase`, whose message about the taxids
+/// ("No sequences matched any of the taxids provided.") does not come; with its standard error a
+/// closed pipe, SIGPIPE ends it at the abort's message. LOSAT refuses the database (exit status
+/// 1, no file of the build) and writes nothing after its refusal, with its standard error open or
+/// a closed pipe (`writedb::makeblastdb::destructor_messages`, `is_losat_error`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:1204-1213,
+/// c++/src/objtools/blast/seqdb_writer/writedb_lmdb.cpp:383-392.
+#[test]
+fn a_refusal_of_losats_own_is_followed_by_no_message_of_the_destructor() {
+    let tmp = TempDir::new("own-end");
+    let dir = &tmp.0;
+    // Test proteins (the input of NCBI's run above): the first residues of E. coli AsnA (RefSeq
+    // NP_418200.1) and two short stretches of other test inputs.
+    std::fs::write(
+        dir.join("in.fa"),
+        ">ref|NP_000001.1| a\nMKTAYIAKQRQISFVKSHFSRQ\n>gi|5 b\nMKVLAAGIVGLLLAAQPAMA\n\
+         >ref|NP_000003.1| c\nMSTNPKPQRKTKRNTNRRPQ\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("tax.map"), "XP_999999.1 9606\n").unwrap();
+    let words = [
+        "-in",
+        "in.fa",
+        "-dbtype",
+        "prot",
+        "-parse_seqids",
+        "-blastdb_version",
+        "5",
+        "-taxid_map",
+        "tax.map",
+        "-out",
+        "o/d",
+    ];
+    let log = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/o/d\nNew DB title:  \
+               in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\n\
+               Adding sequences from FASTA; added 3 sequences in <S> seconds.\n\n\n";
+    let output = makeblastdb(dir, &words, Stdio::piped());
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "LOSAT database creation error: Input id list not in ascending oid order: the sequence \
+         gi|5 (OID 1) has only GI ids and lies between sequences with other ids, which \
+         makeblastdb 2.17.0 cannot write into the .pos file of a version 5 database (it \
+         aborts); LOSAT refuses the database (-blastdb_version 4 writes it)\n"
+    );
+    assert_eq!(masked(&String::from_utf8_lossy(&output.stdout), dir), log);
+    assert!(names(&dir.join("o")).is_empty());
+    std::fs::remove_dir_all(dir.join("o")).unwrap();
+    let closed = makeblastdb_with(dir, &words, Stdio::piped(), closed_pipe());
+    assert_eq!(closed.status.code(), Some(1), "standard error closed");
+    assert_eq!(masked(&String::from_utf8_lossy(&closed.stdout), dir), log);
+    assert!(names(&dir.join("o")).is_empty(), "standard error closed");
+}

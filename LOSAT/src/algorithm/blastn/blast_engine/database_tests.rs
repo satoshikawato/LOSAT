@@ -1220,6 +1220,7 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         parsed_seqids,
         program: "BLASTN",
         mt_threads: 1,
+        overruns: Default::default(),
     }
 }
 

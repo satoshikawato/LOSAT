@@ -76,7 +76,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use anyhow::Result;
 
 use crate::algorithm::common::database as shared;
-use crate::algorithm::common::database::{AmbiguityFetch, StoredRuns};
+use crate::algorithm::common::database::{AmbiguityFault, AmbiguityFetch, StoredRuns};
 use crate::algorithm::common::db_mask_search::{SearchMask, SubjectMasks};
 use crate::algorithm::common::hard_chunk_walk::{HardStarts, NcbiStart, NcbiWalk};
 use crate::seqdb::{AmbiguityRun, SeqDb, SeqDbError, SequenceBlock};
@@ -233,7 +233,7 @@ pub(crate) struct XDbStream<'a> {
     /// The sequences read whose ambiguity data cannot be read (`StoredRuns`), by ordinal id, with
     /// the error: their stores and views hold no runs, the search reads their 2-bit data, and a
     /// fetch of their letters fails (`fetched`).
-    faults: Mutex<HashMap<usize, Arc<SeqDbError>>>,
+    faults: Mutex<HashMap<usize, AmbiguityFault>>,
     /// Whether `faults` holds one (read before its lock).
     any_fault: AtomicBool,
     /// Whether NCBI fetches parts of a sequence after the preliminary stage
@@ -706,14 +706,17 @@ impl<'a> XDbStream<'a> {
 
     /// The runs of sequence `ordinal` for its store or its view: none where its ambiguity data
     /// cannot be read, whose error is kept for the fetch of its letters (`fetched`).
-    fn kept_runs(&self, ordinal: usize, runs: StoredRuns) -> Vec<AmbiguityRun> {
-        runs.unwrap_or_else(|fault| {
-            self.keep_fault(ordinal, fault);
-            Vec::new()
-        })
+    fn kept_runs(&self, ordinal: usize, stored: StoredRuns) -> Vec<AmbiguityRun> {
+        match stored.fault {
+            None => stored.runs,
+            Some(fault) => {
+                self.keep_fault(ordinal, fault);
+                Vec::new()
+            }
+        }
     }
 
-    fn keep_fault(&self, ordinal: usize, fault: Arc<SeqDbError>) {
+    fn keep_fault(&self, ordinal: usize, fault: AmbiguityFault) {
         self.faults
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -723,7 +726,7 @@ impl<'a> XDbStream<'a> {
 
     /// The error of the ambiguity data of sequence `ordinal`, read before, that cannot be read
     /// (`kept_runs`), or `None`.
-    fn fault(&self, ordinal: usize) -> Option<Arc<SeqDbError>> {
+    fn fault(&self, ordinal: usize) -> Option<AmbiguityFault> {
         if !self.any_fault.load(Ordering::Acquire) {
             return None;
         }
@@ -747,7 +750,7 @@ impl<'a> XDbStream<'a> {
         match self.fault(ordinal) {
             None => Ok(()),
             Some(fault) => Err(XReadError(shared::ambiguity_fetch_error(
-                &fault,
+                &fault.error,
                 self.db.oid(ordinal as u32),
                 fetch,
                 self.program,

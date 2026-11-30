@@ -666,11 +666,14 @@ pub(crate) fn read_nucleotide_stores(
             .read_nucleotide_search_block(range)
             .map_err(|error| search_read_error(error, program))?;
         for i in 0..block.len() {
-            let (length, runs) = stored_parts(&block, i, program)?;
-            let runs = runs.unwrap_or_else(|fault| {
-                faults.push((stores.len(), fault));
-                Vec::new()
-            });
+            let (length, stored) = stored_parts(&block, i, program)?;
+            let runs = match stored.fault {
+                None => stored.runs,
+                Some(fault) => {
+                    faults.push((stores.len(), fault.error));
+                    Vec::new()
+                }
+            };
             stores.push(PackedNucleotide::from_stored(
                 block.nucleotide_packed(i),
                 length,
@@ -786,7 +789,9 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// dropped store's pages serve the next read. With the store, the runs as stored when their
 /// offsets decrease (`seqdb::na8_runs_descend`, only a damaged database: the slices of NCBI's
 /// partial fetch and of its data loader can have other letters than the store,
-/// `PackedNucleotide::x_slices`, `PackedNucleotide::loader`), `None` otherwise.
+/// `PackedNucleotide::x_slices`, `PackedNucleotide::loader`) or when NCBI's rebuild of the whole
+/// sequence reads past their data (a fault with an `AmbiguityReach`: its slices that end before
+/// the reach read them), `None` otherwise.
 pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
@@ -794,7 +799,7 @@ pub(crate) fn x_read_nucleotide_store(
     mapped: bool,
 ) -> Result<(
     PackedNucleotide,
-    Option<Arc<SeqDbError>>,
+    Option<AmbiguityFault>,
     Option<Vec<crate::seqdb::AmbiguityRun>>,
 )> {
     let block = if mapped {
@@ -803,22 +808,26 @@ pub(crate) fn x_read_nucleotide_store(
         db.read_nucleotide_search_sequence(ordinal)
     }
     .map_err(|error| search_read_error(error, program))?;
-    let (length, runs) = stored_parts(&block, 0, program)?;
-    let (runs, fault) = match runs {
-        Ok(runs) => (runs, None),
-        Err(fault) => (Vec::new(), Some(fault)),
-    };
+    let (length, StoredRuns { runs, fault }) = stored_parts(&block, 0, program)?;
     let packed = block.x_into_nucleotide_packed();
     if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
         crate::utils::x_mapped::X_BYTES.x_disown(&packed);
     }
-    let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
-    let descending = crate::seqdb::na8_runs_descend(&runs).then_some(runs);
+    let store_runs: &[crate::seqdb::AmbiguityRun] = match fault {
+        None => &runs,
+        Some(_) => &[],
+    };
+    let store = PackedNucleotide::x_from_stored_buffer(packed, length, store_runs);
+    let sliced = match &fault {
+        None => crate::seqdb::na8_runs_descend(&runs),
+        Some(fault) => fault.reach.is_some(),
+    };
+    let descending = sliced.then_some(runs);
     Ok((store, fault, descending))
 }
 
-/// The length and the ambiguity runs (as stored, or the error of their read) of sequence `i` of
-/// `block`, with the errors of the sequence's store (`x_read_nucleotide_store`), without the
+/// The length and the ambiguity runs (as stored, with the error of their read) of sequence `i`
+/// of `block`, with the errors of the sequence's store (`x_read_nucleotide_store`), without the
 /// store.
 pub(crate) fn x_nucleotide_parts_in(
     block: &crate::seqdb::SequenceBlock,
@@ -829,8 +838,23 @@ pub(crate) fn x_nucleotide_parts_in(
 }
 
 /// The ambiguity runs of a stored nucleotide as NCBI's searches rebuild its letters
-/// (`RebuildDna::Na8`), or the error of their read (`stored_parts`).
-pub(crate) type StoredRuns = std::result::Result<Vec<crate::seqdb::AmbiguityRun>, Arc<SeqDbError>>;
+/// (`RebuildDna::Na8`), with the error of their read (`stored_parts`).
+pub(crate) struct StoredRuns {
+    /// The runs: none where the data cannot be read, every entry they hold where NCBI's rebuild
+    /// of the whole sequence reads past them (`AmbiguityFault::reach`).
+    pub(crate) runs: Vec<crate::seqdb::AmbiguityRun>,
+    /// The error of the read of the whole sequence's runs, `None` where they are read.
+    pub(crate) fault: Option<AmbiguityFault>,
+}
+
+/// The ambiguity data of a stored nucleotide that NCBI's rebuild of the whole sequence cannot
+/// read (`StoredRuns`): the error, and where the rebuild reads past the data, which region ends
+/// do (`reach`; `None` for the other errors, which every read of the data meets).
+#[derive(Clone, Debug)]
+pub(crate) struct AmbiguityFault {
+    pub(crate) error: Arc<SeqDbError>,
+    pub(crate) reach: Option<crate::seqdb::AmbiguityReach>,
+}
 
 /// The length and the ambiguity runs of sequence `i` of `block`, with the errors of
 /// `read_nucleotide_stores` (which reads every sequence through it) for the length. NCBI's
@@ -844,10 +868,24 @@ fn stored_parts(
     let length = block
         .nucleotide_len(i)
         .map_err(|error| search_read_error(error, program))?;
-    let runs = block
-        .ambiguity_runs(i, crate::seqdb::RebuildDna::Na8, length)
-        .map_err(Arc::new);
-    Ok((length, runs))
+    let stored = match block.ambiguity_runs_reach(i, length) {
+        Ok((runs, None)) => StoredRuns { runs, fault: None },
+        Ok((runs, Some(reach))) => StoredRuns {
+            runs,
+            fault: Some(AmbiguityFault {
+                error: Arc::new(block.overrun_error(i)),
+                reach: Some(reach),
+            }),
+        },
+        Err(error) => StoredRuns {
+            runs: Vec::new(),
+            fault: Some(AmbiguityFault {
+                error: Arc::new(error),
+                reach: None,
+            }),
+        },
+    };
+    Ok((length, stored))
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_seqsrc.c:467-519

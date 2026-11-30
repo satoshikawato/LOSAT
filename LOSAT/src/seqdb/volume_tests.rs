@@ -386,6 +386,124 @@ fn the_by_byte_decode_equals_the_by_base_decode() {
     }
 }
 
+/// An old-format ambiguity entry (`decode_ambiguity_runs`): NCBI4na `code`, `length` bases (1
+/// to 16) from `offset` (24 bits).
+fn old_entry(code: u32, length: u32, offset: u32) -> u32 {
+    code << 28 | (length - 1) << 24 | offset
+}
+
+/// A new-format ambiguity entry, two words: NCBI4na `code`, `length` bases (1 to 4096) from the
+/// signed `offset`.
+fn new_entry(code: u32, length: u32, offset: i32) -> [u32; 2] {
+    [code << 28 | (length - 1) << 16, offset as u32]
+}
+
+/// Ambiguity data shorter than their count: `Na8`'s rebuild of a region reads past them unless
+/// an entry they hold starts at or past the region's end (its loop stops there), so the reach is
+/// one past the greatest signed offset of the entries held, every region of data that hold none;
+/// the runs of the read past them are every entry held (all start before the end), and
+/// `decode_ambiguity_runs` still fails with the old text for every caller, `Na4` too.
+#[test]
+fn an_overrun_reaches_one_past_the_greatest_offset_held() {
+    use super::{decode_ambiguity_runs, x_decode_ambiguity_runs, AmbiguityReach};
+    const OVERRUN: &str = "the ambiguity data are shorter than their count";
+    let length = 200;
+    // Old format: 5 entries counted, 3 held, offsets 10, 100, 50 (the greatest not the last).
+    let old = vec![
+        5,
+        old_entry(15, 4, 10),
+        old_entry(2, 16, 100),
+        old_entry(4, 3, 50),
+    ];
+    // New format: 7 words counted, 5 held (2 entries and half of a third), offsets -1 and 120.
+    let mut new = vec![0x8000_0000 | 7];
+    new.extend(new_entry(15, 8, -1));
+    new.extend(new_entry(3, 30, 120));
+    new.push(new_entry(2, 2, 199)[0]);
+    // Counted entries, none held.
+    let none = vec![3];
+    for (words, reach) in [(&old, 101), (&new, 121), (&none, i64::MIN)] {
+        let reach = AmbiguityReach(reach);
+        for end in 0..=length {
+            let (runs, read_past) = x_decode_ambiguity_runs(words, RebuildDna::Na8, end).unwrap();
+            assert_eq!(
+                read_past.is_some(),
+                reach.reads_past(end),
+                "{words:x?} end {end}"
+            );
+            if let Some(read_past) = read_past {
+                assert_eq!(read_past, reach, "{words:x?} end {end}");
+            }
+            let decoded = decode_ambiguity_runs(words, RebuildDna::Na8, end);
+            match read_past {
+                Some(_) => assert_eq!(decoded, Err(OVERRUN), "{words:x?} end {end}"),
+                None => assert_eq!(decoded, Ok(runs), "{words:x?} end {end}"),
+            }
+        }
+        assert_eq!(
+            decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            Err(OVERRUN)
+        );
+        assert_eq!(
+            x_decode_ambiguity_runs(words, RebuildDna::Na4, length),
+            Err(OVERRUN)
+        );
+    }
+    let run = |offset, length, ncbi4na| AmbiguityRun {
+        offset,
+        length,
+        ncbi4na,
+    };
+    // Past the reach every entry held is read, each cut to the region.
+    assert_eq!(
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 105),
+        Ok((
+            vec![run(10, 4, 15), run(100, 5, 2), run(50, 3, 4)],
+            Some(AmbiguityReach(101))
+        ))
+    );
+    // Before it the loop stops at the first entry at or past the end.
+    assert_eq!(
+        x_decode_ambiguity_runs(&old, RebuildDna::Na8, 100),
+        Ok((vec![run(10, 4, 15)], None))
+    );
+    assert_eq!(
+        x_decode_ambiguity_runs(&new, RebuildDna::Na8, length),
+        Ok((
+            vec![run(0, 7, 15), run(120, 30, 3)],
+            Some(AmbiguityReach(121))
+        ))
+    );
+    // Data of their full count read as before by both rebuilds (with their other errors),
+    // whatever the end.
+    let full = vec![2, old_entry(15, 4, 10), old_entry(4, 3, 50)];
+    for end in [1, 11, 52, length] {
+        for rebuild in [RebuildDna::Na8, RebuildDna::Na4] {
+            let decoded = decode_ambiguity_runs(&full, rebuild, end);
+            assert_eq!(
+                x_decode_ambiguity_runs(&full, rebuild, end),
+                decoded.map(|runs| (runs, None)),
+                "{rebuild:?} end {end}"
+            );
+        }
+    }
+}
+
+/// The end of the slices of NCBI's data loader that hold the bases before `to`: a slice's end
+/// (65,536 bases each), cut at the sequence's end; a sequence of one slice is its own region.
+#[test]
+fn the_loader_end_is_the_end_of_the_slice_of_the_last_base_read() {
+    use super::loader_end;
+    assert_eq!(loader_end(100, 1), 100);
+    assert_eq!(loader_end(100, 100), 100);
+    assert_eq!(loader_end(65_536, 3), 65_536);
+    assert_eq!(loader_end(200_000, 1), 65_536);
+    assert_eq!(loader_end(200_000, 65_536), 65_536);
+    assert_eq!(loader_end(200_000, 65_537), 131_072);
+    assert_eq!(loader_end(200_000, 196_609), 200_000);
+    assert_eq!(loader_end(200_000, 200_000), 200_000);
+}
+
 #[test]
 fn ncbi_protein_length_wraps_signed_32_bit_boundaries() {
     use super::ncbi_protein_length;

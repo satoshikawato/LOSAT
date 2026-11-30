@@ -91,9 +91,10 @@ pub use column::ColumnBlock;
 pub use header::Defline;
 pub use mask::{BlockMasks, MaskAlgorithm, MaskAlgorithms, MaskBlock, MaskRanges, NameMaskError};
 pub(crate) use volume::ncbi_protein_length;
-pub use volume::{loader_slices, na8_runs_descend, na8_slice_codes};
+pub use volume::{loader_end, loader_slices, na8_runs_descend, na8_slice_codes};
 pub use volume::{
-    AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume, VolumeHeader,
+    AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
+    VolumeHeader,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};

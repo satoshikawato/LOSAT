@@ -752,6 +752,40 @@ fn losats_refusals_stay_on_the_terminal() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// NCBI BLAST+ 2.17.0 (the official Linux x64 release, 2026-12-01, line RG-F3 item O-4): over
+/// an alias file whose `SEQIDLIST` holds a token NCBI's text reader drops, the reader's
+/// `WARNING:  <token> is not a valid seqid string.` is a plain `cerr`: with `-logfile` it stays
+/// on the standard error in NCBI's count and the log file gets none of it, also in tblastx,
+/// rpsblast and rpstblastn, whose run messages go to the log file (rpstblastn's FASTA reader
+/// warning here).
+#[test]
+fn alias_list_lines_stay_on_the_terminal_with_a_logfile() {
+    let dir = scratch("alias_list");
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    let path = |name: &str| tests.join(name).to_str().unwrap().to_owned();
+    let line = "WARNING:  \u{c}\u{c} is not a valid seqid string.\n";
+    let cases: [(&str, String, String, &[&str], usize); 5] = [
+        ("rpsblast", path("idlist/dt_sqff"), path("delta/q_serpin.faa"), &["-evalue", "1e-10"], 3),
+        ("rpstblastn", path("idlist/dt_sqff"), path("idlist/dtq.fna"), &[], 3),
+        ("tblastx", path("idlist/n4_sqff"), path("idlist/lnq.fna"), &["-evalue", "1e-5"], 2),
+        ("tblastx", path("idlist/n4_sqffn"), path("idlist/lnq.fna"), &["-evalue", "1e-5"], 1),
+        ("blastp", path("idlist/g4_sqff"), path("idlist/q.faa"), &["-evalue", "1e-10"], 2),
+    ];
+    for (program, db, query, extra, lines) in &cases {
+        let _ = fs::remove_file(dir.join("log.txt"));
+        let mut words = vec![*program, "-db", db, "-query", query];
+        words.extend(extra.iter().copied());
+        words.extend(["-outfmt", "6", "-logfile", "log.txt"]);
+        let run = run_in(&dir, &words, &[]);
+        assert_eq!(run.status.code(), Some(0), "{words:?}: {run:?}");
+        assert_eq!(text(&run.stderr), line.repeat(*lines), "{words:?}");
+        let log = fs::read_to_string(dir.join("log.txt")).unwrap();
+        assert!(!log.contains("valid seqid"), "{words:?}: {log}");
+        check_library(&dir, &words, &[], &run);
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// No NCBI counterpart: LOSAT refuses the settings that change NCBI's output (here
 /// `BL2SEQ_LEGACY` and `OBJECTS_PACK_TEXTID` / `NCBI_CONFIG__BLAST__LONG_SEQID` in the
 /// environment, `[BLAST] LONG_SEQID` in the `-conffile` file) after the start, before the run,

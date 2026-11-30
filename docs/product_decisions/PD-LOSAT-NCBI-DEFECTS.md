@@ -2905,7 +2905,9 @@ file would differ, and NCBI's programs still could not open the database).
   threads or more), each part opens the database again and writes its lines again; LOSAT's output
   is the same at every thread count and `-mt_mode`, NCBI's `-num_threads 1` output (Owner decision
   DB-3, 2026-10-13) (`SeqDb::take_cerr`, `SeqDb::reopen_cerr`; line RG-F3 item O-4,
-  2026-11-30; rows `db.aff.*`, blast_formatter `aff_*`, blastdbcmd A513 to A520). A list that two volumes or more translate,
+  2026-11-30; rows `db.aff.*`, blast_formatter `aff_*` (with `2>&1` streams), blastdbcmd A513 to
+  A520 and AF01 to AF06, and the `-logfile` runs of
+  `alias_list_lines_stay_on_the_terminal_with_a_logfile`). A list that two volumes or more translate,
   with an id that a second simplification changes, is read in NCBI's order: the ids simplified
   again for each later volume and not sorted again (rows `db.il.bp.cv.*`).
 

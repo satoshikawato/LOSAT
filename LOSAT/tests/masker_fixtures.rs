@@ -1602,6 +1602,26 @@ fn dustmasker_posts_where_ncbi_does_in_one_file() {
     }
 }
 
+/// blast_formatter over an alias whose `SEQIDLIST` holds a token NCBI drops (`aff_*`): NCBI's
+/// `WARNING:` line comes where its report first reads a subject (at the open for the tabular
+/// formats, after the report's heading, or with `PRE_FETCH_SEQS_LIMIT=0` among the report's
+/// lines), a plain `cerr` tied to `cout`: in one file it falls among the report's bytes.
+#[test]
+fn blast_formatter_posts_where_ncbi_does_in_one_file() {
+    for binary in [
+        PathBuf::from(env!("CARGO_BIN_EXE_losat")),
+        example_binary("library_command_line"),
+    ] {
+        let (ran, differ) = merged_rows_that_differ(&binary, "blast_formatter");
+        assert!(ran >= 10, "{ran} rows with a merged stream");
+        assert!(
+            differ.is_empty(),
+            "{}: rows whose merged stream differs from NCBI's: {differ:?}",
+            binary.display()
+        );
+    }
+}
+
 /// windowmasker's `-mk_counts` writes the counts files of `tests/winmask/counts` that NCBI BLAST+
 /// 2.17.0 wrote (`tests/winmask/README.md`, 2026-10-19 and 11-12): the units of 9 letters of
 /// `tests/fasta/MG1655.fna` (4.6 Mb) in the optimized binary, ascii and optimized ascii formats,

@@ -1029,3 +1029,12 @@ aff_n4_6	-archive in/aff_n4.asn -outfmt '6 qseqid sallseqid evalue bitscore'
 aff_n4_0	-archive in/aff_n4.asn -outfmt 0
 aff_g4nohit_6	-archive in/aff_g4nohit.asn -outfmt '6 qseqid sallseqid evalue bitscore'
 aff_g4nohit_0	-archive in/aff_g4nohit.asn -outfmt 0
+# Rows from aff_g4n_7 on, and ncbi/<name>.merged (NCBI's standard output and error in one file, 2>&1) of aff_g4n_6 and aff_g4n_0 (line RG-F3 item O-4, agent O4-22 of ad-RG-F3-27, 2026-12-01): NCBI BLAST+ 2.17.0, the official release build on the local machine, every NCBI run under unshare -rn, twice identical (and identical to the conda build). The WARNING line falls where NCBI's report first reads a subject: tabular formats at the open (line 1; outfmt 20 after its first line), outfmt 0 after the report's heading; with PRE_FETCH_SEQS_LIMIT=0 before the first description line (with -num_descriptions 0 before the first alignment), and for outfmt 7 before the first row.
+aff_g4n_7	-archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
+aff_g4n_10	-archive in/aff_g4n.asn -outfmt '10 qseqid sallseqid evalue bitscore'
+aff_g4n_20	-archive in/aff_g4n.asn -outfmt 20
+aff_g4n_0pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0
+aff_g4n_0pfh	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -html
+aff_g4n_0pfnd	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 0 -num_descriptions 0
+aff_g4n_3pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt 3
+aff_g4n_7pf	PRE_FETCH_SEQS_LIMIT=0 -archive in/aff_g4n.asn -outfmt '7 qseqid sallseqid evalue bitscore'
